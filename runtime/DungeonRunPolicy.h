@@ -1722,9 +1722,9 @@ struct HostileSpot
     std::uint32_t entry = 0;
     bool hasSpawn = false;
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
-    // It moves on its own (a waypoint or random movement type, or a formation member following a waypoint leader):
-    // a patroller leaves the row as it walks, so its spawn never guards the wait; the row clears once the creature
-    // stands outside the radius, as it did before the spawn binding. A standing guard's spawn still holds the row.
+    // It walks a waypoint route (or follows a waypoint leader): a patroller leaves the row as it walks, so its spawn
+    // never guards the wait; the row clears once the creature stands outside the radius, as it did before the spawn
+    // binding. A standing guard's spawn still holds the row, and so does a creature that only wanders at random.
     bool roams = false;
 };
 // One tank of the raid order (GetRaidTankRoles), as the assigning row's `priority` slot counts it, and the state the

@@ -146,7 +146,7 @@ struct Mob
     // a wait_clear guard: the creature's own DB spawn (the row guards that spawn wherever the creature has walked)
     bool clearGuard = false;
     float clearSpawnX = 0, clearSpawnY = 0, clearSpawnZ = 0;
-    bool roams = false; // a patroller: it moves on its own, so its spawn never guards the wait
+    bool followsWaypointLeader = false; // a formation member whose living leader walks a waypoint route
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -319,7 +319,8 @@ public:
             o.entry = m.entry;
             o.hasSpawn = true;
             o.spawnX = m.clearSpawnX; o.spawnY = m.clearSpawnY; o.spawnZ = m.clearSpawnZ;
-            o.roams = m.roams;
+            o.ownWaypoint = m.ownWaypoint;
+            o.followsWaypointLeader = m.followsWaypointLeader;
             out.push_back(o);
         }
     }
@@ -873,9 +874,8 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         else
             std::printf("wait_clear: an off-spawn guard is read past the radius: ok\n");
     }
-    // a patroller that moves on its own guards nothing: the wider scan lists it while its walk is outside the
-    // radius (its spawn is the row's point), and the read leaves it out, so the row clears as it did before the
-    // spawn binding
+    // a waypoint patroller guards nothing: the wider scan lists it while its walk is outside the radius (its spawn is
+    // the row's point), and the read leaves it out, so the row clears as it did before the spawn binding
     {
         ai::DungeonPlan clearPlan;
         PlanStep wait;
@@ -892,7 +892,7 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         patrol.handle = 6002; patrol.entry = 641;
         patrol.x = 40.0f; patrol.y = 0.0f; patrol.z = 0.0f;
         patrol.clearGuard = true; // its spawn is the row's own point; its walk has taken it 40 yd out
-        patrol.roams = true;
+        patrol.ownWaypoint = true;
         w.mobs = { patrol };
         Facts f;
         fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = clearPlan.map;
@@ -900,9 +900,40 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         fx::ReadStepFacts(f, r, lead, probe, w);
         NoteChanged(f);
         if (!f.clearUnits.empty() || WaitClearSpawnLeft(clearPlan.steps[0], f) != 0)
-            failures.push_back("wait_clear: a patroller outside the radius guards the row by its spawn");
+            failures.push_back("wait_clear: a waypoint patroller outside the radius guards the row by its spawn");
         else
-            std::printf("wait_clear: a patroller outside the radius guards nothing: ok\n");
+            std::printf("wait_clear: a waypoint patroller outside the radius guards nothing: ok\n");
+    }
+    // a creature that only wanders at random stays around its spawn: chased 30 yd out of the radius, its spawn still
+    // holds the row (the Gnomeregan wall's 6232 is such a spawn)
+    {
+        ai::DungeonPlan clearPlan;
+        PlanStep wait;
+        wait.kind = PlanStepKind::WaitClear;
+        wait.x = 0.0f; wait.y = 0.0f; wait.z = 0.0f;
+        wait.radius = 12.0f;
+        wait.timeoutS = 30;
+        clearPlan.steps = { wait };
+        Run r = Start(&clearPlan);
+        ScriptWorld w;
+        w.Prepare(r);
+        w.x = 0.0f; w.y = 0.0f; w.z = 0.0f;
+        Mob guard;
+        guard.handle = 6003; guard.entry = 6232;
+        guard.x = 30.0f; guard.y = 0.0f; guard.z = 0.0f;
+        guard.clearGuard = true; // its spawn is the row's own point; a chase took it 30 yd out
+        // neither fact set: random (or idle) movement, no waypoint leader
+        w.mobs = { guard };
+        Facts f;
+        fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = clearPlan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        if (f.clearUnits.size() != 1 || f.clearUnits[0].entry != 6232 ||
+            WaitClearSpawnLeft(clearPlan.steps[0], f) != 1)
+            failures.push_back("wait_clear: a random-movement guard outside the radius loses its spawn");
+        else
+            std::printf("wait_clear: a random-movement guard keeps its spawn: ok\n");
     }
     // the lead floor and the lead's facts
     {

@@ -1259,7 +1259,9 @@ inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 }
 
 // A hostile creature near the lead, for wait_clear: where it stands, whether it is engaged with the party, its entry
-// and its own DB spawn (the spawn identity the row guards: a creature that walked off its spawn is still read).
+// and its own DB spawn (the spawn identity the row guards: a creature that walked off its spawn is still read). The
+// movement facts are ObserveCreature's own WAYPOINT read: only a waypoint walk takes a creature away for good, so only
+// that one gives up the spawn (a creature that wanders at random stays around its spawn, and so does an idle guard).
 struct ClearObs
 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -1267,12 +1269,13 @@ struct ClearObs
     std::uint32_t entry = 0;
     bool hasSpawn = false;
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
-    bool roams = false;             // moves on its own (a patroller): its spawn never guards the wait
+    bool ownWaypoint = false;           // its default movement type is WAYPOINT
+    bool followsWaypointLeader = false; // formation member (not the leader), its living leader on WAYPOINT
 };
 
 // Commander.cpp:12651-12672: the living hostiles within the step's 2D radius of its point; the wait counts every one (WaitClearCount); the engaged flag and
 // the z are for the timeout boundary only. A hostile whose own spawn lies in the radius is kept too, wherever the creature has walked: the row guards that
-// spawn (the Gnomeregan wall's group 10 6232). A creature that moves on its own is not kept by its spawn: its walk takes it out of the row.
+// spawn (the Gnomeregan wall's group 10 6232). A waypoint patroller is not kept by its spawn: its walk takes it out of the row.
 inline void ReadWaitClear(Facts& f, ai::PlanStep const& step, std::vector<ClearObs> const& hostiles)
 {
     for (ClearObs const& h : hostiles)
@@ -1287,7 +1290,7 @@ inline void ReadWaitClear(Facts& f, ai::PlanStep const& step, std::vector<ClearO
         spot.spawnX = h.spawnX;
         spot.spawnY = h.spawnY;
         spot.spawnZ = h.spawnZ;
-        spot.roams = h.roams;
+        spot.roams = h.ownWaypoint || h.followsWaypointLeader;
         float const dx = h.x - step.x, dy = h.y - step.y;
         if (std::sqrt(dx * dx + dy * dy) > step.radius && !DungeonRun::WaitClearSpotIsSpawnBound(step, spot))
             continue;

@@ -13188,9 +13188,10 @@ static void TestWaitClearBoundToTheSpawnSurvivor()
     CHECK(re.note.find("none fighting the party") != std::string::npos);
 }
 
-// A patroller that moves on its own never guards the wait: its DB spawn lies in the row's radius, but its walk
-// stands outside the radius at the timeout, so the row clears as it does when the patroller's spawn is not read. A
-// standing guard whose spawn lies in the radius and which a leash or a chase took 30 yd out still holds the row.
+// A waypoint patroller never guards the wait: its DB spawn lies in the row's radius, but its walk stands outside the
+// radius at the timeout, so the row clears as it does when the patroller's spawn is not read. A standing guard whose
+// spawn lies in the radius and which a leash or a chase took 30 yd out still holds the row, and so does a creature
+// that only wanders at random (the Gnomeregan wall's group 10 6232): every movement type but waypoint keeps holding.
 static void TestWaitClearRoamingPatrollerDoesNotHold()
 {
     auto Plan = []() {
@@ -13211,10 +13212,11 @@ static void TestWaitClearRoamingPatrollerDoesNotHold()
     auto GuardAt = [](float x) {
         HostileSpot h{x, 0.0f, 0.0f};
         h.entry = 6232;
-        h.hasSpawn = true; // spawnX/Y/Z 0: the row's own point, and it does not move on its own
+        h.hasSpawn = true; // spawnX/Y/Z 0: the row's own point, and it only wanders at random
         return h;
     };
-    // (a) a standing guard spawned in the radius that a chase took 30 yd out still holds: the round-3 behaviour.
+    // (a) a random-movement guard spawned in the radius that a chase took 30 yd out still holds: the round-3
+    // behaviour, and the Gnomeregan wall's 6232.
     DungeonPlan planB = Plan();
     Run rb = Start(&planB);
     Facts fb = Party(0);
