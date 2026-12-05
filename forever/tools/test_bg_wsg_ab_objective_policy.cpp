@@ -582,10 +582,8 @@ int main()
             track = bg::AbNextNodeTrack(track, f.nodes[1], now);
             f.holdExpired[1] = bg::AbContestGivenUp(track.contestedSinceMs, now);
             bg::AbObjective const step = bg::AbChooseObjective(f, memory, now);
-            if (tick == 80 || tick == 88)
-                CHECK(track.contestedSinceMs == 1000);              // r13 M1: a held second keeps the clock running
-            if (tick == 89 || tick == 91)
-                CHECK(track.contestedSinceMs == 0);                 // settled for a full kAbDefendHoldMs (79 s + 10 s)
+            if (tick >= 80 && tick <= 91)
+                CHECK(track.contestedSinceMs == 0);                 // r14 M1: the Alliance's capture clears the clock at once
             // Ticks 1-79 count from 1 s, ticks 92 on from 92 s: the order stays on Blacksmith until 182 s, then walks on.
             CHECK(step.node == (tick < 92 + bg::kAbContestGiveUpMs / 1000 ? 1 : 4));
         }
@@ -608,7 +606,7 @@ int main()
                                                     : bg::AbNodeState::AllianceContested).node == 1);
         CHECK(tickAt(41000, bg::AbNodeState::HordeOccupied).node == 4);   // captured: the next node on the same tick
         CHECK(track.owner == bg::AbNodeState::HordeOccupied);
-        CHECK(track.contestedSinceMs == 1000);                    // the clock rides through the held second (r13 M1)
+        CHECK(track.contestedSinceMs == 0);                       // r14 M1: a capture (the owner changes) clears the clock at once
 
         // Contested again and given up; then the Alliance takes it: the clock clears, but the attacker keeps the node it is
         // committed to (Gold Mine) until that one is ours, and only then takes Blacksmith back.
@@ -617,11 +615,9 @@ int main()
         CHECK(f.holdExpired[1]);
         CHECK(tickAt(140000, bg::AbNodeState::AllianceContested).node == 4);
         CHECK(tickAt(141000, bg::AbNodeState::AllianceOccupied).node == 4);
+        CHECK(track.contestedSinceMs == 0);                       // the Alliance's capture cleared the clock (r14 M1)
         f.nodes[4] = bg::AbNodeState::HordeOccupied;
-        for (std::uint32_t tick = 142; tick <= 149; ++tick)       // settled for less than kAbDefendHoldMs: still given up
-            track = bg::AbNextNodeTrack(track, bg::AbNodeState::AllianceOccupied, tick * 1000);
-        CHECK(track.contestedSinceMs != 0);
-        CHECK(tickAt(150000, bg::AbNodeState::AllianceOccupied).node == 1);   // a full hold settled: the clock cleared
+        CHECK(tickAt(142000, bg::AbNodeState::AllianceOccupied).node == 1);   // Gold Mine is ours: Blacksmith is open again
     }
 
     // ---- AB: the contest clock runs across column changes and clears only when the node settles ----
@@ -630,7 +626,9 @@ int main()
         auto at = [](bg::AbNodeTrack track, AbNodeState state, std::uint32_t now) {
             return bg::AbNextNodeTrack(track, state, now);
         };
-        bg::AbNodeTrack track = at({}, AbNodeState::AllianceContested, 5000);
+        bg::AbNodeTrack track = at({}, AbNodeState::HordeOccupied, 1000);   // the Horde owns it
+        CHECK(track.owner == AbNodeState::HordeOccupied);
+        track = at(track, AbNodeState::AllianceContested, 5000);
         CHECK(track.contestedSinceMs == 5000);
         track = at(track, AbNodeState::HordeContested, 6000);
         CHECK(track.contestedSinceMs == 5000);
@@ -648,10 +646,15 @@ int main()
         CHECK(track.contestedSinceMs == 0);
         track = at(track, AbNodeState::HordeContested, 72000);
         CHECK(track.contestedSinceMs == 72000);
-        // Contested again inside the hold: the clock goes on instead of restarting.
-        track = at(track, AbNodeState::HordeOccupied, 73000);
+        // Contested again inside the hold: the clock goes on instead of restarting, while the owner stays the same team.
+        track = at(track, AbNodeState::HordeOccupied, 73000);        // neutral -> Horde: a capture clears the clock (r14 M1)
+        CHECK(track.contestedSinceMs == 0);
         track = at(track, AbNodeState::AllianceContested, 75000);
-        CHECK(track.contestedSinceMs == 72000);
+        CHECK(track.contestedSinceMs == 75000);
+        track = at(track, AbNodeState::HordeOccupied, 76000);        // the Horde clicks back: same owner, the clock goes on
+        CHECK(track.contestedSinceMs == 75000);
+        track = at(track, AbNodeState::AllianceContested, 78000);
+        CHECK(track.contestedSinceMs == 75000);
     }
 
     // ---- AB: the answer turns into a click only after the enemy column has been live the whole window ----
@@ -1791,6 +1794,102 @@ int main()
             if (scenario == 0)
                 CHECK(leftAtMs == 1000 + bg::kAbContestGiveUpMs);
         }
+    }
+
+    // ---- AB (r14 M1): a real capture restarts the contest clock; the enemy's click right after it is a new fight ----
+    {
+        // The Alliance clicks a node at t=0 and its column stands 60 s: captured at 60. The Horde clicks at 65 s and the two
+        // teams then keep clicking. The clock ran on from t=0 and gave the fight up at 90 s, 25 s into the counter-assault.
+        using bg::AbNodeState;
+        bg::AbNodeTrack track = bg::AbNextNodeTrack({}, AbNodeState::Neutral, 500);
+        bool givenUp = false;
+        for (std::uint32_t now = 1000; now <= 59000; now += 1000)
+            track = bg::AbNextNodeTrack(track, AbNodeState::AllianceContested, now);
+        CHECK(track.contestedSinceMs == 1000);
+        track = bg::AbNextNodeTrack(track, AbNodeState::AllianceOccupied, 60000);   // captured
+        CHECK(track.owner == AbNodeState::AllianceOccupied);
+        CHECK(track.contestedSinceMs == 0);
+        for (std::uint32_t now = 61000; now <= 64000; now += 1000)
+            track = bg::AbNextNodeTrack(track, AbNodeState::AllianceOccupied, now);
+        for (std::uint32_t now = 65000; now <= 154000; now += 1000)
+        {
+            // the Horde clicks at 65 s; both teams then keep it flipping every second (ours-held / enemy-contested)
+            track = bg::AbNextNodeTrack(track, now % 2000 == 1000 ? AbNodeState::HordeContested : AbNodeState::AllianceOccupied,
+                now);
+            givenUp = givenUp || bg::AbContestGivenUp(track.contestedSinceMs, now);
+        }
+        CHECK(!givenUp);                                             // 65 s + 90 s = 155 s
+        track = bg::AbNextNodeTrack(track, AbNodeState::HordeContested, 155000);
+        CHECK(track.contestedSinceMs == 65000);
+        CHECK(bg::AbContestGivenUp(track.contestedSinceMs, 155000));
+    }
+
+    // ---- AB (r14 L1): a responder seen dead drops its call, so its risen self does not walk back while a stand-in answers ----
+    {
+        std::vector<std::uint64_t> const roster = { 11, 12, 13, 14, 15, 16, 17 };
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbSideBot> bots;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbSideBot bot;
+            bot.guid = guid;
+            bot.alive = true;
+            bot.position = { 300.0f, 0.0f, 0.0f };
+            bots.push_back(bot);
+        }
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        f.nodes[0] = bg::AbNodeState::HordeContested;                // Stables taken by the Horde, nobody guards it
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        f.wasOurs[0] = true;
+        f.position = { 300.0f, 30.0f, 0.0f };
+        std::array<bg::AbMemory, 7> memories{};
+        for (bg::AbMemory& memory : memories)
+            memory.target = 3;
+        // One host second: the dead bots are seen (and drop their call), the responders are re-picked, the live bots step.
+        auto second = [&](std::uint32_t now) {
+            for (std::size_t i = 0; i < bots.size(); ++i)
+            {
+                if (!bots[i].alive)
+                    bots[i].lastDeadMs = now;
+                bg::AbForgetCallOfDead(memories[i], bots[i].alive);
+            }
+            std::vector<std::uint64_t> const responders = bg::AbCallResponders(roles, bots, now);
+            std::size_t answering = 0;
+            for (std::size_t i = 1; i < bots.size(); ++i)             // guid 11 defends
+            {
+                if (!bots[i].alive)
+                    continue;
+                f.attackerRank = bg::AbRoleOf(roles, bots[i].guid).attackerRank;
+                f.answersCall = bg::AbAnswersCall(responders, bots[i].guid);
+                answering += bg::AbChooseObjective(f, memories[i], now).node == 0 ? 1 : 0;
+            }
+            return answering;
+        };
+        std::size_t most = 0;
+        auto track = [&](std::uint32_t now) { most = std::max(most, second(now)); };
+        CHECK(second(1000) == 2);                                    // guids 12 and 13
+        for (std::uint32_t now = 2000; now <= 3000; now += 1000)
+            track(now);
+        bots[1].alive = false;                                       // guid 12 dies
+        track(4000);
+        CHECK(memories[1].call == -1);                               // seen dead: its call is gone
+        CHECK(memories[3].call == 0 && memories[2].call == 0);       // 13 stays, the stand-in 14 has it
+        for (std::uint32_t now = 5000; now <= 29000; now += 1000)
+            track(now);
+        bots[1].alive = true;                                        // it rises at its graveyard
+        track(30000);
+        CHECK(memories[1].call == -1);                               // no call: it does not walk back from the graveyard
+        CHECK(memories[3].call == 0);                                // the stand-in keeps it
+        track(31000);
+        bots[2].alive = false;                                       // the second death: guid 13
+        track(32000);
+        track(33000);
+        bots[3].alive = false;                                       // the third: the stand-in 14
+        track(34000);
+        for (std::uint32_t now = 35000; now <= 38000; now += 1000)
+            track(now);
+        CHECK(most <= bg::kAbCallResponders);                        // never more than two answerers over the three deaths
+        CHECK(memories[1].call == -1);
     }
 
     // ---- AB (r13 M2): a responder's death does not flip the responders back and forth ----

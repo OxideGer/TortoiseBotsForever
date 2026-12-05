@@ -205,6 +205,11 @@ def check_both_sides_in_host(src):
     assert "AbRefillDefender(entry.roles[index], entry.shortSinceMs[index], callHolders, now);" in ab and \
         "lane.memory.call >= 0" in ab, \
         "a side short of a defender for 30 s promotes an attacker that holds no call"
+    assert "AbForgetCallOfDead(lane->second.memory, false);" in ab and "if (player && !bot.alive)" in ab, \
+        "a bot the host sees dead drops its call, so its risen self does not walk back to it"
+    assert "ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter))" in ab and \
+        "AbPresence::Elsewhere" in ab, \
+        "a rostered bot is looked up among all connected players: one that left the match frees its slot at once"
 
     # H1: the carrier's walk home outranks the fight, and the engine keeps off that walk.
     assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
@@ -279,6 +284,18 @@ class BgWsgAbWiringTest(unittest.TestCase):
     def test_ab_carry_mutation(self):
         mutated = sources()
         mutated[AB] = mutated[AB].replace("AbCarryRoster(roster, previous, lastSeenMs,", "(void)(previous, lastSeenMs,", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_dead_call_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace("AbForgetCallOfDead(lane->second.memory, false);", "", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_presence_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter))",
+            "ObjectAccessor::GetPlayer(*player, ObjectGuid::Create<HighGuid::Player>(counter))", 1)
         self.assertFails(check_both_sides_in_host, mutated)
 
     def test_ab_guard_mutation(self):

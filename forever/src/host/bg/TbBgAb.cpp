@@ -142,7 +142,9 @@ void AbRoster(Player* player, Battleground const* battleground, BgSide side, std
         roster.push_back(own);
     AbCarryRoster(roster, previous, lastSeenMs, [&](std::uint64_t counter)
     {
-        Player* other = ObjectAccessor::GetPlayer(*player, ObjectGuid::Create<HighGuid::Player>(counter));
+        // Connected players of any map: a bot that left the battleground is found (Elsewhere) and frees its slot at once; only a
+        // bot found nowhere is Unknown and carried.
+        Player* other = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(counter));
         if (!other)
             return AbPresence::Unknown;
         return other->GetBattleground() == battleground && other->GetBGTeam() == team &&
@@ -168,6 +170,14 @@ void SideBots(Player* sample, std::vector<std::uint64_t> const& roster, std::map
             bot.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
         }
         bot.lastDeadMs = AbStampDeath(lastDeadMs, counter, player == nullptr || bot.alive, now);
+        if (player && !bot.alive)
+        {
+            // Seen dead: its call is over (a dead bot does not tick, so it could not drop the call itself, and the bot risen at
+            // the graveyard walked back to it while a stand-in answered too).
+            auto const lane = Lanes().find(std::uint32_t(counter));
+            if (lane != Lanes().end())
+                AbForgetCallOfDead(lane->second.memory, false);
+        }
         bots.push_back(bot);
     }
 }

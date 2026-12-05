@@ -298,7 +298,9 @@ inline constexpr std::uint32_t kAbCaptureEdgeSlackMs = 1500;
 // contested on alternate seconds, and a clock cleared on every held sample never reached the give-up window. Only the other team
 // can click a contested banner, so a column that has stood unchanged for the capture time (plus the sampling slack) had captured
 // the node: when the next sample shows the other team's column, the node was taken and re-clicked inside one sample, so the
-// owner is the old column's team and the clock starts again (the capture edge).
+// owner is the old column's team and the clock starts again (the capture edge). A different team's occupied column after
+// any sample is a capture too: the clock clears at once, so the enemy's click right after it starts a fresh fight, while a
+// click-back to the node's own team keeps the owner and the clock.
 struct AbNodeTrack
 {
     AbNodeState state = AbNodeState::Neutral;
@@ -315,10 +317,14 @@ inline AbNodeTrack AbNextNodeTrack(AbNodeTrack track, AbNodeState state, std::ui
     track.state = state;
     if (!AbNodeContested(state))
     {
+        // A different team's occupied column is a real capture: the fight that led to it is over, so the clock clears at once and
+        // the enemy's next click starts a new one (a click-back to the node's own team keeps the owner and keeps the clock).
+        bool const captured = (state == AbNodeState::AllianceOccupied || state == AbNodeState::HordeOccupied) &&
+            track.owner != state;
         track.owner = state;              // occupied names its owner; neutral has none
-        if (track.contestedSinceMs != 0 && nowMs - track.lastContestedMs >= kAbDefendHoldMs)
+        if (track.contestedSinceMs != 0 && (captured || nowMs - track.lastContestedMs >= kAbDefendHoldMs))
         {
-            track.contestedSinceMs = 0;   // settled for a full hold: the fight is over
+            track.contestedSinceMs = 0;   // captured, or settled for a full hold: the fight is over
             track.columnSinceMs = 0;
             track.lastContestedMs = 0;
         }
@@ -550,6 +556,17 @@ struct AbMemory
     std::int32_t call = -1;
     std::uint32_t callEnemyMs = 0;   // the last tick the enemy was taking the call node
 };
+
+// A bot the host sees dead drops its call: a dead bot does not tick, so it cannot drop the call itself, and the stand-in the
+// responder set picked keeps the call too, so a risen bot that walked back to it made one more answerer per death.
+inline void AbForgetCallOfDead(AbMemory& memory, bool alive)
+{
+    if (!alive)
+    {
+        memory.call = -1;
+        memory.callEnemyMs = 0;
+    }
+}
 
 // Clears a click block whose node changed since it was set, or whose retry cooldown expired, and fills facts.clickBlocked.
 inline void AbPrepareClickFacts(AbClickState& click, std::array<AbNodeState, kAbNodeBannerCount> const& nodes,
