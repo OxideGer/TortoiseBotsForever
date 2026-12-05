@@ -173,12 +173,6 @@ inline std::vector<WsgRoleSlot> WsgStickyRoles(std::vector<std::uint64_t> const&
     fill(WsgRole::Carrier);
     fill(WsgRole::Defender);
     fill(WsgRole::Midfielder);
-    for (std::size_t i = 0; i < roles.size(); ++i)
-        if (!assigned[i])
-        {
-            roles[i].role = WsgRole::Midfielder;
-            roles[i].order = nextOrder++;
-        }
     return roles;
 }
 
