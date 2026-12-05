@@ -47,6 +47,7 @@ OBJECTIVE_H = "forever/src/host/bg/TbBgObjective.h"
 IDS = "ai/playerbot/policy/bg/BgIds.h"
 LIMITS = "ai/playerbot/policy/bg/BgLimits.h"
 PAV = "ai/playerbot/policy/bg/AvObjectivePolicy.h"
+PMOVE = "ai/playerbot/policy/bg/BgObjectiveMove.h"
 
 
 def read(path, override=None):
@@ -244,7 +245,9 @@ def check_banner_approach_and_retries(src):
     obj = src[OBJECTIVE]
     assert "NearestNodeBanner(" in obj and "approachBanner = true;" in obj, \
         "ApplyBgObjective must approach the live banner when UseGameObject rejects"
-    assert "(approachBanner || Distance3d(bot, moveTarget) > kAvObjectiveMoveYd)" in obj, \
+    assert "BgStepWantsMove(atTarget, bot->IsInCombat(), step.movesInCombat, approachBanner," in obj, \
+        "the step's move gate takes the banner approach and the step's combat flag"
+    assert "(approachBanner || distanceYd > kAvObjectiveMoveYd)" in src[PMOVE], \
         "banner approach must continue past the static node cutoff until UseGameObject accepts"
     assert "banner->GetPositionX()" in obj and "banner->GetPositionY()" in obj and "banner->GetPositionZ()" in obj, \
         "banner approach must target the live banner coordinates, not the static node point"
@@ -280,7 +283,7 @@ def check_step_owns_its_walk(src):
         "a point the bot already stands at starts no route: a zero-length one would stop whatever movement it has"
     assert "WalkStart::Arrived" in obj and "(route.back() - route.front()).squaredLength() <= kMoveSampleYd * kMoveSampleYd" in obj, \
         "a route that ends where it starts is not launched, so the core never ends another layer's spline for it"
-    assert "if (!acted && !routeRefused)" in obj and "Distance2d(walk->target, moveTarget) > kAvObjectiveMoveYd" in obj, \
+    assert "BgStepEndsOtherWalk(acted, routeRefused," in obj and "walkToStepYd > kAvObjectiveMoveYd" in src[PMOVE], \
         "a step that needs no walk retires the walk this layer started for the objective it had before"
     assert "step.result->routeRefused = routeRefused;" in obj, \
         "the step reports that the objective has no walkable route, so the selector can take another one"
@@ -581,7 +584,7 @@ class BgAvMutations(unittest.TestCase):
     def test_stale_walk_mutation(self):
         mutated = sources()
         mutated[OBJECTIVE] = mutated[OBJECTIVE].replace(
-            "    if (!acted && !routeRefused)", "    if (false)")
+            "BgStepEndsOtherWalk(acted, routeRefused,", "BgStepEndsOtherWalkDisabled(acted, routeRefused,")
         self.assertFails(check_step_owns_its_walk, mutated)
 
     def test_route_block_record_mutation(self):
