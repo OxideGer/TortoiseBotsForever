@@ -1158,6 +1158,7 @@ struct UnitFact
     // Running from the fight at low health: UNIT_STATE_FLEEING, or a flee / seek-assistance motion (the core's low-health
     // flee for help). A unit that only left the read while this was set is alive at its last sight, no kill.
     bool fleeing = false;
+    bool summon = false;   // a summoned creature (the core's IsSummon), from the engaged read: never held once the map loses it
     // A run crowd-control aura is on it, any family (kRunCc's auras; the name
     // is from when the run had only Polymorph).
     bool polymorphed = false;
@@ -19365,10 +19366,20 @@ inline bool BossDownEvidence(const Run& r, const Facts& f)
 // gave up on. A unit the glue could not resolve (Unknown) or the map did not find (Gone) is not this rule's: it holds by
 // StepFightUnreadHolds when it ran, and a dead one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
 // the repulls did not bring down) is one dev clears, so it never holds either.
+inline float StepFightLeashYd(Run const& r, Facts const& f, float x, float y, float z);
 inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
     return u.state == OwnUnitState::Alive && u.guid && u.hostile && u.attackable && !FightRecordIgnoresEntry(u.entry) &&
         !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
+}
+
+// Round 11: a runner a runner pause named (Run::fledPaused) that the player resumed past stands beyond the flee finish's
+// leash: it is let go like a passed unit (no hold, no re-pull: that would pull the pack it ran to), and the clear names
+// it. Within the leash it is fought as any survivor.
+inline bool StepFightLetGo(Run const& r, Facts const& f, OwnUnitFact const& u)
+{
+    return r.fledPaused.count(u.guid) && u.state == OwnUnitState::Alive &&
+        StepFightLeashYd(r, f, u.x, u.y, u.z) > kFleeFinishLeashYd;
 }
 
 // The record unit's last alive read (Run::stepFightLast), null when none was kept.
@@ -19415,9 +19426,9 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
 }
 
 // Whether a record unit holds the row: read alive and still the row's, or out of the lookup after it ran.
-inline bool StepFightRecordHolds(Run const& r, OwnUnitFact const& u)
+inline bool StepFightRecordHolds(Run const& r, Facts const& f, OwnUnitFact const& u)
 {
-    return StepFightUnitHolds(r, u) || StepFightUnreadHolds(r, u);
+    return (StepFightUnitHolds(r, u) && !StepFightLetGo(r, f, u)) || StepFightUnreadHolds(r, u);
 }
 
 // Where the step's fight stands for a runner's leash: its anchor on this step, else the lead bot.
@@ -19490,7 +19501,7 @@ inline std::size_t StepPackSpawnsOpen(Run const& r, Facts const& f)
 inline bool StepFightUnitsHold(Run const& r, Facts const& f)
 {
     for (OwnUnitFact const& u : f.stepFightUnits)
-        if (StepFightRecordHolds(r, u))
+        if (StepFightRecordHolds(r, f, u))
             return true;
     return false;
 }
@@ -19550,7 +19561,7 @@ inline std::string StepFightHoldNote(Run const& r, Facts const& f)
     std::string list;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (!StepFightRecordHolds(r, u))
+        if (!StepFightRecordHolds(r, f, u))
             continue;
         ++units;
         if (list.size() < 200)
@@ -19599,9 +19610,10 @@ inline std::string FightRecordNote(Run const& r, Facts const& f)
                     std::to_string(last->health) + "% (not found by the map)";
             continue;
         }
-        if (u.state != OwnUnitState::Alive || StepFightUnitHolds(r, u))
+        if (u.state != OwnUnitState::Alive || StepFightRecordHolds(r, f, u))
             continue;
-        std::string const why = !u.hostile ? "not hostile"
+        std::string const why = StepFightLetGo(r, f, u) ? "a runner the resume went on past"
+            : !u.hostile ? "not hostile"
             : !u.attackable ? "not attackable"
             : FightRecordIgnoresEntry(u.entry) ? "a summon the row never waits for"
             : r.passed.count(u.guid) ? "passed"
@@ -19634,29 +19646,26 @@ inline std::string FightRecordEndText(Run const& r, Facts const& f)
     std::size_t left = 0;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (text.size() >= kFightRecordEndChars)
-        {
-            ++left; // named as "…+N" after the cut
-            continue;
-        }
         OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
         bool const alive = u.state == OwnUnitState::Alive;
         std::uint32_t const entry = alive || !last ? u.entry : last->entry;
         std::uint32_t const health = alive || !last ? u.health : last->health;
         char const* const state = alive ? "alive" : u.state == OwnUnitState::Dead ? "dead"
             : u.state == OwnUnitState::Gone ? "gone" : "unknown";
-        text += (text.empty() ? "" : ", ") + std::to_string(entry) + " " + GuidArg(u.guid) + " " + state;
+        std::string unit = std::to_string(entry) + " " + GuidArg(u.guid) + " " + state;
         if (u.state != OwnUnitState::Dead)
-            text += " " + std::to_string(health) + "%" + (r.stepFightFled.count(u.guid) ? " fleeing" : "") +
-                (StepFightRecordHolds(r, u) ? " holds" : " no hold");
-    }
-    if (text.size() > kFightRecordEndChars)
-    {
-        text.resize(kFightRecordEndChars);
-        ++left; // the unit the cut went through
+            unit += " " + std::to_string(health) + "%" + (r.stepFightFled.count(u.guid) ? " fleeing" : "") +
+                (StepFightRecordHolds(r, f, u) ? " holds" : " no hold");
+        // Whole units only: one that does not fit is counted in the "…+N" tail, never cut through its handle.
+        if (left || (text.empty() ? 0 : 2) + text.size() + unit.size() > kFightRecordEndChars)
+        {
+            ++left;
+            continue;
+        }
+        text += (text.empty() ? "" : ", ") + unit;
     }
     if (left)
-        text += "\u2026+" + std::to_string(left);
+        text += (text.empty() ? "" : " ") + std::string("\u2026+") + std::to_string(left);
     return text;
 }
 
@@ -19702,7 +19711,7 @@ inline std::string StepHoldText(const Run& r, const Facts& f)
     {
         std::string units;
         for (OwnUnitFact const& u : f.stepFightUnits)
-            if (StepFightRecordHolds(r, u))
+            if (StepFightRecordHolds(r, f, u))
             {
                 OwnUnitFact const* const last = u.state == OwnUnitState::Alive ? nullptr : StepFightLastRead(r, u.guid);
                 units += (units.empty() ? "" : ", ") + std::to_string(last ? last->entry : u.entry) + " " + GuidArg(u.guid);
@@ -19736,7 +19745,7 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
     float best = 0.0f;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
-        if (!StepFightUnitHolds(r, u) || StepFightUnitOutOfReach(r, f, u))
+        if (!StepFightUnitHolds(r, u) || StepFightLetGo(r, f, u) || StepFightUnitOutOfReach(r, f, u))
             continue;
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
         if (!pick || yd < best)
@@ -19771,7 +19780,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         std::vector<std::uint64_t> named;
         bool anyOut = false;
         for (OwnUnitFact const& u : f.stepFightUnits)
-            if (StepFightRecordHolds(r, u) && StepFightUnitOutOfReach(r, f, u))
+            if (StepFightRecordHolds(r, f, u) && StepFightUnitOutOfReach(r, f, u))
             {
                 anyOut = true;
                 auto const was = r.fledHoldMs.find(u.guid);
@@ -19815,7 +19824,7 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
         std::string list;
         for (OwnUnitFact const& u : f.stepFightUnits)
         {
-            if (!StepFightRecordHolds(r, u))
+            if (!StepFightRecordHolds(r, f, u))
                 continue;
             ++n;
             if (list.size() < 200)
@@ -29635,6 +29644,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             last.hostile = true;
             last.attackable = true;
             last.fleeing = u.fleeing;
+            last.summon = last.summon || u.summon;
             if (u.fleeing && StepFightLowHealth(last.health))
                 r.stepFightFled.insert(u.guid);
         };

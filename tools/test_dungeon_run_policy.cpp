@@ -26883,6 +26883,15 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(r.step == 0 && r.state == State::Running && Has(r.note, "does not chase"));
         Tick(r, after);
         CHECK(r.state == State::Paused && Has(r.note, "6212 8% 0x0000000000000101") && Has(r.note, "yd from the fight"));
+        // Round 11: resumed past it while it still stands with the pack it ran to: no re-pull of that pack, the row
+        // clears and names it.
+        CHECK(Resume(r));
+        bool pulled = false;
+        for (int i = 0; i < 40 && r.step == 0 && r.state == State::Running; ++i)
+            pulled = pulled || Tick(r, after).compare(0, 9, "pullback ") == 0;
+        CHECK(!pulled);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(Has(r.note, "6212 0x0000000000000101 8% (a runner the resume went on past)"));
     }
     // A runner that reset whole at its spawn 70 yd out is a leashed survivor again: pulled as before (review round 9).
     {
@@ -26986,6 +26995,36 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
             Tick(r, after);
         CHECK(r.step == 1 && r.state == State::Running);
     }
+    // Round 11: a summon the engaged read saw fleeing, lost before any lookup read it: never held.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.units = {Unit(0x101, 6212, 50.0f)};
+        Tick(r, f);
+        UnitFact add = Unit(0x101, 6212, 3.0f);
+        add.x = 3.0f;
+        add.health = 8;
+        add.maxHealth = 100;
+        add.fleeing = true;
+        add.summon = true;
+        Facts fight = Party(0);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        fight.engagedUnits = {add};
+        Tick(r, fight);
+        CHECK(r.stepOwnFought.count(0x101) && r.stepFightLast[0x101].summon);
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        after.stepFightUnits = {gone};
+        for (int i = 0; i < 5 && r.step == 0; ++i)
+            Tick(r, after);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
     // The fight-end record is cut at kFightRecordEndChars and says how many units the cut left out.
     {
         Run r = Start(&plan);
@@ -26995,6 +27034,7 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
             f.stepFightUnits.push_back(Held(0x1000 + g, 6212, 50));
         std::string const text = FightRecordEndText(r, f);
         CHECK(text.size() <= kFightRecordEndChars + 8 && Has(text, "\u2026+"));
+        CHECK(Has(text, " hold \u2026+") || Has(text, " holds \u2026+")); // whole units only, never cut mid-handle
     }
     // A fear on a whole unit is no runner: read alive 80 yd out at 90 %, it is pulled again as before.
     {

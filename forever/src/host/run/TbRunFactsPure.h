@@ -1106,6 +1106,7 @@ struct EngagedObs
     bool attackable = true;
     bool evading = false;
     bool fleeing = false;           // UNIT_STATE_FLEEING or a flee / seek-assistance motion (UnitFact::fleeing)
+    bool summon = false;            // a summoned creature (UnitFact::summon)
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
@@ -1132,6 +1133,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.attackable = e.attackable;
     u.evading = e.evading;
     u.fleeing = e.fleeing;
+    u.summon = e.summon;
     u.health = e.health;
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
