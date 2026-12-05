@@ -729,6 +729,11 @@ constexpr std::uint32_t kHpHeldMs = 60000;
 // the patrol was decided whether it came alone or into the Keeper's fight.
 constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step caps it)
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
+// A pull row also holds on an exact-matched spawn of its unit rows that its fight never engaged (a pack standing behind
+// geometry the read never lists, Gnomeregan's wall). That is no fight and no promise the row can clear it, so the hold is
+// bounded: after this, the row clears and names the entry and spawn id it left. A patrol-role spawn and one the read
+// lists as Left never hold at all: the patroller wait and the read's own clear own those.
+constexpr std::uint32_t kSpawnHoldMs = 60000;
 // A pull step is not done while a unit of its own entry stands this close to the pull point and not fled (the 2026-12-04
 // Gnomeregan wall: pull group 6 ended "cleared" with its Dark Iron Agent at 13 % and a Mechanized Guardian at 5 % left
 // 25-38 yd from the point; the agent then killed the party during the next step). The residue band (radius + the key)
@@ -1842,6 +1847,9 @@ struct PackSpawnFact
     bool alive = false;
     bool hostile = false;
     bool attackable = false;
+    // The pull read classified its creature as Left this tick (beyond the band, on another floor): not the row's to
+    // pull, so it never holds the row (a cleared row must not wait on it).
+    bool readLeft = false;
 };
 
 // What the glue reads once a tick for the run's current step.
@@ -2972,6 +2980,10 @@ struct Run
     // ... residue units left for this step, out of the party's reach, and why (PullbackRefusedUnreachable: its
     // pullback refused unreachable; PackResidueTick: a flier the re-pulls did not bring down). Named in the clear note.
     std::unordered_map<std::uint64_t, std::string> residueOutOfReach;
+    // A pull row held only on exact-matched spawns its fight never engaged: the time it has held them (kSpawnHoldMs at
+    // most), and whether that bound is spent (then the spawn never engaged no longer holds the row).
+    std::uint32_t spawnHoldMs = 0;
+    bool spawnHoldSpent = false;
     // The one body-pull retry of a refused ranged pullback on a boss or pack (PullbackRefusedUnreachable): the step
     // that used it, the unit the next tick sends `pull <guid>` for, and the order it went out as (its refusal takes
     // the approach's way out, never a second retry). ResetStep clears all three.
@@ -4842,6 +4854,8 @@ inline void ResetStep(Run& r)
     r.packRepulls = 0;
     r.residuePullGuid = 0;
     r.residueOutOfReach.clear();
+    r.spawnHoldMs = 0;
+    r.spawnHoldSpent = false;
     r.patrolSeen.clear();
     EndBigWalk(r);
     r.joinerSeen.clear();
@@ -10467,13 +10481,16 @@ inline std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f)
     return nearCount;
 }
 
-// Whether a wait_clear spot is one whose own DB spawn lies in the step's radius (the spawn the row guards).
+// Whether a wait_clear spot is one whose own DB spawn lies in the step's radius (the spawn the row guards). The spawn
+// must be on the row's floor too: another floor's spawn overlaps the radius in 2D only, and a hostile there is the
+// bystander the timeout rule finishes the step with, not the pack this row guards.
 inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 {
     if (!h.hasSpawn)
         return false;
     float const dx = h.spawnX - s.x, dy = h.spawnY - s.y;
-    return std::sqrt(dx * dx + dy * dy) <= s.radius + kSpawnOwnTolYd;
+    return std::sqrt(dx * dx + dy * dy) <= s.radius + kSpawnOwnTolYd &&
+        std::fabs(h.spawnZ - s.z) <= kPackResidueZYd;
 }
 
 // The living hostiles whose own spawn lies in the wait's radius: a wait_clear never advances while one lives,
@@ -18931,19 +18948,25 @@ inline bool BossDownEvidence(const Run& r, const Facts& f)
 
 // Whether one of the step's own fight units still holds its row: alive now, hostile, attackable, and not one the run
 // gave up on. Positive evidence only: a unit the glue could not resolve sits at Unknown and is gone for this hold, and
-// a dead or despawned one is done with.
+// a dead or despawned one is done with. A unit the run left for the step (its pullback refused unreachable, or a flier
+// the repulls did not bring down) is one dev clears, so it never holds either.
 inline bool StepFightUnitHolds(Run const& r, OwnUnitFact const& u)
 {
     return u.state == OwnUnitState::Alive && u.guid && u.hostile && u.attackable &&
-        !r.passed.count(u.guid) && !r.unreachable.count(u.guid);
+        !r.passed.count(u.guid) && !r.unreachable.count(u.guid) && !r.residueOutOfReach.count(u.guid);
 }
 
-// Whether one of the row's own spawns still holds it: alive, hostile, attackable, and neither passed, unreachable
-// nor a patroller the wait gave up on. A neutral or unattackable body (a mine on no unit row) never holds a row.
+// Whether one of the row's own spawns still holds it: alive, hostile, attackable, and neither passed, unreachable, left
+// for the step, nor a patroller the wait gave up on. A neutral or unattackable body (a mine on no unit row) never holds
+// a row, and neither does a spawn whose fight the row already engaged (Facts::stepFightUnits holds that one) nor a
+// patrol-role spawn or one the read classified as Left: dev clears those rows, and so does this hold.
 inline bool StepPackSpawnHolds(Run const& r, PackSpawnFact const& s)
 {
+    if (s.role == "patrol" || s.readLeft || r.stepOwnFought.count(s.guid))
+        return false;
     return s.alive && s.guid && s.hostile && s.attackable && !r.passed.count(s.guid) &&
-        !r.unreachable.count(s.guid) && !r.patrolGaveUp.count(s.guid) && !r.spawnPatrolGaveUp.count(s.guid);
+        !r.unreachable.count(s.guid) && !r.residueOutOfReach.count(s.guid) &&
+        !r.patrolGaveUp.count(s.guid) && !r.spawnPatrolGaveUp.count(s.guid);
 }
 
 inline std::size_t StepPackSpawnsOpen(Run const& r, Facts const& f)
@@ -18955,14 +18978,15 @@ inline std::size_t StepPackSpawnsOpen(Run const& r, Facts const& f)
     return n;
 }
 
-// Whether the row's own fight still holds it: one of its own engaged units is alive and still the row's to kill, or
-// one of its own spawns stands alive. Positive evidence only; a mine is neither recorded nor an own spawn.
+// Whether the row's own fight still holds it: one of its own engaged units is alive and still the row's to kill, or one
+// of its own unfought spawns stands alive within the spawn bound (kSpawnHoldMs). Positive evidence only; a mine is
+// neither recorded nor an own spawn.
 inline bool StepFightHolds(Run const& r, Facts const& f)
 {
     for (OwnUnitFact const& u : f.stepFightUnits)
         if (StepFightUnitHolds(r, u))
             return true;
-    return StepPackSpawnsOpen(r, f) > 0;
+    return !r.spawnHoldSpent && StepPackSpawnsOpen(r, f) > 0;
 }
 
 inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
@@ -18989,8 +19013,9 @@ inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
         // gone (Run::stepOwnFought, resolved into Facts::stepFightUnits), and a spawn of the row's own unit rows stands
         // alive until the map says it died. Without this a survivor that leashed home out of the pull read
         // (Gnomeregan's wall: 6234 at 8 %) and a pack that was never engaged but stands behind geometry both read as
-        // an empty row. A unit or spawn the run gave up on (passed, unreachable, a patroller that did not come) never
-        // holds it: a row the earlier rules clear still clears.
+        // an empty row. A unit or spawn the run gave up on (passed, unreachable, left for the step, a patroller that
+        // did not come, a patrol-role spawn or one the read lists as Left) never holds it, and a spawn the fight never
+        // engaged holds only within kSpawnHoldMs: a row the earlier rules clear still clears.
         if (StepFightHolds(r, f))
             return FightEnd::NotYet;
         return FightEnd::Cleared;
@@ -19004,18 +19029,25 @@ inline FightEnd FightStepEnd(const Run& r, const Facts& f, const PlanStep& s)
 // read). It names only what the hold is taken on: a spawn count never reads 0.
 inline std::string StepFightHoldNote(Run const& r, Facts const& f)
 {
-    std::size_t units = 0;
+    std::size_t units = 0, spawns = 0;
     std::string list;
     for (OwnUnitFact const& u : f.stepFightUnits)
     {
         if (!StepFightUnitHolds(r, u))
             continue;
         ++units;
-        if (list.size() < 160)
+        if (list.size() < 200)
             list += (list.empty() ? "" : ", ") + std::to_string(u.entry) + " " +
                 (u.health ? std::to_string(u.health) + "% " : std::string()) + GuidArg(u.guid);
     }
-    std::size_t const spawns = StepPackSpawnsOpen(r, f);
+    for (PackSpawnFact const& s : f.stepPackSpawns)
+    {
+        if (!StepPackSpawnHolds(r, s))
+            continue;
+        ++spawns;
+        if (list.size() < 200)
+            list += (list.empty() ? "" : ", ") + std::to_string(s.entry) + " spawn " + std::to_string(s.spawnId);
+    }
     std::string note = "waiting for this step's pack: ";
     if (units)
         note += std::to_string(units) + " unit" + (units == 1 ? " its fight engaged is" : "s its fight engaged are") +
@@ -19029,6 +19061,28 @@ inline std::string StepFightHoldNote(Run const& r, Facts const& f)
     if (!list.empty())
         note += " (" + list + ")";
     return note;
+}
+
+// The note of a pull row cleared because its own spawn, never engaged, stood for kSpawnHoldMs: the entry and spawn id,
+// as NearestLeftNote names a unit, so a live run shows what it left behind. Empty: no spawn bound was spent this step.
+inline std::string SpawnHoldExpiredNote(Run const& r, Facts const& f)
+{
+    if (!r.spawnHoldSpent)
+        return std::string();
+    std::size_t n = 0;
+    std::string list;
+    for (PackSpawnFact const& s : f.stepPackSpawns)
+    {
+        if (!StepPackSpawnHolds(r, s))
+            continue;
+        ++n;
+        if (list.size() < 160)
+            list += (list.empty() ? "" : ", ") + std::to_string(s.entry) + " spawn " + std::to_string(s.spawnId);
+    }
+    if (!n)
+        return std::string();
+    return "; " + std::to_string(n) + " own spawn" + std::string(n == 1 ? "" : "s") + " its fight never engaged, " +
+        std::to_string(kSpawnHoldMs / 1000) + " s (" + list + ")";
 }
 
 // The held unit the hold pulls this tick: the nearest one still its row's to kill. Null: none the pull may take (a
@@ -19054,16 +19108,23 @@ inline OwnUnitFact const* StepFightHoldPick(Run const& r, Facts const& f)
 // The hold acts, bounded by AiPlayerbot.DungeonRunPackClearRepulls: a unit the step's own fight engaged and the glue
 // still sees alive out of every scan (a survivor that leashed home) is pulled again from its own place, as a residue
 // pull is, and at the cap the row pauses naming each survivor's entry, handle and health. A hold on the row's own
-// spawns alone has no unit to pull: it waits, bounded by the step's out-of-combat ceiling. True: the row is held this
-// tick; false: nothing holds it.
+// spawns alone has no unit to pull: it waits, bounded by kSpawnHoldMs, and the caller clears the row with
+// SpawnHoldExpiredNote. True: the row is held this tick; false: nothing holds it.
 inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::string& order)
 {
-    if (!StepFightHolds(r, f))
-        return false;
-    r.note = StepFightHoldNote(r, f);
     OwnUnitFact const* const pick = StepFightHoldPick(r, f);
     if (!pick)
-        return true;
+    {
+        if (!StepFightHolds(r, f))
+            return false;
+        r.note = StepFightHoldNote(r, f);
+        r.spawnHoldMs += dt;
+        if (r.spawnHoldMs < kSpawnHoldMs)
+            return true;
+        r.spawnHoldSpent = true; // the caller clears the row this tick (SpawnHoldExpiredNote names what stood)
+        return false;
+    }
+    r.note = StepFightHoldNote(r, f);
     auto const heldList = [&]()
     {
         std::size_t n = 0;
@@ -19103,11 +19164,13 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
     PullUnit(r, f, u, order, nullptr, false, dt);
     if (r.pulls == before)
         return true; // no pull went out (a gather, the way back, a death): not a re-pull
+    r.residuePullGuid = u.guid; // a refusal of it leaves it for the step (PullbackRefusedUnreachable)
+    r.residuePullEntry = u.entry;
     ++r.packRepulls;
     r.note = "pack not cleared: " + std::to_string(u.entry) + " " +
         (pick->health ? std::to_string(pick->health) + "% " : std::string()) + GuidArg(u.guid) +
         " is still alive (re-pull " + std::to_string(r.packRepulls) + " of " + std::to_string(f.packClearRepulls) +
-        "); " + r.note;
+        "); " + StepFightHoldNote(r, f); // the pull's own note overwrote the hold's: name what it waits for
     return true;
 }
 
@@ -19567,10 +19630,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         bool const fought = r.pulls > 0;
         if (fought || r.deathRoundCleanFight)
             ClearDeathRoundArea(r);
-        // Read before NextStep: its ResetStep clears the step's passes and zeroes its pulls.
+        // Read before NextStep: its ResetStep clears the step's passes, zeroes its pulls and puts the spawn bound back.
         std::string const passedNote = PassedResidueNote(r, f, s);
         std::string const nearestNote = NearestLeftNote(r, f, s);
-        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote);
+        std::string const spawnNote = SpawnHoldExpiredNote(r, f);
+        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote);
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
@@ -28892,9 +28956,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.stepIdleMs > StepIdleCapMs(*s))
     {
         std::string const unattackable = BossUnattackableNote(r, f, *s);
+        // A hold still active at the ceiling names what it waits for: without it the pause says only the step and the
+        // time, and the unit or spawn that never went down is what a human needs (.bot run resume / skip).
+        std::string const hold = StepFightHolds(r, f) ? StepFightHoldNote(r, f) : std::string();
         Pause(r, "step " + std::to_string(r.step + 1) + " (" + ai::PlanStepKindName(s->kind) + ") took more than " +
             std::to_string(StepIdleCapMs(*s) / 1000) + " s out of combat" +
-            (unattackable.empty() ? std::string() : "; " + unattackable));
+            (unattackable.empty() ? std::string() : "; " + unattackable) +
+            (hold.empty() ? std::string() : "; " + hold));
         return order;
     }
 

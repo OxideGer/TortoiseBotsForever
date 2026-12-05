@@ -13147,6 +13147,24 @@ static void TestWaitClearBoundToTheSpawnSurvivor()
     AtTimeout(rc, fc);
     CHECK(rc.state == State::Running && rc.step == 1);
     CHECK(rc.note.find("none fighting the party") != std::string::npos);
+    // (d) a spawn 2D inside the radius on another floor is no guard of this row: the hostile is the bystander the
+    // timeout rule finishes with, as before the spawn binding.
+    DungeonPlan planD = Plan();
+    Run rd = Start(&planD);
+    Facts fd = Party(0);
+    fd.seen = true;
+    HostileSpot above{-762.840f, 625.100f, -285.0f};
+    above.entry = 6232;
+    above.hasSpawn = true;
+    above.spawnX = -762.840f;
+    above.spawnY = 625.100f;
+    above.spawnZ = -285.0f;
+    fd.clearUnits = {above};
+    CHECK(!WaitClearSpotIsSpawnBound(planD.steps[0], above));
+    CHECK(WaitClearUnfoughtOnly(planD.steps[0], fd));
+    AtTimeout(rd, fd);
+    CHECK(rd.state == State::Running && rd.step == 1);
+    CHECK(rd.note.find("none fighting the party") != std::string::npos);
 }
 
 static void TestTeamFlags()
@@ -24514,6 +24532,161 @@ static void TestATrapAloneDoesNotHoldThePullRow()
     f.engagedUnits.clear();
     Tick(r, f);
     CHECK(r.step == 1 && r.note == "pack cleared");
+}
+
+// Zul'Gurub walk 5 step 37: a Bloodseeker Bat hovering over the centre's floor re-pulled to the cap and never brought
+// down is left for the step (PackResidueTick's mark). The step's own fight record also has it (it fought at the stand):
+// dev clears such a row, so the hold must not wait on a unit the run gave up on.
+static void TestResidueOutOfReachUnitNeverHolds()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    r.packRepulls = 3;
+    r.pullTries[0x103] = 1;
+    Facts f = Party(0);
+    f.packClearMarginYd = 10.0f;
+    f.packClearRepulls = 3;
+    UnitFact bat = Unit(0x103, 6212, 12.0f);
+    bat.distSpot = 12.0f;
+    bat.spawnOwned = true;
+    bat.aloft = true;
+    bat.health = 40;
+    bat.maxHealth = 100;
+    f.packResidue = {bat};
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x103, 6212, 40)};
+    // The cap marks the flier out of reach in this tick's residue pass; the row then clears as dev does (ResetStep
+    // clears the mark with the step, so the clear note is what carries it).
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running);
+    CHECK(Has(r.note, "pack cleared") && Has(r.note, "out of the party's reach (6212 0x0000000000000103"));
+    CHECK(Has(r.note, "flying, 3 re-pulls did not bring it down"));
+}
+
+// The hold's own pull refused unreachable (PullbackRefusedUnreachable): the survivor is marked for the step and the row
+// clears with it named, instead of the refusal going to the body-pull / approach pause for a unit dev leaves.
+static void TestHoldPullRefusedUnreachableLeavesItForTheStep()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x101, 6212, 8)};
+    std::string const order = Tick(r, f);
+    CHECK(order.compare(0, 9, "pullback ") == 0);
+    CHECK(r.residuePullGuid == 0x101 && r.residuePullEntry == 6212 && r.packRepulls == 1);
+    OrderRefused(r, order, "unreachable: The tank could not start moving to a firing position for the pull");
+    CHECK(r.residueOutOfReach.count(0x101) == 1 && r.packRepulls == 0);
+    CHECK(r.state == State::Running && r.step == 0);
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running && Has(r.note, "pack cleared"));
+}
+
+// A spawn-only hold has its own bound (kSpawnHoldMs): an exact-matched spawn of the row's own unit rows that the fight
+// never engaged holds the row for 60 s, then the row clears and names its entry and spawn id.
+static void TestUnengagedSpawnHoldIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.stepPackSpawns = {Spawn(0x201, 6212)};
+    for (int i = 0; i < 59; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.step == 0 && r.state == State::Running);
+    }
+    CHECK(Has(r.note, "of its own spawn stand alive") && Has(r.note, "6212 spawn 513"));
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running && Has(r.note, "pack cleared"));
+    CHECK(Has(r.note, "6212 spawn 513") && Has(r.note, "never engaged"));
+}
+
+// A patrol-role matched spawn the patroller read never lists (its loop runs beyond kPatrolSeeYd) and a spawn the pull
+// read classifies as Left never hold the row: dev clears both at once.
+static void TestPatrolAndLeftSpawnsNeverHold()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepPackSpawns = {Spawn(0x201, 6212, true, "patrol")};
+        Tick(r, f);
+        CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
+    }
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        PackSpawnFact left = Spawn(0x202, 6212);
+        left.readLeft = true;
+        f.stepPackSpawns = {left};
+        Tick(r, f);
+        CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
+    }
+}
+
+// A fought survivor keeps round 2's bounded pull-and-pause path while an unfought spawn of the row stands: the spawn
+// bound never cuts a row its own fight still holds, and the note names both the unit and the spawn.
+static void TestFoughtSurvivorKeepsThePauseWithItsSpawnNamed()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212, 6234}), Step(PlanStepKind::Move, 60.0f)};
+    {
+        Run r = Start(&plan);
+        r.stepOwnFought.insert(0x101);
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212, 8)};
+        f.stepPackSpawns = {Spawn(0x201, 6234)};
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 9, "pullback ") == 0);
+        CHECK(r.step == 0 && r.packRepulls == 1);
+        CHECK(Has(r.note, "6212") && Has(r.note, "8%"));
+        CHECK(Has(r.note, "6234 spawn 513"));
+    }
+    {
+        Run r = Start(&plan);
+        r.stepOwnFought.insert(0x101);
+        r.packRepulls = 3;
+        Facts f = Party(0);
+        f.packClearRepulls = 3;
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212, 8)};
+        f.stepPackSpawns = {Spawn(0x201, 6234)};
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(Has(r.note, "pack left alive") && Has(r.note, "8%") && Has(r.note, "0x0000000000000101"));
+    }
+}
+
+// The out-of-combat ceiling of a step with a hold still active names what the hold waits for: the entry, handle and
+// health of the unit, and the entry and spawn id of its own spawn (a pause that says only "300 s" hides both).
+static void TestIdleCeilingPauseNamesTheHold()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearRepulls = 3;
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x101, 6212, 8)};
+    f.stepPackSpawns = {Spawn(0x201, 6234)};
+    r.stepIdleMs = kStepIdleCapMs; // this tick's dt takes it past the ceiling
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0);
+    CHECK(Has(r.note, "took more than 300 s out of combat"));
+    CHECK(Has(r.note, "6212") && Has(r.note, "8%") && Has(r.note, "0x0000000000000101"));
+    CHECK(Has(r.note, "6234 spawn 513"));
 }
 
 // The wait cap: kPatrolWaitMs (60 s), or the row's timeout_s when that is shorter.
@@ -46694,6 +46867,12 @@ int main()
     TestUnresolvedOwnUnitIsGoneForTheHold();
     TestHoldPullsTheSurvivorThenPauses();
     TestATrapAloneDoesNotHoldThePullRow();
+    TestResidueOutOfReachUnitNeverHolds();
+    TestHoldPullRefusedUnreachableLeavesItForTheStep();
+    TestUnengagedSpawnHoldIsBounded();
+    TestPatrolAndLeftSpawnsNeverHold();
+    TestFoughtSurvivorKeepsThePauseWithItsSpawnNamed();
+    TestIdleCeilingPauseNamesTheHold();
     TestGroundUnitAboveTheBandIsUnchanged();
     TestAirborneFloorAskedOnlyAboveTheBand();
     TestPullStepWaitsForItsOwnPatrolAtTheFarEnd();

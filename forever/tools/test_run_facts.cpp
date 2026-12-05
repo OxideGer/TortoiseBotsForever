@@ -293,7 +293,7 @@ public:
             fx::PackSpawnFact s;
             s.spawnId = std::uint32_t(m.handle);
             s.entry = m.entry;
-            s.role = "pack";
+            s.role = m.ownWaypoint ? "patrol" : "pack";
             s.alive = m.spawnLoaded && m.alive;
             s.guid = m.spawnLoaded ? m.handle : 0;
             s.hostile = m.spawnLoaded;
@@ -788,6 +788,40 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             failures.push_back("pack spawns: a respawn-pending spawn reads dead, an unloaded spawn stays unread");
         else
             std::printf("pack spawns: alive read, respawn pending read dead, unloaded spawn unread: ok\n");
+    }
+    // the pull read's verdicts on the row's own spawns: a spawn the read classifies as Left is flagged (the pack hold
+    // must not wait on a row dev clears at once), and a patrol-role spawn keeps its role for the hold's exclusion
+    {
+        ScriptWorld w;
+        Run r = Start(plan);
+        r.step = firstPull;
+        w.Prepare(r);
+        w.x = plan->steps[firstPull].x; w.y = plan->steps[firstPull].y; w.z = plan->steps[firstPull].z;
+        std::uint32_t const entry = plan->steps[firstPull].entries.empty() ? 11318 : plan->steps[firstPull].entries.front();
+        Mob left;
+        left.handle = 5004; left.entry = entry; left.x = w.x + 38.0f; left.y = w.y; left.z = w.z;
+        left.packSpawn = true;
+        Mob far;
+        far.handle = 5005; far.entry = entry; far.x = w.x + 25.0f; far.y = w.y; far.z = w.z;
+        far.ownWaypoint = true; far.packSpawn = true;
+        w.mobs = { left, far };
+        Facts f;
+        fx::LeadView lead; lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = true; lead.mapId = plan->map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        bool leftFlag = false, patrolRole = false;
+        for (PackSpawnFact const& s : f.stepPackSpawns)
+        {
+            if (s.guid == 5004)
+                leftFlag = s.readLeft;
+            if (s.guid == 5005)
+                patrolRole = s.role == "patrol";
+        }
+        if (f.stepPackSpawns.size() != 2 || !leftFlag || !patrolRole)
+            failures.push_back("pack spawns: a spawn the read lists as Left is flagged, a patrol-role spawn keeps its role");
+        else
+            std::printf("pack spawns: Left flag and patrol role read: ok\n");
     }
     // the lead floor and the lead's facts
     {

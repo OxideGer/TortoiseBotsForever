@@ -620,6 +620,9 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
     }
     float packNearestYd = -1.0f;
     float const marginYd = f.packClearMarginYd;
+    // The creatures this read classified as Left: a matched spawn of the row's among them is not the row's to pull,
+    // and the pack hold must not wait on it (a row dev clears at once would wait out the spawn bound).
+    std::unordered_set<std::uint64_t> leftHandles;
     auto addPatroller = [&](CreatureObs const& c, float fromPoint, PullReadIn const& read)
     {
         bool const spawnOwned = marginYd > 0.0f && SpawnOwned(read, step.radius);
@@ -706,6 +709,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
                     addPatroller(c, fromPoint, read);
                     continue;
                 case PullRead::Left:
+                    leftHandles.insert(c.handle);
                     if (packNearestYd < 0.0f || fromPoint < packNearestYd)
                     {
                         packNearestYd = fromPoint;
@@ -782,6 +786,11 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         if (f.units.size() < kMaxListed)
             f.units.push_back(u);
     }
+    // A matched spawn whose creature this read classified as Left is not the row's to pull. Facts are rebuilt every
+    // tick, so the flag is set here and never sticks from an earlier read.
+    for (PackSpawnFact& s : f.stepPackSpawns)
+        if (s.guid && leftHandles.count(s.guid))
+            s.readLeft = true;
     (void)toPoint;
 }
 
