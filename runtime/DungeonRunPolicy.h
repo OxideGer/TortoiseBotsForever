@@ -27753,9 +27753,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                                       (rezzerSees ? "yes" : "no")
                                 : std::string()) + ")";
                     SummonRevived(r, f, order);
-                    // The dead lead (#904): a resurrector with the spell's mana raises it before anything else, and the
-                    // run names that step of the recovery. The short-of-mana case keeps the "drinks first" note.
-                    if (!f.leadAlive && verdict.verdict == Verdict::Hold && !r.leadReviveEvent)
+                    // The dead lead (#904), bot-led runs only: a resurrector with the spell's mana raises it before
+                    // anything else, and the run names that step of the recovery. The short-of-mana case keeps the
+                    // "drinks first" note.
+                    if (!f.leadAlive && f.players.empty() && verdict.verdict == Verdict::Hold && !r.leadReviveEvent)
                     {
                         r.leadReviveEvent = true;
                         Run::EventNote event;
