@@ -39,6 +39,7 @@ import (
 	"tortoise-observability/internal/lanes"
 	"tortoise-observability/internal/live"
 	zoneproject "tortoise-observability/internal/map"
+	"tortoise-observability/internal/mapart"
 	"tortoise-observability/internal/mapdir"
 	"tortoise-observability/internal/mechanics"
 	"tortoise-observability/internal/metrics"
@@ -188,6 +189,9 @@ func main() {
 	// Optional folder of real game-map pictures (turtle-agent `minimap-extract` output) for the Commanders tab maps. Never part of the
 	// repository: the owner's own extracted assets. Unset: the maps keep their plain grid.
 	mapDirRaw := flag.String("map-dir", getEnv("TBDASH_MAP_DIR", ""), "Optional folder of map pictures (<id>.png + <id>.json from `turtle-agent minimap-extract`) drawn under the Commanders tab maps (env TBDASH_MAP_DIR)")
+	// Optional world-map folder for the World map tab: <map id>.json manifests, their PNG tiles, world.json and the two zone files,
+	// all produced by forever-agent's tools/mapart/export_mapart.py from your own client. Read-only and off by default.
+	mapArtDirRaw := flag.String("map-art-dir", getEnv("TBDASH_MAP_ART_DIR", ""), "Optional folder of pre-baked world-map pictures (<map id>.json, PNG tiles, world.json, zones.json) for the World map tab (env TBDASH_MAP_ART_DIR; empty = the tab explains how to make one)")
 	// The run summaries the module's run trace recorder writes (`.bot trace`, AiPlayerbot.RunTrace.Dir under LogsDir). Read-only.
 	// Unset: look in the usual places (logs/traces, traces) next to where the daemon runs, and keep looking until one exists.
 	traceDir := flag.String("trace-dir", getEnv("TBDASH_TRACE_DIR", ""), "Folder of run trace summaries (<run>.summary.json) for the Dungeon runs tab; the module's AiPlayerbot.RunTrace.Dir (env TBDASH_TRACE_DIR)")
@@ -549,6 +553,14 @@ func main() {
 		agentMaps = nil
 	} else if agentMaps != nil {
 		log.Printf("[AgentMaps] run maps served from %s (at most %d files, %d MiB each)", agentMaps.Root(), agentmaps.MaxFiles, agentmaps.MaxFileSize>>20)
+	}
+
+	mapArt, err := mapart.New(*mapArtDirRaw)
+	if err != nil {
+		log.Printf("[WorldMap] ignoring the map art folder %q: %v", *mapArtDirRaw, err)
+		mapArt = nil
+	} else if mapArt != nil {
+		log.Printf("[WorldMap] map art served from %s", mapArt.Root())
 	}
 
 	// Dungeon and raid plans (the run leader's ai_dungeon_* rows, read-only, cached) for the map's plan layer, and the boss
@@ -1125,6 +1137,9 @@ func main() {
 	// is off by default: the list then answers 200 with enabled=false (the page hides the tab) and every file 404s.
 	mux.HandleFunc(agentmaps.ListPrefix, requireAuth(agentMaps.HandleList))
 	mux.HandleFunc(agentmaps.FilePrefix, requireAuth(agentMaps.HandleFile))
+	// World map (--map-art-dir): the optional art manifests, their pictures and the world/zone files, behind the same login.
+	// Without the folder every route answers 404 with a one-line reason and the tab explains how to make one.
+	mapart.Register(mux, requireAuth, mapArt)
 
 	mux.HandleFunc("/api/v1/server-info", requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		if info := store.ServerInfo(); info != nil {

@@ -218,6 +218,17 @@ int main()
         ++checks;
     }
 
+    // 9. A bot in a player's setup (a real-player group, a real-player master, or a `.tb run`) stays out of bot-vs-bot duels; a free
+    //    world bot with none of the three keeps the duel flavour.
+    {
+        assert(BotsMayDuel(false, false, false));
+        assert(!BotsMayDuel(true, false, false));
+        assert(!BotsMayDuel(false, true, false));
+        assert(!BotsMayDuel(false, false, true));
+        assert(!BotsMayDuel(true, true, true));
+        ++checks;
+    }
+
     std::printf("PASS: test_capital_errands_policy (%d checks, 0 failed)\n", checks);
     return 0;
 }

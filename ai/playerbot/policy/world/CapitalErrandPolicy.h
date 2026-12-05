@@ -216,5 +216,14 @@ inline bool ShouldAcceptBotDuel(
            (challengerIsMaster || botHealthPct >= 90);
 }
 
+// Bots that belong to a player's setup keep out of bot-vs-bot duels: one grouped with a real player, one commanded by a real player
+// (its master), or one driven by a `.tb run`. Such a bot neither challenges another bot nor accepts a bot's challenge, so a test party
+// being geared or lined up cannot be pulled into a duel (the equips read as in-combat and the setup stalls). A real player may still
+// challenge the bot. A free world bot with none of the three keeps the duel flavour.
+inline bool BotsMayDuel(bool groupedWithRealPlayer, bool commandedByRealPlayer, bool inRun)
+{
+    return !(groupedWithRealPlayer || commandedByRealPlayer || inRun);
+}
+
 } // namespace world
 } // namespace TortoiseBots

@@ -95,7 +95,7 @@ def check(loot=LOOT, kit=KIT, equip_action=EQUIP_ACTION, moved_src=HOST_MOVED):
     equip = function(kit, "bool HandleEquip(")
     swap_at = equip.find("bot->SwapItem(fresh->GetPos(), swapDest)")
     main_at = equip.find("tbhost::loot::NoteBagItem(bot, displacedGuid)")
-    off_at = equip.find("tbhost::loot::NoteBagItem(bot, displacedOffGuid)")
+    off_at = equip.find("tbhost::loot::NoteBagItem(bot, offhandBeforeGuid)")
     if swap_at < 0 or main_at < 0 or off_at < 0 or not swap_at < main_at or not swap_at < off_at:
         raise AssertionError("HandleEquip must note the displaced piece and off-hand after Player::SwapItem")
 
@@ -130,7 +130,7 @@ class ItemPushMemoWiring(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check(kit=KIT.replace("tbhost::loot::NoteBagItem(bot, displacedGuid);", ";"))
         with self.assertRaises(AssertionError):
-            check(kit=KIT.replace("tbhost::loot::NoteBagItem(bot, displacedOffGuid);", ";"))
+            check(kit=KIT.replace("tbhost::loot::NoteBagItem(bot, offhandBeforeGuid);", ";"))
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace TortoiseBots
@@ -76,8 +77,10 @@ struct Config
     bool fightForward = true;
     bool lightRest = true;
     bool reviveRouteReturn = true;
-    std::uint32_t routeReturnStallSec = 30;
-    float routeReturnFarYd = 60.0f;
+    std::uint32_t routeReturnStallSec = 60;
+    float routeReturnFarYd = 30.0f;
+    float moveReachYd = 150.0f;             // AiPlayerbot.ReactDistance: one `walk`'s own far limit
+    std::uint32_t routeReturnFightCeilingSec = 120;
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
     float packClearMarginYd = 0.0f;
@@ -94,14 +97,29 @@ struct Config
     bool standClearance = false;
     bool standDiscipline = false;
     bool walkBackRescue = true;
+    bool stallGuards = false;
     bool aggroEstimate = false;
     std::uint32_t aggroCeiling = 0;
     bool aggroWalkRing = false;
+    // The automatic crowd control (AiPlayerbot.DungeonRunAutoCc): the run marks the pack from the families the party
+    // knows when the pull brings more than autoCcAbove bodies; the fear families only with autoCcRisky.
+    bool autoCc = false;
+    std::uint32_t autoCcAbove = 2;
+    bool autoCcRisky = false;
+    // AiPlayerbot.DungeonRunSwim: the run's moves may swim (MoveMaySwim, the swim rule of TbRunLiquid.h).
+    bool swim = false;
+    // The pull's healer mana gate (AiPlayerbot.DungeonRunPullHealerMana / ...AfterDeath / ...WaitSec / ...Floor):
+    // the line a healer must reach before a pull, the higher line after a death, how long the rest is held and the floor
+    // under which the run pauses instead of pulling.
+    std::uint32_t pullHealerMana = 40;
+    std::uint32_t pullHealerManaAfterDeath = 70;
+    std::uint32_t pullHealerWaitSec = 90;
+    std::uint32_t pullHealerFloor = 20;
 };
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
-// run on facts it never gets): the firing stand, the pull-aggro estimate, crowd control, totem focus, the aura-gated skip, the respawn nest,
-// the straggler pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
+// run on facts it never gets): the firing stand, the pull-aggro estimate, totem focus, the aura-gated skip, the respawn nest, the straggler
+// pull, the rez hold, loot free-for-all, the dry walk, the rescue and return teleports (GM powers: walk-back rescue, teleport return,
 // the revive stand-still hold) and the raid sub-rules (a raid run sets raid.on in RollUpRaid; everything under it but the facts is forced off).
 inline void ApplyConfig(Facts& f, Config const& c)
 {
@@ -110,6 +128,8 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.reviveRouteReturn = c.reviveRouteReturn;
     f.routeReturnStallMs = c.routeReturnStallSec * 1000u;
     f.routeReturnFarYd = c.routeReturnFarYd;
+    f.moveReachYd = c.moveReachYd;
+    f.routeReturnFightCeilingMs = c.routeReturnFightCeilingSec * 1000u;
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
     f.packClearMarginYd = c.packClearMarginYd;
@@ -117,8 +137,13 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.linkedDeath = c.linkedDeath;
     f.nearWipeStopCount = DungeonRun::NearWipeStopCount(false, c.nearWipeStopParty, c.nearWipeStop);
     f.nearWipeStopWindowMs = c.nearWipeStopMinutes * 60000u;
+    f.swim = c.swim;
     // on here: the pull's healer gate (WC run 8: the tank died first, out of its healer's reach) and the respawn-aware walk back's pull cap
     f.healerPullGate = true;
+    f.pullHealerMana = c.pullHealerMana;
+    f.pullHealerManaAfterDeath = c.pullHealerManaAfterDeath;
+    f.pullHealerWaitMs = c.pullHealerWaitSec * 1000u;
+    f.pullHealerFloor = c.pullHealerFloor;
     f.walkBackPullCap = kWalkBackPullCap;
     // The rescue switches: read from the conf every tick (a reload switches them mid-run).
     f.stragglerPull = c.stragglerPull;
@@ -127,12 +152,14 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.standClearance = c.standClearance;
     f.standDiscipline = c.standDiscipline;
     f.walkBackRescue = c.walkBackRescue;
+    f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
     f.aggroWalkRing = c.aggroEstimate && c.aggroWalkRing;
+    f.autoCc = c.autoCc;
+    f.autoCcAbove = c.autoCcAbove;
+    f.autoCcRisky = c.autoCc && c.autoCcRisky;
     // forced off (no reader ported, or a feature this host does not carry out)
     f.standPullPreCc = false;
-    f.autoCc = false;
-    f.autoCcRisky = false;
     f.totemFocus = false;
     f.auraGatedTargets = false;
     f.packFocusSparesTacticUnits = false;
@@ -142,6 +169,53 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.lootFfaOn = false;
     f.rezHold = false;
     f.botKeysForPlayers = false;
+}
+
+// ---- the run cc families a class knows ----
+// WoW class ids (SharedDefines.h CLASS_*): the pure half carries no core header.
+constexpr std::uint8_t kClassPaladin = 2;
+constexpr std::uint8_t kClassHunter = 3;
+constexpr std::uint8_t kClassRogue = 4;
+constexpr std::uint8_t kClassPriest = 5;
+constexpr std::uint8_t kClassWarlock = 9;
+constexpr std::uint8_t kClassDruid = 11;
+
+template <class KnowsSpell, class Spell, std::size_t N>
+inline bool KnowsAnyRunCcSpell(KnowsSpell const& knows, Spell const (&spells)[N])
+{
+    for (Spell spell : spells)
+        if (knows(spell))
+            return true;
+    return false;
+}
+
+// The run cc families a class carries besides Polymorph: a family only while the bot has learned one of its ranks. The
+// mage's Polymorph is MemberFact::polymorph (MemberCc adds it), so a mage carries no bit here; a class with no run
+// family of its own (warrior, shaman, ...) carries none.
+template <class KnowsSpell>
+inline std::uint32_t KnownRunCcForClass(std::uint8_t cls, KnowsSpell const& knows)
+{
+    using DungeonRun::CcBit;
+    using DungeonRun::CcFamily;
+    switch (cls)
+    {
+        case kClassPriest:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kShackleUndeadSpells) ? CcBit(CcFamily::Shackle) : 0u;
+        case kClassWarlock:
+            return (KnowsAnyRunCcSpell(knows, DungeonRun::kBanishSpells) ? CcBit(CcFamily::Banish) : 0u) |
+                (KnowsAnyRunCcSpell(knows, DungeonRun::kFearSpells) ? CcBit(CcFamily::Fear) : 0u);
+        case kClassRogue:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kSapSpells) ? CcBit(CcFamily::Sap) : 0u;
+        case kClassDruid:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kHibernateSpells) ? CcBit(CcFamily::Hibernate) : 0u;
+        case kClassHunter:
+            return (KnowsAnyRunCcSpell(knows, DungeonRun::kFreezingTrapSpells) ? CcBit(CcFamily::FreezingTrap) : 0u) |
+                (KnowsAnyRunCcSpell(knows, DungeonRun::kScareBeastSpells) ? CcBit(CcFamily::ScareBeast) : 0u);
+        case kClassPaladin:
+            return KnowsAnyRunCcSpell(knows, DungeonRun::kRepentanceSpells) ? CcBit(CcFamily::Repentance) : 0u;
+        default:
+            return 0u;
+    }
 }
 
 // ---- guid handles ----
@@ -363,6 +437,8 @@ struct CreatureObs
     bool hostile = true;
     bool stealthed = false;
     bool evading = false;
+    // Running from the fight at low health (UNIT_STATE_FLEEING, or a flee / seek-assistance motion): UnitFact::fleeing.
+    bool fleeing = false;
     bool attackable = true;
     bool selectable = true;
     bool caster = false;
@@ -386,6 +462,102 @@ using GroundFn = std::function<bool(CreatureObs const&, float& groundZ)>;
 inline float Dist3(float ax, float ay, float az, float bx, float by, float bz)
 {
     return ai::PlanDistance(ax, ay, az, bx, by, bz);
+}
+
+// ---- the fear families' room (UnitFact::fleeRoomYd) ----
+// A living creature the glue's nearby scan found around the step point (before the pull) or the lead bot (in a fight):
+// any entry, where it stood and, when it has a database spawn, where that spawn is. The room's only source.
+struct NearbyObs
+{
+    std::uint64_t handle = 0;
+    std::uint32_t entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    // A DB spawn (CreatureData): the pack's own members are the creatures spawned inside the step's radius
+    // (kSpawnOwnTolYd, the pull read's rule), not every creature of its entry (two adjacent packs may share one).
+    bool hasSpawn = false;
+    float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
+};
+
+// The 3D distance from a unit to the nearest creature `nearby` lists that is none of its own pack (`own`), and never the
+// unit itself. -1: the scan found none that is not its pack, which is the full scan radius of open space or more.
+inline float FleeRoomYd(UnitFact const& unit, std::vector<NearbyObs> const& nearby,
+    std::function<bool(NearbyObs const&)> const& own)
+{
+    float best = -1.0f;
+    for (NearbyObs const& other : nearby)
+    {
+        if (!other.handle || other.handle == unit.guid || own(other))
+            continue;
+        float const yd = Dist3(other.x, other.y, other.z, unit.x, unit.y, unit.z);
+        if (best < 0.0f || yd < best)
+            best = yd;
+    }
+    return best;
+}
+
+// The unit's room to run: read only while the automatic crowd control's risky key is on, the nearby scan answered this
+// tick and a fear family fits the unit (Fear works on every creature type, Scare Beast on beasts). A read with no other
+// pack in it is open room, so the policy's 35 yd threshold passes. -1 otherwise: no fear family is picked.
+inline float FearRoomFor(Facts const& f, UnitFact const& unit, std::vector<NearbyObs> const& nearby,
+    std::function<bool(NearbyObs const&)> const& own, bool read)
+{
+    using DungeonRun::CcBit;
+    using DungeonRun::CcFamily;
+    if (!f.autoCc || !f.autoCcRisky || !read)
+        return -1.0f;
+    bool const fear = DungeonRun::CcFits(CcFamily::Fear, unit.creatureType) && !(unit.ccImmune & CcBit(CcFamily::Fear));
+    bool const scare = DungeonRun::CcFits(CcFamily::ScareBeast, unit.creatureType) && !(unit.ccImmune & CcBit(CcFamily::ScareBeast));
+    if (!fear && !scare)
+        return -1.0f;
+    float const room = FleeRoomYd(unit, nearby, own);
+    return room >= 0.0f ? room : 1000.0f;   // nothing else stands near: the scan's radius of open space at least
+}
+
+// The room of a pull step's units: its pack is the creatures the step already reads plus every creature whose database
+// spawn lies within its radius (kSpawnOwnTolYd): two adjacent packs of one entry stay apart, so the second one closes
+// the room. A pack member that walked away is still the step's own (its spawn says so).
+inline void FillFleeRoomForPack(Facts& f, float x, float y, float z, float radius, std::vector<NearbyObs> const& nearby,
+    bool read)
+{
+    if (!f.autoCc || !f.autoCcRisky)
+        return;
+    std::unordered_set<std::uint64_t> pack;
+    for (std::vector<UnitFact> const* const list : {&f.units, &f.patrollers, &f.packResidue})
+        for (UnitFact const& u : *list)
+            pack.insert(u.guid);
+    auto const own = [&pack, x, y, z, radius](NearbyObs const& other)
+    {
+        if (pack.count(other.handle))
+            return true;
+        return other.hasSpawn && Dist3(other.spawnX, other.spawnY, other.spawnZ, x, y, z) <= radius + DungeonRun::kSpawnOwnTolYd;
+    };
+    for (UnitFact& u : f.units)
+        u.fleeRoomYd = FearRoomFor(f, u, nearby, own, read);
+}
+
+// The room of the fight's attackers: every unit the fight already reads is its pack (engaged, attacking a party bot,
+// kill-first, holding the lead), so only a creature the fight does not hold closes it. A candidate whose whole 35 yd
+// around it the scan did not cover keeps -1: a pack just past the scan's edge is no clearance.
+inline void FillFleeRoomForFight(Facts& f, float x, float y, float z, float scanRadius,
+    std::vector<NearbyObs> const& nearby, bool read)
+{
+    if (!f.autoCc || !f.autoCcRisky)
+        return;
+    std::unordered_set<std::uint64_t> pack;
+    for (UnitFact const& u : f.engagedUnits)
+        pack.insert(u.guid);
+    for (UnitFact const& u : f.partyAttackers)
+        pack.insert(u.guid);
+    for (UnitFact const& u : f.killFirst)
+        pack.insert(u.guid);
+    for (DungeonRun::LeadAttackerFact const& u : f.leadAttackers)
+        pack.insert(u.guid);
+    auto const own = [&pack](NearbyObs const& other) { return pack.count(other.handle) != 0; };
+    for (UnitFact& u : f.partyAttackers)
+    {
+        bool const covered = Dist3(u.x, u.y, u.z, x, y, z) + DungeonRun::kRunCcFleeRoomYd <= scanRadius;
+        u.fleeRoomYd = covered ? FearRoomFor(f, u, nearby, own, read) : -1.0f;
+    }
 }
 
 // The boss step's own spawn row (nearest to the step's point) looked up by spawn id: loaded creature, or not loaded.
@@ -457,6 +629,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.z = c.z;
         u.hostile = c.hostile;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
         u.spawnOwned = spawnOwned;
         u.spawnYd = read.spawnYd;
         f.patrollers.push_back(u);
@@ -553,6 +726,14 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.hostile = c.hostile;
         u.stealthed = c.stealthed;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
+        // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
+        // percentage math exact, and -1 (not read) stays no health at all.
+        if (c.healthPct >= 0.0f)
+        {
+            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.maxHealth = 100;
+        }
         u.creatureType = c.creatureType;
         u.normalRank = c.normalRank;
         u.caster = c.caster;
@@ -881,10 +1062,12 @@ struct EngagedObs
     float distLead = 0.0f;
     bool attackable = true;
     bool evading = false;
+    bool fleeing = false;           // UNIT_STATE_FLEEING or a flee / seek-assistance motion (UnitFact::fleeing)
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
     bool caster = false;
+    bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
     bool normalRank = false;
     std::uint32_t level = 0;
@@ -905,6 +1088,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.engaged = true;
     u.attackable = e.attackable;
     u.evading = e.evading;
+    u.fleeing = e.fleeing;
     u.health = e.health;
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
@@ -919,17 +1103,57 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     return u;
 }
 
+// A critter (creature type critter) or a one-hp ambient creature (a rat, a roach): no objective, cannot win a fight, and
+// the bots' own combat AI leaves it alone. It is never an engaged unit, and a combat flag it holds alone is no fight: the
+// flag would otherwise run the fight ceiling to its pause while nothing the party cares about is left alive.
+inline bool AmbientUnit(EngagedObs const& e)
+{
+    return e.creature && (e.creatureType == DungeonRun::kCreatureCritter || e.maxHealth == 1);
+}
+
+// One bot's combat partners as the glue read them: whether the bot (or its pet) carries the combat flag, whether a partner
+// was read at all, and whether every partner read is an ambient unit. `allAmbient` starts true: a read with no partner is
+// answered by `read`.
+struct CombatPartners
+{
+    bool inCombat = false;
+    bool read = false;
+    bool allAmbient = true;
+};
+
+// True when the party is in combat and every partner read on every in-combat bot is an ambient unit: the flag is the
+// critter's, not the party's fight. An in-combat bot whose partners were not read keeps the fight (a cut or unread set may
+// hide a real enemy), and a bot that is not in combat adds nothing.
+inline bool CritterOnlyCombat(std::vector<CombatPartners> const& bots)
+{
+    bool any = false;
+    for (CombatPartners const& b : bots)
+    {
+        if (!b.inCombat)
+            continue;
+        any = true;
+        if (!b.read || !b.allAmbient)
+            return false;
+    }
+    return any;
+}
+
 // The fight reads of one tick, as plain lists: the engaged units (one entry each), the fight's own units resolved by the glue and the plan's kill_first.
 // A read is full only when the glue visited every candidate (CombatBudget: `complete`) and listed every unit it found (kMaxListed): a cut read may have
 // missed an attackable enemy, and the rules that let a fight go (UnattackableOnlyFight, the member drops) require every engaged enemy read. A cut read
 // therefore sets neither engagedRead nor the stale flag (`staleCombat` is what lets the run treat a fight as kept on by nothing); it keeps the units it
-// did see for the notes.
+// did see for the notes. Ambient units (AmbientUnit) are dropped from every list: they are no engaged unit, and their place in the list cap is not
+// theirs. `critterOnlyCombat` (CritterOnlyCombat, a full read) says every combat partner the party has is such a unit: the combat flags are cleared,
+// and the run leaves the fight instead of running its ceiling to a pause over a critter.
 inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<EngagedObs> const& engaged,
-    std::vector<DungeonRun::OwnUnitFact> const* ownFight, std::size_t* cut, bool complete = true)
+    std::vector<DungeonRun::OwnUnitFact> const* ownFight, std::size_t* cut, bool complete = true,
+    bool critterOnlyCombat = false)
 {
     bool listedAll = true;
     for (EngagedObs const& e : engaged)
     {
+        if (AmbientUnit(e))
+            continue;
         if (f.engagedUnits.size() >= kMaxListed)
         {
             if (cut)
@@ -942,9 +1166,17 @@ inline void ReadFightFacts(Facts& f, ai::DungeonPlan const* plan, std::vector<En
     bool const full = complete && listedAll;
     f.engagedRead = full;
     f.staleCombat = full && f.engagedUnits.empty();
+    if (critterOnlyCombat && full)
+    {
+        f.anyInCombat = false;
+        f.leadInCombat = false;
+        f.staleCombat = false;
+        for (MemberFact& m : f.members)
+            m.inCombat = false;
+    }
     if (plan && !plan->killFirst.empty())
         for (EngagedObs const& e : engaged)
-            if (plan->KillFirstRank(e.entry) >= 0)
+            if (!AmbientUnit(e) && plan->KillFirstRank(e.entry) >= 0)
             {
                 UnitFact u = EngagedFact(e);
                 u.hostile = true;
@@ -975,6 +1207,8 @@ struct ObjectObs
 {
     bool found = false;             // a spawned object of the step's entry within the search radius of the step's point
     std::uint32_t coreState = 1;
+    // The object's own type is GAMEOBJECT_TYPE_DOOR: only then does its active state mean a door already stands open.
+    bool door = false;
     // "Not found" is authoritative only when the search could have found it: the lead alive, in the world on the plan's map, the step's point within
     // ReactDistance of it (the by-entry search covers only that) and the point's grid loaded. An unreadable read never counts as gone.
     bool readable = false;
@@ -983,6 +1217,7 @@ struct ObjectObs
 inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 {
     f.objectReadable = o.readable;
+    f.objectIsDoor = o.found && o.door;
     if (o.found)
         f.objectState = PlanObjectState(o.coreState);
 }
@@ -1183,6 +1418,14 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.hostile = c.hostile;
         u.stealthed = c.stealthed;
         u.evading = c.evading;
+        u.fleeing = c.fleeing;
+        // The step read gives a percentage (CreatureObs::healthPct), not hit points: 0-100 keeps the policy's own
+        // percentage math exact, and -1 (not read) stays no health at all.
+        if (c.healthPct >= 0.0f)
+        {
+            u.health = static_cast<std::uint32_t>(c.healthPct);
+            u.maxHealth = 100;
+        }
         u.creatureType = c.creatureType;
         u.normalRank = c.normalRank;
         u.caster = c.caster;
@@ -1231,6 +1474,8 @@ public:
     virtual bool OwnBoss(ai::PlanStep const& step, OwnBossObs& out) = 0;
     // The matched spawns of the boss entry on the map; false = none known.
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
+    // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
+    virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -1238,9 +1483,21 @@ public:
     virtual bool GroundUnder(CreatureObs const& c, float stepZ, float& groundZ) = 0;
     // Living hostile creatures within `range` of the lead (not pets), for the fight-forward read.
     virtual void HostilesNear(float range, std::vector<ForwardObs>& out) = 0;
+    // The living creatures not friendly to the lead within `range` of a point (any entry), each with its place: the fear
+    // families' room (one scan, only with both crowd-control keys on). False = not read (no map, or an unloaded grid): the
+    // room stays unread and no fear family is picked. A cut list is not read either (a missing creature could be the near
+    // one); the world counts it in FactsReport::listsCut.
+    virtual bool NearbyHostiles(float /*x*/, float /*y*/, float /*z*/, float /*range*/, std::vector<NearbyObs>& /*out*/) { return false; }
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
+    // A gossip row's door: the nearest spawned game object of `entry` within `radius` yd of x,y,z (the door may stand
+    // farther from the talk's point than a row's own object's 5 yd; Shadowfang Keep's courtyard). Same readability.
+    virtual ObjectObs ObjectNear(std::uint32_t /*entry*/, float /*x*/, float /*y*/, float /*z*/, float /*radius*/)
+    {
+        NotKnown("objectState");
+        return ObjectObs();
+    }
     virtual void ClearHostiles(float /*range*/, std::vector<ClearObs>& /*out*/) { NotKnown("clearUnits"); }
     virtual bool TaskBags(ai::PlanStep const& /*step*/, TaskView& /*out*/) { NotKnown("carrier"); return false; }
     // WC: a hold step done by instance data (the row's `entry` is the data id: CWC_TYPE_DISCIPLE and the like).
@@ -1261,6 +1518,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
     {
         PathObs const path = w.PathFromLead(run.anchorX, run.anchorY, run.anchorZ);
         f.anchorPathRead = true;
+        f.anchorPathYd = path.lengthYd;
         float const offset = Dist3(path.endX, path.endY, path.endZ, run.anchorX, run.anchorY, run.anchorZ);
         // RemoteCommander::kMaxMoveEndOffset is 3 yd; a path that could not be read is "not reachable".
         f.anchorReachable = path.valid && !path.noPath && (path.incomplete || offset <= 3.0f);
@@ -1285,11 +1543,21 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Boss:
         {
             bool const boss = step->kind == ai::PlanStepKind::Boss;
+            if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)
+            {
+                std::uint32_t cycleMs = 0;
+                w.BossPatrol(*step, cycleMs);
+                f.bossPatrolRead = true;
+                f.bossPatrolCycleMs = cycleMs;
+            }
             if (boss && run.bossSearchWanted && ownStep)
             {
                 std::vector<BossSpawnObs> list;
+                // The host knows no spawn row of his at all (a script summons him): the instance was not searched for
+                // him, and the run's note says so. The empty list reads as "nothing found", which the run handles as
+                // absent (a plan row that must not be waived keeps it paused).
                 if (!w.BossSpawns(*step, list))
-                    w.NotKnown("bossSearchNoSpawn");
+                    f.bossSearchNoSpawn = true;
                 ReadBossSearch(f, *step, list);
             }
             if (!f.seen)
@@ -1322,6 +1590,14 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 w.NotKnown("bossOwnDead");
             GroundFn ground = [&](CreatureObs const& o, float& z) { return w.GroundUnder(o, step->z, z); };
             ReadStepCreatures(f, run, *step, toPoint, creatures, own, ground);
+            // The fear families' room before the pull: one scan of every creature near the step point (any entry), so a
+            // pack of another entry inside 35 yd of a unit closes the room while its own pack never does.
+            if (step->kind == ai::PlanStepKind::Pull && f.autoCc && f.autoCcRisky && !f.units.empty())
+            {
+                std::vector<NearbyObs> nearby;
+                bool const read = w.NearbyHostiles(step->x, step->y, step->z, step->radius + kRunCcFleeRoomYd + 1.0f, nearby);
+                FillFleeRoomForPack(f, step->x, step->y, step->z, step->radius, nearby, read);
+            }
             break;
         }
         case ai::PlanStepKind::Move:
@@ -1402,6 +1678,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         case ai::PlanStepKind::Open:
         case ai::PlanStepKind::UseItem:
         {
+            // An open's object is its door: the run counts the step done when it reads open already.
+            if (step->kind == ai::PlanStepKind::Open && !step->openProof)
+                ReadWaitObject(f, w.ObjectAt(*step));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;
@@ -1418,6 +1697,11 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         }
         case ai::PlanStepKind::Gossip:
         {
+            // The door the talk opens: looked up by entry within kPlanDoorSearchYd of the row's point (it stands farther
+            // from the NPC than a wait step's own object), once the lead is close enough that the door area is loaded.
+            // The step is done when it reads open already.
+            if (step->door && f.seen)
+                ReadWaitObject(f, w.ObjectNear(step->door, step->x, step->y, step->z, ai::kPlanDoorSearchYd));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;
@@ -1529,6 +1813,20 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         f.shortcutRead = true;
         f.shortcutFor = run.shortcutWanted;
         f.shortcutOk = DirectNav(w.PathFromLead(p.x, p.y, p.z), lead.x, lead.y, lead.z, p.x, p.y, p.z);
+    }
+    // The fight's fear room: the creatures near the lead bot (the fight's attackers stand within kGuardYd of it) that the
+    // fight does not already hold. One scan, only with both crowd-control keys on.
+    if (f.autoCc && f.autoCcRisky && f.anyInCombat && !f.partyAttackers.empty() && lead.alive && lead.mapId == run.plan->map)
+    {
+        // The scan must cover 35 yd around the farthest attacker (an attacker can stand well beyond kGuardYd of the lead:
+        // that bound is its victim's). Past 120 yd the scan stops growing and those candidates keep -1 (not read).
+        float farthest = 0.0f;
+        for (UnitFact const& u : f.partyAttackers)
+            farthest = std::max(farthest, Dist3(u.x, u.y, u.z, lead.x, lead.y, lead.z));
+        float const scanRadius = std::min(farthest, 120.0f) + kRunCcFleeRoomYd + 1.0f;
+        std::vector<NearbyObs> nearby;
+        bool const read = w.NearbyHostiles(lead.x, lead.y, lead.z, scanRadius, nearby);
+        FillFleeRoomForFight(f, lead.x, lead.y, lead.z, scanRadius, nearby, read);
     }
 }
 

@@ -52,6 +52,7 @@ These are TB's party verbs; without a bot name they run over the dynamic scope (
 .bot sell
 .bot rest            (also: .bot drink, .bot eat)
 .bot formation [botName] <default|melee|queue|chaos|circle|line|shield|arrow|near|far>
+.bot formation <default|melee|queue|chaos|circle|line|shield|arrow|near|far> [botName]
 .bot strategy <+/-/~>name[,name...] [@tank|@heal|@dps|@melee|@ranged|botName]
 .bot strategy reset
 .bot use [bot]
@@ -61,7 +62,7 @@ These are TB's party verbs; without a bot name they run over the dynamic scope (
 
 - `pullback` needs a live non-bot target and a tank bot in the scope (see the addon table below for the codes).
 - `repair`, `sell` and `rest` run the bot's own repair, junk-sale and meal actions on each scoped bot; `repair` and `sell` use any creature flagged for that service within interaction range (5 yards) as read from the map, so a summoned field repair bot works like a merchant, and a vendor needs no stock to buy junk; `rest` sits them until they are full or the fight starts. A repair order that repairs nothing says why: nothing to repair, no repair npc nearby, no repair npc in reach (the nearest is N yards away), not enough money (with the repair cost), or a repair npc is in reach but cannot be used.
-- `formation` sets that formation on every scoped bot (or on the named bot); the accepted words are the engine's public formations listed above (the action's own `reset`, `show` and custom names are not player words).
+- `formation` sets that formation on every scoped bot (or on the named bot); the accepted words are the engine's public formations listed above (the action's own `reset`, `show` and custom names are not player words). The bot name and the word may be given in either order (`.bot formation near Daric` works as `.bot formation Daric near`). The bots take their formation slots and keep them while you walk, not just where they happen to stand when the order lands; `queue` puts them in single file behind you.
 - `strategy` changes the strategies of every scoped bot in all three states and saves them; `@tank`/`@heal`/`@dps`/`@melee`/`@ranged` narrows the scope to that role, and a trailing bot name narrows it to that bot. Every name must be a strategy the scope registers, or nothing changes (`unknown-strategy`).
 - `use` takes the nearest usable object to you (door, lever, chest, quest object) and has the best scoped bot walk to and use it; the bot that took it answers `TortoiseBots: use <Bot>: ok <object>`.
 - `trade` opens a trade window with the named bot, or with your selected bot; it is owner tier (a GameMaster may trade with any bot). This word never widens to strangers: a stranger's own client trade request is what [`AiPlayerbot.PoolBotTradeMode`](../../server/settings/world-population.md#aiplayerbotpoolbottrademode) governs.
@@ -222,7 +223,7 @@ A GameMaster with a standing binding gives the party-wide versions through `.tb 
 .tb cmd state [bot]
 ```
 
-`loot`, `open`, `use` (on a game object) and `gossip` walk the bot to the target and act through the bot's own interaction rules. Using an item (`.tb cmd use <itemId>` or `item:<id>`) is refused as `unsupported`. `lootmethod` sets the lead bot's group's method through its leader: the lead bot when it leads, the player who gave the order when the player leads (an `inparty` binding); a party led by someone else answers `lead-unavailable`. `state` reads each bot's current task.
+`loot`, `open`, `use` (on a game object) and `gossip` walk the bot to the target and act through the bot's own interaction rules. Using an item (`.tb cmd use <itemId>` or `item:<id>`) is refused as `unsupported` at the console; a dungeon run's own `use_item` plan steps are carried out (the carrier uses the item where it stands), and `.tb use <character> <item id>` casts one directly. `lootmethod` sets the lead bot's group's method through its leader: the lead bot when it leads, the player who gave the order when the player leads (an `inparty` binding); a party led by someone else answers `lead-unavailable`. `state` reads each bot's current task.
 
 ## Strategies
 

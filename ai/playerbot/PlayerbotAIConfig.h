@@ -868,6 +868,14 @@ public:
     // interrupt-cast effect and the victim's cast is not silence-prevented. Off = as before (only silence / interrupt
     // effects count, and the tank stun rows never fire).
     bool interruptAllowStun = false;
+    // The run-level interrupt rotation (InterruptRotationPolicy.h): the party's
+    // kickers are ranked once per fight and the first member of that order whose
+    // kick is ready takes a spell the run plan lists
+    // (`ai_dungeon_plan`.`interrupt_spells`) or a hand-authored ai_boss_tactic
+    // interrupt row names at once; a dead or cooling-down kicker passes the cast
+    // to the next ready one. Off, every interrupt row keeps the single-target
+    // pick and the claim rule, as before (default off).
+    bool dungeonRunInterruptOrder = false;
     // PlayerbotAI::CanCastSpell refuses a unit-target cast the target's facing makes impossible (Gouge from behind,
     // Backstab from the front) before it probes the core's CheckCast, which broadcasts a spell failure on every probe.
     // Off = as before (the probe runs, and a Gouge from behind reads as castable and fails in the real cast).
@@ -1251,9 +1259,16 @@ public:
     bool dungeonRunWalkBackAfterWonFight;
     bool dungeonRunRetreatAt2Dead;
     bool dungeonRunWalkBackRescue;
+    // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
+    // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
+    bool dungeonRunStallGuards;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
+    // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
+    // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
+    // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, slime and dark water still refuse.
+    bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;
     // A run's bot revived farther than this from the lead bot, and any bot the run brings back, stands still
@@ -1264,13 +1279,24 @@ public:
     // A run's own pull keeps each healer where it stands (TbOrders.cpp HoldRunPullHealers: on "stay" under the pull window,
     // heals only) while the tank is within the pull healer's reach and in its sight; 0: the healer follows as before.
     bool dungeonRunPullHoldHealer;
-    // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
+    // A pull waits while the party's lowest living healer is under this mana percent, and the party rests to the line
+    // (DungeonRunPolicy.h HealerManaShort). After a tick with a dead party member the after-death line holds the next pull.
+    uint32 dungeonRunPullHealerMana;
+    uint32 dungeonRunPullHealerManaAfterDeath;
+    // ... for at most this long; then the pull goes out with a note when the healer is at or above the floor, and the
+    // run pauses naming the healer when it is below.
+    uint32 dungeonRunPullHealerWaitSec;
+    uint32 dungeonRunPullHealerFloor;
+    // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;
-    // ... and no progress to its next point for this long stops the member where it stands and pauses the run naming it.
+    // ... and no progress toward the lead bot for this long brings it there by teleport (bots only).
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
+    // A route-returning member that is in a fight of its own (the party not in it) is helped by the tank instead of pausing the run;
+    // a pause waits until the member has been in that fight this long and its enemy lost no health.
+    uint32 dungeonRunRouteReturnFightCeilingSec;
     // A run leader loot step whose item is another member's under the group's loot rules sets free-for-all for the
     // carrier's loot and puts the method back (DungeonRunPolicy.h LootFfaStep; default off).
     bool dungeonRunLootFfa;
@@ -1453,6 +1479,8 @@ public:
     // item-level-derived required level is above the bot. Restores what the
     // Turtle item data does through the core's own required-level check.
     bool autoEquipUpgradeRespectsRequiredLevel = true;
+    // Between-runs automatic vendor of a dungeon run: off by default (a known quest-item gap, see the issue).
+    bool dungeonRunBetweenRunsVendor = false;
     bool claimedBotSelfEquip = true;
     // Equip-upgrade score threshold (AG-1): a new item must beat the old
     // stat weight by this factor to count as an upgrade. Stops epsilon

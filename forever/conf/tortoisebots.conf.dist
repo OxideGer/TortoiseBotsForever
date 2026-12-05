@@ -607,7 +607,8 @@ TortoiseBots.World.PoolShareMobs.GiveUpSeconds = 600
 #
 #    TortoiseBots.World.CapitalErrands
 #        Description: Allow free bots (`free`) in a capital to occasionally run mailbox, trainer, bank, and AH errands,
-#                     and challenge/accept bot-vs-bot duels in dueling areas (city gates). Also lets a free bot within
+#                     and challenge/accept bot-vs-bot duels in dueling areas (city gates), except while the bot is in a
+#                     player's party or a `.tb run`. Also lets a free bot within
 #                     150 yd of a riding trainer or its race's mount vendor learn riding and buy the mount with its own
 #                     gold (normal at 40, epic at 60); nothing is granted.
 #        Default:     1
@@ -1047,6 +1048,8 @@ TortoiseBots.Free.MaxPerMap.Raid40 = 40
 #    TortoiseBots.Create.TestAccounts
 #        Description: Accounts besides the pool's own (TBPOOL<nnnn>) that `.tb create <account> <name> <race> <class>` may put a
 #                     character on, comma separated. Any other account is refused. `.tb create` needs the account-create right.
+#                     The same accounts (and the pool) are the only ones whose bots a `.tb run start` may free bag room on by throwing out
+#                     spare green/blue gear; a real player's own alt keeps its gear.
 #        Default:     "" (pool accounts only)
 #
 
@@ -1100,12 +1103,15 @@ TortoiseBots.Bg.Enable = 1
 
 #
 #    TortoiseBots.Bg.Maps
-#        Description: The maps this round plays, comma separated: `wsg` (Warsong Gulch, map 489), `ab` (Arathi Basin, map 529) and
-#                     `av` (Alterac Valley, map 30). AV stays off until you add it: it needs 10 players a side, so it is the most
-#                     expensive map for the pool. If the server also runs Karrz's Playerbot module, leave our fill off there
-#                     (Bg.Enable = 0) and let that module run its own AV; two fills queue the same bots against each other. Arenas
-#                     and the random queue are out. A map whose flag stands / node banners, generals or start locations are
-#                     missing in the core's data is off with one error line at boot.
+#        Description: The maps this round plays, comma separated: `wsg` (Warsong Gulch, map 489), `ab` (Arathi Basin, map 529),
+#                     `av` (Alterac Valley, map 30) and `random` (the core's random battleground queue, list 32). AV stays off
+#                     until you add it: it needs 10 players a side, so it is the most expensive map for the pool. Random stays off
+#                     until you add it too, and it is played only while every map the core's random list can pick is listed here
+#                     as well: the core picks the map of a random match, not this round, so one unlisted map would hand the match
+#                     to a map the fill never queued for. `.tb bg status` names the map that keeps random off. If the server also
+#                     runs Karrz's Playerbot module, leave our fill off there (Bg.Enable = 0) and let that module run its own AV;
+#                     two fills queue the same bots against each other. Arenas are out. A map whose flag stands / node banners,
+#                     generals or start locations are missing in the core's data is off with one error line at boot.
 #        Default:     "wsg,ab"
 #
 
@@ -1346,7 +1352,8 @@ TortoiseBots.AutoTalentsOnLevel = 1
 #    TortoiseBots.AutoProfessions
 #        Description: Pool bots reaching level 5 automatically learn a class-sensible pair of primary professions plus
 #                     First Aid and Cooking, grow their profession skills and ranks (Apprentice..Artisan) to fit their
-#                     level on login and level-up, and learn eligible Classic trainer recipes.
+#                     level on login and level-up, and learn eligible Classic trainer recipes. A trainer a pool bot
+#                     passes starts only a profession from that pair; a free bot may learn any the trainer offers.
 
 TortoiseBots.AutoProfessions = 1
 #

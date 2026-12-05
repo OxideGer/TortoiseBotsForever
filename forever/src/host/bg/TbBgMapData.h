@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "ai/playerbot/policy/bg/BgIds.h"
 
@@ -33,6 +34,8 @@ enum class BgMapKind : std::uint8_t
     Wsg = 1,
     Ab = 2,
     Av = 3,
+    // The core's random queue (list 32): it plays no map of its own; the core picks one of its list's maps when a match is made.
+    Random = 4,
 };
 
 struct BgMapInfo
@@ -50,6 +53,9 @@ struct BgMapInfo
     std::array<BgPoint, kAvNodeCount> avNodes = {};  // AV: one banner spawn per node (0-14, the core's NodeData order)
     std::uint32_t avNodesLoaded = 0;               // AV only
     std::array<BgPoint, 2> generals = {};          // AV: [0] Vanndar (Alliance), [1] Drek'Thar (Horde)
+    // Random only: the maps the core's list can pick, with their game data on this server (GetRandomBG's own filter). All of them
+    // must be played maps of this round, or a pick would land on a map the fill does not know.
+    std::vector<std::uint32_t> randomMaps;
 };
 
 // Loads both maps from the core's stores (call it once the stores are loaded, OnWorldInitialized). Logs one line per map.

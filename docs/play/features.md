@@ -209,7 +209,8 @@ These are the party orders both the `.tb order` console command and the addon's 
 | Bot-only battleground matches | No | `TortoiseBots.Bg.Autonomous = 0` | [Battlegrounds](../world/queues.md) |
 | Alterac Valley fill | No | `TortoiseBots.Bg.Maps = "wsg,ab"` (add `av`) | [Battlegrounds](../world/queues.md) |
 | Alterac Valley tactics: bots take and hold towers and graveyards, then the general | No | `TortoiseBots.Bg.Av.Tactics = 0` | [Queue settings](../server/settings/queues.md#tortoisebotsbgavtactics) |
-| Arenas and the random queue | No | `TortoiseBots.Bg.Maps` | [Battlegrounds](../world/queues.md) |
+| Random battleground queue fill | No | `TortoiseBots.Bg.Maps = "wsg,ab"` (add `random`, and every map of the core's list) | [Battlegrounds](../world/queues.md) |
+| Arenas | No | `TortoiseBots.Bg.Maps` | [Battlegrounds](../world/queues.md) |
 
 ## Server & Monitoring
 

@@ -78,8 +78,12 @@ TrainerKind GetTrainerKind(Creature const* creature);
 std::vector<TrainerSpellView> GetTrainerSpells(Creature const* creature);
 // The bot-side half of the check, without a trainer at hand: may the bot learn this rank now at this
 // discount. CanTeachTrainerSpell adds the creature and calls this, so probe and teach cannot disagree.
-bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float discountMod, std::string* refusalReason = nullptr);
-bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpellView const& spell, float discountMod, std::string* refusalReason = nullptr);
+// enforceProfessionPair false only for an explicit player order (a `learn-prof` order, a commanded train): player
+// control outranks the pool bot's automatic primary pair. Automatic trips, probes and passing-trainer visits pass true.
+bool CanTeachTrainerSpellFor(Player* bot, TrainerSpellView const& spell, float discountMod,
+    std::string* refusalReason = nullptr, bool enforceProfessionPair = true);
+bool CanTeachTrainerSpell(Player* bot, Creature* creature, TrainerSpellView const& spell, float discountMod,
+    std::string* refusalReason = nullptr, bool enforceProfessionPair = true);
 bool TeachTrainerSpell(Player* bot, Creature* creature, uint32_t spellId, std::string* refusalReason = nullptr);
 
 // Mail (read-only & interactable mailbox lookup).

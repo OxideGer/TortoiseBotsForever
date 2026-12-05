@@ -58,7 +58,7 @@ Warriors serve as primary dungeon tanks or powerful melee DPS, managing dynamic 
 - **Feared:** breaks the fear with *Berserker Rage*, falling back to *Death Wish* when *Berserker Rage* cannot be cast (on cooldown, or not learned). Protection reads the same fear row.
 - **Snaring:** *Piercing Howl* only lands on a mob inside its own 10-yard radius (in a raid, only a runner beside the warrior); a refused Howl falls back to *Hamstring* in a dungeon, and both DPS specs skip it in a raid.
 - **Execute Phase:** When targets drop below 20% health, *Execute* becomes top priority, consuming all available rage.
-- **Finishing Runners:** Warriors in Berserker Stance with *Intercept* off cooldown charge after fleeing enemies within 25 yards per [shared runner rules](overview.md#shared-bot-behaviors).
+- **Finishing Runners:** Warriors charge and run after fleeing enemies within 25 yards per [shared runner rules](overview.md#shared-bot-behaviors); *Intercept* closes the last stretch when it is ready.
 
 ---
 

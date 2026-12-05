@@ -11,6 +11,7 @@
 
 #include "../ai/playerbot/policy/group/LineTargetPolicy.h"
 
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -86,6 +87,28 @@ int main()
     {
         std::vector<LineSlot> roster = { Master() };
         CHECK(Is(PickLineTarget(true, roster, 0), LineTargetKind::Master));
+    }
+
+    // The queue slot is directly behind the member ahead, on that member's
+    // facing, at the follow range: a column whatever way the member faces.
+    {
+        const float range = 1.5f;
+        QueueSlot north = QueueSlotBehind(10.0f, 20.0f, 0.0f, range);            // faces +x
+        CHECK(std::fabs(north.x - (10.0f - range)) < 1e-4f);
+        CHECK(std::fabs(north.y - 20.0f) < 1e-4f);
+
+        QueueSlot west = QueueSlotBehind(0.0f, 0.0f, 1.5707964f, range);        // faces +y
+        CHECK(std::fabs(west.x - 0.0f) < 1e-4f);
+        CHECK(std::fabs(west.y - (0.0f - range)) < 1e-4f);
+
+        QueueSlot south = QueueSlotBehind(-4.0f, 7.0f, 3.1415927f, range);      // faces -x
+        CHECK(std::fabs(south.x - (-4.0f + range)) < 1e-4f);
+        CHECK(std::fabs(south.y - 7.0f) < 1e-4f);
+
+        // The gap is always the follow range, no fan angle widens it.
+        QueueSlot east = QueueSlotBehind(5.0f, 5.0f, -1.5707964f, range);       // faces -y
+        float const gap = std::sqrt((east.x - 5.0f) * (east.x - 5.0f) + (east.y - 5.0f) * (east.y - 5.0f));
+        CHECK(std::fabs(gap - range) < 1e-4f);
     }
 
     if (g_failed)
