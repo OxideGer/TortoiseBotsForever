@@ -147,6 +147,13 @@ struct Mob
     bool clearGuard = false;
     float clearSpawnX = 0, clearSpawnY = 0, clearSpawnZ = 0;
     bool followsWaypointLeader = false; // a formation member whose living leader walks a waypoint route
+    // a fleeing unit read at low health (ObserveCreature: Unit::HasUnitState(UNIT_STATE_FLEEING) and the health percent),
+    // whose DB spawn lies at the step's point (the row's own pack running home)
+    bool fleeing = false;
+    float healthPct = 100.0f;
+    bool homeAtStep = false;
+    // a wait_clear guard spawn the spawn index lists inside the row's radius (CoreStepWorld::WaitClearSpawns reads it by spawn id)
+    std::uint32_t waitSpawnId = 0;
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -249,8 +256,13 @@ public:
             c.x = m.x; c.y = m.y; c.z = m.z;
             c.distLead = std::sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y));
             c.hasSpawn = !m.ownWaypoint; c.spawnX = m.x; c.spawnY = m.y; c.spawnZ = m.z;
+            if (m.homeAtStep && step)
+            {
+                c.spawnX = step->x; c.spawnY = step->y; c.spawnZ = step->z;
+            }
             c.ownWaypoint = m.ownWaypoint;
-            c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 17; c.healthPct = 100.0f;
+            c.fleeing = m.fleeing;
+            c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
             out.push_back(c);
         }
         return out;
@@ -302,6 +314,25 @@ public:
             s.guid = m.spawnLoaded ? m.handle : 0;
             s.hostile = m.spawnLoaded;
             s.attackable = m.spawnLoaded;
+            out.push_back(s);
+        }
+        return !out.empty();
+    }
+    // wait_clear: the row's guard spawns by spawn id, the way CoreStepWorld::WaitClearSpawns fills them (Map::GetCreatureBySpawnId
+    // for the creature, the spawn's role empty for an indexed spawn; a spawn on its own waypoint path is never listed).
+    bool WaitClearSpawns(ai::PlanStep const&, std::vector<fx::PackSpawnFact>& out) override
+    {
+        for (Mob const& m : mobs)
+        {
+            if (!m.waitSpawnId)
+                continue;
+            fx::PackSpawnFact s;
+            s.spawnId = m.waitSpawnId;
+            s.entry = m.entry;
+            s.alive = m.alive;
+            s.guid = m.handle;
+            s.hostile = true;
+            s.attackable = true;
             out.push_back(s);
         }
         return !out.empty();
@@ -934,6 +965,128 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             failures.push_back("wait_clear: a random-movement guard outside the radius loses its spawn");
         else
             std::printf("wait_clear: a random-movement guard keeps its spawn: ok\n");
+    }
+    // wait_clear binds to spawn ids (the Gnomeregan wall's 6232, 12-05): the host's creature scan reads it as a follower of a
+    // waypoint leader (ObserveCreature: GetFormation()->GetLeader() on WAYPOINT, filled by ClearHostiles), 20 yd off the
+    // spawn that is the row's point, so the scan drops it (roams) and the row used to clear with the pack alive. The spawn
+    // lookup (CoreStepWorld::WaitClearSpawns: the spawn index's spawns inside the radius, GetCreatureBySpawnId) says alive,
+    // so the row holds and pauses at its timeout naming 6232 and spawn 20030255. On 77a6583f9 the scan-only rule reads 0
+    // here (asserted below), so the row advanced at the first tick.
+    {
+        ai::DungeonPlan clearPlan;
+        PlanStep wait;
+        wait.kind = PlanStepKind::WaitClear;
+        wait.x = 0.0f; wait.y = 0.0f; wait.z = 0.0f;
+        wait.radius = 12.0f;
+        wait.timeoutS = 30;
+        PlanStep after;
+        after.kind = PlanStepKind::Move;
+        after.x = 90.0f; after.y = 0.0f; after.z = 0.0f;
+        clearPlan.steps = { wait, after };
+        Run r = Start(&clearPlan);
+        ScriptWorld w;
+        w.Prepare(r);
+        Mob guard;
+        guard.handle = 6004; guard.entry = 6232;
+        guard.x = 20.0f; guard.y = 0.0f; guard.z = 0.0f;
+        guard.clearGuard = true;             // ClearHostiles lists it with its spawn at the row's point
+        guard.followsWaypointLeader = true;  // the host's formation read: roams, so the scan's spawn binding drops it
+        guard.waitSpawnId = 20030255;
+        w.mobs = { guard };
+        bool oldRuleCleared = false, heldWhole = true, paused = false;
+        std::string pauseNote;
+        for (int tick = 0; tick < 40 && !paused && r.step == 0; ++tick)
+        {
+            w.Prepare(r);
+            Facts f;
+            BuildFacts(f, w, r);
+            fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = clearPlan.map;
+            DungeonRun::MoveProbeCache probe;
+            fx::ReadStepFacts(f, r, lead, probe, w);
+            NoteChanged(f);
+            // the scan-only rule of 77a6583f9: neither a creature near the point nor a scan-bound spawn
+            std::uint32_t scanOnly = WaitClearCount(clearPlan.steps[0], f);
+            for (HostileSpot const& h : f.clearUnits)
+                if (WaitClearSpotIsSpawnBound(clearPlan.steps[0], h))
+                    ++scanOnly;
+            oldRuleCleared = oldRuleCleared || scanOnly == 0;
+            Tick(r, f, kTickMs);
+            heldWhole = heldWhole && (r.step == 0 || r.state == State::Paused);
+            if (r.state == State::Paused)
+            {
+                paused = true;
+                pauseNote = r.note;
+            }
+        }
+        bool const named = pauseNote.find("6232") != std::string::npos && pauseNote.find("20030255") != std::string::npos;
+        if (!oldRuleCleared || !heldWhole || r.step != 0 || !paused || !named)
+            failures.push_back("wait_clear: a guard spawn alive by its spawn id holds the row and the pause names 6232 / spawn 20030255 (note: " + pauseNote + ")");
+        else
+            std::printf("wait_clear: a follower of a waypoint leader off its spawn holds by spawn id and pauses naming it: ok\n");
+    }
+    // the same row once the spawn is read dead: it clears, so the hold ends with the creature
+    {
+        ai::DungeonPlan clearPlan;
+        PlanStep wait;
+        wait.kind = PlanStepKind::WaitClear;
+        wait.x = 0.0f; wait.y = 0.0f; wait.z = 0.0f;
+        wait.radius = 12.0f;
+        wait.timeoutS = 30;
+        PlanStep after;
+        after.kind = PlanStepKind::Move;
+        after.x = 90.0f; after.y = 0.0f; after.z = 0.0f;
+        clearPlan.steps = { wait, after };
+        Run r = Start(&clearPlan);
+        ScriptWorld w;
+        w.Prepare(r);
+        Mob guard;
+        guard.handle = 6005; guard.entry = 6232;
+        guard.x = 20.0f; guard.y = 0.0f; guard.z = 0.0f;
+        guard.alive = false;
+        guard.clearGuard = true;
+        guard.followsWaypointLeader = true;
+        guard.waitSpawnId = 20030255;
+        w.mobs = { guard };
+        Facts f;
+        BuildFacts(f, w, r);
+        fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = clearPlan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        Tick(r, f, kTickMs);
+        if (r.step != 1 || r.state != State::Running)
+            failures.push_back("wait_clear: a guard spawn read dead clears the row");
+        else
+            std::printf("wait_clear: a dead guard spawn clears the row: ok\n");
+    }
+    // a fleeing unit of the step's own entry (ObserveCreature fills fleeing and the health percent) 30 yd from the point
+    // with its spawn inside the radius is the row's pack running (gate off: the 40 yd row ring), residue the hold pulls
+    // again; on 77a6583f9 the fleeing flag made it Left.
+    {
+        ai::DungeonPlan plan2;
+        PlanStep pull;
+        pull.kind = PlanStepKind::Pull;
+        pull.x = 0.0f; pull.y = 0.0f; pull.z = 0.0f;
+        pull.radius = 13.7f;
+        pull.entries = { 6212, 6234 };
+        plan2.steps = { pull };
+        Run r = Start(&plan2);
+        ScriptWorld w;
+        w.Prepare(r);
+        Mob runner;
+        runner.handle = 7001; runner.entry = 6234;
+        runner.x = 30.0f; runner.y = 0.0f; runner.z = 0.0f;
+        runner.fleeing = true; runner.healthPct = 9.0f; runner.homeAtStep = true;
+        w.mobs = { runner };
+        Facts f;
+        fx::LeadView lead; lead.x = 0.0f; lead.y = 0.0f; lead.z = 0.0f; lead.alive = true; lead.mapId = plan2.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        NoteChanged(f);
+        if (f.packResidue.size() != 1 || f.packResidue[0].guid != 7001 || !f.packResidue[0].spawnOwned)
+            failures.push_back("a fleeing unit of the step's entry whose spawn is in the radius, 30 yd out, is residue");
+        else
+            std::printf("a fleeing unit of the step's own entry within 40 yd is residue, not Left: ok\n");
     }
     // the lead floor and the lead's facts
     {

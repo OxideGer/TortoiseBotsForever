@@ -694,6 +694,10 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
             read.authoredSpawn = c.authoredSpawn;
             read.airborne = c.airborne;
             read.fleeing = c.fleeing;
+            // ReadStepFacts reads a pull row's creatures by the row's own entries (CreaturesOfEntry per entry), so a
+            // creature in this list is of the step's own entry; the check keeps a list built any other way honest.
+            read.ownEntry = c.entry == step.entry ||
+                std::find(step.entries.begin(), step.entries.end(), c.entry) != step.entries.end();
             // Did this step fight it: its handle was recorded in combat on the step (Run::stepFoughtGuids), whatever
             // its health is now and whether it disengaged.
             read.foughtThisStep = run.stepFoughtStep == run.step && run.stepFoughtGuids.count(c.handle) != 0;
@@ -1562,6 +1566,11 @@ public:
         return ObjectObs();
     }
     virtual void ClearHostiles(float /*range*/, std::vector<ClearObs>& /*out*/) { NotKnown("clearUnits"); }
+    // The spawns a wait_clear row guards, read by spawn id (the way PackSpawns reads a pull row's): the preceding pull
+    // row's exactly matched spawns plus the indexed spawns inside the row's radius, each resolved with its creature
+    // (alive, hostile, attackable, role). A spawn on its own waypoint path is left out, a spawn the map does not know
+    // is left out (unread, never dead), and one whose body is gone with a respawn pending is listed dead. False = not read.
+    virtual bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& /*out*/) { return false; }
     // The living creatures attacking one creature (by its handle): an escort NPC's own attackers, whatever their entry (the
     // wave rows list the wave's units, and any unit on him is his death). The default answers nothing: a world that does not
     // model it leaves only the rows' entries.
@@ -1855,6 +1864,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // lost and the row advanced on a living pack (the Gnomeregan wall's 6232).
             w.ClearHostiles(std::min(toPoint + step->radius + kSpawnPatrolSeeYd, 2.0f * kSeeYd), hostiles);
             ReadWaitClear(f, *step, hostiles);
+            // The guard by spawn id: the scan above sees only what stands near the lead and reads a follower of a waypoint
+            // leader as roaming (the Gnomeregan wall's 6232 was dropped as one), so the row also asks the map for each of
+            // its own spawns.
+            std::vector<DungeonRun::PackSpawnFact> guards;
+            if (w.WaitClearSpawns(*step, guards))
+                f.waitClearSpawns = std::move(guards);
             break;
         }
         case ai::PlanStepKind::WaitObject:

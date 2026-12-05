@@ -1131,6 +1131,26 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
         rec.seenPhase = run.phase;
         rec.seenStep = run.step;
     }
+    // The `hold` events: what holds the current step out of combat (DungeonRun::StepHoldText: which rule, which units or
+    // spawn ids) starts and ends here, so a live run's events show why a row did or did not advance. The text was
+    // computed at the start of the step's tick; one computed for a step the run has since left, or a run that is no
+    // longer running, holds nothing now. Written before the `step` event the end of a hold goes with.
+    {
+        std::string const holdNow = run.state == State::Running && run.holdStep == run.step ? run.holdText : std::string();
+        if (holdNow != rec.seenHold)
+        {
+            if (!rec.seenHold.empty())
+            {
+                int32 const held = rec.seenHoldStep < steps ? int32(rec.seenHoldStep) : -1;
+                bool const left = run.step != rec.seenHoldStep || run.state != State::Running;
+                Note(rec, nowMs, "hold", held, "end: " + rec.seenHold + (left ? " (" + run.note + ")" : std::string()));
+            }
+            if (!holdNow.empty())
+                Note(rec, nowMs, "hold", int32(run.step), "start: " + holdNow);
+            rec.seenHold = holdNow;
+            rec.seenHoldStep = run.step;
+        }
+    }
     if (run.step != rec.seenStep)
     {
         for (size_t i = rec.seenStep; i < run.step && i < steps; ++i)
@@ -1140,7 +1160,7 @@ void Observe(RunRec& rec, uint32 nowMs, DungeonRun::Facts const* f)
             NoteStepEnd(rec, nowMs, i);             // S9 (C9)
         }
         if (run.step < steps)
-            Note(rec, nowMs, "step", int32(run.step));
+            Note(rec, nowMs, "step", int32(run.step), run.note);     // why= is the note NextStep left: the rule that ended the previous step
         rec.seenStep = run.step;
     }
     int32 const current = run.step < steps ? int32(run.step) : -1;

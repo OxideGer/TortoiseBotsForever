@@ -186,6 +186,7 @@ eventNpcName	2199	no	skipped	0	not read by an RFC run (hold, ritual, event): the
 escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 escortAttackersRead	2138	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
 clearUnits	1903	check	filled	2	a wait_clear row's hostiles: the world scan around the lead and each creature's own DB spawn (the row guards a spawn in its radius, wherever a standing or random-moving creature has walked; a waypoint patroller's spawn is not guarded; Creature::GetDefaultMovementType, GetFormation)
+waitClearSpawns	2314	A	filled	1	a wait_clear row's guard spawns read by spawn id: the preceding pull row's exact-matched spawns plus the spawn index's spawns inside the row's radius, each with Map::GetCreatureBySpawnId or GetCreatureRespawnTime (alive/hostile/attackable/role); a spawn on its own waypoint path (creature_addon PathId) is left out
 carrier	1906	A	filled	77	the lead Player (Player::IsAlive, position, GetName, GetTeam)
 itemsSplit	1909	no	skipped	4	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 taskActStarted	1913	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands

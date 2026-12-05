@@ -25146,7 +25146,7 @@ static void TestUnfoughtSpawnDoesNotPreemptTheFruitlessPause()
 }
 
 // A patrol-role matched spawn the patroller read never lists (its loop runs beyond kPatrolSeeYd) and a spawn the pull
-// read classifies as Left never hold the row: dev clears both at once.
+// read classifies as Left (and is not pack-role) never hold the row: dev clears both at once.
 static void TestPatrolAndLeftSpawnsNeverHold()
 {
     DungeonPlan plan;
@@ -25160,15 +25160,256 @@ static void TestPatrolAndLeftSpawnsNeverHold()
         CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
     }
     {
+        // A spawn of another role than pack that the read lists as Left is not the row's to wait on (a pack-role one is:
+        // TestPackSpawnBeyondTheBandHoldsTheRow).
         Run r = Start(&plan);
         Facts f = Party(0);
         f.packClearRepulls = 3;
-        PackSpawnFact left = Spawn(0x202, 6212);
+        PackSpawnFact left = Spawn(0x202, 6212, true, "first");
         left.readLeft = true;
         f.stepPackSpawns = {left};
         Tick(r, f);
         CHECK(r.step == 1 && r.note == "pack cleared" && r.state == State::Running);
     }
+}
+
+
+// ---- #881 round 6: the round-5 fixes did not act on the facts the host really produces (Gnomeregan wall, 12-05) ----
+
+// (a) The step's fight record is written on ANY fight read, complete or not. Host path: ReadFightFacts with the visit
+// budget spent (complete=false) lists the units it met in Facts::engagedUnits and leaves engagedRead false; a survivor
+// first met on such a read stood outside the row's lists (the party's stand is not the row's point), so only the record
+// remembers it. When it flees at 9 % and the party drops combat, the glue's own-unit lookup (CoreStepWorld /
+// TbRunFacts.cpp: Run::stepOwnFought resolved into Facts::stepFightUnits) is the only thing that still sees it alive:
+// the next tick re-pulls it (or pauses naming it after the bound), never advances. On 77a6583f9 the cut read recorded
+// nothing, so the lookup had no guid and the row cleared.
+static void TestCutReadSurvivorIsRecordedAndPulledAgain()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212, 6234});
+    pull.radius = 13.7f;
+    plan.steps = {pull, Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    UnitFact agent = Unit(0x101, 6212, 12.0f);
+    f.units = {agent};
+    CHECK(Tick(r, f).compare(0, 9, "pullback ") == 0);
+    // The fight: the cut read lists 6234 at 100 %, 30 yd from the row's point (outside its radius and lists).
+    UnitFact guardian = Unit(0x102, 6234, 10.0f);
+    guardian.health = 100;
+    guardian.maxHealth = 100;
+    guardian.x = 80.0f;
+    guardian.y = 0.0f;
+    guardian.z = 0.0f;
+    Facts fight = Party(0);
+    fight.anyInCombat = true;
+    fight.engagedRead = false; // cut: the glue's visit budget ran out
+    fight.engagedUnits = {guardian};
+    Tick(r, fight);
+    CHECK(r.stepFoughtGuids.count(0x102));
+    CHECK(r.stepOwnFought.count(0x102));
+    // Out of combat: it fled at 9 % and stands past every scan; only the lookup sees it, alive.
+    Facts after = Party(0);
+    after.packClearRepulls = 3;
+    after.stepFightRead = true;
+    after.stepFightUnits = {Held(0x102, 6234, 9)};
+    std::string const order = Tick(r, after);
+    CHECK(order.compare(0, 9, "pullback ") == 0);
+    CHECK(r.step == 0 && r.state == State::Running && r.packRepulls == 1);
+    CHECK(Has(r.note, "6234") && Has(r.note, "9%") && Has(r.note, "0x0000000000000102"));
+    // The bound: with the re-pulls spent the row pauses naming it.
+    Run spent = Start(&plan);
+    spent.stepOwnFought.insert(0x102);
+    spent.packRepulls = 3;
+    Tick(spent, after);
+    CHECK(spent.state == State::Paused && Has(spent.note, "pack left alive") && Has(spent.note, "0x0000000000000102"));
+}
+
+// ... and the same record on a complete read keeps its old exceptions: a unit a LATER row owns by its place is not this
+// row's survivor, and one that cannot be attacked is no fight.
+static void TestStepFightRecordKeepsLaterRowsAndTrapsOut()
+{
+    DungeonPlan plan;
+    PlanStep pull = PullStep(50.0f, {6212});
+    pull.radius = 13.7f;
+    PlanStep later = PullStep(200.0f, {6234});
+    later.radius = 13.7f;
+    plan.steps = {pull, later};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    UnitFact stray = Unit(0x201, 6234, 10.0f);
+    stray.x = 200.0f; // on the later row's own point
+    UnitFact mine = Unit(0x202, 8035, 5.0f);
+    mine.attackable = false;
+    mine.x = 80.0f;
+    UnitFact mine2 = Unit(0x203, 6212, 5.0f);
+    mine2.x = 80.0f;
+    f.anyInCombat = true;
+    f.engagedRead = false;
+    f.engagedUnits = {stray, mine, mine2};
+    Tick(r, f);
+    CHECK(r.stepOwnFought.count(0x203));
+    CHECK(!r.stepOwnFought.count(0x201)); // the later row's own unit
+    CHECK(!r.stepOwnFought.count(0x202)); // a mine cannot be attacked
+}
+
+// (a) A fleeing unit of the step's own entry whose spawn lies in the radius, standing within the 40 yd row ring, is the
+// row's pack running, not one that left it. Host path: ReadStepCreatures fills PullReadIn::ownEntry from the row's entry
+// list (every creature of a pull row is read by those entries) and fleeing from ObserveCreature. On 77a6583f9 the
+// fleeing flag made it Left whatever its entry.
+static void TestFleeingOwnEntryUnitIsNotLeft()
+{
+    PullReadIn read;
+    read.fromPoint = 30.0f;
+    read.fromPoint2d = 30.0f;
+    read.hasSpawn = true;
+    read.spawnYd = 3.0f;
+    read.fleeing = true;
+    read.ownEntry = true;
+    CHECK(ClassifyPullRead(read, 13.7f, 0.0f) == PullRead::Residue);
+    read.ownEntry = false; // a creature of another entry that runs has left the pack
+    CHECK(ClassifyPullRead(read, 13.7f, 0.0f) == PullRead::Left);
+    read.ownEntry = true;
+    read.fromPoint = 44.0f; // past the row ring
+    read.fromPoint2d = 44.0f;
+    CHECK(ClassifyPullRead(read, 13.7f, 0.0f) == PullRead::Left);
+}
+
+// (b) An exact-matched pack-role spawn holds the row even when the pull read marks it Left. Host path: the creature scan
+// (GetCreatureListWithEntryInGrid) has no sight filter, so a pack behind geometry reads as Unit (pulled) or, beyond the
+// band, as Left, and ReadStepCreatures flags the spawn readLeft (CoreStepWorld::PackSpawns fills the spawn by id). The
+// row used to clear at once (155/157/161 passed in 1 s); now it holds for the bounded spawn hold and names the spawn.
+static void TestPackSpawnBeyondTheBandHoldsTheRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearMarginYd = 10.0f;
+    f.packClearRepulls = 3;
+    PackSpawnFact left = Spawn(0x201, 6212);
+    left.readLeft = true; // beyond the band: classified Left by the read
+    f.stepPackSpawns = {left};
+    for (int i = 0; i < 59; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.step == 0 && r.state == State::Running);
+    }
+    CHECK(Has(r.note, "6212 spawn 513"));
+    Tick(r, f);
+    CHECK(r.step == 1 && Has(r.note, "pack cleared") && Has(r.note, "6212 spawn 513") && Has(r.note, "never engaged"));
+}
+
+// (b) The same row on a stale-combat tick (the party's combat flag up with nothing hostile engaged, the read complete:
+// ReadFightFacts sets staleCombat when it is full and listed none): the flag does not clear the row either. The host's
+// facts for it: the row's creatures beyond the band (no units), the spawn alive and flagged Left, the lookup empty.
+static void TestStaleCombatTickDoesNotClearAHeldPackRow()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.packClearMarginYd = 10.0f;
+    f.packClearRepulls = 3;
+    PackSpawnFact left = Spawn(0x201, 6212);
+    left.readLeft = true;
+    f.stepPackSpawns = {left};
+    f.anyInCombat = true;
+    f.staleCombat = true;
+    f.engagedRead = true;
+    for (int i = 0; i < 45; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.step == 0 && r.state != State::Done);
+    }
+    f.anyInCombat = false;
+    f.staleCombat = false;
+    Tick(r, f);
+    CHECK(r.step == 0 && r.state == State::Running);
+}
+
+// (e) A wait_clear row holds on its guard spawns by spawn id (Facts::waitClearSpawns, CoreStepWorld::WaitClearSpawns:
+// the preceding pull row's exact-matched spawns and the indexed spawns inside the radius, GetCreatureBySpawnId), not on
+// what the scan near the lead saw: the host reads the Gnomeregan wall's 6232 as a follower of a waypoint leader, 20 yd
+// off its spawn, which the scan's spawn binding drops. The row pauses at its timeout naming entry and spawn id; a spawn
+// read dead clears it; a spawn that is not hostile or attackable never holds.
+static void TestWaitClearHoldsOnItsGuardSpawnsById()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 12.0f;
+        clear.timeoutS = 2;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    PackSpawnFact guard = Spawn(0x4C8, 6232, true, "");
+    guard.spawnId = 20030255;
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {guard};
+        // the scan saw nothing near the point (the host's roams drop): the old count and the old spawn count are 0
+        CHECK(WaitClearCount(plan.steps[0], f) == 0);
+        std::uint32_t scanOnly = 0;
+        for (HostileSpot const& h : f.clearUnits)
+            if (WaitClearSpotIsSpawnBound(plan.steps[0], h))
+                ++scanOnly;
+        CHECK(scanOnly == 0);
+        CHECK(WaitClearSpawnLeft(plan.steps[0], f) == 1);
+        CHECK(Tick(r, f).empty() && r.step == 0);
+        CHECK(Has(r.note, "6232 spawn 20030255"));
+        CHECK(StepHoldText(r, f) == "wait-clear-spawns 6232 spawn 20030255");
+        CHECK(Tick(r, f).empty() && r.step == 0);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 0 && r.state == State::Paused);
+        CHECK(Has(r.note, "6232 spawn 20030255") && Has(r.note, "still alive at the spawn this wait guards"));
+    }
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        PackSpawnFact dead = guard;
+        dead.alive = false;
+        PackSpawnFact patrol = Spawn(0x4C9, 641, true, "patrol");
+        PackSpawnFact neutral = Spawn(0x4CA, 6232, true, "");
+        neutral.hostile = false;
+        PackSpawnFact trap = Spawn(0x4CB, 8035, true, "");
+        trap.attackable = false;
+        f.waitClearSpawns = {dead, patrol, neutral, trap};
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
+}
+
+// Item 0, the observability: StepHoldText names which rule holds the step and which units or spawn ids, stable across
+// ticks (no health), and is empty when nothing holds. The run's `hold` event starts and ends on its changes (TbRun.cpp
+// Observe, wiring: tools/test_run_881_hold_wiring.py).
+static void TestStepHoldTextNamesTheRuleAndTheIds()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(50.0f, {6212, 6234}), Step(PlanStepKind::Move, 60.0f)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    CHECK(StepHoldText(r, f).empty());
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x102, 6234, 9)};
+    f.stepPackSpawns = {Spawn(0x201, 6212)};
+    CHECK(StepHoldText(r, f) == "fight-units 6234 0x0000000000000102; pack-spawns 6212 spawn 513");
+    f.stepFightUnits = {Held(0x102, 6234, 7)}; // the health moves, the text does not
+    CHECK(StepHoldText(r, f) == "fight-units 6234 0x0000000000000102; pack-spawns 6212 spawn 513");
+    f.anyInCombat = true; // in a fight nothing holds the row: the fight does
+    CHECK(StepHoldText(r, f).empty());
+    // the tick sets it for the step it ran on
+    Facts g = Party(0);
+    g.packClearRepulls = 3;
+    g.stepPackSpawns = {Spawn(0x201, 6212)};
+    Tick(r, g);
+    CHECK(r.holdStep == 0 && r.holdText == "pack-spawns 6212 spawn 513");
+    g.stepPackSpawns[0].alive = false;
+    Tick(r, g);
+    CHECK(r.step == 1 && r.holdStep == 0);
 }
 
 // A fought survivor keeps round 2's bounded pull-and-pause path while an unfought spawn of the row stands: the spawn
@@ -47500,6 +47741,13 @@ int main()
     TestResidueOutOfReachUnitNeverHolds();
     TestHoldPullRefusedUnreachableLeavesItForTheStep();
     TestUnengagedSpawnHoldIsBounded();
+    TestCutReadSurvivorIsRecordedAndPulledAgain();
+    TestStepFightRecordKeepsLaterRowsAndTrapsOut();
+    TestFleeingOwnEntryUnitIsNotLeft();
+    TestPackSpawnBeyondTheBandHoldsTheRow();
+    TestStaleCombatTickDoesNotClearAHeldPackRow();
+    TestWaitClearHoldsOnItsGuardSpawnsById();
+    TestStepHoldTextNamesTheRuleAndTheIds();
     TestUnfoughtSpawnDoesNotBlockTheFightExit();
     TestUnfoughtSpawnDoesNotPreemptTheFruitlessPause();
     TestPatrolAndLeftSpawnsNeverHold();

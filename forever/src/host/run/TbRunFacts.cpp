@@ -1505,30 +1505,90 @@ public:
         // The pack-clear hold's spawns: exact matches only. A Near match is another pack's or a skipped pack's spawn
         // within 15 yd, never the row's own.
         _packSpawnRows = MatchedSpawnsOfStep(*held, step->leg, step->seq);
+        // A wait_clear row guards the pack the pull row before it took (its exactly matched spawns, wherever they stand)
+        // and every indexed spawn inside its own radius. The spawn bound is by spawn id, not by what a scan near the lead
+        // saw (the Gnomeregan wall's 6232: a follower of a waypoint leader, 20 yd off its spawn, read as roaming).
+        if (step->kind == ai::PlanStepKind::WaitClear)
+        {
+            std::size_t const index = static_cast<std::size_t>(step - plan->steps.data());
+            if (index < plan->steps.size())
+            {
+                for (std::size_t i = index; i-- > 0;)
+                {
+                    ai::PlanStep const& before = plan->steps[i];
+                    if (before.kind == ai::PlanStepKind::Pull && before.leg == step->leg)
+                    {
+                        _waitRows = MatchedSpawnsOfStep(*held, before.leg, before.seq);
+                        break;
+                    }
+                    if (before.kind != ai::PlanStepKind::WaitClear)
+                        break;
+                }
+            }
+            for (SpawnAround const& around : SpawnsAroundOnMap(c.map, step->x, step->y, step->z,
+                     step->radius + DungeonRun::kSpawnOwnTolYd, DungeonRun::kWaitGuardZYd))
+            {
+                bool known = false;
+                for (StepPackSpawn const& have : _waitRows)
+                    known = known || have.spawnId == around.spawnId;
+                if (!known)
+                    _waitRows.push_back(StepPackSpawn{ around.spawnId, around.entry, std::string() });
+            }
+        }
     }
 
     fx::PathObs PathFromLead(float x, float y, float z) override { return QueryPath(_c, _c.lead, x, y, z); }
+
+    // One spawn of a row, resolved by spawn id with its creature. False: the map does not know it (unloaded, never
+    // spawned): unread, never dead.
+    bool ReadSpawnFact(StepPackSpawn const& row, DungeonRun::PackSpawnFact& fact)
+    {
+        fact.spawnId = row.spawnId;
+        fact.entry = row.entry;
+        fact.role = row.role;
+        if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
+        {
+            fact.guid = _c.H(creature->GetGUID());
+            fact.alive = creature->IsAlive();
+            fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
+            fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
+            return true;
+        }
+        if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
+        {
+            fact.alive = false; // dead, its body gone: the respawn is pending
+            return true;
+        }
+        return false;
+    }
 
     bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& out) override
     {
         for (StepPackSpawn const& row : _packSpawnRows)
         {
             DungeonRun::PackSpawnFact fact;
-            fact.spawnId = row.spawnId;
-            fact.entry = row.entry;
-            fact.role = row.role;
-            if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
-            {
-                fact.guid = _c.H(creature->GetGUID());
-                fact.alive = creature->IsAlive();
-                fact.hostile = !sServerFacade.IsFriendlyTo(creature, _c.lead);
-                fact.attackable = !_c.judge || _c.judge->IsValidAttackTarget(creature);
-            }
-            else if (_c.map->GetCreatureRespawnTime(row.spawnId) > GameTime::GetGameTime())
-                fact.alive = false; // dead, its body gone: the respawn is pending
-            else
-                continue; // the map does not know it (unloaded, never spawned): unread, never dead
-            out.push_back(fact);
+            if (ReadSpawnFact(row, fact))
+                out.push_back(fact);
+        }
+        return !out.empty();
+    }
+
+    // wait_clear: its guard spawns by spawn id (the constructor listed them). A spawn that walks its own waypoint path
+    // (the creature_addon row's path, or its template's: the index's `path != 0`) leaves the row as it walks and guards
+    // nothing; every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
+    bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& out) override
+    {
+        for (StepPackSpawn const& row : _waitRows)
+        {
+            CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(row.spawnId);
+            if (!addon || !addon->PathId)
+                if (CreatureData const* data = sObjectMgr->GetCreatureData(row.spawnId))
+                    addon = sObjectMgr->GetCreatureTemplateAddon(data->id);
+            if (addon && addon->PathId)
+                continue;
+            DungeonRun::PackSpawnFact fact;
+            if (ReadSpawnFact(row, fact))
+                out.push_back(fact);
         }
         return !out.empty();
     }
@@ -2021,6 +2081,7 @@ private:
     std::map<std::uint32_t, std::unordered_set<std::uint32_t>> _authored;
     // ... and the exact matches alone, with entry and role, for the pack-clear hold.
     std::vector<StepPackSpawn> _packSpawnRows;
+    std::vector<StepPackSpawn> _waitRows;
 };
 
 void ReadStep(Ctx& c, Facts& f)
