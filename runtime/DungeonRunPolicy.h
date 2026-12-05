@@ -15621,16 +15621,16 @@ inline bool RescueHostileHolds(float dz, float distance2d, float range, bool noA
 
 // One unit of the glue's rescue read holds (x, y, z): within its own aggro reach plus kLiveHostileMarginYd of it.
 // Height alone is no drop: a unit 9 yd up a ramp 5 yd away wakes on the point (the aggro model reads aggro across
-// dz 11), and one straight overhead inside its reach holds too. It stops holding only when it is on another storey
-// (|dz| past the aggro model's floor limit) AND out of its reach in 2D — the same reach plus margin the hold uses.
+// dz 11). Another storey (|dz| past the aggro model's floor limit) has its floor between the two, so its horizontal
+// reach decides: it holds inside the 2D reach even when the 3D distance is longer, and holds nothing beyond it.
 inline bool LiveHostileHoldsPoint(const StandPackReach& u, float x, float y, float z)
 {
     float const reach = u.reachYd + kLiveHostileMarginYd;
     float const dx = u.x - x;
     float const dy = u.y - y;
-    bool const outOfReach2d = dx * dx + dy * dy > reach * reach;
-    if (std::fabs(u.z - z) > ai::kAggroFloorDz && outOfReach2d)
-        return false;
+    bool const sameStorey = std::fabs(u.z - z) <= ai::kAggroFloorDz;
+    if (!sameStorey)
+        return dx * dx + dy * dy <= reach * reach;
     return ai::PlanDistance(x, y, z, u.x, u.y, u.z) <= reach;
 }
 
@@ -16666,11 +16666,26 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
         return out;
     }
     // The party already stands on the point (kWipeReturnLandedYd): there is nothing to teleport, so the return is
-    // landed and the run goes on from that step.
+    // landed and the run goes on from that step — but only on the glue's own fresh read of that point. A patrol the
+    // plan's pack data does not know can stand there, and the shortcut used to land the party beside it. A held point
+    // is no landing: the search steps back to the earlier reached points (the rescue's landing guard).
     const PlanStep& p = r.plan->steps[out.target];
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kWipeReturnLandedYd)
     {
-        out.landed = true;
+        const std::vector<StandPackReach>* const read = RescueLiveReach(f, p.x, p.y, p.z);
+        if (read && !LiveHostileNearPoint(*read, p.x, p.y, p.z))
+        {
+            out.landed = true;
+            return out;
+        }
+        if (!read)
+        {
+            RequestRescueScan(r, out.target);
+            out.why = "the point the party stands on is not read yet";
+            out.waits = true;
+            return out;
+        }
+        out.why.clear(); // held: the rescue goes to an earlier point instead
         return out;
     }
     out.why.clear();
@@ -17230,9 +17245,31 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         SkipWaitsForDead(r, "before the first teleport");
         return true;
     }
-    if (r.strandApproach && (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipMembersLanding(f)))
+    // A wipe return waiting on an earlier point's read (rescueBackIdx) is judging that point's landing instead: the
+    // current candidate is the wet one that sent it back. A roster failure stays terminal either way.
+    bool const rosterOk = SkipMembersLanding(f);
+    bool const judgingBack = WipeSkip(r) && r.rescueBackIdx != static_cast<std::size_t>(-1);
+    if (r.strandApproach && (!rosterOk || (!judgingBack && !SkipLandingDry(f, ordX, ordY, ordZ))))
     {
-        char const* const landing = !SkipMembersLanding(f) ? "a member is on another map" : "the stand is wet or off its floor";
+        // A wipe return's candidate that fails its own landing (wet, or off the lead bot's floor, after the point
+        // was rounded and its floor resolved) is rejected here, before any member moved: the bounded search goes on
+        // with the next earlier point, whose own read and landing decide.
+        if (rosterOk && WipeSkip(r) && r.rescueBackReads < kWipeReturnBackReads)
+        {
+            std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx : r.rescueBackFrom;
+            std::size_t const back = WipeReturnBackPoint(r, f, from);
+            if (back != static_cast<std::size_t>(-1))
+            {
+                ++r.rescueBackReads;
+                r.rescueBackIdx = back;
+                r.rescueScanMs = 0;
+                RequestRescueScan(r, back);
+                r.note = "wipe return: reading the earlier point of step " + std::to_string(back + 1) +
+                    " for live hostiles (the point of step " + std::to_string(from + 1) + " is wet or off its floor)";
+                return true;
+            }
+        }
+        char const* const landing = !rosterOk ? "a member is on another map" : "the stand is wet or off its floor";
         if (WipeSkip(r))
             NoteWipeReturnRefused(r, landing);
         else

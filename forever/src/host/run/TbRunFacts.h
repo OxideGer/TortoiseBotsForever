@@ -93,9 +93,10 @@ struct RunnerPackFact
 // was cut: no read, never a guess.
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
 
-// The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and on its floor
-// (|dz| <= DungeonRun::kStragglerDzYd), with the aggro reach it holds the point within: one line of the wipe-return
-// refusal note (TbRun.cpp). False when there is none, or when the point was not read (`read` says which).
+// The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and able to hold it
+// (the hold's storey rule: another floor's unit only while it is inside its 2D reach), with the aggro reach it holds
+// the point within: one line of the wipe-return refusal note (TbRun.cpp). False when there is none, or when the point
+// was not read (`read` says which).
 struct PointHostileFact
 {
     uint32 entry = 0;

@@ -6614,6 +6614,12 @@ static void TestCathedralWipeLoop()
         f.minHealthPct = 70;
         f.minHealerManaPct = 55;
         f.minManaPct = 45;
+        // The in-place landing needs the glue's own read of the point (the entrance, where the party was revived).
+        f.rescueRead = true;
+        f.rescueReadX = 876.7f;
+        f.rescueReadY = 1322.5f;
+        f.rescueReadZ = 18.1f;
+        f.rescueReach.clear();
         std::string out = Tick(r, f); // finishes regroup; enters Rest at once or starts WalkBack first
         CHECK(!r.regroup);
         if (out != "rest")
@@ -9300,16 +9306,20 @@ static void TestFullPartyWipeReturnsByTheRescue()
     CHECK(joined.state == State::Running && !joined.strandDue && !joined.strandApproach && !joined.strandWipe &&
         joined.walkBack && joined.skipMembersSent == 0);
 
-    // A landing that is not dry (or no floor read at all) before anybody moved: nobody is teleported and the run pauses
-    // naming it; a bot-only party never takes the old walk back after a full wipe (live Shadowfang Keep, #828).
+    // A landing that is not dry (or no floor read at all) before anybody moved: the return steps back through the
+    // reached points, and only when none is left does it pause naming it; a bot-only party never takes the old walk
+    // back after a full wipe (live Shadowfang Keep, #828).
     Run wet = Start(&plan, 3);
     Facts wetBack = regroupAtEntrance(wet);
     wetBack.pointFloorZ = nullptr;
     CHECK(Tick(wet, wetBack).empty() && wet.strandDue);
     RescueReadClear(wetBack, wet);
-    CHECK(Tick(wet, wetBack).compare(0, 7, "rescue ") != 0);
+    for (int i = 0; i < 12 && wet.state == State::Running; ++i)
+        CHECK(Tick(wet, wetBack).compare(0, 7, "rescue ") != 0); // never a teleport onto a wet landing
     CHECK(wet.state == State::Paused && !wet.strandDue && !wet.strandApproach && wet.skipMembersSent == 0 && !wet.walkBack);
     CHECK(wet.note.find("wipe return refused: the teleport to the point of step 3 is not taken") == 0);
+    CHECK(wet.note.find("the point is held, in liquid or off its floor, or a player is in the party") !=
+        std::string::npos);
 }
 
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
@@ -9926,6 +9936,58 @@ static void TestWipeReturnStepsBackToAnEarlierClearPoint()
     CHECK(r.state == State::Running);
 }
 
+// A candidate's landing can fail only after its coordinates are rounded and its floor resolved (wet, or another
+// floor). That is a rejected point, not the end of the return: the bounded search reads the next earlier point
+// before any member moves. A member on another map stays terminal.
+static void TestWipeReturnSkipsABadLandingForAnEarlierPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 20, 0, 0),
+        Step(PlanStepKind::Move, 40, 0, 0), Step(PlanStepKind::Move, 60, 0, 0),
+        Step(PlanStepKind::Move, 80, 0, 0), PullStep(100, {1})};
+    plan.steps[5].radius = 5.0f;
+    Run r = Start(&plan, 5);
+    Facts dead = Party(80);
+    dead.dead = 5;
+    dead.alive = 0;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    dead.members.clear();
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 10; ++i)
+        Tick(r, dead);
+    Facts up = Party(0);
+    up.leadX = 0.0f;
+    up.leadY = 500.0f; // the entrance, off the plan's line
+    up.seen = false;
+    up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+    up.maxMemberYd = 5;
+    // The point at step 5 passes the search at its authored coordinates and fails only at its resolved floor (another
+    // floor above the landing band); every earlier point is on its floor.
+    up.pointFloorZ = [](float x, float, float z) { return std::fabs(x - 80.0f) < 1.0f ? z + 10.0f : z; };
+    up.pointLiquid = [](float, float, float) { return false; };
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
+    // The landing at step 5 is off its floor: the return reads the point before it instead of giving up.
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandIdx == 4 && r.rescueBackIdx == 3 && r.rescueScanX == 60.0f);
+    CHECK(r.note == "wipe return: reading the earlier point of step 4 for live hostiles (the point of step 5 is wet or "
+        "off its floor)");
+    CHECK(r.state == State::Running && r.strandDue);
+    // The earlier point is dry and its read clear: the party goes there, no member having moved before.
+    up.rescueRead = true;
+    up.rescueReadX = 60.0f;
+    up.rescueReadY = 0.0f;
+    up.rescueReadZ = 0.0f;
+    up.rescueReach.clear();
+    std::string const first = Tick(r, up);
+    CHECK(first.compare(0, 7, "rescue ") == 0);
+    CHECK(r.strandIdx == 3 && r.walkBackIdx == 3 && r.strandApproach && r.skipApproved);
+    CHECK(r.note.find("teleported beside the lead bot's landing") != std::string::npos);
+    CHECK(TakeWipeReturnRefusals(r).empty());
+}
+
 // Issue #828 (live, round 4): every recent point is held by the pack that wiped the party: the return says so, with
 // its own event kind and text, instead of the skip's, and pauses.
 static void TestWipeReturnPausesWhenEveryRecentPointIsHeld()
@@ -10159,6 +10221,13 @@ static void TestWipeReturnLandsWhereThePartyStands()
     Run r = Start(&plan, 3);
     Facts f = Party(93); // 3 yd from the only clear reached point (90)
     f.seen = false;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    // The in-place landing needs the glue's own fresh read of the point, and it is clear.
+    f.rescueRead = true;
+    f.rescueReadX = 90.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
     r.wipeReturnDue = true;
     r.walkBackDue = true;
     bool waits = true;
@@ -10167,6 +10236,56 @@ static void TestWipeReturnLandsWhereThePartyStands()
     CHECK(r.step == 2 && !r.walkBack && !r.walkBackDue && !r.strandDue && !r.wipeReturnDue && !r.wipeReturnOwed);
     CHECK(r.note.find("already stands at the point of step 3") != std::string::npos);
     CHECK(TakeWipeReturnRefusals(r).empty()); // landed is no refusal
+}
+
+// The in-place landing shortcut is no landing on its own word. A patrol the plan's pack data does not know stands on
+// the point: the point must be read by the glue first (no read, no landing, the read is asked for), and a held point
+// continues the search to the earlier reached points instead of ending the return there.
+static void TestWipeReturnDoesNotLandInPlaceOnAHostile()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    // No fresh read: the shortcut is not taken, and the read is asked for.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = Party(93); // 3 yd from the reached point (90)
+        f.seen = false;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        r.wipeReturnDue = true;
+        r.walkBackDue = true;
+        bool waits = false;
+        CHECK(!WipeReturnRescue(r, f, &waits));
+        CHECK(waits && r.step == 3 && !r.strandDue);
+        CHECK(r.rescueScanWanted && r.rescueScanX == 90.0f);
+        CHECK(TakeWipeReturnRefusals(r).size() == 1); // the wait is named like the other waits
+    }
+    // The read answers with a patrol on the point: no in-place landing, the search steps back and the rescue goes to
+    // the earlier clear point.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = Party(93);
+        f.seen = false;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        f.rescueRead = true;
+        f.rescueReadX = 90.0f;
+        f.rescueReadY = 0.0f;
+        f.rescueReadZ = 0.0f;
+        StandPackReach patrol;
+        patrol.x = 90.0f;
+        patrol.reachYd = 20.0f;
+        f.rescueReach = {patrol};
+        r.wipeReturnDue = true;
+        r.walkBackDue = true;
+        bool waits = true;
+        CHECK(WipeReturnRescue(r, f, &waits));
+        CHECK(!waits && r.step == 3);
+        CHECK(r.note.find("already stands") == std::string::npos);
+        CHECK(r.strandDue && r.strandIdx == 1 && r.strandWipe && r.strandApproach); // the earlier point (50)
+        CHECK(TakeWipeReturnRefusals(r).empty());
+    }
 }
 
 // Issue #828 (live, round 6): the return lands four steps behind the wipe's step. The run is placed on the landed step
@@ -17050,8 +17169,7 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
         below[0].z = -172.9f - 10.0f;
         CHECK(LiveHostileNearPoint(below, -422.4f, 82.4f, -172.9f));
     }
-    // Another storey's pack: past the aggro model's floor limit (dz 15) AND out of its 2D reach (30 yd of 28)
-    // holds nothing; 3 yd away in 2D still holds.
+    // Another storey is decided by the 2D reach alone: 30 yd away in 2D (of 28) holds nothing, 3 yd away holds.
     {
         std::vector<StandPackReach> far = {mob};
         far[0].z = -172.9f + 15.0f;
@@ -17061,6 +17179,17 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
         close[0].z = -172.9f - 15.0f;
         close[0].y = 82.4f + 3.0f;
         CHECK(LiveHostileNearPoint(close, -422.4f, 82.4f, -172.9f));
+    }
+    // A cross-storey unit inside its 2D reach holds even when the 3D distance is longer: reach 25 yd (17 + the live
+    // margin), 2D 20 yd, dz 20 (28.3 yd in 3D). Past the 2D reach it holds nothing, however close in 3D it were.
+    {
+        std::vector<StandPackReach> cross = {mob};
+        cross[0].reachYd = 17.0f;
+        cross[0].z = -172.9f + 20.0f;
+        cross[0].y = 82.4f + 20.0f;
+        CHECK(LiveHostileNearPoint(cross, -422.4f, 82.4f, -172.9f));
+        cross[0].y = 82.4f + 26.0f;
+        CHECK(!LiveHostileNearPoint(cross, -422.4f, 82.4f, -172.9f));
     }
 
     // The plan alone calls the point clear; the live read does not.
@@ -46501,11 +46630,13 @@ int main()
     TestWipeReturnSaysWhyItRefused();
     TestWipeReturnWaitsInsteadOfWalkingBack();
     TestWipeReturnStepsBackToAnEarlierClearPoint();
+    TestWipeReturnSkipsABadLandingForAnEarlierPoint();
     TestWipeReturnPausesWhenEveryRecentPointIsHeld();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();
+    TestWipeReturnDoesNotLandInPlaceOnAHostile();
     TestWipeReturnContinuesFromTheLandedStep();
     TestWipeReturnHostSequence();
     TestWipeReturnPausesInsteadOfWalkingBack();
