@@ -10759,6 +10759,122 @@ static void TestLeadDiesFirstThenTheWipeRegroups()
     CHECK(p.state == State::Running && p.regroup && p.note.find("the lead bot is dead") != std::string::npos);
 }
 
+// #904 (cause B): the healer's leash in a fight. The healer at 5 % mana 60 yd from the lead bot is walked back to it
+// (a `walk` to the lead's spot) and the step's fight end does not take the next one while it is still out of mana and
+// out of reach; back within 40 yd the step goes on. A run with a real player keeps the bots' own healer rules.
+static void TestHealerLeashHoldsTheStep()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Rest)};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    MemberFact healer = Mem("Healy", 60);
+    healer.healer = true;
+    healer.manaPct = 5;
+    f.members = {healer};
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    CHECK(r.step == 0 && r.note.find("Healy walks back to it") != std::string::npos);
+    // The pack is dead, the healer still at 5 % and 60 yd: the step waits, no order (not the next step's).
+    f.anyInCombat = false;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.step == 0 && r.note.find("the step waits for the healer Healy") != std::string::npos);
+    // Back within 40 yd: the step goes on (the rest step is next).
+    f.members[0].yd = 35;
+    Tick(r, f);
+    CHECK(r.step == 1);
+
+    // A real player in the party: today's behaviour, no leash order and no hold.
+    Run q = Start(&plan);
+    Facts g = Party(10);
+    g.anyInCombat = true;
+    g.players.push_back(PlayerFact());
+    MemberFact pHealer = Mem("Healy", 60);
+    pHealer.healer = true;
+    pHealer.manaPct = 5;
+    g.members = {pHealer};
+    CHECK(Tick(q, g).empty());
+    CHECK(q.note.find("walks back to it") == std::string::npos);
+    g.anyInCombat = false;
+    Tick(q, g);
+    CHECK(q.step == 1);
+}
+
+// #904 (cause C): the dead lead's recovery. The lead bot dead 30 s into a fight, no plan boss engaged and its body
+// reachable: the living walk to the body (a `move` is refused with a dead lead). Out of combat the regroup's rez hold
+// takes it: a resurrector with the spell's mana raises the lead before any drink (no `rest`, no `revive party`), and
+// the run names both steps. A run with a real player does neither.
+static void TestDeadLeadRegroupsOnTheCorpse()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(10);
+    f.anyInCombat = true;
+    f.leadAlive = false;
+    f.dead = 1;
+    f.alive = 4;
+    MemberFact healer = Mem("Healy", 30);
+    healer.healer = true;
+    healer.manaPct = 80;
+    f.members = {healer};
+    for (int s = 1; s < 30; ++s)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.step == 0 && r.leadCorpseMs == 29000);
+    CHECK(Tick(r, f) == "walk Healy 10.0 0.0 0.0");
+    CHECK(r.note.find("regroups on its body") != std::string::npos);
+    {
+        auto const events = TakeRunEvents(r);
+        CHECK(events.size() == 1 && events[0].name == "lead-corpse");
+    }
+    // The fight ends: the regroup starts, and its rez hold waits for the resurrection, not for a drink.
+    f.anyInCombat = false;
+    f.rezHold = true;
+    TortoiseBots::RezHold::Member body;
+    body.name = "Tanky";
+    body.dead = true;
+    body.tank = true;
+    body.corpseYd = 0.0f;
+    body.placed = true;
+    body.bodyX = 10, body.bodyY = 0, body.bodyZ = 0;
+    TortoiseBots::RezHold::Member priest;
+    priest.name = "Healy";
+    priest.healer = true;
+    priest.rez = TortoiseBots::RezHold::RezClass::Priest;
+    priest.mana = 800;
+    priest.rezCost = 500;
+    priest.placed = true;
+    priest.x = 30, priest.y = 0, priest.z = 0;
+    f.rezMembers = {body, priest};
+    Tick(r, f); // the dead lead: the regroup starts
+    CHECK(r.regroup);
+    std::string const order = Tick(r, f);
+    CHECK(order.empty());
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    CHECK(r.note.find("drinks first") == std::string::npos);
+    {
+        auto const events = TakeRunEvents(r);
+        CHECK(events.size() == 1 && events[0].name == "lead-revive");
+        CHECK(events[0].why.find("before any drink") != std::string::npos);
+    }
+
+    // A real player in the party: neither the corpse regroup nor the revival event.
+    Run q = Start(&plan);
+    Facts g = Party(10);
+    g.anyInCombat = true;
+    g.leadAlive = false;
+    g.dead = 1;
+    g.alive = 4;
+    g.players.push_back(PlayerFact());
+    MemberFact qHealer = Mem("Healy", 30);
+    qHealer.healer = true;
+    qHealer.manaPct = 80;
+    g.members = {qHealer};
+    for (int s = 1; s < 32; ++s)
+        CHECK(Tick(q, g).empty());
+    CHECK(TakeRunEvents(q).empty());
+}
+
 // 19z5 step 80 (15:43): 4 dead and the tank alone past the fight ceiling
 // paused as "a fight lasted more than 180 s". It is a wipe: the run regroups
 // by itself, within the step's budget.
@@ -46678,6 +46794,8 @@ int main()
     TestWipeWithTheLeadOnTheGraveyardMap();
     TestNearWipeLatchHoldsThroughTheWipe();
     TestLeadDiesFirstThenTheWipeRegroups();
+    TestHealerLeashHoldsTheStep();
+    TestDeadLeadRegroupsOnTheCorpse();
     TestFightCeilingWithFourDeadRegroups();
     TestPastCeilingRegroupRearmsTheRescue();
     TestStragglerOnAnotherFloorIsSummoned();
