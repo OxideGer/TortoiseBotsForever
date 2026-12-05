@@ -85,6 +85,38 @@ class TestW7ProfWiring(unittest.TestCase):
         self.assertIn('outReason = "fighting";', orders,
                       "the farm leg must wait out a fight instead of walking off")
 
+    def test_gather_cast_starts_from_standstill_and_a_failed_node_cools_down(self):
+        # A gather is a cast-time spell on the node: the core cancels it when the caster moves, the node
+        # stays ready, and the old 1.5 s "not casting" rule called that a timeout and sent the leg back to
+        # the same node. The errand plants the bot, re-casts while the node is still ready, and keeps a
+        # failed node off the bot's own node search for a while.
+        host = read("forever/src/host/TbHostProfession.cpp")
+        if MUTATE:
+            host = host.replace("PlantForGatherCast(bot)", "false")
+        self.assertIn("PlantForGatherCast(bot)", host,
+                      "a gather cast comes only from standing feet")
+        if MUTATE:
+            host = host.replace("CastGatherAndNote(", "ApplyGatherCastRefusal(")
+        self.assertIn("CastGatherAndNote(", host, "every issued gather cast counts against the attempts")
+        if MUTATE:
+            host = host.replace("FindCurrentSpellBySpellId(gatherSpellId)", "GetCurrentSpell(CURRENT_GENERIC_SPELL)")
+        self.assertIn("FindCurrentSpellBySpellId(gatherSpellId)", host,
+                      "the errand's cast is its own spell, in whatever slot the core runs it")
+        if MUTATE:
+            host = host.replace("NodeOnCooldown(bot, go->GetGUID())", "false")
+        self.assertIn("NodeOnCooldown(bot, go->GetGUID())", host,
+                      "the node search must skip a node the bot just failed on")
+        if MUTATE:
+            host = host.replace("GatherFailureBlamesNode(failCode)", "true")
+        self.assertIn("GatherFailureBlamesNode(failCode)", host,
+                      "only a node-blame failure puts the node on the cooldown")
+        policy = read("ai/playerbot/policy/profession/GatherNodePolicy.h")
+        if MUTATE:
+            policy = policy.replace("return { GatherPhase::Casting, GatherErrandAction::CastGather, \"pending:casting\", \"\" };", "")
+        self.assertIn('GatherErrandAction::CastGather, "pending:casting"', policy,
+                      "a cast that ended with the node ready is cast again, not failed")
+        self.assertIn("kGatherNodeCooldownMs", policy)
+
     def test_craft_errand_parks_bot_and_pauses_engine(self):
         # A cast begun while the bot is walking is refused by the core, and the
         # errand then reads as craft-no-item; the free kit's wandering also walks
