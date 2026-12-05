@@ -30949,6 +30949,12 @@ static void TestUnattackableRestIsBoundedAtThirtySeconds()
     f.engagedRead = true;
     f.engagedUnits = {Bomb()};
     f.minHealthPct = 40; // under the light start lines: a rest is due
+    // The leader carries the flag on its threat list only: in combat with a complete, empty engaged list, which is
+    // exactly the member no per-bot drop can name and the whole-party drop is for.
+    MemberFact lead = Mem("Tanky", 0);
+    lead.inCombat = true;
+    lead.engagedRead = true;
+    f.members = {lead};
     Run r = Start(&plan);
     std::uint32_t const thirty = 30000 / kTickMs;
     std::string order;
@@ -31114,6 +31120,35 @@ static void TestHeldCombatDropWaitsTheRearmAfterAReAggro()
     }
     Tick(r, f);
     CHECK(r.heldCombatDue);
+}
+
+// A due drop the glue could carry out on no bot is no drop: while every in-combat member's list was cut by the read
+// budget the sweep names nobody, so the policy stays due-less and the rest keeps waiting for the flags. The list read
+// whole on a later tick makes it due at once.
+static void TestHeldCombatDropWaitsForAReadableParty()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500)};
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {Bomb()};
+    MemberFact tank = Mem("Tanky", 0);
+    tank.inCombat = true;
+    tank.engaged = {Engaged(Unit(77, 4300, 5))}; // the cut list hides a real target
+    f.members = {tank};
+    Run r = Start(&plan);
+    for (std::uint32_t i = 0; i <= kHeldCombatDropMs / kTickMs; ++i)
+    {
+        CHECK(!HeldCombatDropTick(r, f, kTickMs));
+        CHECK(HeldCombatSweepNames(r, f).empty());
+        r.runMs += kTickMs;
+    }
+    // Read whole and empty (the threat-list flag): due at once, and the member is named.
+    f.members[0].engagedRead = true;
+    f.members[0].engaged.clear();
+    CHECK(HeldCombatDropTick(r, f, kTickMs));
+    CHECK((HeldCombatSweepNames(r, f) == std::vector<std::string>{"Tanky"}));
 }
 
 // The glue's re-check of the run's combat drops (DropCombatNames): a named bot is kept only while the member's own
@@ -47234,6 +47269,7 @@ int main()
     TestHeldCombatDropIsSpacedAndTakesOnlyBotsInCombat();
     TestHeldCombatDropRefusesAMemberFightingAnAttackableUnit();
     TestHeldCombatDropWaitsTheRearmAfterAReAggro();
+    TestHeldCombatDropWaitsForAReadableParty();
     TestCombatDropNamesKeepTheUnfoughtPhantom();
     TestCombatDropNamesKeepTheHeldUnit();
     TestCombatDropNamesRecheckTheRead();

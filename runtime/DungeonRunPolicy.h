@@ -25288,6 +25288,33 @@ inline bool UnattackableGraceTick(Run& r, const Facts& f, std::uint32_t dt)
     return r.unattackableMs >= kUnattackableGraceMs;
 }
 
+// A party member the whole-party drop can stop: in the fight and with its own engaged list read whole on this tick.
+// A member whose list was cut (a budget-out read) is left for a later tick: its fight was not read, and an attackable
+// target the party-level read did not list must not be stopped blind. A complete empty list is the threat-list-only
+// flag the sweep is for.
+inline bool HeldCombatSweepPossible(const Facts& f)
+{
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.inCombat && m.engagedRead)
+            return true;
+    return false;
+}
+
+// The bots the whole-party drop stops (Run::heldCombatDue): every party member in combat whose own engaged list was
+// read whole on this tick, and no other. A bot out of the fight is never stopped by it: its AI is not reset and its
+// motion is not cleared (a healer drinking, the tank walking the next step), which would cancel the step's own orders
+// and could hold it.
+inline std::vector<std::string> HeldCombatSweepNames(const Run& r, const Facts& f)
+{
+    std::vector<std::string> names;
+    if (!r.heldCombatDue)
+        return names;
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.inCombat && m.engagedRead)
+            names.push_back(m.name);
+    return names;
+}
+
 // One tick of the bound on a fight the run lets go while its flags still stand (Run::heldCombatDue): the glue then
 // drops the combat of every party bot in that fight, so the rest gate does not wait for a per-bot drop that a member
 // with an empty engaged read (a unit only holding it on a threat list) never gets. A unit the watch proved held is
@@ -25322,29 +25349,16 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         if (u.attackable && CannotDieNow(r, u.guid))
             provenHeld = true;
     r.heldCombatMs += dt;
-    if (r.runMs < r.heldCombatNextMs || !(provenHeld || r.heldCombatMs >= kHeldCombatDropMs))
+    // A due drop the glue could carry out on no bot is no drop: while every in-combat member's own list was cut by the
+    // read budget the sweep names nobody, and the rest must go on waiting for the flags rather than trust a queue that
+    // stops nothing. A member read whole since then makes it due at once.
+    bool const sweepable = HeldCombatSweepPossible(f);
+    if (!sweepable || r.runMs < r.heldCombatNextMs || !(provenHeld || r.heldCombatMs >= kHeldCombatDropMs))
         return false;
     r.heldCombatDue = true;
     r.heldCombatNextMs = r.runMs + kHeldCombatDropMs;
     r.heldCombatMs = 0;
     return true;
-}
-
-// The bots the whole-party drop stops (Run::heldCombatDue): every party member in combat whose own engaged list was
-// read whole on this tick, and no other. A bot out of the fight is never stopped by it: its AI is not reset and its
-// motion is not cleared (a healer drinking, the tank walking the next step), which would cancel the step's own orders
-// and could hold it. A member whose list was cut (a budget-out read) is left for a later tick: its fight was not read,
-// and an attackable target the party-level read did not list must not be stopped blind. A complete empty list is the
-// threat-list-only flag the sweep is for, and is stopped.
-inline std::vector<std::string> HeldCombatSweepNames(const Run& r, const Facts& f)
-{
-    std::vector<std::string> names;
-    if (!r.heldCombatDue)
-        return names;
-    for (const MemberFact& m : f.members)
-        if (!m.name.empty() && m.inCombat && m.engagedRead)
-            names.push_back(m.name);
-    return names;
 }
 
 // The party's combat is held only by units no member or pet is engaged with: no bot or pet has one as its victim
