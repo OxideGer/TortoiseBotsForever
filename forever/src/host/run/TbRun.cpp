@@ -2002,6 +2002,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
             if (deadToRelease)
             {
                 Issue(rec, "revive party", nowMs);
+                // The run's revive raised these members at the entrance: the policy's revive bring owns them from here
+                // (#898), as it does the revives its own tick sends.
+                DungeonRun::RevivePartySent(run, facts);
                 BaselineOrders(rec);
             }
             DungeonRun::Resume(run, DungeonRun::ResumeKind::Automatic); // the retry keeps the step's death rounds

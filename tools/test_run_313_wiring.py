@@ -136,6 +136,8 @@ class Run313WiringTest(unittest.TestCase):
         self.assertLess(body_of_tick.index("if (ReviveBringTick(r, f, dt, order))"), body_of_tick.index("if (RouteReturnTick(r, f, dt, order))"))
         self.assertIn("m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;", FACTS)
         self.assertIn("run.bringWhy", RUN)
+        # The host's own self-recover revive goes out through the executor too: it arms the same covered set.
+        self.assertIn("DungeonRun::RevivePartySent(run, facts);", RUN)
         # A walk that cannot move does not pause the run: the point is passed, then the gather takes the member.
         self.assertNotIn("Pause(r, \"route return: \" + who + \" made no", tick)
         # A fight of its own (the party not in it) is no pause: the tank is sent at the enemy (#790); only the fight ceiling stops the member.
