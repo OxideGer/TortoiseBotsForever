@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +25,17 @@ type quietHub struct{}
 func (quietHub) Broadcast(string, interface{}) {}
 
 // One registry for the whole test binary: metrics.New registers on Prometheus's default registry, so a second call panics.
-var shutdownMetrics = metrics.New()
+// Created on first use, not at package init: the process-level startup test re-executes this binary as the real daemon,
+// whose main registers its own collectors.
+var (
+	shutdownMetricsOnce sync.Once
+	shutdownMetrics     *metrics.Registry
+)
+
+func sharedMetrics() *metrics.Registry {
+	shutdownMetricsOnce.Do(func() { shutdownMetrics = metrics.New() })
+	return shutdownMetrics
+}
 
 type daemonFixture struct {
 	ln       net.Listener
@@ -41,7 +52,7 @@ func newDaemonFixture(t *testing.T, dir string) daemonFixture {
 		t.Fatal(err)
 	}
 	listener := udp.NewListener("127.0.0.1", 0, state.New(state.Config{RosterTTL: 30 * time.Second}, ringbuf.New(16)),
-		shutdownMetrics, zp, quietHub{})
+		sharedMetrics(), zp, quietHub{})
 	fights, err := history.Open(history.Config{Dir: dir}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
