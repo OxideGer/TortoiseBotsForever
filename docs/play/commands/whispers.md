@@ -274,7 +274,8 @@ The module's guild driver answers these whispers itself, before the AI command l
 | Word | What it does |
 | :--- | :--- |
 | `guild invite <player>` | Invites the named character to the bot's guild. |
-| `guild join` | Accepts an outstanding guild invite. A pool bot or hire that plays for you holds an invite it did not take on its own for 60 seconds and whispers you about it; a hire joins only its hirer's guild. |
+| `guild join` | Accepts an outstanding guild invite into a guild that would take the bot (its side, below 1000 members). A pool bot or hire that plays for you never has one (it answers every invite at once): it answers with a pointer to `guild allow`. |
+| `guild allow <player>` | A pool bot or hire that plays for you: lets that online player's next guild invite, to the guild they are in now, through within 60 seconds, once (a hire: only into its hirer's guild). Its hirer reaches a hire with this word even when it is not the hire's master or in its group. |
 | `guild leave` | Leaves the bot's guild. |
 | `guild promote <player>` / `guild demote <player>` | Moves a member one rank up or down. |
 | `guild remove <player>` | Kicks the member. |
@@ -282,7 +283,7 @@ The module's guild driver answers these whispers itself, before the AI command l
 
 A bot refuses any of these with `Only my owner can manage my guild.` when the sender is neither its master nor a GM.
 
-In a guild that also has a real player, the bots share one bot rank (see [Guild bank access](../guild-orders.md#guild-bank-access)), so a bot refuses `guild invite`, `guild promote`, `guild demote` and `guild remove` with `My guild has a real player, so the bots do not change its members.` The bot's rank is not used, so it cannot move a roster the player owns. `guild join`, `guild leave` and `guild leader` still work, and a guild made only of bots keeps all seven words.
+In a guild that also has a real player, the bots share one bot rank (see [Guild bank access](../guild-orders.md#guild-bank-access)), so a bot refuses `guild invite`, `guild promote`, `guild demote` and `guild remove` with `My guild has a real player, so the bots do not change its members.` The bot's rank is not used, so it cannot move a roster the player owns. `guild join`, `guild leave` and `guild leader` still work, and a guild made only of bots keeps all of them.
 
 <a id="guild-invite-requests"></a>
 ### Asking a bot-run guild for an invite

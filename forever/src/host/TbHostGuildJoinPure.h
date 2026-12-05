@@ -33,20 +33,20 @@ inline bool InviteAcceptable(bool inGuild, bool invited, bool sameTeam, bool two
     return memberCount < GuildMemberLimit;
 }
 
-// A pool bot that plays for a master is no longer free (BotMgr::BindMaster), so the free-bot leg above never sees
-// its invite, and the core keeps an unanswered invite until the bot logs out. Such a bot answers an invite only from a
-// real player in its own party: a player outside that party is declined, so it can neither recruit the bot nor leave
-// an invite standing on it. The inviter is the name the invite packet carried (the core keeps only the guild id).
-//
-// Only the player the bot acts for puts it in a guild: a hire's recorded hirer (the hire ledger, never the current
-// master, which a binding can change), a pool bot's master. Any other inviter, a party member included, is not
-// accepted on its own: the invite is held for that owner to approve with the `guild join` whisper, for
-// kInviteApprovalWindowMs, then declined; with the owner offline it is declined at once (AnswerPartyInvite). So no
-// invite stands on the bot for longer than the window, and a party member can never guild someone else's bot.
+// A pool bot that plays for a master is no longer free (BotMgr::BindMaster), and a hire never is, so the free-bot leg
+// above never sees their invites, and the core keeps an unanswered invite until the bot logs out. Such a bot answers
+// every invite on its next visit, so none is ever left standing on it (the core keeps one standing invite per player
+// and refuses every other while it stands, the owner's own included):
+//   - it accepts only the player it acts for: a hire's recorded hirer (the hire ledger, never the current master,
+//     which a binding can change), a bound pool bot's master; or a player that owner pre-approved for exactly that
+//     guild within the last kInviteAllowWindowMs (`guild allow <name>`, one-shot);
+//   - every accept needs the inviter in the invited guild and InviteAcceptable (side, room, the guild exists);
+//   - everything else is declined at once. The owner hears about a declined player at most once per player per
+//     window (OwnerNoticeDue), with that player's name only: no text the inviter chose.
 //
 // A hire joins no guild but its hirer's (HireMayJoinGuild): a hired companion never signs a charter (its player paid
 // for it, TbHostCharterSignPure.h), and in a stranger's guild it could be handed the leadership, which the hire's
-// deletion refuses. An invite to another guild is declined, even one the hirer would approve.
+// deletion refuses. An invite to another guild is declined, even one the hirer allowed.
 //
 // The party (in a battleground the original group, not the battleground raid: RealParty in the host) only names the
 // reason a non-owner was refused: not-master for a party member, not-in-bots-party for anyone else.
@@ -56,15 +56,15 @@ inline bool InviteAcceptable(bool inGuild, bool invited, bool sameTeam, bool two
 enum class PartyInviteVerdict
 {
     Accept,
-    NoInviter,          // the invite arrived without a captured sender (or the sender is offline): decline it
-    StaleCapture,       // the captured sender came with an invite to another guild: decline it
+    NoInviter,          // the invite arrived without a captured sender (or the sender is offline)
+    StaleCapture,       // the captured sender came with an invite to another guild
     InviterIsBot,       // another bot: a party bot joins a guild for a person, never for a bot
-    NotInBotsParty,     // the sender is not the bot's owner and not in its party (or the bot has none)
-    NotMaster,          // a pool bot's party member who is not its master
-    NotHirer,           // the bot is a hire and the sender is not its recorded hirer
+    NotInBotsParty,     // the sender is not the bot's owner, not allowed, and not in its party (or the bot has none)
+    NotMaster,          // a pool bot's party member who is not its master and was not allowed
+    NotHirer,           // the bot is a hire and the sender is not its recorded hirer and was not allowed
     NotHirersGuild,     // the bot is a hire and the invite is not to its hirer's guild
     WrongGuild,         // the sender is not in the guild the core invited to (a stale or foreign invite)
-    Unacceptable,       // InviteAcceptable said no (guilded, other side, full guild)
+    Unacceptable,       // InviteAcceptable said no (guilded, other side, full guild, no such guild)
 };
 
 // The captured sender belongs to the core's standing invite: one was captured, and it named that same guild.
@@ -73,9 +73,32 @@ inline bool CaptureMatchesInvite(bool captured, std::uint64_t capturedGuild, std
     return captured && capturedGuild != 0 && capturedGuild == invitedGuild;
 }
 
+// How long an owner's `guild allow <name>` stays valid, and the owner-notice window.
+inline constexpr std::uint32_t kInviteAllowWindowMs = 60000;
+
+// One owner pre-approval: this inviter, into this guild, given at atMs. One per bot; a newer allow replaces it, and
+// the first invite it matches consumes it.
+struct InviteAllow
+{
+    bool set = false;
+    std::uint64_t inviter = 0; // the allowed player's guid counter
+    std::uint64_t guild = 0;   // the guild the allowed player was in when the owner allowed it
+    std::uint32_t atMs = 0;
+};
+
+inline bool AllowFresh(InviteAllow const& a, std::uint32_t nowMs)
+{
+    return a.set && static_cast<std::uint32_t>(nowMs - a.atMs) < kInviteAllowWindowMs;
+}
+
+inline bool AllowMatches(InviteAllow const& a, std::uint64_t inviter, std::uint64_t guild, std::uint32_t nowMs)
+{
+    return AllowFresh(a, nowMs) && inviter != 0 && guild != 0 && a.inviter == inviter && a.guild == guild;
+}
+
 struct PartyInviteFacts
 {
-    bool captured = false;       // a sender was captured for this bot since the last tick
+    bool captured = false;       // a sender was captured for this bot since the last answer
     bool captureMatches = false; // CaptureMatchesInvite(...): that capture named the guild the core invited to
     bool inviterOnline = false;  // the captured sender name resolves to a connected player
     bool inviterIsBot = false;   // that player is a bot of this module
@@ -84,6 +107,7 @@ struct PartyInviteFacts
     bool botIsHire = false;      // the bot is a hired companion (the hire ledger has it)
     bool inviterIsHirer = false; // the ledger records the sender as this hire's hirer
     bool inviterIsMaster = false; // the sender is the bot's master (the player it plays for)
+    bool allowed = false;        // AllowMatches(...): the owner pre-approved this sender into this guild
     bool hirersGuild = false;    // a hire: the invited guild is its hirer's own guild
     bool inviterInGuild = false; // the sender belongs to the guild the core invited the bot to
     bool acceptable = false;     // InviteAcceptable(...) for that guild
@@ -101,13 +125,13 @@ inline PartyInviteVerdict DecidePartyBotInvite(PartyInviteFacts const& f)
         return PartyInviteVerdict::InviterIsBot;
     if (f.botIsHire)
     {
-        // A hire's own hirer only, whatever the party: group membership never stands in for the hire's owner.
+        // A hire's own hirer (or whom the hirer allowed), whatever the party, and only into the hirer's guild.
         if (!f.hirersGuild)
             return PartyInviteVerdict::NotHirersGuild;
-        if (!f.inviterIsHirer)
+        if (!f.inviterIsHirer && !f.allowed)
             return PartyInviteVerdict::NotHirer;
     }
-    else if (!f.inviterIsMaster)
+    else if (!f.inviterIsMaster && !f.allowed)
         return f.botInGroup && f.sameGroup ? PartyInviteVerdict::NotMaster : PartyInviteVerdict::NotInBotsParty;
     if (!f.inviterInGuild)
         return PartyInviteVerdict::WrongGuild;
@@ -115,6 +139,25 @@ inline PartyInviteVerdict DecidePartyBotInvite(PartyInviteFacts const& f)
         return PartyInviteVerdict::Unacceptable;
     return PartyInviteVerdict::Accept;
 }
+
+// A declined invite the owner could still let through with `guild allow <name>`: a named real player refused only
+// because they are not the owner. Nothing else is worth a whisper (a bot, a full or foreign guild, a hire's
+// non-hirer guild, an invite whose sender the bot never saw).
+inline bool OwnerCanAllow(PartyInviteVerdict v)
+{
+    return v == PartyInviteVerdict::NotMaster || v == PartyInviteVerdict::NotInBotsParty
+        || v == PartyInviteVerdict::NotHirer;
+}
+
+// The owner hears about one declined player at most once per window: a stranger looping /ginvite costs the owner one
+// whisper a minute, never a flood. `hadNotice` + `lastMs` are that player's previous notice to this owner.
+inline bool OwnerNoticeDue(bool hadNotice, std::uint32_t lastMs, std::uint32_t nowMs)
+{
+    return !hadNotice || static_cast<std::uint32_t>(nowMs - lastMs) >= kInviteAllowWindowMs;
+}
+
+// How many players' notice times one bot remembers; at the cap the oldest is forgotten.
+inline constexpr std::size_t kMaxOwnerNotices = 16;
 
 // The party a member really belongs to: in a battleground the current group is the battleground raid and the party
 // waits in the original group. A stranger of the same battleground is not in the bot's party; a party member who
@@ -125,44 +168,101 @@ inline G* PickRealParty(G* group, bool groupIsBattleground, G* originalGroup)
     return group && groupIsBattleground ? originalGroup : group;
 }
 
-// How long an invite the bot did not accept on its own waits for the approver's `guild join`.
-inline constexpr std::uint32_t kInviteApprovalWindowMs = 60000;
-
-enum class PartyInviteAnswer
-{
-    Accept,
-    Hold,    // wait for the approver's `guild join`, at most kInviteApprovalWindowMs
-    Decline,
-};
-
-// Accept what the rule accepts; hold any other invite the approver could still approve (one the core would take, and
-// for a hire one to its hirer's guild) while an approver is online; decline the rest.
-inline PartyInviteAnswer AnswerPartyInvite(PartyInviteVerdict v, bool approverOnline)
-{
-    if (v == PartyInviteVerdict::Accept)
-        return PartyInviteAnswer::Accept;
-    if (v != PartyInviteVerdict::Unacceptable && v != PartyInviteVerdict::NotHirersGuild && approverOnline)
-        return PartyInviteAnswer::Hold;
-    return PartyInviteAnswer::Decline;
-}
-
-// A held invite is declined once the window has passed (wrap-safe on the game's millisecond clock).
-inline bool ApprovalWindowOver(std::uint32_t nowMs, std::uint32_t heldSinceMs)
-{
-    return static_cast<std::uint32_t>(nowMs - heldSinceMs) >= kInviteApprovalWindowMs;
-}
-
-// Who may whisper a guild word to a party bot as its owner: a hire's recorded hirer (never the current master, which
-// a binding can change), any other bot's master.
 // A hire joins only its hirer's guild (0 = the hirer has none, so no guild at all).
 inline bool HireMayJoinGuild(std::uint64_t invitedGuild, std::uint64_t hirersGuild)
 {
     return invitedGuild != 0 && invitedGuild == hirersGuild;
 }
 
+// Who may whisper a guild word to a bot as its owner: a hire's recorded hirer (never the current master, which a
+// binding can change), any other bot's master.
 inline bool GuildWhisperOwner(bool botIsHire, bool senderIsHirer, bool senderIsMaster)
 {
     return botIsHire ? senderIsHirer : senderIsMaster;
+}
+
+// `guild allow <name>`: the owner (or a GM) pre-approves one player's next invite to a bot whose invites the party
+// leg answers (a bound pool bot or a hire). The allowed guild is that player's guild now.
+enum class AllowVerdict
+{
+    Ok,
+    NotPartyBot,     // a free bot or an owned alt: they answer invites by their own rule (`guild join` still works)
+    NotOwner,
+    MissingName,
+    NotFound,        // no such player online
+    TargetIsBot,
+    TargetNoGuild,
+    NotHirersGuild,  // a hire: the player is not in the hirer's guild
+};
+
+struct AllowFacts
+{
+    bool partyBot = false;       // the bot is neither free nor an owned alt
+    bool owner = false;          // GuildWhisperOwner(...) for the sender
+    bool gm = false;
+    bool hasName = false;
+    bool targetOnline = false;
+    bool targetIsBot = false;
+    std::uint64_t targetGuild = 0;
+    bool botIsHire = false;
+    std::uint64_t hirersGuild = 0;
+};
+
+inline AllowVerdict DecideAllow(AllowFacts const& f)
+{
+    if (!f.partyBot)
+        return AllowVerdict::NotPartyBot;
+    if (!f.owner && !f.gm)
+        return AllowVerdict::NotOwner;
+    if (!f.hasName)
+        return AllowVerdict::MissingName;
+    if (!f.targetOnline)
+        return AllowVerdict::NotFound;
+    if (f.targetIsBot)
+        return AllowVerdict::TargetIsBot;
+    if (f.targetGuild == 0)
+        return AllowVerdict::TargetNoGuild;
+    if (f.botIsHire && !HireMayJoinGuild(f.targetGuild, f.hirersGuild))
+        return AllowVerdict::NotHirersGuild;
+    return AllowVerdict::Ok;
+}
+
+inline char const* AllowCode(AllowVerdict v)
+{
+    switch (v)
+    {
+        case AllowVerdict::Ok:             return "ok";
+        case AllowVerdict::NotPartyBot:    return "not-party-bot";
+        case AllowVerdict::NotOwner:       return "not-owner";
+        case AllowVerdict::MissingName:    return "missing-name";
+        case AllowVerdict::NotFound:       return "not-found";
+        case AllowVerdict::TargetIsBot:    return "target-is-bot";
+        case AllowVerdict::TargetNoGuild:  return "no-guild";
+        case AllowVerdict::NotHirersGuild: return "not-hirers-guild";
+    }
+    return "unknown";
+}
+
+// `guild join` accepts a standing invite; a bound pool bot or a hire never has one (the party leg answers every invite
+// on its next visit), so for them the word answers with a pointer to `guild allow`. Every accept also needs
+// InviteAcceptable: a full guild or one on the other side is refused here as on every other path.
+enum class JoinVerdict
+{
+    Accept,
+    UseAllow,       // a party bot or hire: nothing stands; `guild allow <name>` then have them invite
+    NoInvite,
+    Unacceptable,
+};
+
+inline JoinVerdict DecideJoin(bool partyBot, bool invited, bool acceptable)
+{
+    if (partyBot)
+        return JoinVerdict::UseAllow;
+    if (!invited)
+        return JoinVerdict::NoInvite;
+    if (!acceptable)
+        return JoinVerdict::Unacceptable;
+    return JoinVerdict::Accept;
 }
 
 inline char const* PartyInviteCode(PartyInviteVerdict v)
@@ -220,6 +320,7 @@ enum class Command
     Demote,
     Remove,
     Leader,
+    Allow,      // `guild allow <name>`: pre-approve one player's next invite (a bound pool bot or a hire)
 };
 
 struct Whisper
@@ -287,6 +388,8 @@ inline Whisper ParseGuildWhisper(std::string_view text)
         out.command = Command::Remove;
     else if (detail::EqualsIgnoreCase(verb, "leader"))
         out.command = Command::Leader;
+    else if (detail::EqualsIgnoreCase(verb, "allow"))
+        out.command = Command::Allow;
     else
         return out;
 

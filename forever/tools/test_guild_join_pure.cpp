@@ -151,7 +151,7 @@ int main()
     }
 
     // Someone else's hire refuses: in a mixed party, a guild member who is not the hire's recorded hirer is not
-    // accepted, whatever the party, the guild and the guild's room say; with the hirer offline it is declined at once.
+    // accepted, whatever the party, the guild and the guild's room say (unless the hirer allowed exactly that player).
     // A hire joins only its hirer's guild.
     {
         PartyInviteFacts hire;
@@ -170,11 +170,12 @@ int main()
         assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotHirer);
         f.inviterIsMaster = true;                  // even when a binding made that player the hire's master
         assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotHirer);
-        assert(AnswerPartyInvite(DecidePartyBotInvite(f), false) == PartyInviteAnswer::Decline); // hirer offline
         f = hire;
-        f.hirersGuild = false;                     // a stranger's guild: never, even with the hirer's approval
+        f.hirersGuild = false;                     // a stranger's guild: never, even with the hirer's allow
         assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotHirersGuild);
-        assert(AnswerPartyInvite(DecidePartyBotInvite(f), true) == PartyInviteAnswer::Decline);
+        f.allowed = true;
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotHirersGuild);
+        f.allowed = false;
         f.inviterIsHirer = true;                   // the hirer inviting to another guild (one it is not in)
         assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotHirersGuild);
         f = hire;
@@ -189,31 +190,142 @@ int main()
         assert(!HireMayJoinGuild(0, 0));
     }
 
-    // The approver's `guild join`: an invite the bot does not accept on its own is held for its approver while one
-    // is online, for the window, then declined; one the core would refuse anyway is declined at once.
+    // Nothing stands: every verdict but Accept is a decline on the same visit, so the owner's pre-approval is the only
+    // way in for anyone else. An allow is one-shot (the host clears it on the invite it matches), bound to one player
+    // and one guild, and expires after the window.
     {
-        assert(AnswerPartyInvite(PartyInviteVerdict::Accept, false) == PartyInviteAnswer::Accept);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotHirer, true) == PartyInviteAnswer::Hold);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotHirer, false) == PartyInviteAnswer::Decline);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotInBotsParty, true) == PartyInviteAnswer::Hold);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotMaster, true) == PartyInviteAnswer::Hold);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotMaster, false) == PartyInviteAnswer::Decline);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NotHirersGuild, true) == PartyInviteAnswer::Decline);
-        assert(AnswerPartyInvite(PartyInviteVerdict::StaleCapture, true) == PartyInviteAnswer::Hold);
-        assert(AnswerPartyInvite(PartyInviteVerdict::NoInviter, false) == PartyInviteAnswer::Decline);
-        assert(AnswerPartyInvite(PartyInviteVerdict::Unacceptable, true) == PartyInviteAnswer::Decline);
+        InviteAllow a;
+        a.set = true;
+        a.inviter = 7;
+        a.guild = 77;
+        a.atMs = 1000;
+        assert(AllowMatches(a, 7, 77, 1000));
+        assert(AllowMatches(a, 7, 77, 1000 + kInviteAllowWindowMs - 1));
+        assert(!AllowMatches(a, 7, 77, 1000 + kInviteAllowWindowMs));    // expired
+        assert(!AllowMatches(a, 8, 77, 1000));                            // another player
+        assert(!AllowMatches(a, 7, 78, 1000));                            // another guild
+        assert(!AllowMatches(InviteAllow{}, 7, 77, 1000));                // consumed (cleared) or never given
+        a.atMs = 0xFFFFFFF0u;                                             // across the clock's wrap
+        assert(AllowMatches(a, 7, 77, 100));
+        assert(!AllowMatches(a, 0, 0, 0xFFFFFFF0u));
 
-        assert(!ApprovalWindowOver(1000, 1000));
-        assert(!ApprovalWindowOver(1000 + kInviteApprovalWindowMs - 1, 1000));
-        assert(ApprovalWindowOver(1000 + kInviteApprovalWindowMs, 1000));
-        assert(ApprovalWindowOver(kInviteApprovalWindowMs - 10, 0xFFFFFFF0u)); // across the clock's wrap
-        assert(!ApprovalWindowOver(5, 0xFFFFFFF0u));
+        // An allowed party member (or stranger) gets in; the guild checks still apply.
+        PartyInviteFacts f;
+        f.captured = true;
+        f.captureMatches = true;
+        f.inviterOnline = true;
+        f.botInGroup = true;
+        f.sameGroup = true;
+        f.inviterInGuild = true;
+        f.acceptable = true;
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::NotMaster);
+        f.allowed = true;
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::Accept);
+        f.acceptable = false;                       // 1000 members, other side, no such guild: never, allowed or not
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::Unacceptable);
+        f.acceptable = true;
+        f.inviterIsBot = true;                      // a bot is never let in, allowed or not
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::InviterIsBot);
+        f.inviterIsBot = false;
+        f.inviterIsMaster = true;                   // the owner's own invite also needs an acceptable guild
+        f.allowed = false;
+        f.acceptable = false;
+        assert(DecidePartyBotInvite(f) == PartyInviteVerdict::Unacceptable);
 
-        // Who may whisper `guild join` as the owner: a hire's hirer only, another bot's master.
+        // A stranger looping /ginvite never blocks the owner: each of its invites is declined on the visit it
+        // arrives (no verdict holds it), so the owner's next invite finds nothing standing and is accepted.
+        PartyInviteFacts stranger;
+        stranger.captured = true;
+        stranger.captureMatches = true;
+        stranger.inviterOnline = true;
+        stranger.inviterInGuild = true;
+        stranger.acceptable = true;
+        PartyInviteFacts owner = stranger;
+        owner.inviterIsMaster = true;
+        owner.botInGroup = true;
+        owner.sameGroup = true;
+        bool standing = false;
+        for (int visit = 0; visit < 100; ++visit)
+        {
+            if (!standing)
+                standing = true;                    // the stranger's invite lands (the core takes it: nothing stands)
+            if (DecidePartyBotInvite(stranger) != PartyInviteVerdict::Accept)
+                standing = false;                   // declined on this visit
+            assert(!standing);
+        }
+        assert(DecidePartyBotInvite(owner) == PartyInviteVerdict::Accept);
+
+        // The owner hears about a declined player once per window: a looping stranger costs one whisper a minute.
+        assert(OwnerNoticeDue(false, 0, 5));
+        assert(!OwnerNoticeDue(true, 1000, 1000 + kInviteAllowWindowMs - 1));
+        assert(OwnerNoticeDue(true, 1000, 1000 + kInviteAllowWindowMs));
+        assert(OwnerCanAllow(PartyInviteVerdict::NotMaster));
+        assert(OwnerCanAllow(PartyInviteVerdict::NotInBotsParty));
+        assert(OwnerCanAllow(PartyInviteVerdict::NotHirer));
+        assert(!OwnerCanAllow(PartyInviteVerdict::InviterIsBot));
+        assert(!OwnerCanAllow(PartyInviteVerdict::NotHirersGuild));
+        assert(!OwnerCanAllow(PartyInviteVerdict::Unacceptable));
+        assert(!OwnerCanAllow(PartyInviteVerdict::NoInviter));
+        assert(!OwnerCanAllow(PartyInviteVerdict::StaleCapture));
+        assert(!OwnerCanAllow(PartyInviteVerdict::Accept));
+
+        // Who may whisper a guild word as the owner: a hire's hirer only, another bot's master.
         assert(GuildWhisperOwner(true, true, false));
         assert(!GuildWhisperOwner(true, false, true));  // a hire's current master who is not its hirer
         assert(GuildWhisperOwner(false, false, true));
         assert(!GuildWhisperOwner(false, true, false));
+    }
+
+    // `guild allow <name>`: the owner or a GM, for a party bot or hire, naming an online real player in a guild (for a
+    // hire, the hirer's guild).
+    {
+        AllowFacts ok;
+        ok.partyBot = true;
+        ok.owner = true;
+        ok.hasName = true;
+        ok.targetOnline = true;
+        ok.targetGuild = 77;
+        assert(DecideAllow(ok) == AllowVerdict::Ok);
+        AllowFacts f = ok;
+        f.partyBot = false;
+        assert(DecideAllow(f) == AllowVerdict::NotPartyBot);
+        f = ok;
+        f.owner = false;
+        assert(DecideAllow(f) == AllowVerdict::NotOwner);
+        f.gm = true;
+        assert(DecideAllow(f) == AllowVerdict::Ok);
+        f = ok;
+        f.hasName = false;
+        assert(DecideAllow(f) == AllowVerdict::MissingName);
+        f = ok;
+        f.targetOnline = false;
+        assert(DecideAllow(f) == AllowVerdict::NotFound);
+        f = ok;
+        f.targetIsBot = true;
+        assert(DecideAllow(f) == AllowVerdict::TargetIsBot);
+        f = ok;
+        f.targetGuild = 0;
+        assert(DecideAllow(f) == AllowVerdict::TargetNoGuild);
+        f = ok;
+        f.botIsHire = true;
+        f.hirersGuild = 78;
+        assert(DecideAllow(f) == AllowVerdict::NotHirersGuild);
+        f.hirersGuild = 77;
+        assert(DecideAllow(f) == AllowVerdict::Ok);
+        assert(std::string(AllowCode(AllowVerdict::NotHirersGuild)) == "not-hirers-guild");
+
+        Whisper w = ParseGuildWhisper("guild allow Bob");
+        assert(w.command == Command::Allow);
+        assert(w.argument == "Bob");
+    }
+
+    // `guild join`: a party bot or hire has nothing standing and is pointed to `guild allow`; a free bot or owned alt
+    // accepts a standing invite only into a guild that would take it (size and side are checked here too).
+    {
+        assert(DecideJoin(true, true, true) == JoinVerdict::UseAllow);
+        assert(DecideJoin(false, false, false) == JoinVerdict::NoInvite);
+        assert(DecideJoin(false, true, false) == JoinVerdict::Unacceptable);
+        assert(DecideJoin(false, true, true) == JoinVerdict::Accept);
     }
 
     // The real party in a battleground: the original group, not the battleground raid.

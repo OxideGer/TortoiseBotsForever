@@ -2274,6 +2274,12 @@ void BotMgr::Update(uint32 diff)
         if (bot.masterAway)
         {
             perfguard::Work("master-away", "grace", "");
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+            // #796: a party bot or hire answers a guild invite during its master's grace too, so none stands on it
+            // for minutes (the party leg declines everything but its owner's own, and the owner is away).
+            if (_guildsEnabled && !bot.owned && !bot.free && me && me->IsInWorld() && !me->IsBeingTeleported())
+                tbhost::guildjoin::TickPartyBotGuild(me);
+#endif
             if (!UpdateMasterAway(bot, diff))
                 return;
         }
