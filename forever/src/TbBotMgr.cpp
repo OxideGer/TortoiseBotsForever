@@ -1963,7 +1963,8 @@ void BotMgr::DeadBackstop(Bot& bot, Player* me)
     Map* map = me->GetMap();
     if (!map || !map->ToInstanceMap() || !map->IsDungeon() || !IsCommandedHere(bot, me))
         return;
-    if (me->HasPlayerFlag(PLAYER_FLAGS_GHOST) || me->IsResurrectRequested() || me->IsBeingTeleported() || !me->GetSession() || !ReleaseHasEntrance(me))
+    if (me->HasPlayerFlag(PLAYER_FLAGS_GHOST) || me->IsResurrectRequested() || me->IsBeingTeleported() || !me->GetSession() || !ReleaseHasEntrance(me) ||
+        tbhost::pet::PetLoadPending(me))
         return;
     TC_LOG_INFO("tortoisebots", "BotMgr: {} has lain dead for {} s in map {} (instance {}) with nothing raising it: it releases (the bounded wait); it comes back at the entrance",
         me->GetName(), bot.deadMs / 1000, map->GetId(), me->GetInstanceId());

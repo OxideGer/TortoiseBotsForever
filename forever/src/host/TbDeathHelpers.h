@@ -26,6 +26,9 @@ inline bool RepopRequestCompat(Player* bot)
     WorldSession* const session = bot->GetSession();
     if (!session)
         return false;
+    // A release teleports to the graveyard, possibly across maps, and cancels a pet load that is still running: wait.
+    if (tbhost::pet::PetLoadPending(bot))
+        return false;
     if (bot->IsBeingTeleported() || bot->HasAuraType(SPELL_AURA_PREVENT_RESURRECTION))
         return false;
     // The handler ends in Player::RepopAtGraveyard, whose zone lookup asserts the AreaTable row (TbGraveyardGuard.h).
