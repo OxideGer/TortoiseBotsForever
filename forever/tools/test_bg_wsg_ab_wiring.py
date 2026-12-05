@@ -91,6 +91,18 @@ def check_av_default(src, conf):
     assert re.search(r"^TortoiseBots\.Bg\.Av\.Tactics = 1$", conf, re.M), "the template ships Tactics = 1"
 
 
+def check_reload_clears(src):
+    text = src[QUEUE]
+    load = text[text.index("void LoadConfig()"):]
+    load = load[:load.index("\nbool Enabled()")]
+    assert "DrainMap(kRandomListId);" in load, "removing a map random needs drains the random queue"
+    assert "bool const clearAll = wasEnabled && !s.enabled;" in load, "turning the round off still clears every objective"
+    assert "if (clearAll || (wasAvTactics && !s.avTactics))" in load, \
+        "AV tactics off clears the AV matches, and only the round off clears all of them"
+    assert "if (clearAll || player->GetMapId() == kAvMapId)" in load, \
+        "a WSG or AB match keeps playing while the round is on"
+
+
 def check_shared_layer(src):
     for rel in (WSG, WSG_H, AB, AB_H):
         text = src[rel]
@@ -144,6 +156,9 @@ class BgWsgAbWiringTest(unittest.TestCase):
     def test_av_default(self):
         check_av_default(sources(), CONF.read_text(encoding="utf-8"))
 
+    def test_reload_clears(self):
+        check_reload_clears(sources())
+
     def test_shared_layer(self):
         check_shared_layer(sources())
 
@@ -186,6 +201,12 @@ class BgWsgAbWiringTest(unittest.TestCase):
         mutated[QUEUE] = mutated[QUEUE].replace(
             'GetIntDefault("TortoiseBots.Bg.Av.Tactics", 1)', 'GetIntDefault("TortoiseBots.Bg.Av.Tactics", 0)')
         self.assertFails(check_av_default, mutated, CONF.read_text(encoding="utf-8"))
+
+    def test_reload_clears_mutation(self):
+        mutated = sources()
+        mutated[QUEUE] = mutated[QUEUE].replace(
+            "    if (wasRandomPlayed && s.mapOn[3] && !PlayedMap(kRandomListId))\n        DrainMap(kRandomListId);\n", "", 1)
+        self.assertFails(check_reload_clears, mutated)
 
     def assertFails(self, check, *args):
         with self.assertRaises(AssertionError):
