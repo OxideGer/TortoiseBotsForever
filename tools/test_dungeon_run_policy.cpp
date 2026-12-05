@@ -30962,12 +30962,24 @@ static void TestUnattackableRestIsBoundedAtThirtySeconds()
     order = Tick(r, f);
     CHECK(order == "rest" && r.phase == Phase::Rest);
     CHECK(r.state == State::Running && r.note.find("rest skipped") == std::string::npos);
-    // ... and it stays a rest: the flags standing no longer send the gate back to the wait.
-    for (int i = 0; i < 2; ++i)
+    // A drop that stopped nothing (the flags still stand on the next read): the rest is not taken in a fight the bots
+    // cannot sit in. The read counts, not the queued drop, and the next drop is due 30 s later.
+    order = Tick(r, f);
+    CHECK(order != "rest" && r.phase != Phase::Rest);
+    CHECK(r.note.find("rest skipped: the party is in combat with units it cannot attack only") != std::string::npos);
+    CHECK(!r.heldCombatDue);
+    // The drop did end the flags (CombatStopWithPets): the next read has no combat, and the rest is taken again.
+    Facts cleared = f;
+    cleared.anyInCombat = false;
+    cleared.leadInCombat = false;
+    cleared.engagedUnits.clear();
+    for (MemberFact& m : cleared.members)
     {
-        order = Tick(r, f);
-        CHECK(r.phase == Phase::Rest && r.note.find("rest skipped") == std::string::npos);
+        m.inCombat = false;
+        m.engaged.clear();
     }
+    order = Tick(r, cleared);
+    CHECK(order == "rest" && r.phase == Phase::Rest);
 }
 
 // PR #851 review (MEDIUM): the whole-party drop fired on every tick once it was due, resetting every party bot's AI
@@ -30993,8 +31005,13 @@ static void TestHeldCombatDropIsSpacedAndTakesOnlyBotsInCombat()
     }
     MemberFact healer = Mem("Healy", 6); // out of the fight (drinking): never stopped by the drop
     healer.engagedRead = true;
-    f.members = {tank, mage, healer};
-    f.maxMemberYd = 6;
+    MemberFact cut = Mem("Blinky", 7);  // in the fight, its list was not read whole: left for a later tick
+    cut.inCombat = true;
+    MemberFact flag = Mem("Quiet", 8);  // in the fight, a complete empty list: the threat-list-only flag
+    flag.inCombat = true;
+    flag.engagedRead = true;
+    f.members = {tank, mage, healer, cut, flag};
+    f.maxMemberYd = 8;
     Run r = Start(&plan);
     std::uint32_t const ticks = kHeldCombatDropMs / kTickMs;
     // One call per tick, with the run's clock stepped as Tick steps it after the drop.
@@ -31009,9 +31026,10 @@ static void TestHeldCombatDropIsSpacedAndTakesOnlyBotsInCombat()
         CHECK(!due());
         CHECK(HeldCombatSweepNames(r, f).empty());
     }
-    // 30 s of the same hold: due, and only the bots in the fight are named.
+    // 30 s of the same hold: due, and only the bots in the fight whose list was read whole are named (the unread
+    // one waits for a later tick, the complete empty list is the flag the sweep is for).
     CHECK(due());
-    CHECK((HeldCombatSweepNames(r, f) == std::vector<std::string>{"Tanky", "Varcus"}));
+    CHECK((HeldCombatSweepNames(r, f) == std::vector<std::string>{"Tanky", "Varcus", "Quiet"}));
     // Re-armed: not on the next tick, nor while the same hold stands short of 30 s more.
     for (std::uint32_t i = 1; i < ticks; ++i)
         CHECK(!due());

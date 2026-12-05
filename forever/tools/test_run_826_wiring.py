@@ -67,7 +67,7 @@ class CombatDropsReachTheHost(unittest.TestCase):
         self.assertIn("HeldCombatDropTick(r, in, dt);", tick)
         self.assertIn("constexpr std::uint32_t kHeldCombatDropMs = 30000;", policy)
         self.assertIn("constexpr std::uint32_t kHpHeldMs = 30000;", policy)
-        self.assertIn("CombatLetGo(r) && !r.heldCombatDue && !r.heldCombatDropped", policy)
+        self.assertIn("CombatLetGo(r) && !r.heldCombatDue;", policy)
 
     def test_the_policy_lookup_carries_the_recheck(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()

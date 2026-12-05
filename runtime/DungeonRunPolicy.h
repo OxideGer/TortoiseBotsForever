@@ -3745,11 +3745,9 @@ struct Run
     // watch proved held) while its flags still stand, and whether the glue's drop of every party bot's combat is due.
     // A unit the watch proved held drops at once (its kHpHeldMs stand is the bound); an only-unattackable fight after
     // kHeldCombatDropMs, so a rest never waits on a flag no per-bot drop clears. The drop re-arms heldCombatMs and
-    // heldCombatNextMs: the same hold is due again only kHeldCombatDropMs later. heldCombatDropped is the current
-    // hold's own: the rest gate does not wait again on a fight it already had dropped while the flags still stand.
+    // heldCombatNextMs: the same hold is due again only kHeldCombatDropMs later.
     std::uint32_t heldCombatMs = 0;
     bool heldCombatDue = false;
-    bool heldCombatDropped = false;
     std::uint64_t heldCombatNextMs = 0;     // runMs before which the next whole-party drop is not due (0: none yet)
     // FightProgressTick: per unit engaged in this fight (guid) the low mark of its hp (tenths of a percent of its
     // most): the hp it last set a new low at, kFightProgressPermille or more under the mark before, and when, by the
@@ -25317,7 +25315,6 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!allHeld)
     {
         r.heldCombatMs = 0;
-        r.heldCombatDropped = false;
         return false;
     }
     bool provenHeld = false;
@@ -25328,22 +25325,24 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     if (r.runMs < r.heldCombatNextMs || !(provenHeld || r.heldCombatMs >= kHeldCombatDropMs))
         return false;
     r.heldCombatDue = true;
-    r.heldCombatDropped = true;
     r.heldCombatNextMs = r.runMs + kHeldCombatDropMs;
     r.heldCombatMs = 0;
     return true;
 }
 
-// The bots the whole-party drop stops (Run::heldCombatDue): every party member in combat on this tick's read, and no
-// other. A bot out of the fight is never stopped by it: its AI is not reset and its motion is not cleared (a healer
-// drinking, the tank walking the next step), which would cancel the step's own orders and could hold it.
+// The bots the whole-party drop stops (Run::heldCombatDue): every party member in combat whose own engaged list was
+// read whole on this tick, and no other. A bot out of the fight is never stopped by it: its AI is not reset and its
+// motion is not cleared (a healer drinking, the tank walking the next step), which would cancel the step's own orders
+// and could hold it. A member whose list was cut (a budget-out read) is left for a later tick: its fight was not read,
+// and an attackable target the party-level read did not list must not be stopped blind. A complete empty list is the
+// threat-list-only flag the sweep is for, and is stopped.
 inline std::vector<std::string> HeldCombatSweepNames(const Run& r, const Facts& f)
 {
     std::vector<std::string> names;
     if (!r.heldCombatDue)
         return names;
     for (const MemberFact& m : f.members)
-        if (!m.name.empty() && m.inCombat)
+        if (!m.name.empty() && m.inCombat && m.engagedRead)
             names.push_back(m.name);
     return names;
 }
@@ -28873,10 +28872,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // cannot sit, so the rest would spend its cap without a point of health or mana. The rest gate stands down and a
     // running rest ends; the rest stays due and the step waits for the queued combat drop, then rests before its pull.
     // Once the let-go fight's drop is due (HeldCombatDropTick), the rest stops waiting for its flags: the glue drops
-    // the party's combat on this tick, and the step goes on to its rest instead of idling into the step pause. Once a
-    // hold has been dropped, its flags still standing do not send the rest back to the wait; the next hold waits for
-    // its own drop (the clock is re-armed, so at most once per kHeldCombatDropMs).
-    bool const combatLetGo = CombatLetGo(r) && !r.heldCombatDue && !r.heldCombatDropped;
+    // the party's combat on this tick, and the step goes on to its rest instead of idling into the step pause. Flags
+    // still standing on the next tick (a drop that stopped nothing, or a re-aggro) keep the rest waiting: the bots
+    // cannot sit in a fight, and the drop is due again kHeldCombatDropMs later.
+    bool const combatLetGo = CombatLetGo(r) && !r.heldCombatDue;
     if (r.phase == Phase::Rest)
     {
         if (r.restForEating)
