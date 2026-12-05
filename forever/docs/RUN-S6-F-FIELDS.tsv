@@ -172,12 +172,19 @@ objectState	1893	check	skipped	12	not read by an RFC run (doors, objects, loot, 
 objectReadable	1898	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 objectIsDoor	2022	no	skipped	2	set by ReadWaitObject (TbRunFactsPure.h:1191, o.found && o.door), called at TbRunFactsPure.h:1637-1702; read only by DoorReadsOpen and DoorReadsClosed (DungeonRunPolicy.h:7957, 7961; used at 17468, 17764, 17802); not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 eventDown	1901	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
+holdUnitsRead	2039	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (a units hold's list was read this tick)
 eventData	1902	check	skipped	15	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcRead	1912	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcAlive	1913	check	skipped	5	not read by an RFC run (hold, ritual, event): the Facts() default stands
+eventNpcCorpse	2074	check	skipped	1	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcX	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcY	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcZ	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Facts() default stands
+eventNpcGuid	2041	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (an escort hold's NPC: the unit on him is UnitFact::victimNpc)
+eventNpcHealthPct	2134	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
+eventNpcName	2199	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (the escort NPC's own name, read from his gossip entry when he is not alive)
+escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
+escortAttackersRead	2138	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
 clearUnits	1903	check	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 carrier	1906	A	filled	77	the lead Player (Player::IsAlive, position, GetName, GetTeam)
 itemsSplit	1909	no	skipped	4	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
@@ -270,3 +277,9 @@ routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return
 moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
 fleeReadGuid	1933	A	filled	1	the runner the live pack read answers for (the glue asks for it on the tick after the policy wants it)
 fleeReach	1934	A	filled	2	the live packs around that runner within kLiveHostileMarginYd of its walk (one grid read, the tick after the policy asks)
+swim	1912	A	config	1	PlayerbotAIConfig AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim, copied once per read
+walkSwim	1913	A	filled	2	the live walk point over deep water: a liquid probe in ReadWalk, judged by ai::BotSwimPolicy::SwimGoalZ
+walkSwimX	1914	A	filled	2	the walk point the swim read was made for (Run::walkX)
+walkSwimY	1914	A	filled	2	the walk point the swim read was made for (Run::walkY)
+walkSwimZ	1914	A	filled	2	the surface z of that point (BotSwimPolicy::SwimGoalZ)
+walkSwimPointZ	1915	A	filled	2	the walk point's own z, the walk identity the read is matched by (Run::walkZ)
