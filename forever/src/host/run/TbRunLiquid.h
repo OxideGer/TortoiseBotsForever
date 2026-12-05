@@ -116,15 +116,25 @@ inline bool PathWadeRefused(Points const& p, std::size_t n, Read&& read)
 }
 
 // ---- swimming (AiPlayerbot.DungeonRunSwim: a run-issued move may cross and end in deep water) ----
-// One swim sample: Dry (no liquid at the walked height, so the bot walks it), Swim (water or ocean, shallow or deep) or Refused
-// (magma, slime or dark water: the run never swims those, whatever the depth). The destination may be deep water: unlike a wade,
-// the end is judged by this same rule.
+// One swim sample: Dry (no liquid at the walked height, so the bot walks it), Swim (a liquid the core does not name as
+// damaging: water, ocean, or a liquid with no type flag at all) or Refused (magma, slime or dark water: the run never swims
+// those, whatever the depth). The destination may be deep water: unlike a wade, the end is judged by this same rule.
 enum class SwimWay : std::uint8_t
 {
     Dry,
     Swim,
     Refused,
 };
+
+// The liquid types a swim may enter. The damaging ones are named: magma and slime hurt, and dark water starts the core's
+// lethal fatigue timer (Player.cpp, UNDERWATER_INDARKWATER). Any other liquid is the water the core's own swim test
+// (IsSwimmable) already treats it as: a cave pool whose WMO liquid type has no record in the liquid type store comes back with
+// the right status, level and depth but type_flags 0 (TerrainInfo::GetLiquidStatus fills them from the record), and requiring
+// a WATER or OCEAN bit refused every row of Blackfathom Deeps' deep pool.
+inline bool SwimWaterOf(std::uint32_t typeFlags)
+{
+    return (typeFlags & kWadeTypeHazard) == 0;
+}
 
 inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, float z, std::uint32_t typeFlags)
 {
@@ -133,7 +143,7 @@ inline SwimWay SwimPointOf(std::uint32_t status, float level, float depthLevel, 
     (void)z;
     if (status == 0)
         return SwimWay::Dry;
-    if (!(typeFlags & (kWadeTypeWater | kWadeTypeOcean)) || (typeFlags & (kWadeTypeHazard)))
+    if (!SwimWaterOf(typeFlags))
         return SwimWay::Refused;
     return SwimWay::Swim;
 }
@@ -228,13 +238,13 @@ inline bool PathSwimRefused(Points const& p, std::size_t n, Read&& read, SwimSta
     return s.refused;
 }
 
-// Deep water at a point: water or ocean, no magma, slime or dark water, and its bed more than a body height under the surface
-// (BotSwimPolicy.h IsDeep): shallower water is waded. The caller substitutes the swim z for a plan point.
+// Deep water at a point: a liquid SwimWaterOf (any the core does not name as damaging) and its bed more than a body height
+// under the surface (BotSwimPolicy.h IsDeep): shallower water is waded. The caller substitutes the swim z for a plan point.
 inline bool SwimDeepPointOf(std::uint32_t status, float level, float depthLevel, std::uint32_t typeFlags, float collisionHeight)
 {
     if (status == 0)
         return false;
-    if (!(typeFlags & (kWadeTypeWater | kWadeTypeOcean)) || (typeFlags & (kWadeTypeHazard)))
+    if (!SwimWaterOf(typeFlags))
         return false;
     return level - depthLevel > collisionHeight;
 }

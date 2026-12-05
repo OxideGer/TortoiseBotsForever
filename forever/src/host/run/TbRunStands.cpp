@@ -4,6 +4,8 @@
 //  * NO STAND IN OR OVER LIQUID. The legacy ring search never asked for liquid (Turtle's mesh has no lava floor the path would cross; the ForeverCore mesh of
 //    Ragefire Chasm has magma next to the floor). Every candidate, every vertex of its path and every leg between two vertices (sampled every <= 1.5 yd) is
 //    refused by the ONE rule of TbRunLiquid.h (the core's IsInWater bits incl. OCEAN_FLOOR ORed in, plus liquid present with its level >= z - 0.6).
+//    With AiPlayerbot.DungeonRunSwim on the swim rule takes its place (SwimStand, PathSwimRefusedOnMap): a stand and a route over water are a pull's way
+//    to a pack in a pool, and magma, slime and dark water still refuse.
 //  * NO STAND OFF THE NAVMESH. A candidate needs a complete path (DetourPointReachable: not partial beyond the slop, not a shortcut, not "not using path"); a point
 //    with no map height is dropped before any path is asked.
 //  * ExcludeSteepSlopes is not ported (TbCompat_Unported.h): the path may use a slope Turtle excludes; the verdict is never stricter than the core's own path.
@@ -80,6 +82,14 @@ bool InLiquid(Map* map, float x, float y, float z)
     return liquid::PointRefusedOnMap(map, x, y, z);
 }
 
+// AiPlayerbot.DungeonRunSwim: a stand and a route over water are allowed to the swim rule (TbRunLiquid.h: water, ocean or a
+// liquid the core gives no damaging type; magma, slime and dark water refuse), so a pull of a pack standing in a pool finds a
+// wet stand instead of none and the run swims the hop. Off: every stand stays dry.
+bool SwimStand(Map* map, float x, float y, float z)
+{
+    return liquid::SwimPointOnMap(map, x, y, z) == liquid::SwimWay::Swim;
+}
+
 // The move rule of TbRunLiquid.h (R6 round 2), not the plain "no wet sample at all": the path starts at the lead's own spot, and a lead that stands in
 // water or lava (the very case the stall stand is searched for) must be able to walk out of it. Wet samples are allowed only as the contiguous prefix
 // from the origin; a wet sample after the first dry one, and a wet end, refuse. The `come` that later walks to the stand is judged with the same rule
@@ -129,6 +139,7 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
         if (Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), step.x, step.y, step.z) <= reach)
             hostiles.push_back(StandHostile{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetEntry()});
     std::vector<StandCandidate> candidates;
+    bool const swim = sPlayerbotAIConfig.dungeonRunSwim;
     float const minRing = ApproachStandMinRing(step);
     for (float ring = minRing; ring <= kApproachStandYd + 0.01f; ring += 5.0f)
         for (int i = 0; i < 12; ++i)
@@ -140,7 +151,7 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
             if (ground <= INVALID_HEIGHT || std::fabs(ground - step.z) > 10.0f)
                 continue;
             ++cost.candidates;
-            if (InLiquid(map, px, py, ground))
+            if (InLiquid(map, px, py, ground) && !(swim && SwimStand(map, px, py, ground)))
                 continue;                       // never a stand in lava or water (the point itself, at its own z)
             StandCandidate c;
             c.x = px;
@@ -157,8 +168,8 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
             if (!c.reachable)
                 continue;
             Movement::PointsArray const& way = PathPointsCompat(path);
-            if (!way.empty() && PathInLiquid(map, way))
-                continue;                       // its path crosses liquid
+            if (!way.empty() && (swim ? liquid::PathSwimRefusedOnMap(map, way, way.size()) : PathInLiquid(map, way)))
+                continue;                       // its path crosses liquid the run may not enter
             c.pathYd = PathLengthCompat(path);
             for (G3D::Vector3 const& v : way)
                 c.path.push_back(PathPoint{v.x, v.y, v.z});

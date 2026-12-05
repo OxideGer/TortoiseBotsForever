@@ -626,12 +626,23 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             return Refuse(judged);
         // R6 (review item 7): a direct step walks the straight line, so the whole line is read, not its end: any liquid on it (lava, water: TbRunLiquid.h rule,
         // sampled every <= 1.5 yd, both ends; wet only as the prefix that holds the lead's own spot, the end dry) refuses the step with the code a point with no safe ground gets.
-        bool const wetLine = wade ? liquid::SegmentWadeRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground)
-                                  : liquid::SegmentPrefixRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground);
+        // With the swim mode on the run's own direct step swims the line instead (the swim rule: water at any depth, the end too;
+        // magma, slime, dark water and a wet stretch over 80 yd still refuse).
+        liquid::SwimState swimTrace;
+        bool const wetLine = swim
+            ? liquid::SegmentSwimRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground, &swimTrace)
+            : wade ? liquid::SegmentWadeRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground)
+                   : liquid::SegmentPrefixRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground);
         if (wetLine)
         {
             float wx, wy, wz;
-            if (wade)
+            if (swim)
+            {
+                wx = swimTrace.decided ? swimTrace.atX : p.x;
+                wy = swimTrace.decided ? swimTrace.atY : p.y;
+                wz = swimTrace.decided ? swimTrace.atZ : ground;
+            }
+            else if (wade)
             {
                 liquid::WadeSample trace;
                 liquid::SegmentWadeTraceOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
@@ -648,8 +659,9 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 where.Where(wx, wy, wz);
             }
             LogLiquidRefusal(ctx, NameOf(lead), liquid::ProbeOnMap(lead->GetMap(), wx, wy, wz), wx, wy, wz);
-            return Refuse("no-ground", wade ? "The straight line to the point crosses swimming water (deeper than a wade): a direct step does not walk through it."
-                                           : "The straight line to the point crosses or ends in liquid (lava or water): a direct step does not walk through it.");
+            return Refuse("no-ground", swim ? "The straight line to the point crosses or ends in liquid a swim cannot take (lava, slime or dark water), or a wet stretch over 80 yd: a direct step does not swim it."
+                                           : wade ? "The straight line to the point crosses swimming water (deeper than a wade): a direct step does not walk through it."
+                                                  : "The straight line to the point crosses or ends in liquid (lava or water): a direct step does not walk through it.");
         }
         // The crossing must hold for the whole living party: a follower whose order fails (left behind) fails the step, and the run hears it.
         Batch batch(ctx.fromRun);

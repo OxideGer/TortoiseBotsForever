@@ -2395,6 +2395,11 @@ struct Facts
     // refuses such a point: a walk through water reads as dry ground and strands the lead bot. Null: unread, no
     // point is liquid (the old behaviour).
     std::function<bool(float, float, float)> pointLiquid;
+    // The glue's swim read at a point: true when the point's liquid is one a run move may swim (TbRunLiquid.h
+    // SwimWaterOf: water, ocean, or a liquid the core gives no damaging type), false on dry ground, in magma, slime or
+    // dark water, and when unread. Only the swim mode (Facts::swim) asks it: the skip landings and the approach stand
+    // may end in water then, never in a damaging liquid.
+    std::function<bool(float, float, float)> pointSwimWater;
     // The glue's floor read at a point: the height of the map's floor under it (GetHeightCompat's search from just above the
     // point), NaN when none. PointOnFloor takes it only inside kSkipFloorBelowYd / kSkipFloorAboveYd of the point's z.
     // Unread (no callback): no point is on a floor, so no skip.
@@ -2431,6 +2436,31 @@ inline bool SkipLandingDry(const Facts& f, float x, float y, float z)
         return false;
     float const landing = f.pointFloorZ(x, y, z) + kSkipFloorAboveYd;
     return !PointInLiquid(&f, x, y, landing);
+}
+
+// The glue's swim read at a point (Facts::pointSwimWater): the point's liquid is one a run move may swim.
+inline bool PointSwimWater(const Facts* f, float x, float y, float z)
+{
+    return f && f->pointSwimWater && f->pointSwimWater(x, y, z);
+}
+
+// The skip's landing in the swim mode (AiPlayerbot.DungeonRunSwim): a stand on its floor that is water may be landed in, so a
+// pull approach to a pack standing in a pool ends at a wet stand instead of the water's edge. Magma, slime and dark water are
+// no landing (PointSwimWater is false there), and the landing height the teleport puts the lead bot on is judged the same way.
+inline bool SkipLandingSwim(const Facts& f, float x, float y, float z)
+{
+    if (!f.swim || !PointOnFloor(&f, x, y, z))
+        return false;
+    if (PointInLiquid(&f, x, y, z) && !PointSwimWater(&f, x, y, z))
+        return false;
+    float const landing = f.pointFloorZ(x, y, z) + kSkipFloorAboveYd;
+    return !PointInLiquid(&f, x, y, landing) || PointSwimWater(&f, x, y, landing);
+}
+
+// The skip's landing: dry, or water with the swim mode on.
+inline bool SkipLandingOk(const Facts& f, float x, float y, float z)
+{
+    return SkipLandingDry(f, x, y, z) || SkipLandingSwim(f, x, y, z);
 }
 
 // A member the run may not move: a bot carrying a freeze_on_aura row's aura is held still by the tactics themselves
@@ -14527,9 +14557,11 @@ inline bool SkipMembersLanding(const Facts& f);
 
 // The stand a pull step's skip lands the party on: on a ring round the pack, never inside the target's pull radius
 // plus its margin (ApproachStandMinRing) and never past kSeeYd, where the pack counts as in sight, on the party's
-// side (the line from the pack toward the lead bot), on the pack's own floor (PointOnFloor's band) and dry. The wide
-// ring first (the safest pull), then the narrow one when the floor beside the pack leaves no room at the wide ring.
-// False: none (no floor read, no floor at the pack's level, wet, or the pull radius leaves no ring inside kSeeYd).
+// side (the line from the pack toward the lead bot), on the pack's own floor (PointOnFloor's band) and dry, or water the
+// swim mode may enter (SkipLandingOk: a pack standing in a pool). The wide ring first (the safest pull), then the narrow
+// one when the floor beside the pack leaves no room at the wide ring.
+// False: none (no floor read, no floor at the pack's level, a damaging liquid or off its floor, or the pull radius leaves
+// no ring inside kSeeYd).
 inline bool PullSkipStand(const Facts& f, const PlanStep& s, float& x, float& y, float& z)
 {
     float const minRing = ApproachStandMinRing(s);
@@ -14553,7 +14585,7 @@ inline bool PullSkipStand(const Facts& f, const PlanStep& s, float& x, float& y,
         if (!(h == h) || h < s.z - kSkipFloorBelowYd || h > s.z + kSkipFloorAboveYd)
             continue; // no floor, or another storey than the pack's
         z = OrderedCoord(h);
-        if (SkipLandingDry(f, x, y, z))
+        if (SkipLandingOk(f, x, y, z))
             return true;
     }
     return false;
@@ -14576,7 +14608,7 @@ inline char const* PullSkipRefusal(const Run& r, const Facts& f, const PlanStep&
         return "a member slot is unread";
     if (f.dead != 0)
         return "a member is dead or absent";
-    if (!SkipLandingDry(f, x, y, z))
+    if (!SkipLandingOk(f, x, y, z))
         return "the stand is wet or off its floor";
     if (!SkipMembersLanding(f))
         return "a member is on another map";
@@ -15045,10 +15077,10 @@ constexpr float kSkipNarrowSpreadYd = 1.0f; // the second try of a member's land
 inline void SkipMemberLanding(const Facts& f, std::size_t k, std::size_t n, float ox, float oy, float oz, float& mx, float& my)
 {
     SkipMemberPoint(k, n, ox, oy, mx, my);
-    if (SkipLandingDry(f, mx, my, oz))
+    if (SkipLandingOk(f, mx, my, oz))
         return;
     SkipMemberPoint(k, n, ox, oy, mx, my, kSkipNarrowSpreadYd);
-    if (SkipLandingDry(f, mx, my, oz))
+    if (SkipLandingOk(f, mx, my, oz))
         return;
     mx = ox;
     my = oy;
@@ -15149,7 +15181,8 @@ inline void SkipWaitsForDead(Run& r, const std::string& when)
 }
 
 // A move step's point the approach hops got no nearer to (ApproachHop's cap: a loop that gets nowhere) is skipped with
-// a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and on a floor, no
+// a teleport to that point (RescueDue; its arrival check and tries follow it) when the point is dry and on a floor (or
+// water the swim mode may enter, SkipLandingOk), no
 // player is in the party (a player is not walked back for: the pause keeps him with the run), and a rescue is allowed
 // here (RescueAllowed: out of combat, once a step, kStrandTries failed tries a step). Never a walk back, and never a
 // direct move: its launch and crossing rules (ExactLaunchBroken, the gather) belong to MoveStep after the hops.
@@ -15167,7 +15200,7 @@ inline char const* MoveSkipRefusal(const Run& r, const Facts& f, const PlanStep&
         return "a member slot is unread";
     if (f.dead != 0)
         return "a member is dead or absent";
-    if (!SkipLandingDry(f, OrderedCoord(s.x), OrderedCoord(s.y), OrderedCoord(s.z)))
+    if (!SkipLandingOk(f, OrderedCoord(s.x), OrderedCoord(s.y), OrderedCoord(s.z)))
         return "its point is wet or off its floor";
     if (!SkipMembersLanding(f))
         return "a member is on another map";
@@ -17196,14 +17229,15 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         return true;
     }
     // An approach skip's landings are judged before any read or move: the lead bot's point and every other member's landing beside it
-    // must be dry on the lead bot's floor (SkipLandingDry, SkipMembersLanding). A dead member is waited for (bounded).
+    // must be on the lead bot's floor, dry or water the swim mode may enter (SkipLandingOk, SkipMembersLanding). A dead member is
+    // waited for (bounded).
     float const ordX = OrderedCoord(destX), ordY = OrderedCoord(destY), ordZ = OrderedCoord(destZ);
     if (r.strandApproach && f.dead != 0)
     {
         SkipWaitsForDead(r, "before the first teleport");
         return true;
     }
-    if (r.strandApproach && (!SkipLandingDry(f, ordX, ordY, ordZ) || !SkipMembersLanding(f)))
+    if (r.strandApproach && (!SkipLandingOk(f, ordX, ordY, ordZ) || !SkipMembersLanding(f)))
     {
         r.strandDue = false;
         r.strandApproach = false;
@@ -17314,7 +17348,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // the capped approach.
     if (r.strandApproach &&
         (held || destChosen || !f.players.empty() || f.unreadMemberSlots != 0 ||
-            !SkipLandingDry(f, ordX, ordY, ordZ)))
+            !SkipLandingOk(f, ordX, ordY, ordZ)))
     {
         r.strandDue = false;
         r.strandApproach = false;

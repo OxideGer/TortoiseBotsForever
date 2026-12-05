@@ -231,6 +231,62 @@ int main()
     CHECK(L::SegmentSwimRefused(0, 0, -1.0f, 40, 0, -1.0f, lavaAtX, &state));
     CHECK(state.decided && state.atX >= 32.5f && state.atX <= 34.5f && state.samples > 20);
 
+    // ---- issue #908: a wet end point of the run's own move, with the swim mode on ----
+    // Blackfathom Deeps leg 2's deep pool is a WMO liquid: the core reports its status, level and depth, but type_flags 0 when
+    // the liquid type has no record (TerrainInfo::GetLiquidStatus fills them from the record). The old flags test read that as
+    // a hazard, so every sample of the run's route refused and the move answered "unreachable ... crosses or ends in liquid".
+    CHECK(L::SwimWaterOf(0));                                        // NEW: a liquid with no type flag is water
+    CHECK(L::SwimWaterOf(L::kWadeTypeWater) && L::SwimWaterOf(L::kWadeTypeOcean));
+    CHECK(!L::SwimWaterOf(L::kWadeTypeHazard));                      // magma | slime | dark water is no swim water
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0) == L::SwimWay::Swim);   // NEW: today Refused
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0x08) == L::SwimWay::Swim);
+    CHECK(L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0x01) == L::SwimWay::Refused);
+    // The surface goal: the pool is 6.5 yd deep, so the row on its floor swims at the surface; an untyped liquid used to give
+    // no goal at all and the bot walked to the floor.
+    CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0, 2.03f));       // NEW: today false
+    CHECK(L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0x08, 2.03f));
+    CHECK(!L::SwimDeepPointOf(0x08, -31.3f, -37.8f, 0x10, 2.03f));
+    CHECK(!L::SwimDeepPointOf(0x08, -31.3f, -30.8f, 0, 2.03f));      // 0.5 yd deep: a wade, no surface goal
+    // The route to the wet row: every sample untyped water passes (the lead's way and a member's way, one rule).
+    auto untyped = [](float, float, float) { return L::SwimPointOf(0x08, -31.3f, -37.8f, -35.7f, 0); };
+    std::vector<P> wetRow = { {0, 0, -1.0f}, {10, 0, -1.0f} };
+    CHECK(!L::PathSwimRefused(wetRow, wetRow.size(), untyped));      // NEW: today the reader answers Refused
+    auto untypedLava = [](float x, float, float) { return x >= 3.0f && x <= 6.0f ? L::SwimWay::Refused : L::SwimWay::Swim; };
+    CHECK(L::PathSwimRefused(wetRow, wetRow.size(), untypedLava));   // lava on the way: refused
+    // The permission, both ways on the same hop: the run's own move with the knob on swims to a wet end; the knob off and a
+    // player's typed move keep the dry rule (the RFC pause).
+    bool const swimOn = DR::MoveMaySwim(true, true, true);
+    CHECK(swimOn && !L::PathSwimRefused(wetRow, wetRow.size(), untyped));
+    CHECK(!DR::MoveMaySwim(true, true, false) && L::PathPrefixRefused(wetRow, wetRow.size(), wetStrip));
+    CHECK(!DR::MoveMaySwim(false, true, true) && L::PathPrefixRefused(wetRow, wetRow.size(), wetStrip));
+    CHECK(!DR::MoveMaySwim(true, false, true) && L::PathPrefixRefused(wetRow, wetRow.size(), wetStrip));
+
+    // ---- issue #908, lead decision 2: a pull approach may end at a wet stand with the swim mode on ----
+    // The pool floor under a pull row and the water surface above it: the stand is on its floor and wet.
+    float const standX = -726.5f, standY = -118.3f, standZ = -35.7f;
+    auto floorAt = [](float, float, float) { return -35.7f; };
+    auto wetAt = [](float, float, float z) { return z <= -31.3f; };
+    DR::Facts poolFacts;
+    poolFacts.pointFloorZ = floorAt;
+    poolFacts.pointLiquid = wetAt;
+    poolFacts.pointSwimWater = wetAt;
+    CHECK(!DR::SkipLandingDry(poolFacts, standX, standY, standZ));   // the dry rule: a wet stand is no landing
+    CHECK(!DR::SkipLandingOk(poolFacts, standX, standY, standZ));    // ... and with the knob off nothing changes
+    poolFacts.swim = true;
+    CHECK(DR::SkipLandingOk(poolFacts, standX, standY, standZ));     // NEW: water on its floor is a landing
+    CHECK(!DR::SkipLandingDry(poolFacts, standX, standY, standZ));   // the dry rule itself is unchanged
+    // Lava, slime and dark water are no landing (the glue's swim read is false there), and an unread point is none either.
+    DR::Facts lavaFacts = poolFacts;
+    lavaFacts.pointSwimWater = [](float, float, float) { return false; };
+    CHECK(!DR::SkipLandingOk(lavaFacts, standX, standY, standZ));
+    DR::Facts unreadFacts = poolFacts;
+    unreadFacts.pointSwimWater = nullptr;
+    CHECK(!DR::SkipLandingOk(unreadFacts, standX, standY, standZ));
+    // Off its floor: no landing, swim mode or not.
+    DR::Facts ledgeFacts = poolFacts;
+    ledgeFacts.pointFloorZ = [](float, float, float) { return -50.0f; };
+    CHECK(!DR::SkipLandingOk(ledgeFacts, standX, standY, standZ));
+
     if (failures)
         return 1;
     std::printf("RESULT: PASS (test_run_liquid)\n");
