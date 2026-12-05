@@ -31007,6 +31007,7 @@ static void TestHeldCombatDropIsSpacedAndTakesOnlyBotsInCombat()
     healer.engagedRead = true;
     MemberFact cut = Mem("Blinky", 7);  // in the fight, its list was not read whole: left for a later tick
     cut.inCombat = true;
+    cut.engaged = {Engaged(Unit(77, 4300, 5))}; // an attackable target the party-level read did not list
     MemberFact flag = Mem("Quiet", 8);  // in the fight, a complete empty list: the threat-list-only flag
     flag.inCombat = true;
     flag.engagedRead = true;
