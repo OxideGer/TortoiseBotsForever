@@ -75,6 +75,7 @@ static Facts Party()
     f.alive = 5;
     f.carrier = "Trian";
     f.seen = true;
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     f.eventData = 1; // IN_PROGRESS
     const char* names[] = {"Trian", "Cogtastic", "Quelinator", "Tobbert", "Rundar"};
     const bool ranged[] = {false, false, true, true, true};

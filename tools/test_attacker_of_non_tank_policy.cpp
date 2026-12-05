@@ -182,6 +182,45 @@ int main()
         CHECK(!TankLooseAddBetter(0, 1.0f, 2, 30.0f));
     }
 
+    // The run's escort NPC (the Disciple of Naralex): a unit on him outranks every party member's attacker, whatever its
+    // distance and the victim's role, and a healer's attacker stays the second pick. The taunt the tank casts on it is
+    // the same class taunt the kit uses on a party member's attacker ("attacker of non-tank target").
+    {
+        AttackerOfNonTankCandidate npc = Mob(30.0f, false);
+        npc.victimIsGroupPlayer = false;
+        npc.victimIsEscortNpc = true;
+        std::vector<AttackerOfNonTankCandidate> candidates = { Mob(2.0f, true), npc };
+        CHECK(AttackerOfNonTankUsable(npc));
+        CHECK(AttackerOfNonTankPick(candidates) == 1);
+    }
+    // Once taunted off him the unit's victim is the tank: it is no escort-NPC candidate (the caller only feeds creatures
+    // on the NPC), so the rule does not pick it again while it stays on the tank.
+    {
+        AttackerOfNonTankCandidate taunted = Mob(3.0f, false);
+        taunted.victimIsTank = true;
+        CHECK(!AttackerOfNonTankUsable(taunted));
+    }
+    // Two units on him: the nearer to the tank goes first (the next one is picked on the following tick).
+    {
+        AttackerOfNonTankCandidate farNpc = Mob(25.0f, false);
+        farNpc.victimIsGroupPlayer = false;
+        farNpc.victimIsEscortNpc = true;
+        AttackerOfNonTankCandidate nearNpc = Mob(5.0f, false);
+        nearNpc.victimIsGroupPlayer = false;
+        nearNpc.victimIsEscortNpc = true;
+        std::vector<AttackerOfNonTankCandidate> candidates = { farNpc, nearNpc };
+        CHECK(AttackerOfNonTankPick(candidates) == 1);
+    }
+    // A held CC mark on the escort NPC is still the CC bot's: the tank does not break it for a taunt.
+    {
+        AttackerOfNonTankCandidate mark = Mob(10.0f, false);
+        mark.victimIsGroupPlayer = false;
+        mark.victimIsEscortNpc = true;
+        mark.heldCcMark = true;
+        std::vector<AttackerOfNonTankCandidate> candidates = { mark };
+        CHECK(AttackerOfNonTankPick(candidates) == 1);
+    }
+
     // Empty scan / nothing fighting: no pick.
     {
         std::vector<AttackerOfNonTankCandidate> candidates;
