@@ -184,10 +184,18 @@ bool RouteBackedOff(ObjectiveState const& state, BgPoint const& target, std::uin
         getMSTimeDiff(state.failedAtMs, now) < kAvObjectiveRouteRetryMs;
 }
 
-bool ShouldStartObjectiveMove(Player* bot, BgPoint const& target, bool approachBanner, std::uint32_t now)
+// Crowd control owns the body's movement: the core does not check a raw spline against a stun, a root, a fear or a confusion,
+// so a walk launched now would slide the bot through the control, and a charmed or possessed bot is not the bot's to walk.
+bool CrowdControlled(Player* bot)
+{
+    return bot->HasUnitState(UNIT_STATE_CONTROLLED | UNIT_STATE_ROOT) || bot->IsCharmed() || bot->isPossessed();
+}
+
+bool ShouldStartObjectiveMove(Player* bot, BgPoint const& target, bool approachBanner, bool crowdControlled,
+    std::uint32_t now)
 {
     MotionMaster* mm = bot->GetMotionMaster();
-    if (!mm)
+    if (!mm || crowdControlled)
         return false;
     // A point walk from another layer (the bot's own AI) is the bot's current business; the AV walk is not started over it.
     if (mm->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
@@ -245,11 +253,12 @@ WalkStart StartObjectiveMove(Player* bot, BgPoint const& target, bool movesInCom
     if (route.size() < 2 || (route.back() - route.front()).squaredLength() <= kMoveSampleYd * kMoveSampleYd)
         return WalkStart::Arrived;
 
-    // A combat walk starts over the engine's own movement: a chase generator left active would re-launch its spline and cancel
-    // this route on its next update. The walk that replaces it is this layer's.
+    // A combat walk starts over the engine's normal movement: a chase generator left active would re-launch its spline and cancel
+    // this route on its next update. Only the normal priority goes: fear, confusion and the other highest-priority generators
+    // keep their hold on the body, and the walk never starts under them anyway.
     if (movesInCombat && bot->IsInCombat())
         if (MotionMaster* mm = bot->GetMotionMaster())
-            mm->Clear();
+            mm->Clear(MOTION_PRIORITY_NORMAL);
 
     Movement::MoveSplineInit init(bot);
     init.MovebyPath(route);
@@ -383,6 +392,13 @@ bool ApplyBgObjective(Player* bot, BgObjectiveStep const& step)
     BgPoint moveTarget = step.point;
     bool approachBanner = false;
 
+    // A bot under crowd control can only fight where it stands: no walk starts under it, and one this layer already had is
+    // dropped so it never holds the engine's chase off the bot.
+    bool const crowdControlled = CrowdControlled(bot);
+    if (crowdControlled)
+        if (ObjectiveState* held = FindObjectiveState(bot))
+            StopObjectiveWalk(bot, *held);
+
     if (step.click.kind != BgClickKind::None)
     {
         GameObject* target = nullptr;
@@ -453,7 +469,7 @@ bool ApplyBgObjective(Player* bot, BgObjectiveStep const& step)
     bool routeRefused = refused;
     // One walk at a time: a bot already walking to the same objective keeps its path, unrelated movement stays, and a rejected
     // banner interaction approaches the live banner until the core accepts it.
-    if (wantsMove && !refused && ShouldStartObjectiveMove(bot, moveTarget, approachBanner, now))
+    if (wantsMove && !refused && ShouldStartObjectiveMove(bot, moveTarget, approachBanner, crowdControlled, now))
     {
         WalkStart const started = StartObjectiveMove(bot, moveTarget, step.movesInCombat, now);
         acted = started == WalkStart::Started;

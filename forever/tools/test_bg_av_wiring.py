@@ -405,6 +405,24 @@ class BgAvWiring(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("0 failed", run.stdout)
 
+    def test_crowd_controlled_carrier_does_not_walk(self):
+        if shutil.which("g++") is None:
+            self.skipTest("no g++")
+        source = ROOT / "forever/tools/test_bg_objective_walk.cpp"
+        fakes = ROOT / "forever/tools/bg_objective_fakes"
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = pathlib.Path(tmp) / "test_bg_objective_walk"
+            build = subprocess.run(
+                ["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(fakes), "-I", str(ROOT),
+                 "-I", str(ROOT / "forever" / "src"), str(source),
+                 str(ROOT / "forever" / "src" / "host" / "bg" / "TbBgObjective.cpp"),
+                 str(fakes / "bg_objective_fakes.cpp"), "-o", str(exe)],
+                capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("0 failed", run.stdout)
+
     def test_exported_functions_have_external_linkage(self):
         check_public_linkage(sources())
 

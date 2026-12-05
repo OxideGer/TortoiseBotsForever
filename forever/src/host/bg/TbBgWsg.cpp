@@ -300,10 +300,10 @@ void TickWsgTactics(Player* player, std::uint32_t now)
 
     BgObjectiveStep step;
     step.point = { objective.point.x, objective.point.y, objective.point.z };
-    // The carrier's route home and the defender's run at the enemy carrier outrank the fight: stopping to fight would
-    // otherwise leave the flag in the enemy flag room.
-    step.movesInCombat = objective.why == WsgWhy::CarryHome ||
-        (objective.why == WsgWhy::Chase && facts.role == WsgRole::Defender);
+    // The carrier's route home outranks the fight: stopping to fight would otherwise leave the flag in the enemy flag room. A
+    // defender's chase does not: the engine's own chase follows the moving carrier, while this walk would run to where it last
+    // stood and hold the chase off until it re-paths.
+    step.movesInCombat = objective.why == WsgWhy::CarryHome;
     switch (objective.click)
     {
         case WsgClick::EnemyFlag:

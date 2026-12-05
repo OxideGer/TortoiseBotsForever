@@ -152,10 +152,11 @@ def check_both_sides_in_host(src):
     assert "map->nodes[index]" in ab, "AB node points are the loaded spawn data"
     assert "AbDefends(guid)" in ab, "the AB role split reads the bot's guid counter"
 
-    # H1: the carrier's walk home and the defender's chase outrank the fight, and the engine keeps off that walk.
+    # H1: the carrier's walk home outranks the fight, and the engine keeps off that walk.
     assert "objective.why == WsgWhy::CarryHome" in wsg and "step.movesInCombat" in wsg, \
         "the carrier's route home may start and keep its walk in combat"
-    assert "facts.role == WsgRole::Defender" in wsg, "only the defender's chase of the enemy carrier moves in combat"
+    assert "step.movesInCombat = objective.why == WsgWhy::CarryHome;" in wsg, \
+        "only the carrier's route home outranks the fight: a defender's chase stays with the engine's live chase"
     objective = src["forever/src/host/bg/TbBgObjective.cpp"]
     assert "BgStepWantsMove(atTarget, bot->IsInCombat(), step.movesInCombat" in objective, \
         "the shared layer reads the step's move-in-combat flag"

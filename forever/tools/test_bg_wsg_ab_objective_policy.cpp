@@ -274,6 +274,23 @@ int main()
         bg::WsgObjective const far = bg::WsgChooseObjective(f);
         CHECK(far.why == bg::WsgWhy::Midfield);
 
+        // The enemy's flag on the ground underfoot is taken by any nearby bot, not only by the carrier role: with the carrier
+        // dead the flag still gets picked up.
+        f = WsgFacts();
+        f.role = bg::WsgRole::Midfielder;
+        f.enemyFlag = bg::WsgFlagState::Dropped;
+        f.enemyDroppedKnown = true;
+        f.enemyDroppedPoint = { 130.0f, 0.0f, 0.0f };
+        bg::WsgObjective const enemyNearby = bg::WsgChooseObjective(f);
+        CHECK(enemyNearby.action == bg::WsgAction::Click);
+        CHECK(enemyNearby.click == bg::WsgClick::EnemyDroppedFlag);
+        CHECK(enemyNearby.why == bg::WsgWhy::EnemyDropped);
+        CHECK(enemyNearby.point.x == 130.0f);
+
+        f.enemyDroppedPoint = { 400.0f, 0.0f, 0.0f };   // beyond kWsgAssistYd: midfield play stays
+        bg::WsgObjective const enemyFar = bg::WsgChooseObjective(f);
+        CHECK(enemyFar.why == bg::WsgWhy::Midfield);
+
         f = WsgFacts();
         f.role = bg::WsgRole::Midfielder;
         bg::WsgObjective const mid = bg::WsgChooseObjective(f);

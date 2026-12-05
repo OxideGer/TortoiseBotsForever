@@ -336,10 +336,14 @@ inline WsgObjective WsgChooseObjective(WsgObjectiveFacts const& facts)
             detail::WsgHoldPoint(facts.ownFlagStand, facts.position, kWsgDefendStandYd));
     }
 
-    // Rule 5: midfield escorts our carrier, chases theirs, helps with a dropped flag underfoot, and holds the middle.
+    // Rule 5: midfield escorts our carrier, chases theirs, helps with a dropped flag underfoot, and holds the middle. A dropped
+    // enemy flag underfoot is picked up even when its carrier died with it, so the flag does not lie there for the round.
     if (facts.ownFlag == WsgFlagState::Dropped && facts.ownDroppedKnown &&
         detail::WsgDistance2d(facts.position, facts.ownDroppedPoint) <= kWsgAssistYd)
         return WsgMake(WsgAction::Click, WsgWhy::ReturnFlag, facts.ownDroppedPoint, WsgClick::OwnDroppedFlag);
+    if (facts.enemyFlag == WsgFlagState::Dropped && facts.enemyDroppedKnown &&
+        detail::WsgDistance2d(facts.position, facts.enemyDroppedPoint) <= kWsgAssistYd)
+        return WsgMake(WsgAction::Click, WsgWhy::EnemyDropped, facts.enemyDroppedPoint, WsgClick::EnemyDroppedFlag);
     if (facts.teamCarrierKnown)
         return detail::WsgDistance2d(facts.position, facts.teamCarrierPoint) <= kWsgEscortYd
             ? WsgMake(WsgAction::Hold, WsgWhy::Escort, facts.position)
