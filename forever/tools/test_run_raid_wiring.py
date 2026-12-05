@@ -263,9 +263,13 @@ def check_boundaries():
                "ai/playerbot/policy/dungeon/ReviveWaterPolicy.h",
                "ai/playerbot/strategy/paladin/PaladinAiObjectContext.cpp", "ai/playerbot/strategy/paladin/PaladinPullStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinPullStrategy.h",
-               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the sell and
-               # loot-roll actions, the maintenance strategy and the triggers it registers change with it.
+               # The between-runs vendor is that feature's own code: its gear and loot-roll policies, the quest-log
+               # keep policies its sale consults, the usage verdict that answers them, the sell and loot-roll actions,
+               # the maintenance strategy and the triggers it registers change with it.
                "ai/playerbot/policy/gear/BetweenRunsVendorPolicy.h", "ai/playerbot/policy/loot/LootRollPolicy.h",
+               "ai/playerbot/policy/loot/QuestLogKeepPolicy.h", "ai/playerbot/policy/loot/QuestSourceItemPolicy.h",
+               "ai/playerbot/policy/loot/QuestStockPassPolicy.h",
+               "ai/playerbot/strategy/values/ItemUsageValue.cpp", "ai/playerbot/strategy/values/ItemUsageValue.h",
                "ai/playerbot/strategy/actions/LootRollAction.cpp", "ai/playerbot/strategy/actions/LootRollAction.h",
                "ai/playerbot/strategy/actions/SellAction.cpp", "ai/playerbot/strategy/actions/SellAction.h",
                "ai/playerbot/strategy/generic/MaintenanceStrategy.cpp",
