@@ -5,7 +5,8 @@
 // Cases: the WSG roster split (one bot still carries, ten split four/three/three), both sides' carrier, defender and midfielder
 // steps, a carried, a dropped and a returned flag, and the AB role split, both attack orders, both sides' defence, a flipped node,
 // the assault hold window, the answer under a node's alternating contested column (attacker and defender), the re-target off a
-// captured node, and the bounded click retries.
+// captured node, the kept roles, the guarded nodes and the two call responders, the attackers standing on a node the enemy
+// clicks, the capture edge's sampling slack, and the bounded click retries.
 #include "ai/playerbot/policy/bg/AbObjectivePolicy.h"
 #include "ai/playerbot/policy/bg/BgObjectiveMove.h"
 #include "ai/playerbot/policy/bg/WsgObjectivePolicy.h"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <algorithm>
 #include <vector>
 
 namespace bg = TortoiseBots::bg;
@@ -351,6 +353,43 @@ int main()
         CHECK(bg::AbDefenderCount(10) == 2);
         CHECK(bg::AbDefenderCount(15) == 3);
         CHECK(!bg::AbRoleInRoster({ 4, 9 }, 7).defender);      // a bot the roster does not list attacks
+    }
+
+    // ---- AB: roles are kept for a bot's stay: a joiner with a lower guid moves nobody ----
+    {
+        // r11 L2: the rank split re-ranked the whole side on every join, so a lower guid joining took a defender's slot and
+        // shifted every attacker's rank. Ten bots (guids 10-100, two defenders), then guid 1 joins mid-match.
+        std::vector<std::uint64_t> roster = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+        std::vector<bg::AbRoleEntry> roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbRoleSlot> before;
+        for (std::uint64_t guid : roster)
+            before.push_back(bg::AbRoleOf(roles, guid));
+        CHECK(before[0].defender && before[1].defender && !before[2].defender);
+        roster.insert(roster.begin(), 1);
+        roles = bg::AbStickyRoles(roster, roles);
+        for (std::size_t i = 1; i < roster.size(); ++i)
+        {
+            bg::AbRoleSlot const now = bg::AbRoleOf(roles, roster[i]);
+            CHECK(now.defender == before[i - 1].defender);
+            CHECK(now.attackerRank == before[i - 1].attackerRank);
+        }
+        CHECK(!bg::AbRoleOf(roles, 1).defender);                  // two defenders already: the joiner attacks, ranked last
+        CHECK(bg::AbRoleOf(roles, 1).attackerRank == 8);
+
+        // A defender leaves: its slot is free and no one else moves; the next joiner fills it.
+        roster.erase(std::find(roster.begin(), roster.end(), 10));
+        roles = bg::AbStickyRoles(roster, roles);
+        CHECK(!bg::AbRoleOf(roles, 1).defender);
+        CHECK(bg::AbRoleOf(roles, 20).defender);
+        roster.push_back(110);
+        roles = bg::AbStickyRoles(roster, roles);
+        CHECK(bg::AbRoleOf(roles, 110).defender);
+        CHECK(!bg::AbRoleOf(roles, 30).defender);
+
+        // Death does not move a role: the roster keeps the dead, so the same roster keeps every slot.
+        std::vector<bg::AbRoleEntry> const again = bg::AbStickyRoles(roster, roles);
+        for (std::uint64_t guid : roster)
+            CHECK(bg::AbRoleOf(again, guid).defender == bg::AbRoleOf(roles, guid).defender);
     }
 
     // ---- AB: decode and world-state scoping ----
@@ -1258,7 +1297,8 @@ int main()
         // way the host tracks it: the attacker heading for the Lumber Mill stays on it.
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
         f.nodes[0] = bg::AbNodeState::AllianceOccupied;
-        f.homeGuarded = true;
+        f.answersCall = true;                                     // even a call responder leaves a guarded node to its defender
+        f.guarded[1] = true;
         bg::AbMemory memory;
         bg::AbNodeTrack track;
         for (std::uint32_t tick = 0; tick <= 180; ++tick)
@@ -1273,6 +1313,8 @@ int main()
         }
 
         // Without any commitment too: a fresh attacker skips the node the enemy is taking from us.
+        f.answersCall = false;
+        f.guarded[1] = false;
         f.nodes[1] = bg::AbNodeState::HordeContested;
         f.wasOurs[1] = true;
         bg::AbMemory fresh;
@@ -1299,27 +1341,177 @@ int main()
         CHECK(bg::AbChooseObjective(f, memory, 4000).node == 3);
     }
 
-    // ---- AB: our home node taken with no live defender at it: the attackers go home ----
+    // ---- AB: our home node taken with no live defender guarding it: two attackers go home, the rest keep their targets ----
     {
+        // r11 M1: one enemy click on an unguarded home node pulled every attacker off its target at once. Seven Alliance bots
+        // (one defender, six attackers), all committed to the Lumber Mill; the Horde takes Stables with no defender near it:
+        // exactly the two lowest-ranked live attackers answer (AbCallResponders), the other four keep node 3.
+        std::vector<std::uint64_t> const roster = { 11, 12, 13, 14, 15, 16, 17 };
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles(roster, {});
+        std::vector<bg::AbSideBot> bots;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbSideBot bot;
+            bot.guid = guid;
+            bot.alive = true;
+            bot.position = { 300.0f, 0.0f, 0.0f };               // all at the Lumber Mill, far from Stables
+            bots.push_back(bot);
+        }
         bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
-        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
-        bg::AbMemory memory;
         f.nodes[0] = bg::AbNodeState::AllianceOccupied;
-        CHECK(bg::AbChooseObjective(f, memory, 1000).node == 3);  // heading for the Lumber Mill
+        f.nodes[1] = bg::AbNodeState::AllianceOccupied;
+        f.nodes[2] = bg::AbNodeState::HordeOccupied;
+        f.nodes[4] = bg::AbNodeState::HordeOccupied;
+        f.position = { 300.0f, 30.0f, 0.0f };
+        f.guarded = bg::AbGuardedNodes(roles, bots, f.nodePoints, 1000);
+        CHECK(!f.guarded[0]);
+        std::vector<std::uint64_t> responders = bg::AbCallResponders(roles, bots);
+        CHECK(responders.size() == bg::kAbCallResponders);
+        std::array<bg::AbMemory, 7> memories{};
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbRoleSlot const slot = bg::AbRoleOf(roles, guid);
+            if (slot.defender)
+                continue;
+            f.attackerRank = slot.attackerRank;
+            f.answersCall = bg::AbAnswersCall(responders, guid);
+            memories[guid - 11].target = 3;                       // committed to the Lumber Mill
+            CHECK(bg::AbChooseObjective(f, memories[guid - 11], 1000).node == 3);
+        }
         f.nodes[0] = bg::AbNodeState::HordeContested;             // the Horde takes Stables
         f.wasOurs[0] = true;
-        f.homeGuarded = true;                                     // a defender of ours is alive there: its job
-        for (std::uint32_t tick = 2; tick <= 30; ++tick)
-            CHECK(bg::AbChooseObjective(f, memory, tick * 1000).node == 3);
-        f.homeGuarded = false;                                    // the defender died: every attacker answers home
+        std::uint32_t home = 0;
+        for (std::uint64_t guid : roster)
+        {
+            bg::AbRoleSlot const slot = bg::AbRoleOf(roles, guid);
+            if (slot.defender)
+                continue;
+            f.attackerRank = slot.attackerRank;
+            f.answersCall = bg::AbAnswersCall(responders, guid);
+            bg::AbMemory& memory = memories[guid - 11];
+            bg::AbObjective const step = bg::AbChooseObjective(f, memory, 2000);
+            if (step.node == 0)
+            {
+                ++home;
+                CHECK(slot.attackerRank < 2);                     // the two lowest ranks
+                CHECK(step.action == bg::AbAction::Click);
+            }
+            else
+                CHECK(step.node == 3);
+            CHECK(memory.target == 3);                            // nobody's target is overwritten by the call
+        }
+        CHECK(home == 2);
+
+        // The lowest-ranked attacker is dead: the next live one answers in its place.
+        bots[1].alive = false;                                    // guid 12, attacker rank 0
+        responders = bg::AbCallResponders(roles, bots);
+        CHECK(responders.size() == 2);
+        CHECK(!bg::AbAnswersCall(responders, 12));
+        CHECK(bg::AbAnswersCall(responders, 13) && bg::AbAnswersCall(responders, 14));
+
+        // A live defender guards Stables: nobody answers the call, every attacker keeps its target.
+        bots[0].position = f.nodePoints[0];                       // guid 11, the defender
+        f.guarded = bg::AbGuardedNodes(roles, bots, f.nodePoints, 3000);
+        CHECK(f.guarded[0]);
+        f.answersCall = true;
+        f.attackerRank = 0;
+        bg::AbMemory guardedMemory;
+        guardedMemory.target = 3;
+        CHECK(bg::AbChooseObjective(f, guardedMemory, 3000).node == 3);
+
+        // A responder that clicked Stables back keeps answering while our own contested column shows, then walks back.
+        f.guarded[0] = false;
+        bg::AbMemory responder;
+        responder.target = 3;
+        CHECK(bg::AbChooseObjective(f, responder, 4000).node == 0);
+        f.nodes[0] = bg::AbNodeState::AllianceContested;
+        f.wasOurs[0] = true;
+        CHECK(bg::AbChooseObjective(f, responder, 5000).node == 0);
+        f.nodes[0] = bg::AbNodeState::AllianceOccupied;
+        CHECK(bg::AbChooseObjective(f, responder, 65000).node == 3);
+    }
+
+    // ---- AB: attackers garrisoning a node stay on it when the enemy clicks it ----
+    {
+        // r11 H1: every node ours, four attackers garrison the Blacksmith; one Horde click turned it enemy-contested with
+        // wasOurs set, the attackers skipped it and walked to another node of ours, and nobody saved it. They stand on it, so
+        // they answer it, with or without a defender near it, and none of them is a call responder here.
+        bg::AbObjectiveFacts f = AbFacts(bg::BgSide::Alliance, true);
+        for (std::size_t node = 0; node < bg::kAbNodeBannerCount; ++node)
+        {
+            f.nodes[node] = bg::AbNodeState::AllianceOccupied;
+            f.wasOurs[node] = true;
+        }
+        std::array<bg::AbMemory, 4> memories{};
+        std::array<bg::AbPoint, 4> positions{};
         for (std::uint32_t rank = 0; rank < 4; ++rank)
         {
+            positions[rank] = { 100.0f + float(rank) * 2.0f - 3.0f, 9.0f, 0.0f };   // about 9-10 yd off node 1
+            f.position = positions[rank];
             f.attackerRank = rank;
-            bg::AbMemory committed = memory;
-            bg::AbObjective const home = bg::AbChooseObjective(f, committed, 31000);
-            CHECK(home.node == 0);
-            CHECK(home.action == bg::AbAction::Click);
+            bg::AbObjective const step = bg::AbChooseObjective(f, memories[rank], 1000);
+            CHECK(step.why == bg::AbWhy::Garrison);
+            CHECK(step.node == 1);
         }
+        for (bool guard : { false, true })
+        {
+            std::array<bg::AbMemory, 4> run = memories;
+            f.guarded[1] = guard;
+            for (std::uint32_t tick = 2; tick <= 30; ++tick)
+            {
+                f.nodes[1] = tick < 20 ? bg::AbNodeState::HordeContested : bg::AbNodeState::AllianceContested;
+                for (std::uint32_t rank = 0; rank < 4; ++rank)
+                {
+                    f.position = positions[rank];
+                    f.attackerRank = rank;
+                    CHECK(bg::AbChooseObjective(f, run[rank], tick * 1000).node == 1);
+                }
+            }
+        }
+
+        // With a guard there, the attackers far from it keep their targets (the Gold Mine the Horde holds).
+        f.nodes[1] = bg::AbNodeState::HordeContested;
+        f.nodes[4] = bg::AbNodeState::HordeOccupied;
+        f.wasOurs[4] = false;
+        f.guarded[1] = true;
+        f.answersCall = true;
+        for (std::uint32_t rank = 0; rank < 2; ++rank)
+        {
+            bg::AbMemory far;
+            far.target = 4;
+            f.position = { 400.0f, 30.0f, 0.0f };
+            f.attackerRank = rank;
+            CHECK(bg::AbChooseObjective(f, far, 40000).node == 4);
+            CHECK(far.target == 4);
+        }
+    }
+
+    // ---- AB: the guarded nodes: a live defender of ours near a node, not one just risen at its graveyard ----
+    {
+        // r11 L3: HomeGuarded counted any live defender within reach, also one standing at the graveyard it just rose at.
+        std::vector<bg::AbRoleEntry> const roles = bg::AbStickyRoles({ 1, 2, 3, 4, 5 }, {});
+        std::array<bg::AbPoint, bg::kAbNodeBannerCount> points{};
+        for (std::size_t node = 0; node < bg::kAbNodeBannerCount; ++node)
+            points[node] = { float(node) * 200.0f, 0.0f, 0.0f };
+        bg::AbSideBot defender;
+        defender.guid = 1;                                        // the lowest guid of five: the side's one defender
+        defender.alive = true;
+        defender.position = { 20.0f, 30.0f, 0.0f };               // about 36 yd from node 0
+        CHECK(bg::AbRoleOf(roles, 1).defender);
+        std::uint32_t const now = 100000;
+        CHECK(bg::AbGuardedNodes(roles, { defender }, points, now)[0]);
+        CHECK(!bg::AbGuardedNodes(roles, { defender }, points, now)[1]);   // 200 yd away
+        defender.lastDeadMs = now - 3000;                         // rose at the graveyard 3 s ago
+        CHECK(!bg::AbGuardedNodes(roles, { defender }, points, now)[0]);
+        defender.lastDeadMs = now - bg::kAbRisenMs;               // walked off its graveyard since
+        CHECK(bg::AbGuardedNodes(roles, { defender }, points, now)[0]);
+        defender.alive = false;
+        CHECK(!bg::AbGuardedNodes(roles, { defender }, points, now)[0]);
+        bg::AbSideBot attacker = defender;
+        attacker.guid = 2;
+        attacker.alive = true;
+        attacker.lastDeadMs = 0;
+        CHECK(!bg::AbGuardedNodes(roles, { attacker }, points, now)[0]);    // an attacker guards nothing
     }
 
     // ---- AB: a defender keeps its garrison while a node it never held flickers between the two contested states ----
@@ -1417,6 +1609,24 @@ int main()
         flicker = bg::AbNextNodeTrack(flicker, bg::AbNodeState::HordeContested, 1000 + bg::kAbCaptureMs - 1);
         CHECK(flicker.contestedSinceMs == 1000);
         CHECK(flicker.owner == bg::AbNodeState::Neutral);
+
+        // r11 L1: both stamps are sample times at least a second apart. A re-click 59.5 s after the column's real start, with
+        // the first sample 0.1 s late and the next 0.9 s late, measures 60.3 s: that is no capture. 61.6 s measured is one.
+        bg::AbNodeTrack early = bg::AbNextNodeTrack({}, bg::AbNodeState::HordeContested, 1000);
+        early = bg::AbNextNodeTrack(early, bg::AbNodeState::AllianceContested, 2000);   // the column's real start at 1.9 s
+        early = bg::AbNextNodeTrack(early, bg::AbNodeState::AllianceContested, 30000);
+        early = bg::AbNextNodeTrack(early, bg::AbNodeState::HordeContested, 2000 + 60300);
+        CHECK(early.owner == bg::AbNodeState::Neutral);
+        CHECK(early.contestedSinceMs == 1000);
+        bg::AbNodeTrack late = bg::AbNextNodeTrack({}, bg::AbNodeState::HordeContested, 1000);
+        late = bg::AbNextNodeTrack(late, bg::AbNodeState::AllianceContested, 2000);
+        late = bg::AbNextNodeTrack(late, bg::AbNodeState::HordeContested, 2000 + 61600);
+        CHECK(late.owner == bg::AbNodeState::AllianceOccupied);
+        CHECK(late.contestedSinceMs == 2000 + 61600);
+        // The 59.5 s case measured at its earliest, too.
+        bg::AbNodeTrack edge = bg::AbNextNodeTrack({}, bg::AbNodeState::AllianceContested, 1000);
+        edge = bg::AbNextNodeTrack(edge, bg::AbNodeState::HordeContested, 1000 + 59500);
+        CHECK(edge.owner == bg::AbNodeState::Neutral);
     }
 
     // ---- AB: bounded click retries confirm on a state change and expire on the cooldown ----

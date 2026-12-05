@@ -44,7 +44,10 @@ struct InstanceNodes
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
     std::array<AbNodeTrack, kAbNodeBannerCount> tracks{};   // per node: last owner and contest clock (AbNextNodeTrack)
     std::array<std::vector<std::uint64_t>, 2> rosters;      // each side's free bots, dead or alive, by guid counter
-    std::array<bool, 2> homeGuarded{};                      // a live defender of the side stands at its home node
+    std::array<std::vector<AbRoleEntry>, 2> roles;          // each side's roles, kept for the bots' stay (AbStickyRoles)
+    std::array<std::array<bool, kAbNodeBannerCount>, 2> guarded{};   // per side and node: AbGuardedNodes
+    std::array<std::vector<std::uint64_t>, 2> responders;   // per side: the attackers that answer an unguarded call
+    std::map<std::uint64_t, std::uint32_t> lastDeadMs;      // per bot: the last sample it was dead (its graveyard clock)
 };
 
 std::size_t SideIndex(BgSide side)
@@ -135,29 +138,36 @@ void AbRoster(Player* player, Battleground const* battleground, BgSide side, std
     std::sort(roster.begin(), roster.end());
 }
 
-// Whether a live defender of `side` stands within kAbDefendReachYd of the side's home node: with none there, the side's attackers
-// answer the home node being taken (AbHomeCall).
-bool HomeGuarded(Player* sample, Battleground const* battleground, BgMapInfo const& mapInfo, BgSide side,
-    std::vector<std::uint64_t> const& roster)
+// The side's rostered bots as this second's sample sees them: alive, the last sample each was dead (kept per instance, so a bot
+// just risen at its graveyard guards nothing yet; AbAtGraveyard) and its position. The pure helpers turn this into the guarded
+// nodes and the call responders.
+void SideBots(Player* sample, std::vector<std::uint64_t> const& roster, std::map<std::uint64_t, std::uint32_t>& lastDeadMs,
+    std::uint32_t now, std::vector<AbSideBot>& bots)
 {
-    BgPoint const& home = mapInfo.nodes[std::size_t(AbHomeNode(side))];
-    std::uint32_t const team = side == BgSide::Alliance ? ALLIANCE : HORDE;
-    for (auto const& [guid, data] : battleground->GetPlayers())
+    bots.clear();
+    for (std::uint64_t const counter : roster)
     {
-        if (data.Team != team || !AbRoleInRoster(roster, guid.GetCounter()).defender)
-            continue;
-        Player* defender = ObjectAccessor::GetPlayer(*sample, guid);
-        if (defender && defender->IsAlive() && defender->GetExactDist(home.x, home.y, home.z) <= kAbDefendReachYd)
-            return true;
+        AbSideBot bot;
+        bot.guid = counter;
+        Player* player = ObjectAccessor::GetPlayer(*sample, ObjectGuid::Create<HighGuid::Player>(counter));
+        if (player)
+        {
+            bot.alive = player->IsAlive();
+            if (!bot.alive)
+                lastDeadMs[counter] = now != 0 ? now : 1;
+            bot.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
+        }
+        auto const dead = lastDeadMs.find(counter);
+        bot.lastDeadMs = dead != lastDeadMs.end() ? dead->second : 0;
+        bots.push_back(bot);
     }
-    return false;
 }
 
 // The instance's five node states, decoded from the twenty node world states; one read per instance per second, shared by every
 // bot of the match. Each node's track (AbNextNodeTrack) keeps its last owner and its contest clock: the clock starts on the
 // first tick it read contested in either column and ends when the node settles (occupied by either side or neutral) or when the
 // samples show a capture and a re-click inside one second, so the give-up window measures the fight, not the last column change.
-// The sides' rosters and whether a defender stands at each home node are read with it.
+// The sides' rosters, their sticky roles (AbStickyRoles), the nodes a defender guards and the call responders are read with it.
 InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, BgMapInfo const& mapInfo, Map const* map,
     std::uint32_t now)
 {
@@ -177,11 +187,21 @@ InstanceNodes const& NodesOf(Player* sample, Battleground const* battleground, B
             std::size_t const index = std::size_t(node);
             entry.tracks[index] = AbNextNodeTrack(entry.tracks[index], entry.nodes[index], now);
         }
+        std::array<AbPoint, kAbNodeBannerCount> points{};
+        for (std::size_t node = 0; node < kAbNodeBannerCount; ++node)
+            points[node] = { mapInfo.nodes[node].x, mapInfo.nodes[node].y, mapInfo.nodes[node].z };
+        // A death older than the graveyard window no longer matters (AbAtGraveyard), so its stamp goes.
+        for (auto itr = entry.lastDeadMs.begin(); itr != entry.lastDeadMs.end();)
+            itr = now - itr->second >= kAbRisenMs ? entry.lastDeadMs.erase(itr) : std::next(itr);
+        std::vector<AbSideBot> bots;
         for (BgSide const side : { BgSide::Alliance, BgSide::Horde })
         {
             std::size_t const index = SideIndex(side);
             AbRoster(sample, battleground, side, entry.rosters[index]);
-            entry.homeGuarded[index] = HomeGuarded(sample, battleground, mapInfo, side, entry.rosters[index]);
+            entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);
+            SideBots(sample, entry.rosters[index], entry.lastDeadMs, now, bots);
+            entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);
+            entry.responders[index] = AbCallResponders(entry.roles[index], bots);
         }
     }
     return entry;
@@ -263,8 +283,9 @@ void TickAbTactics(Player* player, std::uint32_t now)
 
     BgSide const side = player->GetBGTeam() == ALLIANCE ? BgSide::Alliance : BgSide::Horde;
     InstanceNodes const& instance = NodesOf(player, battleground, *map, player->GetMap(), now);
-    // The role split ranks the side's bots in the match by guid (AbRoleInRoster) instead of a guid modulo.
-    AbRoleSlot const role = AbRoleInRoster(instance.rosters[SideIndex(side)], guid);
+    // The side's roles are kept for each bot's stay (AbStickyRoles: the guid rank on the first sight, a joiner fills a defender
+    // slot only while the side is short of one) instead of a guid modulo.
+    AbRoleSlot const role = AbRoleOf(instance.roles[SideIndex(side)], guid);
     lane.defender = role.defender;
 
     AbObjectiveFacts facts;
@@ -273,7 +294,8 @@ void TickAbTactics(Player* player, std::uint32_t now)
     facts.bound = !BotMgr::Instance().IsFreeBot(player->GetGUID());
     facts.attacker = !role.defender;
     facts.attackerRank = role.attackerRank;
-    facts.homeGuarded = instance.homeGuarded[SideIndex(side)];
+    facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);
+    facts.guarded = instance.guarded[SideIndex(side)];
     facts.position = { player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() };
     facts.start = PointOf(map->start[side == BgSide::Alliance ? 0 : 1]);
     facts.nodes = instance.nodes;

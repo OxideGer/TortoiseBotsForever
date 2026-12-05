@@ -12,8 +12,9 @@ What it pins:
   5 the pure policies' cases (both maps, both sides, a flipped node, a dropped flag) pass in a standalone C++ test
   6 the dropped-flag locator follows the live game object, not the carrier's last point, in a standalone C++ test
   7 the AB attacker's contest clock runs across the flickering column and gives the node up at the give-up window
-  8 the AB roles rank each side's bots by guid, the host passes each node's last owner, the attacker's rank and whether a
-    defender guards the home node
+  8 the AB roles are kept for each bot's stay (the guid rank on the first sight, joiners fill a short defender slot), the host
+    passes each node's last owner, the attacker's rank, the nodes a live defender guards and whether the bot is one of the
+    side's two call responders
 """
 import pathlib
 import re
@@ -135,9 +136,14 @@ def check_policies(src):
     assert "enum class AbRole" in ab and "AbRoleInRoster(" in ab and "AbDefenderCount(" in ab, "the AB role split is pure"
     assert "kAbAllianceOrder" in ab and "kAbHordeOrder" in ab, "both sides have their own node order"
     assert "kAbContestGiveUpMs" in ab and "holdExpired" in ab, "an attacker gives up a node contested too long"
-    assert "wasOurs" in ab and "AbAttackOpen(" in ab and "AbHomeCall(" in ab, \
-        "an attacker skips a node the enemy is taking from us, except an unguarded home node"
+    assert "wasOurs" in ab and "AbAttackOpen(" in ab and "AbTakenCall(" in ab and "AbStandsOn(" in ab, \
+        "an attacker skips a guarded node the enemy is taking from us, but answers the one it stands on"
     assert "AbDefenderAnswers(" in ab, "a defender answers only a node its side held or one near its post"
+    assert "AbStickyRoles(" in ab and "AbRoleOf(" in ab, "the AB roles are kept for a bot's stay"
+    assert "AbGuardedNodes(" in ab and "AbAtGraveyard(" in ab, "a node is guarded by a live defender not at its graveyard"
+    assert "AbCallResponders(" in ab and "kAbCallResponders = 2" in ab, "an unguarded call sends the two lowest-ranked attackers"
+    assert "kAbCaptureMs + kAbCaptureEdgeSlackMs" in ab and "kAbCaptureEdgeSlackMs = 1500" in ab, \
+        "the capture edge allows for the sampling slack"
     assert "AbPrepareClickFacts(" in ab and "AbRecordClickAttempt(" in ab, "bounded click retries are tracked"
     move = src[PMOVE]
     assert "BgStepWantsMove(" in move and "movesInCombat" in move, "the combat gate is a pure rule"
@@ -170,14 +176,21 @@ def check_both_sides_in_host(src):
     assert "WsgCarrierAuraOf(side)" in wsg, "a carrier is read from its side's carrier aura"
     ab = src[AB]
     assert "map->nodes[index]" in ab, "AB node points are the loaded spawn data"
-    assert "AbRoleInRoster(instance.rosters[SideIndex(side)], guid)" in ab, \
-        "the AB role split ranks the side's bots in the match by guid"
+    assert "AbRoleOf(instance.roles[SideIndex(side)], guid)" in ab, \
+        "the AB role is read from the side's kept roles"
+    assert "entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);" in ab, \
+        "the side's roles are carried from sample to sample"
     assert "% 5" not in ab, "no guid-modulo role split is left"
     assert "facts.attackerRank = role.attackerRank;" in ab, "the attacker's rank spreads the side over two nodes"
     assert "facts.wasOurs[index] = AbOursHeld(instance.tracks[index].owner, side);" in ab, \
         "each node's last owner is passed to the policy"
-    assert "facts.homeGuarded = instance.homeGuarded[SideIndex(side)];" in ab, \
-        "whether a live defender guards the home node is passed to the policy"
+    assert "facts.guarded = instance.guarded[SideIndex(side)];" in ab and \
+        "entry.guarded[index] = AbGuardedNodes(entry.roles[index], bots, points, now);" in ab, \
+        "the nodes a live defender guards are passed to the policy"
+    assert "facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);" in ab and \
+        "entry.responders[index] = AbCallResponders(entry.roles[index], bots);" in ab, \
+        "whether the bot is one of the side's call responders is passed to the policy"
+    assert "lastDeadMs[counter] = now != 0 ? now : 1;" in ab, "a bot's last dead sample is kept for the graveyard window"
     assert "AbRoster(sample, battleground, side, entry.rosters[index]);" in ab, \
         "the roster lists the side's free bots in the match, dead or alive"
 
@@ -235,7 +248,20 @@ class BgWsgAbWiringTest(unittest.TestCase):
     def test_ab_role_mutation(self):
         mutated = sources()
         mutated[AB] = mutated[AB].replace(
-            "AbRoleInRoster(instance.rosters[SideIndex(side)], guid)", "AbRoleSlot{ guid % 5 == 0, 0 }", 1)
+            "AbRoleOf(instance.roles[SideIndex(side)], guid)", "AbRoleSlot{ guid % 5 == 0, 0 }", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_sticky_roles_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "entry.roles[index] = AbStickyRoles(entry.rosters[index], entry.roles[index]);",
+            "entry.roles[index] = AbStickyRoles(entry.rosters[index], {});", 1)
+        self.assertFails(check_both_sides_in_host, mutated)
+
+    def test_ab_guard_mutation(self):
+        mutated = sources()
+        mutated[AB] = mutated[AB].replace(
+            "facts.answersCall = AbAnswersCall(instance.responders[SideIndex(side)], guid);", "facts.answersCall = true;", 1)
         self.assertFails(check_both_sides_in_host, mutated)
 
     def test_no_float_literal(self):

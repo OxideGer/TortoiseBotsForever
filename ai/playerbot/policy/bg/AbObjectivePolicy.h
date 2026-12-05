@@ -4,8 +4,10 @@
 // side, role, position and the map's five node points, and gets back one step of the match. The step's action is what the bot
 // does with `point` (stand near it, walk to it) and with `node` (use that node's banner when close).
 //
-// The roles are a rank split: each team's free bots in the match, ordered by guid, give their first max(1, n/5) to defence and
-// the rest attack. A defender answers the nearest node an enemy is taking that its side held before (the host tracks each node's
+// The roles are a rank split kept for each bot's stay in the match (AbStickyRoles): on the first sight each team's free bots,
+// ordered by guid, give their first max(1, n/5) to defence and the rest attack; a bot that joins later defends only while the
+// side is below max(1, n/5) defenders, a bot that leaves frees its slot, and no other bot's role changes. Attackers are ranked
+// by when they were first seen (the guid rank on the first sight, then the join order). A defender answers the nearest node an enemy is taking that its side held before (the host tracks each node's
 // last owner), or one within kAbDefendReachYd of its post; otherwise it stands at the nearest node its side still holds, and with
 // none it takes its home node back. A garrison is kept until that node is contested (no timer re-picks it). It keeps a defence
 // it chose while the fight there lasts (both teams' attackers on one node flip the state between the two contested columns, so
@@ -13,8 +15,10 @@
 // there, and it gives the node up at once when its banner is blocked or the enemy holds it; the node's own point is the step's
 // point both while it clicks the enemy's contested banner and while it stands by. Defenders do not read the give-up window.
 // An attacker walks its side's order over the nodes open to it: not ours, not given up, not blocked, and not a node the enemy
-// is taking from us (saving that is the defenders' job), except the home node when no defender of ours is alive at it, which
-// every attacker answers first. The attackers are spread by rank: every second one takes the second open node of the order,
+// is taking from us. Saving such a node is the defenders' job while one guards it (AbGuardedNodes: a live defender of ours
+// within kAbDefendReachYd, not just risen at a graveyard); a node nobody guards is answered by the side's two lowest-ranked
+// live attackers only (AbCallResponders), the rest keep their targets. An attacker standing on a node (kAbOwnNodeYd) always
+// answers the enemy taking it, guarded or not, instead of walking off. The attackers are spread by rank: every second one takes the second open node of the order,
 // the others the first. An attacker keeps the node it picked until that node is ours or no longer open (the give-up), so a
 // node changing hands elsewhere does not walk it back and forth. A node that has read contested in either column for
 // kAbContestGiveUpMs (both teams clicking it keep the core's capture timer from ever running out) is left until it settles;
@@ -36,6 +40,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "BgIds.h"
@@ -74,20 +79,79 @@ struct AbRoleSlot
     std::uint32_t attackerRank = 0;   // the bot's place among its team's attackers, 0 first
 };
 
-// One bot's role in its team's roster (sorted by guid counter). A guid the roster does not list attacks with rank 0.
-inline AbRoleSlot AbRoleInRoster(std::vector<std::uint64_t> const& roster, std::uint64_t guid)
+// One bot's role for its whole stay in the match. `order` is when the side first saw it: its guid rank on the first sight, then
+// the join order; it ranks the side's attackers.
+struct AbRoleEntry
+{
+    std::uint64_t guid = 0;
+    bool defender = false;
+    std::uint32_t order = 0;
+};
+
+// The side's roles after this roster (its free bots in the match, dead or alive). A bot already in `previous` keeps its role and
+// order, through death too; a bot that left is dropped, which frees its slot; the bots new to the side are taken in guid order
+// and defend only while the side is below AbDefenderCount of the roster, so a joiner never moves an existing bot's role (the
+// old rank split re-ranked the whole side on every join or leave with a lower guid).
+inline std::vector<AbRoleEntry> AbStickyRoles(std::vector<std::uint64_t> const& roster, std::vector<AbRoleEntry> const& previous)
+{
+    std::vector<AbRoleEntry> roles;
+    roles.reserve(roster.size());
+    std::uint32_t nextOrder = 0;
+    for (AbRoleEntry const& entry : previous)
+        nextOrder = std::max(nextOrder, entry.order + 1);
+    std::size_t defenders = 0;
+    std::vector<std::uint64_t> joiners;
+    for (std::uint64_t guid : roster)
+    {
+        auto const kept = std::find_if(previous.begin(), previous.end(),
+            [guid](AbRoleEntry const& entry) { return entry.guid == guid; });
+        if (kept == previous.end())
+        {
+            joiners.push_back(guid);
+            continue;
+        }
+        roles.push_back(*kept);
+        if (kept->defender)
+            ++defenders;
+    }
+    std::sort(joiners.begin(), joiners.end());
+    std::size_t const quota = AbDefenderCount(roster.size());
+    for (std::uint64_t guid : joiners)
+    {
+        AbRoleEntry entry;
+        entry.guid = guid;
+        entry.order = nextOrder++;
+        entry.defender = defenders < quota;
+        if (entry.defender)
+            ++defenders;
+        roles.push_back(entry);
+    }
+    return roles;
+}
+
+// One bot's slot in its side's roles: a defender, or an attacker ranked by order among the side's attackers. A guid the roles do
+// not list attacks with rank 0.
+inline AbRoleSlot AbRoleOf(std::vector<AbRoleEntry> const& roles, std::uint64_t guid)
 {
     AbRoleSlot slot;
-    auto const found = std::lower_bound(roster.begin(), roster.end(), guid);
-    if (found == roster.end() || *found != guid)
+    auto const own = std::find_if(roles.begin(), roles.end(), [guid](AbRoleEntry const& entry) { return entry.guid == guid; });
+    if (own == roles.end())
         return slot;
-    std::size_t const rank = std::size_t(found - roster.begin());
-    std::size_t const defenders = AbDefenderCount(roster.size());
-    if (rank < defenders)
+    if (own->defender)
+    {
         slot.defender = true;
-    else
-        slot.attackerRank = std::uint32_t(rank - defenders);
+        return slot;
+    }
+    for (AbRoleEntry const& entry : roles)
+        if (!entry.defender && (entry.order < own->order || (entry.order == own->order && entry.guid < own->guid)))
+            ++slot.attackerRank;
     return slot;
+}
+
+// The roles a side gets on its first sight of this roster: its guid rank, the first max(1, n/5) defending.
+inline AbRoleSlot AbRoleInRoster(std::vector<std::uint64_t> const& roster, std::uint64_t guid)
+{
+    return AbRoleOf(AbStickyRoles(roster, {}), guid);
 }
 
 inline constexpr char const* AbRoleWord(AbRole role)
@@ -135,12 +199,15 @@ inline constexpr bool AbNodeContested(AbNodeState state)
 
 // The core's CaptureTime (battleground_arathi_basin.cpp): a contested node is captured this long after the last click.
 inline constexpr std::uint32_t kAbCaptureMs = 60000;
+// Both ends of a column's span are sample times at least a second apart, so a re-click just under the capture minute can
+// measure as a minute or more: the capture edge needs this much over kAbCaptureMs. A capture missed by it keeps the clock running.
+inline constexpr std::uint32_t kAbCaptureEdgeSlackMs = 1500;
 
 // One node as the host has seen it, sampled once a second: the last state, the last owner (the last occupied state, Neutral
 // before anyone took it) and the contest clock. The clock starts on the first tick the node reads contested in either column
 // and keeps running while the column still names either team, so a node whose column changes every second still reaches the
 // give-up window. It clears when the node settles: occupied by either side, or neutral. Only the other team can click a
-// contested banner, so a column that has stood unchanged for the capture time had captured the node: when the next sample shows
+// contested banner, so a column that has stood unchanged for the capture time (plus the sampling slack) had captured the node: when the next sample shows
 // the other team's column, the node was taken and re-clicked inside one sample, so the owner is the old column's team and the
 // clock starts again (the capture edge).
 struct AbNodeTrack
@@ -171,7 +238,7 @@ inline AbNodeTrack AbNextNodeTrack(AbNodeTrack track, AbNodeState state, std::ui
     }
     if (state != previous)
     {
-        if (nowMs - track.columnSinceMs >= kAbCaptureMs)
+        if (nowMs - track.columnSinceMs >= kAbCaptureMs + kAbCaptureEdgeSlackMs)
         {
             track.owner = previous == AbNodeState::AllianceContested ? AbNodeState::AllianceOccupied
                                                                     : AbNodeState::HordeOccupied;
@@ -282,13 +349,14 @@ struct AbObjectiveFacts
     bool bound = false;
     bool attacker = true;                           // AbRoleInRoster: not a defender
     std::uint32_t attackerRank = 0;                 // AbRoleInRoster: odd ranks take the second open node of the order
-    bool homeGuarded = false;                       // a live defender of our side stands within kAbDefendReachYd of our home node
+    bool answersCall = false;                       // AbCallResponders: one of the side's two lowest-ranked live attackers
     AbPoint position;
     AbPoint start;                                  // the bot's side's start location
     std::array<AbNodeState, kAbNodeBannerCount> nodes{};
     std::array<AbPoint, kAbNodeBannerCount> nodePoints{};
     std::array<bool, kAbNodeBannerCount> holdExpired{};   // the node has read contested in either column for kAbContestGiveUpMs
     std::array<bool, kAbNodeBannerCount> wasOurs{};       // the node's last owner (AbNodeTrack::owner) is our side
+    std::array<bool, kAbNodeBannerCount> guarded{};       // AbGuardedNodes: a live defender of ours, not at a graveyard, is near it
     std::array<bool, kAbNodeBannerCount> clickBlocked{};  // bounded click retries exhausted without a state change
     std::array<bool, kAbNodeBannerCount> routeBlocked{};  // no walkable route to this node's objective for now
 };
@@ -370,7 +438,8 @@ inline AbAction AbClickAction(bool click, AbNodeState state, BgSide side, bool c
 
 // One bot's step memory: the defender's answer and its post (the node it last garrisoned; its home node before that), the
 // answer at a node both teams contest, the nearest reachable node the defender last took while its home node could not be
-// reached, and the node an attacker is committed to.
+// reached, the node an attacker is committed to, and the node of ours an attacker answers the enemy taking (AbTakenCall; kept
+// while we take it back, so the attacker does not walk off the moment its own click turns the column).
 struct AbMemory
 {
     AbDefendMemory defence;
@@ -378,6 +447,7 @@ struct AbMemory
     std::int32_t fallbackNode = -1;
     std::int32_t post = -1;
     std::int32_t target = -1;
+    std::int32_t call = -1;
 };
 
 // Clears a click block whose node changed since it was set, or whose retry cooldown expired, and fills facts.clickBlocked.
@@ -473,6 +543,68 @@ inline AbObjective AbMake(AbAction action, AbWhy why, std::int32_t node, AbPoint
 }
 
 } // namespace detail
+
+// How many attackers a side sends to a node of ours the enemy is taking while no defender guards it.
+inline constexpr std::size_t kAbCallResponders = 2;
+
+// One bot of a side as the host sampled it this second: alive, the last sample it was dead (0 = not seen dead) and where it is.
+struct AbSideBot
+{
+    std::uint64_t guid = 0;
+    bool alive = false;
+    std::uint32_t lastDeadMs = 0;
+    AbPoint position;
+};
+
+// A bot dead within kAbRisenMs stands at its graveyard, or is still walking from it: it guards nothing yet.
+inline bool AbAtGraveyard(AbSideBot const& bot, std::uint32_t nowMs)
+{
+    return bot.lastDeadMs != 0 && nowMs - bot.lastDeadMs < kAbRisenMs;
+}
+
+// Per node: a live defender of the side, not at its graveyard, within kAbDefendReachYd of it. Only then do the side's attackers
+// leave the enemy taking that node to the defenders.
+inline std::array<bool, kAbNodeBannerCount> AbGuardedNodes(std::vector<AbRoleEntry> const& roles,
+    std::vector<AbSideBot> const& bots, std::array<AbPoint, kAbNodeBannerCount> const& nodePoints, std::uint32_t nowMs)
+{
+    std::array<bool, kAbNodeBannerCount> guarded{};
+    for (AbSideBot const& bot : bots)
+    {
+        if (!bot.alive || AbAtGraveyard(bot, nowMs) || !AbRoleOf(roles, bot.guid).defender)
+            continue;
+        for (std::size_t node = 0; node < kAbNodeBannerCount; ++node)
+            if (detail::AbDistance(bot.position, nodePoints[node]) <= kAbDefendReachYd)
+                guarded[node] = true;
+    }
+    return guarded;
+}
+
+// The side's attackers that answer an unguarded node of ours being taken: the kAbCallResponders lowest-ranked live ones (fewer
+// when fewer are alive). The rest keep their targets, so one enemy click no longer pulls the whole side home.
+inline std::vector<std::uint64_t> AbCallResponders(std::vector<AbRoleEntry> const& roles, std::vector<AbSideBot> const& bots)
+{
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> live;
+    for (AbSideBot const& bot : bots)
+    {
+        if (!bot.alive)
+            continue;
+        auto const own = std::find_if(roles.begin(), roles.end(),
+            [&bot](AbRoleEntry const& entry) { return entry.guid == bot.guid; });
+        if (own == roles.end() || own->defender)
+            continue;
+        live.emplace_back(AbRoleOf(roles, bot.guid).attackerRank, bot.guid);
+    }
+    std::sort(live.begin(), live.end());
+    std::vector<std::uint64_t> responders;
+    for (std::size_t i = 0; i < live.size() && i < kAbCallResponders; ++i)
+        responders.push_back(live[i].second);
+    return responders;
+}
+
+inline bool AbAnswersCall(std::vector<std::uint64_t> const& responders, std::uint64_t guid)
+{
+    return std::find(responders.begin(), responders.end(), guid) != responders.end();
+}
 
 // The defender's step at the node it answers: the banner is used while the enemy's column is the answer (the core refuses
 // that click on our own contested banner), otherwise the bot stands by the node. Both steps keep the node's own point, and the
@@ -638,16 +770,33 @@ inline void AbRememberDefence(AbMemory& memory, std::uint32_t nowMs, AbObjective
         memory.post = objective.node;
 }
 
-// A node an attacker may take now: not ours, reachable, not given up (contested in either column for the give-up window), with
-// a usable banner unless we are already taking it, and not one the enemy is taking from us. Saving that node is the defenders'
-// job; the live bg5 attackers turned back to the Blacksmith each time the enemy clicked it and walked off again when it was
-// clicked back. The home node is the exception while no defender of ours is alive at it (AbHomeCall).
-inline bool AbHomeCall(AbObjectiveFacts const& facts, std::int32_t node)
+// A node of ours the enemy is taking: its last owner is our side and the enemy's column shows.
+inline bool AbTakenFromUs(AbObjectiveFacts const& facts, std::int32_t node)
 {
     std::size_t const index = std::size_t(node);
-    return node == AbHomeNode(facts.side) && !facts.homeGuarded && facts.wasOurs[index] &&
-        AbEnemyContested(facts.nodes[index], facts.side);
+    return facts.wasOurs[index] && AbEnemyContested(facts.nodes[index], facts.side);
 }
+
+// The attacker stands on the node (kAbOwnNodeYd: its garrison stand and some slack).
+inline bool AbStandsOn(AbObjectiveFacts const& facts, std::int32_t node)
+{
+    return detail::AbDistance(facts.position, facts.nodePoints[std::size_t(node)]) <= kAbOwnNodeYd;
+}
+
+// Whether this attacker answers the enemy taking a node of ours: always when it stands on that node (an attacker garrisoning a
+// node walked off when one enemy clicked it, and nobody saved it), otherwise only while no defender guards the node and the
+// attacker is one of the side's call responders (every attacker ran home at once before).
+inline bool AbTakenCall(AbObjectiveFacts const& facts, std::int32_t node)
+{
+    if (!AbTakenFromUs(facts, node))
+        return false;
+    return AbStandsOn(facts, node) || (!facts.guarded[std::size_t(node)] && facts.answersCall);
+}
+
+// A node an attacker may take now: not ours, reachable, not given up (contested in either column for the give-up window), with
+// a usable banner unless we are already taking it, and not one the enemy is taking from us unless the attacker answers that
+// (AbTakenCall). Saving a guarded node is the defenders' job; the live bg5 attackers turned back to the Blacksmith each time
+// the enemy clicked it and walked off again when it was clicked back.
 
 inline bool AbAttackOpen(AbObjectiveFacts const& facts, std::int32_t node)
 {
@@ -659,7 +808,7 @@ inline bool AbAttackOpen(AbObjectiveFacts const& facts, std::int32_t node)
         return true;
     if (facts.clickBlocked[index])
         return false;
-    return !(AbEnemyContested(state, facts.side) && facts.wasOurs[index]) || AbHomeCall(facts, node);
+    return !AbTakenFromUs(facts, node) || AbTakenCall(facts, node);
 }
 
 inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& memory, std::uint32_t nowMs)
@@ -682,21 +831,41 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
 
     if (facts.attacker)
     {
-        // Rule 3: the side's order over the nodes open to the attacker (AbAttackOpen). Our home node being taken with no
-        // defender of ours alive at it comes first; otherwise the attacker keeps the node it picked while that node is open,
-        // and a fresh pick spreads the side: every second attacker by rank takes the second open node of the order, the others
-        // the first (the live bg5 attackers all walked one order and stood on one node together). Both teams' attackers on
-        // one node flip its column every second, so the click or the hold picked there is kept (AbContestClick) instead of
-        // re-deciding it every tick; only the chosen node's own memory is touched.
+        // Rule 3: the side's order over the nodes open to the attacker (AbAttackOpen). A node of ours the enemy is taking that
+        // this attacker answers (AbTakenCall) comes first: the one it stands on, then an unguarded one in the order (home
+        // first) for a call responder. The call is kept (AbMemory::call) while the enemy's or our own contested column shows
+        // there and does not replace the attacker's target, so it walks back to that once the node is saved. Otherwise the attacker keeps the node it picked while that node is open, and a fresh pick spreads the side:
+        // every second attacker by rank takes the second open node of the order, the others the first (the live bg5 attackers
+        // all walked one order and stood on one node together). Both teams' attackers on one node flip its column every
+        // second, so the click or the hold picked there is kept (AbContestClick) instead of re-deciding it every tick; only the
+        // chosen node's own memory is touched.
         auto const& order = facts.side == BgSide::Alliance ? kAbAllianceOrder : kAbHordeOrder;
-        std::int32_t const home = AbHomeNode(facts.side);
         std::int32_t chosen = -1;
-        if (AbHomeCall(facts, home) && AbAttackOpen(facts, home))
-            chosen = home;
-        else if (memory.target >= 0 && memory.target < std::int32_t(kAbNodeBannerCount) &&
+        if (memory.call >= 0 && memory.call < std::int32_t(kAbNodeBannerCount) && AbAttackOpen(facts, memory.call) &&
+            (AbOursContested(facts.nodes[std::size_t(memory.call)], facts.side) || AbTakenFromUs(facts, memory.call)))
+            chosen = memory.call;
+        else
+            memory.call = -1;
+        if (chosen < 0)
+            for (std::int32_t node : order)
+                if (AbTakenFromUs(facts, node) && AbStandsOn(facts, node) && AbAttackOpen(facts, node))
+                {
+                    chosen = node;
+                    break;
+                }
+        if (chosen < 0)
+            for (std::int32_t node : order)
+                if (AbTakenCall(facts, node) && AbAttackOpen(facts, node))
+                {
+                    chosen = node;
+                    break;
+                }
+        if (chosen >= 0)
+            memory.call = chosen;
+        if (chosen < 0 && memory.target >= 0 && memory.target < std::int32_t(kAbNodeBannerCount) &&
             AbAttackOpen(facts, memory.target))
             chosen = memory.target;
-        else
+        else if (chosen < 0)
         {
             std::int32_t first = -1;
             std::int32_t second = -1;
@@ -713,8 +882,8 @@ inline AbObjective AbChooseObjective(AbObjectiveFacts const& facts, AbMemory& me
                 }
             }
             chosen = facts.attackerRank % 2 == 1 && second >= 0 ? second : first;
+            memory.target = chosen;
         }
-        memory.target = chosen;
 
         if (chosen < 0)
         {
