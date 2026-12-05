@@ -10776,8 +10776,9 @@ static void TestWipeReturnNoteOnlyNamesADroppedReturn()
         f.maxMemberYd = 0;
         return f;
     };
-    // A party with a living player also refuses the return, and the walk back carries it from where it stands: the
-    // walk back finds nothing to walk, so nothing was dropped.
+    // A party with a living player is no return's: the owed flags drop on the tick, no refusal is named for a return
+    // that was never theirs, and the walk back carries the regroup from where it stands (it finds nothing to walk, so
+    // nothing was dropped).
     {
         Run r = regrouped();
         Facts f = gathered(40.0f);
@@ -10786,8 +10787,7 @@ static void TestWipeReturnNoteOnlyNamesADroppedReturn()
         visitor.yd = 0.0f;
         f.players.push_back(visitor);
         Tick(r, f);
-        std::vector<std::string> const refusals = TakeWipeReturnRefusals(r);
-        CHECK(refusals.size() == 1 && refusals[0] == "wipe return refused: a real player is in the party");
+        CHECK(TakeWipeReturnRefusals(r).empty());
         CHECK(!r.regroup && !r.walkBackDue && !r.walkBack && !r.wipeReturnOwed && !r.wipeReturnDue);
     }
     // An approach resumed in place gives the walk back up before it goes: the return has nothing to carry it, and the
@@ -10886,6 +10886,127 @@ static void TestWipeReturnAfterACollapsedKillHeldByAResurrection()
         p.wipeReturnOwed = false;
         Pause(p, "again");
         CHECK(TakeWipeReturnRefusals(p).empty());
+    }
+}
+
+// Issue #828 review (round 5): a `skip` out of a wipe loop leaves the wipe's step, and a return that step's wipe
+// still owed must not follow the run into the next step. Kept, it claimed the next regroup as a full wipe's: a later
+// partial wipe (three dead, the lead bot up, the priest beside the bodies) lost its resurrection hold and got the
+// return's own `revive party`. Both flags are cleared by the jump.
+static void TestSkipDropsAWipeReturnOwed()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(120.0f, {3851}), Step(PlanStepKind::Move, 150.0f)};
+    plan.steps[3].radius = 5.0f;
+    Run r = Start(&plan, 2);
+    r.autoRegroups = kAutoRegroupsPerStep; // the wipes' budget at this step is spent: the next 3-dead tick pauses
+    r.wipeReturnOwed = true;               // the wipe loop's pause left the return owed
+    Facts dead = Party(90.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.state == State::Paused && r.note.find("3 dead") == 0);
+    CHECK(r.wipeReturnOwed);
+    CHECK(Skip(r));
+    CHECK(r.step == 3 && r.state == State::Running);
+    CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+    // A later partial wipe at the new step: three dead with the lead bot up, the priest alive beside the bodies.
+    Facts hurt = Party(120.0f);
+    hurt.dead = 3;
+    hurt.alive = 2;
+    hurt.members = {Mem("Sfpri", 5.0f)};
+    hurt.maxMemberYd = 5.0f;
+    hurt.rezHold = true;
+    hurt.rezMembers.clear();
+    for (char const* name : {"Sfwar", "Sfmag", "Sfrog"})
+    {
+        TortoiseBots::RezHold::Member m;
+        m.dead = true;
+        m.name = name;
+        m.corpseYd = 5.0f;
+        m.placed = true;
+        m.bodyX = 0.0f;
+        m.bodyY = 0.0f;
+        m.bodyZ = 0.0f;
+        m.tank = std::string(name) == "Sfwar";
+        hurt.rezMembers.push_back(m);
+    }
+    TortoiseBots::RezHold::Member priest;
+    priest.name = "Sfpri";
+    priest.rez = TortoiseBots::RezHold::RezClass::Priest;
+    priest.healer = true;
+    priest.mana = 10000;
+    priest.rezCost = 100;
+    priest.placed = true;
+    priest.x = 2.0f;
+    priest.seesBody = true;
+    hurt.rezMembers.push_back(priest);
+    CHECK(Tick(r, hurt).empty()); // the regroup starts at the new step
+    CHECK(r.regroup && !r.wipeReturnOwed && !r.wipeReturnDue);
+    CHECK(Tick(r, hurt).empty()); // the hold sends nothing
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    CHECK(Tick(r, hurt) != "revive party");
+}
+
+// Issue #828 review (round 5): a real player's party, a raid, and a party with the walk-back rescue off never owe
+// the return (the rescue refuses it for them), so their wipe latches none and a pause of theirs names no return it
+// never owed. The same bot-only wipe still names it.
+static void TestWipeLatchNeedsTheReturnToApply()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40.0f), PullStep(80.0f, {3851})};
+    auto wiped = [&]()
+    {
+        Run r = Start(&plan, 1);
+        r.autoRegroups = kAutoRegroupsPerStep; // the wipes' budget is spent: the tick pauses
+        return r;
+    };
+    Facts base = Party(80.0f);
+    base.dead = 5;
+    base.alive = 0;
+    base.leadAlive = false;
+    // A bot-only party: the wipe is the return's, and the pause names it.
+    {
+        Run r = wiped();
+        CHECK(Tick(r, base).empty());
+        CHECK(r.state == State::Paused);
+        std::vector<std::string> const refusals = TakeWipeReturnRefusals(r);
+        CHECK(refusals.size() == 1 &&
+            refusals[0] == "wipe return refused: the run paused with the party's wipe return still owed");
+    }
+    // A dead real player in the party: PartyAllDead still holds, but the return is not the run's.
+    {
+        Run r = wiped();
+        Facts f = base;
+        PlayerFact visitor;
+        visitor.name = "Visitor";
+        visitor.alive = false;
+        f.players.push_back(visitor);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+        CHECK(TakeWipeReturnRefusals(r).empty());
+    }
+    // A raid.
+    {
+        Run r = wiped();
+        Facts f = base;
+        f.raid.on = true;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+        CHECK(TakeWipeReturnRefusals(r).empty());
+    }
+    // The walk-back rescue off.
+    {
+        Run r = wiped();
+        Facts f = base;
+        f.walkBackRescue = false;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(!r.wipeReturnOwed && !r.wipeReturnDue);
+        CHECK(TakeWipeReturnRefusals(r).empty());
     }
 }
 
@@ -48443,6 +48564,8 @@ int main()
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
     TestWipeReturnAfterACollapsedKillHeldByAResurrection();
+    TestSkipDropsAWipeReturnOwed();
+    TestWipeLatchNeedsTheReturnToApply();
     TestWipeReturnFallsBackToTheLegStart();
     TestWipeReturnRefusalNamesItsCandidates();
     TestWipeReturnLandsWhereThePartyStands();

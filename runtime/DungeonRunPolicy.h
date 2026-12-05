@@ -4580,7 +4580,9 @@ inline void Pause(Run& r, const std::string& why)
     r.summonWalks.clear();
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
     // A full wipe's return still owed when the run stops is never dropped silently (#828): the run's events name it,
-    // and a resume pays it. The pause's own note still says why it stopped.
+    // and a resume pays it. The pause's own note still says why it stopped. Only a party the return applies to ever
+    // latches one (WipeReturnApplies: bots only, no raid, the walk-back rescue on), so a real player's or a raid's
+    // pause never names a return that was not theirs.
     if (r.wipeReturnOwed || r.wipeReturnDue)
         NoteWipeReturnRefused(r, "the run paused with the party's wipe return still owed");
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
@@ -7404,6 +7406,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
         NoteGivenUp(r, idx);
     r.deferredPulls.clear();
     r.wipeReturnOwed = false; // the run ends: no return is owed across a later start
+    r.wipeReturnDue = false;
     r.state = State::Done;
     r.escortTracked = false; // the run is over: the escort event is not its any more (its wait's end included)
     std::string const left = DeferredReport(r);
@@ -7438,6 +7441,12 @@ inline void NextStep(Run& r, const std::string& note)
     // A run holding in escort mode past its plan has no step to move to: a late caller must not end the wait as `done`.
     if (r.untilHit || r.escortWait)
         return;
+    // A jump leaves the wipe's step: a return that step's wipe still owed is no return for the step the run goes to
+    // (a skip out of a wipe loop, an optional leg skipped before the regroup ran). Kept, it would claim the next
+    // regroup — the resume's or the next partial wipe's — as a full wipe's and skip its resurrection hold. Cleared
+    // before StopAtUntil and the run's end; both flags, since the due's regroup is gone with the step too.
+    r.wipeReturnOwed = false;
+    r.wipeReturnDue = false;
     r.pendingMissing = 0;
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
     ClearApproachStand(r);
@@ -17130,6 +17139,14 @@ inline bool WipeReturnInFlight(const Run& r)
     return WipeReturnDecided(r) || WipeSkip(r);
 }
 
+// Whether the full wipe's return can be this party's at all: bots only, no raid, the walk-back rescue on. A real
+// player, a raid or the rescue off decides its own way back (WipeReturnRescue refuses the return for them), so their
+// wipe is never latched as one: a pause of theirs names no return it never owed.
+inline bool WipeReturnApplies(const Facts& f)
+{
+    return f.players.empty() && !f.raid.on && f.walkBackRescue;
+}
+
 // A unit of the current step's own read (its pack, its boss, a patroller): a fight with one is the run's, not the
 // entrance's. A guid match is the unit; an entry match stands for one the read could not name (a dragged unit).
 inline bool StepOwnsEngagedUnit(const Facts& f, const UnitFact& u)
@@ -25477,7 +25494,7 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
     // A full wipe's return (issue #828) teleports every bot from where it revived (the instance entrance), so nobody
     // walks the plan's way back first. The regroup used to wait for that walk (4-5 min); by its end the lead bot stood
     // at the last reached point, the return found a short walk and the run walked the rest anyway.
-    if (r.regroup && WipeReturnDecided(r) && f.players.empty() && !f.raid.on && f.walkBackRescue)
+    if (r.regroup && WipeReturnDecided(r) && WipeReturnApplies(f))
     {
         r.routeReturn.clear();
         return false;
@@ -27684,8 +27701,16 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // The full wipe is latched on any tick that reads the whole party dead, whatever the run is doing (paused for its
     // regroups that did not hold, in a death loop, in a route return): the party the host revives a second later must
     // still owe the return when the regroup ends (live Shadowfang Keep: wipe, revive at +1 s, no decision, the walk back).
-    // A wipe that leaves one member out of the fight (WipePartyCollapsed) is latched the same way.
-    if (r.state != State::Done && (PartyAllDead(raw) || WipePartyCollapsed(raw)))
+    // A wipe that leaves one member out of the fight (WipePartyCollapsed) is latched the same way. Only a party the
+    // return applies to owes it: a real player, a raid or the rescue off decides its own way back (WipeReturnRescue
+    // refuses the return for them), so a party that stops being the return's (a player joined) drops what it owed,
+    // and a pause of it names no return that was never theirs.
+    if (!WipeReturnApplies(raw))
+    {
+        r.wipeReturnOwed = false;
+        r.wipeReturnDue = false;
+    }
+    else if (r.state != State::Done && (PartyAllDead(raw) || WipePartyCollapsed(raw)))
         r.wipeReturnOwed = true;
     // A bot outside the instance is no part of the party's fight (PlanMapFightView: Dire Maul West r38 slot B).
     Facts view;
@@ -28373,7 +28398,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // The return is the wipe's decision, never the revive's order (live Shadowfang Keep: the revive at t=215, the
     // last two deaths and the wipe event after it): a party brought up before the regroup runs out still owes it. A
     // wipe that leaves one member out of the fight (WipePartyCollapsed) owes it too.
-    if (PartyAllDead(f) || WipePartyCollapsed(f))
+    if (WipeReturnApplies(f) && (PartyAllDead(f) || WipePartyCollapsed(f)))
     {
         r.wipeReturnOwed = true;
         r.wipeReturnDue = true; // a regroup already running ends with the return
@@ -28440,8 +28465,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // first, and holding for one left a wiped party down (the priest running back out of sight) and the return
     // undecided until a wipe-loop pause (live Shadowfang Keep, #828). The return's own revive brings every member up
     // at the entrance, and the return (or its named refusal) follows.
-    bool const wipeReturnOwns = r.regroup && WipeReturnDecided(r) && f.players.empty() && !f.raid.on &&
-        f.walkBackRescue && !LeadInOtherPart(r, f);
+    bool const wipeReturnOwns = r.regroup && WipeReturnDecided(r) && WipeReturnApplies(f) && !LeadInOtherPart(r, f);
     if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
@@ -28762,7 +28786,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // too). Only a return that does not apply (a real player, a raid, the rescue off), a rescue already due or on, and
         // a run that never reached a point at all (a wipe at the plan's first step: nothing to go back to, the walk back
         // has no point to walk to) keep the walk back.
-        bool const returnApplies = f.players.empty() && !f.raid.on && f.walkBackRescue &&
+        bool const returnApplies = WipeReturnApplies(f) &&
             WipeReturnReached(r) != static_cast<std::size_t>(-1);
         if (r.walkBackDue && wipeReturn && (wipeReturnWaits || (returnApplies && !r.strandDue && !r.strandOn)))
         {
@@ -28819,7 +28843,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.walkBackDue = true;
         // Every member dead is the walk back by the rescue teleport (WipeReturnRescue); a wipe seen earlier owes it
         // too, the party up again by the time the regroup starts.
-        r.wipeReturnDue = allDead || r.wipeReturnOwed;
+        r.wipeReturnDue = WipeReturnApplies(f) && (allDead || r.wipeReturnOwed);
         // The lead bot among the dead: as WaitForFallen, the living party holds
         // at the fight spot once it is up away from there (r20-19z39 slot 7:
         // the hunter left the Library after the lead bot's corpse run).
