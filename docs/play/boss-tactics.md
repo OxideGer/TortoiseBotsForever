@@ -58,15 +58,11 @@ fire no rule until their rows land.
 | Zul'Farrak | 209 | 8 | 9 |
 | Scholomance | 289 | 8 | 37 |
 | Stratholme | 329 | 8 | 11 |
-| Naxxramas | 533 | 24 | 61 |
+| Naxxramas | 533 | 24 | 27 |
 
 A map without a row plays exactly as before. The five-mans' rows are
 `forever/sql/world/2026_11_29_00_tortoisebots_boss_tactics_five_mans.sql`; RFC's and WC's are their own migrations.
-Naxxramas' rows are `forever/sql/world/2026_11_30_00_tortoisebots_boss_tactics_naxxramas.sql`. Every row's boss entry
-and spell id is ForeverCore's own world data (verified against the client DB2 and the world `smart_scripts`/classic
-scripts); a spell ForeverCore does not carry is not listed. Four Naxx spell ids are cast by the core scripts without a
-client-DB2 row in `forever/data/waterys/tactic-spells.csv` (Loatheb 29232/29234, Heigan 29350, Sapphiron 28524); they
-are in the rows because the script casts them.
+Naxxramas' base rows are `forever/sql/world/2026_11_30_00_tortoisebots_boss_tactics_naxxramas.sql`; apply `2026_12_04_00_tortoisebots_naxxramas_review.sql` afterwards. The correction keys all four Kel'Thuzad add priorities to the encounter and removes the Life Drain interrupt. Loatheb's 29234 cycle is unused by the classic script; spores spawn on its own timer.
 
 ### The Stockade, Shadowfang Keep and Blackfathom Deeps
 
@@ -138,13 +134,9 @@ opt-in keys, off by default: `AiPlayerbot.DungeonRunAuraTactics` (aura holds, fl
 `AiPlayerbot.DungeonRunSeekAura` and `AiPlayerbot.DungeonRunBossSpread`. Kill-first, interrupt, behind and the stand
 seats need only `DungeonTactics`.
 
-Naxxramas uses them for: Anub'Rekhan's Crypt Guards and a centre seat during Locust Swarm; Heigan's platform hold while
-he dances; Loatheb's spore kill and Fungal Creep gather, with tank and ranged seats; Patchwerk's off-tank threat cap and
-soak lane; Gluth's chow kill and five-stack Mortal Wound swap; Stalagg and Feugen dying together; Grobbulus' Slime Spray
-front and Mutating Injection runout; Sapphiron's Life Drain interrupt, spread and air-phase hide seats; Kel'Thuzad's add
-order, Frost Blast runout, spread and the tank anchors; and the Four Horsemen's never-dispel marks with one corner set per
-horseman. The universal `react` rows still cover the room hazards, bomb carriers, spread and the Four Horsemen mark
-rotation when `AiPlayerbot.RaidReactions` is on.
+Naxxramas supplies add priorities, Loatheb's spore gather, Patchwerk threat roles, Gluth tank swaps, Grobbulus runout, Sapphiron spread, Kel'Thuzad add/post/runout rules and never-dispel Horsemen marks. It does not supply Heigan dance/platform seats, Thaddius polarity/platform/pet routing, Sapphiron ice-block hide seats, Horsemen corner seats or Razuvious mind control.
+
+**Part of #537**: those omitted rules/seats and encounter-wide live acceptance remain outstanding; these rows do not close the raid parity issue. Movement ownership is inactive when all five ownership feature keys are off (the shipped defaults).
 
 The rows do not move a bot along a scripted path or pick a side from a charge. Heigan's section walk, Thaddius' polarity
 side by charge and balcony descent, Sapphiron hiding behind an ice block, Razuvious' mind control of an understudy, and
