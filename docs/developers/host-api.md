@@ -11,7 +11,7 @@ relates_to:
 
 # Host seams and module contract
 
-**Target:** ForeverCore (TrinityCore-based, branch `forever-bots`) at the commit pinned in `forever/PINNED_CORE`.
+**Target:** ForeverCore (TrinityCore-based, branch `forever`) at the commit pinned in `forever/PINNED_CORE`.
 
 **Purpose:** describe the generic core/module boundary the Forever build actually uses.
 
@@ -136,7 +136,7 @@ The module is inert when `TortoiseBots.Enable = 0`: no bot is created or logged 
 | Instance tidiness | `TbHostAbandoned`, `TbHostAbandonedPure` | The 15-second sweeps that bring pool and autonomous bots home from an instance no real player is in, and that disband bot-only parties, plus the map-change pass that lets an owned bot follow its player out of an instance. |
 | Ready check | `TbReadyCheck`, `TbReadyCheckPure` | The bot's answer to the core's party ready check (the session's `SMSG_READY_CHECK_STARTED`), TB's readiness checkers and thresholds, the readiness line whispered to the player, and `.bot action ready` / the addon's `action ready`, which run the same engine action. With `AiPlayerbot.ForceRebuffOnReadyCheck` on, an out-of-combat check is reported and held (`Defer`, a raised session start), the top-off window runs, and the `ready reply` action answers the held start by serial; a manual order and a bot in combat answer at once. The defer/cap rule is `ai/playerbot/ReadyRebuffPolicy.h`. |
 | Summons | `TbHostSummon`, `TbHostSummonFlow`, `PlayerConvenience` | A bot's answer to a party invite (`SMSG_PARTY_INVITE`, through the core's `PartyInviteResponse` handler) and to a summon request (`SMSG_SUMMON_REQUEST`, through `Player::SummonIfPossible`), the summon-on-accept condition dials, the meeting-stone/innkeeper routes a player's summoning-object use starts, and the one summon service `.bot summon` and the engine's catch-up calls share: beside-spot landing, pet hand-over, arrival follow restore. |
-| Runs/plans | `run/TbPlanCommands`, `TbRunCommands`, `TbRunHooks`, `TbPlanUnits`, `TbRunTasks`, `TbRunPlan` | Dungeon plans and the run controller. `TbRunPlan` is the engine-facing read of a bot's run: its plan (`PlanOfMember`, the plan's must-interrupt list) and the `interrupt` event a rotation kick appends to the run ring. |
+| Runs/plans | `run/TbPlanCommands`, `TbRunCommands`, `TbRunHooks`, `TbPlanUnits`, `TbRunTasks`, `TbRunPlan` | Dungeon plans and the run controller. `TbRunPlan` is the engine-facing read of a bot's run: its plan (`PlanOfMember`, the plan's must-interrupt list), the current step's fight anchor (`FightAnchorOfMember`, the runner chase's leash centre), the live packs around a chased runner (`RunnerPacksOfMember`, the run's own flee read, cached per runner) and the `interrupt` event a rotation kick appends to the run ring. |
 | Dashboard/observability | `TbDashboard`, `dash/TbDashLink`, `dash/TbDashRuns`, `host/TbDashboardLauncher` | Dashboard state, UDP feed, run summaries, and the one dashboard program the server starts and stops itself (its decisions are the core-free `host/TbDashboardAutostartPure.h`, the busy-port check is the core-free `host/TbDashboardProbe.h`, and `host/TbDashboardWorkerThread.h` joins the start worker on every exit path). |
 | Lua API | `TbLuaBots` | Provider for the ForeverLua bot API; compiled only with the engine and `BUILD_FOREVER_LUA`. |
 
@@ -163,8 +163,8 @@ Order rules a script can see:
 
 | Rule | What happens |
 | :--- | :--- |
-| Ticket lifetime | A queued order answers a sequence number and ends once with `ok` or `fail:<code>`. A synchronous verb (crowd control, place, the run verbs) answers at once, unless the run stop has to wait for a fight: that ticket stays open until the run has really stopped. |
-| Run stop in a fight | The verdict is accepted and the ticket ends `ok` only when the run ends (or its record is gone); it never reads done while the run is still going. |
+| Ticket lifetime | A queued order answers a sequence number and ends once with `ok` or `fail:<code>`. A synchronous verb (crowd control, place, the run verbs) answers at once, unless the run stop came in a fight: that ticket ends on the next pass, once the run has really stopped (the run stops at once; only the party release waits for the fight). |
+| Run stop in a fight | The verdict is accepted and the ticket ends `ok` only when the run has ended (or its record is gone), which a stop makes happen at once; the party release (the bots' `stay`) waits for the fight, at most 90 s. |
 | Place | The player's own refusal code travels back in the verdict. The `cursor` anchor is refused with `cursor-needs-ping`, because it completes on the commander's minimap ping and a script cannot send one; the replies still go to the commander's chat. |
 | Follow / assist member | The named character must be in the world, another member of the bot's own party, and not the bot itself. A follow of a named member also needs the `follow target` action at hand-off, the same as `.tb order`. |
 | Outcome store | The newest word of at most 4096 orders is kept. Past that, the oldest order ends `fail:evicted` immediately instead of timing out as `lost`. |
