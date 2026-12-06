@@ -67,6 +67,69 @@ inline bool OrderDeathContinuesCount(bool inFarmZone, bool samePlace)
     return !inFarmZone || samePlace;
 }
 
+// Every hunting ground that killed the bot on this leg, kept for the order's
+// lifetime: the spot picker refuses a destination inside one, so a camp that
+// keeps killing the bot is left for another cluster instead of being walked
+// back into every time the death count resets. The ring is the same hunting
+// ground the death count groups by (kOrderDeathPlaceYd), not the exact point:
+// the bot dies somewhere in a camp, and the next pick must not be the node
+// fifty yards away in the same camp. A full ring drops the oldest place.
+inline constexpr uint32_t kOrderLegDeathSpots = 4;
+
+struct OrderLegDeathSpot
+{
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+struct OrderLegDeathSpots
+{
+    uint32_t itemId = 0;
+    uint32_t count = 0;
+    OrderLegDeathSpot spots[kOrderLegDeathSpots] = {};
+};
+
+inline bool OrderLegDeathSpotNear(OrderLegDeathSpots const& leg, uint32_t itemId, uint32_t mapId,
+    float x, float y, float radiusYd = kOrderDeathPlaceYd)
+{
+    if (leg.itemId != itemId)
+        return false;
+    float const radiusSq = radiusYd * radiusYd;
+    for (uint32_t i = 0; i < leg.count && i < kOrderLegDeathSpots; ++i)
+    {
+        OrderLegDeathSpot const& spot = leg.spots[i];
+        if (spot.mapId != mapId)
+            continue;
+        float const dx = x - spot.x;
+        float const dy = y - spot.y;
+        if (dx * dx + dy * dy <= radiusSq)
+            return true;
+    }
+    return false;
+}
+
+inline void AddOrderLegDeathSpot(OrderLegDeathSpots& leg, uint32_t itemId, uint32_t mapId, float x, float y)
+{
+    if (leg.itemId != itemId)
+    {
+        // The row farms another item now: the old leg's ground says nothing
+        // about this one.
+        leg.itemId = itemId;
+        leg.count = 0;
+    }
+    if (OrderLegDeathSpotNear(leg, itemId, mapId, x, y))
+        return;
+    if (leg.count < kOrderLegDeathSpots)
+    {
+        leg.spots[leg.count++] = OrderLegDeathSpot{ mapId, x, y };
+        return;
+    }
+    for (uint32_t i = 0; i + 1 < leg.count; ++i)
+        leg.spots[i] = leg.spots[i + 1];
+    leg.spots[leg.count - 1] = OrderLegDeathSpot{ mapId, x, y };
+}
+
 // One death, one count. The AI's OnDeath hook and the host's [W1] death line
 // (BotMgr::TrackLife, and GhostRescue for a death between two turns) both
 // observe the same death within a turn or two; the engine hook early-returns

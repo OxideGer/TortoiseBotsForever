@@ -3,6 +3,7 @@
 #include "runtime/GuildOrderDisenchantPolicy.h"
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderDeliveryPolicy.h"
+#include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/GuildOrderRelistPolicy.h"
 #include "runtime/GuildOrderStepHistoryPolicy.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
@@ -337,6 +338,15 @@ bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId);
 // verdicts: the leg changes the way it travels, not just a spot. Memory only
 // (a restart forgets it); false when no death is recorded.
 bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone);
+
+// Whether (mapId, x, y) lies inside a hunting ground that already killed the
+// bot on this leg for `itemId`: the spot picker refuses such a destination,
+// so a camp that killed the bot is worked at another cluster instead. The ring
+// is kOrderDeathPlaceYd (a camp, not the exact death point); the places live
+// for the order's lifetime. Memory only (a restart forgets them). Only a
+// Working farm row for the item answers; false otherwise.
+bool FarmLegDeathSpotNear(uint32_t botGuidLow, uint32_t itemId, uint32_t mapId, float x, float y,
+    float radiusYd = kOrderDeathPlaceYd);
 
 // The bot finally stands in the farm zone it was walking to: the deaths on
 // the road are spent, not a verdict on the ground it reached. Clears the
