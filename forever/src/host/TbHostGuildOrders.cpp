@@ -83,6 +83,7 @@
 #include "runtime/GuildOrderHandOffPolicy.h"
 #include "runtime/GuildOrderKeepPolicy.h"
 #include "runtime/GuildOrderNeedPolicy.h"
+#include "runtime/GuildOrderPreviewPolicy.h"
 #include "runtime/GuildOrderProtectedItems.h"
 #include "runtime/GuildOrderRelistPolicy.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
@@ -6751,6 +6752,16 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
                 return Fail(handler, words, "guildorder", GuildOrders::ReasonToken(plan.verdict), detail);
             }
         }
+        GuildOrders::PreviewEta eta;
+        if (!plan.zones.empty())
+        {
+            uint32_t const held = tbhost::guild_orders::BotBagItemCount(bot, itemId) +
+                tbhost::guild_orders::MailItemCount(bot, itemId);
+            uint32_t const shortfall = held >= amount ? 0 : amount - held;
+            GuildOrders::FarmZone const& zone = plan.zones.front();
+            eta = GuildOrders::PreviewFarmEta(shortfall, zone.chance, zone.spotScore,
+                zone.travelSeconds, zone.sources);
+        }
 
         if (!tbhost::guild_orders::IsOrderStoreAvailable())
             return Fail(handler, words, "guildorder", "store-unavailable", "tortoise_bots_guild_order missing");
@@ -6787,6 +6798,15 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         Rec r("guildorder");
         r.S("op", "create").S("bot", bot->GetName()).N("guild", guildId).N("item", itemId).N("want", amount)
             .S("type", GuildOrders::TypeToken(orderType)).S("state", GuildOrders::StateToken(rec.state));
+        if (!plan.zones.empty())
+        {
+            GuildOrders::FarmZone const& zone = plan.zones.front();
+            r.N("minutes", eta.totalMinutes)
+                .N("etatravel", eta.travelMinutes)
+                .N("etawork", eta.workMinutes)
+                .N("etadelivery", eta.deliveryMinutes)
+                .S("eta", GuildOrders::PreviewEtaText(eta, OrderZoneName(zone.zoneId)));
+        }
         reply.Line(r);
         reply.End(Rec("guildorder-end"));
         return true;

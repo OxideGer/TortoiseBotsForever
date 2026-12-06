@@ -548,6 +548,7 @@ inline std::vector<std::string> PreviewLines(std::vector<Record> const& reply, s
         row.item = Field(rec, "name");
         row.want = ParseUintOr(Field(rec, "want"));
         row.missing = ParseUintOr(Field(rec, "short"));
+        row.minutes = ParseUintOr(Field(rec, "minutes"));
         row.goldCap = goldCap;
         row.bring = bring;
         if (row.bot.empty() || row.itemId == 0 || row.item.empty() || row.want == 0)
@@ -597,6 +598,24 @@ inline std::vector<std::string> PreviewLines(std::vector<Record> const& reply, s
         return { PreviewLine(row) };
     }
     return {};
+}
+
+// The give answer's detail: the kind alone, or the kind plus the preview's
+// estimate sentence. The addon already shows ACTION_ACK detail in its status
+// line, so an older addon sees the warning without a new field. The preview
+// record keeps the sentence in `eta`, percent-decoded here.
+inline std::string GiveAckDetail(std::string const& kind, std::vector<Record> const& reply)
+{
+    for (Record const& rec : reply)
+    {
+        if (rec.kind != "orderpreview")
+            continue;
+        std::string const eta = Field(rec, "eta");
+        if (!eta.empty() && eta != "-")
+            return kind + ", " + eta;
+        break;
+    }
+    return kind;
 }
 
 // The captured `orderstep` rows of a `.tb guildorder steps` answer.

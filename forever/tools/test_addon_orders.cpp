@@ -232,6 +232,30 @@ int main()
         CHECK(ticked.size() == 1);
         CHECK_EQ(ticked[0],
             "TBM:ORDER_PREVIEW|Goldie|craft|3860|Iron Buckle|5|5|-|-|2319:8:3:0:0:0:-:0:0:0:5|0|-|2319,2320");
+
+        // The farm ETA's total rides the minutes field the preview shape
+        // already carries; nothing new is appended to the line.
+        std::vector<orders::Record> const timed = orders::ParseReply({
+            "orderpreview bot=Goldie type=farm item=2318 name=Light%20Leather want=20 short=20 verdict=ok minutes=40",
+            "guildorder-end bot=Goldie item=2318",
+        });
+        std::vector<std::string> const timedLines = orders::PreviewLines(timed, "-", {});
+        CHECK(timedLines.size() == 1);
+        CHECK_EQ(timedLines[0],
+            "TBM:ORDER_PREVIEW|Goldie|farm|2318|Light Leather|20|20|-|-|-|40|-|-");
+
+        // The give answer's detail carries the same sentence; the addon shows
+        // ACTION_ACK detail in its status line, so no new field is needed.
+        std::vector<orders::Record> const etaReply = orders::ParseReply({
+            "orderpreview bot=Goldie type=farm item=2318 name=Light%20Leather want=20 short=20 verdict=ok eta=estimate%20~70%20min:%20travel%2055%20+%20work%205%20+%20delivery%2010%20min;%20zone%20Desolace",
+            "guildorder-end bot=Goldie item=2318",
+        });
+        CHECK_EQ(orders::GiveAckDetail("farm", etaReply),
+            "farm, estimate ~70 min: travel 55 + work 5 + delivery 10 min; zone Desolace");
+        CHECK_EQ(orders::GiveAckDetail("craft", {}), "craft");
+        CHECK_EQ(orders::GiveAckDetail("farm", orders::ParseReply({
+            "orderpreview bot=Goldie type=farm item=2318 eta=-",
+        })), "farm");
     }
 
     // Steps: `.tb` orderstep records reshape into the addon's pair, oldest
