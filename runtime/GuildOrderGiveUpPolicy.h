@@ -401,6 +401,15 @@ inline uint32_t ListedCarry(bool terminal, bool botOnline, uint32_t liveCarry, u
     return terminal || !botOnline ? reportedCarry : liveCarry;
 }
 
+// A working pass writes its row's progress when the counters it reads moved.
+// A farm-zone grind loots between ticks and its step reports no gather for a
+// kill, so the bag count is the only evidence the row gets; without this it
+// keeps the carry it was given with for the whole leg and reads zero gain.
+inline bool WorkingProgressMoved(uint32_t storedCarry, uint32_t storedHave, uint32_t carry, uint32_t have)
+{
+    return carry != storedCarry || have > storedHave;
+}
+
 // A real rise in bag count seen while online on consecutive updates resets
 // the zone-move clock. A login after an offline gap never counts as new items.
 inline bool IsNewItemRise(bool botOnline, bool sawOnline, uint32_t bagCount, uint32_t lastBagCount)

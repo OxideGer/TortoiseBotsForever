@@ -72,6 +72,16 @@ int main()
     CHECK(ReportedHaveOnGain(0, 5, 3) == 3);
     CHECK(ReportedHaveOnGain(0, 0, 0) == 0);
 
+    // A farm grind loots between ticks: a pass whose step reports no gather
+    // still moves the row's carry and have, while an unchanged pass does not
+    // and a deposit's carry drop does.
+    CHECK(WorkingProgressMoved(34, 34, 35, 35));
+    CHECK(WorkingProgressMoved(40, 40, 41, 40));
+    CHECK(WorkingProgressMoved(34, 34, 34, 35));
+    CHECK(WorkingProgressMoved(34, 34, 33, 35));
+    CHECK(!WorkingProgressMoved(35, 35, 35, 35));
+    CHECK(!WorkingProgressMoved(0, 0, 0, 0));
+
     // A craft reagent farm hands off after 20 min; the full hour only when
     // the hand-off is disabled. The ladder below always offers a sub-order
     // or the need list.

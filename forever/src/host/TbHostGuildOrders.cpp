@@ -4361,6 +4361,23 @@ static void TakePendingWorkedSeconds(uint32_t botGuidLow)
         it->second.pendingSec = 0;
 }
 
+// Memory only: the minute work flush and every other row write persist the
+// counters, so a farm grind costs no extra DB write as its bags fill.
+static void NoteOrderProgress(uint32_t botGuidLow, uint32_t reportedHave, uint32_t reportedCarry)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end() || it->second.state != OrderState::Working)
+        return;
+    OrderRecord& record = it->second;
+    if (!WorkingProgressMoved(record.reportedCarry, record.reportedHave, reportedCarry, reportedHave))
+        return;
+    record.reportedCarry = reportedCarry;
+    if (reportedHave > record.reportedHave)
+        record.reportedHave = reportedHave;
+}
+
 void OnBotLogout(uint32_t botGuidLow)
 {
     if (!botGuidLow)
@@ -5330,8 +5347,19 @@ void TickBotOrder(Player* bot)
     // What the bot carries (bags plus mailbox) as the row reports it: a
     // terminal row keeps this figure for the list reply, so an order that
     // ended with stock in the bags no longer reads carried=0.
+    uint32_t const bagsNow = BagItemCount(bot, rec.itemId);
     rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
-        BagItemCount(bot, rec.itemId), MailItemCount(bot, rec.itemId), rec.reportedCarry);
+        bagsNow, MailItemCount(bot, rec.itemId), rec.reportedCarry);
+    // A farm-zone grind loots between ticks and its step reports no gather for
+    // a kill: keep the store's counters live so the order window and the next
+    // row write show the loot instead of the figure the order was given with.
+    if (rec.state == OrderState::Working)
+    {
+        uint32_t const liveHave = ReportedHaveOnGain(rec.delivered, bagsNow, rec.amount);
+        if (liveHave > rec.reportedHave)
+            rec.reportedHave = liveHave;
+        NoteOrderProgress(botGuidLow, rec.reportedHave, rec.reportedCarry);
+    }
     if (rec.type == OrderType::Farm && rec.state != OrderState::Working)
     {
         // A row that came back Delivering (or simply is not working) must not
