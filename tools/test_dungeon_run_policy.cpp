@@ -37487,6 +37487,138 @@ static void TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough()
     CHECK(c.state == State::Running && !HeldFightSkipAllowed(c));
 }
 
+// Round 2 of the same fix (review of 1271151a2): a skip from the RUNNING step during the partner wait waives the held unit too
+// (no second pause 90 s on), the held unit's fight is no fight to the next step (combat let go), an unfought add does not keep
+// the event unit's pause quiet, a fought add's ceiling pause names the skip as well, a resume forgets the pause's skip, an
+// ordinary pack keeps the in-fight rule after a held unit earlier in the run, and a leg change clears the waived units.
+static void TestHeldEventUnitSkipRound2()
+{
+    DungeonPlan plan;
+    PlanStep hold = Step(PlanStepKind::Hold, 1, 2, 3);
+    hold.entries = {3976, 3977};
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 0), Step(PlanStepKind::Pull, 60), hold};
+    auto mograine = []()
+    {
+        UnitFact u = Engaged(Unit(0x66ull, 3976, 3));
+        u.health = 1;
+        u.maxHealth = 1000;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {mograine()};
+    f.units = {Unit(0x66ull, 3976, 3)};
+    std::uint32_t const heldTicks = kHpHeldMs / kTickMs;
+    std::uint32_t const waitTicks = kEventPartnerWaitMs / kTickMs;
+    // M1: the skip from the running partner wait waives Mograine: no second pause 90 s on, the step moved, combat let go.
+    Run a = Start(&plan);
+    a.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running && a.step == 0 && a.heldOnlyFight);
+    CHECK(Skip(a) && a.step == 1 && a.state == State::Running);
+    CHECK(a.heldWaived.count(0x66ull) == 1);
+    bool letGo = false;
+    for (std::uint32_t i = 0; i < waitTicks * 2 + 40; ++i)
+    {
+        Tick(a, f);
+        letGo = letGo || CombatLetGo(a);
+    }
+    CHECK(a.state == State::Running && a.step >= 1);
+    CHECK(letGo); // the held unit's fight is no fight to the step (the combat flags are let go), the run went on
+    // M2 (a): one attackable add nobody fights plus the held Mograine, Whitemane absent: the add keeps nothing quiet, the
+    // pause names the skip and the skip goes through.
+    Run b = Start(&plan);
+    b.fighting = true;
+    Facts add = f;
+    UnitFact idle = Engaged(Unit(0x88ull, 4300, 5));
+    idle.partyHits = false;
+    idle.hitsParty = false;
+    add.engagedUnits = {mograine(), idle};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && b.state == State::Running; ++i)
+        Tick(b, add);
+    CHECK(b.state == State::Paused && b.note.find("entry 3976 stays at 1 hp") == 0);
+    CHECK(HeldFightSkipAllowed(b));
+    CHECK(Skip(b) && b.step == 1 && b.state == State::Running);
+    // An add out of reach (80 yd) that a party member hits does not count either.
+    Run o = Start(&plan);
+    o.fighting = true;
+    Facts far = f;
+    UnitFact faraway = Engaged(Unit(0x89ull, 4300, 80));
+    faraway.partyHits = true;
+    far.engagedUnits = {mograine(), faraway};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && o.state == State::Running; ++i)
+        Tick(o, far);
+    CHECK(o.state == State::Paused && o.note.find("entry 3976 stays at 1 hp") == 0);
+    // M2 (b): a fought add keeps the event unit's pause quiet; the fight ceiling pauses, and that pause names the skip too.
+    Run c = Start(&plan);
+    c.fighting = true;
+    Facts fought = f;
+    UnitFact busy = Engaged(Unit(0x8Aull, 4300, 5));
+    busy.partyHits = true;
+    fought.engagedUnits = {mograine(), busy};
+    for (std::uint32_t i = 0; i < (kBossFightCapMs / kTickMs) * 3 && c.state == State::Running; ++i)
+        Tick(c, fought);
+    CHECK(c.state == State::Paused && c.note.find("a fight lasted more than") == 0);
+    CHECK(HeldFightSkipAllowed(c));
+    CHECK(Skip(c) && c.step == 1 && c.state == State::Running);
+    // L3: a resume forgets the pause's skip; the same step pausing again for another reason takes no skip in the fight.
+    Run d = Start(&plan);
+    d.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && d.state == State::Running; ++i)
+        Tick(d, add);
+    CHECK(d.state == State::Paused && d.heldPauseStep == d.step);
+    LeadSpot spot;
+    std::string refusal;
+    CHECK(ResumeChecked(d, spot, refusal) && d.state == State::Running);
+    CHECK(d.heldPauseStep == static_cast<std::size_t>(-1));
+    // L4: the partner wait is named again after the watch was lost.
+    Run e = Start(&plan);
+    e.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(e, f);
+    CHECK(e.heldPartnerWaitNoted && !TakeRunEvents(e).empty());
+    Facts quiet = Party(0);
+    quiet.units = f.units;
+    e.hpWatch.clear();
+    for (int i = 0; i < 3; ++i)
+        Tick(e, quiet);
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(e, f);
+    CHECK(e.state == State::Running);
+    bool named = false;
+    for (const Run::EventNote& n : TakeRunEvents(e))
+        named = named || n.name == "event-partner-wait";
+    CHECK(named);
+    // L5: an ordinary pack keeps the rule after something was held earlier in the run, and a leg change clears the waived units.
+    Run g = Start(&plan);
+    g.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(g, f);
+    CHECK(Skip(g) && g.heldWaived.size() == 1);
+    Facts pack = f;
+    UnitFact trash = Engaged(Unit(0x90ull, 4300, 5));
+    trash.partyHits = true;
+    pack.engagedUnits = {trash};
+    Tick(g, pack);
+    CHECK(g.state == State::Running && !g.heldOnlyFight && !HeldFightSkipAllowed(g));
+    // A leg change clears the waived units with the watch (ResetStep).
+    DungeonPlan legs = plan;
+    legs.steps[2].leg = 1;
+    legs.steps[3].leg = 1;
+    Run h = Start(&legs);
+    h.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(h, f);
+    CHECK(Skip(h) && h.heldWaived.size() == 1 && h.step == 1);
+    CHECK(Skip(h) && h.step == 2);
+    Tick(h, quiet);
+    CHECK(h.heldWaived.empty() && h.hpWatch.empty());
+}
+
 // Shadowfang Keep leg 7: Deathstalker Vincent (4444) goes down at 5 hp and is not meant to die there. He is no plan
 // boss and stands on a pull step, so once the watch proves the hold he is no kill target: the skull comes off him,
 // no ceiling pause, and the pull clears with him still standing (his combat is dropped after the unattackable
@@ -54433,6 +54565,7 @@ int main()
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
     TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough();
+    TestHeldEventUnitSkipRound2();
     TestHeldUnitOnAPullStepIsIgnored();
     TestHeldUnitIsRecognisedAfterTheCombatDrop();
     TestHeldUnitClearsTheStepWithinThirtySeconds();

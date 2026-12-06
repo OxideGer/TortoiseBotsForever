@@ -4158,6 +4158,9 @@ struct Run
     // The held units a skip let go (HpHeldTick's pause named the skip): not an event's fight any more for the leg
     // (EngagedPlanBossOrHold, HpHeldTick), cleared with hpWatch. Skip fills it, so the next step is not paused on the same unit.
     std::unordered_set<std::uint64_t> heldWaived;
+    // Per engaged unit (guid): the run clock (runMs) it was last fought at (a party member on it, or it on a party member),
+    // for HpHeldTick's "can still be hurt" (a unit nobody fights does not keep an event unit's pause quiet). Cleared with hpWatch.
+    std::unordered_map<std::uint64_t, std::uint64_t> unitFoughtMs;
     // The step the run's HpHeldTick pause was on (-1: none) and whether the last tick's whole fight was held units (and
     // units the group cannot attack): the two reads HeldFightSkipAllowed answers from.
     std::size_t heldPauseStep = static_cast<std::size_t>(-1);
@@ -5238,6 +5241,7 @@ inline void ResetStep(Run& r)
     {
         r.hpWatch.clear();
         r.heldWaived.clear();
+        r.unitFoughtMs.clear();
         r.heldPartnerWaitNoted = false;
         r.hpWatchLeg = 0xFF;
     }
@@ -7891,6 +7895,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.wipeReturnDue = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
     r.heldWaived.clear();
+    r.unitFoughtMs.clear();
     r.heldPartnerWaitNoted = false;
     r.heldOnlyFight = false;
     r.heldPauseStep = static_cast<std::size_t>(-1);
@@ -8740,6 +8745,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
         r.unreachableMovePauses = 0;
     }
     bool const backOff = r.backOffPaused;
+    r.heldPauseStep = static_cast<std::size_t>(-1); // a resumed step that pauses again for another reason names no skip
     r.state = State::Running;
     r.ceilingPaused = false;
     r.ceilingQuietMs = 0;
@@ -8914,6 +8920,15 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
 // pause too, with the regroup of a resume). An item the step failed to get is
 // noted missing: later steps that need it are left out with a note instead
 // of failing one after the other.
+// A skip goes through a fight the run itself has given up on (#959: pilot run A sat 22 minutes in Mograine's fight, the run
+// paused naming `.bot run skip` and the skip answered in-fight): the run paused on a unit that cannot die now (HpHeldTick)
+// and this step is the one it named, or every unit engaged with the party is one the watch proved held or one that cannot
+// be attacked (Run::heldOnlyFight, the last tick's read). A fight with a unit the party can still hurt keeps the rule.
+inline bool HeldFightSkipAllowed(const Run& r)
+{
+    return r.heldOnlyFight || (r.state == State::Paused && r.heldPauseStep == r.step);
+}
+
 inline bool Skip(Run& r)
 {
     // A run holding in escort mode past its plan has no step left to skip: a skip ends the wait (and the run) at once.
@@ -8927,9 +8942,10 @@ inline bool Skip(Run& r)
     if (r.state == State::Done || !s)
         return false;
     bool const wasPaused = r.state == State::Paused;
-    // A skip from the pause for a unit that cannot die now lets that unit go for the leg: it is no event fight, so the
-    // next step does not pause on it again (the watch stays, CannotDieNow still reads it held).
-    if (wasPaused && r.heldPauseStep == r.step)
+    // A skip a held fight allowed (the pause for a unit that cannot die now, or the running step whose whole fight is
+    // such units, HeldFightSkipAllowed) lets those units go for the leg: they are no event fight, so the next step does
+    // not pause on them again (the watch stays, CannotDieNow still reads them held).
+    if (HeldFightSkipAllowed(r))
         for (const auto& [guid, w] : r.hpWatch)
             if (w.ms >= kHpHeldMs)
                 r.heldWaived.insert(guid);
@@ -8983,15 +8999,6 @@ inline bool PausedByPlayer(const Run& r)
 inline bool BackOffSkipAllowed(const Run& r)
 {
     return r.state == State::Paused && r.backOffPaused;
-}
-
-// A skip goes through a fight the run itself has given up on (#959: pilot run A sat 22 minutes in Mograine's fight, the run
-// paused naming `.bot run skip` and the skip answered in-fight): the run paused on a unit that cannot die now (HpHeldTick)
-// and this step is the one it named, or every unit engaged with the party is one the watch proved held or one that cannot
-// be attacked (Run::heldOnlyFight, the last tick's read). A fight with a unit the party can still hurt keeps the rule.
-inline bool HeldFightSkipAllowed(const Run& r)
-{
-    return r.heldOnlyFight || (r.state == State::Paused && r.heldPauseStep == r.step);
 }
 
 // A pause from the fight ceiling (kFightCapMs) goes on by itself once the
@@ -29109,6 +29116,9 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     r.heldOnlyFight = false;
     if (!f.anyInCombat || !f.engagedRead)
         return std::string();
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.partyHits || u.hitsParty)
+            r.unitFoughtMs[u.guid] = r.runMs;
     bool const pauseWanted = CannotDiePauseWanted(r, f);
     std::string note;
     std::unordered_map<std::uint64_t, Run::HpWatch> next;
@@ -29147,6 +29157,8 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
             allHeld = false;
     }
     r.heldOnlyFight = anyHeld && allHeld;
+    if (!anyHeld)
+        r.heldPartnerWaitNoted = false; // a watch that restarts names its wait again
     return note;
 }
 
@@ -29178,11 +29190,32 @@ inline std::uint32_t EventPartnerMissing(const PlanStep& hold, const Facts& f, s
     return 0;
 }
 
-// An engaged unit the party can still hurt: attackable, not evading, not one the watch proved held or a skip let go.
+// An engaged unit the party can still hurt: attackable, not evading, not one the watch proved held or a skip let go,
+// somebody fights it (a party member on it, or it on a party member, in the last kHeldFoughtMs) and it is in reach of
+// the lead bot. An add nobody fights or that stands out of reach keeps no event unit's pause quiet.
+constexpr std::uint64_t kHeldFoughtMs = 10000;
+constexpr float kHeldFightReachYd = 60.0f;
 inline bool EngagedUnitCanBeHurt(const Run& r, const Facts& f)
 {
     for (const UnitFact& u : f.engagedUnits)
-        if (u.attackable && !u.evading && !CannotDieNow(r, u.guid) && r.heldWaived.count(u.guid) == 0)
+    {
+        if (!u.attackable || u.evading || CannotDieNow(r, u.guid) || r.heldWaived.count(u.guid) != 0)
+            continue;
+        auto const fought = r.unitFoughtMs.find(u.guid);
+        if (fought == r.unitFoughtMs.end() || r.runMs - fought->second > kHeldFoughtMs)
+            continue;
+        if (u.distLead > kHeldFightReachYd)
+            continue;
+        return true;
+    }
+    return false;
+}
+
+// An engaged unit the watch proved held and no skip let go: the fight a ceiling pause names the skip for.
+inline bool HeldUnitEngaged(const Run& r, const Facts& f)
+{
+    for (const UnitFact& u : f.engagedUnits)
+        if (CannotDieNow(r, u.guid) && r.heldWaived.count(u.guid) == 0)
             return true;
     return false;
 }
@@ -32070,7 +32103,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // would be resumed into the same fight. Not in a wipe (kWipeDead or more dead): the regroup that follows
         // wins, and the watch starts over after it (Opus cold review of bfd5aa1e).
         if (wipe)
+        {
             r.hpWatch.clear();
+            r.heldPartnerWaitNoted = false;
+        }
         else if (HpHeldTick(r, f, dt))
             return order;
         if (r.fightMs > stopCap && r.wipeStopDue)
@@ -32134,6 +32170,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.ceilingPaused = true;
             r.ceilingQuietMs = 0;
             r.resumesByItself = true;
+            // A held unit still engaged keeps the fight on, and the skip a fight like that waits for would be refused in
+            // the fight again (#959): this pause names it too, so the skip goes through and lets the held units go.
+            if (HeldUnitEngaged(r, f))
+                r.heldPauseStep = r.step;
             return order;
         }
         // Two dead in a fight being lost: the living pull back to the last stand once (RetreatTick, key off by default).
