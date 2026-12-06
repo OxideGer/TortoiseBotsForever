@@ -452,39 +452,6 @@ void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
     }
 }
 
-// #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
-// tick of the fight the row's pullback from the stand opened. The reach actions alone left a member whose target was in range
-// where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
-// (it picks up what hits the party), and a member that must go out to reach a unit is left to its own reach.
-void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
-{
-    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
-    if (!bot || !ai)
-        return;
-    // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
-    if (bot->IsNonMeleeSpellCast(false, false, true))
-        return;
-    if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
-        return;
-    // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a
-    // walk in every three seconds would be no healing at all).
-    if (PlayerbotAI::IsHeal(bot, true))
-    {
-        run::RunRec* const runRec = RunOf(bot);
-        Player* const tank = runRec ? ObjectAccessor::FindPlayer(runRec->leader) : nullptr;
-        if (tank && tank->IsInWorld() && tank->IsAlive() && tank->GetMap() == bot->GetMap())
-        {
-            float const h = 2.0f;   // eye height, the stand checks' own line
-            float const dx = wx - tank->GetPositionX(), dy = wy - tank->GetPositionY(), dz = wz - tank->GetPositionZ();
-            if (std::sqrt(dx * dx + dy * dy + dz * dz) > ai->GetRange("spell") - 2.0f ||
-                !IsInLineOfSightCompat(tank->GetMap(), wx, wy, wz + h, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ() + h))
-                return;
-        }
-    }
-    MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
-    sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
-}
-
 // O6: a run's pull hold anchors on the TANK's own spot. ai::PausePartyPullHold anchors on the tank's master (the bound commander), which may stand outside
 // the instance; the run's tank is its own anchor. Written for the same members and the same two entries the hold writes (every member that is neither
 // a tank nor a healer: PullActions.cpp:106-141), after the hold ran. The healers have their own hold instead (HoldRunPullHealers, #313).
@@ -585,6 +552,39 @@ run::RunRec* RunOf(Player* bot)
         if (rec && (rec->leader == bot->GetGUID() || rec->bound.count(bot->GetGUID()) != 0))
             return rec;
     return nullptr;
+}
+
+// #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
+// tick of the fight the row's pullback from the stand opened. The reach actions alone left a member whose target was in range
+// where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
+// (it picks up what hits the party), and a member that must go out to reach a unit is left to its own reach.
+void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
+{
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    if (!bot || !ai)
+        return;
+    // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
+    if (bot->IsNonMeleeSpellCast(false, false, true))
+        return;
+    if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
+        return;
+    // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a
+    // walk in every three seconds would be no healing at all).
+    if (PlayerbotAI::IsHeal(bot, true))
+    {
+        run::RunRec* const runRec = RunOf(bot);
+        Player* const tank = runRec ? ObjectAccessor::FindPlayer(runRec->leader) : nullptr;
+        if (tank && tank->IsInWorld() && tank->IsAlive() && tank->GetMap() == bot->GetMap())
+        {
+            float const h = 2.0f;   // eye height, the stand checks' own line
+            float const dx = wx - tank->GetPositionX(), dy = wy - tank->GetPositionY(), dz = wz - tank->GetPositionZ();
+            if (std::sqrt(dx * dx + dy * dy + dz * dz) > ai->GetRange("spell") - 2.0f ||
+                !IsInLineOfSightCompat(tank->GetMap(), wx, wy, wz + h, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ() + h))
+                return;
+        }
+    }
+    MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 
 // A run hold a fight lifted, kept until the bot leaves the fight: the order that placed it (re-issued on the same run step), and
