@@ -2114,6 +2114,17 @@ struct Facts
     // AiPlayerbot.DungeonRunStallGuards (default 0): the walk to the next step abandons a goal re-sent without motion (and a partial route
     // re-driven without closing in) with a `stall:` pause note. Off: the walk keeps its own retry rule and nothing else changes.
     bool stallGuards = false;
+    // AiPlayerbot.DungeonRunFightWalkerWaitSec (default 600; 0: off, #921): the fight ceiling (kFightCapMs, the progress window) does not
+    // count the time a member that came back alive is still walking back to the party (Run::waitFor and the revive,
+    // route and far-bring returns): the fight's clock waits for it, at most this long a fight (Run::fightWalkerMs).
+    std::uint32_t fightWalkerWaitMs = 0;
+    // AiPlayerbot.DungeonRunReturnWalkBackYd / ...IdleSec / ...Tries (defaults 60 / 30 / 3; Tries 0: off, #930, #921): after a
+    // member died at a step, a party that stands more than returnWalkBackYd from the last reached point (and from the step's own
+    // point) with every fight over and nobody moving for returnWalkBackIdleMs is walked back to it again (DriftWalkBackTick),
+    // returnWalkBackTries times a step; the next one pauses "walk-back failed: <yd> yd from step <n>".
+    float returnWalkBackYd = 0.0f;
+    std::uint32_t returnWalkBackIdleMs = 30000;
+    std::uint32_t returnWalkBackTries = 0;
     // AiPlayerbot.DungeonRunReviveRouteReturn (default 1): a member revived away from the party walks to the lead bot
     // (RouteReturnTick), one `walk` to its spot re-sent while the lead moves, instead of walking the plan's cleared
     // points or following through packs the party never cleared. Off: the old follow.
@@ -3813,6 +3824,14 @@ struct Run
     // dead), and the walk back over the plan's move points after one.
     std::uint32_t autoRegroups = 0;
     bool walkBackDue = false;    // walk back once the regroup is over
+    // The party's walk back after a graveyard return (DriftWalkBackTick, #930/#921): armed by a member's death at the step,
+    // disarmed once the lead bot stands within Facts::returnWalkBackYd of the last reached point. driftWalkBacks are the walk
+    // backs it sent at driftStep (a resume or another step starts them over).
+    bool driftArmed = false;
+    std::size_t driftStep = static_cast<std::size_t>(-1);
+    std::uint32_t driftWalkBacks = 0;
+    // The time of this fight a returning member was still walking back (FightWalkersAway): the fight ceiling waits for it.
+    std::uint32_t fightWalkerMs = 0;
     // A full party's wipe (every member dead, the autoRegroup branch) returns by the rescue teleport, not by walking
     // back from the entrance (WipeReturnRescue): wipeReturnDue keeps the return's teleports off a revived member's
     // route walk and the rest gate, so the party is teleported as soon as it is up and together.
@@ -7922,6 +7941,7 @@ inline void NextStep(Run& r, const std::string& note)
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
     ResetStep(r);
+    r.fightWalkerMs = 0;
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
     r.stepEndNote = full; // the `step` event's why=: the tick may go on and overwrite r.note for the new step
@@ -8726,6 +8746,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.resumesByItself = false;
     r.fighting = false;
     r.autoRegroups = 0;
+    r.driftWalkBacks = 0; // a resume gives the party's walk back fresh tries (DriftWalkBackTick)
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
     r.stepDeaths.clear(); // ... and a fresh per-member death-loop count (MemberDeathLoopTick)
     r.fruitlessFights = 0; // ... and a fresh pull/rest/fight-end round count (FruitlessFightsTick): the resume's own try
@@ -11512,11 +11533,30 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     EnterPhase(r, Phase::Begin);
 }
 
+// The first move point of the run's own steps up to the current one (the run's start point); npos for none.
+inline std::size_t RunStartPoint(const Run& r)
+{
+    if (!r.plan)
+        return static_cast<std::size_t>(-1);
+    for (std::size_t i = r.startStep; i <= r.step && i < r.plan->steps.size(); ++i)
+        if (IsRunMovePoint(r, i))
+            return i;
+    return static_cast<std::size_t>(-1);
+}
+
+// The last point the run reached for a rescue or a walk back to go to: the last one before the step, else (nothing reached
+// yet: a wipe at the plan's first step, Dire Maul East #921) the run's own start point, where the party began.
+inline std::size_t LastReachedOrStart(const Run& r)
+{
+    std::size_t const last = LastReachedBefore(r, r.step);
+    return last != static_cast<std::size_t>(-1) ? last : RunStartPoint(r);
+}
+
 // The rescue's point for a lead bot revived in another part of the instance: the safe point on the way it came
 // (SafePointAtOrBefore of LastReachedBefore, as every other rescue). npos when there is none.
 inline std::size_t OtherPartSafePoint(const Run& r, const Facts& f)
 {
-    std::size_t const last = LastReachedBefore(r, r.step);
+    std::size_t const last = LastReachedOrStart(r);
     if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
     return SafePointAtOrBefore(r, f.team, last, &f);
@@ -18171,6 +18211,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.wipeReturnOwed = false;
     r.wipeReturnRefused.clear();
     r.autoRegroups = 0; // the run is at another step now: its regroups start over, as the next step's do
+    r.fightWalkerMs = 0;
     r.fightMs = 0;
     ResetStep(r);
     ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
@@ -27713,6 +27754,120 @@ inline bool WaitForFallen(Run& r, const Facts& f)
     return true;
 }
 
+// A member that came back alive and is still on its way to the party (#921): the fall-fors, the revive bring, the route
+// return, the far bring and a held summon name it, and it stands farther than kGatherYd from the lead bot.
+inline bool MemberWalkingBack(const Run& r, const MemberFact& m)
+{
+    if (m.name.empty() || m.yd <= kGatherYd)
+        return false;
+    return r.waitFor.count(m.name) || r.routeReturn.count(m.name) || r.reviveBring.count(m.name) ||
+        r.farBringDue.count(m.name) || r.reviveSummons.count(m.name) || r.returnHold.count(m.name);
+}
+
+// The fight ceiling's clock (kFightCapMs, the progress window, #921): after a wipe the others stand at the pack while the
+// revived walk back from the graveyard, and Dire Maul East's step 64 paused "a fight lasted more than 180 s and no engaged
+// unit lost hp in 60 s" with two of five still 600 yd out. While a returning member is on its way the ceiling's time does
+// not run, at most Facts::fightWalkerWaitMs a fight (a walker that never comes has its own pauses); the walk's own
+// ceilings are the route return's and the far bring's. True: this tick is not counted.
+inline bool FightWalkersAway(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (!f.fightWalkerWaitMs || !f.players.empty()) // a real player's run keeps the old ceiling
+        return false;
+    bool away = false;
+    for (const MemberFact& m : f.members)
+        if (MemberWalkingBack(r, m))
+        {
+            away = true;
+            break;
+        }
+    if (!away || r.fightWalkerMs >= f.fightWalkerWaitMs)
+        return false;
+    r.fightWalkerMs += dt;
+    return true;
+}
+
+// The party's walk back after a return from the graveyard (#930, #921), every tick (the arming and the arrival) and, from
+// the quiet block, the decision. Armed by a member's death at the step; once the lead bot stands within
+// Facts::returnWalkBackYd of the last reached point (or the run's start point, nothing reached yet) it is disarmed and the
+// tries start over. While armed, with every fight over, every member still for Facts::returnWalkBackIdleMs, nobody walking
+// back (the fall-fors and the returns own them: the run waits for those) and the party farther than that from the last
+// reached point and from the step's own point, the run walks it back (a regroup and the walk back to the last point), at
+// most Facts::returnWalkBackTries times a step; the next one pauses with the distance and the step. Never with a real player.
+inline std::size_t DriftAnchor(const Run& r)
+{
+    return LastReachedOrStart(r);
+}
+
+inline void DriftUpdate(Run& r, const Facts& f)
+{
+    if (r.driftStep != r.step)
+    {
+        r.driftStep = r.step;
+        r.driftArmed = false;
+        r.driftWalkBacks = 0;
+    }
+    if (!f.returnWalkBackTries || f.returnWalkBackYd <= 0.0f || !r.plan)
+    {
+        r.driftArmed = false;
+        return;
+    }
+    if (f.dead > 0 || !f.deadNames.empty())
+        r.driftArmed = true;
+    if (!r.driftArmed || !f.leadAlive)
+        return;
+    std::size_t const anchor = DriftAnchor(r);
+    if (anchor == static_cast<std::size_t>(-1) || anchor >= r.plan->steps.size())
+        return;
+    const PlanStep& p = r.plan->steps[anchor];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= f.returnWalkBackYd)
+    {
+        r.driftArmed = false; // back on the way: the step goes on and the next death starts over
+        r.driftWalkBacks = 0;
+    }
+}
+
+inline bool DriftWalkBackTick(Run& r, const Facts& f)
+{
+    if (!r.driftArmed || !f.returnWalkBackTries || !f.players.empty() || !f.leadAlive || f.dead > 0 || r.state != State::Running ||
+        !r.plan || r.regroup || r.walkBack || r.walkBackDue || r.strandDue || r.strandOn || r.fighting || f.anyInCombat ||
+        f.leadInCombat || !r.hold.empty() || !r.waitFor.empty() || !r.routeReturn.empty() || !r.reviveBring.empty() ||
+        !r.farBringDue.empty() || !r.reviveSummons.empty() || !r.returnHold.empty() || f.members.empty())
+        return false;
+    for (const MemberFact& m : f.members)
+    {
+        auto it = r.still.find(m.name);
+        if (m.name.empty() || it == r.still.end() || it->second.ms < f.returnWalkBackIdleMs)
+            return false;
+    }
+    std::size_t const anchor = DriftAnchor(r);
+    if (anchor == static_cast<std::size_t>(-1) || anchor >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[anchor];
+    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z);
+    if (away <= f.returnWalkBackYd)
+        return false;
+    // The step's own point is where the run wants the party: a party standing at it (a pull's stand, a door) has not drifted.
+    const PlanStep* const cur = Current(r);
+    if (cur && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur->x, cur->y, cur->z) <= f.returnWalkBackYd)
+        return false;
+    if (r.driftWalkBacks >= f.returnWalkBackTries)
+    {
+        r.driftArmed = false;
+        Pause(r, "walk-back failed: " + Num(away) + " yd from step " + std::to_string(anchor + 1) + " (" +
+            std::to_string(r.driftWalkBacks) + " walk-backs did not bring the party there): bring it to the party's way, then .bot run resume");
+        return true;
+    }
+    ++r.driftWalkBacks;
+    r.fighting = false;
+    ResetStep(r);
+    BeginRegroup(r);
+    r.walkBackDue = true;
+    r.note = "the party stands " + Num(away) + " yd from the last reached point (step " + std::to_string(anchor + 1) + ") and nothing has moved for " +
+        std::to_string(f.returnWalkBackIdleMs / 1000) + " s: walking back (" + std::to_string(r.driftWalkBacks) + " of " +
+        std::to_string(f.returnWalkBackTries) + " at this step)";
+    return true;
+}
+
 inline std::uint32_t StepIdleCapMs(const PlanStep& s)
 {
     bool const wait = s.kind == PlanStepKind::WaitObject || s.kind == PlanStepKind::WaitClear ||
@@ -30757,6 +30912,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.returnHold.clear();
     UpdateSummonOutcomes(r, f);
     NoteDeadSeen(r, f);
+    DriftUpdate(r, f);
     if (MemberDeathLoopTick(r, f, combatForRounds))
         return order;
     NoteLeadDeath(r, f);
@@ -30963,6 +31119,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         // A fight met in the regroup is over on this quiet tick (the block returns before the end of a fight below):
         // the next one gets its own ceiling (Dire Maul West r38 slot B: 10-s fights of a regroup added up past 180 s).
+        r.fightWalkerMs = 0;
         r.fightMs = 0;
         UpdateReviveSummons(r, f, dt);
         // The lead bot up in another part of the instance (another wing's
@@ -31332,6 +31489,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             return order;
         if (WaitForFallen(r, f))
             return order;
+        if (DriftWalkBackTick(r, f))
+            return order;
     }
 
     // A wait_object whose object already is in the wanted state is done, in a
@@ -31609,6 +31768,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.escortOrderParty = false;
                 r.escortRefused.clear();
                 r.escortRefusalCounts.clear();
+                r.fightWalkerMs = 0;
                 r.fightMs = 0;
                 r.raidBossFight = false;
                 r.ccBreakGuid = 0;
@@ -31730,7 +31890,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // period; past it the fight ceiling runs again, so a flag that never
         // clears still ends in a pause.
         bool const staleGrace = f.staleCombat && r.staleMs <= kStaleCombatGraceMs;
-        if (!staleGrace)
+        if (!staleGrace && !FightWalkersAway(r, f, dt))
             r.fightMs += dt;
         // AiPlayerbot.DungeonRunTotemFocus first, before any other tick can spend it: a kill_first totem (the Brain Wash
         // Totem, a healing ward) dies in 1-2 s, and behind the hp hold, a CC break, the retreat, the auto-CC or the
