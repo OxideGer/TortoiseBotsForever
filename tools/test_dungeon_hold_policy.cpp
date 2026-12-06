@@ -1079,9 +1079,10 @@ static Facts UpAtTheHold()
 
 // The party up again after a wipe: the full wipe's return lands it on the plan point it stands on only on the glue's
 // own read of that point (7b06998a9), and the run goes on from that step (step 0 here, the plan's last move before the
-// gossip), not at the hold. The tick feeds that read, then the test puts the run back at the hold as the gossip's
-// "the event started again" would (the arena's crew is friendly again there), so what the tests below assert, the
-// reset read inside the hold within its 5 s window, still runs at the hold.
+// gossip), not at the hold. So the helper plays the run the way it goes on: the landing, the walk to the gossip NPC and
+// the gossip order, the module's answer (the event starts again), the crew turning hostile in the fight at the hold
+// (eventStarted, the latch), and the arena reset as `f` carries it. What the tests below assert, the reset read inside
+// the hold within its 5 s window, then runs at the hold with `f` as the last tick's facts.
 static void BackAtTheHoldAfterTheReturn(Run& r, Facts& f)
 {
     for (int i = 0; i < 6 && r.step == 2; ++i)
@@ -1097,7 +1098,25 @@ static void BackAtTheHoldAfterTheReturn(Run& r, Facts& f)
         Tick(r, f);
     }
     CHECK(r.step == 0 && Has(r.note, "already stands at the point of step 1"));
-    r.step = 2;
+    Tick(r, f); // step 0 done: on to the gossip row
+    CHECK(r.step == 1);
+    // The lead bot at the NPC: the gossip order goes out, the module answers "done" (taskReply 1).
+    Facts g = f;
+    g.leadX = 4.0f;
+    g.units.clear();
+    std::string const order = Tick(r, g);
+    CHECK(order.compare(0, 11, "gossip 6249") == 0);
+    g.taskReply = 1;
+    Tick(r, g);
+    CHECK(r.step == 2 && !r.resetHoldStarted);
+    // The event starts again: the crew turns hostile in the fight at the hold.
+    g.taskReply = 0;
+    g.leadX = -30.0f;
+    g.anyInCombat = true;
+    g.units = {Engaged(62496, 10, 0, 10.0f)};
+    Tick(r, g);
+    CHECK(r.step == 2 && r.eventStarted && r.resetHoldStarted);
+    // The reset (the caller's `f`): its 5 ticks follow.
 }
 
 static void TestArenaSecondWipeGoesBackToTheGossip()
