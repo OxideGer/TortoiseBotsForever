@@ -109,7 +109,7 @@ historical match/navmesh results do **not** certify the changed routes.
 |---|---|---|---|---|
 | scholomance | `2026_12_03_90` | 11 | 639 | 353 |
 | stratholme_live | `2026_12_03_91` | 3 | 185 | 208 |
-| dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix + `2026_12_06_01` camp fix | 4 | 359 | 278 |
+| dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix + `2026_12_06_01` camp fix | 4 | 363 | 278 |
 | dire_maul_west | `2026_12_03_93` | 6 | 439 | 249 |
 | stratholme_undead | `2026_12_03_94` | 6 | 209 | 299 |
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
@@ -122,12 +122,17 @@ pulled in parts from the start stand, the treant/crusher and satyr packs get a s
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).
 
 Its round 2, `2026_12_06_01` (issue #931, the 2026-12-06 level-57 runs: wipes at run steps 2, 17, 162 and 196), replaces the same
-rows again (360 steps, 90 pulls, 278 units; the run's step number is the step index across the legs, leg 1 starts at 179):
-step 2 is ONE pull of the tangler 11464 and the two treants 11462 (they stand 3.7 yd from its spawn and join any pull of it:
-entries `11464,11462`, radius 41; the treants' own later pull is gone, same two units) and `kill_first` is `11462,11464,...`
+rows again (363 steps, 90 pulls, 278 units; the run's step number is the step index across the legs, leg 1 starts at 182):
+the opening (steps 2-9, rebuilt after the dme-4/dme-5 runs) is one pack per fight from a new stand at -180.5 -337.7 (3 yd off a walked
+point, no navmesh data in the repo; 32 yd from both patrol loops 803009440/803009470): the stomper 11465 (stand pull 8192, param 60),
+then the tangler 11464 + two treants 11462 (stand pull; they join any pull of it, entries `11464,11462`; the treants' own later
+pull is gone, same units), the phase lasher 13196 and the whip lashers 3/2/2; the second tangler + treants pack (old group 3,
+patrol 803009430) is pulled as a stand pull from -110 -200 before the phase lasher, not after the crusher. The pinned spawn file
+holds one tangler and two treants at the opening and the live instance more (dme-5: two 11464, three 11462), so the live list
+is still owed. `kill_first` is `11462,11464,...`
 (the melee treants first on the tank, then the caster, so the party is not split); on the strip at y -200 the walk east no
 longer passes the stomper 11465 (a patrol), phase lasher 13196 and crusher 13021 unpulled (14 deaths at steps 17-20): the
-whip lashers, stomper, phase lasher, crusher and the second tangler + treants pack are each pulled alone, west to east, from
+whip lashers, stomper, the second tangler + treants pack, phase lasher and crusher are each pulled alone, west to east, from
 a stand 20-25 yd off and 30+ yd from the next live pack; the leg-0 satyr camp
 11454/11455/11456 (pull group 49, three bodies within 5 yd of each other, so one pull) is pulled from a stand 23 yd off;
 and leg 1's walk west along y -398 no longer meets three unpulled camps (the 11452/11453/13276/11457 camp at -22..-33 that
