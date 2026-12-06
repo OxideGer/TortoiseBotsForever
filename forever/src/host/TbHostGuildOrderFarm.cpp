@@ -1587,6 +1587,9 @@ struct Trip
     std::unordered_set<size_t> tried;
     size_t pointIndex = size_t(-1);
     uint32_t pointSinceMs = 0;
+    // The bags gained the order item in the current zone: drops and skins
+    // too, which the row's farmZoneGathered (node errands only) misses.
+    bool gainedInZone = false;
     // Worked time in the zone, started only once the bot stands in it: the
     // walk there is not an hour of farming.
     uint32_t zoneSinceMs = 0;
@@ -1842,6 +1845,7 @@ void StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
     {
         trip.lastCount = bagCount;
         trip.zoneSinceMs = nowMs;
+        trip.gainedInZone = true;
     }
 }
 
@@ -2127,6 +2131,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.pointIndex = size_t(-1);
         trip.pointSinceMs = 0;
         trip.zoneSinceMs = 0;
+        trip.gainedInZone = false;
         trip.lastCount = 0;
         trip.destination.reset();
         trip.armed = false;
@@ -2181,7 +2186,10 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 TortoiseBots::GuildOrders::NoteFarmReason(botGuidLow, OrderReason::None);
         }
         else
+        {
             trip.zoneSinceMs = 0;
+            trip.gainedInZone = false;
+        }
     }
     uint32_t const workedSec = (inZone && trip.zoneSinceMs) ? (nowMs - trip.zoneSinceMs) / 1000 : 0;
     // Three deaths since the zone last paid send the leg one step on. The
@@ -2194,7 +2202,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     // not through a dry spell: once it has paid nothing for the dry bound the
     // zone is re-planned like any other. The worked clock restarts on every
     // new item, so a zone that still produces never reaches this.
-    if (trigger == ZoneMoveTrigger::None && inZone && FarmZoneDry(workedSec, row->farmZoneGathered))
+    if (trigger == ZoneMoveTrigger::None && inZone && FarmZoneDry(workedSec, row->farmZoneGathered || trip.gainedInZone))
         trigger = ZoneMoveTrigger::NoProgress;
 
     // A slow or stalled trip is not the zone running dry: the plan holds the
@@ -2259,7 +2267,10 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             // A one-zone plan re-arms the same zone; its worked-hour clock
             // keeps running, because that verdict is what ends it.
             if (!reArmsSameZone)
+            {
                 trip.zoneSinceMs = 0;
+                trip.gainedInZone = false;
+            }
             zoneId = nextZone;
         }
         else
@@ -2267,6 +2278,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             // One-zone plan (or the same zone wrapped around by a farm rule):
             // restart the worked clock so the rule does not fire every tick.
             trip.zoneSinceMs = 0;
+            trip.gainedInZone = false;
         }
     }
 

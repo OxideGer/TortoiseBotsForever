@@ -74,12 +74,12 @@ class GuildOrderOneZoneWiring(unittest.TestCase):
     def test_search_fail_rearm_keeps_the_worked_clock(self):
         farm = read(FARM)
         if MUTATE:
-            farm = farm.replace("if (!reArmsSameZone)\n                trip.zoneSinceMs = 0;",
+            farm = farm.replace("if (!reArmsSameZone)\n            {\n                trip.zoneSinceMs = 0;",
                                 "trip.zoneSinceMs = 0;")
         # The failed-search clear zeroes the row's zone, so the same zone comes
         # back as nextZone != zoneId: identify it by the in-memory trip zone.
         self.assertIn("bool const reArmsSameZone = nextZone != 0 && nextZone == trip.zoneId;", farm)
-        self.assertIn("if (!reArmsSameZone)\n                trip.zoneSinceMs = 0;", farm)
+        self.assertIn("if (!reArmsSameZone)\n            {\n                trip.zoneSinceMs = 0;", farm)
 
 
 if __name__ == "__main__":

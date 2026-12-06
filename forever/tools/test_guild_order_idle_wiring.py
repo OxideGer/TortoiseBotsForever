@@ -67,7 +67,7 @@ class DryZoneReplans(unittest.TestCase):
         self.assertLess(FARM.index("StartZoneClockOnArrival(trip, nowMs, bagCount);"),
                         FARM.index("FarmZoneDry(workedSec"))
         body = method_body(FARM, "ZoneMoveTrigger trigger = inZone ?", "// A slow or stalled trip")
-        self.assertIn("FarmZoneDry(workedSec, row->farmZoneGathered)", body)
+        self.assertIn("FarmZoneDry(workedSec, row->farmZoneGathered || trip.gainedInZone)", body)
         self.assertIn("trigger = ZoneMoveTrigger::NoProgress;", body)
 
     def test_dry_bound_is_shorter_than_the_worked_hour(self):
