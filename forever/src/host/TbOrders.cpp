@@ -827,7 +827,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         ai->EndStayForOrder();
         // The next event wave may be awake before the tank enters combat.
         // Restoring follow here would let the run leader park again that tick.
-        if (o.fromRun)
+        if (o.fromRun && RunLeads().count(bot->GetGUID()))
         {
             ai->ChangeStrategy("-follow", BotState::BOT_STATE_NON_COMBAT);
             ai->ChangeStrategy("-follow", BotState::BOT_STATE_REACTION);

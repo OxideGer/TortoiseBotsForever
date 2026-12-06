@@ -29,7 +29,7 @@ class AttackRelease(unittest.TestCase):
         ownership = orders[orders.index('bool const holdOrder ='):orders.index('    if (o.verb == "follow")', orders.index('bool const holdOrder ='))]
         release = block(player, 'void PlayerbotAI::EndStayForOrder()')
         active = block(player, 'bool PlayerbotAI::HasActiveMovementStrategy()')
-        park = block(orders, 'if (RunLeads().count(guid))')
+        park = 'if (RunLeads().count(bot->GetGUID())) ' + block(orders, 'if (RunLeads().count(guid))')
         useful = block(movement, 'bool MovementAction::isUseful()')
         should_hold = block(pure, 'inline bool ShouldHoldLead(')
         code = r'''
@@ -43,15 +43,16 @@ namespace BotState { enum State { BOT_STATE_COMBAT, BOT_STATE_NON_COMBAT, BOT_ST
 using namespace BotState;
 struct Unit { bool IsAlive() { return true; } int GetGUID() { return 2; } };
 struct Player {
- bool combat=false; Unit target; bool group=true;
- bool IsInCombat() { return combat; } int GetGUID(){return 1;}
+ bool combat=false; Unit target; bool group=true; int guid=1;
+ bool IsInCombat() { return combat; } int GetGUID(){return guid;}
  int GetMapId(){return 70;} float GetPositionX(){return 105.8f;}
  float GetPositionY(){return 271.1f;} float GetPositionZ(){return -26.5f;}
  void* GetGroup(){return group ? this : nullptr;}
  Unit* GetVictim(){return &target;} int GetTarget(){return 2;}
  bool IsValidAttackTarget(Unit*){return true;}
 };
-namespace ObjectAccessor { Player* FindPlayer(int){return nullptr;} Unit* GetUnit(Player&,int){return nullptr;} }
+Player* assistPlayer=nullptr;
+namespace ObjectAccessor { Player* FindPlayer(int){return assistPlayer;} Unit* GetUnit(Player&,int){return nullptr;} }
 struct PlayerbotAI {
  std::set<std::string> modes[3]; bool runHold=false, dropped=false; int selected=0;
  bool HasStrategy(std::string const& s, int state){return modes[state].count(s);}
@@ -74,6 +75,8 @@ struct PlayerbotAI {
 };
 namespace ai { constexpr char const* kMovementModeStrategies[]={"stay","follow","guard","free","passive","wander"}; struct PullStrategy { static PullStrategy* Get(PlayerbotAI*){return nullptr;} bool HasPullStarted(){return false;} bool IsCommandActive(){return false;} }; }
 namespace TortoiseBots { namespace i13 { void NoteExplicitTarget(Player*,int){} } }
+std::set<int> leads{1};
+auto& RunLeads(){return leads;}
 std::map<int,int> holds;
 auto& RunHolds(){return holds;}
 void WriteStay(PlayerbotAI*,float,float,float,int){}
@@ -81,7 +84,7 @@ void RememberLeadStand(Player*){holds[1]=1;}
 bool AttackThroughMark(Player*,PlayerbotAI* ai,Player*,int unit,char const*) {ai->selected=unit; return true;}
 struct Order {std::string verb="attack"; bool fromRun=true; int unit=2,who=0;};
 bool ShouldHoldLead(bool following,bool inCombat,bool pullActive) SHOULD_HOLD
-void Park(Player* bot, PlayerbotAI* ai) PARK
+void Park(Player* bot, PlayerbotAI* ai) { PARK }
 bool PlayerbotAI::HasActiveMovementStrategy() ACTIVE
 void PlayerbotAI::EndStayForOrder() RELEASE
 bool CanReach(PlayerbotAI* ai) USEFUL
@@ -92,7 +95,7 @@ std::string Dispatch(Player* bot,PlayerbotAI* ai,Player* owner,Order const& o) {
 int failures=0;
 #define CHECK(x) do {if(!(x)){++failures;std::cerr<<"FAIL "<<#x<<"\n";}}while(0)
 int main(){
- Player tank; PlayerbotAI brain; Order order;
+ Player tank; assistPlayer=&tank; PlayerbotAI brain; Order order;
  // Keeper 1 dies; default follow returns, then the real run-leader hook parks.
  brain.selected=1; tank.combat=false; brain.SetMovementStrategy("follow");
  Park(&tank,&brain);
@@ -111,6 +114,21 @@ int main(){
   CHECK(Dispatch(&tank,&brain,&tank,order)=="ok");
   Park(&tank,&brain); CHECK(CanReach(&brain)); CHECK(brain.selected==wave);
  }
+ // Run-owned party attacks/assists release a non-leader's stay but preserve
+ // follow, so DPS can regroup without waiting for a later come order.
+ Player member; member.guid=3; PlayerbotAI memberBrain;
+ for(auto const* verb : {"attack", "assist"}) {
+  order.verb=verb; order.fromRun=true;
+  memberBrain.SetMovementStrategy("stay");
+  CHECK(Dispatch(&member,&memberBrain,&tank,order)=="ok");
+  CHECK(CanReach(&memberBrain)); CHECK(memberBrain.dropped);
+  CHECK(memberBrain.HasStrategy("follow",BOT_STATE_NON_COMBAT));
+  CHECK(memberBrain.HasStrategy("follow",BOT_STATE_REACTION));
+  Park(&member,&memberBrain);
+  CHECK(!memberBrain.runHold); CHECK(CanReach(&memberBrain));
+  CHECK(memberBrain.HasStrategy("follow",BOT_STATE_NON_COMBAT));
+ }
+ order.verb="attack";
  // A non-run explicit attack still releases stay and retains default follow.
  order.fromRun=false; brain.SetMovementStrategy("stay");
  CHECK(Dispatch(&tank,&brain,&tank,order)=="ok"); CHECK(CanReach(&brain));
