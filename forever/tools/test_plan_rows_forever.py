@@ -740,6 +740,179 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     return ''
 
 
+MARAUDON_SLUDGE_FIX = '2026_12_06_02_tortoisebots_plan_maraudon_orange_sludge_fix.sql'
+MARAUDON_PLAN = '2026_12_03_98_tortoisebots_plan_maraudon_orange.sql'
+
+
+def test_maraudon_orange_sludge_fix():
+    """Issue #929: the Creeping Sludge 12222 pulls of Maraudon (orange) leg 0, each from its own stand.
+
+    The 2026-12-06 level-46 run wiped twice at run steps 10 and 11 (leg 0 pull groups 6 and 7), which walked in to the
+    pack's centre among neighbours 13-28 yd away. The rows-only migration replaces leg 0's rows: pull groups 6, 11, 7, 8
+    and 9 each get a stand move right before them, 19-25 yd from their nearest sludge and over 30 yd from every unit
+    still alive; each pull's radius holds its own units and no other step's; the unit rows are the old ones (only their
+    step numbers move); no leg-0 move-to-move hop is over 60 yd; the plan row (kill_first) stays; the migration replays
+    twice over the old rows with the same result."""
+    import sqlite3
+    path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGE_FIX)
+    old_path = os.path.join(ROOT, 'sql', 'world', MARAUDON_PLAN)
+    if not os.path.exists(path):
+        return [f'{MARAUDON_SLUDGE_FIX} is gone']
+    errors = []
+    text = open(path, encoding='utf-8').read()
+    code = re.sub(r'^--.*$', '', text, flags=re.M)
+    T = read_plan(path)
+    O = read_plan(old_path)
+    if 'ai_dungeon_plan' in T or re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code):
+        errors.append('the migration touches the plan, leg, leg_need or boss rows (rows of leg 0 only)')
+    if set(re.findall(r"`plan` = '(\w+)'", code)) != {'maraudon_orange'} or \
+            set(re.findall(r"^\('(\w+)', \d+, \d+,", code, re.M)) != {'maraudon_orange'}:
+        errors.append('the migration names another plan than maraudon_orange')
+    if "'12217,12219,12222'" not in open(old_path, encoding='utf-8').read():
+        errors.append('the plan row no longer lists 12222 in kill_first (the migration leaves it)')
+    new_steps = {int(s['seq']): s for s in T['ai_dungeon_step'][1]}
+    new_units = T['ai_dungeon_step_unit'][1]
+    if any(int(s['leg']) != 0 for s in T['ai_dungeon_step'][1]) or any(int(u['leg']) != 0 for u in new_units):
+        errors.append('a migration row is not leg 0')
+    if sorted(new_steps) != list(range(len(new_steps))):
+        errors.append(f'leg 0 seqs are not 0..{len(new_steps) - 1}')
+    pulls = sum(1 for s in new_steps.values() if s['kind'] == 'pull')
+    head = re.search(r'^-- maraudon_orange leg 0: (\d+) steps, (\d+) pull groups, (\d+) unit rows$', text, re.M)
+    if not head or tuple(int(g) for g in head.groups()) != (len(new_steps), pulls, len(new_units)):
+        errors.append(f'header {head.groups() if head else None}, rows {(len(new_steps), pulls, len(new_units))}')
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    # The old leg 0, to compare the unit rows and the kept steps.
+    old_steps = {int(s['seq']): s for s in O['ai_dungeon_step'][1] if int(s['leg']) == 0}
+    old_units = [u for u in O['ai_dungeon_step_unit'][1] if int(u['leg']) == 0]
+    if len(new_units) != len(old_units):
+        errors.append(f'{len(new_units)} unit rows, the plan had {len(old_units)}')
+
+    def unit_key(u):
+        return (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3), u['role'])
+
+    old_by_comment = {}
+    for u in old_units:
+        old_by_comment.setdefault(str(old_steps[int(u['seq'])]['comment']), []).append(unit_key(u))
+    by_new = {}
+    for u in new_units:
+        by_new.setdefault(int(u['seq']), []).append(u)
+    for q, s in new_steps.items():
+        if s['kind'] in ('pull', 'boss') and not by_new.get(q):
+            errors.append(f'leg 0 seq {q} is a {s["kind"]} without unit rows')
+    for q, us in by_new.items():
+        if q not in new_steps:
+            errors.append(f'unit rows on a leg 0 seq {q} with no step')
+        elif new_steps[q]['kind'] == 'pull':
+            if sorted(unit_key(u) for u in us) != sorted(old_by_comment.get(str(new_steps[q]['comment']), [])):
+                errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
+    row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
+                     pos(s), int(s['flags']), int(s['item']))
+    if sorted(row(s) for s in new_steps.values() if s['kind'] != 'move') != \
+            sorted(row(s) for s in old_steps.values() if s['kind'] != 'move'):
+        errors.append('a pull or boss row of leg 0 changed (the rows keep their radius, entries and point)')
+    added = [s for s in new_steps.values() if s['kind'] == 'move' and
+             not any(row(s) == row(o) for o in old_steps.values())]
+    if len(new_steps) - len(old_steps) != 11 or len(added) != 11:
+        errors.append(f'{len(new_steps) - len(old_steps)} rows added, {len(added)} of them new moves (want 11)')
+
+    # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
+    prev = None
+    for q in sorted(new_steps):
+        s = new_steps[q]
+        if s['kind'] in ('move', 'move_direct', 'move_hop_exact'):
+            if prev is not None and math.dist(pos(prev), pos(s)) > 60.0:
+                errors.append(f'move seq {q} is {math.dist(pos(prev), pos(s)):.1f} yd from the move before it')
+            prev = s
+
+    # The sludge pulls: a stand right before, 19-25 yd from the nearest own sludge, over 30 yd from every live unit.
+    spawns, _ = P.read_spawns(349)
+    other_legs_units = [pos(u) for u in O['ai_dungeon_step_unit'][1] if int(u['leg']) != 0]
+    order = ['pull group 6', 'pull group 11', 'pull group 7', 'pull group 8', 'pull group 9']
+    keys = []
+    for comment in order:
+        found = [q for q, s in new_steps.items() if s['kind'] == 'pull' and str(s['comment']) == comment]
+        if len(found) != 1:
+            errors.append(f'{comment}: {len(found)} rows, not one')
+            continue
+        keys.append(found[0])
+    if len(keys) != 5 or keys != sorted(keys):
+        errors.append('the sludge pulls are not in the order groups 6, 11, 7, 8, 9')
+        keys = []
+    for q in keys:
+        pull = new_steps[q]
+        own = by_new[q]
+        if any(str(u['entry']) != '12222' for u in own):
+            errors.append(f'{pull["comment"]}: a unit is not a Creeping Sludge 12222')
+        for u in own:
+            if math.dist(pos(pull), pos(u)) > float(pull['radius']):
+                errors.append(f'{pull["comment"]}: unit {u["entry"]} is outside the pull radius')
+        for other, us in by_new.items():
+            if other != q:
+                for u in us:
+                    if math.dist(pos(pull), pos(u)) <= float(pull['radius']):
+                        errors.append(f'{pull["comment"]}: a unit of seq {other} stands inside its radius')
+        stand = new_steps.get(q - 1)
+        if stand is None or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+            errors.append(f'{pull["comment"]} has no pull stand right before it')
+            continue
+        nearest = min(math.dist(pos(stand), pos(u)) for u in own)
+        if not 19.0 <= nearest <= 25.0:
+            errors.append(f'{pull["comment"]}: the stand is {nearest:.1f} yd from its nearest sludge (want 19-25)')
+        later = [pos(u) for k, us in by_new.items() if k > q for u in us] + other_legs_units
+        live = min(math.dist(pos(stand), p) for p in later)
+        if live <= 30.0:
+            errors.append(f'{pull["comment"]}: the stand is {live:.1f} yd from the next live pack')
+    if keys:
+        if len(by_new[keys[2]]) != 5:
+            errors.append('pull group 7 is not the five-sludge pack (one pull)')
+        if keys[1] != keys[0] + 2:
+            errors.append('pull group 11 does not follow pull group 6')
+    # Every spawn the units name is a real spawn of map 349.
+    spawn_keys = {(int(sp['entry']), round(float(sp['x']), 3), round(float(sp['y']), 3), round(float(sp['z']), 3))
+                  for sp in spawns}
+    for u in new_units:
+        if unit_key(u)[:4] not in spawn_keys and u['role'] != 'patrol':
+            errors.append(f'unit {u["entry"]} at {unit_key(u)[1:4]} is not a spawn')
+
+    # Replay: the old plan's rows, then the migration twice. Leg 0 changes, every other row stays.
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_step (plan TEXT, leg INTEGER, seq INTEGER, kind TEXT, entry INTEGER,'
+                         ' x REAL, y REAL, z REAL, radius REAL, item INTEGER, param INTEGER, flags INTEGER,'
+                         ' timeout_s INTEGER, entries TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step_unit (plan TEXT, leg INTEGER, seq INTEGER, idx INTEGER,'
+                         ' entry INTEGER, x REAL, y REAL, z REAL, role TEXT, comment TEXT);')
+        scols = ['plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s',
+                 'entries', 'comment']
+        ucols = ['plan', 'leg', 'seq', 'idx', 'entry', 'x', 'y', 'z', 'role', 'comment']
+        for s in O['ai_dungeon_step'][1]:
+            db.execute('INSERT INTO ai_dungeon_step VALUES (%s)' % ','.join('?' * len(scols)), [s[c] for c in scols])
+        for u in O['ai_dungeon_step_unit'][1]:
+            db.execute('INSERT INTO ai_dungeon_step_unit VALUES (%s)' % ','.join('?' * len(ucols)), [u[c] for c in ucols])
+        db.execute("INSERT INTO ai_dungeon_step VALUES ('other_plan', 0, 0, 'move', 0, 1, 2, 3, 0, 0, 0, 0, 0, '', 'x')")
+        db.execute("INSERT INTO ai_dungeon_step_unit VALUES ('other_plan', 0, 1, 0, 1, 1, 2, 3, 'pack', '')")
+        rest_steps = "SELECT * FROM ai_dungeon_step WHERE leg <> 0 OR plan <> 'maraudon_orange' ORDER BY 1,2,3"
+        rest_units = "SELECT * FROM ai_dungeon_step_unit WHERE leg <> 0 OR plan <> 'maraudon_orange' ORDER BY 1,2,3,4"
+        other_steps, other_units = db.execute(rest_steps).fetchall(), db.execute(rest_units).fetchall()
+        sql = text.replace('START TRANSACTION;', 'BEGIN;')
+        want = (len(old_steps) + 11, len(old_units))
+        for run in (1, 2):
+            db.executescript(sql)
+            got = (db.execute("SELECT COUNT(*) FROM ai_dungeon_step WHERE plan = 'maraudon_orange' AND leg = 0"
+                              ).fetchone()[0],
+                   db.execute("SELECT COUNT(*) FROM ai_dungeon_step_unit WHERE plan = 'maraudon_orange' AND leg = 0"
+                              ).fetchone()[0])
+            if got != want:
+                errors.append(f'after run {run} leg 0 holds {got} steps/units, not {want}')
+            if db.execute(rest_steps).fetchall() != other_steps:
+                errors.append(f'run {run} changed a step of another leg or plan')
+            if db.execute(rest_units).fetchall() != other_units:
+                errors.append(f'run {run} changed a unit of another leg or plan')
+    return errors
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -791,6 +964,11 @@ def main():
     if problem:
         print('   ', problem)
         bad += 1
+    problems = test_maraudon_orange_sludge_fix()
+    print('maraudon_orange sludge fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 

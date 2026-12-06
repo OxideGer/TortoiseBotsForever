@@ -115,7 +115,21 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` | 7 | 843 | 349 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 854 | 349 |
+
+Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 run: two wipes and a back-off pause at run
+steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
+only (48 steps, 28 pulls, 106 units; the plan row, the other legs and `kill_first` stay, and `2026_12_03_98` stays
+byte-identical for the regeneration test). Pull group 6 (two Creeping Sludges 12222) and pull group 7 (five) were walked in to
+at 0 yd among neighbours: group 11 stands 12.9 yd from group 6, group 8 16.2 yd from group 7, and groups 6, 11 and 9 27-28 yd
+from it, so one pull took two or three packs. Each sludge pack now has a `pull stand` move 21-23 yd from its nearest sludge
+and 32 yd or more from every unit still alive (points of map 349's navmesh with a walk between consecutive stands, read from
+the Turtle client's mmaps; patroller 12243's lap through the cave, which is not in the plan, passes 10-15 yd from the stands of groups 7, 8 and 9), pulled in the
+order group 6, 11 (it sat on the way back, so it moves up), 7, 8, 9. Group 7 stays one pull of five (its sludges stand 5-12 yd
+apart). `kill_first` keeps 12222: it only orders the focus within a fight and keeps the entry out of crowd control and of
+deferral; it does not make a pack hit the party at once. Eleven moves are added: five stands, the route points that keep
+every leg-0 move-to-move hop at 60 yd or less (the stand chain ends 105 yd from the old next move) and one that splits the
+102.8 yd hop from the entrance (seq 0 to 6, one of the plan's 32 load warnings; the other 31 are in legs 1-6 and unchanged).
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
