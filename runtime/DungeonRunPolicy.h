@@ -2792,6 +2792,7 @@ struct Run
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
+    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap already took the swim walk past ReactDistance (SwimFarWalkWanted)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -5132,6 +5133,7 @@ inline void ResetStep(Run& r)
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.swimDirectTried = false;
+    r.swimFarStep = static_cast<std::size_t>(-1);
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -16059,16 +16061,24 @@ inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
     return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
 }
 
-// A move or pull step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
+// A move, pull or boss step's own point whose row carries the swim flag (ai::kPlanFlagSwimOk) and that lies in swimming
+// water, with the swim mode on: the point a swim walk may go to (SwimMoveWalkPoint, SwimFarWalkWanted).
+inline bool SwimFlaggedWetPoint(const Facts& f, const PlanStep& s)
+{
+    return f.swim && (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) &&
+        (s.flags & ai::kPlanFlagSwimOk) != 0 && PointInLiquid(&f, s.x, s.y, s.z) && PointSwimWater(&f, s.x, s.y, s.z);
+}
+
+// A move, pull or boss step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
 // lies in liquid: with the swim mode on, the step walks and swims straight to it (the glue's swim move) instead of
 // following the navmesh hops, whose route to an underwater point follows the shore around the pool and gets nowhere. A
-// move's own approach passes skipByTele (its skip machinery); a pull row's approach reaches the pack's wet point the
-// same way, so a pack standing in the pool is swum to rather than hopped around.
+// move's own approach passes skipByTele (its skip machinery); a pull or boss row's approach reaches the wet point the
+// same way, so a pack or boss standing in the pool is swum to rather than hopped around (a boss row's flag was inert
+// before TBF #975: Old Serra'kis, Blackfathom Deeps).
 inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele)
 {
     bool const move = s.kind == PlanStepKind::Move;
-    if (!f.swim || (!move && s.kind != PlanStepKind::Pull) || (move && !skipByTele) ||
-        (s.flags & ai::kPlanFlagSwimOk) == 0 || !PointInLiquid(&f, s.x, s.y, s.z) || !PointSwimWater(&f, s.x, s.y, s.z))
+    if ((move && !skipByTele) || !SwimFlaggedWetPoint(f, s))
         return false;
     // One move order carries the walk this far (AiPlayerbot.ReactDistance); a wet point beyond it keeps the hop walk,
     // whose cap still offers the skip teleport.
@@ -16076,13 +16086,25 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
         ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= f.moveReachYd;
 }
 
-// A pull row's swim walk (SwimMoveWalkPoint) ends the tick its pack comes in sight: its one move order would
+// A pull or boss row's wet point past one move's reach (AiPlayerbot.ReactDistance, Facts::moveReachYd) that the navmesh hops
+// got no nearer to (the hop cap): the swim walk goes out anyway, once a step, and the glue's too-far legs carry the way
+// (TooFarLegTaken: every leg is judged by the swim rule). Blackfathom Deeps Old Serra'kis (TBF #975, run 6): the boss point
+// 158 yd from the pool exit, 8 hops stuck at the shore, the dry stand search found none and the boss row (never deferred)
+// paused 'not reachable from this floor'. A row without the flag, a point that is not swimming water and a move row (its
+// own skip teleport) are unchanged.
+inline bool SwimFarWalkWanted(const Run& r, const Facts& f, const PlanStep& s)
+{
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.swimFarStep != r.step &&
+        SwimFlaggedWetPoint(f, s);
+}
+
+// A pull or boss row's swim walk (SwimMoveWalkPoint) ends the tick its target comes in sight: its one move order would
 // otherwise carry the party on onto the pack, since an in-sight hold (a patrol stand, the big pack's walk) sends no
 // order of its own. The lead bot is held where it stands, and the in-sight approach and pull gates decide from the
 // next tick. True: the tick is spent.
 inline bool EndSwimWalkInSight(Run& r, const Facts& f, const PlanStep& s, std::string& order)
 {
-    if (s.kind != PlanStepKind::Pull || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkX != s.x ||
+    if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkX != s.x ||
         r.walkY != s.y || r.walkZ != s.z)
         return false;
     r.swimWalkStep = static_cast<std::size_t>(-1);
@@ -16165,6 +16187,21 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         }
         std::string const why = std::to_string(kMaxApproachHops) + " approach hops did not bring the party within " +
             Num(kSeeYd) + " yd of the " + what + " (nearest it got: " + Num(r.approachBestYd) + " yd)";
+        // A swim-flagged wet pack or boss point past one move's reach (SwimMoveWalkPoint's own limit): swum to now, the
+        // way the walk's too-far legs go, before the dry stand search and the pause (SwimFarWalkWanted).
+        if (SwimFarWalkWanted(r, f, s))
+        {
+            r.swimFarStep = r.step;
+            r.swimWalkStep = r.step;
+            r.approachHops = 0;
+            r.note = why + ": the " + what + "'s point is deep water the row flags: swimming to it in legs";
+            if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
+            {
+                r.swimWalkStep = static_cast<std::size_t>(-1);
+                EnterPhase(r, Phase::Begin);
+            }
+            return;
+        }
         if (ApproachStandWanted(r, s))
         {
             r.approachStandStep = r.step;

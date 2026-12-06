@@ -2966,6 +2966,83 @@ static void TestDryFarPullKeepsTheHop()
     CHECK(r.hopWalk && r.hopX == 40.0f);
 }
 
+// Blackfathom Deeps boss row (Old Serra'kis, #975): the boss's wet point lies 158 yd off, past one move's reach, and the
+// navmesh hops get no nearer (the shore). With the swim mode on and the row flagged deep water, the hop cap swims to the
+// point (the glue's too-far legs carry the way) instead of asking for a dry stand and pausing 'not reachable from this
+// floor'; a boss row without the flag is refused as before, and so is a flagged one whose point is not swimming water.
+static void TestFarSwimFlaggedBossSwimsPastTheHopCap()
+{
+    auto drive = [](std::uint32_t flags, bool swimWater, Run& r, std::string& swumOrder)
+    {
+        PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+        b.flags = flags;
+        static DungeonPlan plan;
+        plan.steps = {b};
+        r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.moveReachYd = 150.0f;
+        f.swim = true;
+        f.pointLiquid = [](float, float, float) { return true; };
+        f.pointSwimWater = [swimWater](float, float, float) { return swimWater; };
+        // Hops along the shore: each ends 40 yd to the side, no nearer the boss (and past one move's reach), and the lead
+        // bot is back at the pool exit for the next.
+        for (int i = 0; i < 100 && r.state == State::Running && swumOrder.empty(); ++i)
+        {
+            f.approachX = 0;
+            f.approachY = 40;
+            f.leadY = 0;
+            if (Tick(r, f) == "move 158.0 0.0 -10.0")
+                swumOrder = "move 158.0 0.0 -10.0";
+            if (r.approachStandWanted)
+                ApproachStandFound(r, f, false, 0, 0, 0); // the glue's search: no dry stand
+            if (swumOrder.empty() && r.state == State::Running)
+            {
+                f.leadY = 40;
+                Tick(r, f);
+            }
+        }
+    };
+    // Within one move's reach the flagged boss row swims at once (the flag was inert for a boss row before).
+    {
+        DungeonPlan near;
+        PlanStep b = Step(PlanStepKind::Boss, 100, 0, -10);
+        b.flags = ai::kPlanFlagSwimOk;
+        near.steps = {b};
+        Run n = Start(&near);
+        n.restDue = false;
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 40;
+        f.moveReachYd = 150.0f;
+        f.swim = true;
+        f.pointLiquid = [](float, float, float) { return true; };
+        f.pointSwimWater = [](float, float, float) { return true; };
+        CHECK(Tick(n, f) == "move 100.0 0.0 -10.0");
+        CHECK(n.swimWalkStep == n.step);
+    }
+    Run r;
+    std::string swum;
+    drive(ai::kPlanFlagSwimOk, true, r, swum);
+    CHECK(swum == "move 158.0 0.0 -10.0");
+    CHECK(r.state == State::Running && r.swimWalkStep == r.step && r.phase == Phase::Walk);
+    CHECK(!r.approachStandWanted);
+    // No flag: the old way, the stand search finds none and the boss row pauses.
+    Run dry;
+    std::string none;
+    drive(0, true, dry, none);
+    CHECK(none.empty() && dry.state == State::Paused);
+    CHECK(dry.note.find("the boss at 158.0 0.0 -10.0 is not reachable from this floor") != std::string::npos);
+    // Flagged, but the point's liquid is one a bot may not swim (lava, dark water): refused as before.
+    Run lava;
+    std::string no;
+    drive(ai::kPlanFlagSwimOk, false, lava, no);
+    CHECK(no.empty() && lava.state == State::Paused);
+}
+
 // A far move point in a damaging or dark liquid (PointSwimWater false) keeps the hop walk: the swim move is for water
 // the bot may enter.
 static void TestLavaFarMovePointKeepsTheHop()
@@ -53606,6 +53683,7 @@ int main()
     TestFarSwimFlaggedPullStopsInSight();
     TestInSightWalkThroughAfterTheSwimWalk();
     TestDryFarPullKeepsTheHop();
+    TestFarSwimFlaggedBossSwimsPastTheHopCap();
     TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
