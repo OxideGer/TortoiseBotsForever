@@ -30,10 +30,11 @@
 namespace ai
 {
     bool PatchwerkDpsOpeningHold(PlayerbotAI* ai);
-    // #945: the stand-pull leash (StandPullLeashPolicy.h) holds this member's reach toward a hostile: a run member on a
-    // stand-pull row whose pullback went out does not walk past the stand's leash (the tank is never held). True: the
-    // reach does nothing this tick, and a walk under way is stopped.
-    bool StandPullHoldsReach(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd);
+    // #945: the stand-pull leash (StandPullLeashPolicy.h) on this member's reach toward a hostile, in the fight a
+    // stand-pull row's pullback from the stand opened (the tank is never leashed). 0: the reach walks as before; 1: it
+    // issues no walk this tick (nothing is stopped); 2: walk back to (wx, wy, wz), the leash's edge toward the stand (at
+    // most once per kStandPullWalkBackMs a member; held in between).
+    int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {
@@ -953,8 +954,13 @@ namespace ai
         {
             if (BossOwnerHoldsMeleeReach(ai, bot, GetTarget()))
                 return false;
-            if (StandPullHoldsReach(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance))
-                return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 
@@ -998,8 +1004,13 @@ namespace ai
         {
             if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
                 return false;
-            if (StandPullHoldsReach(ai, bot, GetTarget(), range))
-                return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), range, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 

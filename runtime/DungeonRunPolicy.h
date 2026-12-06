@@ -3174,14 +3174,17 @@ struct Run
     // #945, a stand-pull pull row (StandPullPullRow): the members held at the stand. standHoldGatherMs: how long the
     // row's pull has waited for a member out of the stand (StandPullMembersOut, kStandPullGatherMs at most a step);
     // standHoldWalks: the runMs each member's walk back to the stand went out (one fresh walk per kRunWalkStallMs).
-    // The leash (StandLeashFor): armed when the row's pullback goes out with the lead bot at the stand, kept for the
-    // step; standLeashFightMs: the fight's time (0 out of combat). ResetStep clears all of it.
+    // The leash (StandLeashFor): armed when the row's pullback goes out with the lead bot at the stand, for that one
+    // fight (StandLeashTick): standLeashFought once the party is in it, standLeashFightMs its time, standLeashWaitMs the
+    // time before it starts (kPullNoFightMs at most). ResetStep clears all of it.
     std::uint32_t standHoldGatherMs = 0;
     std::unordered_map<std::string, std::uint64_t> standHoldWalks;
     bool standLeashOn = false;
     std::size_t standLeashStep = static_cast<std::size_t>(-1);
     float standLeashX = 0.0f, standLeashY = 0.0f, standLeashZ = 0.0f;
     std::uint32_t standLeashFightMs = 0;
+    bool standLeashFought = false;
+    std::uint32_t standLeashWaitMs = 0;
     // A stand-pull pull row's own formations (ScopeStandPullFacts), kept for the step once seen: a formation whose
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
@@ -5232,6 +5235,8 @@ inline void ResetStep(Run& r)
     r.standLeashOn = false;
     r.standLeashStep = static_cast<std::size_t>(-1);
     r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -13394,8 +13399,8 @@ inline bool StandHoldSkips(const Run& r, const Facts& f, const MemberFact& m)
         MemberMovedByAnotherRule(r, m.name) || OnCcWait(r, m.name);
 }
 
-// The member farthest out of the stand, or null: every one is there. Out: more than ai::kStandPullHoldYd from the lead
-// bot, which the gate holds on the stand (MemberFact::yd, the glue's own distance; the walk goes to the stand's point).
+// The member farthest out of the stand, or null: every one is there. Out: more than ai::kStandPullHoldYd from the stand's
+// point (never from the lead bot, which may stand up to kHoldReturnYd off it).
 inline const MemberFact* StandPullFarthestOut(const Run& r, const Facts& f, const PlanStep& st)
 {
     const MemberFact* out = nullptr;
@@ -13404,7 +13409,7 @@ inline const MemberFact* StandPullFarthestOut(const Run& r, const Facts& f, cons
     {
         if (StandHoldSkips(r, f, m))
             continue;
-        float const yd = m.yd;
+        float const yd = ai::PlanDistance(m.x, m.y, m.z, st.x, st.y, st.z);
         if (yd > ai::kStandPullHoldYd && (!out || yd > outYd))
         {
             out = &m;
@@ -13424,7 +13429,7 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
     {
         if (StandHoldSkips(r, f, m))
             continue;
-        float const yd = m.yd;
+        float const yd = ai::PlanDistance(m.x, m.y, m.z, st.x, st.y, st.z);
         if (yd <= ai::kStandPullHoldYd)
             continue;
         auto const sent = r.standHoldWalks.find(m.name);
@@ -13441,7 +13446,7 @@ inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::s
     r.standHoldWalks[pick->name] = r.runMs;
     order = WalkOrder(pick->name, st.x, st.y, st.z);
     if (who)
-        *who = pick->name + " walks back to the stand (" + Num(pickYd) + " yd from the lead bot)";
+        *who = pick->name + " walks back to the stand (" + Num(pickYd) + " yd from it)";
     return true;
 }
 
@@ -13477,12 +13482,12 @@ inline bool StandPullMembersOut(Run& r, const Facts& f, std::uint32_t dt, std::s
     if (!out)
         return false;
     std::string const name = out->name;
-    float const yd = out->yd;
+    float const yd = ai::PlanDistance(out->x, out->y, out->z, st->x, st->y, st->z);
     r.standHoldGatherMs += dt;
     r.standPullShotGuid = 0; // the pull never went out (a member is out of the stand)
     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
     StandPullWalkBack(r, f, *st, order);
-    r.note = "patrol pull: the pull waits for " + name + " to come back to the stand (" + Num(yd) + " yd from the lead bot, " +
+    r.note = "patrol pull: the pull waits for " + name + " to come back to the stand (" + Num(yd) + " yd from it, " +
         Num(ai::kStandPullHoldYd) + " yd at most; " + std::to_string(r.standHoldGatherMs / 1000) + " of " +
         std::to_string(ai::kStandPullGatherMs / 1000) + " s)";
     return true;
@@ -13498,13 +13503,13 @@ inline bool StandPullCcFromStand(const Run& r, const Facts& f, const std::string
         return true;
     for (const MemberFact& m : f.members)
         if (m.name == bot)
-            return m.yd <= ai::kStandPullHoldYd;
+            return ai::PlanDistance(m.x, m.y, m.z, st->x, st->y, st->z) <= ai::kStandPullHoldYd;
     return false;
 }
 
 // The leash of the fight after a stand-pull row's pullback (ai::StandPullLeashHoldsReach, read by every member's own AI
 // through TortoiseBots::run::StandLeashOfMember): armed when the row's pullback goes out with the lead bot at the stand
-// (PullUnit, `fromStand`), kept for the step (ResetStep, a step change, a pause or the run's end let it go). A later pull
+// (PullUnit, `fromStand`), for the fight that pull opens (StandLeashTick; ResetStep, a pause or the run's end let it go). A later pull
 // of the row that does not go out from the stand (a body pull, a hop, the lead bot off it) lets it go: that fight is
 // not at the stand.
 inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
@@ -13516,6 +13521,8 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     {
         r.standLeashOn = false;
         r.standLeashFightMs = 0;
+        r.standLeashFought = false;
+        r.standLeashWaitMs = 0;
         return;
     }
     if (r.standLeashOn)
@@ -13526,20 +13533,46 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashY = st->y;
     r.standLeashZ = st->z;
     r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
 }
 
-// Every running tick: the leash's fight clock (0 out of combat), and the leash let go off its step.
+// Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
+// or more than kHoldReturnYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
+// in combat once, then out of it), or when no fight came kPullNoFightMs after the pull. A later fight of the step (a
+// second wave at the resting spot, a joiner) gets no leash unless a new pullback from the stand arms it. In the fight,
+// its clock.
 inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!r.standLeashOn)
         return;
-    if (r.standLeashStep != r.step)
+    auto drop = [&]()
     {
         r.standLeashOn = false;
         r.standLeashFightMs = 0;
+        r.standLeashFought = false;
+        r.standLeashWaitMs = 0;
+    };
+    if (r.standLeashStep != r.step || !f.leadAlive ||
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > kHoldReturnYd)
+    {
+        drop();
         return;
     }
-    r.standLeashFightMs = f.anyInCombat ? r.standLeashFightMs + dt : 0;
+    if (f.anyInCombat)
+    {
+        r.standLeashFought = true;
+        r.standLeashFightMs += dt;
+        return;
+    }
+    if (r.standLeashFought)
+    {
+        drop(); // the fight it was armed for is over
+        return;
+    }
+    r.standLeashWaitMs += dt;
+    if (r.standLeashWaitMs > kPullNoFightMs)
+        drop();
 }
 
 inline ai::StandPullLeash StandLeashFor(const Run& r)
@@ -21743,10 +21776,13 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         CcPick ccPick = PickCcOrder(r, f, pick->guid);
         std::string autoCcNote;
-        // #945: a stand-pull row's crowd control is cast from the stand only.
+        // #945: a stand-pull row's crowd control is cast from the stand only (the pull goes out uncontrolled: said in
+        // the pull's note).
+        std::string ccStandNote;
         if (ccPick.unit && !StandPullCcFromStand(r, f, ccPick.bot))
         {
-            autoCcNote = "no crowd control: " + ccPick.bot + " is not on the stand";
+            ccStandNote = "no crowd control on " + std::to_string(ccPick.unit->entry) + " " + GuidArg(ccPick.unit->guid) +
+                ": " + ccPick.bot + " is not on the stand";
             ccPick = CcPick();
         }
         if (f.autoCc)
@@ -21789,6 +21825,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         if (!budgetNote.empty() && r.phase == Phase::AwaitPull)
             r.note = f.pullStand ? budgetNote + "; " + r.note : budgetNote;
+        if (!ccStandNote.empty())
+            r.note = r.note.empty() ? ccStandNote : r.note + "; " + ccStandNote;
         return;
     }
     if (OpenUnits(r, f.units) > 0)

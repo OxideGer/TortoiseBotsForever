@@ -44,6 +44,7 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "host/TbGuidKey.h"
 #include "Pet.h"
 #include "Player.h"
 
@@ -3742,7 +3743,8 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
     return false;
 }
 
-bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& fightMs)
+bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& fightMs, bool& tankFighting,
+    uint64_t& tankTarget)
 {
     if (!member)
         return false;
@@ -3761,6 +3763,11 @@ bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& 
         y = leash.y;
         z = leash.z;
         fightMs = leash.fightMs;
+        // The tank of the moment, read live (the run's tick is a second old): on the member's own map only.
+        Player* const lead = rec->leader == guid ? member : ObjectAccessor::GetPlayer(*member, rec->leader);
+        tankFighting = lead && lead->IsAlive() && lead->IsInCombat();
+        Unit* const victim = lead ? lead->GetVictim() : nullptr;
+        tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;
     }
     return false;

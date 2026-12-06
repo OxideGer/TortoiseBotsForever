@@ -24894,11 +24894,23 @@ static Facts StandPullPreCcFacts()
 }
 
 // The lead bot at the hold point the row walked to.
+// #945: the members stand with the lead bot (each its `yd` east of it), as the glue reads them.
+static void MembersWithLead(Facts& f)
+{
+    for (MemberFact& m : f.members)
+    {
+        m.x = f.leadX + m.yd;
+        m.y = f.leadY;
+        m.z = f.leadZ;
+    }
+}
+
 static void AtHold(Facts& f)
 {
     f.leadX = -12246.2f;
     f.leadY = -1673.4f;
     f.leadZ = 132.0f;
+    MembersWithLead(f);
 }
 
 // The glue's answer for the row: the hold point it walks to.
@@ -24971,6 +24983,7 @@ static void TestStandApproachHoldsAtThePlanPointWhenItIsClear()
     CHECK(r.note == "walking");
     f.leadX = -12253.0f;
     f.leadY = -1653.0f;
+    MembersWithLead(f);
     CHECK(Tick(r, f).empty());
     CHECK(r.step == 1 && r.note == "arrived");
 }
@@ -25171,6 +25184,7 @@ static void TestStandPullPreCcKeyOffWalksAsToday()
     CHECK(r.note == "walking" && r.holdAheadStep == static_cast<std::size_t>(-1));
     f.leadX = -12253.0f;
     f.leadY = -1653.0f;
+    MembersWithLead(f);
     CHECK(Tick(r, f).empty());
     CHECK(r.step == 1 && r.note == "arrived");
     CHECK(Tick(r, f).empty());
@@ -36809,7 +36823,7 @@ static void TestStandPullHoldWalksMembersBack()
     CHECK(Tick(r, f) == "walk Magey -12250.0 -1497.5 132.8");
     CHECK(r.state == State::Running && r.step == 1);
     CHECK(r.note.find("waiting for 11368 0x0000000000000014 of another patrol") != std::string::npos);
-    CHECK(r.note.find("; Magey walks back to the stand (12.0 yd from the lead bot)") != std::string::npos);
+    CHECK(r.note.find("; Magey walks back to the stand (12.0 yd from it)") != std::string::npos);
     CHECK(Tick(r, f).empty()); // the walk under way is not re-sent at once
     for (int i = 0; i < 3; ++i)
         CHECK(Tick(r, f).empty());
@@ -36847,7 +36861,7 @@ static void TestStandPullPullWaitsForMembersOnTheStand()
     f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", 12.0f)};
     std::string order = Tick(r, f);
     CHECK(order == "walk Magey -12250.0 -1497.5 132.8");
-    CHECK(r.note == "patrol pull: the pull waits for Magey to come back to the stand (12.0 yd from the lead bot, 6.0 yd at most; 1 of 10 s)");
+    CHECK(r.note == "patrol pull: the pull waits for Magey to come back to the stand (12.0 yd from it, 6.0 yd at most; 1 of 10 s)");
     std::uint32_t ticks = 1;
     while (order.compare(0, 9, "pullback ") != 0 && ticks < 30 && r.state == State::Running)
     {
@@ -36873,9 +36887,8 @@ static void TestStandPullPullWaitsForMembersOnTheStand()
 }
 
 // #945, 897h run B: 4 s after the pullback the casters stood 20-25 yd inside the room. The row's pullback from the stand
-// arms the leash (kept for the step, its clock the fight's); every member's own reach toward a hostile is held at the
-// leash: ranged and healers within kStandPullHoldYd of the stand, melee too until the fight has run kStandPullComeMs, then
-// melee (only) step toward a unit that did not come, never past kStandPullChaseYd. A plain row arms nothing.
+// arms the leash for that one fight (its clock the fight's): it goes at that fight's end, with the lead bot dead or off
+// the stand, or when no fight came. A plain row arms nothing.
 static void TestStandPullLeashKeepsTheFightOnTheStand()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -36886,14 +36899,40 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     CHECK(Tick(r, f) == "pullback 9");
     ai::StandPullLeash leash = StandLeashFor(r);
     CHECK(leash.on && leash.x == -12250.0f && leash.y == -1497.5f && leash.z == 132.8f && leash.fightMs == 0);
+    Run armed = r;
     Facts fight = f;
     fight.anyInCombat = true;
     for (int i = 0; i < 8; ++i)
         StandLeashTick(r, fight, kTickMs);
-    CHECK(StandLeashFor(r).fightMs == ai::kStandPullComeMs);
-    StandLeashTick(r, f, kTickMs); // out of combat: the clock starts over
-    CHECK(StandLeashFor(r).on && StandLeashFor(r).fightMs == 0);
-    Run moved = r;
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).fightMs == ai::kStandPullComeMs);
+    // H1 (r1 review): the fight is over: the leash goes with it.
+    StandLeashTick(r, f, kTickMs);
+    CHECK(!StandLeashFor(r).on);
+    // A second fight on the same step after a rest 16 yd from the stand (897h run A's second wave at 232.8 45.6) has no
+    // leash. Fail-before (bdc25d856): the leash stayed on for the whole step.
+    Facts rest = fight;
+    rest.leadX += 16.0f;
+    StandLeashTick(r, rest, kTickMs);
+    CHECK(!StandLeashFor(r).on && r.step == 1);
+    // The lead bot more than kHoldReturnYd off the stand in the fight, or dead: let go.
+    Run off = armed;
+    StandLeashTick(off, fight, kTickMs);
+    Facts dragged = fight;
+    dragged.leadX += 9.0f;
+    StandLeashTick(off, dragged, kTickMs);
+    CHECK(!StandLeashFor(off).on);
+    Run tankDead = armed;
+    StandLeashTick(tankDead, fight, kTickMs);
+    Facts dead = fight;
+    dead.leadAlive = false;
+    StandLeashTick(tankDead, dead, kTickMs);
+    CHECK(!StandLeashFor(tankDead).on);
+    // No fight came within kPullNoFightMs of the pull: let go.
+    Run noFight = armed;
+    for (std::uint32_t ms = 0; ms <= kPullNoFightMs; ms += kTickMs)
+        StandLeashTick(noFight, f, kTickMs);
+    CHECK(!StandLeashFor(noFight).on);
+    Run moved = armed;
     moved.step = 2;
     StandLeashTick(moved, f, kTickMs);
     CHECK(!StandLeashFor(moved).on); // another step: let go
@@ -36903,41 +36942,102 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     Run plain = Start(&plainPlan, 1);
     Tick(plain, f);
     CHECK(!StandLeashFor(plain).on);
-    Run off = Start(&plan, 1);
+    Run offArm = Start(&plan, 1);
     Facts away = f;
     away.leadX += 12.0f;
-    ArmStandLeash(off, away, true);
-    CHECK(!off.standLeashOn);
-    Run later = r;
+    ArmStandLeash(offArm, away, true);
+    CHECK(!offArm.standLeashOn);
+    Run later = armed;
     ArmStandLeash(later, away, true); // a later pull of the row sent off the stand: that fight is not the stand's
     CHECK(!StandLeashFor(later).on);
-    later = r;
+    later = armed;
     ArmStandLeash(later, f, false); // a body pull from the stand: the tank walks in
     CHECK(!StandLeashFor(later).on);
+}
 
-    // The member's reach (StandPullLeashHoldsReach), the stand at the origin, the room east (+x).
+// #945: the member's reach under the leash (StandPullLeashReach), the stand at the origin, the room east (+x).
+static ai::StandPullReach LeashReach(const ai::StandPullLeash& l, bool melee, float bx, float tx, float reach,
+    bool hitsParty = false, bool tanksTarget = false, bool tankFighting = true, float* wx = nullptr)
+{
+    ai::StandPullReachFacts r;
+    r.melee = melee;
+    r.bx = bx;
+    r.tx = tx;
+    r.reachYd = reach;
+    r.targetHitsParty = hitsParty;
+    r.tanksTarget = tanksTarget;
+    r.tankFighting = tankFighting;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    ai::StandPullReach const v = ai::StandPullLeashReach(l, r, x, y, z);
+    if (wx)
+        *wx = x;
+    return v;
+}
+
+static void TestStandPullLeashReach()
+{
+    using ai::StandPullReach;
     ai::StandPullLeash l;
     l.on = true;
     float const spell = 30.0f, melee = 5.0f;
-    // A caster on the stand casts on the room's unit 22 yd out (in range from inside): its walk is let go and stops at
-    // the rim; past the rim (7 yd) every reach further in is held, one back toward the stand is not.
-    CHECK(!ai::StandPullLeashHoldsReach(l, false, 0, 0, 0, 22, 0, 0, spell));
-    CHECK(ai::StandPullLeashHoldsReach(l, false, 7, 0, 0, 22, 0, 0, spell));
-    CHECK(ai::StandPullLeashHoldsReach(l, false, 7, 0, 0, 7.5f, 0, 0, spell));
-    CHECK(!ai::StandPullLeashHoldsReach(l, false, 7, 0, 0, 3, 0, 0, spell));
-    CHECK(ai::StandPullLeashHoldsReach(l, false, 0, 0, 0, 40, 0, 0, spell)); // out of range from anywhere inside
-    // Melee wait on the stand for the pack: a unit 22 yd out is held, one at the stand's edge is not.
-    CHECK(ai::StandPullLeashHoldsReach(l, true, 0, 0, 0, 22, 0, 0, melee));
-    CHECK(!ai::StandPullLeashHoldsReach(l, true, 0, 0, 0, 9, 0, 0, melee));
+    // A caster on the stand casts on the room's unit 22 yd out (in range from inside): its walk is let go (and stops at
+    // the edge); at the edge every reach further in is held, one back toward the stand is not.
+    CHECK(LeashReach(l, false, 0, 22, spell) == StandPullReach::Free);
+    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
+    CHECK(LeashReach(l, false, 6.5f, 3, spell) == StandPullReach::Free);
+    CHECK(LeashReach(l, false, 0, 40, spell) == StandPullReach::Hold); // out of range from anywhere inside, not attacking
+    // M2: a member past the edge is walked back to it (1 yd inside, on its line to the stand), not stopped. Fail-before
+    // (bdc25d856): the hook stopped it where it stood every tick.
+    float wx = 0.0f;
+    CHECK(LeashReach(l, false, 12, 22, spell, false, false, true, &wx) == StandPullReach::WalkBack);
+    CHECK(wx == ai::kStandPullHoldYd - ai::kStandPullEdgeMarginYd);
+    // M1: a caster mob attacking the healer from 34 yd is reached (34 > 6 + 26 yd spell distance): never held.
+    CHECK(LeashReach(l, false, 0, 34, 26.0f) == StandPullReach::Hold);
+    CHECK(LeashReach(l, false, 0, 34, 26.0f, true) == StandPullReach::Free);
+    CHECK(LeashReach(l, false, 12, 34, 26.0f, true) == StandPullReach::Free);
+    // M1: the tank dead or out of the fight: nothing held.
+    CHECK(LeashReach(l, false, 0, 40, spell, false, false, false) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 12, 22, melee, false, false, false) == StandPullReach::Free);
+    // Melee wait on the stand for the pack: a unit 22 yd out is held, one at the stand's edge is not ...
+    CHECK(LeashReach(l, true, 0, 22, melee) == StandPullReach::Hold);
+    CHECK(LeashReach(l, true, 0, 9, melee) == StandPullReach::Free);
+    // ... M3: but the tank's own target 20 yd from the stand they reach, wherever the tank holds it.
+    CHECK(LeashReach(l, true, 0, 20, melee, false, true) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 14, 20, melee, false, true) == StandPullReach::Free);
+    CHECK(LeashReach(l, false, 6.5f, 20, spell, false, true) == StandPullReach::Hold); // casters shoot it from the stand
     // The unit never came: after kStandPullComeMs melee step toward it, never past kStandPullChaseYd; casters still not.
     l.fightMs = ai::kStandPullComeMs;
-    CHECK(!ai::StandPullLeashHoldsReach(l, true, 0, 0, 0, 22, 0, 0, melee));
-    CHECK(!ai::StandPullLeashHoldsReach(l, true, 8, 0, 0, 22, 0, 0, melee));
-    CHECK(ai::StandPullLeashHoldsReach(l, true, 10.5f, 0, 0, 22, 0, 0, melee));
-    CHECK(ai::StandPullLeashHoldsReach(l, false, 7, 0, 0, 22, 0, 0, spell));
+    CHECK(LeashReach(l, true, 0, 22, melee) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 8, 22, melee) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 10.5f, 22, melee) == StandPullReach::Hold);
+    CHECK(LeashReach(l, true, 12, 22, melee) == StandPullReach::WalkBack);
+    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
     // No leash: nothing held.
     l.on = false;
-    CHECK(!ai::StandPullLeashHoldsReach(l, false, 30, 0, 0, 60, 0, 0, spell));
+    CHECK(LeashReach(l, false, 30, 60, spell) == StandPullReach::Free);
+}
+
+// #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
+// (within kHoldReturnYd) a member standing on the stand point is on it: the pull does not wait for it, and its crowd
+// control is cast. Fail-before (bdc25d856): the member read 7 yd out, the pull waited 10 s and the CC was dropped.
+static void TestStandPullOnTheStandIsTheStandPoint()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.leadX = -12250.0f + 7.0f;
+    MemberFact mage = StandMember("Magey", 0.0f);
+    mage.yd = 7.0f; // from the lead bot
+    MemberFact tank = StandMember("Tanky", 7.0f);
+    tank.yd = 0.0f;
+    f.members = {tank, mage};
+    { std::string none; CHECK(!StandPullMembersOut(r, f, kTickMs, none) && none.empty()); }
+    CHECK(StandPullCcFromStand(r, f, "Magey"));
+    // A member 7 yd off the stand point is out, wherever the lead bot stands.
+    f.members.back().x = -12250.0f - 7.0f;
+    std::string order;
+    CHECK(StandPullMembersOut(r, f, kTickMs, order) && order == "walk Magey -12250.0 -1497.5 132.8");
+    CHECK(!StandPullCcFromStand(r, f, "Magey"));
 }
 
 // #942, DME seq 22 (12-07) on Forever-shaped facts: the row's own patrolling group (11464 + 11462, formation 0x3e) walked
@@ -54491,6 +54591,8 @@ int main()
     TestStandPullHoldWalksMembersBack();
     TestStandPullPullWaitsForMembersOnTheStand();
     TestStandPullLeashKeepsTheFightOnTheStand();
+    TestStandPullLeashReach();
+    TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullEscortOfThePicksFormationDoesNotHold();
     TestSkippedBossNamedInDoneNoteAliveElsewhere();
