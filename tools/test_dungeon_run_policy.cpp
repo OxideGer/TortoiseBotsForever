@@ -53561,6 +53561,42 @@ static void TestOtherPartWaitRunsOutIntoOneResumeByItself()
         std::string::npos);
 }
 
+// #937 r5 round 5 review: the other-part wait's own resume is the run's recovery (ResumeKind::Automatic), not a player's
+// fresh attempt: a party that keeps dying at the step gets no second wipe-loop budget from it (death/wipe rounds,
+// runDeathMs, drift walk-backs stay), the rescue still goes out on the next tick, the pause inside
+// it does not queue 'wipe return refused ... still owed', and the summon to the lead waits while a rescue is due.
+// Fails on a2d8398c3 (the Player kind cleared all of it; the refusal event was queued).
+static void TestOtherPartAutoResumeKeepsTheWipeLoopBackOff()
+{
+    DungeonPlan plan;
+    Facts f;
+    Run r = WipedAtTheOtherDoor(plan, f);
+    r.strandDue = true;
+    r.wipeReturnOwed = true; // a full wipe's return still owed through the pause
+    r.driftWalkBacks = 2;
+    r.runDeathMs.push_back(r.runMs);
+    CHECK(r.stepWipeRounds >= 1);
+    std::uint32_t const wipeRounds = r.stepWipeRounds, deathRounds = r.stepDeathRounds;
+    std::size_t const deaths = r.runDeathMs.size();
+    r.wipeReturnRefusals.clear();
+    std::uint32_t ticks = 0;
+    for (; ticks < 200 && r.state == State::Running && r.note.find("resumed by itself") == std::string::npos; ++ticks)
+        Tick(r, f);
+    CHECK(r.state == State::Running && r.note.find("resumed by itself") != std::string::npos);
+    CHECK(r.stepWipeRounds == wipeRounds && r.stepDeathRounds == deathRounds);
+    CHECK(r.runDeathMs.size() == deaths && r.driftWalkBacks == 2);
+    for (std::string const& e : r.wipeReturnRefusals)
+        CHECK(e.find("still owed") == std::string::npos);
+    CHECK(r.wipeReturnRefused.find("still owed") == std::string::npos);
+    Tick(r, f); // the rescue goes out on the next tick as before
+    CHECK(r.state == State::Running && r.strandDue && r.strandBotOnly && r.otherPartRescues == 1 && !r.regroup);
+    // The summon to the lead waits while a rescue is due, as while one is on.
+    Run q = WipedAtTheOtherDoor(plan, f);
+    q.strandDue = true;
+    std::string order;
+    CHECK(!SummonToOtherPartLead(q, f, order) && order.empty());
+}
+
 // #937 r5 decision 4: the lead bot died alone and came back at another wing's door with the rescue held back by what
 // passes by itself (a rescue already due): LeadRevivedAway waits as the regroup's site does, then resumes by itself once.
 // Fails on d4071c557 (the pause at once).
@@ -54318,6 +54354,7 @@ int main()
     TestOtherPartBusyPauseNamesTheRefusal();
     TestOtherPartWaitsForADueRescueAndAFightWithNoPoint();
     TestOtherPartWaitRunsOutIntoOneResumeByItself();
+    TestOtherPartAutoResumeKeepsTheWipeLoopBackOff();
     TestLeadRevivedAwayWaitsThenResumesByItself();
     TestDeathsSpreadOverOneFightCountAsOneWipe();
     TestOtherPartWaitSummonsTheLivingToTheLead();

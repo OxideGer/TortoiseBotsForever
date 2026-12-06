@@ -8889,7 +8889,8 @@ inline void RearmRescueAfterDeath(Run& r);
 // rescue's latch armed again (the pause came after a death) and its rescues fresh (Resume), and the regroup's next
 // tick runs the rescue (OtherPartRescue) with the facts it reads then (a joined player still pauses). Every other case
 // resumes as Resume does. True when the run resumed; refusal is set only when it was refused for this reason.
-inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door)
+inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal, DoorRead door,
+    ResumeKind kind = ResumeKind::Player)
 {
     refusal.clear();
     // A player's resume after the healer mana pause lets this pull go out below the line: the resume answers that
@@ -8926,9 +8927,10 @@ inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal
             if (r.otherPartResumeRescue)
             {
                 RearmRescueAfterDeath(r);
-                if (!Resume(r))
+                if (!Resume(r, kind))
                     return false;
-                r.pullManaGateSpent = manaPaused;
+                if (kind == ResumeKind::Player)
+                    r.pullManaGateSpent = manaPaused;
                 r.note = "resumed: the lead bot is in another part of the instance (" + Num(planYd) +
                     " yd from the run): regrouping, then the rescue teleport";
                 return true;
@@ -8939,10 +8941,10 @@ inline bool ResumeCheckedPath(Run& r, const LeadSpot& lead, std::string& refusal
             return false;
         }
     }
-    bool const resumed = Resume(r);
+    bool const resumed = Resume(r, kind);
     // The player answered the healer mana pause: the gate does not hold this pull again. An automatic resume (a wipe's
-    // self-recovery, a regroup extension, a player back after a hold) goes through Resume, not this, and keeps it.
-    if (resumed)
+    // self-recovery, a regroup extension, a player back after a hold, the other-part wait's own resume) keeps it.
+    if (resumed && kind == ResumeKind::Player)
         r.pullManaGateSpent = manaPaused;
     return resumed;
 }
@@ -8962,9 +8964,15 @@ inline bool ResumeChecked(Run& r, const LeadSpot& lead, std::string& refusal, Do
 // (OtherPartResumeRescues), the run does once a step by itself what that resume does: the pause (PauseOtherPart, its
 // note naming the reason), then ResumeCheckedPath on the lead bot as the facts read it (the latch armed again, fresh
 // rescues, the step reset, the regroup whose next tick runs the rescue). Run::otherPartAutoResumeStep bounds it: the
-// second give-up at the step pauses as before. True: the run resumed; false: it is paused with the reason.
+// second give-up at the step pauses as before. It is the run's own recovery, so the ResumeKind::Automatic one: the
+// wipe-loop back-off (death and wipe rounds, runDeathMs, drift walk-backs, unreachable-move pauses) stays, a party that keeps
+// dying at the step gets no second budget from it. True: the run resumed; false: it is paused with the reason.
 inline bool OtherPartAutoResume(Run& r, const Facts& f, OtherPartBlock why, const std::string& waited)
 {
+    // The pause below is a step of the same tick's resume: a wipe return still owed is not "refused" by it (the real
+    // wipe return, WipeReturnDecided at the regroup's end, is unchanged), so its event is dropped when the run resumes.
+    std::string const refusedBefore = r.wipeReturnRefused;
+    std::vector<std::string> const refusalsBefore = r.wipeReturnRefusals;
     PauseOtherPart(r, f, why, waited);
     if (waited.empty() || !OtherPartResumeRescues(why) || r.otherPartAutoResumeStep == r.step)
         return false;
@@ -8978,11 +8986,13 @@ inline bool OtherPartAutoResume(Run& r, const Facts& f, OtherPartBlock why, cons
     lead.y = f.leadY;
     lead.z = f.leadZ;
     std::string refusal;
-    if (!ResumeCheckedPath(r, lead, refusal, DoorRead::Closed))
+    if (!ResumeCheckedPath(r, lead, refusal, DoorRead::Closed, ResumeKind::Automatic))
     {
         r.note = paused + " (the run's own resume did not go" + (refusal.empty() ? "" : ": " + refusal) + ")";
         return false;
     }
+    r.wipeReturnRefused = refusedBefore;
+    r.wipeReturnRefusals = refusalsBefore;
     r.note = "the rescue teleport waited " + std::to_string(kOtherPartFightWaitMs / 1000) + " s (" + waited +
         "): resumed by itself once at this step, as .bot run resume does: " + r.note;
     return true;
@@ -26848,7 +26858,7 @@ inline bool LeadLostInHold(const Run& r, const Facts& f)
 // or off the floor (SummonLeadFloorOk), nor while a rescue teleport is on. True when it set the summon.
 inline bool SummonToOtherPartLead(Run& r, const Facts& f, std::string& order)
 {
-    if (!f.leadAlive || r.state != State::Running || r.strandOn) // a rescue in flight sends its own summons
+    if (!f.leadAlive || r.state != State::Running || r.strandOn || r.strandDue) // a rescue on or due sends its own summons
         return false;
     const MemberFact* pick = nullptr;
     for (const MemberFact& m : f.members)
