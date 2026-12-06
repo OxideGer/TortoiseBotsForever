@@ -1388,7 +1388,7 @@ public:
     bool craftToolsAlways;
     bool guildOrderBankGold;
     bool guildOrderPlayerBuy;
-    bool guildOrderPlayerFarm;
+    uint32_t guildOrderPlayerFarm;
     bool guildOrderSubOrders;
     uint32_t guildOrderSubOrderDepth;
     // Guild bank access for guild bots: every bot in a guild with a real

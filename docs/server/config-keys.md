@@ -659,7 +659,7 @@ relates_to:
 | `AiPlayerbot.CraftToolsAlways` | `1` | bool | yes | `ai/playerbot/strategy/values/ItemUsageValue.cpp` |
 | `AiPlayerbot.GuildOrderBankGold` | `1` | bool | yes | `forever/src/host/TbHostGuildOrders.cpp` |
 | `AiPlayerbot.GuildOrderPlayerBuy` | `0` | bool | yes | `forever/src/host/TbAddonOrders.cpp` |
-| `AiPlayerbot.GuildOrderPlayerFarm` | `0` | bool | yes | `forever/src/host/TbAddonOrders.cpp` |
+| `AiPlayerbot.GuildOrderPlayerFarm` | `1` | int | yes | `forever/src/host/TbAddonOrders.cpp`, `forever/src/host/TbHostGuildOrderRead.cpp` |
 | `AiPlayerbot.GuildOrderSubOrders` | `1` | bool | yes | `forever/src/host/TbHostGuildOrders.cpp` |
 | `AiPlayerbot.GuildOrderSubOrderDepth` | `3` | int | yes | the config accessor (`PlayerbotAIConfig.cpp:1445`) |
 | `AiPlayerbot.GuildOrderBotRank` | `1` | bool | no | **not wired** — nothing in the Forever build reads it |

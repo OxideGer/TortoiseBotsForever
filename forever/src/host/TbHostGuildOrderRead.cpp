@@ -30,6 +30,8 @@
 #include "playerbot/GuildOrderEnchants.h"
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/GuildOrderPlayerBuyPolicy.h"
 #include "PlayerbotAIStorage.h"
 #include "runtime/GuildOrderCategoryPolicy.h"
 #include "runtime/GuildOrderEnchantPolicy.h"
@@ -737,6 +739,10 @@ bool HandleSearch(ChatHandler* handler, Words const& words, Player* sender)
         OrderItemFacts const facts{ row.material, row.craftable, row.sources };
         if (!OrderSearchShows(type, facts))
             continue;
+        // Items the server's Farm mode does not take stay out of a Farm search.
+        if (type == OrderType::Farm && !PlayerFarmItemAllowed(
+                PlayerFarmModeFrom(sPlayerbotAIConfig.guildOrderPlayerFarm), row.sources))
+            continue;
         if (!queryWords.empty() && !SearchNameMatches(row.lower, queryWords))
             continue;
         Hit hit;
@@ -1283,6 +1289,12 @@ bool HandleSteps(ChatHandler* handler, Words const& words, Player* sender)
 }
 
 } // namespace
+
+uint8_t ItemSources(uint32_t itemId)
+{
+    ItemRow const* row = IndexedItem(itemId);
+    return row ? row->sources : 0;
+}
 
 bool IsReadVerb(std::string const& sub)
 {

@@ -1693,8 +1693,8 @@ AiPlayerbot.GuildOrderBankGold = 1
 # AiPlayerbot.GuildOrderPlayerBuy  (bool, PlayerbotAIConfig.cpp:1442)
 AiPlayerbot.GuildOrderPlayerBuy = 0
 
-# AiPlayerbot.GuildOrderPlayerFarm  (bool, PlayerbotAIConfig.cpp:1443)
-AiPlayerbot.GuildOrderPlayerFarm = 0
+# AiPlayerbot.GuildOrderPlayerFarm  (int, PlayerbotAIConfig.cpp:1443)
+AiPlayerbot.GuildOrderPlayerFarm = 1
 
 # AiPlayerbot.GuildOrderSubOrders  (bool, PlayerbotAIConfig.cpp:1444)
 AiPlayerbot.GuildOrderSubOrders = 1

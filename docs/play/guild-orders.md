@@ -57,7 +57,7 @@ Farm-zone travel works for a bot while the order runs: it walks to the planned z
 
 ## Buy orders
 
-Farm orders are off by default for now: bots do not yet finish every farm order reliably, so a server owner turns them on with [`AiPlayerbot.GuildOrderPlayerFarm`](../server/settings/guild-orders.md#aiplayerbotguildorderplayerfarm). While they are off the addon offers Craft and Enchant orders only.
+Farm orders take herbs and ore for now: bots finish those reliably, while farming creature drops and skins (cloth, leather) is still being reworked. A Farm search lists only herb and ore items, and a Farm order for anything else is refused with a short reason. A server owner can change this with [`AiPlayerbot.GuildOrderPlayerFarm`](../server/settings/guild-orders.md#aiplayerbotguildorderplayerfarm) (`0` no Farm orders, `2` everything).
 
 A Buy order buys the item on the auction house instead of farming or crafting it. It is off by default because the guild pays real gold: a server owner turns it on with [`AiPlayerbot.GuildOrderPlayerBuy`](../server/settings/guild-orders.md#aiplayerbotguildorderplayerbuy) and a config reload (or restart).
 

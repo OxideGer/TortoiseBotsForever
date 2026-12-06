@@ -74,10 +74,21 @@ bool PlayerBuyAllowed()
         sPlayerbotAIConfig.guildOrderPlayerBuy);
 }
 
+GuildOrders::PlayerFarmMode FarmMode()
+{
+    return GuildOrders::PlayerFarmModeFrom(sPlayerbotAIConfig.guildOrderPlayerFarm);
+}
+
+// Any Farm order at all: the addon offers Farm while this holds.
 bool PlayerFarmAllowed()
 {
-    return !GuildOrders::PlayerFarmOrderRefused(GuildOrders::OrderType::Farm,
-        sPlayerbotAIConfig.guildOrderPlayerFarm);
+    return FarmMode() != GuildOrders::PlayerFarmMode::Off;
+}
+
+// This item, under the server's Farm mode.
+bool PlayerFarmItemAllowed(std::uint32_t itemId)
+{
+    return GuildOrders::PlayerFarmItemAllowed(FarmMode(), h3::guild_read::ItemSources(itemId));
 }
 
 // The `.tb` reply grammar goes through ChatHandler::SendSysMessage (TbH3.cpp
@@ -599,9 +610,9 @@ void HandleCreate(Player* requester, std::string_view tail)
         addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), GuildOrders::PlayerBuyRefusal());
         return;
     }
-    if (args.kind == "farm" && !PlayerFarmAllowed())
+    if (args.kind == "farm" && !PlayerFarmItemAllowed(args.itemId))
     {
-        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal(FarmMode()));
         return;
     }
     if (args.kind != "farm" && args.kind != "craft" && args.kind != "buy")
@@ -717,9 +728,9 @@ void HandlePreview(Player* requester, std::string_view tail)
         addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), GuildOrders::PlayerBuyRefusal());
         return;
     }
-    if (args.kind == "farm" && !PlayerFarmAllowed())
+    if (args.kind == "farm" && !PlayerFarmItemAllowed(args.itemId))
     {
-        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal(FarmMode()));
         return;
     }
     if (args.kind != "farm" && args.kind != "craft" && args.kind != "buy")
@@ -804,7 +815,7 @@ void HandleSearch(Player* requester, std::string const& tailAfterSearch)
     }
     if (kind == "farm" && !PlayerFarmAllowed())
     {
-        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal(FarmMode()));
         return;
     }
     if (kind != "farm" && kind != "craft" && kind != "buy" && kind != "enchant")
@@ -898,6 +909,8 @@ void AppendDynamicOrderCaps(std::vector<std::string>& caps)
         caps.push_back(GuildOrders::PlayerBuyCapToken());
     if (PlayerFarmAllowed())
         caps.push_back(GuildOrders::PlayerFarmCapToken());
+    if (FarmMode() == GuildOrders::PlayerFarmMode::Nodes)
+        caps.push_back(GuildOrders::PlayerFarmNodesCapToken());
 }
 
 } // namespace addonorders

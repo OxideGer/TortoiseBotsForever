@@ -39,15 +39,23 @@ int main()
     CHECK(std::string(PlayerBuyCapToken()).find('|') == std::string::npos);
     CHECK(std::string(PlayerBuyCapToken()).find(',') == std::string::npos);
 
-    // Farm orders are off by default; only Farm is gated by it.
-    CHECK(PlayerFarmOrderRefused(OrderType::Farm, false));
-    CHECK(!PlayerFarmOrderRefused(OrderType::Farm, true));
-    CHECK(!PlayerFarmOrderRefused(OrderType::Craft, false));
-    CHECK(!PlayerFarmOrderRefused(OrderType::Buy, false));
+    // Farm mode: herbs and ore by default; only Farm orders are gated.
+    CHECK(PlayerFarmModeFrom(0) == PlayerFarmMode::Off);
+    CHECK(PlayerFarmModeFrom(1) == PlayerFarmMode::Nodes);
+    CHECK(PlayerFarmModeFrom(7) == PlayerFarmMode::All);
+    CHECK(!PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Nodes, SourceHerb));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Nodes, SourceOre | SourceDrop));
+    CHECK(PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Nodes, SourceDrop));
+    CHECK(PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Nodes, SourceSkin));
+    CHECK(PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Nodes, 0));
+    CHECK(PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::Off, SourceHerb));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Farm, PlayerFarmMode::All, SourceDrop));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Craft, PlayerFarmMode::Off, 0));
+    CHECK(std::string(PlayerFarmRefusal(PlayerFarmMode::Nodes)).find('|') == std::string::npos);
     CHECK(std::string(PlayerFarmRefusalCode()) == "farm-disabled");
     CHECK(!ParseReason(PlayerFarmRefusalCode(), reason));
-    CHECK(std::string(PlayerFarmRefusal()).find('|') == std::string::npos);
     CHECK(std::string(PlayerFarmCapToken()) == "guild-order-farm");
+    CHECK(std::string(PlayerFarmNodesCapToken()) == "guild-order-farm-nodes");
     CHECK(std::string(PlayerFarmCapToken()).find(',') == std::string::npos);
 
     if (failures == 0)
