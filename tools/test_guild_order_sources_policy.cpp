@@ -307,33 +307,50 @@ int main()
         CHECK(FarmZoneBefore(rejected, seaAccepted));
     }
 
-    // A lower zone is safer ground for the same item, so it ranks before a
-    // fitting zone higher up even when that one is nearer; an unknown level
-    // never wins the key.
+    // The zone nearest the bot ranks before a lower-level one across the
+    // continent: the leg walks while the order clock runs. This was the wave-B
+    // bug: a level 30 bot in Thousand Needles was planned to Darkshore
+    // (level 15) for Briarthorn though a spawn stood 6,609 yd away, and a
+    // level 24 bot in Ashenvale was planned to Darkshore to mine copper
+    // standing 37 yd from it (2,298 yd to the nearest Darkshore copper).
     {
-        FarmZone lowSafe;
-        lowSafe.zoneId = 60;
-        lowSafe.onBotMap = true;
-        lowSafe.distanceSq = 1000000.0f;
-        lowSafe.zoneLevel = 10;
-        lowSafe.safe = true;
-        FarmZone highSafe = lowSafe;
-        highSafe.zoneId = 61;
-        highSafe.distanceSq = 25.0f;
-        highSafe.zoneLevel = 25;
-        highSafe.safe = true;
+        FarmZone farLow;
+        farLow.zoneId = 148; // Darkshore, level 15, nearest Briarthorn 10,537 yd
+        farLow.onBotMap = true;
+        farLow.distanceSq = 10537.0f * 10537.0f;
+        farLow.zoneLevel = 15;
+        farLow.safe = true;
+        farLow.reachable = true;
+        FarmZone nearHigher = farLow;
+        nearHigher.zoneId = 17; // the nearer level-16 ground in this fixture
+        nearHigher.distanceSq = 6609.0f * 6609.0f;
+        nearHigher.zoneLevel = 16;
 
-        std::vector<FarmZone> order { highSafe, lowSafe };
-        std::sort(order.begin(), order.end(), FarmZoneBefore);
-        CHECK(order[0].zoneId == 60);
-        CHECK(FarmZoneBefore(lowSafe, highSafe));
-        CHECK(!FarmZoneBefore(highSafe, lowSafe));
+        CHECK(FarmZoneBefore(nearHigher, farLow));
+        CHECK(!FarmZoneBefore(farLow, nearHigher));
 
-        FarmZone unknown = lowSafe;
+        // The other wave-B shape: the bot stands in Ashenvale beside copper,
+        // and the lower-level Darkshore zone used to outrank it.
+        FarmZone nearSpot = nearHigher;
+        nearSpot.zoneId = 331; // Ashenvale, level 24, spawn 37 yd away
+        nearSpot.distanceSq = 37.0f * 37.0f;
+        nearSpot.zoneLevel = 24;
+        FarmZone farLowSafe = farLow;
+        farLowSafe.distanceSq = 2298.0f * 2298.0f;
+        CHECK(FarmZoneBefore(nearSpot, farLowSafe));
+        CHECK(!FarmZoneBefore(farLowSafe, nearSpot));
+
+        // Equally near, the lower-level ground wins; an unknown level never
+        // wins that key.
+        farLow.distanceSq = nearHigher.distanceSq;
+        CHECK(FarmZoneBefore(farLow, nearHigher));
+        CHECK(!FarmZoneBefore(nearHigher, farLow));
+
+        FarmZone unknown = nearHigher;
         unknown.zoneId = 62;
         unknown.zoneLevel = 0;
-        CHECK(FarmZoneBefore(lowSafe, unknown));
-        CHECK(!FarmZoneBefore(unknown, lowSafe));
+        CHECK(FarmZoneBefore(nearHigher, unknown));
+        CHECK(!FarmZoneBefore(unknown, nearHigher));
     }
 
     // Two servable zones: the near one is picked even though the far one is
@@ -464,13 +481,20 @@ int main()
         CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 18, false }, { 19, false } }, 22));
         CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 30, false }, { 32, false }, { 20, false } }, 22));
         CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{}, 22));
-        // The best spot score ranks two usable zones before the distance does.
+        // Two zones equally close: the richer spot (its own walk included)
+        // ranks first. A richer camp 632 yd out no longer outranks the one at
+        // hand: the zone distance decides before the yield.
         FarmZone nearPoor;
         nearPoor.zoneId = 1; nearPoor.onBotMap = true; nearPoor.reachable = true; nearPoor.safe = true;
         nearPoor.distanceSq = 100.0f; nearPoor.spotScore = 0.3f;
-        FarmZone farRich = nearPoor;
-        farRich.zoneId = 2; farRich.distanceSq = 400000.0f; farRich.spotScore = 1.1f;
-        CHECK(FarmZoneBefore(farRich, nearPoor));
+        FarmZone nearRich = nearPoor;
+        nearRich.zoneId = 2; nearRich.spotScore = 1.1f;
+        CHECK(FarmZoneBefore(nearRich, nearPoor));
+        CHECK(!FarmZoneBefore(nearPoor, nearRich));
+        FarmZone farRich = nearRich;
+        farRich.zoneId = 3; farRich.distanceSq = 400000.0f;
+        CHECK(FarmZoneBefore(nearPoor, farRich));
+        CHECK(!FarmZoneBefore(farRich, nearPoor));
     }
 
     if (failures == 0)
