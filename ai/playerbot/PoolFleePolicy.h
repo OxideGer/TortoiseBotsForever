@@ -125,11 +125,12 @@ namespace ai
     }
 
     // A flee to a group member the pack veto refused is not read again for this long (the path query runs once a second
-    // while the bot is hit, not every tick). noRefusalMs == 0 means none remembered.
+    // while the bot is hit, not every tick). The refusal belongs to that member: another member picked meanwhile is read at
+    // once. refusedMs == 0 means none remembered.
     constexpr std::uint32_t kPoolFleeMemberBackoffMs = 1000;
-    inline bool PoolFleeMemberBackedOff(std::uint32_t refusedMs, std::uint32_t nowMs)
+    inline bool PoolFleeMemberBackedOff(std::uint32_t refusedMs, std::uint32_t nowMs, std::uint64_t refusedKey, std::uint64_t memberKey)
     {
-        return refusedMs != 0 && std::uint32_t(nowMs - refusedMs) < kPoolFleeMemberBackoffMs;
+        return refusedMs != 0 && refusedKey == memberKey && std::uint32_t(nowMs - refusedMs) < kPoolFleeMemberBackoffMs;
     }
 
     // A mob too far for one step to bring the bot into its radius is not

@@ -86,6 +86,7 @@ namespace ai
             lastSpreadStepMs = other.lastSpreadStepMs;
             fleeNoSpotMs = other.fleeNoSpotMs;
             memberFleeRefusedMs = other.memberFleeRefusedMs;
+            memberFleeRefusedKey = other.memberFleeRefusedKey;
             moveFailReason = other.moveFailReason;
             movePathType = other.movePathType;
             positionMoveFailMs = other.positionMoveFailMs;
@@ -123,6 +124,7 @@ namespace ai
             lastSpreadStepMs = 0;
             fleeNoSpotMs = 0;
             memberFleeRefusedMs = 0;
+            memberFleeRefusedKey = 0;
             lastMoveShort = WorldPosition();
             nextTeleport = 0;
             moveFailReason = 0;
@@ -165,6 +167,7 @@ namespace ai
         // WorldTimer ms of the last flee to a group member the pack veto refused (#947, PoolFleePolicy.h PoolFleeMemberBackedOff): the path
         // check is not repeated every tick while the bot is hit. 0 = none.
         uint32 memberFleeRefusedMs = 0;
+        uint64 memberFleeRefusedKey = 0; // the refused member (a guid key): another member is read at once
         TravelPath lastPath;
         // What the last long-route rebuild was asked and produced (TravelRouteCachePolicy.h):
         // lets ResolveMovePath keep a partial route for a few seconds instead of rebuilding

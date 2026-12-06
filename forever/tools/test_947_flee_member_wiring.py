@@ -44,7 +44,8 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("fleeTarget = nullptr;", flee[walk:near])
         self.assertIn("instanceMap->IsDungeon()", flee[:near])
         # r2: the path check is throttled after a refusal, sleepers are picked by the walk's length, the path is read to the member.
-        self.assertIn("ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs)", flee[:walk])
+        self.assertIn("ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs, fleeMovement.memberFleeRefusedKey,", flee[:walk])
+        self.assertIn("memberVeto->Saturated() ||", flee[:near])
         self.assertIn("fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;", flee[walk:near])
         self.assertIn("ai::PoolFleeWalkLength(pathPoints,", flee[:walk])
         self.assertLess(flee.index("ai::PoolFleeWalkLength("), flee.index("memberVetoStore.emplace("))

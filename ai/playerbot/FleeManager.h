@@ -39,6 +39,8 @@ namespace ai
     public:
         IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> const& units, Unit* ignore, float stepLength);
         bool Wakes(float x, float y) const;
+        // The sleeper table filled up: sleepers past the cap were not read, so a veto that found nothing is no proof of a clear way.
+        bool Saturated() const { return count >= kMaxSleepers; }
 
     private:
         struct Sleeper { Unit* unit; float radius; float toBot; };

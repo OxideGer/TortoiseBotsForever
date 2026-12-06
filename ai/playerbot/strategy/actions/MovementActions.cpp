@@ -4128,7 +4128,8 @@ bool MovementAction::Flee(Unit *target)
     {
         // A flee to a member the veto refused a moment ago is not read again: no path query every tick while the bot is hit and the
         // step-away finds nothing either.
-        if (ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs))
+        if (ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs, fleeMovement.memberFleeRefusedKey,
+                tbhost::GuidKey(fleeTarget->GetGUID())))
             fleeTarget = nullptr;
     }
     if (fleeTarget && instanceMap && instanceMap->IsDungeon())
@@ -4144,11 +4145,13 @@ bool MovementAction::Flee(Unit *target)
         float const walkYd = ai::PoolFleeWalkLength(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY);
         memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, walkYd);
         memberVeto = &*memberVetoStore;
-        if (ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
+        // A full sleeper table (the veto keeps 16) may have dropped a pack beside the way: nothing found then is no proof, the way is refused.
+        if (memberVeto->Saturated() || ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
                 [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
         {
-            fleeTarget = nullptr;
             fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;
+            fleeMovement.memberFleeRefusedKey = tbhost::GuidKey(fleeTarget->GetGUID());
+            fleeTarget = nullptr;
         }
     }
 

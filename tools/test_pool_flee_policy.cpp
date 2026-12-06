@@ -186,9 +186,10 @@ int main()
 
     // #947 r2 L1: a refused flee to a member is not read again for a second.
     {
-        CHECK(!PoolFleeMemberBackedOff(0, 5000));
-        CHECK(PoolFleeMemberBackedOff(5000, 5400));
-        CHECK(!PoolFleeMemberBackedOff(5000, 6000));
+        CHECK(!PoolFleeMemberBackedOff(0, 5000, 7, 7));
+        CHECK(PoolFleeMemberBackedOff(5000, 5400, 7, 7));
+        CHECK(!PoolFleeMemberBackedOff(5000, 6000, 7, 7));
+        CHECK(!PoolFleeMemberBackedOff(5000, 5400, 7, 8));   // another member is read at once
         std::cout << "  [PASS] a refused member flee is backed off\n";
     }
 
