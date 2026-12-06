@@ -205,6 +205,20 @@ namespace ai
         return keyOn && !(holdBeforePacks && inDungeon);
     }
 
+    // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
+    // a bot that has closed in over the last kOwnerClosingWindowMs is walking fine and is left alone, and a follower of a player-led run in a
+    // dungeon is never brought over such a distance (the teleport would skip the corridor and its packs between pulls).
+    constexpr std::uint32_t kOwnerClosingWindowMs = 5000;
+    constexpr float kOwnerClosingYd = 2.0f;
+    inline bool OwnerClosingIn(float gapNowYd, float gapThenYd)
+    {
+        return gapThenYd - gapNowYd > kOwnerClosingYd;
+    }
+    inline bool OwnerCatchUpFarAllowed(bool inDungeon, OwnerRunRole role, bool closingIn)
+    {
+        return !closingIn && !(inDungeon && role == OwnerRunRole::PlayerLedMember);
+    }
+
     // A route probe is a navmesh query, so a bot asks only when it has a reason: the player is well away and on another level, or the
     // bot's own last plain move found no route.
     constexpr float kOwnerProbeMinGapYd = 8.0f;
@@ -263,6 +277,9 @@ namespace ai
         std::uint32_t joinStepMs = 0;     // the step it joined his way at: reached on the navmesh route the probe found, not on a straight line
         std::uint32_t probeMs = 0;        // the next route probe is not before this
         std::uint8_t noRoute = 0;         // probes running that found no walking route to him
+        std::uint32_t gapRefMs = 0;       // the gap to him was last sampled for the closing-in test at this time (0: not yet)
+        float gapRef = 0.0f;              // ... and it was this
+        bool closingIn = false;           // the gap fell over the last window
 
         void ResetWalk()
         {
@@ -278,6 +295,9 @@ namespace ai
             ResetWalk();
             catchUp = CatchUpState();
             probeMs = 0;
+            gapRefMs = 0;
+            gapRef = 0.0f;
+            closingIn = false;
             ownerKey = 0;
             mapId = 0xFFFFFFFFu;
             instanceId = 0xFFFFFFFFu;

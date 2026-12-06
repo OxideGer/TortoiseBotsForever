@@ -1146,11 +1146,12 @@ void PlayerbotAI::UpdateOwnerSteps()
         return;
     }
 
+    OwnerRunRole runRole = OwnerRunRole::None;
     Unit* followTarget = aiObjectContext->GetValue<Unit*>("follow target")->Get();
     Player* owner = followTarget && followTarget != bot && IsRealPlayer(followTarget) ? followTarget->ToPlayer() : nullptr;
     if (!owner || !owner->IsInWorld() || owner->GetGroup() != group || owner->FindMap() != map ||
         !HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
-        !OwnerFollowRoleAllowed(TortoiseBots::run::RunRoleOf(bot)))
+        !OwnerFollowRoleAllowed(runRole = TortoiseBots::run::RunRoleOf(bot)))
     {
         ownerSteps.Reset();
         return;
@@ -1249,10 +1250,19 @@ void PlayerbotAI::UpdateOwnerSteps()
     if (catchUpOn)
     {
         bool const ownerSettled = !ownerGone && !carried(owner) && !owner->IsInCombat() && !owner->IsFalling();
-        bool const eligible = ownerSettled && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() &&
+        bool eligible = ownerSettled && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() &&
             !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping() &&
             // A movement ban (a run's revive hold, a root, a stun, a fear) means someone else owns the bot: no looks count.
             CanMove();
+        // The far rule's limits: not while the bot closes in, never in a dungeon for a player-led run's follower.
+        if (nowMs - ownerSteps.gapRefMs >= kOwnerClosingWindowMs)
+        {
+            ownerSteps.closingIn = ownerSteps.gapRefMs != 0 && OwnerClosingIn(gap, ownerSteps.gapRef);
+            ownerSteps.gapRef = gap;
+            ownerSteps.gapRefMs = nowMs ? nowMs : 1;
+        }
+        if (gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed(inDungeon, runRole, ownerSteps.closingIn))
+            eligible = false;
         if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
             CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
         {

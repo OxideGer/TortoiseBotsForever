@@ -249,6 +249,40 @@ static void TestCatchUpWantedKeepsToTheHoldBeforePacks()
     CHECK(!OwnerCatchUpWanted(false, false, false));
 }
 
+// Round 2 (review LOW 4): the over-100-yd rule is Karrz's; ours limit it. The policy alone brings a bot that walks closer from 900 yd; the
+// glue's gate (eligible = false while it closes in, or in a dungeon for a player-led follower) resets the count, so no teleport.
+static void TestFarRuleLimits()
+{
+    CHECK(OwnerClosingIn(140.f, 160.f));                           // 20 yd closer over the window
+    CHECK(!OwnerClosingIn(150.f, 150.f));                          // standing
+    CHECK(!OwnerClosingIn(155.f, 150.f));                          // falling behind
+    CHECK(OwnerCatchUpFarAllowed(false, OwnerRunRole::None, false));
+    CHECK(!OwnerCatchUpFarAllowed(false, OwnerRunRole::None, true));                    // closing in
+    CHECK(!OwnerCatchUpFarAllowed(true, OwnerRunRole::PlayerLedMember, false));         // player-led dungeon
+    CHECK(OwnerCatchUpFarAllowed(true, OwnerRunRole::None, false));                     // free follow in a dungeon keeps the rule
+
+    // The glue: a bot closing in from 150 yd (4 yd/s) never counts (eligible false each look), and brings nothing in 40 looks.
+    CatchUpState st;
+    uint32_t t = 1000u;
+    float gap = 150.f;
+    bool brought = false;
+    for (int i = 0; i < 40; ++i, t += kCatchUpCheckMs, gap -= 4.f)
+    {
+        bool const closing = OwnerClosingIn(gap, gap + 20.f);   // fell 20 yd over the last window
+        bool eligible = true;
+        if (gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed(false, OwnerRunRole::None, closing))
+            eligible = false;
+        brought = brought || CatchUpUpdate(st, eligible, false, gap, 0.f, t);
+    }
+    CHECK(!brought);
+    // The same bot standing at 150 yd is brought after 15 looks.
+    CatchUpState st2;
+    t = 1000u;
+    for (int i = 0; i < kCatchUpStrikes; ++i, t += kCatchUpCheckMs)
+        brought = CatchUpUpdate(st2, true, false, 150.f, 0.f, t);
+    CHECK(brought);
+}
+
 static void TestProbeNeedsAReason()
 {
     CHECK(OwnerProbeWanted(20.f, 6.f, false));      // well away and above him
@@ -368,6 +402,7 @@ int main()
     TestWantedKeepsToTheHoldBeforePacks();
     TestCatchUpWantedKeepsToTheHoldBeforePacks();
     TestProbeNeedsAReason();
+    TestFarRuleLimits();
     TestRouteMissing();
     TestProbeWorth();
     TestChainClimbFromTheFloor();

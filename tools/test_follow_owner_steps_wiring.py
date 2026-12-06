@@ -55,7 +55,7 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         # a real player only, in the bot's group, with the follow strategy on, and a bot-led run keeps its own summons
         self.assertIn("IsRealPlayer(followTarget)", step)
         self.assertIn("HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT)", step)
-        self.assertIn("OwnerFollowRoleAllowed(TortoiseBots::run::RunRoleOf(bot))", step)
+        self.assertIn("OwnerFollowRoleAllowed(runRole = TortoiseBots::run::RunRoleOf(bot))", step)
         # his jumps are recorded with the falling flag, off his feet forgets the way
         self.assertIn("TrailRecord(ownerSteps.trail,", step)
         self.assertIn("owner->IsFalling()", step)
@@ -73,6 +73,9 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         # the catch-up keeps to the hold-before-packs follow like the walk, and the probe has a reason
         self.assertIn("OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon)", step)
         self.assertIn("OwnerProbeWanted(gap,", step)
+        # the far rule's limits: closing in, and a player-led follower in a dungeon
+        self.assertIn("OwnerCatchUpFarAllowed(inDungeon, runRole, ownerSteps.closingIn)", step)
+        self.assertIn("OwnerClosingIn(gap, ownerSteps.gapRef)", step)
         # no catch-up while he swims or flies (the owner's carried test covers water and flight)
         self.assertIn("p->IsInWater() || p->IsFlying()", step)
         self.assertIn("OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,", step)
