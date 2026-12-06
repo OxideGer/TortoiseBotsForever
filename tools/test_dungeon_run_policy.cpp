@@ -36938,6 +36938,11 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
         CHECK(r.note.rfind("patrol pull:", 0) == 0);
         CHECK(r.note.find("approaching") == std::string::npos);
         CHECK(r.standPullAwayWhy.find("0x0000000000000064 away") != std::string::npos);
+        // r10: in a fight StandPullAwayWait decides nothing, so the capture keeps no stale reason.
+        Facts fight = f;
+        fight.anyInCombat = true;
+        CHECK(!StandPullAwayWait(r, fight, kTickMs));
+        CHECK(r.standPullAwayWhy.empty());
     }
     // Nothing of the pack alive away and nothing listed: the gate's own wait at the stand, never 'pack cleared' unseen;
     // once the 600 s are spent the row approaches the point (no new pause).
@@ -36953,12 +36958,36 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
         Tick(r, none);
         CHECK(r.state == State::Running && Approached(r));
     }
-    // A unit of the pack in shot while the point is out of sight: the gate's stand pull fires on it.
+    // A unit of the pack in shot while the point is out of sight: the gate's stand pull fires on it. The glue reads the
+    // row's creatures at the stand while the point is unseen (TbRunFactsPure UnseenStandPullRead, #942 r10; pinned in
+    // forever/tools/test_run_facts.cpp), so f.units carries it with f.seen false.
     {
         Facts inShot = f;
         inShot.units = {PatrolUnit(9, 14750, 22.0f, 100)};
+        inShot.standPatrols = {inShot.units.front()};
         Run r = Start(&plan, 1);
         CHECK(Tick(r, inShot) == "pullback 9");
+    }
+    // Nothing of the pack in shot, a unit of the own formation known out of shot (the glue's unseen read fills
+    // packNearestLeft with its formation): the bounded wait (two loops, 180 s), then the row's pull goes out on it where
+    // it walks; no pause.
+    {
+        Facts known = f;
+        known.packClearRepulls = 3;
+        known.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        known.packNearestLeft.x = -12236.3f;
+        known.packNearestLeft.y = -1487.0f;
+        Run r = Start(&plan, 1);
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < kStandPullWaitMs)
+        {
+            order = Tick(r, known);
+            ms += kTickMs;
+        }
+        CHECK(r.state == State::Running && r.step == 1 && order == "pullback 68");
+        CHECK(ms == 2 * kPatrolPullCycleMs + kTickMs);
+        CHECK(Has(r.note, "pulling 11368 0x0000000000000044 where it walks"));
     }
     // The lead bot off the stand (past kHoldReturnYd): the approach as before.
     {
@@ -37019,6 +37048,32 @@ static void TestStandPullAwayWaitOwnFormationDecides()
         CHECK(Tick(r, f).empty());
         CHECK(r.step == 1 && r.state == State::Running);
         CHECK(r.note == "patrol pull: the pack's formation 0x0000000000000064 is alive out of sight: waiting at the stand for it to come round");
+    }
+    // #942 r10: a member listed and closed for any other reason (out of reach) still stands in the read: its formation is
+    // listed, the row does not wait for it (the pre-r9 clear).
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.standPatrols.clear();
+        f.standPullOwnAlive = {100};
+        r.unreachable.insert(9);
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 2);
+        CHECK(r.note == "pack skipped, not cleared: 1 units out of reach");
+    }
+    // The same member read as residue (past the radius, in the band) and out of reach: closed for the residue pull, yet
+    // its formation is listed: the row clears as before r9 (r9 waited for the formation, then paused at 600 s).
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.standPatrols.clear();
+        f.packResidue = f.units;
+        f.units.clear();
+        f.standPullOwnAlive = {100};
+        r.unreachable.insert(9);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 2);
+        CHECK(Has(r.note, "pack cleared"));
     }
 }
 
