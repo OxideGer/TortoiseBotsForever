@@ -211,6 +211,8 @@ constexpr std::uint32_t kWalkTries = 3;           // ... at most this often, the
 constexpr float kTooFarLegYd = 120.0f;            // a move refused too-far (ReactDistance) goes out in legs this long ...
 constexpr std::uint32_t kMaxTooFarLegs = 16;      // ... at most this many per walk (Windhorn Canyon step 1179: the way
                                                   // round the terrace took more than 6), then the refusal pauses as before
+constexpr std::uint32_t kMaxPlanLegs = 4;         // ... of which at most this many are the plan's own earlier points (a straight-line pick can go back and forth)
+constexpr std::uint32_t kPlanLegBackSteps = 64;  // the plan rows a too-far leg without a navmesh path looks back through (PlanLegBack)
 constexpr float kLegProgressYd = 5.0f;            // a leg stalled after this much way toward it is done (else: a stall)
 constexpr float kLegRepeatYd = 3.0f;              // a next leg ending this close to any earlier leg's end is not sent (the pause)
 constexpr float kWalkProgressYd = 2.0f;
@@ -2983,6 +2985,7 @@ struct Run
     float legBestYd = 0.0f;
     float legStartYd = 0.0f; // the lead bot's distance to the leg when it went out
     std::uint32_t walkLegs = 0;
+    std::uint32_t walkPlanLegs = 0; // how many of those legs were the plan's own earlier points (PlanLegBack); only read while walkLegs > 0
     // A walk whose core path swims after leaving the lead bot's own water goes in dry legs first
     // (DryWalkWanted, DryLegTaken): how many this walk sent. A fresh walk clears it.
     std::uint32_t walkDryLegs = 0;
@@ -11747,11 +11750,12 @@ inline float WalkGoalZ(const Facts& f, float x, float y, float z)
 // pool can be a 300 yd walk round its rim (Blackfathom Deeps step 291 live 12-06: the lead bot walked the rim in loops, the
 // stuck pause came 145 yd out, and a member drowned following it under water). The walk goes out once as the straight
 // `direct` move, which swims the line (the swim rule) within the direct step's reach (StallDirectFits); the step's
-// own stall retries and pause stand after it.
+// own stall retries and pause stand after it. Not while a too-far leg is under way (Run::legOn, #951): the lead bot is then walking
+// to the leg on purpose, away from the point if the route winds, and a leg is no walk to the wet point.
 constexpr float kSwimAwayYd = 6.0f;
 inline bool SwimWalkWentAway(const Run& r, const Facts& f, float x, float y, float z, bool direct, float dist)
 {
-    if (direct || r.swimDirectTried || !f.swim || f.leadInWater || f.anyInCombat || f.leadInCombat || !r.plan ||
+    if (direct || r.swimDirectTried || r.legOn || !f.swim || f.leadInWater || f.anyInCombat || f.leadInCombat || !r.plan ||
         r.swimWalkStep != r.step || r.step >= r.plan->steps.size())
         return false;
     const PlanStep& s = r.plan->steps[r.step];
@@ -11932,6 +11936,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             {
                 r.walkPartialSeenAtLastResend = r.walkPartialSeen; // one extra try per answer: a refused resend cannot loop
                 r.walkStillMs = 0;
+                r.legOn = false; // the walk's own point goes out again: no leg is under way
                 order = MoveOrder(x, y, goalZ, direct);
                 return false;
             }
@@ -11953,6 +11958,9 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         }
         ++r.walkTries;
         r.walkStillMs = 0;
+        // The retry re-sends the walk's own point: a leg that stalled is over (a refusal cuts a new one), so a swim
+        // walk's straight move is not held off for the rest of the walk (SwimWalkWentAway gates on legOn).
+        r.legOn = false;
         order = MoveOrder(x, y, goalZ, direct);
     }
     return false;
@@ -16479,7 +16487,7 @@ inline bool DryWalkOrder(const Run& r, const Facts& f, const std::string& order,
 // stands at the leg (or stalls on its way) WalkTo sends that point again. True: taken
 // (the refusal is handled); false: the refusal goes on as before (OrderRefused).
 inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz, bool accepted,
-    const std::string& legAnswer)
+    const std::string& legAnswer, bool fromPlan = false)
 {
     if (!accepted)
     {
@@ -16488,7 +16496,11 @@ inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz,
         return false;
     }
     StartLeg(r, f, lx, ly, lz);
+    if (r.walkLegs == 0)
+        r.walkPlanLegs = 0;
     ++r.walkLegs;
+    if (fromPlan)
+        ++r.walkPlanLegs;
     r.note = "the move to " + Num(r.walkX) + " " + Num(r.walkY) + " " + Num(r.walkZ) +
         " is beyond the lead bot's reach: walking a leg of the way first, to " + Num(lx) + " " + Num(ly) + " " + Num(lz) +
         " (leg " + std::to_string(r.walkLegs) + ")";
@@ -16657,6 +16669,80 @@ inline bool PickSafeLeg(const std::vector<PathPoint>& path, float maxYd, const s
             return true;
     }
     return false;
+}
+
+// The longest a leg of a move refused too-far goes: kTooFarLegYd, and never more than ReactDistance - 10 yd (the
+// judge measures the straight 3D line, which is never longer than the way along the path). 0: no leg can be cut
+// (ReactDistance of 10 yd or less).
+inline float TooFarLegMaxYd(float reactDistance)
+{
+    float const reach = reactDistance - 10.0f;
+    float const cap = reach < kTooFarLegYd ? reach : kTooFarLegYd;
+    return cap > 0.0f ? cap : 0.0f;
+}
+
+// Blackfathom Deeps step 291 (#951): the lead bot stood about 155 yd from the swim point and the run paused on
+// 'too-far' because no leg was ever cut (TooFarLegWanted had no glue). When the navmesh gives no usable path to
+// the point (a wet way, a partial path, a shortcut) the legs are the plan's own earlier move points walked back in
+// order: the last move row BEFORE the current step that lies within maxYd of the lead bot (from the step's index
+// down, at most kPlanLegBackSteps rows) and is nearer to the walk's point than the lead bot is by at least
+// kLegProgressYd, on dry ground (a row in liquid is skipped), with no living hostile within kHopPullYd of it (as PickSafeLeg for a path's leg). The leg is a point the run
+// has already walked or is about to walk, never a hostile's pull point: move rows only. False when no row qualifies.
+inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y,
+    float& z)
+{
+    if (!r.plan || maxYd <= 0.0f)
+        return false;
+    float const toGoal = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkGoalZ);
+    std::size_t i = r.step < r.plan->steps.size() ? r.step : r.plan->steps.size();
+    std::size_t scanned = 0;
+    while (i > 0 && scanned < kPlanLegBackSteps)
+    {
+        --i;
+        ++scanned;
+        const PlanStep& s = r.plan->steps[i];
+        if (s.kind != PlanStepKind::Move)
+            continue;
+        float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+        if (fromLead > maxYd || fromLead <= kArriveYd)
+            continue;
+        if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkGoalZ) > toGoal - kLegProgressYd)
+            continue;
+        // In the swim mode a wet row is no leg: its z is the pool floor, and a leg there would send the lead bot diving to it
+        // (the walk lifts a swim point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point
+        // goes out from there. Without the swim mode the lead bot never swims, so a wet row (wading depth) is a leg like any.
+        if (f.swim && PointInLiquid(&f, s.x, s.y, s.z))
+            continue;
+        bool clear = true;
+        for (const StandHostile& h : hostiles)
+            clear = clear && ai::PlanDistance(s.x, s.y, s.z, h.x, h.y, h.z) > kHopPullYd;
+        if (!clear)
+            continue;
+        x = s.x;
+        y = s.y;
+        z = s.z;
+        return true;
+    }
+    return false;
+}
+
+// The glue's whole leg pick for a move refused too-far: a point at most maxYd (TooFarLegMaxYd) from the lead bot
+// along its navmesh path to the walk's point, clear of hostiles (PickSafeLeg; `path` empty when the navmesh gave no
+// usable path), else the plan's earlier move points walked back (PlanLegBack). `fromPlan` says which one. False: no
+// leg (the refusal pauses, saying so).
+inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPoint>& path,
+    const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan)
+{
+    fromPlan = false;
+    if (maxYd <= 0.0f)
+        return false;
+    if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
+        return true;
+    fromPlan = true;
+    // At most kMaxPlanLegs of the plan's own points a walk: they are picked by the straight line and may go back and forth.
+    if (r.walkLegs > 0 && r.walkPlanLegs >= kMaxPlanLegs)
+        return false;
+    return PlanLegBack(r, f, hostiles, maxYd, x, y, z);
 }
 
 struct StandCandidate

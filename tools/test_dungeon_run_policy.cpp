@@ -2555,6 +2555,18 @@ static void TestSwimWalkThatLeftTheWaterGoesDirectOnce()
     CHECK(Tick(far, ff) == "move 9.0 0.0 -2.0");
     ff.leadX = -40;
     CHECK(Tick(far, ff).find("direct") == std::string::npos);
+    // A too-far leg under way (#951): the lead bot walks to the leg on purpose, away from the point if the route winds, so the straight
+    // swim move is not sent for it (a leg is not a walk to the wet point, and the direct move is not too-far-legged); once the leg is
+    // walked the walk's own rules apply again.
+    Run leg = Start(&plan);
+    Facts fl = Party(0);
+    wet(leg, fl);
+    CHECK(Tick(leg, fl) == "move 9.0 0.0 -2.0");
+    CHECK(TooFarLegTaken(leg, fl, -20, 0, 0, true, ""));
+    fl.leadX = -14;
+    fl.leadInWater = false;
+    CHECK(Tick(leg, fl).find("direct") == std::string::npos && !leg.swimDirectTried);
+    CHECK(leg.legOn);
     // A dry hop walk away from its point keeps the hop walk's own rules (no swim walk in flight).
     Run dry = Start(&plan);
     Facts fd = Party(0);
@@ -4846,6 +4858,17 @@ static void TestMoveRefusedTooFarGoesInLegsAlongThePath()
     for (int i = 0; i < 5 && again.empty(); ++i)
         again = Tick(part, on);
     CHECK(again == move && !part.legOn);
+    // A leg that stalls with less than 5 yd of way is no leg any more once the stall retry re-sends the walk's point: legOn
+    // is cleared, so the swim walk's straight move (SwimWalkWentAway) is not held off for the rest of the walk.
+    Run stalled = Start(&plan);
+    stalled.restDue = false;
+    Facts nomove = Party(0);
+    CHECK(Tick(stalled, nomove) == move);
+    CHECK(TooFarLegTaken(stalled, nomove, 120, 0, 0, true, ""));
+    std::string retry;
+    for (int i = 0; i < 400 && retry.empty(); ++i)
+        retry = Tick(stalled, nomove);
+    CHECK(retry == move && stalled.walkTries == 2 && !stalled.legOn);
     // The leg refused too: the refusal goes on as before (the pause).
     Run q = Start(&plan);
     q.restDue = false;
@@ -4875,6 +4898,183 @@ static void TestMoveRefusedTooFarGoesInLegsAlongThePath()
 }
 
 // Windhorn Canyon step 1179: the way round the terrace took more than 6 legs of 120 yd.
+// The glue's answer to a refused move as TbRun.cpp gives it (TooFarLegWanted, the glue's path and hostiles into TooFarLegPick,
+// TooFarLegRepeats, then TooFarLegTaken): true when a leg went out instead of the pause. `path` is the lead bot's navmesh path to the
+// walk's point (empty: none usable).
+static bool GlueTooFarLeg(Run& r, const Facts& f, const std::string& order, const std::string& answer,
+    const std::vector<PathPoint>& path, float react, float& lx, float& ly, float& lz, bool* fromPlan = nullptr)
+{
+    if (!TooFarLegWanted(r, order, answer))
+        return false;
+    bool plan = false;
+    if (!TooFarLegPick(r, f, path, {}, TooFarLegMaxYd(react), lx, ly, lz, plan))
+        return false;
+    if (fromPlan)
+        *fromPlan = plan;
+    if (TooFarLegRepeats(r, lx, ly, lz))
+        return false;
+    return TooFarLegTaken(r, f, lx, ly, lz, true, "", plan);
+}
+
+// Blackfathom Deeps step 291 (#951): the lead bot stood 155 yd from the swim point, the run sent ONE move to it, the command layer
+// refused 'too-far' (ReactDistance 150) and the run paused. The run leader now sends the first order within ReactDistance: a point at
+// most ReactDistance - 10 yd along the lead bot's navmesh path, or, with no usable path, the plan's earlier move points walked back in
+// order; it pauses only when no leg exists or a leg itself is refused.
+static void TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath()
+{
+    std::string const tooFar = "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+        "Move in shorter legs.";
+    float const react = 150.0f;
+    CHECK(TooFarLegMaxYd(react) == 120.0f);
+    CHECK(TooFarLegMaxYd(200.0f) == kTooFarLegYd);
+    CHECK(TooFarLegMaxYd(100.0f) == 90.0f);
+    CHECK(TooFarLegMaxYd(10.0f) == 0.0f);
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 20), Step(PlanStepKind::Move, 60), Step(PlanStepKind::Move, 100),
+        PullStep(125, {7}), Step(PlanStepKind::Move, 155)};
+    // 1. No navmesh path (a wet way): the plan's own earlier move points, the last one within reach (x 100; the pull row at 125 is no leg).
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        CHECK(move == "move 155.0 0.0 0.0");
+        float lx = 0, ly = 0, lz = 0;
+        bool fromPlan = false;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan));
+        CHECK(fromPlan && lx == 100.0f && ly == 0.0f);
+        CHECK(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, lx, ly, lz) <= react);   // the first order is within ReactDistance
+        CHECK(r.state == State::Running && r.legOn && r.walkLegs == 1);             // no pause
+        // The leg walked: the walk's own point goes out again, now within reach.
+        f.leadX = 99;
+        CHECK(Tick(r, f) == move);
+        CHECK(r.state == State::Running && !r.legOn);
+    }
+    // 2. A navmesh path: the point along it, at most ReactDistance - 10 yd away.
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        std::vector<PathPoint> path = {{0, 0, 0}, {80, 40, 0}, {155, 0, 0}};
+        float lx = 0, ly = 0, lz = 0;
+        bool fromPlan = true;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, path, react, lx, ly, lz, &fromPlan));
+        CHECK(!fromPlan);
+        CHECK(ai::PlanDistance(0, 0, 0, lx, ly, lz) <= TooFarLegMaxYd(react) + 0.1f);
+        CHECK(r.state == State::Running && r.legOn && r.walkLegs == 1);
+    }
+    // 3. A path whose every leg ends beside a hostile falls back to the plan's points, which keep the same hostile clearance: a hostile
+    // beside the last row (x 95) moves the leg to the row before it (x 60); hostiles beside every row leave no leg (the pause).
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        std::vector<PathPoint> path = {{0, 0, 0}, {0, 155, 0}};   // every leg end (y 120, 90, 60, 30) has a hostile beside it
+        std::vector<StandHostile> hostiles = {{0, 30, 0, 5}, {0, 60, 0, 5}, {0, 90, 0, 5}, {0, 120, 0, 5}, {95, 0, 0, 5}};
+        float lx = 0, ly = 0, lz = 0;
+        bool fromPlan = false;
+        CHECK(TooFarLegPick(r, f, path, hostiles, TooFarLegMaxYd(react), lx, ly, lz, fromPlan));
+        CHECK(fromPlan && lx == 60.0f);
+        hostiles.push_back({58, 0, 0, 5});
+        hostiles.push_back({22, 0, 0, 5});
+        CHECK(!TooFarLegPick(r, f, path, hostiles, TooFarLegMaxYd(react), lx, ly, lz, fromPlan));
+        CHECK(fromPlan);
+    }
+    // 4. No path and no earlier move point within reach: no leg, the refusal pauses as before.
+    {
+        DungeonPlan bare;
+        bare.steps = {Step(PlanStepKind::Move, 155)};
+        Run r = Start(&bare);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        float lx = 0, ly = 0, lz = 0;
+        CHECK(!GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz));
+        OrderRefused(r, move, tooFar);
+        CHECK(r.state == State::Paused);
+    }
+    // 5. A plan row that does not bring the lead bot nearer to the point is no leg (a row behind it).
+    {
+        DungeonPlan back;
+        back.steps = {Step(PlanStepKind::Move, -100), Step(PlanStepKind::Move, 155)};
+        Run r = Start(&back, 1);
+        r.restDue = false;
+        Facts f = Party(0);
+        float lx = 0, ly = 0, lz = 0;
+        Tick(r, f);
+        CHECK(!PlanLegBack(r, f, {}, 120.0f, lx, ly, lz));
+    }
+    // 5b. A wet plan row (its z is the pool floor) is no leg: the leg is the last dry row within reach (x 60, not the wet row at x 100).
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.swim = true;
+        f.pointLiquid = [](float x, float, float) { return x > 95.0f && x < 105.0f; };
+        std::string const move = Tick(r, f);
+        float lx = 0, ly = 0, lz = 0;
+        bool fromPlan = false;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan));
+        CHECK(fromPlan && lx == 60.0f);
+        // Without the swim mode the lead bot never dives: a wet (wading) row is a leg like a dry one (the last row, x 100).
+        Run nos = Start(&plan, 4);
+        nos.restDue = false;
+        Facts fs = f;
+        fs.swim = false;
+        std::string const smove = Tick(nos, fs);
+        CHECK(GlueTooFarLeg(nos, fs, smove, tooFar, {}, react, lx, ly, lz, &fromPlan));
+        CHECK(fromPlan && lx == 100.0f);
+        // Every row within reach wet: no leg, the pause.
+        Run w = Start(&plan, 4);
+        w.restDue = false;
+        f.pointLiquid = [](float, float, float) { return true; };
+        std::string const wmove = Tick(w, f);
+        CHECK(!GlueTooFarLeg(w, f, wmove, tooFar, {}, react, lx, ly, lz));
+    }
+    // 5c. At most kMaxPlanLegs legs of a walk are the plan's own points (they are picked by the straight line); path legs are not counted.
+    {
+        DungeonPlan many;
+        for (int i = 1; i <= 8; ++i)
+            many.steps.push_back(Step(PlanStepKind::Move, 100.0f * i));
+        many.steps.push_back(Step(PlanStepKind::Move, 900));
+        Run r = Start(&many, 8);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        CHECK(move == "move 900.0 0.0 0.0");
+        std::uint32_t taken = 0;
+        float lx = 0, ly = 0, lz = 0;
+        for (int i = 0; i < 8; ++i)
+        {
+            f.leadX = lx;
+            bool fromPlan = false;
+            if (!GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan))
+                break;
+            CHECK(fromPlan);
+            ++taken;
+        }
+        CHECK(taken == kMaxPlanLegs && r.walkPlanLegs == kMaxPlanLegs);
+        // a path leg still goes out after the plan legs are spent
+        std::vector<PathPoint> path = {{lx, 0, 0}, {lx + 200, 0, 0}};
+        f.leadX = lx;
+        float px = 0, py = 0, pz = 0;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, path, react, px, py, pz));
+        CHECK(r.walkPlanLegs == kMaxPlanLegs && r.walkLegs == kMaxPlanLegs + 1);
+    }
+    // 6. The leg itself refused: the pause, saying so.
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        CHECK(!TooFarLegTaken(r, f, 100, 0, 0, false, "busy: x"));
+        OrderRefused(r, move, tooFar);
+        CHECK(r.state == State::Paused);
+    }
+}
+
 // Up to kMaxTooFarLegs (16) legs go out before the refusal pauses as before.
 static void TestTooFarLegsWalkALongWindingWay()
 {
@@ -54420,6 +54620,7 @@ int main()
     TestRefusedFiringPositionFromAnIslandWaitRoundsAreBounded();
     TestRefusedFiringPositionFromAnIslandResetsTheShotStand();
     TestMoveRefusedTooFarGoesInLegsAlongThePath();
+    TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath();
     TestTooFarLegsWalkALongWindingWay();
     TestTooFarLegBackToAnEarlierLegIsARepeat();
     TestResumeWalksBackNoFartherThanTheLastClearedFight();
