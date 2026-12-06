@@ -2579,6 +2579,66 @@ static void TestFarSwimFlaggedPullWalksToItsPoint()
     CHECK(!r.hopWalk && r.hopX == 0.0f);
 }
 
+// The tick the pack comes in sight ends the swim walk: its move order would otherwise carry the party on onto the
+// pack, since an in-sight hold (a patrol stand, the big pack's walk) sends no order of its own. A hold where the
+// lead bot stands takes its place.
+static void TestFarSwimFlaggedPullStopsInSight()
+{
+    DungeonPlan plan;
+    PlanStep s = PullStep(100, {4827}, ai::kPlanFlagSwimOk);
+    s.z = -10;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    CHECK(Tick(r, f) == "move 100.0 0.0 -10.0");
+    CHECK(r.phase == Phase::Walk && r.swimWalkStep == r.step);
+    // Within kSeeYd of the pack's point: no swim order, the lead bot is held where it stands.
+    f.seen = true;
+    f.leadX = 45;
+    CHECK(Tick(r, f) == "move 45.0 0.0 0.0");
+    CHECK(r.phase != Phase::Walk);
+    CHECK(r.swimWalkStep != r.step);
+}
+
+// An in-sight walk to the swim point itself (through a stealth-only pack) is no swim walk: once the sight tick
+// ended that one, the walk through goes out.
+static void TestInSightWalkThroughAfterTheSwimWalk()
+{
+    DungeonPlan plan;
+    PlanStep s = PullStep(100, {4827}, ai::kPlanFlagSwimOk);
+    s.z = -10;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    CHECK(Tick(r, f) == "move 100.0 0.0 -10.0");
+    f.seen = true;
+    f.leadX = 45;
+    CHECK(Tick(r, f) == "move 45.0 0.0 0.0");
+    UnitFact u = Unit(1, 4827, 30);
+    u.stealthed = true;
+    f.units = {u};
+    CHECK(Tick(r, f) == "move 100.0 0.0 -10.0");
+    CHECK(r.phase == Phase::Walk);
+}
+
 // The same far pull on dry ground: the approach hop is unchanged.
 static void TestDryFarPullKeepsTheHop()
 {
@@ -50613,6 +50673,8 @@ int main()
     TestMoveHeldByAPullAfterTheNextMoveStillPauses();
     TestMoveHeldByOwnPullsWithoutAReadStillPauses();
     TestFarSwimFlaggedPullWalksToItsPoint();
+    TestFarSwimFlaggedPullStopsInSight();
+    TestInSightWalkThroughAfterTheSwimWalk();
     TestDryFarPullKeepsTheHop();
     TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();

@@ -2643,6 +2643,9 @@ struct Run
     std::unordered_set<std::uint64_t> hopWaiveUnits; // the gather is left out for a pull of these units only (the step's units when a hop was abandoned)
     bool hopWalk = false;
     float hopX = 0.0f, hopY = 0.0f, hopZ = 0.0f;
+    // The step whose swim walk (SwimMoveWalkPoint) is in flight, to end a pull row's on the tick its pack comes
+    // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
+    std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -4871,6 +4874,7 @@ inline void ResetStep(Run& r)
     r.walkStillMs = 0;
     r.walkBestYd = 0.0f;
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
+    r.swimWalkStep = static_cast<std::size_t>(-1);
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -15576,6 +15580,23 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
         ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= f.moveReachYd;
 }
 
+// A pull row's swim walk (SwimMoveWalkPoint) ends the tick its pack comes in sight: its one move order would
+// otherwise carry the party on onto the pack, since an in-sight hold (a patrol stand, the big pack's walk) sends no
+// order of its own. The lead bot is held where it stands, and the in-sight approach and pull gates decide from the
+// next tick. True: the tick is spent.
+inline bool EndSwimWalkInSight(Run& r, const Facts& f, const PlanStep& s, std::string& order)
+{
+    if (s.kind != PlanStepKind::Pull || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkX != s.x ||
+        r.walkY != s.y || r.walkZ != s.z)
+        return false;
+    r.swimWalkStep = static_cast<std::size_t>(-1);
+    r.hopWalk = false;
+    EnterPhase(r, Phase::Begin);
+    order = MoveOrder(f.leadX, f.leadY, f.leadZ, false);
+    r.note = "the pack is in sight: holding where it stands, the pull goes from here";
+    return true;
+}
+
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
 // (the glue's approach point). A hop is fixed when its walk starts; once there
 // the next tick asks for the next one. Bounded by kMaxApproachHops. skipByTele
@@ -15589,8 +15610,12 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     // (ApproachHop's hops), and the glue's own move judge swims a run-issued move whose destination is in water.
     if (SwimMoveWalkPoint(f, s, skipByTele))
     {
+        r.swimWalkStep = r.step;
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
+        {
+            r.swimWalkStep = static_cast<std::size_t>(-1);
             EnterPhase(r, Phase::Begin);
+        }
         return;
     }
     if (r.phase == Phase::Walk)
@@ -20328,6 +20353,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         ApproachHop(r, f, s, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack");
         return;
     }
+    if (EndSwimWalkInSight(r, f, s, order))
+        return;
     // The approach stand did its work once the pack is in sight: spent, so a later tick
     // out of sight hops again instead of the stand's 'did not bring it' pause.
     // The hops start over too (the Opus re-review of b5576562: the cap was still past 8
