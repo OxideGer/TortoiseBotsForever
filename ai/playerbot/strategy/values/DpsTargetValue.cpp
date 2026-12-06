@@ -13,6 +13,7 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "playerbot/policy/combat/PackSafeKillPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
@@ -81,6 +82,39 @@ namespace
         return false;
     }
 
+
+    // Whether a guid key names a unit of this bot's own fight (its attackers list): that unit is this fight's, not an
+    // unpulled pack's.
+    bool InThisFight(PlayerbotAI* ai, std::uint64_t guidKey)
+    {
+        for (ObjectGuid const& g : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get())
+            if (TortoiseBots::guid::Key(g) == guidKey)
+                return true;
+        return false;
+    }
+
+    // #954: whether a melee DPS bot would wake an unpulled pack by running to `target` (PackSafeKillPolicy.h): the
+    // bot leaves that mob alone and takes another, or waits by the tank. Only a melee DPS bot of a group in a
+    // (non-raid) dungeon; a tank, a healer and a ranged bot do not run to the mob, and nothing else is bounded by
+    // it. A mob within a few yards is fought where the bot stands. The packs are the run's own pack read (60 yd
+    // round the mob, cached), so a read that fails or finds nothing changes nothing. A player's order and a raid
+    // mark are not filtered here.
+    bool KillWakesPack(PlayerbotAI* ai, Player* bot, Unit* target)
+    {
+        if (!ai || !bot || !target || !bot->GetGroup() || PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot) ||
+            ai->IsRanged(bot))
+            return false;
+        Map* const map = bot->FindMap();
+        if (!map || !map->IsDungeon() || map->IsRaid())
+            return false;
+        std::vector<ai::RunnerPackReach> packs;
+        if (!TortoiseBots::run::RunnerPacksOfMember(bot, target, packs, false) || packs.empty())
+            return false;
+        auto const pulled = [ai](std::uint64_t guid) { return InThisFight(ai, guid); };
+        return ai::KillWalkWakesPack(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+            TortoiseBots::guid::Key(target->GetGUID()), packs, pulled);
+    }
 
     // Whether an explicit attack order on `unit` is a one_at_a_time non-pick: the unit's entry has a one_at_a_time row
     // and the unit is not the sole pick of the fight. The ordered bot must then fall through to the normal pick, which
@@ -262,7 +296,8 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
-                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker))
+                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -301,7 +336,8 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
-                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker))
+                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -332,7 +368,8 @@ namespace
         void CheckAttacker(Unit* attacker, ThreatManager*) override
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
-                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker))
+                IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -462,15 +499,7 @@ namespace
         std::vector<ai::RunnerPackReach> packs;
         if (!TortoiseBots::run::RunnerPacksOfMember(bot, unit, packs))
             return false;
-        std::list<ObjectGuid> const& attackers =
-            ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("attackers")->Get();
-        auto const pulled = [&attackers](std::uint64_t guid)
-        {
-            for (ObjectGuid const& g : attackers)
-                if (TortoiseBots::guid::Key(g) == guid)
-                    return true;
-            return false;
-        };
+        auto const pulled = [ai](std::uint64_t guid) { return InThisFight(ai, guid); };
         return ai::RunnerBesidePack(TortoiseBots::guid::Key(unit->GetGUID()), unit->GetPositionX(),
             unit->GetPositionY(), unit->GetPositionZ(), packs, pulled);
     }
@@ -675,6 +704,7 @@ Unit* DpsTargetValue::Calculate()
     {
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
+            !KillWakesPack(ai, bot, tankTarget) &&
             !(linked && LinkedDeathHoldsMember(linkedScan.param, linkedScan.members,
                                                TortoiseBots::guid::Key(tankTarget->GetGUID()))))
             return tankTarget;

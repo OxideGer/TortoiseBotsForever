@@ -1,0 +1,57 @@
+"""Wiring pins for the pack-safe kill pick (#954): a melee DPS bot of a dungeon group leaves a mob alone when the
+walk to it goes deeper into an unpulled pack's aggro reach.
+
+tools/test_pack_safe_kill_policy.cpp proves the rule (KillWalkWakesPack). The pins here prove the glue no standalone
+test can run:
+
+  * every DPS tournament pick and the tank-assist pick go through the one helper (KillWakesPack);
+  * the helper only bounds a melee DPS bot of a group in a non-raid dungeon, reads the run's own pack read without
+    requiring a running run, and calls the shared rule once;
+  * the pack read leaves the run's own pulled pack out only when there is a run.
+
+Run: python3 -m unittest forever/tools/test_954_pack_safe_kill_wiring.py
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def repo(rel):
+    return (ROOT / rel).read_text()
+
+
+def block(source, marker, end_marker):
+    start = source.index(marker)
+    end = source.index(end_marker, start)
+    return source[start:end]
+
+
+class PackSafeKillGlue(unittest.TestCase):
+    def test_every_dps_pick_goes_through_the_one_helper(self):
+        dps = repo("ai/playerbot/strategy/values/DpsTargetValue.cpp")
+        self.assertIn('#include "playerbot/policy/combat/PackSafeKillPolicy.h"', dps)
+        # the caster, general and combo tournaments, and the tank-assist pick
+        self.assertEqual(dps.count("KillWakesPack(ai, ai->GetBot(), attacker)"), 3)
+        self.assertEqual(dps.count("!KillWakesPack(ai, bot, tankTarget)"), 1)
+
+    def test_the_helper_bounds_only_a_melee_dps_bot_of_a_dungeon_group(self):
+        dps = repo("ai/playerbot/strategy/values/DpsTargetValue.cpp")
+        helper = block(dps, "bool KillWakesPack(", "// Whether an explicit attack order on")
+        for gate in ("bot->GetGroup()", "PlayerbotAI::IsTank(bot)", "PlayerbotAI::IsHeal(bot)", "ai->IsRanged(bot)",
+                     "map->IsDungeon()", "map->IsRaid()"):
+            self.assertIn(gate, helper)
+        self.assertIn("RunnerPacksOfMember(bot, target, packs, false)", helper)
+        self.assertEqual(helper.count("ai::KillWalkWakesPack("), 1)
+
+    def test_the_pack_read_needs_a_run_only_when_asked(self):
+        plan = repo("forever/src/host/run/TbRunPlan.h")
+        self.assertIn("std::vector<ai::RunnerPackReach>& out, bool runOnly = true);", plan)
+        run = repo("forever/src/host/run/TbRun.cpp")
+        cache = block(run, "bool RunnerPacksOfMember(Player* member", "void NoteInterrupt(")
+        self.assertIn("if (!runRec && runOnly)", cache)
+        self.assertIn("if (!runRec || !runRec->run.joinerPack.count(p.guid))", cache)
+
+
+if __name__ == "__main__":
+    unittest.main()

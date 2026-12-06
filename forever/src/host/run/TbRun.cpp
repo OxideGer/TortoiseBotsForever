@@ -3771,7 +3771,7 @@ std::map<std::uint64_t, RunnerPackCacheEntry>& RunnerPackCache()
 }
 }
 
-bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out)
+bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out, bool runOnly)
 {
     out.clear();
     if (!member || !runner || !member->IsInWorld() || !runner->IsInWorld() ||
@@ -3789,7 +3789,7 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
         runRec = rec;
         break;
     }
-    if (!runRec)
+    if (!runRec && runOnly)
         return false; // no running run: the leash and its pack guard are the run's rules, not every group's
     float const rx = runner->GetPositionX();
     float const ry = runner->GetPositionY();
@@ -3823,7 +3823,7 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
     entry.packs.clear();
     if (read)
         for (RunnerPackFact const& p : packs)
-            if (!runRec->run.joinerPack.count(p.guid))
+            if (!runRec || !runRec->run.joinerPack.count(p.guid))
                 entry.packs.push_back(ai::RunnerPackReach{p.guid, p.x, p.y, p.z, p.reachYd});
     out = entry.packs;
     if (cache.size() > kRunnerPackCacheCap)
