@@ -248,7 +248,7 @@ the pack is pulled from the leg's own route point 1604.267 1103.2 (32 yd from th
 pull group 0 move up by one (pull group 1 seq 8, pull group 2 seq 11, the boss seq 12); pinned by
 `test_zulfarrak_leg8_pull_group0` in `forever/tools/test_plan_rows_forever.py`. Not done, on purpose: the run has no line-of-sight
 or range pull (the stand-pull gate needs the tank's shot range, `leadShotYd`, which this build does not read) and a split by
-entry does not split a social pack; the shared patrol lane (a Soul Eater 7247 walks the whole route and no step owns it, so it can reach the rest at the stand; the old stand had the same lane); the plan's crowd control lists (`cc_priority` 7246,5648) are unchanged, and the live check
+entry does not split a social pack. The shared patrol lanes stay too: a Soul Eater 7247 walks the whole route and a patroller 8095's lane passes within 7 yd of the stand, and no step owns either, so they can reach the rest at the stand (the old stand had the same lanes). The plan's crowd control lists (`cc_priority` 7246,5648) are unchanged, and the live check
 should say whether the Witch Doctor also needs one.
 
 ## 6. The protection warrior's shield (kits)
