@@ -249,6 +249,19 @@ so `.tb spec` must come first (or `reset talents` + `.tb talents`); the kits' pr
 weapon skill (`.tb learn` 1180 / 5011); a masterless tank has no engine (`.tb master party` first); loot filled the tank's
 bags below the 12 free slots a run start needs (two bags each).
 
+**Zul'Farrak: first live run (2026-12-06, forever-test1, TBF #928).** 90 minutes from step 0 to step 177 of 312 (83 pulls
+planned, 47 done): it stopped three times in leg 9 and once in leg 11, all plan rows. Leg 9's 27 opening rows ran a route
+over ground with no navmesh (`no walkable path toward 1718.4 1431.2`, then `unreachable` on every hop); the way back from the
+north pulls crossed the pool (`crosses or ends in liquid`); the gong row asked for the Mallet of Zul'Farrak (item 9240),
+which this world does not have (`no bot of the party carries item 9240`, `.tb additem` stores nothing). Leg 11's first chest
+stand was 3.55 yd from the chest and the lead bot stopped 3.5 yd short of it (`too-far`, reach 5 yd); the other 30
+chest stands of leg 11 sat 3.0-3.6 yd from their chests. Fixed by
+`2026_12_06_00_tortoisebots_plan_zulfarrak_leg9_fix.sql` (leg 9 renumbered 0..13: starts at the leg 8 end, dry east-bank
+way back, no `use_on`; the boss row waits for Gahz'rilla at his spot and the run goes on; all 31 chest stands 1.5 yd from their chests),
+pinned by `test_zulfarrak_leg9_and_chest_fix` in `forever/tools/test_plan_rows_forever.py`. Gahz'rilla himself cannot be
+summoned in this world until ForeverCore has the Mallet. Still open: ten other plan moves more than 60 yd from the move
+before them (loader warning).
+
 ## 6. The protection warrior's shield (kits)
 
 Both RFC kits gave the protection warrior a two-hander in the off hand (level 18: Big Bad Basher 276887, level 22: Bronze
