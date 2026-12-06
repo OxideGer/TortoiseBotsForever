@@ -441,6 +441,18 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
     return in.walkYd - (in.toMasterYd + in.fromLandingYd) >= kFarmFlightSavedYd;
 }
 
+// A zone whose item nodes are all spent or pooled away pays nothing until one
+// respawns, while a live node pays on arrival. Journeys that fall in the same
+// bucket count as similar: there the live count ranks first, and a trip long
+// enough to cross a bucket still wins on its own. Bucketing, not a pairwise
+// tolerance, keeps the plan comparator a strict weak ordering.
+inline constexpr float kFarmLiveJourneyBucketSeconds = 10 * 60.0f;
+
+inline uint32_t FarmLiveJourneyBucket(float travelSeconds)
+{
+    return travelSeconds > 0.0f ? uint32_t(travelSeconds / kFarmLiveJourneyBucketSeconds) : 0;
+}
+
 // Farm-zone plan order: zones on the bot's map first, then a zone it can
 // survive, then the ones the travel layer can serve now (a near zone walks, a
 // far one flies), then the shortest journey there. The journey is the
@@ -451,6 +463,10 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
 // length stands in, then the straight line to the nearest spawn. A zone with
 // no spawn on the bot's map has no distance and ranks after every same-map
 // zone, by score among the rest.
+// The journey has to deliver a node that is there: within one journey bucket
+// a zone with a live node (and more of them) ranks before one whose nodes are
+// all waiting on a respawn. A far longer trip still loses its bucket to a
+// nearer zone, where a respawn will have come up before the walk is over.
 // The zone level is a property of the ground, not of the walk: ranking it
 // before the journey sent a level 30 bot from Thousand Needles to Darkshore
 // (level 15) for Briarthorn while a spawn stood 6,600 yd away, and a level 24
@@ -476,8 +492,20 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         bool const bTimed = b.travelSeconds >= 0.0f;
         if (aTimed != bTimed)
             return aTimed;
-        if (aTimed && a.travelSeconds != b.travelSeconds)
-            return a.travelSeconds < b.travelSeconds;
+        if (aTimed)
+        {
+            // Same journey bucket: nodes that are up now pay on arrival, so
+            // the live count takes the nearer spawn's place. Dead zones and
+            // zones with no node rows (unknown) both fall through.
+            uint32_t const aBucket = FarmLiveJourneyBucket(a.travelSeconds);
+            uint32_t const bBucket = FarmLiveJourneyBucket(b.travelSeconds);
+            if (aBucket != bBucket)
+                return aBucket < bBucket;
+            if (a.liveNodes >= 0 && b.liveNodes >= 0 && a.liveNodes != b.liveNodes)
+                return a.liveNodes > b.liveNodes;
+            if (a.travelSeconds != b.travelSeconds)
+                return a.travelSeconds < b.travelSeconds;
+        }
         // No journey time measured: the route length the travel pick probed
         // is the next best journey signal.
         if (!aTimed && (a.routeYd >= 0.0f || b.routeYd >= 0.0f))

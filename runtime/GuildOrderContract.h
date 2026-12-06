@@ -56,6 +56,7 @@ enum class OrderReason : uint8_t
     ZoneDeaths,     // three deaths at one place on the leg
     ZoneNoProgress, // a worked hour without a new item, or 20 dry minutes after a gain
     ZonePlan,       // the plan no longer lists the zone
+    ZoneNoNodes,    // no node of the item is up in the zone, and another planned one has some
 };
 
 struct NeedItem
@@ -229,13 +230,14 @@ inline char const* ReasonToken(OrderReason reason)
         case OrderReason::ZoneDeaths: return "deaths";
         case OrderReason::ZoneNoProgress: return "dry-zone";
         case OrderReason::ZonePlan: return "plan";
+        case OrderReason::ZoneNoNodes: return "no-nodes";
     }
     return "-";
 }
 
 inline bool ParseReason(std::string const& token, OrderReason& out)
 {
-    for (uint8_t i = 0; i <= uint8_t(OrderReason::ZonePlan); ++i)
+    for (uint8_t i = 0; i <= uint8_t(OrderReason::ZoneNoNodes); ++i)
         if (token == ReasonToken(OrderReason(i))) { out = OrderReason(i); return true; }
     return false;
 }
@@ -255,6 +257,7 @@ inline OrderState StateForReason(OrderReason reason)
         case OrderReason::ZoneDeaths:return OrderState::Working;
         case OrderReason::ZoneNoProgress:return OrderState::Working;
         case OrderReason::ZonePlan:return OrderState::Working;
+        case OrderReason::ZoneNoNodes:return OrderState::Working;
         case OrderReason::NoSkill:
         case OrderReason::LowSkill: return OrderState::NoSkill;
         case OrderReason::LowLevel:
@@ -491,6 +494,11 @@ struct FarmZone
     // Expected items per minute at the zone's best safe spot for this bot,
     // walk included; 0 = no safe spot known (or not on the bot's map).
     float spotScore = 0.0f;
+    // Node spawns of the item that are up now in this zone: pool membership
+    // and respawn read from the map, never from a loaded grid. 0 = every node
+    // is spent or pooled away and the zone pays only after a respawn; -1 = the
+    // zone has no node spawn rows (a skin or drop zone) or was not counted.
+    int32_t liveNodes = -1;
     // The travel layer has a route to this zone now: the node graph's own
     // route (walk, flight, boat or portal) when it has one, else the taxi
     // gate's answer for a far spawn. False ranks the zone after the zones the

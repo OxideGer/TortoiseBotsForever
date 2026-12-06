@@ -22,6 +22,31 @@ static FarmZone Zone(uint32_t zoneId, bool onBotMap, double score = 1.0)
 
 int main()
 {
+    // A zone with every node spent moves to the next zone that has one up,
+    // not just the next entry; no live zone leaves it where it is.
+    {
+        std::vector<FarmZone> plan(3);
+        plan[0].zoneId = 406;
+        plan[0].liveNodes = 0;
+        plan[1].zoneId = 405;
+        plan[1].liveNodes = 0;
+        plan[2].zoneId = 440;
+        plan[2].liveNodes = 1;
+        CHECK(NextLiveZonePick(plan, 1, 406) == 2);
+        // Scanning past the only live zone (and skipping the current one)
+        // finds nowhere: the leg stays instead of cycling dead zones.
+        CHECK(NextLiveZonePick(plan, 2, 440) == plan.size());
+        // A node-less skin or drop zone (unknown) never qualifies.
+        plan[2].liveNodes = -1;
+        CHECK(NextLiveZonePick(plan, 0, 406) == plan.size());
+        // A live current zone is skipped even when it is the only live one.
+        plan[2].liveNodes = 5;
+        CHECK(NextLiveZonePick(plan, 2, 440) == plan.size());
+        CHECK(NextLiveZonePick(plan, 0, 406) == 2);
+        std::vector<FarmZone> empty;
+        CHECK(NextLiveZonePick(empty, 0, 0) == empty.size());
+    }
+
     // ---- the pick ----
     // A listed zone moves to the one after it and wraps at the end.
     CHECK(NextZonePick(true, 0, 0, 3) == 1);
@@ -123,6 +148,14 @@ int main()
     CHECK(FarmZoneMoveReason(406, true, true, ZoneMoveTrigger::None) == OrderReason::ZonePlan);
     CHECK(FarmZoneMoveReason(406, true, false, ZoneMoveTrigger::Deaths) == OrderReason::ZoneDeaths);
     CHECK(FarmZoneMoveReason(0, false, false, ZoneMoveTrigger::NoProgress) == OrderReason::ZoneNoProgress);
+    CHECK(FarmZoneMoveReason(406, true, false, ZoneMoveTrigger::NoNodes) == OrderReason::ZoneNoNodes);
+    CHECK(std::string(ReasonToken(OrderReason::ZoneNoNodes)) == "no-nodes");
+    CHECK(StateForReason(OrderReason::ZoneNoNodes) == OrderState::Working);
+    {
+        OrderReason parsed = OrderReason::None;
+        CHECK(ParseReason("no-nodes", parsed));
+        CHECK(parsed == OrderReason::ZoneNoNodes);
+    }
 
     // Deaths off the planned zone are approach deaths: three there change the
     // approach (a flight or another road), while the same count inside the

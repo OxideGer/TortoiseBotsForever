@@ -106,6 +106,7 @@ enum class ZoneMoveTrigger : uint8_t
     None,
     NoProgress, // an hour worked in this zone without a new item
     Deaths,     // three deaths in this zone: the zone is too dangerous
+    NoNodes,    // every node of the item in the zone is spent or pooled away
 };
 
 // A zone the order already gathered the item in is workable through a few
@@ -147,6 +148,27 @@ inline size_t NextZonePick(bool listed, size_t listedIndex, uint32_t zoneIndex, 
         return 0;
     size_t start = listed ? listedIndex + 1 : zoneIndex;
     return start % zoneCount;
+}
+
+// The next planned zone with a node of the item up now, scanning from `start`
+// (usually NextZonePick's answer) and wrapping. A zone whose nodes are all
+// spent or pooled away pays nothing until one respawns, so the leg leaves it
+// instead of walking its dead points; a skin or drop zone carries no node
+// count and never qualifies. zones.size() when no other zone has a live node:
+// the leg then has nowhere better to be.
+inline size_t NextLiveZonePick(std::vector<FarmZone> const& zones, size_t start, uint32_t skipZoneId)
+{
+    if (zones.empty())
+        return zones.size();
+    for (size_t step = 0; step < zones.size(); ++step)
+    {
+        size_t const i = (start + step) % zones.size();
+        if (zones[i].zoneId == skipZoneId)
+            continue;
+        if (zones[i].liveNodes > 0)
+            return i;
+    }
+    return zones.size();
 }
 
 // Which of two farm zones is the safer ground for a death move: a zone the
@@ -303,6 +325,8 @@ inline OrderReason FarmZoneMoveReason(uint32_t leftZoneId, bool listed, bool acr
         return OrderReason::ZoneDeaths;
     if (trigger == ZoneMoveTrigger::NoProgress)
         return OrderReason::ZoneNoProgress;
+    if (trigger == ZoneMoveTrigger::NoNodes)
+        return OrderReason::ZoneNoNodes;
     if (!leftZoneId)
         return OrderReason::ZoneSearch;
     if (acrossSea || !listed)

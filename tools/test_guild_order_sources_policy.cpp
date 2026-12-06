@@ -471,6 +471,48 @@ int main()
         CHECK(FarmZoneBefore(nearWalk, farFlight) == false);
     }
 
+    // A zone whose item nodes are all spent pays nothing until a respawn, so
+    // within one journey bucket the live nodes rank first (and more live
+    // nodes first); a trip across a bucket boundary still wins on its time.
+    {
+        FarmZone dead;
+        dead.zoneId = 406; // Stonetalon, a dead truesilver zone
+        dead.onBotMap = true;
+        dead.safe = true;
+        dead.reachable = true;
+        dead.travelSeconds = 300.0f;
+        dead.liveNodes = 0;
+
+        FarmZone live = dead;
+        live.zoneId = 440; // Tanaris, the one zone with a node up
+        live.travelSeconds = 420.0f;
+        live.liveNodes = 3;
+        CHECK(FarmZoneBefore(live, dead));
+        CHECK(!FarmZoneBefore(dead, live));
+
+        // The nearer dead zone keeps its place when the live one is more than
+        // a journey bucket away: its respawns come up before that walk ends.
+        FarmZone farLive = live;
+        farLive.travelSeconds = 610.0f;
+        CHECK(FarmZoneBefore(dead, farLive));
+        CHECK(!FarmZoneBefore(farLive, dead));
+
+        // More live nodes at the same journey win.
+        FarmZone few = live;
+        few.liveNodes = 1;
+        FarmZone many = live;
+        many.liveNodes = 4;
+        CHECK(FarmZoneBefore(many, few));
+        CHECK(!FarmZoneBefore(few, many));
+
+        // A zone without node rows (unknown) is not ranked by this key.
+        FarmZone unknownLive = live;
+        unknownLive.liveNodes = -1;
+        unknownLive.travelSeconds = 240.0f;
+        CHECK(FarmZoneBefore(unknownLive, live));
+        CHECK(!FarmZoneBefore(live, unknownLive));
+    }
+
     // Two servable zones: the near one is picked even though the far one is
     // richer; a zone on another continent ranks after both. Then the near
     // zone is dropped and the pick moves on.

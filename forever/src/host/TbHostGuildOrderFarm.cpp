@@ -156,6 +156,43 @@ FarmSourceIndex& Index()
     return index;
 }
 
+// Live node spawns of one item in one zone, with the same pool and respawn
+// test the point pick uses. Pool membership and respawn times come from the
+// map, so the count never loads a grid. -1 when there is nothing to count: the
+// zone has no node spawn rows on the bot's map, or the map is not loaded yet.
+int32_t CountLiveZoneNodes(FarmSourceIndex const& index, uint32_t itemId, uint32_t zoneId,
+    uint32_t mapId, Map* map)
+{
+    if (!map || map->GetId() != mapId)
+        return -1;
+    auto const found = index.byItem.find(itemId);
+    if (found == index.byItem.end())
+        return -1;
+    std::unordered_set<int32_t> seen;
+    uint32_t total = 0;
+    uint32_t live = 0;
+    for (ai::GuildOrderEntrySource const& source : found->second)
+    {
+        if (!seen.insert(source.entry).second)
+            continue;
+        auto const entry = index.pointsByEntryZone.find(source.entry);
+        if (entry == index.pointsByEntryZone.end())
+            continue;
+        auto const zone = entry->second.find(zoneId);
+        if (zone == entry->second.end())
+            continue;
+        for (FarmPoint const& point : zone->second)
+        {
+            if (point.mapId != mapId || point.spawnId == 0)
+                continue;
+            ++total;
+            if (NodePointLive(map, point))
+                ++live;
+        }
+    }
+    return total ? int32_t(live) : -1;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The node loot tables. One guarded read of the two tables, then the item
 // chances of a node's loot id with one level of reference resolution. The
@@ -1368,6 +1405,11 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         // zone level may read fine, the ground does not.
         else if (spotZones.count(zoneId) && !safeSpotZones.count(zoneId))
             zone.safe = false;
+        // Herb and ore zones rank on the nodes that are up now, counted once
+        // here from the map's pools and respawns. Skin and drop zones carry no
+        // node rows and keep the unknown (-1).
+        if ((accum.sources & (SourceHerb | SourceOre)) != 0)
+            zone.liveNodes = CountLiveZoneNodes(index, itemId, zoneId, botPos.GetMapId(), bot->GetMap());
         // The travel pick fills both from its plan-time probe below, so it
         // pays one route computation per zone. The other callers price the
         // graph here and keep the taxi gate as the no-graph fallback.
@@ -2205,6 +2247,20 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     if (trigger == ZoneMoveTrigger::None && inZone && FarmZoneDry(workedSec, row->farmZoneGathered || trip.gainedInZone))
         trigger = ZoneMoveTrigger::NoProgress;
 
+    // A herb or ore zone whose nodes are all spent or pooled away pays nothing
+    // until one respawns. When another planned zone has a node up now, leave
+    // this one instead of walking its dead points; the plan ranks live zones
+    // first at a similar journey, so that zone is the next live one, not just
+    // the next entry.
+    size_t noNodePick = plan.zones.size();
+    if (trigger == ZoneMoveTrigger::None && inZone && listed && plan.zones[listedIndex].liveNodes == 0)
+    {
+        noNodePick = NextLiveZonePick(plan.zones,
+            NextZonePick(true, listedIndex, row->zoneIndex, plan.zones.size()), zoneId);
+        if (noNodePick < plan.zones.size())
+            trigger = ZoneMoveTrigger::NoNodes;
+    }
+
     // A slow or stalled trip is not the zone running dry: the plan holds the
     // zone until a farm rule moves it (three empty searches, three deaths, an
     // hour without a new item) or the plan itself drops it. Rotating on travel
@@ -2240,7 +2296,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             return false;
         }
 
-        size_t const pick = NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
+        size_t const pick = trigger == ZoneMoveTrigger::NoNodes && noNodePick < plan.zones.size()
+            ? noNodePick
+            : NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
         if (pick >= plan.zones.size())
         {
             lock.unlock();
@@ -2249,6 +2307,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             return false;
         }
         uint32_t const nextZone = plan.zones[pick].zoneId;
+        if (trigger == ZoneMoveTrigger::NoNodes)
+            TC_LOG_INFO("tortoisebots", "[W9] zone-no-nodes bot={} item={} zone={} next={} live=0: no node of the item is up here; moving on",
+                bot->GetName(), itemId, zoneId, nextZone);
         // A failed-search clear zeroes the row's zone, so the re-pick of the
         // same zone arrives as nextZone != zoneId; it is still the same ground.
         bool const reArmsSameZone = nextZone != 0 && nextZone == trip.zoneId;
