@@ -45,6 +45,7 @@ namespace ai
     constexpr std::uint32_t kStandPullGatherMs = 10000;   // the pull waits at most this for the members to be at the stand
     constexpr float kStandPullTankRoamYd = 20.0f;         // the lead bot farther than this from the stand: that fight is not the stand's
     constexpr float kStandPullTankPickupYd = 16.0f;       // the tank picks up a unit that is on another member within this of the stand, never past it
+    constexpr std::uint32_t kStandPullTankGiveUpMs = 20000; // the tank's hold is released once no unit came within kStandPullChaseYd and none lost hp for this long
     constexpr std::uint32_t kStandPullRoamGraceMs = 15000; // the lead bot may be past kStandPullTankRoamYd this long (its own pullback run) before the leash goes
 
     // The leash a run member's own AI reads (TortoiseBots::run::StandLeashOfMember). on: the member's run is in the fight
@@ -54,6 +55,7 @@ namespace ai
         bool on = false;
         float x = 0.0f, y = 0.0f, z = 0.0f;   // the stand
         std::uint32_t fightMs = 0;
+        bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
     };
 
     // One walk the member's reach would make toward a hostile.
@@ -160,10 +162,10 @@ namespace ai
     // caller ends a chase of THIS target under way. `targetHitsParty` here is a victim other than the tank itself. A ranged unit
     // that attacks the tank from more than kStandPullChaseYd off the stand is held too, by design (the tank's ranged shot, its
     // taunt and its target switch still run; only its walk toward the unit waits: the party's ranged members reach it from the
-    // stand's edge, and a unit that never comes ends its fight by evading).
+    // stand's edge); a unit that stays away for kStandPullTankGiveUpMs with nothing hurt releases the hold (l.tankReleased, DungeonRun::StandLeashAwayTick).
     inline StandPullReach StandPullTankReach(StandPullLeash const& l, StandPullReachFacts const& r)
     {
-        if (!l.on)
+        if (!l.on || l.tankReleased)
             return StandPullReach::Free;
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
         if (target <= kStandPullChaseYd)

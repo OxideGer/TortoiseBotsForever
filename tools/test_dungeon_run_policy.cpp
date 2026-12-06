@@ -37737,6 +37737,75 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd < ai::kStandPullTankRoamYd);
 }
 
+// #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
+// within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
+// logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
+// starts the count over. Fail-before (the commit before): the hold lasted the whole fight, however long nothing came.
+static void TestStandPullTankHoldIsReleasedWhenNothingComes()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).tankReleased);
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    auto unitAt = [&](float yd, std::uint32_t health)
+    {
+        UnitFact u = Unit(0x500, 4511, yd);
+        u.x = sx + yd; u.y = sy; u.z = sz;
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = health;
+        return u;
+    };
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {unitAt(18.0f, 100)};
+    std::uint32_t ms = 0;
+    for (; ms + kTickMs < ai::kStandPullTankGiveUpMs; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).tankReleased && r.runEvents.empty());
+    StandLeashTick(r, fight, kTickMs);
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).tankReleased);
+    CHECK(r.runEvents.size() == 1 && r.runEvents[0].name == "stand-pull-hold-released" &&
+        r.runEvents[0].why == "stand-pull hold released: 4511 stayed away 20 s");
+    ai::StandPullReachFacts rf;
+    rf.melee = true; rf.tankFighting = true; rf.reachYd = 5.0f; rf.tx = 18.0f;
+    CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Free);
+    for (int i = 0; i < 20; ++i)
+        StandLeashTick(r, fight, kTickMs); // once only
+    CHECK(r.runEvents.size() == 1 && StandLeashFor(r).tankReleased);
+    // The unit comes within the chase edge: the release ends and the count starts over.
+    fight.engagedUnits = {unitAt(ai::kStandPullChaseYd, 100)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(!StandLeashFor(r).tankReleased);
+    CHECK(ai::StandPullTankReach(StandLeashFor(r), rf) == ai::StandPullReach::Hold);
+    // Hp lost before the give-up (the party hits it) keeps the hold and starts the count over.
+    Run hit = Start(&plan, 1);
+    CHECK(Tick(hit, f) == "pullback 9");
+    Facts hurt = f;
+    hurt.anyInCombat = true;
+    hurt.engagedRead = true;
+    std::uint32_t hp = 100;
+    for (std::uint32_t t = 0; t < ai::kStandPullTankGiveUpMs * 3; t += kTickMs)
+    {
+        hurt.engagedUnits = {unitAt(18.0f, hp)};
+        if (t % 4000 == 0 && hp > 10)
+            hp -= 5;
+        StandLeashTick(hit, hurt, kTickMs);
+    }
+    CHECK(StandLeashFor(hit).on && !StandLeashFor(hit).tankReleased && hit.runEvents.empty());
+    // Nothing engaged counts nothing.
+    Run none = Start(&plan, 1);
+    CHECK(Tick(none, f) == "pullback 9");
+    Facts empty = f;
+    empty.anyInCombat = true;
+    for (std::uint32_t t = 0; t < ai::kStandPullTankGiveUpMs * 2; t += kTickMs)
+        StandLeashTick(none, empty, kTickMs);
+    CHECK(!StandLeashFor(none).tankReleased);
+}
+
 // #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
 // (within kHoldReturnYd) a member standing on the stand point is on it: the pull does not wait for it, and its crowd
 // control is cast. Fail-before (bdc25d856): the member read 7 yd out, the pull waited 10 s and the CC was dropped.
@@ -55492,6 +55561,7 @@ int main()
     TestStandPullLeashReach();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
+    TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullUnseenPointHoldsAtTheStand();

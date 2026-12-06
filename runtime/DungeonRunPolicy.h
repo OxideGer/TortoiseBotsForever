@@ -2747,7 +2747,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3189,6 +3189,10 @@ struct Run
     std::uint32_t standLeashFightMs = 0;
     bool standLeashFought = false;
     std::uint32_t standLeashWaitMs = 0;
+    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp
+    bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
+    std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
+    bool standLeashHpKnown = false;
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
     // A stand-pull pull row's own formations (ScopeStandPullFacts), kept for the step once seen: a formation whose
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
@@ -5253,6 +5257,10 @@ inline void ResetStep(Run& r)
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
     r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -13570,6 +13578,10 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         r.standLeashFought = false;
         r.standLeashWaitMs = 0;
         r.standLeashRoamMs = 0;
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        r.standLeashHpSum = 0;
+        r.standLeashHpKnown = false;
         return;
     }
     if (r.standLeashOn)
@@ -13583,6 +13595,70 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
     r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
+}
+
+// The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
+// come. When no engaged hostile came within ai::kStandPullChaseYd of the stand for ai::kStandPullTankGiveUpMs in a row, and the
+// engaged units lost no hp in that time (the party hit nothing), the hold is released and the tank goes to the unit; a unit
+// that comes within the chase edge ends the release and starts the count over. The counter never runs with nothing engaged.
+inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    float nearest = -1.0f;
+    std::uint32_t nearestEntry = 0;
+    std::uint64_t hp = 0;
+    bool any = false;
+    auto note = [&](const UnitFact& u)
+    {
+        if (!u.guid || !u.hostile)
+            return;
+        any = true;
+        hp += u.health;
+        float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
+        if (nearest < 0.0f || d < nearest)
+        {
+            nearest = d;
+            nearestEntry = u.entry;
+        }
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        note(u);
+    for (const UnitFact& u : f.partyAttackers)
+        note(u);
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            note(u);
+    bool const hurt = r.standLeashHpKnown && hp < r.standLeashHpSum;
+    r.standLeashHpSum = hp;
+    r.standLeashHpKnown = any;
+    if (!any)
+        return;
+    if (nearest <= ai::kStandPullChaseYd)
+    {
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        return;
+    }
+    if (r.standLeashReleased)
+        return;
+    if (hurt)
+    {
+        r.standLeashAwayMs = 0;
+        return;
+    }
+    r.standLeashAwayMs += dt;
+    if (r.standLeashAwayMs >= ai::kStandPullTankGiveUpMs)
+    {
+        r.standLeashReleased = true;
+        Run::EventNote event;
+        event.name = "stand-pull-hold-released";
+        event.why = "stand-pull hold released: " + std::to_string(nearestEntry) + " stayed away " +
+            std::to_string(ai::kStandPullTankGiveUpMs / 1000) + " s";
+        r.runEvents.push_back(event);
+    }
 }
 
 // Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
@@ -13601,6 +13677,10 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashFought = false;
         r.standLeashWaitMs = 0;
         r.standLeashRoamMs = 0;
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        r.standLeashHpSum = 0;
+        r.standLeashHpKnown = false;
     };
     // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
     // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),
@@ -13626,6 +13706,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         r.standLeashFought = true;
         r.standLeashFightMs += dt;
+        StandLeashAwayTick(r, f, dt);
         return;
     }
     if (r.standLeashFought)
@@ -13648,6 +13729,7 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.y = r.standLeashY;
     l.z = r.standLeashZ;
     l.fightMs = r.standLeashFightMs;
+    l.tankReleased = r.standLeashReleased;
     return l;
 }
 
