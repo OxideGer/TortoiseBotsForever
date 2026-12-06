@@ -1494,6 +1494,146 @@ def test_dire_maul_east_camp_fix():
     return errors
 
 
+# TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
+BFD_SWIM_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_07_00_tortoisebots_plan_blackfathom_deeps_swim_rows.sql')
+BFD_SWIM_FLAG = 524288
+# The entrance pool and the Ghamoo-ra basin, from the forever-agent export's flagged rows (v16 map probe, 2026-12-05):
+# (leg, seq, kind) of the plan rows that stand on the pool crossing. The entry walk's rows before seq 15 are dry.
+BFD_POOL_CROSSING = [(0, 15, 'move'), (0, 16, 'pull'), (0, 17, 'move'), (0, 18, 'move'), (0, 19, 'pull'), (0, 20, 'move'),
+                     (0, 21, 'move'), (0, 32, 'move'), (0, 33, 'move'), (0, 34, 'pull')]
+BFD_DRY_ENTRY = list(range(0, 15))
+# Every row the migration flags, as (leg, seq, kind, x, y, z) read from the export's wet rows (nearest rule in the migration header):
+# the test fails on a missing or an extra flagged row, whatever the header says.
+BFD_SWIM_ROWS = [
+    (0, 15, 'move', -276.8, 66.93, -57.91),
+    (0, 16, 'pull', -302.44, 70.65, -63.5),
+    (0, 17, 'move', -296.94, 66.4, -57.91),
+    (0, 18, 'move', -317.07, 65.87, -57.91),
+    (0, 19, 'pull', -334.29, 78.18, -60.67),
+    (0, 20, 'move', -328.53, 82.4, -57.91),
+    (0, 21, 'move', -335.58, 86.19, -57.91),
+    (0, 29, 'move', -370.4, 180.0, -55.78),
+    (0, 30, 'move', -350.4, 194.93, -55.78),
+    (0, 31, 'move', -320.0, 192.0, -55.78),
+    (0, 32, 'move', -323.85, 193.84, -55.78),
+    (0, 33, 'move', -323.85, 193.84, -64.68),
+    (0, 34, 'pull', -326.35, 191.84, -65.6),
+    (0, 38, 'pull', -361.31, 200.09, -65.44),
+    (0, 39, 'pull', -365.81, 221.56, -67.72),
+    (0, 41, 'pull', -374.64, 237.53, -67.06),
+    (0, 49, 'move', -447.53, 260.64, -57.36),
+    (0, 50, 'pull', -462.53, 279.64, -62.82),
+    (0, 51, 'pull', -480.21, 274.26, -65.29),
+    (0, 52, 'pull', -505.23, 249.24, -64.08),
+    (0, 53, 'pull', -516.05, 223.75, -62.81),
+    (0, 54, 'pull', -534.88, 220.77, -62.74),
+    (0, 55, 'pull', -550.86, 225.47, -61.45),
+    (0, 56, 'pull', -567.35, 221.68, -57.47),
+    (0, 57, 'pull', -568.34, 238.63, -57.4),
+    (0, 68, 'pull', -515.22, 189.16, -65.34),
+    (0, 70, 'pull', -495.37, 213.27, -59.64),
+    (0, 78, 'pull', -389.2, 178.55, -56.87),
+    (2, 6, 'pull', -302.44, 70.65, -63.5),
+    (2, 7, 'pull', -334.29, 78.18, -60.67),
+    (2, 93, 'pull', -277.16, 43.62, -66.96),
+    (2, 137, 'move', -500.0, -74.4, -43.698),
+    (2, 140, 'move', -495.467, -80.0, -43.698),
+    (2, 141, 'move', -500.0, -74.4, -43.698),
+    (4, 0, 'move', -726.514, -118.253, -36.898),
+    (4, 1, 'pull', -726.51, -118.25, -36.9),
+    (4, 8, 'pull', -753.07, -87.34, -40.87),
+    (4, 14, 'pull', -721.46, -80.0, -37.7),
+    (4, 15, 'pull', -700.74, -77.35, -38.34),
+    (4, 35, 'boss', -746.744, -169.427, -50.624),
+]
+
+
+def bfd_swim_rows():
+    """{(leg, seq): row} of dev's blackfathom_deeps steps after the swim migration's UPDATEs (flags OR-ed in), and the
+    UPDATE keys the migration names, as (leg, seq, kind, x, y)."""
+    base = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql')
+    rows = {(int(s['leg']), int(s['seq'])): dict(s) for s in read_plan(base)['ai_dungeon_step'][1]}
+    keys = []
+    if os.path.exists(BFD_SWIM_FIX):
+        text = open(BFD_SWIM_FIX, encoding='utf-8').read()
+        for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `flags` = `flags` \| (\d+) WHERE `plan` = 'blackfathom_deeps' AND "
+                             r"`leg` = (\d+) AND `seq` = (\d+) AND `kind` = '(\w+)' AND ABS\(`x` - \(([-\d.]+)\)\) < 0.01 "
+                             r"AND ABS\(`y` - \(([-\d.]+)\)\) < 0.01;", text):
+            flag, leg, seq, kind, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4), float(m.group(5)), float(m.group(6))
+            keys.append((leg, seq, kind, x, y))
+            row = rows.get((leg, seq))
+            if row and row['kind'] == kind and abs(float(row['x']) - x) < 0.01 and abs(float(row['y']) - y) < 0.01:
+                row['flags'] = int(row['flags']) | flag
+    return rows, keys
+
+
+def test_blackfathom_swim_rows():
+    """TBF #970: dev's Blackfathom Deeps plan carries the deep-water flag on the pool crossings.
+
+    The 12-04 plan had no row with the flag, so the swim walks never met flagged data. The swim migration flags the rows the
+    forever-agent export's wet rows cover and changes nothing else: every UPDATE names a real row of the plan (leg, seq, kind,
+    point), only move, pull and boss rows are flagged, the entrance pool and the Ghamoo-ra pool crossings are flagged, the dry
+    entry walk before the pool is not, and the file adds no plan row (the plan test would treat it as the plan)."""
+    problems = []
+    if not os.path.exists(BFD_SWIM_FIX):
+        return [f'{os.path.basename(BFD_SWIM_FIX)} is missing: dev\'s Blackfathom plan has no wet rows']
+    text = open(BFD_SWIM_FIX, encoding='utf-8').read()
+    if re.search(r'\b(INSERT|DELETE)\b', text):
+        problems.append('the swim migration inserts or deletes rows (it only sets the flag)')
+    if len(re.findall(r'UPDATE `', text)) != len(re.findall(r"UPDATE `ai_dungeon_step` SET `flags` = `flags` \| 524288 WHERE `plan` = 'blackfathom_deeps'", text)):
+        problems.append('an UPDATE of the swim migration is not the flag OR on a blackfathom_deeps step')
+    rows, keys = bfd_swim_rows()
+    flagged = {k: r for k, r in rows.items() if int(r['flags']) & BFD_SWIM_FLAG}
+    if len(keys) != len(set(keys)):
+        problems.append('the swim migration flags a row twice')
+    if len(flagged) != len(keys):
+        problems.append(f'{len(keys)} UPDATEs but {len(flagged)} flagged rows: an UPDATE names no row of the plan')
+    for leg, seq, kind, x, y in keys:
+        row = rows.get((leg, seq))
+        if row is None or row['kind'] != kind or abs(float(row['x']) - x) > 0.01 or abs(float(row['y']) - y) > 0.01:
+            problems.append(f'UPDATE leg {leg} seq {seq} {kind} ({x} {y}) matches no row of the plan')
+        elif kind not in ('move', 'pull', 'boss'):
+            problems.append(f'leg {leg} seq {seq}: the flag is only valid on a move, pull or boss row, not {kind}')
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) swim rows', text)
+    legs = {int(r['leg']) for r in rows.values()}
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if not counts:
+        problems.append('the swim migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N swim rows` header')
+    elif tuple(int(g) for g in counts.groups()) != (len(legs), len(rows), pulls,
+                                                    len(read_plan(os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql')).get('ai_dungeon_step_unit', (None, []))[1]),
+                                                    len(keys)):
+        problems.append(f'the swim migration header counts {counts.groups()} do not match the plan ({len(legs)} legs, '
+                        f'{len(rows)} steps, {pulls} pulls, {len(flagged)} flagged)')
+    for leg, seq, kind in BFD_POOL_CROSSING:
+        row = rows.get((leg, seq))
+        if row is None or row['kind'] != kind:
+            problems.append(f'leg {leg} seq {seq} is not the {kind} row of the pool crossing')
+        elif not int(row['flags']) & BFD_SWIM_FLAG:
+            problems.append(f'leg {leg} seq {seq} ({row["x"]} {row["y"]} {row["z"]}) is on the pool crossing and has no 524288')
+    for seq in BFD_DRY_ENTRY:
+        if int(rows[(0, seq)]['flags']) & BFD_SWIM_FLAG:
+            problems.append(f'leg 0 seq {seq} (the dry entry walk) is flagged as deep water')
+    got = sorted((l, q, r['kind'], round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3))
+                 for (l, q), r in flagged.items())
+    want = sorted(BFD_SWIM_ROWS)
+    for row in sorted(set(want) - set(got)):
+        problems.append(f'the row {row} should carry 524288 and does not')
+    for row in sorted(set(got) - set(want)):
+        problems.append(f'the row {row} carries 524288 and is not in the expected list')
+    # Flags other than the swim bit are untouched: every row's flags equal the plan file's, or the plan file's with the bit.
+    base = {(int(s['leg']), int(s['seq'])): int(s['flags']) for s in read_plan(os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql'))['ai_dungeon_step'][1]}
+    for k, r in rows.items():
+        if int(r['flags']) & ~BFD_SWIM_FLAG != base[k] & ~BFD_SWIM_FLAG:
+            problems.append(f'leg {k[0]} seq {k[1]}: a flag other than 524288 changed')
+    # idempotent: the flag is OR-ed in, so a second run changes nothing
+    again = {k: dict(r) for k, r in rows.items()}
+    for leg, seq, kind, x, y in keys:
+        again[(leg, seq)]['flags'] = int(again[(leg, seq)]['flags']) | BFD_SWIM_FLAG
+    if any(again[k]['flags'] != rows[k]['flags'] for k in rows):
+        problems.append('the migration is not idempotent')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -1547,6 +1687,11 @@ def main():
         bad += 1
     problems = test_zulfarrak_leg9_and_chest_fix()
     print('zulfarrak leg 9 and chest fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_swim_rows()
+    print('blackfathom swim rows:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
