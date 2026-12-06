@@ -296,6 +296,31 @@ static void TestFarRuleLimits()
     CHECK(RunFarLooks([](int i) { return 150.f + float(i); }, 60, at));
 }
 
+// The live check of #956 (a far bot 63 yd off, 33 yd above him, standing, the follow mode inactive): the policy brings it after 15 looks, the
+// movement mode must not stop the catch-up (only a stay or guard the player gave), and the spot must be sane.
+static void TestLiveCheckNumbers()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    bool brought = false;
+    int at = -1;
+    for (int i = 0; i < 40; ++i, t += kCatchUpCheckMs)
+        if (CatchUpUpdate(st, true, false, 63.f, 33.f, t) && !brought)
+            brought = true, at = i;
+    CHECK(brought && at == kCatchUpStrikes - 1);
+    // follow mode inactive: the steps stay off, the catch-up still works
+    CHECK(!OwnerStepsModeOk(false));
+    CHECK(OwnerStepsModeOk(true));
+    CHECK(OwnerCatchUpModeOk(false, false));
+    CHECK(!OwnerCatchUpModeOk(true, false));           // a stay the player gave
+    CHECK(!OwnerCatchUpModeOk(false, true));           // a guard
+    // the spot beside him: near his floor is taken, one that fell through is not
+    CHECK(OwnerBesideSpotSane(64.f, 64.4f));
+    CHECK(OwnerBesideSpotSane(64.f, 60.f));
+    CHECK(!OwnerBesideSpotSane(64.f, 31.f));
+    CHECK(!OwnerBesideSpotSane(64.f, 97.f));
+}
+
 static void TestProbeNeedsAReason()
 {
     CHECK(OwnerProbeWanted(20.f, 6.f, false));      // well away and above him
@@ -420,6 +445,7 @@ int main()
     TestCatchUpWantedKeepsToTheHoldBeforePacks();
     TestProbeNeedsAReason();
     TestFarRuleLimits();
+    TestLiveCheckNumbers();
     TestRouteMissing();
     TestProbeWorth();
     TestChainClimbFromTheFloor();

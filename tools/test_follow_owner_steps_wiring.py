@@ -6,6 +6,7 @@ The rules are Karrz's (ai/playerbot/policy/move/OwnerTrailPolicy.h, OwnerCatchUp
 this test pins the call sites, the two config keys and the credit.
 """
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -66,7 +67,20 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("TrailJoin(", step)
         self.assertIn("TrailBegin(", step)
         self.assertIn("CatchUpUpdate(ownerSteps.catchUp,", step)
-        self.assertIn("SummonAction::FindSpotBeside(", step)
+        # the spot beside him is the core's own near-point search, never a slice stand-in
+        self.assertIn("GetNearPointCompat(owner, bot, nx, ny, nz,", step)
+        self.assertIn("OwnerBesideSpotSane(owner->GetPositionZ(), nz)", step)
+        self.assertNotIn("FindSpotBeside", step)
+        # the movement modes: the catch-up does not need the follow mode, only that the player has not parked the bot
+        self.assertIn("OwnerCatchUpModeOk(HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT)", step)
+        self.assertNotIn("HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT) ||", step)
+        self.assertIn("OwnerStepsModeOk(HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT))", step)
+        # a call the slice build answers with a stand-in that always says "nothing" (SliceLinkStubs.cpp) can never decide a teleport
+        stubs = read("forever/src/slice/SliceLinkStubs.cpp")
+        stubbed = set(re.findall(r"^[\w:<>\*&, ]+?\s((?:\w+::)+\w+)\(", stubs, re.M))
+        self.assertTrue(stubbed)
+        for name in stubbed:
+            self.assertNotIn(name + "(", step, name + " is a slice stand-in")
         self.assertIn("TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET", step)
         # the catch-up waits for the movement permission (a run's revive hold, a root, a stun) and the walk for the pack hold
         self.assertIn("CanMove();", step)

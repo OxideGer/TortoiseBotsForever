@@ -205,6 +205,24 @@ namespace ai
         return keyOn && !(holdBeforePacks && inDungeon);
     }
 
+    // What the bot's movement mode allows. Steps replay his way, so they need the follow mode. The catch-up only needs that nobody parked
+    // the bot: a bot in the wander mode, or in none, that cannot reach him is brought as well (the live check of #956 left a bot 63 yd off,
+    // 33 yd above him with the follow mode inactive for 80 s); a stay or guard hold the player gave is his order and stays.
+    inline bool OwnerStepsModeOk(bool followMode) { return followMode; }
+    inline bool OwnerCatchUpModeOk(bool stayHold, bool guardHold)
+    {
+        return !stayHold && !guardHold;
+    }
+
+    // The spot beside him the catch-up puts the bot on is a point the core found near him; one far above or below him means the search
+    // fell through (no ground, no floor in sight) and the bot is put on his own spot instead.
+    constexpr float kOwnerBesideMaxDzYd = 6.0f;
+    inline bool OwnerBesideSpotSane(float ownerZ, float spotZ)
+    {
+        float const dz = spotZ - ownerZ;
+        return (dz < 0.0f ? -dz : dz) <= kOwnerBesideMaxDzYd;
+    }
+
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
     // a bot that keeps setting a new best gap is walking fine and is left alone, and a follower of a player-led run in a dungeon is never
     // brought over such a distance (the teleport would skip the corridor and its packs between pulls). "Setting a new best gap" means getting

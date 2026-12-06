@@ -1138,8 +1138,8 @@ void PlayerbotAI::UpdateOwnerSteps()
     Group* group = bot ? bot->GetGroup() : nullptr;
     // With the dungeon's hold-before-packs follow on, neither half may carry a bot past the pack it holds the bot short of.
     bool const inDungeon = map && map->IsDungeon();
-    bool const stepsOn = OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
-    bool const catchUpOn = OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
+    bool stepsOn = OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
+    bool catchUpOn = OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
     if ((!stepsOn && !catchUpOn) || !map || !group || !aiObjectContext || !bot->IsInWorld() || bot->InBattleground())
     {
         ownerSteps.Reset();
@@ -1149,9 +1149,23 @@ void PlayerbotAI::UpdateOwnerSteps()
     OwnerRunRole runRole = OwnerRunRole::None;
     Unit* followTarget = aiObjectContext->GetValue<Unit*>("follow target")->Get();
     Player* owner = followTarget && followTarget != bot && IsRealPlayer(followTarget) ? followTarget->ToPlayer() : nullptr;
+    if (!owner)
+    {
+        // A bot whose follow target is not set (another movement mode) still has the player it answers to.
+        Player* const master = GetMaster();
+        owner = master && master != bot && IsRealPlayer(master) ? master : nullptr;
+    }
     if (!owner || !owner->IsInWorld() || owner->GetGroup() != group || owner->FindMap() != map ||
-        !HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
         !OwnerFollowRoleAllowed(runRole = TortoiseBots::run::RunRoleOf(bot)))
+    {
+        ownerSteps.Reset();
+        return;
+    }
+    // The modes: the steps need the follow mode, the catch-up only that the player has not parked the bot (stay, guard).
+    stepsOn = stepsOn && OwnerStepsModeOk(HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT));
+    catchUpOn = catchUpOn && OwnerCatchUpModeOk(HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT),
+        HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT));
+    if (!stepsOn && !catchUpOn)
     {
         ownerSteps.Reset();
         return;
@@ -1267,8 +1281,15 @@ void PlayerbotAI::UpdateOwnerSteps()
         if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
             CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
         {
-            float x = 0.0f, y = 0.0f, z = 0.0f;
-            if (SummonAction::FindSpotBeside(owner, bot, GetRange("follow"), float(M_PI), x, y, z))
+            // The spot beside him is the core's own near-point search. The summon helper is not used: the slice build links a stand-in
+            // for it that always answers "no spot" (SliceLinkStubs.cpp), which kept the first live check's far bot where it was.
+            float x = owner->GetPositionX(), y = owner->GetPositionY(), z = owner->GetPositionZ();
+            {
+                float nx = x, ny = y, nz = z;
+                GetNearPointCompat(owner, bot, nx, ny, nz, 0.0f, std::min(GetRange("follow"), 5.0f), owner->GetOrientation() + float(M_PI));
+                if (OwnerBesideSpotSane(owner->GetPositionZ(), nz))
+                    x = nx, y = ny, z = nz;
+            }
             {
                 float const fromX = bot->GetPositionX(), fromY = bot->GetPositionY(), fromZ = bot->GetPositionZ();
                 bot->GetMotionMaster()->Clear();
