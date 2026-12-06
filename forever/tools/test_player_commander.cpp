@@ -998,12 +998,14 @@ int main()
     {
         for (char const* verb : { "start", "stop", "pause", "resume", "status", "events" })
             CHECK(c::IsPlayerRunVerb(verb));
-        CHECK(!c::IsPlayerRunVerb("skip"));
+        CHECK(c::IsPlayerRunVerb("skip"));
         CHECK(!c::IsPlayerRunVerb("decisions"));
-        for (char const* word : { "decisions", "system", "lfg", "for", "reloadplans", "list", "mode", "here", "skip" })
+        for (char const* word : { "decisions", "system", "lfg", "for", "reloadplans" })
             CHECK(c::IsNonPlayerRunWord(word));
+        for (char const* word : { "list", "mode", "here", "skip" })
+            CHECK(!c::IsNonPlayerRunWord(word));
         CHECK(!c::IsNonPlayerRunWord("start"));
-        CHECK(c::PlayerRunVerbList() == "start, stop, pause, resume, status, events");
+        CHECK(c::PlayerRunVerbList() == "start, stop, pause, resume, skip, status, events, list, mode, here");
     }
 
     // The run surface's own gates: the one switch first, then the caller's card, then the card's shape.
