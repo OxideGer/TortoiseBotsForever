@@ -16823,7 +16823,9 @@ inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<Stan
             float const u = t * mark;
             float const qx = f.leadX + (r.walkX - f.leadX) * u;
             float const qy = f.leadY + (r.walkY - f.leadY) * u;
-            float const qz = f.leadZ + (r.walkGoalZ - f.leadZ) * u;
+            // Read at the lower of the line's height and the walk's goal height: a shore standing above the pool's surface
+            // would put the first samples of the line above the water, and every leg would fail.
+            float const qz = std::min(f.leadZ + (r.walkGoalZ - f.leadZ) * u, r.walkGoalZ);
             if (!PointInLiquid(&f, qx, qy, qz) || !PointSwimWater(&f, qx, qy, qz))
                 ok = false;
             for (const StandHostile& h : hostiles)

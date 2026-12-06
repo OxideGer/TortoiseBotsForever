@@ -3323,6 +3323,44 @@ static void TestSwimLegStraightChecksThePointsAlongTheLeg()
     CHECK(!TooFarLegPick(q, dry, {}, {}, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) || !swimLeg);
 }
 
+// L2 (#975 round 4): the lead bot stands on a shore 4 yd above the pool's surface and the boss point is at the surface: the
+// liquid is read at the lower of the line's height and the goal's height, so the samples near the shore are not above the
+// water and a leg is found.
+static void TestSwimLegStraightFromAShoreAboveTheSurface()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, 0);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadZ = 4.0f;
+    f.pointLiquid = [](float, float, float z) { return z <= 0.5f; };      // the surface is at height 0
+    f.pointSwimWater = [](float, float, float z) { return z <= 0.5f; };
+    std::string order;
+    for (int i = 0; i < 100 && r.state == State::Running && order.empty(); ++i)
+    {
+        f.approachX = f.leadX;
+        f.approachY = f.leadY + 40;
+        f.approachZ = f.leadZ;
+        if (Tick(r, f) == "move 158.0 0.0 0.0")
+            order = "move 158.0 0.0 0.0";
+        else if (!r.approachStandWanted)
+        {
+            Facts moved = f;
+            moved.leadY = f.leadY + 40;
+            Tick(r, moved);
+        }
+        else
+            break;
+    }
+    CHECK(order == "move 158.0 0.0 0.0");
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg) && swimLeg && x > 100.0f);
+}
+
 // A far move point in a damaging or dark liquid (PointSwimWater false) keeps the hop walk: the swim move is for water
 // the bot may enter.
 static void TestLavaFarMovePointKeepsTheHop()
@@ -54157,6 +54195,7 @@ int main()
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
+    TestSwimLegStraightFromAShoreAboveTheSurface();
     TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
