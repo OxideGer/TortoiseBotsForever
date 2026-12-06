@@ -1513,8 +1513,9 @@ SISTER_LAP_REACH_YD = 15.0   # the wait's spot is this close to a node of the la
 # a pull would add a four-elite fight the runs never had.
 MARAUDON_WAKE_EXEMPT = {20054463: (2, (906.933, -75.2)), 20054464: (2, (906.933, -75.2))}
 # Left to leg 0 (the #929 migration, not this fix): the Spewed Larva 13533 patroller 20054127 (path 800541270) is a 'patrol' row
-# of leg 0's group 14 and walks leg 0's lower floor up to the Noxxion room, where leg 1 starts (its seq 0-1 lie on the lap).
-MARAUDON_LEG0_PATROLLERS = {20054127}
+# of leg 0's group 14 and walks leg 0's lower floor up to the Noxxion room, where leg 1 starts: leg 1 seq 0-1 (and the hops out of
+# them) lie on its lap and are left to leg 0; every other point and hop of legs 1-2 is checked against it.
+MARAUDON_LEG0_PATROLLERS = {20054127: (1, {0, 1})}
 # Formation followers of map 349's patrollers on the way (creature_formations of the test server's world DB, read 2026-12-06:
 # leader -> member, groupAI 515): a follower walks its leader's lap.
 MARAUDON_FORMATIONS = {20054326: 20054327, 20054567: 20054566, 20054573: 20054580, 20054341: 20054336}
@@ -1653,11 +1654,14 @@ def _maraudon_vines_errors(steps, units):
                 j += 1
         own_keys = {key(u['entry'], u['x'], u['y']) for q in own for u in by_step.get(q, [])}
         live = [sp for sp in spawns if key(sp['entry'], sp['x'], sp['y']) not in dead | own_keys and
-                sp['entry'] not in MARAUDON_NOT_HOSTILE and sp['guid'] not in MARAUDON_LEG0_PATROLLERS]
+                sp['entry'] not in MARAUDON_NOT_HOSTILE]
         here = pos(s)
         for sp in live:
             ex = MARAUDON_WAKE_EXEMPT.get(sp['guid'])
             if ex and ex[0] == k[0] and math.dist(here[:2], ex[1]) < 0.01:
+                continue
+            l0 = MARAUDON_LEG0_PATROLLERS.get(sp['guid'])
+            if l0 and l0[0] == k[0] and k[1] in l0[1]:
                 continue
             d = near([here], walk_of(sp))
             if d >= 99.0:
@@ -1679,6 +1683,9 @@ def _maraudon_vines_errors(steps, units):
                 ex = MARAUDON_WAKE_EXEMPT.get(sp['guid'])
                 if ex and ex[0] == k[0] and (math.dist(here[:2], ex[1]) < 0.01 or math.dist(a[:2], ex[1]) < 0.01):
                     continue  # the hops into and out of the exempt point (the rest of each hop is checked at its other end)
+                l0 = MARAUDON_LEG0_PATROLLERS.get(sp['guid'])
+                if l0 and l0[0] == k[0] and (k[1] in l0[1] or prev[1] in l0[1]):
+                    continue
                 samples = [tuple(a[c] + (here[c] - a[c]) * t_ / n for c in range(3)) for t_ in range(n + 1)]
                 d = near(samples, walk_of(sp))
                 if d < VINE_WAKE_YD:
