@@ -3189,6 +3189,12 @@ struct Run
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
     std::size_t standPullOwnStep = static_cast<std::size_t>(-1);
+    // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation while the
+    // read's nearest Left unit is another formation's (bounded as the gate's own wait: two loops, 180 s, with straggler
+    // pull off and no plan boss, else 600 s; then the row's clear rules as before, no new pause), and what decided the
+    // row's last check (one line for the decision capture: listed / formation read / known; empty: not checked).
+    std::uint32_t standPullAwayExtraMs = 0;
+    std::string standPullAwayWhy;
     std::uint32_t patrolWaitMs = 0; // a pull step: time spent waiting for a patroller outside the radius (WaitForPatroller)
     std::uint32_t packRepulls = 0;  // ... and residue pulls this step (PackResidueTick)
     std::uint64_t residuePullGuid = 0; // ... the residue unit the pull out now is for (0: a step unit's, or none)
@@ -5220,7 +5226,9 @@ inline void ResetStep(Run& r)
     {
         r.standPullStep = r.step;
         r.standPullMs = 0;
+        r.standPullAwayExtraMs = 0;
     }
+    r.standPullAwayWhy.clear();
     r.standPullShotGuid = 0;
     r.standDisciplineGuid = 0;
     r.standDisciplineMs = 0;
@@ -20459,30 +20467,58 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
 // read knows (Facts::packNearestLeft of that formation, pulled where it walks as StepFightHoldTick re-pulls a survivor,
 // bounded by AiPlayerbot.DungeonRunPackClearRepulls, then a pause naming it). No unit of it known, a boss row, or
 // straggler pull on: the stand pull's own 600 s, then a pause once (after a resume the row is a plain pull). A row
-// never counts its pack cleared while the wait runs. `order`: the pull's order (null: hold only, as before).
-// True: this tick waits or pulls.
+// never counts its pack cleared while the wait runs. A member listed counts unless it was passed (a pull that drew no
+// fight); one out of reach, given up on or not attackable still stands in the read and counts. With the gate spent and the read's nearest Left unit another formation's (formation read, not
+// the pack's), the row's own formation decides: it waits once more on the same bound (Run::standPullAwayExtraMs), then
+// the clear rules as before (no second pause). Run::standPullAwayWhy keeps what decided, for the decision capture.
+// `order`: the pull's order (null: hold only, as before). True: this tick waits or pulls.
 inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::string* order = nullptr)
 {
+    r.standPullAwayWhy.clear(); // what decided this tick only (a fight or another row leaves none)
     if (!StandPullPullRow(r) || f.anyInCombat)
         return false;
+    // A member listed but passed (a pull that drew no fight, #942) is no sign its formation is here: it does not count as
+    // listed. Every other member in the read counts, closed or not (out of reach, given up on as residue, not hostile or
+    // not attackable): it stands in the read, so its formation is no away formation to wait for.
+    auto openIn = [&](const UnitFact& u) { return !r.passed.count(u.guid); };
     // The formation to wait for: the first alive one nothing in the read lists, the one the read knows a unit of first.
     std::uint64_t away = 0;
+    std::string why = "own alive " + std::to_string(f.standPullOwnAlive.size());
     for (std::uint64_t formation : f.standPullOwnAlive)
     {
-        bool listed = false;
+        if (!formation)
+            continue;
+        const char* listedIn = nullptr;
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
             for (const UnitFact& u : *list)
-                listed = listed || u.formation == formation;
-        if (listed || !formation)
+                if (!listedIn && u.formation == formation && openIn(u))
+                    listedIn = list == &f.units ? "units" : list == &f.packResidue ? "residue" : "patrollers";
+        if (listedIn)
+        {
+            why += "; " + GuidArg(formation) + " listed (" + listedIn + ")";
             continue;
+        }
         if (!away || (f.packNearestLeft.guid && f.packNearestLeft.formation == formation))
             away = formation;
     }
     if (!away)
+    {
+        r.standPullAwayWhy = why + ": no formation away";
         return false;
+    }
+    why += "; " + GuidArg(away) + " away";
     const PlanStep* const s = Current(r);
     const UnitFact* const known =
         f.packNearestLeft.guid && f.packNearestLeft.formation == away ? &f.packNearestLeft : nullptr;
+    // The read's nearest Left unit is another formation's (formation read, not one of the pack's): it says nothing about
+    // where the row's own formation is, so the own formation decides (DME seq 22: 11464 4290359, a lone static spawn no
+    // row owns, 22.7 yd from the centre while the row's 0x3e was alive out of sight).
+    std::uint64_t const nearestFormation = f.packNearestLeft.guid ? f.packNearestLeft.formation : 0;
+    bool const knownOther = nearestFormation && !r.standPullOwn.count(nearestFormation) &&
+        std::find(f.standPullOwnAlive.begin(), f.standPullOwnAlive.end(), nearestFormation) == f.standPullOwnAlive.end();
+    why += known ? "; known own " + GuidArg(known->guid)
+        : knownOther ? "; known other formation " + GuidArg(nearestFormation) + " " + GuidArg(f.packNearestLeft.guid)
+        : f.packNearestLeft.guid ? "; known unread formation " + GuidArg(f.packNearestLeft.guid) : "; none known";
     bool boss = s && PlanBossEntry(r, s->entry);
     if (s)
         for (std::uint32_t entry : s->entries)
@@ -20491,9 +20527,27 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     bool const bounded = !f.stragglerPull && !boss;
     std::uint32_t const waitMs = bounded ? std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs) : kStandPullWaitMs;
     bool const pullOut = bounded && known && order;
-    // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit.
+    // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
+    // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
+    // two loops with straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules
+    // decide as before (no second pause).
     if (r.standPullMs >= kStandPullWaitMs && !pullOut)
-        return false;
+    {
+        if (!knownOther || r.standPullAwayExtraMs >= waitMs)
+        {
+            r.standPullAwayWhy = why + (knownOther ? ": gate spent, extra wait spent" : ": gate spent");
+            return false;
+        }
+        r.standPullAwayExtraMs += dt;
+        r.standPullAwayWhy = why + ": gate spent, waiting for the own formation";
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (the nearest unit left, " +
+            std::to_string(f.packNearestLeft.entry) + " " + GuidArg(f.packNearestLeft.guid) +
+            ", is another formation's): waiting at the stand for it to come round, at most " +
+            std::to_string(waitMs / 1000) + " s more";
+        return true;
+    }
+    r.standPullAwayWhy = why + (pullOut && r.standPullMs >= waitMs ? ": pulling the known unit" : ": waiting");
     if (!pullOut || r.standPullMs < waitMs)
     {
         r.standPullMs += dt;
@@ -21606,7 +21660,21 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         ApproachStand(r, s, dt, f, order, s.kind == PlanStepKind::Boss ? "boss" : "pack"))
         return;
 
-    if (!f.seen)
+    // A stand-pull pull row whose point lies out of sight of its stand (kSeeYd: DME seq 5 80.2 yd, seq 22 73.4 yd) does
+    // not walk off the stand toward it (#942): with the lead bot at the stand and the gate not spent, the gate decides
+    // as on a row in sight (it pulls a unit of the pack in shot, holds for one coming round, leaves static units to
+    // the plain pull); with nothing of the pack to pull, the row holds at the stand (StandPullAwayWait for an own
+    // formation alive out of sight, else the gate's own wait) and never counts the pack cleared unseen. The glue reads
+    // the row's creatures at the stand while the point is unseen (TbRunFactsPure UnseenStandPullRead). The hold adds to
+    // the gate's budget. With an own formation alive out of sight, StandPullAwayWait pulls its known unit after two
+    // loops (180 s, straggler pull off, no plan boss), else pauses at 600 s ("did not come within sight of the stand");
+    // after a resume the row approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
+    bool unseenAtStand = false;
+    if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat &&
+        r.standPullMs < kStandPullWaitMs)
+        if (const PlanStep* st = StandPullStand(r, s))
+            unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
+    if (!f.seen && !unseenAtStand)
     {
         ApproachHop(r, f, s, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack");
         return;
@@ -21621,7 +21689,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         r.approachHops = 0;
         r.approachBestYd = 0.0f;
     }
-    if (FinishHopInSight(r, f, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack"))
+    if (!unseenAtStand && FinishHopInSight(r, f, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack"))
         return;
     for (const UnitFact& u : f.units)
         if (u.joinersRead)
@@ -21646,6 +21714,20 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     for (std::uint32_t entry : killOrder)
         if (!pick)
             pick = PickPull(r, f.units, entry);
+    if (unseenAtStand && !pick)
+    {
+        // Nothing of the pack to pull from the stand, its point out of sight: hold (never 'pack cleared' unseen).
+        if (StandPullAwayWait(r, f, dt, &order))
+            return;
+        r.standPullMs += dt;
+        r.standPullShotGuid = 0;
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+        float const pointYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+        r.note = "patrol pull: the pack's point is " + Num(pointYd) + " yd off, out of sight of the stand: waiting at the stand "
+            "for the pack to come into shot (" + std::to_string(r.standPullMs / 1000) + " of " +
+            std::to_string(kStandPullWaitMs / 1000) + " s, then the row approaches it)";
+        return;
+    }
     if (pick)
     {
         r.bossWaitMs = 0;

@@ -1334,6 +1334,17 @@ inline bool StandPullOwnWanted(const DungeonRun::Run& r, ai::PlanStep const* ste
     return leadAlive && step && DungeonRun::StandPullPullRow(r) && DungeonRun::Current(r) == step;
 }
 
+// Whether the glue reads a stand-pull PULL row's creatures while its point is out of sight (#942 r10): the row is the
+// run's own (StandPullOwnWanted) and the lead bot stands within kHoldReturnYd of its stand, where the policy's unseen-at-
+// stand hold pulls a unit of the pack in shot (and StandPullAwayWait pulls the nearest one it knows).
+inline bool UnseenStandPullRead(const DungeonRun::Run& r, ai::PlanStep const* step, bool leadAlive, float x, float y, float z)
+{
+    if (!StandPullOwnWanted(r, step, leadAlive))
+        return false;
+    ai::PlanStep const* const st = DungeonRun::StandPullStand(r, *step);
+    return st && ai::PlanDistance(x, y, z, st->x, st->y, st->z) <= DungeonRun::kHoldReturnYd;
+}
+
 // Facts::standPullOwnRead (every formation of the row's spawns, alive or dead) and Facts::standPullOwnAlive (those with
 // a member alive), each once; 0 (not read) is skipped. ScopeStandPullFacts keeps the pack's formations by the first, and
 // StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read.
@@ -2021,7 +2032,12 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             {
                 if (wantsApproach)
                     approach(step->x, step->y, step->z, true, false);
-                break;
+                // A stand-pull pull row whose point is out of sight of its stand (DME seq 5/22: 73-80 yd) holds at the
+                // stand and pulls a unit of its pack in shot from there (DungeonRunPolicy's unseen-at-stand hold, #942):
+                // with the lead bot at the stand, the row's creatures are read as on a row in sight (units, patrollers,
+                // residue, the nearest Left unit; the read's range is capped at 2 x kSeeYd). f.seen stays false.
+                if (!UnseenStandPullRead(run, step, lead.alive, lead.x, lead.y, lead.z))
+                    break;
             }
             std::vector<std::uint32_t> entries = step->entries;
             if (step->entry)

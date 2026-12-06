@@ -1701,6 +1701,50 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                                std::to_string(unnamed41.size()) + "; later pack step " + std::to_string(later.step) + " (" +
                                later.note + "), own group '" + ownOrder + "' (" + own.note + ")");
     }
+    // #942 r10: a stand-pull row whose point lies out of sight of its stand (DME seq 5/22: 73-80 yd, past kSeeYd). With
+    // the lead bot at the stand the glue reads the row's creatures although f.seen is false (UnseenStandPullRead): the
+    // pack's unit at the point fills f.units, a static unit of another formation 15 yd from the stand fills
+    // packNearestLeft. Off the stand (past kHoldReturnYd) nothing is read, as before. (Before r10: no units, no Left.)
+    {
+        ai::PlanStep farStand = stand;
+        farStand.x = pull.x + 75.0f;
+        farStand.y = pull.y;
+        farStand.z = pull.z;
+        ai::NormalizePlanStep(farStand);
+        ai::DungeonPlan farPlan = pullPlan;
+        farPlan.steps = {farStand, pull, after};
+        Run r = Start(&farPlan, 1);
+        ScriptWorld sw;
+        sw.Prepare(r);
+        Mob rider;
+        rider.handle = 9; rider.entry = 14750; rider.x = pull.x; rider.y = pull.y; rider.z = pull.z;
+        rider.formation = 0x3e; rider.packSpawn = true;
+        Mob lone = rider;
+        lone.handle = 68; lone.entry = 11368; lone.x = pull.x + 60.0f; lone.formation = 0x50; lone.packSpawn = false;
+        auto readAt = [&](float leadX)
+        {
+            sw.mobs = {rider, lone};
+            sw.x = leadX; sw.y = farStand.y; sw.z = farStand.z;
+            fx::LeadView lead; lead.x = leadX; lead.y = farStand.y; lead.z = farStand.z; lead.alive = true;
+            lead.mapId = farPlan.map;
+            DungeonRun::MoveProbeCache probe;
+            Facts f;
+            fx::ReadStepFacts(f, r, lead, probe, sw);
+            return f;
+        };
+        Facts const at = readAt(farStand.x);
+        Facts const off = readAt(farStand.x + 12.0f);
+        bool const unseenRead = !at.seen && at.units.size() == 1 && at.units.front().guid == 9 &&
+            at.units.front().formation == 0x3e && at.packNearestLeft.guid == 68 && at.packNearestLeft.formation == 0x50 &&
+            at.standPullOwnAlive == std::vector<std::uint64_t>{0x3e};
+        bool const offNone = !off.seen && off.units.empty() && off.packNearestLeft.guid == 0;
+        if (!unseenRead || !offNone)
+            failures.push_back("#942 r10: a stand-pull row unseen from its stand must read its creatures at the stand (units, "
+                               "packNearestLeft) and none off it; got seen " + std::to_string(at.seen) + " units " +
+                               std::to_string(at.units.size()) + " left " + std::to_string(at.packNearestLeft.guid) +
+                               ", off the stand units " + std::to_string(off.units.size()) + " left " +
+                               std::to_string(off.packNearestLeft.guid));
+    }
     if (failures.size() == before)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);
