@@ -469,6 +469,11 @@ struct FarmZone
     double score = 0.0;   // spawns x chance
     bool onBotMap = false; // has spawns on the map the bot is on
     float distanceSq = -1.0f; // squared distance to the nearest sample spawn on the bot's map; < 0 = none there
+    // The travel graph's route length (walk, taxi, boat) to the zone's best
+    // reachable spot, in yards; < 0 = not measured by this caller. The travel
+    // pick (rankByTravelRoute) fills it and ranks by it: the straight line
+    // says nothing about a mountain pass, a boat or a flight.
+    float routeYd = -1.0f;
     uint8_t sources = 0;  // SourceFlag bits that contribute spawns here
     int32_t zoneLevel = 0; // the zone's level, 0 = unknown
     // A solo bot farms safely here: the zone's own ground is not above its

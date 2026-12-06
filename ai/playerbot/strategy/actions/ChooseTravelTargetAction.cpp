@@ -1328,14 +1328,37 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
 // follow, checked both at its waypoints and along the legs between them; a route that
 // does not exist at all (another continent without a transfer) is rejected too.
 static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, WorldPosition* position,
-    std::string& blocker, bool avoidTowns, bool orderTrip)
+    std::string& blocker, bool avoidTowns, bool orderTrip, float& routeYd)
 {
+    routeYd = -1.0f;
     std::vector<WorldPosition> beginPath, endPath;
     TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
     if (route.isEmpty() && start.getMapId() != position->getMapId())
     {
         blocker = "no route to that continent";
         return false;
+    }
+    // The plan's cost signal: the graph route the bot would follow, its walk
+    // legs to and from the nodes included. With no node route on one map, the
+    // direct leg is the journey. The taxi edges count their own leg distance,
+    // so a flight route is comparable to a walk over the same graph.
+    auto pathYd = [](std::vector<WorldPosition> const& path)
+    {
+        float yd = 0.0f;
+        for (size_t i = 1; i < path.size(); ++i)
+            yd += path[i - 1].distance(path[i]);
+        return yd;
+    };
+    if (route.isEmpty())
+        routeYd = start.distance(*position);
+    else
+    {
+        std::vector<TravelNode*> const& nodes = route.getNodes();
+        float const head = beginPath.size() >= 2 ? pathYd(beginPath)
+            : (nodes.empty() ? 0.0f : start.distance(*nodes.front()->getPosition()));
+        float const tail = endPath.size() >= 2 ? pathYd(endPath)
+            : (nodes.empty() ? 0.0f : nodes.back()->getPosition()->distance(*position));
+        routeYd = route.getTotalDistance() + head + tail;
     }
     bool ok = true;
     AreaTableEntry const* startArea = start.GetArea();
@@ -1475,6 +1498,7 @@ namespace
     {
         bool ok;
         std::string blocker;
+        float routeYd; // the travel graph's route length, -1 when no route was read
         time_t expires;
     };
 
@@ -1510,7 +1534,8 @@ namespace
     }
 
     // The live cached verdict for this key, or false when there is none (expired or never computed).
-    bool CachedRouteVerdict(std::string const& key, time_t now, bool& ok, std::string& blocker)
+    bool CachedRouteVerdict(std::string const& key, time_t now, bool& ok, std::string& blocker,
+        float& routeYd)
     {
         std::lock_guard<std::mutex> lock(RouteVerdictMutex());
         auto it = RouteVerdicts().find(key);
@@ -1518,12 +1543,13 @@ namespace
             return false;
         ok = it->second.ok;
         blocker = it->second.blocker;
+        routeYd = it->second.routeYd;
         return true;
     }
 }
 
 static bool SharedRouteVerdict(Player* bot, WorldPosition* position, std::string& blocker,
-    int avoidTownsOverride, bool orderTrip)
+    int avoidTownsOverride, bool orderTrip, float* routeYdOut = nullptr)
 {
     if (!position)
         return false;
@@ -1534,10 +1560,16 @@ static bool SharedRouteVerdict(Player* bot, WorldPosition* position, std::string
 
     time_t const now = time(nullptr);
     bool cachedOk = false;
-    if (CachedRouteVerdict(key, now, cachedOk, blocker))
+    float cachedRouteYd = -1.0f;
+    if (CachedRouteVerdict(key, now, cachedOk, blocker, cachedRouteYd))
+    {
+        if (routeYdOut)
+            *routeYdOut = cachedRouteYd;
         return cachedOk;
+    }
 
-    bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns, orderTrip);
+    float routeYd = -1.0f;
+    bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns, orderTrip, routeYd);
     std::lock_guard<std::mutex> lock(RouteVerdictMutex());
     auto& cache = RouteVerdicts();
     if (cache.size() > 50000)
@@ -1547,7 +1579,9 @@ static bool SharedRouteVerdict(Player* bot, WorldPosition* position, std::string
         if (cache.size() > 50000)
             cache.clear();
     }
-    cache[key] = { ok, ok ? std::string() : blocker, now + 300 };
+    cache[key] = { ok, ok ? std::string() : blocker, routeYd, now + 300 };
+    if (routeYdOut)
+        *routeYdOut = routeYd;
     return ok;
 }
 
@@ -1563,14 +1597,22 @@ bool ai::SharedOrderRouteIsSurvivable(Player* bot, WorldPosition* position, std:
     return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, true);
 }
 
+bool ai::SharedOrderRouteLength(Player* bot, WorldPosition* position, float& routeYd,
+    std::string& blocker, int avoidTownsOverride)
+{
+    routeYd = -1.0f;
+    return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, true, &routeYd);
+}
+
 int ai::SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::string& blocker, int avoidTownsOverride)
 {
     if (!bot || !position)
         return 0;
     WorldPosition start(bot);
     bool ok = false;
+    float routeYd = -1.0f;
     if (!CachedRouteVerdict(RouteVerdictKey(bot, start, position, RouteAvoidsTowns(bot, avoidTownsOverride), false),
-            time(nullptr), ok, blocker))
+            time(nullptr), ok, blocker, routeYd))
         return -1;
     return ok ? 1 : 0;
 }

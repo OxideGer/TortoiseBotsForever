@@ -279,6 +279,47 @@ inline void RecordFarmZoneTargetFailure(std::vector<FarmZoneTargetFailure>& fail
     failures.push_back(FarmZoneTargetFailure{ point, nowMs });
 }
 
+// A plan-time route verdict, remembered per order and per bot start cell: the
+// travel pick rebuilds the plan on every leg pass, and an unchanged bot would
+// otherwise re-run the taxi route (a Dijkstra) for the same zone each time.
+// The verdict only holds where it was measured: a bot that walked into a new
+// 200-yard cell asks again, and a blocked verdict is short-lived because a
+// learned taxi node, money or the destination area can open the route.
+inline constexpr uint32_t kFarmRouteProbeReachableMs = 5 * 60 * 1000;
+inline constexpr uint32_t kFarmRouteProbeBlockedMs = 60 * 1000;
+inline constexpr float kFarmRouteProbeCellYd = 200.0f;
+
+struct FarmRouteProbe
+{
+    uint32_t itemId = 0;      // the order's farm item
+    uint32_t zoneId = 0;
+    uint32_t mapId = 0;       // the bot's start map
+    int32_t cellX = 0, cellY = 0; // the bot's 200-yard start cell
+    uint32_t checkedAtMs = 0;
+    float routeYd = -1.0f; // the measured journey, -1 when no route was read
+    bool reachable = false;
+};
+
+inline int32_t FarmRouteProbeCell(float value)
+{
+    return int32_t(std::floor(value / kFarmRouteProbeCellYd));
+}
+
+inline bool FarmRouteProbeFresh(FarmRouteProbe const& probe, uint32_t nowMs)
+{
+    if (probe.checkedAtMs == 0)
+        return false;
+    uint32_t const ttl = probe.reachable ? kFarmRouteProbeReachableMs : kFarmRouteProbeBlockedMs;
+    return nowMs - probe.checkedAtMs < ttl;
+}
+
+inline bool FarmRouteProbeMatches(FarmRouteProbe const& probe, uint32_t itemId, uint32_t zoneId,
+    uint32_t mapId, int32_t cellX, int32_t cellY)
+{
+    return probe.itemId == itemId && probe.zoneId == zoneId && probe.mapId == mapId &&
+        probe.cellX == cellX && probe.cellY == cellY;
+}
+
 // The travel layer's navmesh verdict names a zone the leg cannot serve: a
 // mesh hole (nopath) or a partial path (incomplete). A complete path whose
 // dispatch still failed is a movement problem, and crossmap was never probed,
@@ -295,10 +336,9 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
 // the creatures beside it are gentler, so a starter zone beats one a few levels
 // up even when the latter has more spawns. A zone with no spawn on the bot's
 // map has no distance and ranks after every same-map zone, by score among the
-// rest. Distance is straight-line: the only node-graph cost the travel layer
-// offers is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict
-// is the reachability signal and the walk itself is measured in a straight line
-// from where the bot stands.
+// rest. The travel pick also records the route the travel graph (getRoute)
+// draws to the zone's best reachable spot, and ranks by that length; callers
+// that did not measure a route keep the straight line to the nearest spawn.
 inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
 {
     return zoneLevel > 0 && uint32_t(zoneLevel) <= botLevel;
@@ -411,11 +451,12 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
 }
 
 // Zones are ranked for the leg that has to walk to one now: survival first,
-// then the nearest spawn on the bot's map. The zone level is a property of the
-// ground, not of the walk: ranking it before the distance sent a level 30 bot
-// from Thousand Needles to Darkshore (level 15) for Briarthorn while a spawn
-// stood 6,600 yd away, and a level 24 bot from Ashenvale to Darkshore to mine
-// copper standing 37 yd from it.
+// then the journey the travel graph draws (walk, taxi, boat) when the travel
+// pick measured it, then the straight line to the nearest spawn on the bot's
+// map. The zone level is a property of the ground, not of the walk: ranking it
+// before the distance sent a level 30 bot from Thousand Needles to Darkshore
+// (level 15) for Briarthorn while a spawn stood 6,600 yd away, and a level 24
+// bot from Ashenvale to Darkshore to mine copper standing 37 yd from it.
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
@@ -430,6 +471,17 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         // is workable; one it cannot serve waits behind.
         if (a.reachable != b.reachable)
             return a.reachable;
+        // The route the bot would actually take: walk, taxi or boat edges of
+        // the travel graph. A zone measured by the travel pick outranks one
+        // the caller ranked by straight line only; among measured zones the
+        // shorter journey wins.
+        if (a.routeYd >= 0.0f || b.routeYd >= 0.0f)
+        {
+            if (a.routeYd < 0.0f || b.routeYd < 0.0f)
+                return a.routeYd >= 0.0f;
+            if (a.routeYd != b.routeYd)
+                return a.routeYd < b.routeYd;
+        }
         // The spawn nearest the bot decides first: the leg's clock runs while
         // it walks, so a nearer safe zone is usable where a lower-level one
         // across the continent is not. No spawn on the map (unknown distance)

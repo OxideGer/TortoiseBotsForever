@@ -478,6 +478,93 @@ bool SpotDangerousFor(FarmSpot const& spot, Team team, uint32_t botLevel)
     return FarmSpotDangerous(team == ALLIANCE ? spot.guardsAlly : spot.guardsHorde, botLevel);
 }
 
+// One safe spot a zone's plan-time route probe may test, best score first.
+struct FarmRouteSpot
+{
+    uint32_t mapId = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float score = 0.0f;
+};
+
+// The three best safe spots are enough to answer "can the trip get into this
+// zone": every spot in a zone shares its last road, and the travel pick walks
+// down the same score order when its first point is refused.
+constexpr size_t kFarmRouteProbeSpots = 3;
+
+std::mutex& FarmRouteProbeMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<uint32_t, std::vector<TortoiseBots::GuildOrders::FarmRouteProbe>>& FarmRouteProbes()
+{
+    static std::unordered_map<uint32_t, std::vector<TortoiseBots::GuildOrders::FarmRouteProbe>> probes;
+    return probes;
+}
+
+// The remembered plan-time verdict for this order and start cell, if fresh.
+bool RememberedFarmRouteVerdict(Player* bot, uint32_t itemId, uint32_t zoneId, uint32_t nowMs,
+    bool& reachable, float& routeYd)
+{
+    using namespace TortoiseBots::GuildOrders;
+    if (!bot || !nowMs)
+        return false;
+    int32_t const cellX = FarmRouteProbeCell(bot->GetPositionX());
+    int32_t const cellY = FarmRouteProbeCell(bot->GetPositionY());
+    uint32_t const mapId = bot->GetMapId();
+    std::lock_guard<std::mutex> lock(FarmRouteProbeMutex());
+    auto const it = FarmRouteProbes().find(bot->GetGUID().GetCounter());
+    if (it == FarmRouteProbes().end())
+        return false;
+    for (FarmRouteProbe const& probe : it->second)
+    {
+        if (FarmRouteProbeMatches(probe, itemId, zoneId, mapId, cellX, cellY) &&
+            FarmRouteProbeFresh(probe, nowMs))
+        {
+            reachable = probe.reachable;
+            routeYd = probe.routeYd;
+            return true;
+        }
+    }
+    return false;
+}
+
+void RememberFarmRouteVerdict(Player* bot, uint32_t itemId, uint32_t zoneId, uint32_t nowMs,
+    float routeYd, bool reachable)
+{
+    using namespace TortoiseBots::GuildOrders;
+    if (!bot || !nowMs)
+        return;
+    int32_t const cellX = FarmRouteProbeCell(bot->GetPositionX());
+    int32_t const cellY = FarmRouteProbeCell(bot->GetPositionY());
+    uint32_t const mapId = bot->GetMapId();
+    std::lock_guard<std::mutex> lock(FarmRouteProbeMutex());
+    auto& probes = FarmRouteProbes()[bot->GetGUID().GetCounter()];
+    for (FarmRouteProbe& probe : probes)
+    {
+        if (FarmRouteProbeMatches(probe, itemId, zoneId, mapId, cellX, cellY))
+        {
+            probe.checkedAtMs = nowMs;
+            probe.routeYd = routeYd;
+            probe.reachable = reachable;
+            return;
+        }
+    }
+    probes.push_back(FarmRouteProbe{ itemId, zoneId, mapId, cellX, cellY, nowMs, routeYd, reachable });
+    if (probes.size() <= 64)
+        return;
+    for (size_t i = 0; i < probes.size();)
+    {
+        if (FarmRouteProbeFresh(probes[i], nowMs))
+            ++i;
+        else
+            probes.erase(probes.begin() + i);
+    }
+    if (probes.size() > 64)
+        probes.erase(probes.begin());
+}
+
 } // namespace
 
 namespace ai
@@ -758,10 +845,46 @@ std::vector<GuildOrderZoneSlice> GuildOrderZonesFor(int32_t entry)
     return found == index.zonesByEntry.end() ? std::vector<GuildOrderZoneSlice>() : found->second;
 }
 
+// Can the order leg get into this zone now? Runs the same gate the travel
+// pick runs on SetTarget: the travel graph's route, or, when that route is
+// refused, a taxi the order trip may board. Probed on the zone's best safe
+// spots, in the order the farm leg would walk them; remembered per order and
+// start cell so replans do not re-run A* and the terrain checks.
+bool FarmZoneRouteReachable(Player* bot, uint32_t itemId, uint32_t zoneId,
+    std::vector<FarmRouteSpot> const& spots, uint32_t nowMs, float& routeYd)
+{
+    routeYd = -1.0f;
+    bool reachable = false;
+    if (!bot || !bot->IsAlive())
+        return false;
+    if (RememberedFarmRouteVerdict(bot, itemId, zoneId, nowMs, reachable, routeYd))
+        return reachable;
+    for (FarmRouteSpot const& spot : spots)
+    {
+        ai::WorldPosition point(spot.mapId, spot.x, spot.y, spot.z);
+        float length = -1.0f;
+        std::string blocker;
+        if (ai::SharedOrderRouteLength(bot, &point, length, blocker))
+        {
+            routeYd = length;
+            reachable = true;
+            break;
+        }
+        uint32_t fromNode = 0, toNode = 0;
+        if (ai::EvaluateFlightPlan(bot, point, true, true, fromNode, toNode, &length))
+        {
+            routeYd = length;
+            reachable = true;
+            break;
+        }
+    }
+    RememberFarmRouteVerdict(bot, itemId, zoneId, nowMs, routeYd, reachable);
+    return reachable;
+}
+
 TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_t itemId,
     TortoiseBots::GuildOrders::OrderType type, bool rankByTravelRoute)
 {
-    (void)rankByTravelRoute; // the host leg ranks by straight-line distance only
     using namespace TortoiseBots::GuildOrders;
     SourcePlan plan;
     if (!bot || !itemId)
@@ -985,6 +1108,7 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     // Each zone's best spot on the bot's map that the bot can farm safely:
     // expected items per minute, the walk there included.
     std::unordered_map<uint32_t, float> bestSpot;
+    std::unordered_map<uint32_t, std::vector<FarmRouteSpot>> routeSpots;
     std::unordered_set<uint32_t> spotZones;
     std::unordered_set<uint32_t> safeSpotZones;
     if (FarmSpotsPtr const spots = SpotsFor(itemId))
@@ -1000,8 +1124,23 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
             if (spot.mapId != botPos.GetMapId())
                 continue;
             float const distance = std::sqrt(botPos.sqDistance2d(ai::WorldPosition(spot.mapId, spot.x, spot.y, spot.z)));
+            float const score = FarmSpotScore(spot.yield, distance);
             float& best = bestSpot[spot.zoneId];
-            best = std::max(best, FarmSpotScore(spot.yield, distance));
+            best = std::max(best, score);
+            if (rankByTravelRoute)
+                routeSpots[spot.zoneId].push_back({ spot.mapId, spot.x, spot.y, spot.z, score });
+        }
+    // The travel pick walks a zone's safe spots in score order; the plan-time
+    // route probe tests the same first few before dropping the zone.
+    if (rankByTravelRoute)
+        for (auto& [zoneId, spots] : routeSpots)
+        {
+            std::sort(spots.begin(), spots.end(), [](FarmRouteSpot const& a, FarmRouteSpot const& b)
+            {
+                return a.score > b.score;
+            });
+            if (spots.size() > kFarmRouteProbeSpots)
+                spots.resize(kFarmRouteProbeSpots);
         }
 
     // A farm order the bot cannot survive is refused, not started: every spot
@@ -1038,7 +1177,10 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         // zone level may read fine, the ground does not.
         else if (spotZones.count(zoneId) && !safeSpotZones.count(zoneId))
             zone.safe = false;
-        zone.reachable = FarmZoneTravelPossible(bot, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
+        // The travel pick overwrites this with the graph probe below; only
+        // the cheap straight-line callers keep the taxi-reach answer.
+        zone.reachable = rankByTravelRoute ? false : FarmZoneTravelPossible(bot,
+            accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
             accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode);
         plan.zones.push_back(zone);
     }
@@ -1063,6 +1205,27 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
     for (FarmZone const& zone : plan.zones)
         unreachable.push_back(FarmZoneSkipped(FarmZoneFailures(bot->GetGUID().GetCounter(), zone.zoneId), nowMs) ? 1 : 0);
     DropUnreachableFarmZones(plan.zones, unreachable);
+
+    // The travel pick only offers a zone the leg can actually enter now: the
+    // travel graph's route, or a taxi an order trip can board. Without this
+    // the plan kept offering route-blocked zones, SetTarget refused every
+    // point three times, and the leg rotated to the next blocked zone.
+    if (rankByTravelRoute && !plan.zones.empty())
+    {
+        std::vector<FarmRouteSpot> const noSpots;
+        for (FarmZone& zone : plan.zones)
+        {
+            auto const found = routeSpots.find(zone.zoneId);
+            float routeYd = -1.0f;
+            zone.reachable = FarmZoneRouteReachable(bot, itemId, zone.zoneId,
+                found == routeSpots.end() ? noSpots : found->second, nowMs, routeYd);
+            zone.routeYd = routeYd;
+        }
+        unreachable.clear();
+        for (FarmZone const& zone : plan.zones)
+            unreachable.push_back(zone.reachable ? 0 : 1);
+        DropUnreachableFarmZones(plan.zones, unreachable);
+    }
 
     std::sort(plan.zones.begin(), plan.zones.end(), FarmZoneBefore);
     plan.bestChance = plan.zones.empty() ? 0.0f : zones[plan.zones.front().zoneId].chance;

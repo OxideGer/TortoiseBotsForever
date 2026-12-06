@@ -32,6 +32,12 @@ namespace ai
     bool SharedOrderRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
         int avoidTownsOverride = -1);
 
+    // The same verdict plus the travel graph's route length (walk, taxi, boat
+    // edges), cached with it. The farm planner ranks zones by the route the
+    // bot would actually take, not the straight line.
+    bool SharedOrderRouteLength(Player* bot, WorldPosition* position, float& routeYd,
+        std::string& blocker, int avoidTownsOverride = -1);
+
     // SharedRouteIsSurvivable's live cached verdict only, never a search: 1 ok, 0 blocked (blocker set), -1 none cached.
     int SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::string& blocker,
         int avoidTownsOverride = -1);
@@ -52,6 +58,14 @@ namespace ai
     // taxi even where the landing saves less than the normal worthwhile walk.
     bool DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target,
         bool force = false);
+
+    // The same evaluation without storing the plan: a plan-time probe asks
+    // whether the order leg could board a taxi to this point right now. The
+    // farm planner runs it on a zone's best spots so it never offers a zone
+    // whose only roads are refused on the next travel tick. `routeYd`, when
+    // given, receives the boarded route's length for plan ranking.
+    bool EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool orderTrip, bool force,
+        uint32_t& fromNode, uint32_t& toNode, float* routeYd = nullptr);
 
     class ChooseTravelTargetAction : public Action {
     public:
