@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <vector>
 using namespace ai;
 
 // No CHECK(): a failed check prints its line and exits 1, whatever NDEBUG says.
@@ -14,9 +15,31 @@ using namespace ai;
 
 int main(int argc, char** argv)
 {
-    std::string path = argc > 1 ? argv[1] : "forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql";
+    // The migration is found from any working directory: an explicit path argument, else the first hit of the repo
+    // root guessed from this source file's path (absolute when compiled with an absolute path), then by walking up
+    // from the working directory and from the binary's directory.
+    std::string const rel = "forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql";
+    std::string path = argc > 1 ? argv[1] : "";
+    if (argc <= 1)
+    {
+        std::vector<std::string> starts;
+        std::string const src = __FILE__;
+        std::string::size_type slash = src.find_last_of("/\\");
+        starts.push_back((slash == std::string::npos ? std::string(".") : src.substr(0, slash)) + "/..");
+        starts.push_back(".");
+        std::string const self = argv[0] ? argv[0] : "";
+        slash = self.find_last_of("/\\");
+        starts.push_back(slash == std::string::npos ? std::string(".") : self.substr(0, slash));
+        for (std::string const& start : starts)
+        {
+            std::string base = start;
+            for (int up = 0; up < 8 && path.empty(); ++up, base += "/..")
+                if (std::ifstream(base + "/" + rel)) path = base + "/" + rel;
+            if (!path.empty()) break;
+        }
+    }
     std::ifstream in(path);
-    CHECK(in && "migration not found");
+    CHECK(in && "migration not found (pass its path as the first argument)");
     BossTacticTable table;
     size_t rows = 0, interrupts = 0, dispels = 0;
     std::string line;

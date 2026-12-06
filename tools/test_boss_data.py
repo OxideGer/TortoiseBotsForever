@@ -6714,6 +6714,46 @@ class KarrzTrashImportTest(unittest.TestCase):
                                 for e in kept), (m, b, sp))
         self.assertEqual(24, len(rows))
 
+    # Trash creatures that carry an older hand-authored ai_boss_tactic row: no boss, so no boss entry needed.
+    OLDER_TRASH_WITH_ROWS = {(43, 5761)}  # Deviate Shambler (Wild Regeneration kick)
+
+    def test_every_tactic_boss_is_a_dungeon_plan_boss_entry(self):
+        # The warrior gap closer, the paladin and warlock boss checks and the heal target read DungeonPlanTable::
+        # IsBossEntry (ai_dungeon_boss rows plus the plans' boss steps). A real boss with ai_boss_tactic rows must be
+        # in it; the trash rows the Karrz migration keys are not bosses.
+        world = ROOT / "forever" / "sql" / "world"
+        files = sorted(world.glob("*.sql"))
+        texts = {f: f.read_text(encoding="utf-8", errors="replace") for f in files}
+
+        def tuples(text, table):
+            pattern = r"INSERT\s+(?:IGNORE\s+)?INTO\s+`?%s`?\s*(?:\([^)]*\))?\s*VALUES(.*?);\s*$" % table
+            for m in re.finditer(pattern, text, re.S | re.M | re.I):
+                for row in re.finditer(r"^\s*\((.*)\)\s*[,;]?\s*(?:--.*)?$", m.group(1), re.M):
+                    yield [c.strip().strip("'") for c in re.split(r",(?=(?:[^']*'[^']*')*[^']*$)", row.group(1))]
+
+        plan_map = {}
+        for text in texts.values():
+            for f in tuples(text, "ai_dungeon_plan"):
+                plan_map[f[0]] = int(f[1])
+        bosses = set()
+        for text in texts.values():
+            for f in tuples(text, "ai_dungeon_boss"):
+                bosses.add((int(f[0]), int(f[1])))
+            for f in tuples(text, "ai_dungeon_step"):
+                if f[3] == "boss" and int(f[4]) and f[0] in plan_map:
+                    bosses.add((plan_map[f[0]], int(f[4])))
+        trash_file = world / "2026_12_06_03_tortoisebots_trash_tactics_karrz.sql"
+        trash = {(int(f[0]), int(f[1])) for f in tuples(texts[trash_file], "ai_boss_tactic")} | self.OLDER_TRASH_WITH_ROWS
+        keys = set()
+        for text in texts.values():
+            for f in tuples(text, "ai_boss_tactic"):
+                if f[0].isdigit() and f[1].isdigit():
+                    keys.add((int(f[0]), int(f[1])))
+        self.assertGreater(len(keys), 50)
+        self.assertEqual([], sorted(k for k in keys if k not in trash and k not in bosses))
+        for key in ((36, 643), (36, 645), (43, 3671), (70, 2748)):
+            self.assertIn(key, bosses)
+
     def test_every_candidate_is_cast_by_its_creature_in_the_world_ai(self):
         # The evidence line is the cast action in the Forever world SmartAI the ids were verified against.
         for e in self.evidence:
