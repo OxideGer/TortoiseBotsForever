@@ -159,7 +159,8 @@ namespace ai
     // walks it back (DME 12-08 seq 25: the priest, mage, rogue and hunter 13-17 yd out for 35 s). True: the member is
     // walked to (wx, wy, wz), kStandPullEdgeMarginYd inside its edge on the line to the stand. False: it stays: no leash,
     // the tank dead or out of the fight, a hostile on the member, inside the leash, a walk-back point that cannot see its target
-    // (pointSees), or a unit the member can reach only from outside the leash (it must move there; its reach does, and the leash does not pull it back).
+    // (pointSees), a unit the member can reach only from outside the leash (it must move there; its reach does, and the leash does not pull it back),
+    // or a unit attacking the party that the walk-back point is out of range of (the member keeps casting where it stands).
     inline bool StandPullLeashWalkBack(StandPullLeash const& l, StandPullSuperviseFacts const& s, float& wx, float& wy,
         float& wz)
     {
@@ -180,6 +181,10 @@ namespace ai
         wx = l.x + (r.bx - l.x) * k;
         wy = l.y + (r.by - l.y) * k;
         wz = l.z + (r.bz - l.z) * k;
+        // A unit attacking the party is no reason to walk the member where it could not reach that unit: a walk-back point
+        // out of range of it would start the member out again by its reach (#949 r6 L2: walk back, reach, walk out, walk back).
+        if (defence && StandPullLeashDistance(wx, wy, wz, r.tx, r.ty, r.tz) > r.reachYd)
+            return false;
         return true;
     }
 }

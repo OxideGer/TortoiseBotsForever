@@ -37128,6 +37128,11 @@ static void TestStandPullLeashWalksMembersBack()
         blind.hasTarget = false; // no target to see: the walk goes
         CHECK(ai::StandPullLeashWalkBack(l, blind, wx, wy, wz));
     }
+    // #949 r6 L2: a unit attacking the party that the walk-back point cannot reach (17 yd out the other side of the stand, the
+    // point 5 yd out, 35 yd from the unit, past the 30 yd spell range) is no walk: the member keeps casting. Fail-before
+    // (2ef1897c3): walked, then its reach walked it out again. A unit the point does reach (12 yd, above) still walks.
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(false, -14.0f, 30.0f, true, true), wx, wy, wz));
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(false, -14.0f, 25.0f, true, true), wx, wy, wz)); // 30 yd from the point
     // Inside the edge (or within the margin of it): nothing to do.
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(false, 6.5f, 12.0f, true, true), wx, wy, wz));
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 10.5f, 12.0f, true, false, true), wx, wy, wz));

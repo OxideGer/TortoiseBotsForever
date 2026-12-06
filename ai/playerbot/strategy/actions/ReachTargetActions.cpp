@@ -118,14 +118,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     }
     if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
         return false;
-    // The walk-back point must see the member's target (a caster is not walked out of sight of what it is casting at).
-    if (facts.hasTarget && !StandPullPointSees(bot, target, wx, wy, wz))
-    {
-        facts.pointSees = false;
-        if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
-            return false;
-    }
-    // One walk back per member per kStandPullWalkBackMs (the map's own thread owns its bots: one table per thread).
+    // One walk back per member per kStandPullWalkBackMs (the map's own thread owns its bots: one table per thread). The slot
+    // is taken before the sight check below, so a member whose walk-back point is blind casts one ray per slot, not one per
+    // engine tick (#949 r6 L1).
     thread_local std::unordered_map<uint64, uint32> lastWalk;
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
@@ -135,5 +130,12 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     if (lastWalk.size() > 4096)
         lastWalk.clear();
     lastWalk[key] = now;
+    // The walk-back point must see the member's target (a caster is not walked out of sight of what it is casting at).
+    if (facts.hasTarget && !StandPullPointSees(bot, target, wx, wy, wz))
+    {
+        facts.pointSees = false;
+        if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
+            return false;
+    }
     return true;
 }

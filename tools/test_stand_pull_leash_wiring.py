@@ -42,6 +42,16 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("facts.pointSees = false;", fn)
         self.assertIn("if (s.hasTarget && !s.pointSees)", POLICY)
 
+    def test_walk_back_takes_its_throttle_slot_before_the_sight_ray(self):
+        # #949 r6 L1: a member whose walk-back point is blind must not cast a ray every engine tick.
+        fn = body(REACH, "bool ai::StandPullLeashSupervise(")
+        self.assertLess(fn.index("lastWalk[key] = now;"), fn.index("StandPullPointSees(bot, target, wx, wy, wz)"))
+
+    def test_walk_back_stays_where_the_point_is_out_of_range_of_a_defence_unit(self):
+        # #949 r6 L2: the policy's last word is the range of the walk-back point from a unit that attacks the party.
+        fn = body(POLICY, "inline bool StandPullLeashWalkBack(", "\n    }\n")
+        self.assertIn("StandPullLeashDistance(wx, wy, wz, r.tx, r.ty, r.tz) > r.reachYd", fn)
+
     def test_defence_hold_needs_a_point_that_sees_the_unit(self):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         self.assertIn("StandPullPointSees(bot, target,", fn)
