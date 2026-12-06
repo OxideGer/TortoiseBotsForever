@@ -218,7 +218,7 @@ Status: filled = read from the core; config = copied from `aiplayerbot.conf`; fo
 | `standDiscipline` | forced | forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported |
 | `walkBackAfterWonFight` | config | PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read |
 | `retreatAt2Dead` | config | PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read |
-| `leadShotYd` | notknown | 0: the tank's ranged shot range is not read (pull stand is forced off) |
+| `leadShotYd` | filled | PullStrategy::GetRangedOpeningRange of the lead bot, on an authored stand-pull step only (fx::LeadShotYd, #942); 0 elsewhere and under 20 yd |
 | `standPullPreCc` | forced | forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported |
 | `autoCc` | config | PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on |
 | `autoCcAbove` | config | PlayerbotAIConfig (DungeonRunAutoCc/Above/Risky), copied once per read; the risky families only with DungeonRunAutoCc on |

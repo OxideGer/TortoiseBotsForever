@@ -2505,6 +2505,9 @@ struct Facts
     // pull action "shoot" only); 0 for a spell pull, a body pull ("reach pull":
     // no ranged weapon, skill, spell or ammo) or when it could not be read. At or
     // under kShotMarginYd it keeps the old order too (PullStandOn).
+    // ForeverCore (#942, TbRunFacts.cpp): read on an authored stand-pull step only
+    // (0 on every other row), from PullStrategy::GetRangedOpeningRange, which counts
+    // a ranged pull spell (Faerie Fire, Lightning Bolt) too; under 20 yd reads 0.
     float leadShotYd = 0.0f;
     // The firing stand the policy asked for (Run::shotStandFor), read this
     // tick: the lead bot's navmesh path to that unit walked back from the unit

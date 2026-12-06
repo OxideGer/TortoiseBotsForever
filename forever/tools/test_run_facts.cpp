@@ -1172,6 +1172,67 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
             std::printf("critter engaged read: excluded, its combat alone is no fight: ok\n");
     }
 }
+
+// #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the
+// contact distance; no ranged weapon, skill, spell or ammo: 0) and keeps it on an authored stand-pull step only
+// (AuthoredStandStep, the same rule the glue calls); every other row reads 0. A stand request reads as none found.
+void StandShotChecks(std::vector<std::string>& failures)
+{
+    std::size_t const before = failures.size();
+    ai::DungeonPlan plan;
+    ai::PlanStep stand;
+    stand.kind = ai::PlanStepKind::Move;
+    stand.x = -12250.0f;
+    stand.y = -1497.5f;
+    stand.z = 132.8f;
+    stand.leg = 0;
+    ai::NormalizePlanStep(stand);
+    ai::PlanStep standPull;
+    standPull.kind = ai::PlanStepKind::Pull;
+    standPull.x = -12259.0f;
+    standPull.y = -1487.0f;
+    standPull.z = 130.9f;
+    standPull.entries = {11368, 14750};
+    standPull.radius = 4.0f;
+    standPull.flags = ai::kPlanFlagStandPull;
+    standPull.leg = 0;
+    ai::NormalizePlanStep(standPull);
+    ai::PlanStep plainPull = standPull;
+    plainPull.flags = 0;
+    ai::NormalizePlanStep(plainPull);
+    plan.steps = {stand, standPull, stand, plainPull};
+    float const bow = 35.0f - 1.5f; // Shoot Bow's max range less CONTACT_DISTANCE (PullStrategy::GetRange's read)
+    Run onStand = Start(&plan, 1);
+    Run onPlain = Start(&plan, 3);
+    float const ranged = fx::LeadShotYd(AuthoredStandStep(onStand), bow);
+    float const noWeapon = fx::LeadShotYd(AuthoredStandStep(onStand), 0.0f);
+    float const plain = fx::LeadShotYd(AuthoredStandStep(onPlain), bow);
+    float const judgement = fx::LeadShotYd(AuthoredStandStep(onStand), 10.0f - 1.5f);
+    if (!AuthoredStandStep(onStand) || AuthoredStandStep(onPlain))
+        failures.push_back("#942: AuthoredStandStep must hold on the flag-8192 row only");
+    if (ranged != bow)
+        failures.push_back("#942: a bow tank on a stand-pull row must read its shot range, got " + std::to_string(ranged));
+    if (noWeapon != 0.0f)
+        failures.push_back("#942: a tank with no ranged pull must read 0");
+    if (plain != 0.0f)
+        failures.push_back("#942: a plain pull row must read 0 (the pull stand rules stay off there)");
+    if (judgement != 0.0f)
+        failures.push_back("#942: a melee-range opener (Judgement) must read 0");
+    Facts f;
+    f.leadShotYd = ranged;
+    fx::AnswerShotStandUnread(f, 9);
+    bool const answered = f.shotStandGuid == 9 && !f.shotStandKnown && !f.shotStandBlocked;
+    Facts none;
+    fx::AnswerShotStandUnread(none, 9);
+    Facts unasked;
+    unasked.leadShotYd = ranged;
+    fx::AnswerShotStandUnread(unasked, 0);
+    if (!answered || none.shotStandGuid != 0 || unasked.shotStandGuid != 0)
+        failures.push_back("#942: a stand request with a shot must read as read and not found; none without one");
+    if (failures.size() == before)
+        std::printf("stand-pull shot read (#942): bow %.1f yd on the stand-pull row, 0 without a ranged pull, 0 on a plain row, "
+                    "0 for Judgement, stand request answered as none found: ok\n", ranged);
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -1210,6 +1271,7 @@ int main(int argc, char** argv)
     {
         std::vector<std::string> bad;
         DirectChecks(plan, bad);
+        StandShotChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

@@ -1101,6 +1101,29 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
     }
 }
 
+// ---- the stand pull's shot (#942) ----
+// The shortest ranged opening the stand pull takes as a shot: a melee-range opener (a paladin's 10 yd Judgement) would
+// hold a stand-pull row until a patrol walked into the tank, so it reads as no ranged pull and the row pulls as before.
+constexpr float kLeadShotMinYd = 20.0f;
+
+// Facts::leadShotYd: the lead bot's ranged opening range (PullStrategy::GetRangedOpeningRange), read on an authored
+// stand-pull step only (DungeonRun::AuthoredStandStep: a pull or boss row with kPlanFlagStandPull and its stand). Every
+// other row keeps 0, so the pull stand rule, the stand discipline and the hop rule (PullStandOn / PullStandRuleOn /
+// HoldForShot) change nothing on a plain pull, whatever their keys say. 0 too under kLeadShotMinYd.
+inline float LeadShotYd(bool standStep, float openingRange)
+{
+    return standStep && openingRange >= kLeadShotMinYd ? openingRange : 0.0f;
+}
+
+// The firing-stand read (Run::shotStandFor) has no ForeverCore reader: the request is answered as read and not found
+// (shotStandKnown false, nothing blocked), so HoldForShot takes its "no firing stand found" branch and the order goes
+// out on the next tick, never the "reading a firing stand" hold every tick until the step pauses.
+inline void AnswerShotStandUnread(Facts& f, std::uint64_t wanted)
+{
+    if (wanted && f.leadShotYd > DungeonRun::kShotMarginYd)
+        f.shotStandGuid = wanted;
+}
+
 // ---- the fight reads, shared shape ----
 // A unit hostile to the party that is in a fight with it (the engaged read) as the world gave it; the reader turns it into a UnitFact.
 struct EngagedObs

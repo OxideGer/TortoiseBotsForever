@@ -35990,6 +35990,60 @@ static void TestPatrolStandPullNoRangedPullPullsAsBefore()
     CHECK(Tick(r, f) == "pullback 9");
 }
 
+// #942: ForeverCore's keys (AiPlayerbot.DungeonRunPullStand / StandClearance / StandDiscipline all 0) and the shot the
+// glue now reads on a flag-8192 row (a bow tank, 30 yd): the row holds at the stand while its patrol is out of shot and
+// fires from the stand once it is in shot. Before #942 the glue left leadShotYd 0 and the same row pulled at once,
+// out of shot, as a plain walk-in.
+static void TestPatrolStandPullHoldsAndFiresWithForeverKeys()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(60.0f);
+    f.pullStand = false;
+    f.standClearance = false;
+    f.standDiscipline = false;
+    f.leadShotYd = 30.0f;
+    CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 60.0 yd)");
+    CHECK(r.shotStandFor == 0);
+    f.units.front().distLead = 27.0f;
+    f.standPatrols = {f.units.front()};
+    CHECK(Tick(r, f) == "pullback 9");
+    // The #942 symptom: the same row out of shot with the glue's old 0 pulls at once.
+    Run before = Start(&plan, 1);
+    Facts old = PatrolPullFacts(60.0f);
+    old.pullStand = false;
+    old.leadShotYd = 0.0f;
+    CHECK(Tick(before, old) == "pullback 9");
+}
+
+// #942: the glue has no firing-stand reader on ForeverCore and answers a stand request as read and not found
+// (fx::AnswerShotStandUnread). With AiPlayerbot.DungeonRunStandClearance on, a flag-8192 row's plain pull of a unit that
+// walks no patrol, out of the tank's shot, asks for a stand once; that answer sends the order on the next tick, never the
+// "reading a firing stand" hold every tick until the step pauses.
+static void TestStandPullRowStandReadAnsweredOrdersOut()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(60.0f);
+    f.pullStand = false;
+    f.standClearance = true;
+    f.leadShotYd = 30.0f;
+    f.units.front().patrols = false;
+    f.standPatrols.clear();
+    CHECK(Tick(r, f).empty()); // one tick names the static unit (Run::standPullStatic)
+    std::string order;
+    for (int i = 0; i < 4 && order.empty(); ++i)
+    {
+        order = Tick(r, f);
+        if (r.shotStandFor == 9)
+            f.shotStandGuid = 9; // the glue's answer on the next read: no stand
+    }
+    CHECK(order == "pullback 9");
+    CHECK(Has(r.note, "no firing stand found"));
+}
+
 // 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
@@ -53808,6 +53862,8 @@ int main()
     TestPatrolStandPullWalksBackToTheStand();
     TestPatrolStandPullGathersWhileItWaits();
     TestPatrolStandPullNoRangedPullPullsAsBefore();
+    TestPatrolStandPullHoldsAndFiresWithForeverKeys();
+    TestStandPullRowStandReadAnsweredOrdersOut();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();
