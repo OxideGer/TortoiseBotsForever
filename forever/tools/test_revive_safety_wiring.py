@@ -25,6 +25,9 @@ def read(rel):
         text = text.replace(", false, false, false, true, \"move_revive_escape\")",
                             ", false, false, false, false, \"move_revive_escape\")")
         text = text.replace("TortoiseBots::ReviveSpotScanTrusted(inSight, gridLoaded)", "true")
+        text = text.replace("TortoiseBots::JudgeSpawnYard(spawned,", "TortoiseBots::SpawnYardVerdict::Unknown; (void)(")
+        text = text.replace("reviveGraveRejectedIds_.push_back(rejectedId)", "/*mutated*/")
+        text = text.replace("std::max(point.GetUnitsAggro(units, bot), spawned)", "point.GetUnitsAggro(units, bot)")
     return text
 
 
@@ -113,6 +116,63 @@ class TestReviveSafety(unittest.TestCase):
         # The choice belongs to one death and is cleared by every revival path.
         self.assertGreaterEqual(src.count("ai->ClearReviveGraveChoice();"), 2)
         self.assertIn("reviveGraveDecidedGhostTime_", src)
+
+    def test_unloaded_yard_is_judged_from_spawn_data(self):
+        # A yard whose grid is not loaded cannot be read live: the grid query
+        # returns nothing for a pack of mobs. Static spawn rows always are in
+        # memory, so a hostile spawn on the revive point is trusted-hostile
+        # (Flame Crest's four Blackrock Soldiers stand on its healer), and a
+        # spawn-clean point with a spirit healer is a walk target judged on
+        # arrival.
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        self.assertIn("TortoiseBots::JudgeSpawnYard(spawned,", src)
+        self.assertIn("HasSpawnedSpiritHealerAt(point)", src)
+        self.assertIn("CountHostileSpawnsAt(bot, point)", src)
+        self.assertIn("getHostileSpawnCountNear(TortoiseBots::kSpawnAggroScanYd", src)
+        self.assertIn("std::call_once(once", src)
+        self.assertIn('next.liveVerified ? "quiet" : "spawn-clean (judged on arrival)"', src)
+        walk = src.index("NextGraveyard FindQuietGraveyard")
+        fallback = src.index("SpawnYardVerdict::ReviveTarget", walk)
+        self.assertGreater(fallback, walk)
+
+    def test_spawn_camp_vetoes_a_live_quiet_yard(self):
+        # A graveyard scan that does answer (loaded grid) still has to count
+        # the mobs spawned on the point: a soldier killed minutes ago is on its
+        # respawn timer, not gone, and the ghost stands on the yard long enough
+        # to meet it. A body is judged live-only - its camp spawns there by
+        # definition, and the safe-revive wait is what revives at it once clear.
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        self.assertIn("bool countSpawnedHostiles = false)", src)
+        self.assertIn("std::max(point.GetUnitsAggro(units, bot), spawned)", src)
+        self.assertIn(
+            "uint32 const spawned = countSpawnedHostiles ? CountHostileSpawnsAt(bot, point) : 0;", src)
+        # Every graveyard point takes the spawn veto; body scans do not.
+        self.assertIn("ScanReviveSpot(ai, bot, WorldPosition(candidate), true)", src)
+        self.assertIn("ScanReviveSpot(ai, bot, chosen, true)", src)
+        self.assertIn("ScanReviveSpot(ai, bot, gravePos, true)", src)
+        self.assertIn("ScanReviveSpot(ai, bot, corpsePos).hostiles > 0", src)
+        self.assertIn("ScanReviveSpot(ai, bot, corpsePos) : ReviveSpotScan{}", src)
+
+    def test_cached_yard_is_rechecked_on_arrival(self):
+        # The yard is picked up to 1500 yd away; a pack dead at that moment can
+        # respawn during the walk. The ghost judges its chosen point again on
+        # arrival and rejects that yard for the rest of this death.
+        src = read("ai/playerbot/strategy/actions/ReviveFromCorpseAction.cpp")
+        self.assertIn("reviveGraveRejectedIds_.push_back(rejectedId)", src)
+        self.assertIn("!arrival.trusted || arrival.hostiles == 0", src)
+        # Nothing better in reach: revive here (the escape walk moves the fresh
+        # bot out) instead of walking back to the yard that sent the ghost.
+        self.assertIn("NextGraveyard const alternative = FindQuietGraveyard(ai, bot, chosen, chosenEntry);", src)
+        self.assertIn("if (!alternative.entry)\n                    return false;", src)
+        self.assertIn("chosen = graveEntry ? WorldPosition(graveEntry) : WorldPosition(grave);", src)
+        ai = read("ai/playerbot/PlayerbotAI.h")
+        self.assertIn("reviveGraveRejectedIds_", ai)
+        self.assertIn("reviveGraveRejectedGhostTime_", ai)
+        # The list belongs to one death and must survive ClearReviveGraveChoice:
+        # that is what the same death calls before re-deciding.
+        clear = ai[ai.index("void ClearReviveGraveChoice()"):]
+        clear = clear[:clear.index("}")]
+        self.assertNotIn("reviveGraveRejectedIds_", clear)
 
     def test_graveyard_choice_state_is_per_death(self):
         src = read("ai/playerbot/PlayerbotAI.h")

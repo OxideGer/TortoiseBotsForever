@@ -23,7 +23,9 @@
 #include "host/TbGridHelpers.h"
 
 #include <algorithm>
+#include <mutex>
 #include <utility>
+#include <vector>
 
 using namespace ai;
 
@@ -109,35 +111,121 @@ namespace
         }
     };
 
+    // Static spawn data answers for points no loaded grid holds. A spawn with
+    // a phase of its own is not visible to a ghost standing in the empty phase.
+    bool SpawnInEmptyPhase(CreatureData const& data)
+    {
+        return !data.phaseUseFlags && !data.phaseId && !data.phaseGroup;
+    }
+
+    // Hostile creatures spawned within reach of a point, read from the static
+    // spawn index instead of the map grids (always loaded, and a per-tick walk
+    // of ~90k rows is not). A spawn standing on the revive point is a real
+    // hostile even when the point's grid is not loaded. The index stores no
+    // wander distance, so a mob that spawns farther away and wanders in is not
+    // counted: that answer stays "unknown", never "quiet".
+    uint32 CountHostileSpawnsAt(Player* bot, WorldPosition const& point)
+    {
+        if (!bot || !point.isValid())
+            return 0;
+        return point.getHostileSpawnCountNear(TortoiseBots::kSpawnAggroScanYd, bot->GetTeam());
+    }
+
+    // Spawn points of spirit healers, built once: a few dozen rows in the whole
+    // world, so a yard candidate can be checked for an actual revive NPC
+    // without walking the spawn table per query.
+    std::vector<WorldPosition> const& SpiritHealerSpawns()
+    {
+        static std::once_flag once;
+        static std::vector<WorldPosition> spawns;
+        std::call_once(once, []()
+        {
+            std::vector<WorldPosition> built;
+            for (auto const& spawn : sObjectMgr->GetAllCreatureData())
+            {
+                CreatureData const& data = spawn.second;
+                if (!SpawnInEmptyPhase(data))
+                    continue;
+                CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(data.id);
+                if (tmpl && (tmpl->npcflag & UNIT_NPC_FLAG_SPIRIT_HEALER))
+                    built.push_back(WorldPosition::SpawnLocation(data));
+            }
+            spawns = std::move(built);
+        });
+        return spawns;
+    }
+
+    // A spirit healer spawned at the yard, so a walk there can end in a revive
+    // and not in a ghost standing at a yard without one.
+    bool HasSpawnedSpiritHealerAt(WorldPosition const& point)
+    {
+        if (!point.isValid())
+            return false;
+        float const reachSq = sPlayerbotAIConfig.sightDistance * sPlayerbotAIConfig.sightDistance;
+        for (WorldPosition const& spawn : SpiritHealerSpawns())
+            if (spawn.GetMapId() == point.GetMapId() && spawn.sqDistance(point) <= reachSq)
+                return true;
+        return false;
+    }
+
     // Hostiles that would notice a bot standing on `point`, using the same rule
     // as WorldPosition::getUnitsAggro: an aggressive hostile creature pulls from
     // its aggro radius, not melee range. The bot's own target list answers for
     // a point in sight; a point further away (a graveyard the ghost may be sent
-    // to) gets one bounded grid query instead. `trusted` is false when the point
-    // could not be surveyed - out of sight with its grid not loaded, so the grid
-    // query had nothing to read and the answer is unknown, not quiet.
-    uint32 CountHostilesAggroAt(PlayerbotAI* ai, Player* bot, WorldPosition const& point, bool& trusted)
+    // to) gets one bounded grid query instead. When the point has no live
+    // reader (out of sight, grid not loaded) static spawn rows answer instead:
+    // `trusted` is true only for a real answer - a live scan, or a hostile
+    // spawned on the point. A clean spawn point stays untrusted: a patrol may
+    // be standing there, so the ghost walks to it and judges on arrival.
+    //
+    // A graveyard revive point also counts its spawned hostiles when the live
+    // scan does answer (`countSpawnedHostiles`): a mob killed minutes ago is
+    // not gone, it is on its respawn timer, and the yard is where the ghost
+    // stands long enough to meet it. A body is different - the camp that killed
+    // the bot spawns there by definition, and the safe-revive wait exists to
+    // revive at the body once it has cleared - so body scans stay live-only.
+    struct ReviveSpotScan
     {
-        trusted = false;
+        uint32 hostiles = 0;
+        bool trusted = false;
+        TortoiseBots::SpawnYardVerdict spawnVerdict = TortoiseBots::SpawnYardVerdict::Unknown;
+    };
+
+    ReviveSpotScan ScanReviveSpot(PlayerbotAI* ai, Player* bot, WorldPosition const& point,
+        bool countSpawnedHostiles = false)
+    {
+        ReviveSpotScan scan;
         if (!ai || !bot || !point.isValid() || point.GetMapId() != bot->GetMapId())
-            return 0;
+            return scan;
 
         AiObjectContext* context = ai->GetAiObjectContext();
         Map* map = bot->GetMap();
         if (!context || !map)
-            return 0;
+            return scan;
 
+        uint32 const spawned = countSpawnedHostiles ? CountHostileSpawnsAt(bot, point) : 0;
         bool const inSight = WorldPosition(bot).fDist(point) <= sPlayerbotAIConfig.sightDistance;
         bool const gridLoaded = map->IsGridLoaded(point.getX(), point.getY());
         if (!TortoiseBots::ReviveSpotScanTrusted(inSight, gridLoaded))
-            return 0;
+        {
+            // No live reader for this point. Static spawn rows are always in
+            // memory, so a hostile spawned on the revive point is a real
+            // hostile even when the grid query saw an empty grid: Flame Crest's
+            // four Blackrock Soldiers stand on the healer and read quiet for
+            // every revive decided from the body 480 yd away.
+            scan.hostiles = spawned;
+            scan.spawnVerdict = TortoiseBots::JudgeSpawnYard(spawned,
+                spawned ? false : HasSpawnedSpiritHealerAt(point));
+            scan.trusted = scan.spawnVerdict == TortoiseBots::SpawnYardVerdict::Hostile;
+            return scan;
+        }
 
         std::list<ObjectGuid> units;
         if (inSight)
         {
             Value<std::list<ObjectGuid>>* possible = context->GetValue<std::list<ObjectGuid>>("possible targets no los");
             if (!possible)
-                return 0;
+                return scan;
             units = possible->Get();
         }
         else
@@ -150,9 +238,16 @@ namespace
             for (Unit* unit : found)
                 units.push_back(unit->GetGUID());
         }
-        trusted = true;
-        return point.GetUnitsAggro(units, bot);
+        scan.trusted = true;
+        scan.hostiles = std::max(point.GetUnitsAggro(units, bot), spawned);
+        return scan;
     }
+
+    struct NextGraveyard
+    {
+        WorldSafeLocsEntry const* entry = nullptr;
+        bool liveVerified = false;
+    };
 
     // The nearest graveyard on `reference`'s map, other than `avoid`, that the
     // core itself would serve this bot and whose revive point has no hostiles
@@ -160,11 +255,21 @@ namespace
     // own closest-graveyard lookup at a candidate's position returns that
     // candidate only when it is a graveyard the core serves there (linked ghost
     // zone, faction conditions), so no zone or team table is duplicated here.
-    WorldSafeLocsEntry const* FindQuietGraveyard(PlayerbotAI* ai, Player* bot,
+    //
+    // A live-verified quiet yard always wins. When none exists (every nearby
+    // yard's grid is unloaded), a yard whose spawn data is clean and where a
+    // spirit healer is spawned is still a walk target: the ghost walks there
+    // and the arrival scan makes the real call. Without this the search came
+    // back empty at Flame Crest and the only "choice" left was the four
+    // Blackrock Soldiers standing on its healer. The arrival scan is the more
+    // cautious of the two (it adds the escape slack), so a spawn-clean yard can
+    // still turn out occupied: then the ghost revives there only when no better
+    // yard exists and the escape walk carries it out.
+    NextGraveyard FindQuietGraveyard(PlayerbotAI* ai, Player* bot,
         WorldPosition const& reference, WorldSafeLocsEntry const* avoid)
     {
-        if (!bot || !reference.isValid())
-            return nullptr;
+        if (!ai || !bot || !reference.isValid())
+            return {};
 
         std::vector<std::pair<float, WorldSafeLocsEntry const*>> candidates;
         for (auto const& worldSafeLoc : sObjectMgr->GetWorldSafeLocs())
@@ -174,6 +279,9 @@ namespace
                 continue;
             WorldPosition const position(candidate);
             if (avoid && WorldPosition(avoid).fDist(position) < TortoiseBots::kGraveyardMinSeparationYd)
+                continue;
+            if (std::find(ai->reviveGraveRejectedIds_.begin(), ai->reviveGraveRejectedIds_.end(),
+                    candidate->ID) != ai->reviveGraveRejectedIds_.end())
                 continue;
             float const distance = position.fDist(reference);
             if (distance > TortoiseBots::kNextGraveyardSearchYd)
@@ -190,6 +298,7 @@ namespace
         // Bounded: a hostile cluster must not turn one decision into a grid scan
         // of the whole map.
         std::size_t const kMaxCandidatesChecked = 12;
+        NextGraveyard walkable;
         for (std::size_t i = 0; i < candidates.size() && i < kMaxCandidatesChecked; ++i)
         {
             WorldSafeLocsEntry const* candidate = candidates[i].second;
@@ -198,17 +307,20 @@ namespace
                 candidate->Loc.GetPositionZ(), bot->GetTeam());
             if (!picked || picked->ID != candidate->ID)
                 continue;
-            bool trusted = false;
-            if (CountHostilesAggroAt(ai, bot, WorldPosition(candidate), trusted) > 0)
+            ReviveSpotScan const scan = ScanReviveSpot(ai, bot, WorldPosition(candidate), true);
+            if (scan.hostiles > 0)
                 continue;
             // A yard whose grid is not loaded cannot be judged from here; the
             // grid query would read it quiet for a camp of mobs. Only a yard
-            // the bot could survey is a candidate.
-            if (!trusted)
+            // the bot could survey is a candidate to revive at.
+            if (scan.trusted)
+                return { candidate, true };
+            if (walkable.entry)
                 continue;
-            return candidate;
+            if (scan.spawnVerdict == TortoiseBots::SpawnYardVerdict::ReviveTarget)
+                walkable = { candidate, false };
         }
-        return nullptr;
+        return walkable;
     }
 
     // The graveyard the spirit-healer revive should use for the current death.
@@ -216,9 +328,10 @@ namespace
     // quiet). The choice is cached against the corpse's ghost time: the grid
     // around a yard the ghost has walked away from unloads, and a fresh scan of
     // an unloaded point reads "quiet". A yard that cannot be surveyed at all
-    // (out of sight, grid not loaded) is therefore not judged or cached here:
-    // the ghost walks to it and the call made standing on it sees what is
-    // really there.
+    // (out of sight, grid not loaded) is therefore not revived at here: the
+    // ghost walks to it and the call made standing on it sees what is really
+    // there. The same opening re-checks a cached yard on arrival, because a
+    // pack dead when the choice was made can respawn during the walk.
     bool ResolveHealerGraveyard(PlayerbotAI* ai, Player* bot, Corpse* corpse,
         WorldSafeLocsEntry const*& graveEntry, GuidPosition& grave)
     {
@@ -235,31 +348,81 @@ namespace
         WorldPosition const corpsePos(corpse);
         time_t const ghostTime = corpse->GetGhostTime();
 
-        // A cached corpse run whose body has turned out hostile is re-decided:
-        // otherwise the ghost would keep declining the healer while standing on
-        // the pack it must leave.
+        // A cached choice is re-decided when the point it picked has turned
+        // hostile. A corpse run re-checks its body; any other choice re-checks
+        // the yard the ghost is standing at. Otherwise the cached answer stands.
         bool baseRuledOut = false;
-        if (ai->reviveGraveDecidedGhostTime_ == ghostTime && ai->reviveGraveCorpseRun_)
+        if (ai->reviveGraveDecidedGhostTime_ == ghostTime)
         {
-            bool corpseTrusted = false;
-            if (corpsePos.GetMapId() == bot->GetMapId() &&
-                WorldPosition(bot).fDist(corpsePos) <= sPlayerbotAIConfig.sightDistance &&
-                CountHostilesAggroAt(ai, bot, corpsePos, corpseTrusted) > 0)
+            if (ai->reviveGraveCorpseRun_)
             {
-                ai->ClearReviveGraveChoice();
-                // The yard that sent the ghost on that corpse run is not
-                // trusted again for this death: its grid may have unloaded.
-                baseRuledOut = true;
+                if (corpsePos.GetMapId() == bot->GetMapId() &&
+                    WorldPosition(bot).fDist(corpsePos) <= sPlayerbotAIConfig.sightDistance &&
+                    ScanReviveSpot(ai, bot, corpsePos).hostiles > 0)
+                {
+                    ai->ClearReviveGraveChoice();
+                    // The yard that sent the ghost on that corpse run is not
+                    // trusted again for this death: its grid may have unloaded.
+                    baseRuledOut = true;
+                }
+                else
+                    return true;
             }
             else
-                return true;
+            {
+                // The yard was picked from a distance (the walk is up to 1500
+                // yd, minutes long). A pack that was dead when the choice was
+                // made can respawn before the ghost gets there, so the point is
+                // judged again where the ghost actually stands.
+                WorldPosition chosen;
+                if (ai->reviveGraveSafeLocId_)
+                {
+                    if (WorldSafeLocsEntry const* cached = sObjectMgr->GetWorldSafeLoc(ai->reviveGraveSafeLocId_))
+                        chosen = WorldPosition(cached);
+                }
+                else
+                    chosen = graveEntry ? WorldPosition(graveEntry) : WorldPosition(grave);
+
+                if (!chosen.isValid() || chosen.GetMapId() != bot->GetMapId() ||
+                    WorldPosition(bot).fDist(chosen) > sPlayerbotAIConfig.sightDistance)
+                    return false;
+
+                ReviveSpotScan const arrival = ScanReviveSpot(ai, bot, chosen, true);
+                if (!arrival.trusted || arrival.hostiles == 0)
+                    return false;
+
+                // With somewhere better to go, this yard is rejected for the
+                // rest of the death and the decision runs again. With nothing
+                // better in reach, reviving here (and walking out with the
+                // escape) beats walking back to the yard that sent the ghost.
+                WorldSafeLocsEntry const* chosenEntry = ai->reviveGraveSafeLocId_
+                    ? sObjectMgr->GetWorldSafeLoc(ai->reviveGraveSafeLocId_) : graveEntry;
+                NextGraveyard const alternative = FindQuietGraveyard(ai, bot, chosen, chosenEntry);
+                if (!alternative.entry)
+                    return false;
+
+                uint32 const rejectedId = ai->reviveGraveSafeLocId_;
+                ai->ClearReviveGraveChoice();
+                if (rejectedId)
+                    ai->reviveGraveRejectedIds_.push_back(rejectedId);
+                else
+                    baseRuledOut = true;
+            }
         }
 
         if (ai->reviveGraveDecidedGhostTime_ != ghostTime)
         {
+            // Rejected yards belong to one death: a new corpse starts clean.
+            if (ai->reviveGraveRejectedGhostTime_ != ghostTime)
+            {
+                ai->reviveGraveRejectedIds_.clear();
+                ai->reviveGraveRejectedGhostTime_ = ghostTime;
+            }
+
             WorldPosition const gravePos = graveEntry ? WorldPosition(graveEntry) : WorldPosition(grave);
-            bool graveTrusted = false;
-            uint32 graveAggro = CountHostilesAggroAt(ai, bot, gravePos, graveTrusted);
+            ReviveSpotScan const graveScan = ScanReviveSpot(ai, bot, gravePos, true);
+            bool graveTrusted = graveScan.trusted;
+            uint32 graveAggro = graveScan.hostiles;
             if (baseRuledOut)
             {
                 graveTrusted = true;
@@ -267,8 +430,9 @@ namespace
             }
 
             bool const corpseKnown = corpsePos.GetMapId() == bot->GetMapId();
-            bool corpseTrusted = false;
-            uint32 const corpseAggro = corpseKnown ? CountHostilesAggroAt(ai, bot, corpsePos, corpseTrusted) : 0;
+            ReviveSpotScan const corpseScan = corpseKnown ? ScanReviveSpot(ai, bot, corpsePos) : ReviveSpotScan{};
+            bool const corpseTrusted = corpseScan.trusted;
+            uint32 const corpseAggro = corpseScan.hostiles;
             bool const corpseQuiet = corpseKnown && corpseTrusted && corpseAggro == 0;
 
             if (!graveTrusted)
@@ -294,7 +458,7 @@ namespace
                 return false;
             }
 
-            WorldSafeLocsEntry const* next = nullptr;
+            NextGraveyard next;
             if (TortoiseBots::ShouldEscapeReviveSpot(graveAggro) && !corpseQuiet)
                 next = FindQuietGraveyard(ai, bot, corpseKnown ? corpsePos : gravePos, graveEntry);
 
@@ -309,7 +473,7 @@ namespace
             ai->reviveGraveSafeLocId_ = 0;
             ai->reviveGraveCorpseRun_ = false;
             switch (TortoiseBots::ChooseGraveyardRevive(graveAggro, corpseKnown,
-                corpseTrusted ? corpseAggro : 1, next != nullptr, reviveWaitExpired))
+                corpseTrusted ? corpseAggro : 1, next.entry != nullptr, reviveWaitExpired))
             {
                 case TortoiseBots::GraveyardReviveChoice::CorpseRun:
                     ai->reviveGraveCorpseRun_ = true;
@@ -319,20 +483,21 @@ namespace
                     return true;
                 case TortoiseBots::GraveyardReviveChoice::NextGraveyard:
                 {
-                    ai->reviveGraveSafeLocId_ = next->ID;
-                    graveEntry = next;
-                    grave = GuidPosition(0, next);
+                    ai->reviveGraveSafeLocId_ = next.entry->ID;
+                    graveEntry = next.entry;
+                    grave = GuidPosition(0, next.entry);
                     char nextInfo[96];
                     snprintf(nextInfo, sizeof(nextInfo), "%.1f,%.1f,%.1f",
-                        next->Loc.GetPositionX(), next->Loc.GetPositionY(), next->Loc.GetPositionZ());
+                        next.entry->Loc.GetPositionX(), next.entry->Loc.GetPositionY(), next.entry->Loc.GetPositionZ());
                     sPlayerbotAIConfig.logEvent(ai, "ReviveGraveyardAvoided", "next", nextInfo);
-                    sLog.outDetail("[BOT CORPSE] %s: spirit healer revive - graveyard has %u hostile(s), walking to quiet graveyard %u at %s",
-                        bot->GetName().c_str(), graveAggro, next->ID, nextInfo);
+                    sLog.outDetail("[BOT CORPSE] %s: spirit healer revive - graveyard has %u hostile(s), walking to %s graveyard %u at %s",
+                        bot->GetName().c_str(), graveAggro,
+                        next.liveVerified ? "quiet" : "spawn-clean (judged on arrival)", next.entry->ID, nextInfo);
                     break;
                 }
                 default:
                     if (graveAggro)
-                        sLog.outDetail("[BOT CORPSE] %s: spirit healer revive - graveyard has %u hostile(s) and no quiet graveyard within %.0f yd",
+                        sLog.outDetail("[BOT CORPSE] %s: spirit healer revive - graveyard has %u hostile(s) and no usable graveyard within %.0f yd",
                             bot->GetName().c_str(), graveAggro, TortoiseBots::kNextGraveyardSearchYd);
                     break;
             }

@@ -73,6 +73,32 @@ inline bool ReviveSpotScanTrusted(bool pointInSight, bool pointGridLoaded)
     return pointInSight || pointGridLoaded;
 }
 
+// What static spawn data says about a revive point no live grid can answer
+// for. Spawn rows are always loaded, so a hostile spawn standing on the point
+// is real even when the grid query sees nothing: Flame Crest's four Blackrock
+// Soldiers spawn on the spirit healer and are invisible to an unloaded-grid
+// scan. No spawn is not proof of quiet (a patrolling mob may have walked
+// there), so only a positive hostile count is trusted; a clean point is a walk
+// target only when a spirit healer is spawned there too, so the walk can end
+// in an actual revive.
+enum class SpawnYardVerdict
+{
+    Unknown,
+    Hostile,
+    ReviveTarget,
+};
+
+// The core caps creature aggro at 45 yd; a static spawn farther than this
+// from the revive point cannot notice a bot standing there.
+inline constexpr float kSpawnAggroScanYd = 45.0f;
+
+inline SpawnYardVerdict JudgeSpawnYard(std::uint32_t hostileSpawns, bool spiritHealerSpawned)
+{
+    if (hostileSpawns)
+        return SpawnYardVerdict::Hostile;
+    return spiritHealerSpawned ? SpawnYardVerdict::ReviveTarget : SpawnYardVerdict::Unknown;
+}
+
 // Where the spirit-healer revive itself should happen when the graveyard the
 // ghost was released at has hostiles on its revive point. The healer revives in
 // place, so the same camp that killed the bot is used: the body is the first
