@@ -62,6 +62,24 @@
 --   two dryads, not one, come with the west vines pull (live runs 5 and 6: 2 x 11793 + 2 x 12220); the patroller is a 'patrol'
 --   row of that step, its follower stays group 13's pack row (the pull of group 13 finds the pack gone). The pull row of group 14
 --   and its unit rows (three vines and the 13533 patrol row) are the old ones, only moved from after group 13 to before group 12.
+-- Live run 7 (PR #935 at 4ac4c5415, seq 23): the party gathered at 902.9 -319.1, 20.9 yd from the nearest vine, the tank walked in to
+--   910.4 -328.9 and 912.0 -330.8 (6-8 yd from the vine at 915.77 -335.57) and pulled from there, the other four stayed 10-15 yd behind,
+--   then spread round the vines' south side (898-910 -342 to -350; the rogue to 932.7 -347.4, 11.8 yd from a larva of group 15) where
+--   Vile Larvae 12218 woke, killed the rogue and drew the fight east to 930 -316 (5.4 yd from group 12) and into the pool (tank and
+--   hunter dead by the environment at 944 -317 z -53.7). The run logged no engaged list (the step's entries are 12220 only). Data
+--   (spawns of map 349): no larva stands within 23 yd of a vine; group 15's nearest four (921.593 -363.347, 927.379 -362.999,
+--   931.656 -363.487, 936.365 -358.656: 23.1, 25.0, 27.8 and 27.5 yd from a vine) are the only ones within 30 yd, they are pulled at
+--   seq 29, after the vines, and no way to them avoids the vines (the walk to group 15 goes through the vines' ground). They are
+--   therefore 'patrol' unit rows of the vines step (like the dryad patroller before: they may join this fight, they never hold the
+--   row; their pack rows stay with pull group 15), so the run knows them. The vines stand is moved onto the tank's own walked line:
+--   909.0 -327.0 -48.6 (between 902.9 -319.1 and 910.4 -328.9, both cells the run stood on, dry), 10.9 yd from the nearest vine
+--   (915.77 -335.57; was 20.9), 22.9 yd from group 12 and 30.4 yd from the nearest larva or patroller spawn (7.9 yd from the nearest
+--   wet cell 908.9 -319.1). The tank's engage point, 7 yd short of that vine at 911.4 -330.1 -48.8, is 23.4 yd from group 12, 26.7 yd
+--   from the nearest larva and 11.3 yd from a wet cell. The hops 902.9 -319.1 to the stand and the stand to 913.1 -319.8 pass the
+--   pool test (no deep wet cell within a yard). What the plan cannot do: keep the four other
+--   members on the north and west side of the vines; where they stand once the fight starts is run behaviour (issue #945). With
+--   the stand pull of PR #943 (leadShotYd, a ranged tank) the tank would pull from a shot's range instead of walking in; this
+--   migration does not depend on it (the 'pull stand' rows are plain move rows on dev).
 -- Group 11 (seq 13) keeps its stand 953 -292 (22.6 yd from its nearer sludge, 39.4 yd from group 7's nearest, 57.5 from group
 --   8's, 64 from the west vines). Live run 4b (2026-12-07) wiped there, not because of the data: the held priest trailed the tank
 --   to its pull point and stood on the pulled sludge's path (944.7 -281.5, 13.7 yd ahead of the stand, a sludge 0.4 yd off),
@@ -76,7 +94,7 @@
 -- kill_first (12217,12219,12222) is not touched: it only orders the focus within a fight and keeps those entries out of crowd
 --   control and of deferral; it does not make a pack hit the party at once.
 -- Rows of leg 0 only: the plan row, the other legs and the bosses of 2026_12_03_98_tortoisebots_plan_maraudon_orange.sql stay.
--- maraudon_orange leg 0: 50 steps, 25 pull groups, 95 unit rows
+-- maraudon_orange leg 0: 50 steps, 25 pull groups, 99 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
@@ -103,7 +121,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('maraudon_orange', 0, 19, 'move', 0, 896.500, -303.900, -46.200, 0.000, 0, 0, 0, 0, '', 'bypass path'),
 ('maraudon_orange', 0, 20, 'move', 0, 896.900, -313.100, -48.100, 0.000, 0, 0, 0, 0, '', 'bypass path'),
 ('maraudon_orange', 0, 21, 'move', 0, 902.900, -319.100, -49.300, 0.000, 0, 0, 0, 0, '', 'bypass path'),
-('maraudon_orange', 0, 22, 'move', 0, 902.900, -319.100, -49.300, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('maraudon_orange', 0, 22, 'move', 0, 909.000, -327.000, -48.600, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 23, 'pull', 0, 917.640, -337.310, -49.370, 5.900, 0, 0, 0, 0, '12220', 'pull group 14'),
 ('maraudon_orange', 0, 24, 'move', 0, 913.100, -319.800, -48.300, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 25, 'pull', 0, 926.690, -312.430, -49.710, 5.000, 0, 0, 0, 0, '12219', 'pull group 12'),
@@ -153,6 +171,10 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('maraudon_orange', 0, 23, 1, 12220, 915.160, -341.190, -49.530, 'pack', ''),
 ('maraudon_orange', 0, 23, 2, 12220, 915.770, -335.570, -49.190, 'pack', ''),
 ('maraudon_orange', 0, 23, 3, 13533, 918.644, -355.717, -50.476, 'patrol', ''),
+('maraudon_orange', 0, 23, 4, 12218, 921.593, -363.347, -50.476, 'patrol', ''),
+('maraudon_orange', 0, 23, 5, 12218, 927.379, -362.999, -50.476, 'patrol', ''),
+('maraudon_orange', 0, 23, 6, 12218, 931.656, -363.487, -50.476, 'patrol', ''),
+('maraudon_orange', 0, 23, 7, 12218, 936.365, -358.656, -50.476, 'patrol', ''),
 ('maraudon_orange', 0, 25, 0, 12219, 926.689, -312.426, -49.711, 'pack', ''),
 ('maraudon_orange', 0, 27, 0, 11793, 904.478, -335.754, -49.760, 'pack', ''),
 ('maraudon_orange', 0, 29, 0, 12218, 927.379, -362.999, -50.476, 'pack', ''),

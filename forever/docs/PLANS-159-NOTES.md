@@ -163,12 +163,21 @@ stand 913.1 -319.8 (nearest member 10.6 yd from them), and the vine pull at step
 it is the one south of the pool (the way to its north-east side runs past the pack itself), so no stand keeps its pull 22 yd (the
 wake ring of a level 48 creature) from the vines. Group 14 is therefore pulled first (`pull group 14`, the old row and unit rows
 moved before group 12) and the `pull stand` row is repeated before group 12 so the party gathers again (leg 0: 50 steps, 25 pulls,
-95 unit rows). Live run 6 (steps 0-30, 0 wipes, 1 unrelated death) pulled group 14 from 913.1 -319.8, 15.5 yd from group 12, and a 12219
-of group 12 joined (4 engaged, party minimum 41 %). The stand before group 14 is now the dry bypass point of the step before it,
-902.9 -319.1: 24.7 yd from group 12 and 25.0 / 25.3 / 20.9 yd from the vines, navmesh floor -48.9 (1.3 yd above the pool's water level
+99 unit rows). Live run 6 (steps 0-30, 0 wipes, 1 unrelated death) pulled group 14 from 913.1 -319.8, 15.5 yd from group 12, and a 12219
+of group 12 joined (4 engaged, party minimum 41 %). Live run 7 pulled group 14 from the dry bypass point of the step before it,
+902.9 -319.1 (24.7 yd from group 12 and 25.0 / 25.3 / 20.9 yd from the vines, navmesh floor -48.9 (1.3 yd above the pool's water level
 -50.2, 3.8 yd from the nearest wet cell), every hop to and from it a complete walk on the map 349 navmesh with no water polygon
 (the straight walk from it to the nearest vine passes 22.9 yd from group 12, to the pack's point 22.7 yd; the eastern vine is itself
-23.2 yd from group 12 and the walk to it passes 20.4 yd: a live check decides). The stand before group 12 stays 913.1 -319.8.
+23.2 yd from group 12 and the walk to it passes 20.4 yd): the tank walked 21 yd to 912.0 -330.8 and pulled from 6 yd, the party
+stayed behind and then spread round the vines' south side (898-910 -342 to -350, the rogue to 932.7 -347.4), where a Vile Larva 12218 of
+group 15 woke (its nearest four are 23.1-27.8 yd from a vine; no larva stands closer) and killed the rogue, and the fight ended in the pool
+(3 deaths, 1 wipe). Round 8: the stand before group 14 is now 909.0 -327.0 -48.6, a point on the tank's own walked line (between
+902.9 -319.1 and 910.4 -328.9, cells the run stood on), 10.9 yd from the nearest vine, 22.9 yd from group 12 and 30.4 yd from the
+nearest larva (the tank's engage point 7 yd short of the vine, 911.4 -330.1, is 23.4 yd and 26.7 yd; both dry, 7.9 and 11.3 yd from a wet
+cell), and the four larvae within 30 yd of a vine are `patrol` rows of the vines step (they may join, they never hold the row; their
+pack rows stay with group 15, pulled after the vines: no way to group 15 avoids the vines' ground). Not planned: where the four other
+members stand once the fight starts (run behaviour, issue #945); the stand-pull rule of PR #943 is not needed for this change. The
+stand before group 12 stays 913.1 -319.8.
 The `pull stand` rows are plain move rows: `AiPlayerbot.DungeonRunPullStand`, `StandClearance` and `StandDiscipline` (0 by default) only
 switch the tank's firing-stand rule (`PullStandRuleOn`, `runtime/DungeonRunPolicy.h:13426-13430`), which also needs a ranged shot
 range (`leadShotYd > kShotMarginYd`) that the Forever host never reads (`TbRunFacts.cpp:2399`), so the rows walk the same with every

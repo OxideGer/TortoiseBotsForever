@@ -789,9 +789,23 @@ GROUP12_STAND = (913.1, -319.8, -48.3)
 # Live run 6 (PR #935 at 86e02e356): group 14 pulled from that stand, 15.5 yd from group 12, and a 12219 of group 12 joined the fight.
 # Group 14 is pulled from the dry bypass point of the step before it instead (the navmesh floor there is -48.93, 24.7 yd from group 12,
 # 25.0 / 25.3 / 20.9 yd from the vines; every hop to and from it is a complete map 349 navmesh walk with no water polygon).
-GROUP14_STAND = (902.9, -319.1, -49.3)
+# Live run 7 (PR #935 at 4ac4c5415): from there the tank walked 21 yd to 910.4 -328.9 and 912.0 -330.8, the party stayed 10-15 yd
+# behind and then spread round the vines' south side (898-910 -342 to -350, one to 932.7 -347.4), where a Vile Larva pack of group 15
+# woke (its nearest larva is 23.1 yd from the vine at 915.16 -341.19) and killed the rogue; the fight ended in the pool. The stand is
+# now on the tank's own walked line (between 902.9 -319.1 and 910.4 -328.9, both cells the run stood on, dry at z -49.3 and -48.5),
+# so the party gathers 10.9 yd from the nearest vine and the pull is the short walk in, not a 21 yd one.
+GROUP14_STAND = (909.0, -327.0, -48.6)
 GROUP14_STAND_CLEAR_YD = 22.0   # 20 yd plus the levels a level-48 creature stands above a level-46 party: group 12 must not wake
-GROUP14_STAND_REACH_YD = 30.0   # a vine stays within the healer gate's 30 yd (kPullHealerMaxYd) of the stand
+GROUP14_STAND_REACH_YD = 12.0   # the stand is this close or closer to the nearest vine (the tank's walk in is short)
+GROUP14_ENGAGE_YD = 7.0         # the tank pulls from this far from the nearest vine (live run 7: 6.1 and 8.5 yd)
+# Vile Larvae 12218 (group 15, pulled at seq 29 AFTER the vines: no way reaches them without passing the vines) and the 13533
+# patroller: every spawn of them within LARVA_OWNED_YD of the vines is a unit row of the plan; those within LARVA_JOIN_YD of a vine
+# are also 'patrol' unit rows of the vines step (they join its fight when a party member stands within their 22 yd wake ring: live
+# run 7). The stand and the engage point stay LARVA_CLEAR_YD or more from every one of them.
+LARVA_ENTRIES = (12218, 13533)
+LARVA_OWNED_YD = 60.0
+LARVA_JOIN_YD = 30.0
+LARVA_CLEAR_YD = 22.0
 # The Celebrian Dryads 11793 of group 13 are one formation (creature_formations: leader 20054129 = the patroller, member 20054128 =
 # the idle dryad at 1.955 yd, angle 90, group AI 515, read on the test server's world DB): the idle one walks with the patroller,
 # so both join the west vines fight (live runs 5 and 6: 2 x 11793 + 2 x 12220).
@@ -818,7 +832,7 @@ def _maraudon_west_vines_errors(new_steps, by_new, skip_pos):
     for other, us in by_new.items():
         if other != q:
             for u in us:
-                if math.dist(p, (float(u['x']), float(u['y']), float(u['z']))) <= float(s['radius']):
+                if u['role'] != 'patrol' and math.dist(p, (float(u['x']), float(u['y']), float(u['z']))) <= float(s['radius']):
                     errors.append(f'a unit of seq {other} stands inside the west vines pull radius')
     if new_steps.get(q - 1, {}).get('kind') != 'move':
         errors.append('the west vines pull does not follow a move')
@@ -871,7 +885,7 @@ def _maraudon_group14_errors(new_steps, by_new):
             vine = min(math.dist(s14, p) for p in g14)
             if vine > GROUP14_STAND_REACH_YD:
                 errors.append(f'the pull stand before pull group 14 is {vine:.1f} yd from the nearest vine '
-                              f'(want {GROUP14_STAND_REACH_YD:.0f} or less)')
+                              f'(want {GROUP14_STAND_REACH_YD:.0f} or less: a long walk in leaves the party behind, live run 7)')
             # The walk to the vine nearest the stand (the first target of a pull from there; the eastern vine 921.98 -335.18 is itself
             # 23.2 yd from group 12, so a melee fight on its north side is inside the ring from any stand: live run 7 decides).
             target = min(g14, key=lambda p: math.dist(s14, p))
@@ -880,6 +894,19 @@ def _maraudon_group14_errors(new_steps, by_new):
             if walk < GROUP14_STAND_CLEAR_YD:
                 errors.append(f'the straight walk from the stand to the nearest vine passes {walk:.1f} yd from a group 12 unit '
                               f'(want {GROUP14_STAND_CLEAR_YD:.0f} or more)')
+            # The engage point: where the tank stops to pull, GROUP14_ENGAGE_YD short of the nearest vine on that walk. It keeps
+            # group 12 asleep and is dry (live run 7: the fight ended in the pool).
+            span = math.dist(s14, target)
+            engage = tuple(target[k] + (s14[k] - target[k]) * min(1.0, GROUP14_ENGAGE_YD / span) for k in range(3))
+            e12 = min(math.dist(engage, p) for p in g12)
+            if e12 < GROUP14_STAND_CLEAR_YD:
+                errors.append(f'the engage point {engage[0]:.1f} {engage[1]:.1f} is {e12:.1f} yd from a group 12 unit '
+                              f'(want {GROUP14_STAND_CLEAR_YD:.0f} or more)')
+            if engage[2] <= POOL_WATER_LEVEL:
+                errors.append(f'the engage point is at z {engage[2]:.1f}, not above the water level {POOL_WATER_LEVEL}')
+            for wx, wy, _ in POOL_RIM_WET:
+                if math.dist(engage[:2], (wx, wy)) < POOL_RIM_CLEAR:
+                    errors.append(f'the engage point is {math.dist(engage[:2], (wx, wy)):.1f} yd from a wet cell {wx} {wy}')
         if s14[2] <= POOL_WATER_LEVEL:
             errors.append(f'the pull stand before pull group 14 is at z {s14[2]}, not above the water level {POOL_WATER_LEVEL}')
         for wx, wy, _ in POOL_RIM_WET:
@@ -910,6 +937,53 @@ def _maraudon_group14_errors(new_steps, by_new):
              if len(c) >= 5 and c[0] == WEST_DRYAD_PATH]
     if not nodes or min(math.dist(n, v[:2]) for n in nodes for v in WEST_VINES) > WEST_DRYAD_REACH:
         errors.append(f'path {WEST_DRYAD_PATH} no longer passes within {WEST_DRYAD_REACH} yd of a west vine')
+    return errors
+
+
+def _maraudon_larva_errors(new_steps, by_new):
+    """The Vile Larvae 12218 and the 13533 patroller near group 14's vines (live run 7: a larva of group 15 joined the vines fight
+    and killed the rogue). Every spawn of them within LARVA_OWNED_YD of a vine is a unit row of the plan; those within
+    LARVA_JOIN_YD of a vine are also 'patrol' rows of the vines step (they may join its fight, they never hold the row); and the
+    stand and the engage point of the vines pull stay LARVA_CLEAR_YD or more from every one of them."""
+    errors = []
+    pos3 = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    q14 = [k for k, st in new_steps.items() if str(st['comment']) == 'pull group 14']
+    if len(q14) != 1:
+        return ['no single pull group 14 row for the larva check']
+    q14 = q14[0]
+    vines = [pos3(u) for u in by_new.get(q14, []) if u['role'] == 'pack']
+    if len(vines) != 3:
+        return ['pull group 14 is not three vines (larva check)']
+    spawns, _ = P.read_spawns(349)
+    larvae = [sp for sp in spawns if int(sp['entry']) in LARVA_ENTRIES and
+              min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines) <= LARVA_OWNED_YD]
+    if not [sp for sp in larvae if int(sp['entry']) == 12218]:
+        errors.append(f'no Vile Larva 12218 spawn within {LARVA_OWNED_YD:.0f} yd of the vines (the data this test reads moved)')
+    owned = {}
+    for k, us in by_new.items():
+        for u in us:
+            owned.setdefault((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)), []).append((k, u['role']))
+    for sp in larvae:
+        key = (int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3))
+        near = min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines)
+        rows = owned.get(key, [])
+        if not rows:
+            errors.append(f'the {sp["entry"]} spawn {sp["guid"]} at {sp["x"]} {sp["y"]} ({near:.1f} yd from a vine) is no unit row of the plan')
+        elif near <= LARVA_JOIN_YD and (q14, 'patrol') not in rows:
+            errors.append(f'the {sp["entry"]} spawn {sp["guid"]} at {sp["x"]} {sp["y"]} is {near:.1f} yd from a vine '
+                          f'(within {LARVA_JOIN_YD:.0f}) and no patrol row of the vines step (seq {q14})')
+    stand = new_steps.get(q14 - 1)
+    if stand and stand['kind'] == 'move':
+        s14 = pos3(stand)
+        target = min(vines, key=lambda p: math.dist(s14, p))
+        span = math.dist(s14, target)
+        engage = tuple(target[k] + (s14[k] - target[k]) * min(1.0, GROUP14_ENGAGE_YD / span) for k in range(3))
+        for label, pt in (('stand', s14), ('engage point', engage)):
+            for sp in larvae:
+                d = math.dist(pt, (sp['x'], sp['y'], sp['z']))
+                if d < LARVA_CLEAR_YD:
+                    errors.append(f'the {label} {pt[0]:.1f} {pt[1]:.1f} is {d:.1f} yd from the {sp["entry"]} spawn {sp["guid"]} '
+                                  f'(want {LARVA_CLEAR_YD:.0f} or more)')
     return errors
 
 
@@ -1004,9 +1078,9 @@ def test_maraudon_orange_sludge_fix():
     # Pull groups 7, 8, 9 and 10 are skipped: their fourteen sludges stay asleep, their rows are gone.
     skip_comments = ('pull group 7', 'pull group 8', 'pull group 9', 'pull group 10')
     skipped = [u for u in old_units if str(old_steps[int(u['seq'])]['comment']) in skip_comments]
-    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 95:
-        errors.append(f'{len(new_units)} unit rows (want 95 = {len(old_units)} - {len(skipped)} + 3 west vines, the plan had 106 '
-                      'and 14 skipped)')
+    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 99:
+        errors.append(f'{len(new_units)} unit rows (want 99 = {len(old_units)} - {len(skipped)} + 3 west vines + 4 larva patrol rows '
+                      'of the vines step, the plan had 106 and 14 skipped)')
     skip_pos = [pos(u) for u in skipped]
     if any(str(s['comment']) in skip_comments for s in new_steps.values()):
         errors.append('a skipped pull group (7, 8, 9, 10) still has a pull row')
@@ -1036,7 +1110,15 @@ def test_maraudon_orange_sludge_fix():
             if sorted(unit_key(u) for u in us) != sorted(want):
                 errors.append(f'leg 0 seq {q} ({WEST_VINES_COMMENT}): the units are not the three west vines and the dryad patrol')
         elif new_steps[q]['kind'] == 'pull':
-            if sorted(unit_key(u) for u in us) != sorted(old_by_comment.get(str(new_steps[q]['comment']), [])):
+            want = list(old_by_comment.get(str(new_steps[q]['comment']), []))
+            if str(new_steps[q]['comment']) == 'pull group 14':
+                # The old rows (three vines and the 13533 patrol) plus a patrol row for every Vile Larva 12218 within LARVA_JOIN_YD
+                # of a vine (live run 7), read from the spawns.
+                vines14 = [k[1:4] for k in want if k[0] == 12220]
+                want += [(12218, round(sp['x'], 3), round(sp['y'], 3), round(sp['z'], 3), 'patrol')
+                         for sp in P.read_spawns(349)[0] if int(sp['entry']) == 12218 and
+                         min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines14) <= LARVA_JOIN_YD]
+            if sorted(unit_key(u) for u in us) != sorted(want):
                 errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
     row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
                      pos(s), int(s['flags']), int(s['item']))
@@ -1053,6 +1135,7 @@ def test_maraudon_orange_sludge_fix():
         errors.append(f'{len(new_steps)} steps from {len(old_steps)} less {len(skip_comments)} skipped pulls, {len(added)} of the new rows '
                       'are new moves (want 16 added and the west vines pull, 50 steps)')
     errors.extend(_maraudon_group14_errors(new_steps, by_new))
+    errors.extend(_maraudon_larva_errors(new_steps, by_new))
     errors.extend(_maraudon_west_vines_errors(new_steps, by_new, skip_pos))
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
@@ -1104,7 +1187,7 @@ def test_maraudon_orange_sludge_fix():
         for other, us in by_new.items():
             if other != q:
                 for u in us:
-                    if math.dist(pos(pull), pos(u)) <= float(pull['radius']):
+                    if u['role'] != 'patrol' and math.dist(pos(pull), pos(u)) <= float(pull['radius']):
                         errors.append(f'{pull["comment"]}: a unit of seq {other} stands inside its radius')
         stand = new_steps.get(q - 1)
         if stand is None or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
