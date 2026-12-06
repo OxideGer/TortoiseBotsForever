@@ -6659,7 +6659,7 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // took it, so in a regroup the walk's own failure hands it to the far bring (FarBringTick: the `bring`
                 // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
                 // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
-                // raid's (the far bring is the party's: FarBringTick refuses a raid too).
+                // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before).
                 if (r.regroup && f.players.empty() && !f.raid.on && f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
@@ -28017,7 +28017,7 @@ inline bool FarBringPending(const Run& r, const Facts& f)
 {
     if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
         return false;
-    if (!f.players.empty() || f.raid.on || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const std::string& name : r.farBringDue)
     {
@@ -28086,8 +28086,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         return false;
     // The teleport's own gates: a real player in the party would see it, and a lead bot off the floor or in a fight is no
     // landing (as the route return's teleport and the summon read them).
-    // #968 r2: a party's teleport only: a raid keeps its own gathers (party only, as the regroup's handoff to it).
-    if (!f.players.empty() || f.raid.on || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const MemberFact& m : f.members)
     {

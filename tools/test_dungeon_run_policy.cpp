@@ -11596,16 +11596,30 @@ static void TestNearWipeSurvivorBesideTheBodyIsRescuedToo()
         sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
     CHECK(sent[4].find("rescue from ") == 0);
 
-    // A raid keeps its own gathers: the far bring is the party's (no `bring` for a raid member, no wait on one).
+    // #968 r3: a raid keeps the far bring it had: a raid member queued by a failed route return (farBringDue, as
+    // RouteReturnTick queues it) is still teleported, and the gather waits for it.
     Run raid = Start(&plan, 3);
     raid.farBringDue.insert("Cy");
     Facts raidFacts = base(0.0f);
     raidFacts.raid.on = true;
     raidFacts.members = {rogue(138.0f)};
-    std::string none;
-    CHECK(!FarBringPending(raid, raidFacts) && !FarBringTick(raid, raidFacts, kTickMs, none) && none.empty());
-    raidFacts.raid.on = false;
-    CHECK(FarBringPending(raid, raidFacts));
+    std::string bring;
+    CHECK(FarBringPending(raid, raidFacts) && FarBringTick(raid, raidFacts, kTickMs, bring) && bring == "bring Cy");
+    // ... but the regroup's new handoff (a summon walk that made no way) is the party's only: a raid's is not queued.
+    auto handoff = [&](bool raidOn)
+    {
+        Run h = Start(&plan, 3);
+        h.regroup = true;
+        StartSummonWalk(h, "Cy", 138.0f);
+        Facts hf = base(0.0f);
+        hf.raid.on = raidOn;
+        hf.members = {rogue(138.0f)};
+        for (std::uint32_t ms = 0; ms <= SummonWalkBudgetMs(138.0f, kStragglerSettleMs) + kTickMs; ms += kTickMs)
+            UpdateSummonWalks(h, hf, kTickMs);
+        return h.summonWalks.empty() && h.farBringDue.count("Cy") == 1;
+    };
+    CHECK(handoff(false));
+    CHECK(!handoff(true));
 }
 
 // Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
