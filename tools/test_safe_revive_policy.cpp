@@ -37,6 +37,18 @@ int main()
     CHECK(ReviveSpotScanTrusted(false, true));
     CHECK(!ReviveSpotScanTrusted(false, false));
 
+    // Static spawn data answers for a point no live grid can read. A hostile
+    // spawn on the point (Flame Crest's four Blackrock Soldiers on the healer)
+    // is trusted-hostile even when the grid query saw nothing; a clean point is
+    // only a walk target when a spirit healer is spawned there too.
+    CHECK(JudgeSpawnYard(1, true) == SpawnYardVerdict::Hostile);
+    CHECK(JudgeSpawnYard(4, true) == SpawnYardVerdict::Hostile);
+    CHECK(JudgeSpawnYard(4, false) == SpawnYardVerdict::Hostile);
+    CHECK(JudgeSpawnYard(0, true) == SpawnYardVerdict::ReviveTarget);
+    CHECK(JudgeSpawnYard(0, false) == SpawnYardVerdict::Unknown);
+    CHECK(kSpawnAggroScanYd >= 45.0f);
+    CHECK(kSpawnAggroScanYd < kNextGraveyardSearchYd);
+
     // A quiet graveyard is used as picked.
     CHECK(ChooseGraveyardRevive(0, true, 0, false) == GraveyardReviveChoice::ReviveHere);
     CHECK(ChooseGraveyardRevive(0, false, 9, true) == GraveyardReviveChoice::ReviveHere);

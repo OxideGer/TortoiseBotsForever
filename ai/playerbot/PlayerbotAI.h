@@ -10,6 +10,7 @@
 #include "PlayerTalentSpec.h"
 #include <queue>
 #include <stack>
+#include <vector>
 #include "strategy/IterateItemsMask.h"
 #include "BotDiagnostics.h"
 #include "HealerDiagnostics.h"
@@ -1073,6 +1074,13 @@ public:
     uint32 reviveGraveSafeLocId_ = 0;
     time_t reviveGraveDecidedGhostTime_ = 0;
     bool reviveGraveCorpseRun_ = false;
+    // Yards rejected for this death: the ghost walked there and a live scan
+    // found hostiles on the revive point (a pack that respawned during the
+    // walk). They are skipped for the rest of this death only, so the list is
+    // cleared when the corpse's ghost time changes - NOT by
+    // ClearReviveGraveChoice, which the same death calls before re-deciding.
+    std::vector<uint32> reviveGraveRejectedIds_;
+    time_t reviveGraveRejectedGhostTime_ = 0;
     void ClearReviveGraveChoice()
     {
         reviveGraveSafeLocId_ = 0;

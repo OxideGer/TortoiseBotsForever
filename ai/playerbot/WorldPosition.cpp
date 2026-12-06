@@ -960,6 +960,41 @@ uint32 WorldPosition::getHighestHostileEliteLevelNear(float radius, Team botTeam
         }
     return highest;
 }
+uint32 WorldPosition::getHostileSpawnCountNear(float radius, Team botTeam) const
+{
+    // Same cell walk as getHighestHostileLevelNear, count instead of level:
+    // the revive judge asks whether anything hostile is spawned on a point, not
+    // what it is worth.
+    if (botTeam != ALLIANCE && botTeam != HORDE)
+        return 0;
+    EnsurePointDangerIndex();
+    bool const isHorde = botTeam == HORDE;
+    int32 minCX = PointDangerCellCoord(x - radius);
+    int32 maxCX = PointDangerCellCoord(x + radius);
+    int32 minCY = PointDangerCellCoord(y - radius);
+    int32 maxCY = PointDangerCellCoord(y + radius);
+    float const radiusSq = radius * radius;
+    uint32 count = 0;
+    for (int32 cx = minCX; cx <= maxCX; ++cx)
+        for (int32 cy = minCY; cy <= maxCY; ++cy)
+        {
+            auto it = s_pointDangerCells.find(PointDangerCellKey{ mapId, cx, cy });
+            if (it == s_pointDangerCells.end())
+                continue;
+            for (auto const& spawn : it->second)
+            {
+                if (!(isHorde ? spawn.hostileToHorde : spawn.hostileToAlliance))
+                    continue;
+                float dx = spawn.x - x;
+                float dy = spawn.y - y;
+                if (dx * dx + dy * dy > radiusSq)
+                    continue;
+                ++count;
+            }
+        }
+    return count;
+}
+
 // Diagnostics only: 0 until the one-time build completes (callers must check
 // IsHostileTownIndexBuilt() first). After the build the maps are immutable, so
 // size reads need no lock.
