@@ -288,17 +288,6 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
     return pathTag == "incomplete" || pathTag == "nopath";
 }
 
-// Farm-zone plan order: zones on the bot's map first, then a zone it can
-// survive, then the ones the travel layer can serve now (a near zone walks, a
-// far one flies), then the lowest-level zone, then the best spot. A lower zone
-// is safer ground for the same item: a herb or ore node pays the same there and
-// the creatures beside it are gentler, so a starter zone beats one a few levels
-// up even when the latter has more spawns. A zone with no spawn on the bot's
-// map has no distance and ranks after every same-map zone, by score among the
-// rest. Distance is straight-line: the only node-graph cost the travel layer
-// offers is a full A* per pair (TravelNodeMap::getRoute), so the gate's verdict
-// is the reachability signal and the walk itself is measured in a straight line
-// from where the bot stands.
 inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
 {
     return zoneLevel > 0 && uint32_t(zoneLevel) <= botLevel;
@@ -410,12 +399,18 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
     return in.walkYd - (in.toMasterYd + in.fromLandingYd) >= kFarmFlightSavedYd;
 }
 
-// Zones are ranked for the leg that has to walk to one now: survival first,
-// then the nearest spawn on the bot's map. The zone level is a property of the
-// ground, not of the walk: ranking it before the distance sent a level 30 bot
-// from Thousand Needles to Darkshore (level 15) for Briarthorn while a spawn
-// stood 6,600 yd away, and a level 24 bot from Ashenvale to Darkshore to mine
-// copper standing 37 yd from it.
+// Farm-zone plan order: zones on the bot's map first, then a zone it can
+// survive, then the ones the travel layer can serve now (a near zone walks, a
+// far one flies), then the shortest journey there. The journey is the
+// node-graph route when the graph has one for this bot (flights, boats and
+// portals included) and a straight-line walk at run speed otherwise, so a zone
+// a short flight away outranks one whose straight line is short but whose
+// opening is a long walk. A zone with no spawn on the bot's map has no
+// distance and ranks after every same-map zone, by score among the rest.
+// The zone level is a property of the ground, not of the walk: ranking it
+// before the journey sent a level 30 bot from Thousand Needles to Darkshore
+// (level 15) for Briarthorn while a spawn stood 6,600 yd away, and a level 24
+// bot from Ashenvale to Darkshore to mine copper standing 37 yd from it.
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
 {
     if (a.onBotMap != b.onBotMap)
@@ -430,10 +425,16 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         // is workable; one it cannot serve waits behind.
         if (a.reachable != b.reachable)
             return a.reachable;
-        // The spawn nearest the bot decides first: the leg's clock runs while
-        // it walks, so a nearer safe zone is usable where a lower-level one
-        // across the continent is not. No spawn on the map (unknown distance)
+        // The journey the bot actually makes decides first; an unknown time
         // never wins this key.
+        if (a.travelSeconds != b.travelSeconds)
+        {
+            if (a.travelSeconds < 0.0f || b.travelSeconds < 0.0f)
+                return a.travelSeconds >= 0.0f;
+            return a.travelSeconds < b.travelSeconds;
+        }
+        // The spawn nearest the bot breaks a travel-time tie (and is the only
+        // signal when both times are unknown).
         if (a.distanceSq != b.distanceSq)
         {
             if (a.distanceSq < 0.0f || b.distanceSq < 0.0f)

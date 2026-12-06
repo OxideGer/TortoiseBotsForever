@@ -469,6 +469,13 @@ struct FarmZone
     double score = 0.0;   // spawns x chance
     bool onBotMap = false; // has spawns on the map the bot is on
     float distanceSq = -1.0f; // squared distance to the nearest sample spawn on the bot's map; < 0 = none there
+    // Travel time to that spawn, in seconds: the node-graph route this bot
+    // would take (walking, flights, boats and portals priced; links the bot
+    // cannot use already excluded) or, when the graph has no route, a
+    // straight-line walk at run speed. < 0 = unknown (no spawn on the map).
+    // Ranked before distanceSq: a short straight line can be a long walk
+    // around a mountain, a short hop by air is not.
+    float travelSeconds = -1.0f;
     uint8_t sources = 0;  // SourceFlag bits that contribute spawns here
     int32_t zoneLevel = 0; // the zone's level, 0 = unknown
     // A solo bot farms safely here: the zone's own ground is not above its
@@ -479,11 +486,12 @@ struct FarmZone
     // Expected items per minute at the zone's best safe spot for this bot,
     // walk included; 0 = no safe spot known (or not on the bot's map).
     float spotScore = 0.0f;
-    // A far zone this bot can travel to now: near zones walk, far ones need a
-    // taxi route from the bot's flight master. False ranks the zone after the
-    // zones the travel layer can serve; it stays in the plan, because a route
-    // can open up (a taxi node learned) and the failure memory still drops a
-    // zone that really cannot be reached.
+    // The travel layer has a route to this zone now: the node graph's own
+    // route (walk, flight, boat or portal) when it has one, else the taxi
+    // gate's answer for a far spawn. False ranks the zone after the zones the
+    // travel layer can serve; it stays in the plan, because a route can open
+    // up (a taxi node learned) and the failure memory still drops a zone that
+    // really cannot be reached.
     bool reachable = true;
 };
 

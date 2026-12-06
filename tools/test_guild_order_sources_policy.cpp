@@ -353,6 +353,43 @@ int main()
         CHECK(!FarmZoneBefore(unknown, nearHigher));
     }
 
+    // The journey the travel layer makes decides, not the straight line: a
+    // zone a short flight away beats one whose straight line is short but
+    // whose opening is a long walk around the map (round 12: a bot given
+    // Feralas in Silithus walked most of half an hour to the next zone the
+    // same plan already listed).
+    {
+        FarmZone nearWalk;
+        nearWalk.zoneId = 357; // Feralas, nearest spawn 2,000 yd straight
+        nearWalk.onBotMap = true;
+        nearWalk.distanceSq = 2000.0f * 2000.0f;
+        nearWalk.travelSeconds = 1400.0f; // the walk the graph finds
+        nearWalk.safe = true;
+        nearWalk.reachable = true;
+
+        FarmZone farFlight = nearWalk;
+        farFlight.zoneId = 16651; // the plan's next zone, reached by flight
+        farFlight.distanceSq = 6000.0f * 6000.0f;
+        farFlight.travelSeconds = 420.0f; // flight + short walks
+
+        CHECK(FarmZoneBefore(farFlight, nearWalk));
+        CHECK(!FarmZoneBefore(nearWalk, farFlight));
+
+        // Equal journey: the nearer spawn still breaks the tie.
+        FarmZone sameJourney = farFlight;
+        sameJourney.travelSeconds = nearWalk.travelSeconds;
+        CHECK(FarmZoneBefore(nearWalk, sameJourney));
+        CHECK(!FarmZoneBefore(sameJourney, nearWalk));
+
+        // A zone with no journey at all (no spawn on the bot's map) never
+        // wins the key, and a known time beats an unknown one.
+        FarmZone unknownTime = nearWalk;
+        unknownTime.travelSeconds = -1.0f;
+        CHECK(FarmZoneBefore(nearWalk, unknownTime));
+        CHECK(!FarmZoneBefore(unknownTime, nearWalk));
+        CHECK(FarmZoneBefore(nearWalk, farFlight) == false);
+    }
+
     // Two servable zones: the near one is picked even though the far one is
     // richer; a zone on another continent ranks after both. Then the near
     // zone is dropped and the pick moves on.

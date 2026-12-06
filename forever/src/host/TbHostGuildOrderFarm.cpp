@@ -341,6 +341,168 @@ bool FarmZoneTravelPossible(Player* bot, uint32_t mapId, float x, float y, float
     return TortoiseBots::GuildOrders::FarmZoneTravelReachable(reach);
 }
 
+// Cached node-graph journey to one spawn: the rank only needs the comparison,
+// and a bot that stands still would otherwise pay a fresh A* for every zone on
+// every plan tick.
+struct FarmRouteCost
+{
+    bool found = false;
+    float seconds = 0.0f;
+    uint32_t expiresMs = 0;
+};
+
+std::mutex& FarmRouteCostMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_map<uint64_t, FarmRouteCost>& FarmRouteCosts()
+{
+    static std::unordered_map<uint64_t, FarmRouteCost> costs;
+    return costs;
+}
+
+// 100 yd cells on both ends: the rank only needs to know which journey is
+// shorter, and a bot walking within a cell must not pay for a fresh A* every
+// plan tick.
+uint64_t FarmRouteCostKey(Player* bot, uint32_t mapId, float x, float y, float z)
+{
+    auto cell = [](float value) { return uint32_t(int32_t(std::floor(value / 100.0f))); };
+    uint64_t hash = bot->GetGUID().GetCounter() * 0x9E3779B97F4A7C15ull;
+    auto mix = [&hash](uint64_t value) { hash ^= value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2); };
+    mix(bot->GetMapId());
+    mix(cell(bot->GetPositionX()));
+    mix(cell(bot->GetPositionY()));
+    mix(bot->GetPositionZ() > 0.0f ? 1u : 0u);
+    mix(mapId);
+    mix(cell(x));
+    mix(cell(y));
+    mix(cell(z));
+    return hash;
+}
+
+// Seconds of one node route: the graph's own edge costs (walk time, flight
+// time, boat and portal time, level penalties) plus the straight-line legs
+// outside the graph, from the bot to the first node and from the last node to
+// the spawn. The A* only walks edges this bot may take; a missing or refused
+// edge contributes nothing rather than dropping the whole route.
+float FarmRouteEdgeSeconds(Player* bot, ai::TravelNodeRoute& route, WorldPosition const& from,
+    WorldPosition const& to)
+{
+    ai::TravelCostContext context(bot);
+    uint32_t const gold = bot->GetMoney();
+    float total = 0.0f;
+    std::vector<ai::TravelNode*>& nodes = route.getNodes();
+    for (size_t i = 1; i < nodes.size(); ++i)
+    {
+        ai::TravelNode* const prev = nodes[i - 1];
+        ai::TravelNode* const next = nodes[i];
+        if (!prev || !next || !prev->hasPathTo(next))
+            continue;
+        ai::TravelNodePath* const path = prev->getPathTo(next);
+        float const cost = path ? path->getCost(context, gold) : -1.0f;
+        if (cost > 0.0f)
+            total += cost;
+    }
+    float const speed = std::max(1.0f, context.speed);
+    if (!nodes.empty() && nodes.front() && nodes.front()->getPosition())
+        total += from.distance(*nodes.front()->getPosition()) / speed;
+    if (!nodes.empty() && nodes.back() && nodes.back()->getPosition())
+        total += to.distance(*nodes.back()->getPosition()) / speed;
+    return total;
+}
+
+// Travel time of the node-graph route from the bot to one spawn, in seconds.
+// The graph already refuses links this bot cannot use (unknown taxi node, no
+// fare, landing in a hostile town for the trip rule) and prices walking,
+// flights, boats and portals, so the sum is the journey the travel layer would
+// actually take. The nearest nodes on each end are tried rather than the full
+// position search: the walk legs are priced straight-line, so no navmesh is
+// asked on a plan tick (the travel action checks the real walk when it moves).
+// `true` means the graph has a route; `false` leaves the caller to price the
+// direct walk the pathfinder falls back to.
+bool FarmRouteSeconds(Player* bot, uint32_t mapId, float x, float y, float z, float& seconds)
+{
+    seconds = -1.0f;
+    if (!bot || !bot->IsInWorld() || !bot->FindMap() || mapId != bot->GetMapId())
+        return false;
+
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    uint64_t const key = FarmRouteCostKey(bot, mapId, x, y, z);
+    {
+        std::lock_guard<std::mutex> lock(FarmRouteCostMutex());
+        auto& cache = FarmRouteCosts();
+        auto const it = cache.find(key);
+        if (it != cache.end() && int32_t(nowMs - it->second.expiresMs) < 0)
+        {
+            seconds = it->second.seconds;
+            return it->second.found;
+        }
+        if (cache.size() > 20000)
+            cache.clear();
+    }
+
+    WorldPosition const from(bot);
+    WorldPosition const to(mapId, x, y, z);
+    bool found = false;
+    float best = -1.0f;
+    {
+        // The map may still be generated: one shared lock for the whole read,
+        // the same way getFullPath guards its getRoute call.
+        std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
+        // getNodes() sorts every node of the map by distance to the point.
+        std::vector<ai::TravelNode*> const startNodes = sTravelNodeMap.getNodes(from);
+        std::vector<ai::TravelNode*> const endNodes = sTravelNodeMap.getNodes(to);
+        size_t const startCount = std::min<size_t>(3, startNodes.size());
+        size_t const endCount = std::min<size_t>(3, endNodes.size());
+        for (size_t i = 0; i < startCount && !found; ++i)
+            for (size_t j = 0; j < endCount && !found; ++j)
+            {
+                ai::TravelNode* const start = startNodes[i];
+                ai::TravelNode* const end = endNodes[j];
+                if (!start || !end || start == end)
+                    continue;
+                // The travel layer's own position search tries the nearest
+                // node combinations in this order and takes the first one
+                // that has a route; the same answer is what it will travel.
+                ai::TravelNodeRoute route = sTravelNodeMap.getRoute(start, end, bot);
+                if (route.isEmpty())
+                {
+                    route.cleanTempNodes();
+                    continue;
+                }
+                best = FarmRouteEdgeSeconds(bot, route, from, to);
+                route.cleanTempNodes();
+                found = true;
+            }
+    }
+
+    std::lock_guard<std::mutex> lock(FarmRouteCostMutex());
+    FarmRouteCosts()[key] = FarmRouteCost{ found, found ? best : 0.0f, nowMs + 3 * 60 * 1000 };
+    seconds = found ? best : -1.0f;
+    return found;
+}
+
+// The journey a farm zone is ranked by: the graph route when the bot's graph
+// has one, else the direct walk the travel layer falls back to. A zone with no
+// spawn on the bot's map has no journey (negative). `graphRoute` says the
+// travel layer's own route exists, which is also its reachability answer.
+float FarmZoneTravelSeconds(Player* bot, uint32_t mapId, float x, float y, float z, float nearestSq,
+    bool& graphRoute)
+{
+    graphRoute = false;
+    if (!bot || nearestSq < 0.0f)
+        return -1.0f;
+    float graphSeconds = 0.0f;
+    if (FarmRouteSeconds(bot, mapId, x, y, z, graphSeconds))
+    {
+        graphRoute = true;
+        return graphSeconds;
+    }
+    return std::sqrt(nearestSq) / std::max(1.0f, bot->GetSpeed(MOVE_RUN));
+}
+
 // Every creature spawn of the two continents that attacks a player faction on
 // sight, by danger cell. Critters and creatures without a classic level are
 // left out; the grid holds levels and flags only, never a live creature.
@@ -1038,8 +1200,18 @@ TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_
         // zone level may read fine, the ground does not.
         else if (spotZones.count(zoneId) && !safeSpotZones.count(zoneId))
             zone.safe = false;
-        zone.reachable = FarmZoneTravelPossible(bot, accum.hasSample ? accum.sampleMapId : botPos.GetMapId(),
-            accum.sampleX, accum.sampleY, accum.sampleZ, accum.nearest, botTaxiNode);
+        bool graphRoute = false;
+        if (accum.hasSample)
+            zone.travelSeconds = FarmZoneTravelSeconds(bot, accum.sampleMapId, accum.sampleX,
+                accum.sampleY, accum.sampleZ, accum.nearest, graphRoute);
+        // The node graph is the travel layer's own reachability answer: it
+        // prices the walk, flights, boats and portals and leaves out links
+        // this bot cannot take. Only when the graph has no route at all does
+        // the taxi gate decide, and the pathfinder still walks a near spawn
+        // straight there.
+        zone.reachable = accum.hasSample && (graphRoute ||
+            FarmZoneTravelPossible(bot, accum.sampleMapId, accum.sampleX, accum.sampleY, accum.sampleZ,
+                accum.nearest, botTaxiNode));
         plan.zones.push_back(zone);
     }
 
