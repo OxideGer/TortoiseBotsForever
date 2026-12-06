@@ -3243,10 +3243,84 @@ static void TestFarSwimPullRowFallsBackToStandSearchAndSkip()
     f.pointSwimWater = [](float, float, float) { return false; }; // no swim leg can be cut now
     CHECK(!GlueFarMove(r, f, order));
     CHECK(r.state == State::Running && r.approachStandWanted && r.approachStand == 1);
-    // The stand search finds none: the pull's stand skip is tried (TryPullSkip) before any pause; it queues its refusal.
+    // The stand search finds none: the pull's own stand skip is armed (TryPullSkip) instead of the pause, a dry stand on the
+    // party's side of the pack (the ring around it is dry ground, the pack's own pool is not).
+    f.pointLiquid = [](float x, float, float) { return x >= 150.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
     ApproachStandFound(r, f, false, 0, 0, 0);
     CHECK(r.approachStand == 3);
-    CHECK(r.state == State::Paused ? r.note.find("is not reachable from this floor") != std::string::npos : true);
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
+    CHECK(r.note.find("skipped by a teleport of the party to a stand") != std::string::npos);
+}
+
+// M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
+// to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
+static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimFarStep == r.step);
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    f.leadX = lx;
+    f.leadY = ly;
+    f.leadZ = r.legZ;
+    CHECK(Tick(r, f) == order); // the leg walked, the swim goes on within reach
+    CHECK(r.swimFarStep == r.step);
+    // The boss comes in sight: the swim worked.
+    f.seen = true;
+    f.leadX = 100;
+    f.leadZ = -10;
+    Tick(r, f);
+    CHECK(r.note.find("the boss is in sight") == 0 && r.swimFarStep != r.step);
+    // A return to this step from the entrance (a wipe return): the hops, then the swim again, not the pause.
+    Facts back = FarWetFacts();
+    r.approachHops = 0;
+    r.approachBestYd = 0.0f;
+    CHECK(FarWetHopsToTheCap(r, back) == order);
+    CHECK(r.state == State::Running && !r.approachStandWanted);
+}
+
+// L1 (#975 round 3): the straight swim leg is checked at three points along it as well as at its end: a dry stretch or a
+// hostile within 15 yd of any of them refuses that leg length, and the next shorter one is tried.
+static void TestSwimLegStraightChecksThePointsAlongTheLeg()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    float const react = 150.0f;
+    // A dry band 58-62 yd out: the 120 yd leg (its half-way point, 60) crosses it, though its end (120) is wet; the 90 yd leg
+    // (22.5, 45, 67.5, 90) does not.
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointSwimWater = [](float x, float, float) { return x < 58.0f || x > 62.0f; };
+    f.pointLiquid = [](float x, float, float) { return x < 58.0f || x > 62.0f; };
+    CHECK(FarWetHopsToTheCap(r, f) == "move 158.0 0.0 -10.0");
+    float x = 0, y = 0, z = 0;
+    bool plan1 = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) && swimLeg && !plan1);
+    CHECK(std::fabs(x - 90.0f) < 0.5f);
+    // A hostile within 15 yd of a point along the leg (not its end) refuses the leg too.
+    Run q = Start(&plan);
+    q.restDue = false;
+    Facts g = FarWetFacts();
+    CHECK(FarWetHopsToTheCap(q, g) == "move 158.0 0.0 -10.0");
+    std::vector<StandHostile> const near = {StandHostile{60.0f, 3.0f, -4.0f, 4812}};
+    CHECK(TooFarLegPick(q, g, {}, near, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) && swimLeg);
+    CHECK(std::fabs(x - 30.0f) < 0.5f); // 120, 90 and 60 yd legs all pass within 15 yd of x 60; the 30 yd leg does not
+    // Nothing wet along any length: no swim leg at all.
+    Facts dry = FarWetFacts();
+    dry.pointSwimWater = [](float x, float, float) { return x > 150.0f; };
+    CHECK(!TooFarLegPick(q, dry, {}, {}, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) || !swimLeg);
 }
 
 // A far move point in a damaging or dark liquid (PointSwimWater false) keeps the hop walk: the swim move is for water
@@ -54081,6 +54155,8 @@ int main()
     TestFarSwimBossTakesStraightSwimLegs();
     TestFarSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
+    TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
+    TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();

@@ -2794,7 +2794,7 @@ struct Run
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
-    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap took the swim walk past ReactDistance (SwimFarWalkWanted): once per step, kept over a resume (ResetStep)
+    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap took the swim walk past ReactDistance (SwimFarWalkWanted): once per step, kept over a resume (ResetStep) and after a refused or stuck swim, cleared when the swim works (in sight, arrived)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -16145,6 +16145,7 @@ inline bool EndSwimWalkInSight(Run& r, const Facts& f, const PlanStep& s, std::s
         r.walkY != s.y || r.walkZ != s.z)
         return false;
     r.swimWalkStep = static_cast<std::size_t>(-1);
+    r.swimFarStep = static_cast<std::size_t>(-1); // the swim worked: a later return to this step (wipe, regroup) may swim again
     r.hopWalk = false;
     EnterPhase(r, Phase::Begin);
     order = MoveOrder(f.leadX, f.leadY, f.leadZ, false);
@@ -16170,6 +16171,7 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
         {
             r.swimWalkStep = static_cast<std::size_t>(-1);
+            r.swimFarStep = static_cast<std::size_t>(-1); // arrived: the swim worked
             EnterPhase(r, Phase::Begin);
         }
         return;
@@ -16177,7 +16179,14 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     if (r.phase == Phase::Walk)
     {
         if (WalkTo(r, f, r.walkX, r.walkY, r.walkZ, false, dt, order))
+        {
+            if (r.swimWalkStep == r.step)
+            {
+                r.swimWalkStep = static_cast<std::size_t>(-1);
+                r.swimFarStep = static_cast<std::size_t>(-1); // the far swim arrived: it worked
+            }
             EnterPhase(r, Phase::Begin);
+        }
         return;
     }
     if (ApproachStand(r, s, dt, f, order, what))
@@ -16236,6 +16245,7 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
             {
                 r.swimWalkStep = static_cast<std::size_t>(-1);
+                r.swimFarStep = static_cast<std::size_t>(-1); // arrived at once: it worked
                 EnterPhase(r, Phase::Begin);
             }
             return;
@@ -16785,8 +16795,8 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
 // A straight leg over the water for the far swim walk (SwimFarWalkWanted, TBF #975): the navmesh gives no complete path to a wet
 // boss or pack point (the Old Serra'kis pool: the hops stall at the shore), and the plan's own earlier points are dry or
 // off the line, so the leg is a point along the straight line to the walk's point: the farthest of maxYd, 3/4, 1/2 and 1/4 of
-// it whose own spot is swimming water (the glue's read, at the line's height there; the move judge swims it at the surface) with no
-// living hostile within kHopPullYd. Only while the swim walk of the current pull or boss step is under way. False: none.
+// it whose own spot and the three points along the leg are swimming water (the glue's read, at the line's height there; the move judge swims
+// it at the surface) with no living hostile within kHopPullYd of any of them. Only while the swim walk of the current pull or boss step is under way. False: none.
 inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x,
     float& y, float& z)
 {
@@ -16804,20 +16814,27 @@ inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<Stan
         float const len = maxYd * part;
         if (len < kLegProgressYd || len >= total)
             continue;
+        // The leg's end and three points along it (1/4, 1/2, 3/4 of its length) must all be swimming water with no living
+        // hostile within kHopPullYd: a line over a dry stretch or past a pack is no leg.
         float const t = len / total;
-        float const px = f.leadX + (r.walkX - f.leadX) * t;
-        float const py = f.leadY + (r.walkY - f.leadY) * t;
-        float const pz = f.leadZ + (r.walkGoalZ - f.leadZ) * t;
-        if (!PointInLiquid(&f, px, py, pz) || !PointSwimWater(&f, px, py, pz))
+        bool ok = true;
+        for (float mark : {0.25f, 0.5f, 0.75f, 1.0f})
+        {
+            float const u = t * mark;
+            float const qx = f.leadX + (r.walkX - f.leadX) * u;
+            float const qy = f.leadY + (r.walkY - f.leadY) * u;
+            float const qz = f.leadZ + (r.walkGoalZ - f.leadZ) * u;
+            if (!PointInLiquid(&f, qx, qy, qz) || !PointSwimWater(&f, qx, qy, qz))
+                ok = false;
+            for (const StandHostile& h : hostiles)
+                if (ai::PlanDistance(qx, qy, qz, h.x, h.y, h.z) <= kHopPullYd)
+                    ok = false;
+        }
+        if (!ok)
             continue;
-        bool clear = true;
-        for (const StandHostile& h : hostiles)
-            clear = clear && ai::PlanDistance(px, py, pz, h.x, h.y, h.z) > kHopPullYd;
-        if (!clear)
-            continue;
-        x = px;
-        y = py;
-        z = pz;
+        x = f.leadX + (r.walkX - f.leadX) * t;
+        y = f.leadY + (r.walkY - f.leadY) * t;
+        z = f.leadZ + (r.walkGoalZ - f.leadZ) * t;
         return true;
     }
     return false;
