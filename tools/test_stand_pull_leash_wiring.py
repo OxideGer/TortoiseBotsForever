@@ -52,6 +52,13 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(POLICY, "inline bool StandPullLeashWalkBack(", "\n    }\n")
         self.assertIn("StandPullLeashDistance(wx, wy, wz, r.tx, r.ty, r.tz) > r.reachYd", fn)
 
+    def test_tank_reach_is_held_by_the_leash(self):
+        # #949 dme-9: the tank is no longer exempt from the leash's reach hook: its own rule (StandPullTankReach) decides.
+        fn = body(REACH, "int ai::StandPullLeashVerdict(")
+        self.assertIn("StandPullTankReach(leash, facts) == StandPullReach::Free", fn)
+        self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankReach("))
+        self.assertIn("tankVictimOwner != bot", fn)  # a unit on the tank itself is not 'hitting another member'
+
     def test_defence_hold_needs_a_point_that_sees_the_unit(self):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         self.assertIn("StandPullPointSees(bot, target,", fn)

@@ -37668,6 +37668,41 @@ static void TestStandPullLeashWalksMembersBack()
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 9.0f, 22.0f, true), wx, wy, wz));
 }
 
+// #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd
+// from it) and 12 yd (seq 25: stand -132 -201, fight at -120 -204) off the stand and fought there. The leash held no
+// tank. The tank's reach is held while its target stands past the chase edge and nothing but the tank is on it, for
+// kStandPullTankComeMs of the fight. Fail-before (655de1b47): no StandPullTankReach (the tank was always free).
+static void TestStandPullTankReachHoldsTheStand()
+{
+    ai::StandPullLeash l;
+    l.on = true; // the stand at the origin
+    ai::StandPullReachFacts r;
+    r.melee = true;
+    r.tankFighting = true;
+    r.reachYd = 5.0f;
+    r.tx = 19.2f; // seq 10: the treant 19.2 yd from the tank that stood on the stand
+    // Seq 10 / seq 25 numbers: the unit past the chase edge (10 yd) is no chase, to the end of the come time.
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    r.tx = 17.0f;
+    l.fightMs = ai::kStandPullTankComeMs - 1;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    // ... then it is the tank's to reach (a caster that stays out of range, a unit that did not come).
+    l.fightMs = ai::kStandPullTankComeMs;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    // A unit within the chase edge, or one attacking another member of the party, is the tank's at once.
+    l.fightMs = 0;
+    r.tx = ai::kStandPullChaseYd;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    r.tx = 30.0f;
+    r.targetHitsParty = true;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    // No leash: nothing held.
+    r.targetHitsParty = false;
+    ai::StandPullLeash off;
+    CHECK(ai::StandPullTankReach(off, r) == ai::StandPullReach::Free);
+    CHECK(ai::kStandPullTankComeMs == 10000);
+}
+
 // #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
 // (within kHoldReturnYd) a member standing on the stand point is on it: the pull does not wait for it, and its crowd
 // control is cast. Fail-before (bdc25d856): the member read 7 yd out, the pull waited 10 s and the CC was dropped.
@@ -55422,6 +55457,7 @@ int main()
     TestStandPullLeashKeepsTheFightOnTheStand();
     TestStandPullLeashReach();
     TestStandPullLeashWalksMembersBack();
+    TestStandPullTankReachHoldsTheStand();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullUnseenPointHoldsAtTheStand();
