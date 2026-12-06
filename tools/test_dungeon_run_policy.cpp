@@ -4376,7 +4376,7 @@ static bool GlueTooFarLeg(Run& r, const Facts& f, const std::string& order, cons
         *fromPlan = plan;
     if (TooFarLegRepeats(r, lx, ly, lz))
         return false;
-    return TooFarLegTaken(r, f, lx, ly, lz, true, "");
+    return TooFarLegTaken(r, f, lx, ly, lz, true, "", plan);
 }
 
 // Blackfathom Deeps step 291 (#951): the lead bot stood 155 yd from the swim point, the run sent ONE move to it, the command layer
@@ -4468,6 +4468,54 @@ static void TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath()
         float lx = 0, ly = 0, lz = 0;
         Tick(r, f);
         CHECK(!PlanLegBack(r, f, {}, 120.0f, lx, ly, lz));
+    }
+    // 5b. A wet plan row (its z is the pool floor) is no leg: the leg is the last dry row within reach (x 60, not the wet row at x 100).
+    {
+        Run r = Start(&plan, 4);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.pointLiquid = [](float x, float, float) { return x > 95.0f && x < 105.0f; };
+        std::string const move = Tick(r, f);
+        float lx = 0, ly = 0, lz = 0;
+        bool fromPlan = false;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan));
+        CHECK(fromPlan && lx == 60.0f);
+        // Every row within reach wet: no leg, the pause.
+        Run w = Start(&plan, 4);
+        w.restDue = false;
+        f.pointLiquid = [](float, float, float) { return true; };
+        std::string const wmove = Tick(w, f);
+        CHECK(!GlueTooFarLeg(w, f, wmove, tooFar, {}, react, lx, ly, lz));
+    }
+    // 5c. At most kMaxPlanLegs legs of a walk are the plan's own points (they are picked by the straight line); path legs are not counted.
+    {
+        DungeonPlan many;
+        for (int i = 1; i <= 8; ++i)
+            many.steps.push_back(Step(PlanStepKind::Move, 100.0f * i));
+        many.steps.push_back(Step(PlanStepKind::Move, 900));
+        Run r = Start(&many, 8);
+        r.restDue = false;
+        Facts f = Party(0);
+        std::string const move = Tick(r, f);
+        CHECK(move == "move 900.0 0.0 0.0");
+        std::uint32_t taken = 0;
+        float lx = 0, ly = 0, lz = 0;
+        for (int i = 0; i < 8; ++i)
+        {
+            f.leadX = lx;
+            bool fromPlan = false;
+            if (!GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan))
+                break;
+            CHECK(fromPlan);
+            ++taken;
+        }
+        CHECK(taken == kMaxPlanLegs && r.walkPlanLegs == kMaxPlanLegs);
+        // a path leg still goes out after the plan legs are spent
+        std::vector<PathPoint> path = {{lx, 0, 0}, {lx + 200, 0, 0}};
+        f.leadX = lx;
+        float px = 0, py = 0, pz = 0;
+        CHECK(GlueTooFarLeg(r, f, move, tooFar, path, react, px, py, pz));
+        CHECK(r.walkPlanLegs == kMaxPlanLegs && r.walkLegs == kMaxPlanLegs + 1);
     }
     // 6. The leg itself refused: the pause, saying so.
     {

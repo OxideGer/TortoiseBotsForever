@@ -1950,8 +1950,10 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
             return false;
         }
         OrderAnswer const leg = Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs);
-        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text))
+        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan))
         {
+            if (leg.movePathRead)
+                DungeonRun::NoteMovePathType(run, DungeonRun::MoveOrder(lx, ly, lz, false), leg.movePathType);
             Note(rec, nowMs, "too-far-leg", run.step < (run.plan ? run.plan->steps.size() : 0) ? int32(run.step) : -1, run.note);
             return true;
         }

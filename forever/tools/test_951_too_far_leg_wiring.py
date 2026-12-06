@@ -59,7 +59,8 @@ class TooFarLegWiring(unittest.TestCase):
                        "DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd,",
                        "DungeonRun::TooFarLegRepeats(run, lx, ly, lz)",
                        "Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs)",
-                       "DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text)"):
+                       "DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan)",
+                       "DungeonRun::NoteMovePathType(run, DungeonRun::MoveOrder(lx, ly, lz, false), leg.movePathType)"):
             self.assertIn(needle, body)
         # a refused path leg is retried once as the plan's own point (path cleared), a refused plan leg pauses
         self.assertIn("path.clear();", body)
@@ -77,6 +78,9 @@ class TooFarLegWiring(unittest.TestCase):
         self.assertIn("PlanLegBack(r, f, hostiles, maxYd, x, y, z)", pick)
         back = function_body(self.policy, r"inline bool PlanLegBack\([^{]*")
         self.assertIn("s.kind != PlanStepKind::Move", back)
+        self.assertIn("PointInLiquid(&f, s.x, s.y, s.z)", back)
+        self.assertIn("r.walkGoalZ", back)
+        self.assertIn("r.walkPlanLegs >= kMaxPlanLegs", pick)
         self.assertIn("r.plan->steps[i]", back)
         cap = function_body(self.policy, r"inline float TooFarLegMaxYd\([^{]*")
         self.assertIn("reactDistance - 10.0f", cap)
