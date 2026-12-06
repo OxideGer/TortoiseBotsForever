@@ -154,6 +154,28 @@ inline bool DeliveryWalkStalled(uint32_t secondsWithoutProgress)
     return secondsWithoutProgress >= kDeliveryWalkStallSeconds;
 }
 
+// A delivery walk that keeps dying on the road is the farm approach rule on
+// the delivery leg: three deaths since the walk last changed are a verdict on
+// the way it travels, not on the mailbox. The first verdict forces a flight
+// (and the death spot stays avoided); a second verdict after that flight says
+// the road failed too, so the leg stops walking and mails the stock from where
+// the bot stands. Instant mail needs no mailbox, so the order never loses it.
+enum class DeliveryDeathMove : uint8_t
+{
+    None = 0,
+    Reroute = 1,
+    HandOver = 2,
+};
+
+inline constexpr uint32_t kDeliveryDeathRerouteDeaths = 3;
+
+inline DeliveryDeathMove DeliveryDeathMoveFor(uint32_t deathsAtPlace, bool reroutedBefore)
+{
+    if (deathsAtPlace < kDeliveryDeathRerouteDeaths)
+        return DeliveryDeathMove::None;
+    return reroutedBefore ? DeliveryDeathMove::HandOver : DeliveryDeathMove::Reroute;
+}
+
 // Which endpoint the leg plans first. The guild bank is the primary hand-off
 // (owner rule); the nearest mailbox wins only when the guild has no usable
 // tab, when no banker can be named, or when the mailbox is much closer than

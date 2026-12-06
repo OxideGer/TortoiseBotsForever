@@ -637,9 +637,15 @@ void HandleCreate(Player* requester, std::string_view tail)
     if (RelayReplyError(requester, preview))
         return;
     if (RefusePlan(requester, preview, args.kind, args.itemId))
+    {
+        tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
         return;
+    }
     if (RefuseHandoff(requester, preview))
+    {
+        tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
         return;
+    }
 
     OrderRecord record;
     record.botGuidLow = bot->GetGUID().GetCounter();

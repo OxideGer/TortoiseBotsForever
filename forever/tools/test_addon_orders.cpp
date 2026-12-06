@@ -51,6 +51,37 @@ int main()
             "TBM:ORDER|Goldie|farm|2318|Light Leather|10|10|working|-|Ashenvale|-|-|keep|-|-|farm|-|2|-");
     }
 
+    // A field that starts with h/H is one chat-sanitizer pass away from
+    // losing its '|': the ORDER line carries a leading space the addon trims.
+    // case: order_line_hard_difficulty_boundary
+    {
+        orders::OrderView v;
+        v.bot = "Goldie";
+        v.type = "farm";
+        v.itemId = 2592;
+        v.item = "Wool Cloth";
+        v.have = 0;
+        v.want = 10;
+        v.state = "working";
+        v.reason = "-";
+        v.zone = "Desolace";
+        v.difficulty = "hard";
+        v.hours = "inf";
+        v.keep = "-";
+        v.parent = "-";
+        v.goldCap = "-";
+        v.step = "farm";
+        v.need = "-";
+        v.carry = 0;
+        v.bring = "-";
+        CHECK_EQ(orders::OrderLine(v),
+            "TBM:ORDER|Goldie|farm|2592|Wool Cloth|0|10|working|-|Desolace| hard|inf|-|-|-|farm|-|0|-");
+        CHECK_EQ(orders::OrderWireField("hard"), " hard");
+        CHECK_EQ(orders::OrderWireField("Hillsbrad Foothills"), " Hillsbrad Foothills");
+        CHECK_EQ(orders::OrderWireField("Ashenvale"), "Ashenvale");
+        CHECK_EQ(orders::OrderWireField(""), "-");
+    }
+
     // The need list keeps its "id:count;..." token (tests/regression.lua:3315).
     // case: order_line_need_and_gold_cap
     {

@@ -245,6 +245,19 @@ int main()
         CHECK(DeliveryWalkProgressed(best, 478.0f));
     }
 
+    // Three road deaths change the delivery walk to a flight; three more after
+    // that stop the walk and hand the stock over from where the bot stands.
+    CHECK(kDeliveryDeathRerouteDeaths == 3);
+    CHECK(DeliveryDeathMoveFor(0, false) == DeliveryDeathMove::None);
+    CHECK(DeliveryDeathMoveFor(1, false) == DeliveryDeathMove::None);
+    CHECK(DeliveryDeathMoveFor(2, false) == DeliveryDeathMove::None);
+    CHECK(DeliveryDeathMoveFor(3, false) == DeliveryDeathMove::Reroute);
+    CHECK(DeliveryDeathMoveFor(99, false) == DeliveryDeathMove::Reroute);
+    CHECK(DeliveryDeathMoveFor(0, true) == DeliveryDeathMove::None);
+    CHECK(DeliveryDeathMoveFor(2, true) == DeliveryDeathMove::None);
+    CHECK(DeliveryDeathMoveFor(3, true) == DeliveryDeathMove::HandOver);
+    CHECK(DeliveryDeathMoveFor(99, true) == DeliveryDeathMove::HandOver);
+
     // The guild bank is the planned hand-off; a mailbox wins only when the
     // bank is unusable, absent, or much farther.
     CHECK(DeliveryPrefersMail(false, 100.0f, 900.0f));     // no usable bank

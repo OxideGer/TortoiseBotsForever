@@ -44,6 +44,28 @@ int main()
     CHECK(!CancelledChildDeposits(OrderState::Working, OrderReason::None, 0, 4, 0, 0));
     CHECK(!CancelledChildDeposits(OrderState::Waiting, OrderReason::NeedItems, 0, 4, 0, 4));
 
+    // A cancelled delivery keeps running after a second cancel, and it owns
+    // the bot until the bags are empty.
+    CHECK(CancelledDeliveryRuns(true, OrderState::Delivering));
+    CHECK(!CancelledDeliveryRuns(false, OrderState::Delivering));
+    CHECK(!CancelledDeliveryRuns(true, OrderState::Working));
+    CHECK(!CancelledDeliveryRuns(true, OrderState::Cant));
+    // The hand-over ends on empty bags, not on reaching the cancelled quota.
+    CHECK(CancelledDeliveryDone(0));
+    CHECK(!CancelledDeliveryDone(1));
+    CHECK(!CancelledDeliveryDone(10));
+
+    // A refused give drops last round's terminal row, but never a row that
+    // still carries value.
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Cant));
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Done));
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Mailed));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Stocked));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Working));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Delivering));
+    CHECK(!RefusedGiveForgetsRow(false, 7, OrderState::Cant));
+    CHECK(!RefusedGiveForgetsRow(true, 0, OrderState::Cant));
+
     if (failures == 0)
         std::printf("test_guild_order_cancel_deposit_policy ok\n");
     return failures ? 1 : 0;

@@ -203,6 +203,20 @@ struct OrderDeathPlace
     bool inFarmZone = false;
 };
 
+// A delivery walk's road deaths: the last place, whether this walk already
+// changed to a flight, and how many deaths since that change. Kept apart from
+// the farm death place so a full-bags delivery does not inherit the farm
+// zone's death count.
+struct DeliveryDeathPlace
+{
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    uint32_t atMs = 0;
+    uint32_t count = 0;
+    bool rerouted = false;
+};
+
 struct StoreState
 {
     std::mutex mutex;
@@ -235,6 +249,9 @@ struct StoreState
     // the death rule groups by place, so a death on the road to the plan is
     // counted like one inside the zone.
     std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;
+    // A delivery walk's road deaths, kept per bot while the leg runs (memory
+    // only). The delivery trip clears it when the walk ends.
+    std::unordered_map<uint32_t, DeliveryDeathPlace> deliveryDeathPlaces;
     SubOrderQueue subOrders;
     uint32_t nextSubOrderScanMs = 0;
 };
@@ -2965,8 +2982,12 @@ bool HasOpenOrder(uint32_t botGuidLow)
 bool OrderLegDrivesBot(uint32_t botGuidLow)
 {
     std::optional<OrderRecord> const order = FindOrder(botGuidLow);
-    return order && !order->cancelled &&
-        (order->state == OrderState::Working || order->state == OrderState::Delivering);
+    if (!order)
+        return false;
+    // A cancelled order's final delivery still owns the bot; only the work
+    // leg of a cancelled row is over.
+    return order->state == OrderState::Delivering ||
+        (!order->cancelled && order->state == OrderState::Working);
 }
 
 bool OrderKeepsBotOnline(uint32_t botGuidLow)
@@ -2974,7 +2995,12 @@ bool OrderKeepsBotOnline(uint32_t botGuidLow)
     StoreState& s = State();
     std::lock_guard<std::mutex> lock(s.mutex);
     auto const it = s.orders.find(botGuidLow);
-    return it != s.orders.end() && OrderBotBusy(true, it->second.cancelled, it->second.state);
+    if (it == s.orders.end())
+        return false;
+    // A cancelled row is free for a new order, except its final delivery: that
+    // leg still owns the bot until the carried stock is handed over.
+    return OrderBotBusy(true, it->second.cancelled, it->second.state) ||
+        CancelledDeliveryRuns(it->second.cancelled, it->second.state);
 }
 
 void NoteBagsFull(uint32_t botGuidLow)
@@ -3406,11 +3432,9 @@ bool GiveOrderImpl(OrderRecord record)
 }
 
 // The bot's row goes, in the same synchronous way as every other order row
-// write of the store.
-bool DeleteOrderRow(uint32_t botGuidLow)
+// write of the store. Caller holds the store lock.
+bool DeleteOrderRowLocked(StoreState& s, uint32_t botGuidLow)
 {
-    StoreState& s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
     if (!EnsureSchema(s))
         return false;
 
@@ -3418,9 +3442,36 @@ bool DeleteOrderRow(uint32_t botGuidLow)
 
     s.orders.erase(botGuidLow);
     s.pendingAuctionGold.erase(botGuidLow);
+    s.deliveryDeathPlaces.erase(botGuidLow);
     s.subOrders.Clear(botGuidLow);
     TortoiseBots::h3::guild_read::ForgetOrderHistory(botGuidLow);
     return true;
+}
+
+bool DeleteOrderRow(uint32_t botGuidLow)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return DeleteOrderRowLocked(s, botGuidLow);
+}
+
+// A refused give must not leave the bot's previous terminal row on the list:
+// the addon shows every row of the guild, so a stale cant/done reads as the
+// result of the give just refused. Rows that still carry value are kept: a
+// cancelled refund stub, a stocked keep watch, and any live row.
+bool ForgetFinishedOrder(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord const& row = it->second;
+    if (!RefusedGiveForgetsRow(row.cancelled, row.guildGoldHeld, row.state))
+        return false;
+    return DeleteOrderRowLocked(s, botGuidLow);
 }
 
 // The rows of a move as the table now has them, replacing only those keys in
@@ -3691,7 +3742,10 @@ void DetachForFinalDelivery(OrderRecord& row)
     row.parentBotGuidLow = 0;
     row.rootGiverGuidLow = rootGiver;
     row.giverGuidLow = rootGiver;
-    row.cancelled = false;
+    // The row stays cancelled: this is the cancelled order's last hand-over,
+    // not a new order. Its delivery drain ends it instead of sending it back
+    // to work when one stack has moved.
+    row.cancelled = true;
     row.state = OrderState::Delivering;
     row.reason = OrderReason::None;
     row.supplyStep = SupplyStep::Deliver;
@@ -3713,10 +3767,16 @@ void DetachForFinalDelivery(OrderRecord& row)
 // row write failed.
 bool CancelBranchRow(OrderRecord const& row, std::string& outAction)
 {
-    // A cancelled row is a refund stub the pass is done with: there is no
-    // delivery or branch left to keep.
+    // A cancelled row is usually a refund stub the pass is done with. A
+    // cancelled delivery is not: it still carries the stock, so a second
+    // cancel must leave the hand-over running instead of deleting it.
     if (row.cancelled)
     {
+        if (CancelledDeliveryRuns(row.cancelled, row.state))
+        {
+            outAction = "delivering";
+            return true;
+        }
         outAction = "removed";
         return DeleteOrderRow(row.botGuidLow);
     }
@@ -5313,11 +5373,10 @@ void TickBotOrder(Player* bot)
     tbhost::guild_order_farm::RestoreLiftedFollow(bot);
     if (!IsOrderWorking(botGuidLow))
     {
-        // A detached final delivery (a cancelled sub-order that already holds
-        // its share) keeps running without the work flag, also after a
-        // restart or a login.
+        // A final delivery (a cancelled sub-order, or the whole cancelled row)
+        // keeps running without the work flag, also after a restart or login.
         std::optional<OrderRecord> const row = FindOrder(botGuidLow);
-        if (!row || row->cancelled || row->state != OrderState::Delivering)
+        if (!row || row->state != OrderState::Delivering)
             return;
     }
 
@@ -5331,7 +5390,8 @@ void TickBotOrder(Player* bot)
     }
 
     auto ordOpt = FindOrder(botGuidLow);
-    if (!ordOpt || ordOpt->cancelled || ordOpt->state == OrderState::Done || ordOpt->state == OrderState::Mailed)
+    if (!ordOpt || (ordOpt->cancelled && ordOpt->state != OrderState::Delivering) ||
+        ordOpt->state == OrderState::Done || ordOpt->state == OrderState::Mailed)
     {
         SetOrderWorking(botGuidLow, false);
         return;
@@ -5701,9 +5761,9 @@ void TickBotOrder(Player* bot)
             rec.state = OrderState::Delivering;
             if (std::string(dec.reason) == "bags-full")
                 rec.reason = OrderReason::BagsFull;
-            // A stopping order hands over every stack it holds, not just the
-            // rest of its quota.
-            uint32_t const missing = stopping
+            // A stopping or cancelled order hands over every stack it holds,
+            // not just the rest of its quota (a cancelled quota is gone).
+            uint32_t const missing = (stopping || rec.cancelled)
                 ? inBagsBefore
                 : ((rec.amount > rec.delivered) ? (rec.amount - rec.delivered) : 0u);
             bool const ok = Delivery().Deliver(botGuidLow, rec.guildId, rec.giverGuidLow, rec.itemId, missing, reason);
@@ -5744,6 +5804,35 @@ void TickBotOrder(Player* bot)
             recordTick(true, false, "");
             uint32_t const inBagsAfter = BagItemCount(bot, rec.itemId);
             uint32_t const moved = (inBagsBefore > inBagsAfter) ? (inBagsBefore - inBagsAfter) : 0;
+            if (rec.cancelled)
+            {
+                // A cancelled row has no quota left to reach: the hand-over is
+                // over when the bags are empty, and the row must not turn back
+                // into a working order when one partial stack moved.
+                if (moved > 0)
+                {
+                    rec.delivered += moved;
+                    rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
+                }
+                if (CancelledDeliveryDone(inBagsAfter))
+                {
+                    tbhost::guild_orders::DeleteOrderRow(botGuidLow);
+                    SetOrderWorking(botGuidLow, false);
+                    TC_LOG_INFO("tortoisebots",
+                        "[W9] cancel-deliver id={} bot={} item={} have={} want={} result=done",
+                        rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount);
+                    return;
+                }
+                rec.state = OrderState::Delivering;
+                rec.reason = OrderReason::None;
+                rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
+                    inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
+                GiveOrder(rec);
+                TC_LOG_INFO("tortoisebots",
+                    "[W9] cancel-deliver id={} bot={} item={} have={} want={} result=partial",
+                    rec.itemId, bot->GetName(), rec.itemId, rec.delivered, rec.amount);
+                return;
+            }
             if (moved > 0)
             {
                 rec.delivered += moved;
@@ -6277,12 +6366,31 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     if (it == s.orders.end())
         return;
     OrderRecord& record = it->second;
-    if (record.state != OrderState::Working || record.type != OrderType::Farm)
+    bool const delivering = record.state == OrderState::Delivering;
+    if (!delivering && (record.state != OrderState::Working || record.type != OrderType::Farm))
         return;
     uint32_t const mapId = bot->GetMapId();
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
     uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    if (delivering)
+    {
+        // The delivery leg's deaths are all road deaths: three since the walk
+        // last changed force a flight, the next three hand the stock over from
+        // where the bot stands. The count lives apart from the farm row so a
+        // bags-full delivery does not inherit the farm zone's verdict.
+        DeliveryDeathPlace& place = s.deliveryDeathPlaces[botGuidLow];
+        // Every delivery death is off the planned farm zone, so it feeds one
+        // approach verdict (the same rule as the farm road): a new spot does
+        // not reset the count. Only a reroute or the end of the walk does.
+        place.mapId = mapId;
+        place.x = x;
+        place.y = y;
+        place.atMs = nowMs;
+        if (place.count < UINT32_MAX)
+            ++place.count;
+        return;
+    }
     bool const inFarmZone = record.farmZoneId != 0 &&
         guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;
     // Deaths inside the planned zone are grouped by the place they happened:
@@ -6367,6 +6475,41 @@ bool FarmStoreClearRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
     return true;
 }
 
+DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+{
+    if (!botGuidLow)
+        return DeliveryDeathMove::None;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.deliveryDeathPlaces.find(botGuidLow);
+    if (it == s.deliveryDeathPlaces.end())
+        return DeliveryDeathMove::None;
+    DeliveryDeathPlace& place = it->second;
+    DeliveryDeathMove const move = DeliveryDeathMoveFor(place.count, place.rerouted);
+    if (move == DeliveryDeathMove::None)
+        return move;
+    mapId = place.mapId;
+    x = place.x;
+    y = place.y;
+    if (move == DeliveryDeathMove::Reroute)
+    {
+        place.rerouted = true;
+        place.count = 0;
+    }
+    else
+        s.deliveryDeathPlaces.erase(it);
+    return move;
+}
+
+void ForgetDeliveryStoreWatch(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.deliveryDeathPlaces.erase(botGuidLow);
+}
+
 void FarmStoreNoteReason(uint32_t botGuidLow, OrderReason reason)
 {
     if (!botGuidLow)
@@ -6436,6 +6579,16 @@ bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y
 bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
 {
     return tbhost::guild_orders::FarmStoreClearRoadDeaths(botGuidLow, zoneId);
+}
+
+DeliveryDeathMove TakeDeliveryDeathMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+{
+    return tbhost::guild_orders::DeliveryStoreTakeMove(botGuidLow, mapId, x, y);
+}
+
+void ForgetDeliveryDeathWatch(uint32_t botGuidLow)
+{
+    tbhost::guild_orders::ForgetDeliveryStoreWatch(botGuidLow);
 }
 
 void NoteFarmReason(uint32_t botGuidLow, OrderReason reason)
@@ -6564,8 +6717,11 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         // A farm order never buys, and an item every shop sells without a
         // stock limit has nothing in the wild to farm.
         if (orderType == GuildOrders::OrderType::Farm && tbhost::guild_orders::IsUnlimitedShopItem(itemId))
+        {
+            tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
             return Fail(handler, words, "guildorder", "nosource",
                 "Every shop sells that item: a farm order only farms.");
+        }
 
         // The same plan the addon preview shows: a farm order starts on a zone
         // the bot can work the item in on its own continent, or it is refused
@@ -6579,6 +6735,7 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
                 char const* detail = plan.verdict == GuildOrders::OrderReason::Dangerous
                     ? "Everywhere that item comes from is too dangerous for this bot's level."
                     : "The bot cannot get that item.";
+                tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
                 return Fail(handler, words, "guildorder", GuildOrders::ReasonToken(plan.verdict), detail);
             }
         }

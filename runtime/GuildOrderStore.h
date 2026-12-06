@@ -2,6 +2,7 @@
 
 #include "runtime/GuildOrderDisenchantPolicy.h"
 #include "runtime/GuildOrderContract.h"
+#include "runtime/GuildOrderDeliveryPolicy.h"
 #include "runtime/GuildOrderRelistPolicy.h"
 #include "runtime/GuildOrderStepHistoryPolicy.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
@@ -342,6 +343,17 @@ bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y
 // road count so the first tick in the zone is not read as a death loop.
 // Only Working farm rows in `zoneId` with a count; false otherwise.
 bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId);
+
+// The delivery leg's road deaths since it last changed route. Three while the
+// row is Delivering force a flight (Reroute); three more after that stop the
+// walk and hand the stock over from where the bot stands (HandOver). Returns
+// the place of the last death and consumes the verdict. Memory only, keyed by
+// bot; the delivery trip clears it when the leg ends.
+DeliveryDeathMove TakeDeliveryDeathMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y);
+
+// Drop the delivery death watch (the trip ended, delivered or the order is
+// gone). Cheap while no row was marked.
+void ForgetDeliveryDeathWatch(uint32_t botGuidLow);
 
 // The work reason shown on a working farm row (`deaths` after a farm-rule
 // move); a landed zone or the next reason clears it. Only Working farm rows.
