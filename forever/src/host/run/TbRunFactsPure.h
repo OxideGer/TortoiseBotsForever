@@ -1124,6 +1124,45 @@ inline void AnswerShotStandUnread(Facts& f, std::uint64_t wanted)
         f.shotStandGuid = wanted;
 }
 
+// What the stand pull reads about one unit of its row (#942): the creature resolved (`read`), the lead bot sees it
+// (asked only when `wantLos`), and its patrol role (the same two reads as ObserveCreature: its own default movement is
+// WAYPOINT, or it is a formation follower of a living WAYPOINT leader).
+struct StandPullUnitObs
+{
+    bool read = false;
+    bool los = false;
+    bool ownWaypoint = false;
+    bool followsWaypointLeader = false;
+};
+using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLos, StandPullUnitObs& out)>;
+
+// UnitFact::losLead and UnitFact::patrols of a stand-pull row's units, residue and patrollers (the lists
+// PatrolStandPullGate and the boss stand pull judge), read only when the row has a shot (Facts::leadShotYd past the
+// margin: fx::LeadShotYd sets it on an authored stand-pull step with a ranged pull alone), so every other row keeps the
+// defaults and pays no sight query. The sight is asked only for a unit within the shot (a unit farther out is out of
+// shot whatever it sees). A handle the world cannot resolve keeps the defaults. Returns the sight queries asked.
+// UnitFact::cycleMs stays 0: the gate then waits kPatrolPullCycleMs (PatrolCycleWaitMs), capped at its own 600 s.
+inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
+{
+    std::size_t asked = 0;
+    if (f.leadShotYd <= DungeonRun::kShotMarginYd || !read)
+        return asked;
+    for (std::vector<UnitFact>* const list : {&f.units, &f.packResidue, &f.patrollers})
+        for (UnitFact& u : *list)
+        {
+            bool const wantLos = u.distLead <= f.leadShotYd;
+            StandPullUnitObs o;
+            read(u.guid, wantLos, o);
+            if (!o.read)
+                continue;
+            if (wantLos)
+                ++asked;
+            u.losLead = wantLos && o.los;
+            u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+        }
+    return asked;
+}
+
 // ---- the fight reads, shared shape ----
 // A unit hostile to the party that is in a fight with it (the engaged read) as the world gave it; the reader turns it into a UnitFact.
 struct EngagedObs

@@ -1233,6 +1233,176 @@ void StandShotChecks(std::vector<std::string>& failures)
         std::printf("stand-pull shot read (#942): bow %.1f yd on the stand-pull row, 0 without a ranged pull, 0 on a plain row, "
                     "0 for Judgement, stand request answered as none found: ok\n", ranged);
 }
+
+// #942 r2: the stand pull's unit reads (fx::FillStandPullUnits: UnitFact::losLead and ::patrols) through the REAL
+// policy, with ForeverCore's keys (pullStand, standClearance, standDiscipline all off, no standPatrols) and the shot the
+// glue reads (a 30 yd bow). `fill` false is the b96b006d8 glue: leadShotYd set, every unit at its UnitFact defaults.
+void StandPullFillChecks(std::vector<std::string>& failures)
+{
+    std::size_t const before = failures.size();
+    struct Seen { bool patrols; bool los; };
+    std::map<std::uint64_t, Seen> world;
+    std::size_t asked = 0;
+    auto read = [&world](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+    {
+        auto const it = world.find(handle);
+        if (it == world.end())
+            return;
+        o.read = true;
+        o.ownWaypoint = it->second.patrols;
+        o.los = wantLos && it->second.los;
+    };
+    auto facts = [&](float leadX, float leadY, float leadZ, std::uint32_t entry, float dist, float unitZ, bool fill)
+    {
+        Facts f;
+        f.total = 5;
+        f.alive = 5;
+        f.carrier = "Tanky";
+        f.seen = true;
+        f.holdUnitsRead = true;
+        f.leadX = leadX;
+        f.leadY = leadY;
+        f.leadZ = leadZ;
+        f.leadShotYd = fx::LeadShotYd(true, 30.0f);
+        UnitFact u;
+        u.guid = 9;
+        u.entry = entry;
+        u.distLead = dist;
+        u.hostile = true;
+        u.z = unitZ;
+        f.units = {u};
+        if (fill)
+            asked += fx::FillStandPullUnits(f, read);
+        return f;
+    };
+    // The pull row (ZG's Bat Rider pack): radius 4, its stand the move row right before it.
+    ai::DungeonPlan pullPlan;
+    pullPlan.killFirst = {14750};
+    ai::PlanStep stand;
+    stand.kind = ai::PlanStepKind::Move;
+    stand.x = -12250.0f;
+    stand.y = -1497.5f;
+    stand.z = 132.8f;
+    stand.leg = 0;
+    ai::NormalizePlanStep(stand);
+    ai::PlanStep pull;
+    pull.kind = ai::PlanStepKind::Pull;
+    pull.x = -12259.0f;
+    pull.y = -1487.0f;
+    pull.z = 130.9f;
+    pull.entries = {11368, 14750};
+    pull.radius = 4.0f;
+    pull.flags = ai::kPlanFlagStandPull;
+    pull.leg = 0;
+    ai::NormalizePlanStep(pull);
+    ai::PlanStep after = stand;
+    after.leg = 1;
+    pullPlan.steps = {stand, pull, after};
+    auto pullFacts = [&](float dist, bool fill) { return facts(stand.x, stand.y, stand.z, 14750, dist, pull.z, fill); };
+
+    // 1. A patroller out of shot: the row holds at the stand; in shot with sight it fires from the stand.
+    world = {{9, Seen{true, true}}};
+    {
+        Run r = Start(&pullPlan, 1);
+        Facts f = pullFacts(60.0f, true);
+        bool const filled = f.units.front().patrols && !f.units.front().losLead; // out of shot: no sight asked
+        std::string const wait = Tick(r, f, kTickMs);
+        bool const held = wait.empty() && r.state == State::Running && r.step == 1 &&
+            r.note.find("waiting at the stand for 14750") != std::string::npos;
+        std::string const waitNote = r.note;
+        Facts in = pullFacts(27.0f, true);
+        std::string const shot = Tick(r, in, kTickMs);
+        if (!filled || !held || shot != "pullback 9" || !in.units.front().losLead)
+            failures.push_back("#942 r2: a patroller must hold the stand-pull row out of shot and fire in shot with sight; got '" +
+                wait + "' (" + waitNote + ") then '" + shot + "' (" + r.note + ")");
+        Run old = Start(&pullPlan, 1);
+        Facts o = pullFacts(60.0f, false);
+        Tick(old, o, kTickMs);
+        if (old.note.find("not waiting for units that walk no patrol") == std::string::npos)
+            failures.push_back("#942 r2: the unfilled read must judge the patroller static (the b96b006d8 symptom): " + old.note);
+    }
+    // 2. A static unit in shot with sight: fires at once (the unfilled read names it static first).
+    world = {{9, Seen{false, true}}};
+    {
+        Run r = Start(&pullPlan, 1);
+        Facts f = pullFacts(20.0f, true);
+        std::string const order = Tick(r, f, kTickMs);
+        if (order != "pullback 9")
+            failures.push_back("#942 r2: a static unit in shot and sight must be pulled from the stand at once; got '" + order +
+                "' (" + r.note + ")");
+    }
+    // 3. No sight: a static unit falls back to the plain pull after the one-tick note; a patroller keeps waiting.
+    world = {{9, Seen{false, false}}};
+    {
+        Run r = Start(&pullPlan, 1);
+        Facts f = pullFacts(20.0f, true);
+        std::string const first = Tick(r, f, kTickMs);
+        bool const noted = first.empty() && r.note.find("not waiting for units that walk no patrol") != std::string::npos;
+        std::string order;
+        for (int i = 0; i < 4 && order.empty(); ++i)
+            order = Tick(r, f, kTickMs);
+        if (!noted || order != "pullback 9")
+            failures.push_back("#942 r2: a static unit out of sight must fall back to the plain pull; got '" + first + "' then '" +
+                order + "' (" + r.note + ")");
+    }
+    world = {{9, Seen{true, false}}};
+    {
+        Run r = Start(&pullPlan, 1);
+        Facts f = pullFacts(20.0f, true);
+        std::string const order = Tick(r, f, kTickMs);
+        if (!order.empty() || r.note.find("out of sight") == std::string::npos)
+            failures.push_back("#942 r2: a patroller in range but out of sight must keep the row waiting; got '" + order + "' (" +
+                r.note + ")");
+    }
+    // 4. A boss stand-pull row: holds out of shot, fires in shot with sight. Unfilled, he is never in sight and the row
+    // waits (600 s, then the pause).
+    ai::DungeonPlan bossPlan;
+    ai::PlanStep bossStand;
+    bossStand.kind = ai::PlanStepKind::Move;
+    bossStand.x = -5842.0f;
+    bossStand.y = -3807.0f;
+    bossStand.z = 200.7f;
+    bossStand.leg = 0;
+    ai::NormalizePlanStep(bossStand);
+    ai::PlanStep boss;
+    boss.kind = ai::PlanStepKind::Boss;
+    boss.x = -5820.0f;
+    boss.y = -3797.19f;
+    boss.z = 201.241f;
+    boss.entry = 3976;
+    boss.radius = 95.0f;
+    boss.flags = ai::kPlanFlagStandPull;
+    boss.leg = 0;
+    ai::NormalizePlanStep(boss);
+    ai::PlanStep bossAfter = bossStand;
+    bossAfter.leg = 1;
+    bossPlan.steps = {bossStand, boss, bossAfter};
+    auto bossFacts = [&](float dist, bool fill) { return facts(bossStand.x, bossStand.y, bossStand.z, 3976, dist, boss.z, fill); };
+    world = {{9, Seen{true, true}}};
+    {
+        Run r = Start(&bossPlan, 1);
+        Facts far = bossFacts(50.0f, true);
+        std::string const wait = Tick(r, far, kTickMs);
+        bool const held = wait.empty() && r.note.find("boss 3976 patrols: waiting at the stand") != std::string::npos;
+        Facts near = bossFacts(28.0f, true);
+        std::string const shot = Tick(r, near, kTickMs);
+        Run old = Start(&bossPlan, 1);
+        Facts o = bossFacts(28.0f, false);
+        std::string const oldOrder = Tick(old, o, kTickMs);
+        if (!held || shot != "pullback 9" || !oldOrder.empty())
+            failures.push_back("#942 r2: a boss stand pull must hold out of shot and fire in shot with sight (unfilled: wait); got '" +
+                wait + "', '" + shot + "', unfilled '" + oldOrder + "' (" + old.note + ")");
+    }
+    // No shot (a plain row, or no ranged pull): the read asks nothing and leaves the defaults.
+    Facts plain;
+    plain.units.resize(3);
+    world = {{0, Seen{true, true}}};
+    if (fx::FillStandPullUnits(plain, read) != 0 || plain.units.front().patrols)
+        failures.push_back("#942 r2: a row with no shot must read nothing");
+    if (failures.size() == before)
+        std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
+                    "waits, boss holds then fires, %zu sight queries: ok\n", asked);
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -1272,6 +1442,7 @@ int main(int argc, char** argv)
         std::vector<std::string> bad;
         DirectChecks(plan, bad);
         StandShotChecks(bad);
+        StandPullFillChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

@@ -2403,7 +2403,31 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     {
         PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
         ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+        // (GetRangedOpeningRange -> GetRangedBlocker may equip ammo on the lead bot here, as GetPullActionName already does.)
         f.leadShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+        // ... and, with a shot, what the gate judges each listed unit by (fx::FillStandPullUnits): the lead bot sees it
+        // (the core's IsWithinLOSInMap, as the hop read and the healer-sight read ask it) and it walks a patrol (the
+        // same WAYPOINT reads as ObserveCreature). Map thread, no database query.
+        fx::FillStandPullUnits(f, [&c](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+        {
+            ObjectGuid guid;
+            if (!handle || !c.state || !c.state->handles.Resolve(handle, guid))
+                return;
+            Creature* const creature = ObjectAccessor::GetCreature(*c.lead, guid);
+            if (!creature || !creature->IsInWorld() || !creature->IsAlive())
+                return;
+            o.read = true;
+            o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            if (CreatureGroup* group = creature->GetFormation())
+                if (Creature* leader = group->GetLeader())
+                    o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
+                        leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            if (wantLos)
+            {
+                ++c.R().losQueries;
+                o.los = IsWithinLOSInMapCompat(c.lead, creature);
+            }
+        });
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");

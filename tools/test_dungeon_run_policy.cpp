@@ -36044,6 +36044,51 @@ static void TestStandPullRowStandReadAnsweredOrdersOut()
     CHECK(Has(r.note, "no firing stand found"));
 }
 
+// #942 r2: the facts as the Forever glue now fills them (fx::FillStandPullUnits): the three stand keys off, no
+// standPatrols, UnitFact::patrols from the creature's WAYPOINT movement, losLead asked only within the 30 yd shot (out of
+// it: false). A patroller holds the row at the stand and is pulled from it once in shot with sight; a static unit in shot
+// with sight is pulled at once; with no sight a static unit falls back to the plain pull (one-tick note), a patroller
+// keeps the row waiting ("out of sight"). The glue's pure half is pinned in forever/tools/test_run_facts.cpp.
+static void TestPatrolStandPullForeverShapedFacts()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto forever = [](float dist, bool patrols, bool los)
+    {
+        Facts f = PatrolPullFacts(dist, dist <= 30.0f && los);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.leadShotYd = 30.0f;
+        f.standPatrols.clear();
+        f.units.front().formation = 0;
+        f.units.front().patrols = patrols;
+        return f;
+    };
+    {
+        Run r = Start(&plan, 1);
+        CHECK(Tick(r, forever(60.0f, true, true)).empty());
+        CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 60.0 yd, out of sight)");
+        CHECK(Tick(r, forever(27.0f, true, true)) == "pullback 9");
+    }
+    {
+        Run r = Start(&plan, 1);
+        CHECK(Tick(r, forever(20.0f, false, true)) == "pullback 9");
+    }
+    {
+        Run r = Start(&plan, 1);
+        Facts f = forever(20.0f, false, false);
+        CHECK(Tick(r, f).empty());
+        CHECK(Has(r.note, "not waiting for units that walk no patrol"));
+        std::uint32_t waited = 0;
+        CHECK(TickUntilOrder(r, f, 5 * kTickMs, waited) == "pullback 9");
+    }
+    {
+        Run r = Start(&plan, 1);
+        CHECK(Tick(r, forever(20.0f, true, false)).empty());
+        CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 20.0 yd, out of sight)");
+    }
+}
+
 // 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
@@ -53864,6 +53909,7 @@ int main()
     TestPatrolStandPullNoRangedPullPullsAsBefore();
     TestPatrolStandPullHoldsAndFiresWithForeverKeys();
     TestStandPullRowStandReadAnsweredOrdersOut();
+    TestPatrolStandPullForeverShapedFacts();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();
