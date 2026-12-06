@@ -43,7 +43,7 @@ class GuildOrderProtectedWiringTest(unittest.TestCase):
 
     def test_sell_and_auction_refuse_order_stock(self):
         sell = read(SELL)
-        start = sell.index("bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)")
+        start = sell.index("bool SellAction::Sell(Player* requester, Item* item, Creature* vendor, uint32 maxCount)")
         guard = sell[start:sell.index("if (!vendor)", start)]
         self.assertIn("GuildOrderConsumesItem(ai->GetBot(), item->GetEntry())", guard)
         ah = read(AH)

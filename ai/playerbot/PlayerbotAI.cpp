@@ -14,6 +14,7 @@
 #include "playerbot/policy/dungeon/ReturnHoldPolicy.h"
 #include "playerbot/playerbot.h"
 #include "host/TbBackpackSlots.h"
+#include "host/TbPerfGuard.h"
 #include "host/TbSpellHelpers.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
@@ -2852,6 +2853,7 @@ void PlayerbotAI::HandleTeleportAck()
 
 void PlayerbotAI::Reset(bool full)
 {
+    TortoiseBots::perfguard::ScopedStep perfStep("reset");
     AiObjectContext* context = aiObjectContext;
 
     if (bot->IsInFlight())
@@ -3763,11 +3765,16 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         else if (aiInternalUpdateDelay < 1000 && m_campState.phase != CampPhase::Camping)
             bot->SetStandState(UNIT_STAND_STATE_STAND);
 
+        // A live bot-led run's lead never follows its master: no summon into the dungeon with it, no mage-portal walk and
+        // no party flight. The binding's commander only gives the run's orders; the run's plan map is where the lead belongs.
+        ObjectGuid const runLead = TortoiseBots::BotCommands::BotLedRunLead(bot);
+        bool const runLeadHeld = !runLead.IsEmpty() && runLead == bot->GetGUID();
+
         // Issue #644: following bots often miss the dungeon entrance, and a
         // bot cannot path to a master on another map, so it would wait outside
         // forever (first entry, or after reviving outside from a wipe).
         // Bring it in like the summon on leaving a dungeon brings it out.
-        if (group && group == master->GetGroup() && master->GetMap()->IsDungeon() &&
+        if (!runLeadHeld && group && group == master->GetGroup() && master->GetMap()->IsDungeon() &&
             bot->GetMapId() != master->GetMapId() && HasActivePlayerMaster() &&
             HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) &&
             time(nullptr) >= m_dungeonCatchUpAt)
@@ -3778,8 +3785,11 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
                     bot->GetName().c_str(), master->GetName().c_str());
         }
 
-        UpdatePortalFollow(master, group);
-        UpdatePartyFlight(master, group);
+        if (!runLeadHeld)
+        {
+            UpdatePortalFollow(master, group);
+            UpdatePartyFlight(master, group);
+        }
 
         if (!group && sRandomBotFacade.IsFreeBot(bot) && !IsRealPlayer())
         {
@@ -4174,6 +4184,12 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     // hold left without its guard would keep the bot on stay for good.
     if (names.find("-wait for attack") != std::string::npos)
         ReleasePullHold();
+
+    // A movement mode set through a strategy command (`co +stay`, `nc +follow`, the chat form and the `.tb order` one
+    // alike) is the player's own hold, or its release: the run ceases to own the bot's stay, so a fight never lifts it as
+    // the run's (#846).
+    if (ai::StrategyListNamesMovementMode(names))
+        runHoldActive_ = false;
 
     if(type == BotState::BOT_STATE_ALL)
     {
@@ -5228,6 +5244,10 @@ void PlayerbotAI::SetMovementStrategy(const std::string& movement)
     // release. Callers that place the hold write the marker after calling this.
     if (aiObjectContext)
         aiObjectContext->GetValue<PositionMap&>("position")->Get().erase("pull hold");
+    // A movement mode set here replaces whatever hold was in place, so the run ceases to own it: the run's own
+    // callers mark the flag again after this call (TbOrders.cpp NoteRunHold). This is what keeps a `stay` the player
+    // gives the bot (a chat shortcut, not an order the host sees) from ever being lifted as the run's (#846).
+    runHoldActive_ = false;
 
     // Keep the mature chat-shortcut semantics in one place. Follow, wander,
     // and stay are the mutually exclusive owner-controlled modes. Guard and
@@ -5310,7 +5330,7 @@ void PlayerbotAI::ReleasePullHold()
     }
 }
 
-void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart)
+void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 minSeconds, bool fightStart, uint64_t pullerGuid)
 {
     if (!aiObjectContext)
         return;
@@ -5339,7 +5359,7 @@ void PlayerbotAI::StartPullWindow(uint8 windowSeconds, bool leadKeyed, uint8 min
     }
 
     waitTime->Set(windowSeconds);
-    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart);
+    pullWindow_.Start(time(0), added, previousSeconds, leadKeyed, minSeconds, fightStart, pullerGuid);
 }
 
 void PlayerbotAI::StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds, uint32 timeoutSeconds)
@@ -5365,6 +5385,19 @@ void PlayerbotAI::StartEngageWindow(uint64_t requesterGuid, uint32 delaySeconds,
     waitTime->Set(static_cast<uint8>(std::min<uint32>(timeoutSeconds + delaySeconds, 255)));
     pullWindow_.StartEngage(time(0), added, previousSeconds, requesterGuid, delaySeconds, timeoutSeconds);
     ParkPetForPullHold();
+}
+
+bool PlayerbotAI::LandPullWindowLate(ai::PullEndLandingFacts const& facts)
+{
+    if (!aiObjectContext)
+        return false;
+    auto* waitTime = aiObjectContext->GetValue<uint8>("wait for attack time");
+    unsigned seconds = waitTime->Get();
+    if (!ai::PullEndLandsWindow(pullWindow_, seconds, facts))
+        return false;
+    waitTime->Set(static_cast<uint8>(seconds));
+    aiObjectContext->GetValue<time_t>("combat start time")->Set(pullWindow_.start);
+    return true;
 }
 
 void PlayerbotAI::SetPlayerWaitForAttackTime(uint8 seconds)
@@ -5621,6 +5654,31 @@ void PlayerbotAI::EndStayForOrder()
         ChangeStrategy(movement, BotState::BOT_STATE_NON_COMBAT);
     }
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
+}
+
+void PlayerbotAI::LiftRunHold(bool restoreDefault)
+{
+    runHoldActive_ = false;
+    // The run's hold is a stay like any other in the engines; its position
+    // entry is left alone (the run re-issues the hold it lifted, the lead's
+    // own stand is re-applied at the spot it stands on). A pull's anchor
+    // hold owns its stay and releases it itself, so it is not touched here.
+    if (aiObjectContext)
+    {
+        PositionMap& positions = aiObjectContext->GetValue<PositionMap&>("position")->Get();
+        auto const hold = positions.find("pull hold");
+        if (hold != positions.end() && hold->second.isSet())
+            return;
+    }
+    ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
+    ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
+    ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
+    if (restoreDefault && !HasActiveMovementStrategy())
+    {
+        std::string const movement = "+" + GetDefaultMovementStrategy();
+        ChangeStrategy(movement, BotState::BOT_STATE_REACTION);
+        ChangeStrategy(movement, BotState::BOT_STATE_NON_COMBAT);
+    }
 }
 
 std::string PlayerbotAI::HandleRemoteCommand(std::string command)

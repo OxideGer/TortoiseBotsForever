@@ -150,6 +150,15 @@ static bool LongStuckRescue(PlayerbotAI* ai, Event& event, Player* bot, Player* 
 {
     AiObjectContext* context = ai->GetAiObjectContext();
 
+    // The long-stuck triggers stay quiet inside an instance, but the action itself must never relocate
+    // a party member out of one either: every target of the chain (hearth, repop, homebind) is on a
+    // continent map (LongStuckRescuePolicy.h). A direct caller gets the reset-only answer.
+    if (!StuckRescueMayRelocate(bot && bot->GetMap() && bot->GetMap()->Instanceable()))
+    {
+        ai->TellDebug(master, "Unstuck: inside a dungeon or raid; resetting instead of relocating.", "debug unstuck");
+        return ai->DoSpecificAction("reset", event, true);
+    }
+
     if (AI_VALUE2(bool, "action useful", "hearthstone") && bot->IsAlive() &&
         !hearthAttemptLeftBotInPlace && HearthLeadsSomewhereUseful(ai, bot))
     {

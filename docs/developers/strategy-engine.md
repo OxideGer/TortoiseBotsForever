@@ -53,7 +53,7 @@ The budget engages only while the previous world tick ran longer than `AiPlayerb
 
 Each visited bot gets the time since *its own* last turn, not one world tick, so a skipped bot does not stretch its think cadence, retries or cast delays. The host tracker (500 ms) runs the module's own bookkeeping (death/ghost checks, entry jobs, master-away grace); the engine then runs `PlayerbotAI::UpdateAI` with that elapsed time.
 
-Every ~30 s of tick time the pass writes one `BOTPERF` line to the module log with the fleet counts and budget figures. `.tb perf` prints the same budget figures.
+Every ~30 s of tick time the pass writes one `BOTPERF` line to the module log with the fleet counts and budget figures, plus the pathing calls of its slowest pass and the pass that held the world thread longest. `.tb perf` prints the same figures.
 
 ## Core building blocks
 

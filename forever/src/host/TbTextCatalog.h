@@ -100,6 +100,7 @@ inline constexpr TextRow kTextRows[] = {
     { "tb_say_no_ammo_1", { "That's it! No ammo!", "", "", "", "", "", "", "", "", "", "", "" } },
     { "tb_say_no_ammo_2", { "Need ammo!", "", "", "", "", "", "", "", "", "", "", "" } },
     { "tb_say_no_ammo_3", { "I am out of ammo!", "", "", "", "", "", "", "", "", "", "", "" } },
+    { "tb_say_it", { "wth this is bs", "", "", "", "", "", "", "", "", "", "", "" } },
 
     // TBF #335: host/TbBotChat.cpp, the idle suggestion rows (EmoteStrategy) and the role-play lines (RpgStrategy).
     // Same /say rule as the say rows: one line to everyone nearby, so only the enUS cell is filled.
