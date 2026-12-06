@@ -701,9 +701,9 @@ relates_to:
 | `AiPlayerbot.RandomBotFormGuild` | `0` | bool | yes | `ai/playerbot/strategy/actions/GuildCreateActions.h`, `ai/playerbot/strategy/generic/RpgStrategy.cpp` |
 | `AiPlayerbot.BoostFollow` | `1` | bool | yes | `ai/playerbot/strategy/actions/FollowActions.cpp` |
 | `AiPlayerbot.RaidFollowWedge` | `0` | bool | yes | `ai/playerbot/strategy/values/Formations.cpp` |
-| `AiPlayerbot.FollowOwnerSteps` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp` |
+| `AiPlayerbot.FollowOwnerSteps` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/FollowActions.cpp` |
 | `AiPlayerbot.CatchUpToOwner` | `1` | bool | yes | `ai/playerbot/PlayerbotAI.cpp` |
-| `AiPlayerbot.DungeonFollowHoldBeforePacks` | `0` | bool | yes | `ai/playerbot/strategy/actions/FollowActions.cpp` |
+| `AiPlayerbot.DungeonFollowHoldBeforePacks` | `0` | bool | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/FollowActions.cpp` |
 | `AiPlayerbot.WarlockPetBySpec` | `1` | bool | yes | `ai/playerbot/strategy/warlock/WarlockStrategy.cpp`, `ai/playerbot/strategy/warlock/WarlockTriggers.cpp` |
 | `AiPlayerbot.WarlockRaidRotation` | `0` | bool | yes | `ai/playerbot/strategy/warlock/WarlockSpreadTargeting.h`, `ai/playerbot/strategy/warlock/WarlockStrategy.cpp`, `ai/playerbot/strategy/warlock/WarlockTriggers.cpp` |
 | `AiPlayerbot.RogueDungeonThreatDrops` | `1` | bool | yes | `ai/playerbot/strategy/rogue/RogueStrategy.cpp`, `ai/playerbot/strategy/rogue/RogueTriggers.cpp` |
