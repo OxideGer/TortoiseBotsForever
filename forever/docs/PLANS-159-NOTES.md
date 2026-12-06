@@ -132,10 +132,15 @@ stand splits them) and three of the first five deaths stood 2.5-9.4 yd from grou
 elites are a wipe for a level-46 party, so **groups 7 and 8 are not fought**: their pull, stand and unit rows (7) are gone.
 Groups 9 (four 12222) and 10 (three 12220) stand 19.5 yd apart, one more wake group of seven (no pull of three or fewer exists),
 so they are skipped too (7 more unit rows: 106 - 14 = 92). No boss, door or key depends on them and no kept row of any leg is
-within 26.8 yd (3D) of one of the fourteen sludges. The walk goes round them: group 11's stand (953 -292), four `bypass path`
-moves (931 -262, 918 -256, 895.5 -277.3, 906.9 -298.7) and group 12 (926.7 -312.4), each hop a complete walk on the map 349
-navmesh (read with the forever-agent navmesh planner on the test server's mmaps) and each bypass point 26.8 yd or more from
-every skipped sludge. The cave has one link to the rest of leg 0 (and to the floor below), a neck at about 924 -255, and it is
+within 26.8 yd (3D) of one of the fourteen sludges. The walk goes round them: group 11's stand (953 -292), three `bypass path`
+moves (931 -262, 918 -256, 895.5 -277.3), each hop a complete walk on the map 349 navmesh (read with the forever-agent navmesh
+planner on the test server's mmaps) and each of the three 26.8 yd or more from every skipped sludge. Group 12 (926.7 -312.4)
+lies across a pool (water level -50.2, floor 3.3-3.8 yd under it over x 902-923, y -288 to -316: live run 3 had the move refused
+as crossing liquid, and a priest died wading it at 917.3 -308.4), so the walk goes on four more `bypass path` moves down the dry
+west shore (901.5 -296.6, 896.5 -303.9, 896.9 -313.1, 902.9 -319.1; floor cells the game's liquid query reported dry) and a
+`pull stand` at 913.1 -319.8 south of the pool (3.9 yd or more from every wet cell scanned; the navmesh path of each hop crosses
+no water polygon). That floor passes 16 yd from groups 13 and 14, inside the 20 yd wake ring: a live check must show whether
+they stay asleep. The cave has one link to the rest of leg 0 (and to the floor below), a neck at about 924 -255, and it is
 23.1 yd from group 10's westernmost sludge (932.0 -233.2): no walkable path keeps 25 yd there (the widest crossing on the
 navmesh is about 23 yd), so the 14 yd hop between the first two bypass points passes at that distance, a margin of about a yard
 against the 22 yd wake range of a level-48 creature (20 yd plus the levels above the party). `kill_first` keeps 12222: it only

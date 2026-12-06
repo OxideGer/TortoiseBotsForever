@@ -745,6 +745,57 @@ MARAUDON_SLUDGE_FIX = '2026_12_06_02_tortoisebots_plan_maraudon_orange_sludge_fi
 MARAUDON_PLAN = '2026_12_03_98_tortoisebots_plan_maraudon_orange.sql'
 
 
+# The pool between the west bypass and group 12 (live run 3 of PR #935, 2026-12-07): the lead's liquid scans found a floor 3.3-3.8
+# yd under the water level -50.2 over x 902-923, y -288 to -316 (killed a priest at 917.3 -308.4 -52.6) and refused the move
+# "crosses or ends in liquid". POOL_POINT is where the priest died; no leg-0 move between the last bypass point before the pool
+# and pull group 12 stands within POOL_RADIUS of it (11 yd: the deep floor of the pool's south lobe reaches 8-10 yd from it, its
+# northern lobe 21 yd; the rim cells below cover what the point does not), and none within RIM_CLEAR of a wet floor cell that
+# the scans of that run reported at the rim (x, y, floor z; all under the water level -50.2). A straight hop may touch a rim cell
+# no deeper than POOL_WADE_MAX (the south tip at 908.9 -319.1 is 0.2 yd deep) but never pass within a yard of a deeper one.
+POOL_POINT = (917.3, -308.4)
+POOL_RADIUS = 11.0
+POOL_RIM_CLEAR = 3.5
+POOL_WATER_LEVEL = -50.2
+POOL_WADE_MAX = 1.5  # a hop through water this shallow is waded by the run (live run 3 waded 1.5 yd); deeper is refused
+POOL_RIM_WET = [(906.5, -300.6, -53.6), (905.5, -300.9, -53.5), (907.1, -298.8, -52.3), (906.9, -298.7, -51.6),
+                (902.9, -302.7, -50.8), (902.3, -303.5, -50.7), (902.9, -313.1, -52.1), (902.5, -309.9, -53.7),
+                (901.7, -308.7, -53.4), (901.4, -308.0, -53.1), (905.9, -316.1, -51.5), (907.4, -317.0, -51.6),
+                (908.9, -319.1, -50.4), (910.4, -317.0, -51.7), (911.9, -316.1, -51.7), (915.3, -314.3, -53.5)]
+
+
+def _maraudon_pool_errors(new_steps, group11_seq):
+    """No move from the first bypass point after group 11 to pull group 12 ends in or crosses the pool: each is POOL_RADIUS yd
+    or more from POOL_POINT and POOL_RIM_CLEAR or more from every probed wet rim cell, and no hop between them passes closer
+    (sampled every yd)."""
+    errors = []
+    pull12 = [q for q, s in new_steps.items() if str(s['comment']) == 'pull group 12']
+    if len(pull12) != 1:
+        return ['no single pull group 12 row for the pool check']
+    pts = [(q, (float(new_steps[q]['x']), float(new_steps[q]['y']))) for q in range(group11_seq + 1, pull12[0])
+           if new_steps[q]['kind'] == 'move']
+    pts = [(q, p) for q, p in pts if q >= 15]
+    if not any(q >= 17 for q, _ in pts):
+        errors.append('no move between the bypass and pull group 12 for the pool check')
+    prev = None
+    for q, p in pts:
+        near = math.dist(p, POOL_POINT)
+        if near < POOL_RADIUS:
+            errors.append(f'leg 0 seq {q} is {near:.1f} yd from the pool point {POOL_POINT} (want {POOL_RADIUS} or more)')
+        for wx, wy, _ in POOL_RIM_WET:
+            if math.dist(p, (wx, wy)) < POOL_RIM_CLEAR:
+                errors.append(f'leg 0 seq {q} is {math.dist(p, (wx, wy)):.1f} yd from a wet pool cell at {wx} {wy}')
+        if prev is not None:
+            n = max(1, math.ceil(math.dist(prev, p)))
+            for i in range(n + 1):
+                s = tuple(prev[k] + (p[k] - prev[k]) * i / n for k in range(2))
+                if math.dist(s, POOL_POINT) < POOL_RADIUS - 6.0 or \
+                        any(math.dist(s, (wx, wy)) < 1.0 for wx, wy, wz in POOL_RIM_WET if POOL_WATER_LEVEL - wz > POOL_WADE_MAX):
+                    errors.append(f'the hop into leg 0 seq {q} passes through the pool at {s[0]:.1f} {s[1]:.1f}')
+                    break
+        prev = p
+    return errors
+
+
 def test_maraudon_orange_sludge_fix():
     """Issue #929: the Creeping Sludge 12222 packs of Maraudon (orange) leg 0.
 
@@ -753,8 +804,9 @@ def test_maraudon_orange_sludge_fix():
     one more pack of seven). The rows-only migration replaces leg 0's rows: pull groups 6 and 11 each get a stand move right
     before them, 19-25 yd from their nearest sludge and over 30 yd from every unit still alive, and pull groups 7, 8, 9 and 10
     are NOT fought: their pull, stand and unit rows are gone (106 - 14 = 92 unit rows) and the walk goes round them on four
-    bypass moves that stay 25 yd or more from each of their fourteen sludges (the navmesh's one neck is 23 yd from group 10,
-    no path keeps 25 there: the migration's header says so); every kept row of every leg is 25 yd or more from them in 3D;
+    seven bypass moves (the first three stay 25 yd or more from each of their fourteen sludges, the navmesh's one neck is 23 yd from
+    group 10 and no path keeps 25 there: the migration's header says so; the last four go round the pool on the way to group 12, see
+    POOL_POINT) and a dry pull stand before group 12; every kept row of every leg is 25 yd or more from them in 3D;
     each pull's radius holds its own units and no other step's; the unit rows are the old ones; no leg-0 move-to-move hop is
     over 60 yd; the plan row (kill_first) stays; the migration replays twice over the old rows with the same result."""
     import sqlite3
@@ -827,11 +879,11 @@ def test_maraudon_orange_sludge_fix():
         errors.append('a pull or boss row of leg 0 changed (the rows keep their radius, entries and point; groups 7-10 are gone)')
     added = [s for s in new_steps.values() if s['kind'] == 'move' and
              not any(row(s) == row(o) for o in old_steps.values())]
-    # The old leg 0 less the four skipped pull rows, plus eleven new moves: two stands (groups 6 and 11), four bypass moves and
-    # five route points (the entrance split and the way to the stands).
-    if len(new_steps) != len(old_steps) - len(skip_comments) + 11 or len(added) != 11:
+    # The old leg 0 less the four skipped pull rows, plus fifteen new moves: three stands (groups 6, 11 and 12), seven bypass moves
+    # and five route points (the entrance split and the way to the stands).
+    if len(new_steps) != len(old_steps) - len(skip_comments) + 15 or len(added) != 15:
         errors.append(f'{len(new_steps)} steps from {len(old_steps)} less {len(skip_comments)} skipped pulls, {len(added)} of the new rows '
-                      'are new moves (want 11 added, 44 steps)')
+                      'are new moves (want 15 added, 48 steps)')
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
     prev = None
@@ -905,13 +957,16 @@ def test_maraudon_orange_sludge_fix():
             if new_steps[q]['kind'] != 'move' or str(new_steps[q]['comment']) != 'bypass path':
                 break
             bypass.append(q)
-        if len(bypass) != 4 or new_steps.get(keys[1] + 1 + len(bypass), {}).get('comment') != 'pull group 12':
-            errors.append(f'{len(bypass)} bypass moves after pull group 11, then {new_steps.get(keys[1] + 1 + len(bypass), {}).get("comment")} '
-                          '(want four, then pull group 12)')
+        after = new_steps.get(keys[1] + 1 + len(bypass), {}).get('comment')
+        stand12 = new_steps.get(keys[1] + 2 + len(bypass), {})
+        if len(bypass) != 7 or after != 'pull stand' or stand12.get('comment') != 'pull group 12':
+            errors.append(f'{len(bypass)} bypass moves after pull group 11, then {after}, then {stand12.get("comment")} '
+                          '(want seven, a pull stand, then pull group 12)')
         for q in bypass:
             near = min(math.dist(pos(new_steps[q]), p) for p in skip_pos)
             if near < 25.0:
                 errors.append(f'bypass move seq {q} is {near:.1f} yd from a skipped sludge (want 25 or more)')
+        errors.extend(_maraudon_pool_errors(new_steps, keys[1]))
     for q, s in new_steps.items():
         near = min(math.dist(pos(s), p) for p in skip_pos)
         if near < 25.0:
