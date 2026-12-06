@@ -7,6 +7,18 @@
 --   alive, in the order group 6, 11, 7, 8, 9 (group 11 stood on the way back, 13 yd from group 6; it is pulled right after
 --   group 6). Group 7 stays one pull of five: its sludges stand 5-12 yd apart. The stands are points of map 349's navmesh
 --   (a walk exists between consecutive stands); they are not walked live yet.
+-- Live run 2 (2026-12-06, PR #935 round 1): groups 6 and 11 (two sludges each) passed with no death (party minimum 21 % and
+--   35 %), but pull group 7 (run step 15; the run's step index is the leg 0 seq) wiped twice. Its fight named seven sludges
+--   (group 7's five and group 8's two), and three of the first five deaths stood 2.5-9.4 yd from group 8's two sludges (the
+--   fourth 11.6 yd; their 5 yd Poison Shock pulses while they idle and the bots' keep-out is 8 yd). Group 8's sludges are
+--   16-18 yd from group 7's nearest two, inside the 20 yd call-for-help ring, so groups 7 and 8 wake together whichever is
+--   pulled first, and neither an order nor a radius splits them: seven sludges is the pack. What the rows can change is
+--   where the party stands for it, so group 7's stand moves from 21.7 yd (42 yd from group 8) to the cleared ground at
+--   953 -292 (group 11's stand, a navmesh point): 39.4 yd from group 7's nearest sludge and 57.5 yd from group 8's. The
+--   sludges creep at 2 yd/s and need about 20 s to arrive, group 8's two about 9 s behind group 7's five, the party fights
+--   over ground with no live pack on it, and the way back from the sludges' 8 yd keep-out runs south over the cleared route
+--   instead of toward group 8. Group 8's stand and pull stay: that pack comes to this fight and dies in it, or it stays
+--   asleep and its own pull takes its two sludges alone.
 -- Route points (a move row at a dead pack's centre, after its pull) keep every move-to-move hop of leg 0 at 60 yd or less:
 --   the stand chain ends 105 yd from the old next move (994.1 -343.2), and the walk in from the entrance was 102.8 yd (seq 0
 --   to 6, one of the 32 plan load warnings).
@@ -32,7 +44,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('maraudon_orange', 0, 11, 'pull', 0, 952.330, -282.610, -45.710, 5.000, 0, 0, 0, 0, '12222', 'pull group 6'),
 ('maraudon_orange', 0, 12, 'move', 0, 953.000, -292.000, -45.530, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 13, 'pull', 0, 940.160, -268.980, -45.750, 5.000, 0, 0, 0, 0, '12222', 'pull group 11'),
-('maraudon_orange', 0, 14, 'move', 0, 958.000, -275.000, -45.650, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('maraudon_orange', 0, 14, 'move', 0, 953.000, -292.000, -45.530, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 15, 'pull', 0, 969.810, -250.900, -48.790, 11.400, 0, 0, 0, 0, '12222', 'pull group 7'),
 ('maraudon_orange', 0, 16, 'move', 0, 976.000, -266.000, -45.460, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 17, 'pull', 0, 991.370, -250.370, -45.630, 5.000, 0, 0, 0, 0, '12222', 'pull group 8'),

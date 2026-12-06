@@ -126,7 +126,11 @@ from it, so one pull took two or three packs. Each sludge pack now has a `pull s
 and 32 yd or more from every unit still alive (points of map 349's navmesh with a walk between consecutive stands, read from
 the Turtle client's mmaps; patroller 12243's lap through the cave, which is not in the plan, passes 10-15 yd from the stands of groups 7, 8 and 9), pulled in the
 order group 6, 11 (it sat on the way back, so it moves up), 7, 8, 9. Group 7 stays one pull of five (its sludges stand 5-12 yd
-apart). `kill_first` keeps 12222: it only orders the focus within a fight and keeps the entry out of crowd control and of
+apart). Live run 2 (PR #935) passed groups 6 and 11 with no death but wiped twice at group 7: its fight held seven sludges (group 7's
+five and group 8's two, 16-18 yd from its nearest two, inside the 20 yd call-for-help ring, so they wake together in either pull
+order) and three of the first five deaths stood 2.5-9.4 yd from group 8's idle 5 yd Poison Shock pulses. Group 7's stand therefore
+moved from 21.7 yd to group 11's stand (953 -292, cleared ground): 39.4 yd from its nearest sludge, 57.5 yd from group 8's.
+`kill_first` keeps 12222: it only orders the focus within a fight and keeps the entry out of crowd control and of
 deferral; it does not make a pack hit the party at once. Eleven moves are added: five stands, the route points that keep
 every leg-0 move-to-move hop at 60 yd or less (the stand chain ends 105 yd from the old next move) and one that splits the
 102.8 yd hop from the entrance (seq 0 to 6, one of the plan's 32 load warnings; the other 31 are in legs 1-6 and unchanged).

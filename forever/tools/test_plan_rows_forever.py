@@ -750,7 +750,8 @@ def test_maraudon_orange_sludge_fix():
     The 2026-12-06 level-46 run wiped twice at run steps 10 and 11 (leg 0 pull groups 6 and 7), which walked in to the
     pack's centre among neighbours 13-28 yd away. The rows-only migration replaces leg 0's rows: pull groups 6, 11, 7, 8
     and 9 each get a stand move right before them, 19-25 yd from their nearest sludge and over 30 yd from every unit
-    still alive; each pull's radius holds its own units and no other step's; the unit rows are the old ones (only their
+    still alive (group 7, which wakes group 8 with it, stands 36-42 yd out and 50 yd or more from group 8: live run 2
+    of 2026-12-06 wiped there with seven sludges); each pull's radius holds its own units and no other step's; the unit rows are the old ones (only their
     step numbers move); no leg-0 move-to-move hop is over 60 yd; the plan row (kill_first) stays; the migration replays
     twice over the old rows with the same result."""
     import sqlite3
@@ -859,8 +860,11 @@ def test_maraudon_orange_sludge_fix():
             errors.append(f'{pull["comment"]} has no pull stand right before it')
             continue
         nearest = min(math.dist(pos(stand), pos(u)) for u in own)
-        if not 19.0 <= nearest <= 25.0:
-            errors.append(f'{pull["comment"]}: the stand is {nearest:.1f} yd from its nearest sludge (want 19-25)')
+        # Group 7 is the five-sludge pack with group 8's two 16-18 yd from its nearest two (inside the 20 yd call-for-help
+        # ring: they wake together, live run 2 of 2026-12-06 wiped there with seven sludges): its stand is the far one.
+        lo, hi = (36.0, 42.0) if pull['comment'] == 'pull group 7' else (19.0, 25.0)
+        if not lo <= nearest <= hi:
+            errors.append(f'{pull["comment"]}: the stand is {nearest:.1f} yd from its nearest sludge (want {lo:.0f}-{hi:.0f})')
         later = [pos(u) for k, us in by_new.items() if k > q for u in us] + other_legs_units
         live = min(math.dist(pos(stand), p) for p in later)
         if live <= 30.0:
@@ -870,6 +874,16 @@ def test_maraudon_orange_sludge_fix():
             errors.append('pull group 7 is not the five-sludge pack (one pull)')
         if keys[1] != keys[0] + 2:
             errors.append('pull group 11 does not follow pull group 6')
+        # The wake pair: group 8's nearest sludge to group 7 is inside the call-for-help ring (so group 7's stand is the far
+        # one, 50 yd or more from group 8), and it is group 11's stand (cleared ground).
+        pair = min(math.dist(pos(a), pos(b)) for a in by_new[keys[2]] for b in by_new[keys[3]])
+        if not 15.0 <= pair <= 20.0:
+            errors.append(f'group 7 and group 8 are {pair:.1f} yd apart (the stand rule above assumes 15-20)')
+        far8 = min(math.dist(pos(new_steps[keys[2] - 1]), pos(u)) for u in by_new[keys[3]])
+        if far8 < 50.0:
+            errors.append(f'group 7\'s stand is {far8:.1f} yd from group 8 (want 50 or more)')
+        if pos(new_steps[keys[2] - 1]) != pos(new_steps[keys[1] - 1]):
+            errors.append('pull group 7 does not stand at group 11\'s stand (953 -292, the cleared ground)')
     # Every spawn the units name is a real spawn of map 349.
     spawn_keys = {(int(sp['entry']), round(float(sp['x']), 3), round(float(sp['y']), 3), round(float(sp['z']), 3))
                   for sp in spawns}
