@@ -902,8 +902,10 @@ static void TestBlyHoldFoughtOnItsFirstTickEnds()
     g.leadStaying = true;
     g.anyInCombat = true;
     g.units = {Engaged(7789, 5, 0, 5.0f)};
-    Tick(z, g);
-    CHECK(z.step == 1 && !z.eventOn && !z.eventStarted);
+    // A data-completed hold can guard its awake unit before its first idle tick;
+    // the creature read still cannot mark the instance event started or done.
+    CHECK(Tick(z, g) == "attack " + std::to_string(g.units[0].guid) + " Trian");
+    CHECK(z.step == 1 && z.eventOn && !z.eventStarted && z.holdUnstayed);
 }
 
 // Zul'Farrak's Farraki Arena (Champion Razjal the Quick 62498): the run
