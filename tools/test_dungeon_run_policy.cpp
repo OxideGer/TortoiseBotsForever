@@ -50371,6 +50371,89 @@ static void TestFightShapeSurvivesTheRowEndingMidCombat()
     CHECK(text.find("kills 3") != std::string::npos);
 }
 
+// #961 r2: a shape unit read Dead on two ticks of the same fight is one kill, not two.
+static void TestShapeUnitDeadReadTwiceCountsOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    std::vector<UnitFact> engaged;
+    for (int i = 0; i < 2; ++i)
+    {
+        UnitFact u = Unit(0x100 + i, i == 0 ? 4511 : 4512, 5 + i);
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 60;
+        engaged.push_back(u);
+    }
+    f.units = {engaged[0]};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = engaged;
+    f.ownFightRead = true;
+    for (UnitFact const& u : engaged)
+        f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    CHECK(r.fightShape.units.size() == 2);
+    // The unit dies: its corpse read lands, then the same guid is read Dead again on the next tick.
+    f.units.clear();
+    f.engagedUnits = {engaged[1]};
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}, {0x101, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    CHECK(FightShapeText(r.fightShape).find("kills 1") != std::string::npos);
+}
+
+// #961 r2: a shape unit that dies after the fight end was emitted is no kill of that fight (the shape stays latched
+// for the host's fight-end line until the next fight opens).
+static void TestShapeUnitDyingAfterTheFightEndIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    std::vector<UnitFact> engaged;
+    for (int i = 0; i < 2; ++i)
+    {
+        UnitFact u = Unit(0x100 + i, i == 0 ? 4511 : 4512, 5 + i);
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = i == 0 ? 60 : 5;
+        engaged.push_back(u);
+    }
+    f.units = {engaged[0]};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = engaged;
+    f.ownFightRead = true;
+    for (UnitFact const& u : engaged)
+        f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    // The fight ends: the 60 % unit is alive and no kill; the 5 % one runs, so the grace holds the round for it.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.clear();
+    Tick(r, f);
+    CHECK(r.fightShapeReady);
+    CHECK(!r.fighting);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fightShape.kills == 0);
+    // The glue loses sight of the 60 % unit (no kill, the grace lets it go), then reads it Dead while the grace still
+    // runs: the fight that ended has no kill of it (the death is no part of that fight's shape).
+    f.ownFightUnits = {{0x100, OwnUnitState::Gone}, {0x101, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}, {0x101, OwnUnitState::Alive}};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+}
+
 // A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
 // that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
 static void TestFightEndNamesAFledLowUnit()
@@ -54739,6 +54822,8 @@ int main()
     TestEngagedDeathsAfterTheFightEndCountAsKills();
     TestFightEndLineKeepsTheShapeWhenTheStepEndsWithTheFight();
     TestFightShapeSurvivesTheRowEndingMidCombat();
+    TestShapeUnitDeadReadTwiceCountsOnce();
+    TestShapeUnitDyingAfterTheFightEndIsNoKill();
     TestFightEndNamesAFledLowUnit();
     TestFightEndDoesNotCallAWholeUnitFled();
     TestFightOpeningDuringTheGraceSettlesTheRound();

@@ -3069,6 +3069,8 @@ struct Run
             // Read running (fleeing or evading), or alive at low health when the fight ended: a runner the fight did
             // not kill. The event line says `fled`, not a last living hp that reads like a standing enemy.
             bool fled = false;
+            // Its death is already in the fight's kill count: a second Dead read of the same guid counts nothing (#961 r2).
+            bool counted = false;
         };
         std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
         std::uint32_t minHpPct = 100; // the party's lowest over the fight
@@ -31553,18 +31555,26 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                bool const shaped = std::any_of(r.fightShape.units.begin(), r.fightShape.units.end(),
-                    [&u](const Run::FightShape::Unit& shapeUnit) { return shapeUnit.guid == u.guid; });
-                if (dead && watched && (graced || shaped || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
-                        r.fightEngagedGuids.count(u.guid)))
+                // A shape unit belongs to the live fight: it counts once (counted), and only while the fight goes on. After the
+                // fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
+                Run::FightShape::Unit* shapeUnit = nullptr;
+                for (Run::FightShape::Unit& s : r.fightShape.units)
+                    if (s.guid == u.guid)
+                    {
+                        shapeUnit = &s;
+                        break;
+                    }
+                bool const countable = shapeUnit ? r.fighting
+                    : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
+                if (dead && watched && !(shapeUnit && shapeUnit->counted) && (graced || countable))
                 {
                     ++r.fightShape.kills;
-                    for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
-                        if (shapeUnit.guid == u.guid)
-                        {
-                            shapeUnit.hpPct = 0;
-                            shapeUnit.fled = false;
-                        }
+                    if (shapeUnit)
+                    {
+                        shapeUnit->counted = true;
+                        shapeUnit->hpPct = 0;
+                        shapeUnit->fled = false;
+                    }
                 }
                 if (dead && graced)
                 {
