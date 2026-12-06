@@ -55,10 +55,12 @@ class StandPullLeashWiringTest(unittest.TestCase):
     def test_tank_reach_is_held_by_the_leash(self):
         # #949 dme-9: the tank is no longer exempt from the leash's reach hook: its own rule (StandPullTankReach) decides.
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
-        self.assertIn("StandPullTankHeld(bot, target, leash, facts)", fn)
+        # The direction: held (true) is the hook's 1, free is 0. Flipping either end would hold nothing / everything.
+        self.assertIn("return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;", fn)
         self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
         helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
-        self.assertIn("ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free", helper)
+        self.assertRegex(helper, r"if \(ai::StandPullTankReach\(leash, facts\) == ai::StandPullReach::Free\)\s*return false;")
+        self.assertTrue(helper.rstrip().endswith("return true;"))  # past the Free check the tank is held
         self.assertIn("victimOwner != bot", helper)  # a unit on the tank itself is not 'hitting another member'
 
     def test_supervision_ends_a_tank_chase_past_the_edge(self):

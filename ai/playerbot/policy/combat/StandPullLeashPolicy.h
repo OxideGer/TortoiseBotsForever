@@ -154,8 +154,9 @@ namespace ai
     // what hits another member, but a unit that is not on anyone else comes to it: Free for a unit attacking another member of
     // the party, a unit within the chase edge (kStandPullChaseYd) of the stand, and once the fight has run
     // kStandPullTankComeMs (a caster that stays out of range, a unit that did not come); else Hold: no walk, and the caller ends
-    // a chase of THIS target under way. `targetHitsParty` here is a victim other than the tank itself. Never for a unit
-    // attacking the tank: it is where the tank stands.
+    // a chase of THIS target under way. `targetHitsParty` here is a victim other than the tank itself. A ranged unit that
+    // attacks the tank from more than kStandPullChaseYd off the stand is held too, up to kStandPullTankComeMs, by design (the
+    // tank's ranged shot, its taunt and its target switch still run; only its walk toward the unit waits).
     inline StandPullReach StandPullTankReach(StandPullLeash const& l, StandPullReachFacts const& r)
     {
         if (!l.on)
