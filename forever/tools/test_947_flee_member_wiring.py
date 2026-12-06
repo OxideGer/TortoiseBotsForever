@@ -45,14 +45,15 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("instanceMap->IsDungeon()", flee[:near])
         # r2: the path check is throttled after a refusal, sleepers are picked by the walk's length, the path is read to the member.
         self.assertIn("ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs, fleeMovement.memberFleeRefusedKey,", flee[:walk])
+        self.assertEqual(flee.count("fleeTarget && instanceMap && instanceMap->IsDungeon()"), 1)   # one block: the backoff and the veto
         self.assertIn("memberVeto->Saturated() ||", flee[:near])
         self.assertIn("fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;", flee[walk:near])
         self.assertIn("ai::PoolFleeWalkLength(pathPoints,", flee[:walk])
         self.assertLess(flee.index("ai::PoolFleeWalkLength("), flee.index("memberVetoStore.emplace("))
         self.assertIn("memberFleeRefusedMs", (ROOT / "ai/playerbot/strategy/values/LastMovementValue.h").read_text())
         flee_mgr = (ROOT / "ai/playerbot/FleeManager.cpp").read_text()
-        self.assertIn("truncated = true;", flee_mgr)   # Saturated(): only a relevant sleeper that did not fit, not exactly 16
-        self.assertLess(flee_mgr.index("PoolFleeMobInReach(toBot, radius, stepLength)"), flee_mgr.index("truncated = true;"))
+        self.assertIn("truncated = PoolFleeKeepNearest(relevant,", flee_mgr)   # the 16 nearest are kept; Saturated() only when a relevant one was cut
+        self.assertLess(flee_mgr.index("PoolFleeMobInReach(toBot, radius, stepLength)"), flee_mgr.index("PoolFleeKeepNearest(relevant,"))
         move_near = body(MOVEMENT, "bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)", "\n}\n")
         self.assertIn("veto && veto->Wakes(x, y)", move_near)
         self.assertLess(move_near.index("veto->Wakes(x, y)"), move_near.index("MoveTo(target->GetMapId(), x, y, z)"))

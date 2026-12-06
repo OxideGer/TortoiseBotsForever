@@ -4126,32 +4126,35 @@ bool MovementAction::Flee(Unit *target)
     std::optional<IdleMobVeto> memberVetoStore;
     if (fleeTarget && instanceMap && instanceMap->IsDungeon())
     {
-        // A flee to a member the veto refused a moment ago is not read again: no path query every tick while the bot is hit and the
-        // step-away finds nothing either.
         if (ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs, fleeMovement.memberFleeRefusedKey,
                 tbhost::GuidKey(fleeTarget->GetGUID())))
-            fleeTarget = nullptr;
-    }
-    if (fleeTarget && instanceMap && instanceMap->IsDungeon())
-    {
-        // The walk the bot takes is the navmesh path to the member (it can bend round terrain, and an incomplete one stops short of the
-        // member), so that path is read; with no path the straight line is. The sleeping mobs are picked by that walk's length, not by the
-        // straight distance: a bend takes the far points beyond it.
-        float const memberX = fleeTarget->GetPositionX(), memberY = fleeTarget->GetPositionY();
-        std::vector<std::pair<float, float>> pathPoints;
-        for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), memberX, memberY, fleeTarget->GetPositionZ())
-                 .getPathStepFrom(WorldPosition(bot), bot))
-            pathPoints.emplace_back(step.getX(), step.getY());
-        float const walkYd = ai::PoolFleeWalkLength(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY);
-        memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, walkYd);
-        memberVeto = &*memberVetoStore;
-        // A full sleeper table (the veto keeps 16) may have dropped a pack beside the way: nothing found then is no proof, the way is refused.
-        if (memberVeto->Saturated() || ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
-                [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
         {
-            fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;
-            fleeMovement.memberFleeRefusedKey = tbhost::GuidKey(fleeTarget->GetGUID());
+            // A flee to a member the veto refused a moment ago is not read again: no path query every tick while the bot is hit and the
+            // step-away finds nothing either.
             fleeTarget = nullptr;
+        }
+        else
+        {
+            // The walk the bot takes is the navmesh path to the member (it can bend round terrain, and an incomplete one stops short of the
+            // member), so that path is read; with no path the straight line is. The sleeping mobs are picked by that walk's length, not by
+            // the straight distance: a bend takes the far points beyond it.
+            float const memberX = fleeTarget->GetPositionX(), memberY = fleeTarget->GetPositionY();
+            std::vector<std::pair<float, float>> pathPoints;
+            for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), memberX, memberY, fleeTarget->GetPositionZ())
+                     .getPathStepFrom(WorldPosition(bot), bot))
+                pathPoints.emplace_back(step.getX(), step.getY());
+            float const walkYd = ai::PoolFleeWalkLength(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY);
+            memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, walkYd);
+            memberVeto = &*memberVetoStore;
+            // The veto keeps the 16 nearest sleepers; a relevant one cut beyond them (Saturated) means nothing found is no proof of a clear
+            // way, which refuses it.
+            if (memberVeto->Saturated() || ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
+                    [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
+            {
+                fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;
+                fleeMovement.memberFleeRefusedKey = tbhost::GuidKey(fleeTarget->GetGUID());
+                fleeTarget = nullptr;
+            }
         }
     }
 

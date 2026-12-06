@@ -9,6 +9,7 @@
 // The step below is a checked point move instead (mod-playerbots @ 79bd4281
 // MovementAction::MoveAway shape): straight away from the target first, then
 // fanned out to either side in 22.5 degree steps up to 90 degrees.
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -131,6 +132,20 @@ namespace ai
     inline bool PoolFleeMemberBackedOff(std::uint32_t refusedMs, std::uint32_t nowMs, std::uint64_t refusedKey, std::uint64_t memberKey)
     {
         return refusedMs != 0 && refusedKey == memberKey && std::uint32_t(nowMs - refusedMs) < kPoolFleeMemberBackoffMs;
+    }
+
+    // #947: the sleeping mobs a veto reads are the `cap` NEAREST to the bot, not the first `cap` of the grid's list order (a near
+    // pack beside the walk must not be the one dropped). Returns true when more than `cap` relevant mobs were given and the
+    // farther ones were cut (a veto that found nothing is then no proof of a clear way). `distOf(item)` is the bot-to-mob distance.
+    template <typename Item, typename DistFn>
+    inline bool PoolFleeKeepNearest(std::vector<Item>& items, std::size_t cap, DistFn distOf)
+    {
+        if (items.size() <= cap)
+            return false;
+        std::partial_sort(items.begin(), items.begin() + static_cast<std::ptrdiff_t>(cap), items.end(),
+            [&distOf](Item const& a, Item const& b) { return distOf(a) < distOf(b); });
+        items.resize(cap);
+        return true;
     }
 
     // A mob too far for one step to bring the bot into its radius is not

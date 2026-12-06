@@ -14,6 +14,7 @@ using namespace ai;
 
 IdleMobVeto::IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> const& units, Unit* ignore, float stepLength)
 {
+    std::vector<Sleeper> relevant;
     for (ObjectGuid const& guid : units)
     {
         Unit* unit = ai->GetUnit(guid);
@@ -26,13 +27,13 @@ IdleMobVeto::IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> con
         float const toBot = sServerFacade.GetDistance2d(unit, bot);
         if (radius <= 0.0f || !PoolFleeMobInReach(toBot, radius, stepLength))
             continue;
-        if (count >= kMaxSleepers)
-        {
-            truncated = true;   // a relevant sleeper past the cap: Saturated() (#947)
-            break;
-        }
-        sleepers[count++] = { unit, radius, toBot };
+        relevant.push_back({ unit, radius, toBot });
     }
+    // The kMaxSleepers nearest ones are kept (#947), so a near pack is never the one a crowded list drops; truncated says a relevant
+    // one farther out was cut (Saturated()).
+    truncated = PoolFleeKeepNearest(relevant, static_cast<std::size_t>(kMaxSleepers), [](Sleeper const& s) { return s.toBot; });
+    for (Sleeper const& sleeper : relevant)
+        sleepers[count++] = sleeper;
 }
 
 bool IdleMobVeto::Wakes(float x, float y) const

@@ -24,6 +24,7 @@ using ai::PoolFleeWalkWakes;
 using ai::PoolFleePathWakes;
 using ai::PoolFleeWalkLength;
 using ai::PoolFleeMemberBackedOff;
+using ai::PoolFleeKeepNearest;
 
 int main()
 {
@@ -191,6 +192,31 @@ int main()
         CHECK(!PoolFleeMemberBackedOff(5000, 6000, 7, 7));
         CHECK(!PoolFleeMemberBackedOff(5000, 5400, 7, 8));   // another member is read at once
         std::cout << "  [PASS] a refused member flee is backed off\n";
+    }
+
+    // #947 r3 L4: with 20 relevant sleepers the table keeps the 16 NEAREST to the bot, not the first 16 of the list. The near pack
+    // beside the walk is last in the list and must still be kept and checked.
+    {
+        struct Sleeper { float toBot; float x, y; };
+        std::vector<Sleeper> list;
+        for (int i = 0; i < 19; ++i)
+            list.push_back({ 30.0f + i, 100.0f + i, 100.0f });   // far packs, listed first
+        list.push_back({ 6.0f, 20.0f, -3.0f });                  // the near pack beside the walk (0,0) -> (40,0), listed last
+        bool const cut = PoolFleeKeepNearest(list, 16, [](Sleeper const& s) { return s.toBot; });
+        CHECK(cut);                                              // farther ones were cut: saturated
+        CHECK(list.size() == 16);
+        bool nearKept = false;
+        for (Sleeper const& s : list)
+            nearKept = nearKept || s.toBot == 6.0f;
+        CHECK(nearKept);
+        bool wakes = false;
+        for (Sleeper const& s : list)
+            wakes = wakes || PoolFleeWalkWakes(0.0f, 0.0f, 40.0f, 0.0f, [&s](float x, float y) {
+                return std::sqrt((x - s.x) * (x - s.x) + (y - s.y) * (y - s.y)) < 8.0f; });
+        CHECK(wakes);                                            // and its reach is checked
+        std::vector<Sleeper> few(list.begin(), list.begin() + 16);
+        CHECK(!PoolFleeKeepNearest(few, 16, [](Sleeper const& s) { return s.toBot; }));   // exactly 16: nothing cut
+        std::cout << "  [PASS] the table keeps the nearest sleepers\n";
     }
 
     std::cout << "All pool flee policy tests passed.\n";
