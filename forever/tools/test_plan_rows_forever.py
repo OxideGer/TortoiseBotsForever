@@ -1480,7 +1480,30 @@ MARAUDON_LEG2_NEW_PACKS = {
     'pull south vines': [(12220, 874.738, -231.428, -53.426), (12220, 877.289, -225.444, -54.182), (12220, 881.613, -230.559, -52.911)],
     'pull south lashers': [(12219, 846.405, -234.797, -55.187), (12219, 852.392, -234.648, -54.556)],
     'pull south-west vines': [(12220, 854.713, -248.638, -54.045), (12220, 859.506, -250.136, -52.666), (12220, 860.817, -245.711, -53.056)],
+    # Round 2: the packs past 853.3 -234.7 (live run 8's pause at run step 97).
+    'pull slimes upper': [(12221, 812.719, -248.653, -60.653), (12221, 804.193, -250.795, -60.771), (12221, 809.469, -257.054, -60.348),
+                          (12221, 816.726, -256.266, -60.382)],
+    'pull slimes ramp': [(12221, 783.170, -211.836, -64.939), (12221, 781.240, -216.589, -64.716), (12221, 786.946, -216.828, -64.956),
+                         (12221, 775.214, -216.535, -64.519), (12221, 779.549, -222.393, -64.724)],
+    'pull 12224 below the ramp': [(12224, 804.199, -200.599, -77.066)],
+    'pull sisters west': [(11794, 793.148, -160.879, -74.382), (11794, 797.136, -163.280, -74.783)],
+    'pull slimes lower': [(12221, 830.777, -197.865, -74.758), (12221, 833.022, -205.855, -74.772), (12221, 837.412, -199.512, -75.097),
+                          (12221, 840.053, -208.914, -75.575), (12221, 844.032, -203.739, -76.285)],
+    'pull 12223 north': [(12223, 840.592, -174.882, -88.258)],
 }
+# The wake check covers legs 1 and 2 up to this leg 2 move (the last one before the 218 yd hop to 787.7 30.7).
+MARAUDON_LEG2_CHECK_END = (858.667, -174.933)
+VINE_STOREY_YD = 8.0     # a spawn more than this far above or below a point is on another storey (kStandClearOtherStoreyYd)
+# The leg 1 sisters (pull group 2): a patrol pair on path 800543270. Their pull is followed by a wait_clear at its stand.
+SISTER_PATH = '800543270'
+SISTER_SPAWNS = [(11794, 944.408, -156.740, -60.195), (11794, 942.819, -155.982, -60.305)]
+SISTER_WALK_YDS = 2.5    # a patroller's walk speed (yd/s): the wait outlasts two laps at it
+SISTER_LAP_REACH_YD = 15.0   # the wait's spot is this close to a node of the lap (inside the pair's wake ring)
+# Spawns a move may pass inside the wake ring, with the live evidence that they stay asleep: the three vines and lasher west of the
+# junction (880-895 -60..-69) stand 16.9 / 17.4 yd from leg 2's old point 906.9 -75.2, which live runs 1 and 8 walked (run step 81
+# of run 8) with no fight (the junction's wall: no sight line); a pull would add a four-elite fight the runs never had.
+MARAUDON_WAKE_EXEMPT = {20054463: (2, (906.933, -75.2)), 20054464: (2, (906.933, -75.2))}
+LEDGE_CLEAR_YD = 25.0    # group 3's stand and the tank's engage point keep group 4 (the ledge) this far
 # The old leg 1 path points through the room (seq 6-11 of 2026_12_03_98): none of them may come back before the room is cleared.
 MARAUDON_ROOM_PATH = [(947.200, -170.667), (944.000, -168.267), (944.000, -164.267), (945.333, -161.600), (959.562, -156.865)]
 
@@ -1512,80 +1535,179 @@ def _replay_maraudon_orange(files):
 
 
 def _maraudon_vines_errors(steps, units):
-    """The vine rules on legs 1 and 2 (up to the last new pull of leg 2): a plain move and every straight hop into it stay
-    VINE_WAKE_YD or more from every vine, lasher or sister still alive (a unit of a later pull row of the plan); a 'pull stand'
-    may stand closer to the pack of the pull right after it only, is VINE_STAND_REACH_YD or less from that pack when it is vines,
-    and keeps every other living vine VINE_OTHER_YD away; every pull's radius holds its own pack units and no other row's."""
+    """The wake rule on legs 1 and 2 (up to MARAUDON_LEG2_CHECK_END): every move point and every straight hop into it stays
+    VINE_WAKE_YD or more from every creature spawn of map 349 that no earlier pull or boss row of the run killed (a spawn on
+    another storey, more than VINE_STOREY_YD above or below, aside); a 'pull stand' may stand closer to the packs of the pulls
+    right after it only (the first, and the mobile packs pulled from the same stand after it), is VINE_STAND_REACH_YD or less
+    from its own vines and keeps every other living vine VINE_OTHER_YD away; every pull's radius holds its own pack units and no
+    other row's of its leg."""
     errors = []
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    key = lambda e, x, y: (int(e), round(float(x), 1), round(float(y), 1))
     order = sorted(steps)
     index = {k: i for i, k in enumerate(order)}
     by_step = {}
     for u in units:
         by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
-    last2 = [k for k in order if k[0] == 2 and str(steps[k]['comment']) == 'pull south-west vines']
-    end = index[last2[0]] if last2 else index[max(k for k in order if k[0] == 2 and k[1] <= 24)]
-    checked = [k for k in order if k[0] in (1, 2) and index[k] <= end]
-
-    def alive_after(i, skip=()):
-        out = []
-        for k in order[i + 1:]:
-            if k in skip or steps[k]['kind'] not in ('pull', 'boss'):
-                continue
-            out += [(k, u) for u in by_step.get(k, []) if int(u['entry']) in VINE_AREA_ENTRIES and u['role'] != 'patrol']
-        return out
-
+    ends = [k for k in order if k[0] == 2 and steps[k]['kind'] == 'move' and
+            math.dist(pos(steps[k])[:2], MARAUDON_LEG2_CHECK_END) < 0.01]
+    if not ends:
+        return [f'no leg 2 move at {MARAUDON_LEG2_CHECK_END}']
+    end = index[ends[0]]
+    spawns, _ = P.read_spawns(349)
+    dead = set()
     prev = None
-    for k in checked:
+    for k in order:
+        if index[k] > end:
+            break
         s = steps[k]
         i = index[k]
-        if s['kind'] in ('move', 'move_direct', 'move_hop_exact'):
-            nxt = next((q for q in order[i + 1:] if steps[q]['kind'] != 'move'), None)
-            stand = str(s['comment']) == 'pull stand'
-            own = [nxt] if stand and nxt and steps[nxt]['kind'] == 'pull' else []
-            live = alive_after(i, own)
-            # A pull stand of a mobile pack (lashers, sisters) right after another pull of the same stand: the stand serves both.
-            if stand and nxt:
-                j = index[nxt] + 1
-                while j < len(order) and steps[order[j]]['kind'] == 'pull' and all(
-                        int(u['entry']) != VINE_ENTRY for u in by_step.get(order[j], [])):
-                    own.append(order[j])
-                    j += 1
-                live = alive_after(i, own)
-            for q, u in live:
-                d = math.dist(pos(s), pos(u))
-                want = VINE_OTHER_YD if stand and int(u['entry']) == VINE_ENTRY else VINE_WAKE_YD
-                if d < want:
-                    errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]} {s["x"]} {s["y"]}) is {d:.1f} yd from a living {u["entry"]} '
-                                  f'of leg {q[0]} seq {q[1]} ({steps[q]["comment"]}) (want {want:.0f} or more)')
-            if stand and own:
-                vines = [u for u in by_step.get(own[0], []) if int(u['entry']) == VINE_ENTRY and u['role'] != 'patrol']
-                if vines and min(math.dist(pos(s), pos(u)) for u in vines) > VINE_STAND_REACH_YD:
-                    errors.append(f'leg {k[0]} seq {k[1]}: the pull stand is over {VINE_STAND_REACH_YD:.0f} yd from its vines')
-            # The straight hop from the move before (same leg): its samples keep the wake ring from every living unit that is
-            # not this stand's own pack.
-            if prev is not None and prev[0] == k[0]:
-                a, b = pos(steps[prev]), pos(s)
-                n = max(1, math.ceil(math.dist(a, b)))
-                for q, u in live:
-                    d = min(math.dist(tuple(a[c] + (b[c] - a[c]) * t / n for c in range(3)), pos(u)) for t in range(n + 1))
-                    if d < VINE_WAKE_YD:
-                        errors.append(f'the hop leg {k[0]} seq {prev[1]} -> {k[1]} passes {d:.1f} yd from a living {u["entry"]} '
-                                      f'of leg {q[0]} seq {q[1]} ({steps[q]["comment"]})')
-                        break
-            prev = k
-        elif s['kind'] == 'pull':
-            own = by_step.get(k, [])
-            if not own:
-                errors.append(f'leg {k[0]} seq {k[1]} is a pull without unit rows')
-            for u in own:
-                if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) > float(s['radius']):
-                    errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): unit {u["entry"]} lies outside the radius')
-            for q, us in by_step.items():
-                if q != k and q[0] == k[0]:
-                    for u in us:
-                        if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) <= float(s['radius']):
-                            errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): a unit of seq {q[1]} stands inside its radius')
+        if s['kind'] in ('pull', 'boss'):
+            if k[0] in (1, 2):
+                own = by_step.get(k, [])
+                if s['kind'] == 'pull' and not own:
+                    errors.append(f'leg {k[0]} seq {k[1]} is a pull without unit rows')
+                for u in own:
+                    if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) > float(s['radius']):
+                        errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): unit {u["entry"]} lies outside the radius')
+                for q, us in by_step.items():
+                    if q != k and q[0] == k[0]:
+                        for u in us:
+                            if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) <= float(s['radius']):
+                                errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): a unit of seq {q[1]} stands inside its radius')
+            dead |= {key(u['entry'], u['x'], u['y']) for u in by_step.get(k, [])}
+            continue
+        if k[0] not in (1, 2) or s['kind'] not in ('move', 'move_direct', 'move_hop_exact'):
+            continue
+        stand = str(s['comment']) == 'pull stand'
+        own = []
+        if stand:
+            j = i + 1
+            while j < len(order) and steps[order[j]]['kind'] == 'pull':
+                if own and any(int(u['entry']) == VINE_ENTRY for u in by_step.get(order[j], [])):
+                    break
+                own.append(order[j])
+                j += 1
+        own_keys = {key(u['entry'], u['x'], u['y']) for q in own for u in by_step.get(q, [])}
+        live = [sp for sp in spawns if key(sp['entry'], sp['x'], sp['y']) not in dead | own_keys]
+        here = pos(s)
+        for sp in live:
+            p = (sp['x'], sp['y'], sp['z'])
+            if abs(p[2] - here[2]) > VINE_STOREY_YD:
+                continue
+            ex = MARAUDON_WAKE_EXEMPT.get(sp['guid'])
+            if ex and ex[0] == k[0] and math.dist(here[:2], ex[1]) < 0.01:
+                continue
+            d = math.dist(here, p)
+            want = VINE_OTHER_YD if stand and int(sp['entry']) == VINE_ENTRY else VINE_WAKE_YD
+            if d < want:
+                errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]} {s["x"]} {s["y"]}) is {d:.1f} yd from the living '
+                              f'{sp["entry"]} spawn {sp["guid"]} (want {want:.0f} or more)')
+        if stand and own:
+            vines = [u for u in by_step.get(own[0], []) if int(u['entry']) == VINE_ENTRY and u['role'] != 'patrol']
+            if vines and min(math.dist(here, pos(u)) for u in vines) > VINE_STAND_REACH_YD:
+                errors.append(f'leg {k[0]} seq {k[1]}: the pull stand is over {VINE_STAND_REACH_YD:.0f} yd from its vines')
+        if prev is not None and prev[0] == k[0]:
+            a = pos(steps[prev])
+            n = max(1, math.ceil(math.dist(a, here)))
+            for sp in live:
+                p = (sp['x'], sp['y'], sp['z'])
+                ex = MARAUDON_WAKE_EXEMPT.get(sp['guid'])
+                if ex and ex[0] == k[0] and (math.dist(here[:2], ex[1]) < 0.01 or math.dist(a[:2], ex[1]) < 0.01):
+                    continue  # the hops into and out of the exempt point (the rest of each hop is checked at its other end)
+                samples = [tuple(a[c] + (here[c] - a[c]) * t_ / n for c in range(3)) for t_ in range(n + 1)]
+                d = min(math.dist(q, p) for q in samples if abs(q[2] - p[2]) <= VINE_STOREY_YD) if \
+                    any(abs(q[2] - p[2]) <= VINE_STOREY_YD for q in samples) else 99.0
+                if d < VINE_WAKE_YD:
+                    errors.append(f'the hop leg {k[0]} seq {prev[1]} -> {k[1]} passes {d:.1f} yd from the living {sp["entry"]} '
+                                  f'spawn {sp["guid"]}')
+                    break
+        prev = k
+    return errors
+
+
+def _maraudon_sisters_errors(steps, units):
+    """The leg 1 sisters: 'pull group 2' (both sister spawns) comes right after a pull stand and right before a wait_clear at
+    that stand's point; the wait's radius holds both sister spawns and no other living spawn of its storey that is not killed
+    before it, its timeout outlasts two laps of the patroller's path at SISTER_WALK_YDS, and its spot is SISTER_LAP_REACH_YD or
+    less from a node of the lap. Group 3's stand and the tank's engage point (7 yd short of its nearest vine) keep group 4
+    LEDGE_CLEAR_YD away, and group 3 is pulled before any row that walks into the room."""
+    errors = []
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    leg1 = {k[1]: s for k, s in steps.items() if k[0] == 1}
+    by1 = {}
+    for u in units:
+        if int(u['leg']) == 1:
+            by1.setdefault(int(u['seq']), []).append(u)
+    q = [seq for seq, s in leg1.items() if str(s['comment']) == 'pull group 2']
+    if len(q) != 1:
+        return [f'{len(q)} leg 1 rows named pull group 2']
+    q = q[0]
+    got = sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3)) for u in by1.get(q, []))
+    if got != sorted(SISTER_SPAWNS):
+        errors.append(f'pull group 2 units {got}')
+    b = q - 1
+    while b > 0 and leg1.get(b, {}).get('kind') == 'pull' and all(int(u['entry']) != VINE_ENTRY for u in by1.get(b, [])):
+        b -= 1  # mobile pulls from the same stand (the lasher) may come between
+    stand, wait = leg1.get(b), leg1.get(q + 1)
+    if not stand or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+        errors.append('pull group 2 has no pull stand right before it')
+        return errors
+    if not wait or wait['kind'] != 'wait_clear' or math.dist(pos(wait), pos(stand)) > 0.05:
+        errors.append('pull group 2 is not followed by a wait_clear at its stand (a pull row is done without units 40 yd off)')
+        return errors
+    r = float(wait['radius'])
+    for sp in SISTER_SPAWNS:
+        if math.dist(pos(wait)[:2], sp[1:3]) > r:
+            errors.append(f'the sister spawn {sp[1:3]} is outside the wait radius {r}')
+    dead = set()
+    for k in sorted(steps):
+        if k == (1, q):
+            break
+        if steps[k]['kind'] in ('pull', 'boss'):
+            dead |= {(int(u['entry']), round(float(u['x']), 1), round(float(u['y']), 1))
+                     for u in units if (int(u['leg']), int(u['seq'])) == k}
+    spawns, _ = P.read_spawns(349)
+    sisters = {(e, round(x, 1), round(y, 1)) for e, x, y, _ in SISTER_SPAWNS}
+    for sp in spawns:
+        k = (int(sp['entry']), round(sp['x'], 1), round(sp['y'], 1))
+        if k in dead or k in sisters or abs(sp['z'] - pos(wait)[2]) > VINE_STOREY_YD:
+            continue
+        if math.dist(pos(wait)[:2], (sp['x'], sp['y'])) <= r:
+            errors.append(f'the wait radius holds the living {sp["entry"]} spawn {sp["guid"]} (it would wait for it too)')
+    path = os.path.join(ROOT, 'data', 'plans', 'paths-map349.tsv')
+    nodes = [tuple(float(c) for c in ln.split('\t')[2:5]) for ln in open(path, encoding='utf-8')
+             if ln.split('\t')[0] == SISTER_PATH]
+    if not nodes:
+        errors.append(f'path {SISTER_PATH} is gone')
+    else:
+        lap = sum(math.dist(nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
+        if int(wait['timeout_s']) < 2 * lap / SISTER_WALK_YDS:
+            errors.append(f'the wait times out after {wait["timeout_s"]} s, under two laps ({2 * lap / SISTER_WALK_YDS:.0f} s)')
+        near = min(math.dist(pos(wait), n) for n in nodes)
+        if near > SISTER_LAP_REACH_YD:
+            errors.append(f'the wait spot is {near:.1f} yd from the sisters\' lap (want {SISTER_LAP_REACH_YD:.0f} or less)')
+    # Group 3's fight and the ledge (group 4).
+    q3 = [seq for seq, s in leg1.items() if str(s['comment']) == 'pull group 3']
+    if len(q3) != 1:
+        return errors + ['no single pull group 3 row']
+    q3 = q3[0]
+    if q3 > q:
+        errors.append('group 3 is not pulled before the sisters')
+    s3 = leg1.get(q3 - 1)
+    vines = [pos(u) for u in by1.get(q3, [])]
+    ledge = MARAUDON_LEDGE_PACKS['pull junction vines']
+    if not s3 or str(s3['comment']) != 'pull stand' or not vines:
+        errors.append('pull group 3 has no pull stand right before it')
+    else:
+        a = pos(s3)
+        target = min(vines, key=lambda v: math.dist(a, v))
+        span = math.dist(a, target)
+        engage = tuple(target[c] + (a[c] - target[c]) * min(1.0, GROUP14_ENGAGE_YD / span) for c in range(3))
+        for label, pt in (('stand', a), ('engage point', engage)):
+            d = min(math.dist(pt, g) for g in ledge)
+            if d <= LEDGE_CLEAR_YD:
+                errors.append(f'group 3\'s {label} {pt[0]:.1f} {pt[1]:.1f} is {d:.1f} yd from group 4 (want over {LEDGE_CLEAR_YD:.0f})')
     return errors
 
 
@@ -1607,6 +1729,7 @@ def test_maraudon_orange_vines_fix():
         errors.append(f'{MARAUDON_VINES_FIX} is gone')
     steps, units, legs = _replay_maraudon_orange(have)
     errors.extend(_maraudon_vines_errors(steps, units))
+    errors.extend(_maraudon_sisters_errors(steps, units))
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
     leg1 = {k[1]: s for k, s in steps.items() if k[0] == 1}
     leg2 = {k[1]: s for k, s in steps.items() if k[0] == 2}
