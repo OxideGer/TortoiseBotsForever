@@ -211,6 +211,7 @@ constexpr std::uint32_t kWalkTries = 3;           // ... at most this often, the
 constexpr float kTooFarLegYd = 120.0f;            // a move refused too-far (ReactDistance) goes out in legs this long ...
 constexpr std::uint32_t kMaxTooFarLegs = 16;      // ... at most this many per walk (Windhorn Canyon step 1179: the way
                                                   // round the terrace took more than 6), then the refusal pauses as before
+constexpr std::uint32_t kPlanLegBackSteps = 64;  // the plan rows a too-far leg without a navmesh path looks back through (PlanLegBack)
 constexpr float kLegProgressYd = 5.0f;            // a leg stalled after this much way toward it is done (else: a stall)
 constexpr float kLegRepeatYd = 3.0f;              // a next leg ending this close to any earlier leg's end is not sent (the pause)
 constexpr float kWalkProgressYd = 2.0f;
@@ -16566,6 +16567,66 @@ inline bool PickSafeLeg(const std::vector<PathPoint>& path, float maxYd, const s
             return true;
     }
     return false;
+}
+
+// The longest a leg of a move refused too-far goes: kTooFarLegYd, and never more than ReactDistance - 10 yd (the
+// judge measures the straight 3D line, which is never longer than the way along the path). 0: no leg can be cut
+// (ReactDistance of 10 yd or less).
+inline float TooFarLegMaxYd(float reactDistance)
+{
+    float const reach = reactDistance - 10.0f;
+    float const cap = reach < kTooFarLegYd ? reach : kTooFarLegYd;
+    return cap > 0.0f ? cap : 0.0f;
+}
+
+// Blackfathom Deeps step 291 (#951): the lead bot stood about 155 yd from the swim point and the run paused on
+// 'too-far' because no leg was ever cut (TooFarLegWanted had no glue). When the navmesh gives no usable path to
+// the point (a wet way, a partial path, a shortcut) the legs are the plan's own earlier move points walked back in
+// order: the last move row BEFORE the current step that lies within maxYd of the lead bot (from the step's index
+// down, at most kPlanLegBackSteps rows) and is nearer to the walk's point than the lead bot is by at least
+// kLegProgressYd. The leg is a point the run has already walked or is about to walk, never a hostile's pull point:
+// move rows only. False when no row qualifies.
+inline bool PlanLegBack(const Run& r, const Facts& f, float maxYd, float& x, float& y, float& z)
+{
+    if (!r.plan || maxYd <= 0.0f)
+        return false;
+    float const toGoal = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkZ);
+    std::size_t i = r.step < r.plan->steps.size() ? r.step : r.plan->steps.size();
+    std::size_t scanned = 0;
+    while (i > 0 && scanned < kPlanLegBackSteps)
+    {
+        --i;
+        ++scanned;
+        const PlanStep& s = r.plan->steps[i];
+        if (s.kind != PlanStepKind::Move)
+            continue;
+        float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+        if (fromLead > maxYd || fromLead <= kArriveYd)
+            continue;
+        if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkZ) > toGoal - kLegProgressYd)
+            continue;
+        x = s.x;
+        y = s.y;
+        z = s.z;
+        return true;
+    }
+    return false;
+}
+
+// The glue's whole leg pick for a move refused too-far: a point at most maxYd (TooFarLegMaxYd) from the lead bot
+// along its navmesh path to the walk's point, clear of hostiles (PickSafeLeg; `path` empty when the navmesh gave no
+// usable path), else the plan's earlier move points walked back (PlanLegBack). `fromPlan` says which one. False: no
+// leg (the refusal pauses, saying so).
+inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPoint>& path,
+    const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan)
+{
+    fromPlan = false;
+    if (maxYd <= 0.0f)
+        return false;
+    if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
+        return true;
+    fromPlan = true;
+    return PlanLegBack(r, f, maxYd, x, y, z);
 }
 
 struct StandCandidate
