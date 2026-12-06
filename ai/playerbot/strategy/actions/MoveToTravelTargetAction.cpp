@@ -17,6 +17,7 @@
 #include "host/travel/TbTravelNodeCore.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/TravelLegChainPolicy.h"
+#include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
@@ -639,12 +640,14 @@ static void ClearFlightPlan(PlayerbotAI* ai)
 // taxi graph route (one Dijkstra over its ~100 nodes) is read once per call,
 // never on travel ticks.
 bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool orderTrip, bool force,
-    uint32_t& plannedFromNode, uint32_t& plannedToNode, float* routeYdOut)
+    uint32_t& plannedFromNode, uint32_t& plannedToNode, float* routeYdOut, float* routeSecondsOut)
 {
     plannedFromNode = 0;
     plannedToNode = 0;
     if (routeYdOut)
         *routeYdOut = -1.0f;
+    if (routeSecondsOut)
+        *routeSecondsOut = -1.0f;
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
     if (!ai)
         return false;
@@ -721,6 +724,7 @@ bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool ord
     // the boarded route's legs, then the landing walk. Same yards as the
     // graph's walk route, so the planner compares the journeys it can take.
     float flightYd = -1.0f;
+    float taxiLegsYd = 0.0f;
     if (fromEntry)
     {
         flightYd = botLocation.distance(
@@ -731,8 +735,11 @@ bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool ord
             TaxiNodesEntry const* legTo = sTaxiNodesStore.LookupEntry(route[i]);
             if (!legFrom || !legTo)
                 continue;
-            flightYd += WorldPosition(legFrom->ContinentID, legFrom->Pos.X, legFrom->Pos.Y, legFrom->Pos.Z)
-                .distance(WorldPosition(legTo->ContinentID, legTo->Pos.X, legTo->Pos.Y, legTo->Pos.Z));
+            float const legYd = WorldPosition(legFrom->ContinentID, legFrom->Pos.X, legFrom->Pos.Y,
+                legFrom->Pos.Z).distance(WorldPosition(legTo->ContinentID, legTo->Pos.X, legTo->Pos.Y,
+                    legTo->Pos.Z));
+            flightYd += legYd;
+            taxiLegsYd += legYd;
         }
         if (toEntry)
             flightYd += WorldPosition(toEntry->ContinentID, toEntry->Pos.X, toEntry->Pos.Y, toEntry->Pos.Z)
@@ -778,6 +785,17 @@ bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool ord
 
     if (routeYdOut)
         *routeYdOut = flightYd;
+    if (routeSecondsOut)
+    {
+        // The two walk legs at run speed; the boarded legs at the travel
+        // layer's taxi route cost, the same value its flight edges use.
+        float const landingYd = toEntry
+            ? WorldPosition(toEntry->ContinentID, toEntry->Pos.X, toEntry->Pos.Y, toEntry->Pos.Z)
+                .distance(location)
+            : 0.0f;
+        *routeSecondsOut = (walkToMasterYd + landingYd) / std::max(1.0f, bot->GetSpeed(MOVE_RUN)) +
+            ai::GetTaxiRouteCost(taxiLegsYd);
+    }
     plannedFromNode = fromNode;
     plannedToNode = toNode;
     return true;

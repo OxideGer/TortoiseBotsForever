@@ -325,9 +325,9 @@ int main()
         CHECK(FarmRouteProbeCell(-200.1f) == -2);
     }
 
-    // The travel pick measures the graph's route: a zone whose real journey
-    // is short outranks one whose spawn only looks near on the straight line,
-    // and a measured zone outranks one the caller could not measure.
+    // When no journey time was measured, the probe's route length ranks: a
+    // zone whose real road is short outranks one whose spawn only looks near
+    // on the straight line, and a measured zone outranks an unmeasured one.
     {
         FarmZone byRoad;
         byRoad.zoneId = 1;
@@ -425,6 +425,50 @@ int main()
         unknown.zoneLevel = 0;
         CHECK(FarmZoneBefore(nearHigher, unknown));
         CHECK(!FarmZoneBefore(unknown, nearHigher));
+    }
+
+    // The journey the travel layer makes decides, not the straight line: a
+    // zone a short flight away beats one whose straight line is short but
+    // whose opening is a long walk around the map (round 12: a bot given
+    // Feralas in Silithus walked most of half an hour to the next zone the
+    // same plan already listed).
+    {
+        FarmZone nearWalk;
+        nearWalk.zoneId = 357; // Feralas, nearest spawn 2,000 yd straight
+        nearWalk.onBotMap = true;
+        nearWalk.distanceSq = 2000.0f * 2000.0f;
+        nearWalk.travelSeconds = 1400.0f; // the walk the graph finds
+        nearWalk.routeYd = 900.0f; // and its length, the fallback key
+        nearWalk.safe = true;
+        nearWalk.reachable = true;
+
+        FarmZone farFlight = nearWalk;
+        farFlight.zoneId = 16651; // the plan's next zone, reached by flight
+        farFlight.distanceSq = 6000.0f * 6000.0f;
+        farFlight.travelSeconds = 420.0f; // flight + short walks
+        farFlight.routeYd = 7000.0f; // longer on the ground, shorter in time
+
+        // The measured time decides even though both probe routes carry a
+        // length: a flight the straight line hides still wins.
+        CHECK(FarmZoneBefore(farFlight, nearWalk));
+        CHECK(!FarmZoneBefore(nearWalk, farFlight));
+
+        // Equal journey: the nearer spawn still breaks the tie, not the
+        // route length of the same journey.
+        FarmZone sameJourney = farFlight;
+        sameJourney.travelSeconds = nearWalk.travelSeconds;
+        sameJourney.routeYd = nearWalk.routeYd;
+        CHECK(FarmZoneBefore(nearWalk, sameJourney));
+        CHECK(!FarmZoneBefore(sameJourney, nearWalk));
+
+        // A zone with no journey at all (no spawn on the bot's map) never
+        // wins the key, and a known time beats an unknown one.
+        FarmZone unknownTime = nearWalk;
+        unknownTime.travelSeconds = -1.0f;
+        unknownTime.routeYd = 300.0f;
+        CHECK(FarmZoneBefore(nearWalk, unknownTime));
+        CHECK(!FarmZoneBefore(unknownTime, nearWalk));
+        CHECK(FarmZoneBefore(nearWalk, farFlight) == false);
     }
 
     // Two servable zones: the near one is picked even though the far one is

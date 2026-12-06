@@ -296,6 +296,7 @@ struct FarmRouteProbe
     uint32_t mapId = 0;       // the bot's start map
     int32_t cellX = 0, cellY = 0; // the bot's 200-yard start cell
     uint32_t checkedAtMs = 0;
+    float routeSeconds = -1.0f; // the measured journey time, -1 when no route was read
     float routeYd = -1.0f; // the measured journey, -1 when no route was read
     bool reachable = false;
 };
@@ -329,16 +330,6 @@ inline bool TravelPathUnreachable(std::string const& pathTag)
     return pathTag == "incomplete" || pathTag == "nopath";
 }
 
-// Farm-zone plan order: zones on the bot's map first, then a zone it can
-// survive, then the ones the travel layer can serve now (a near zone walks, a
-// far one flies), then the lowest-level zone, then the best spot. A lower zone
-// is safer ground for the same item: a herb or ore node pays the same there and
-// the creatures beside it are gentler, so a starter zone beats one a few levels
-// up even when the latter has more spawns. A zone with no spawn on the bot's
-// map has no distance and ranks after every same-map zone, by score among the
-// rest. The travel pick also records the route the travel graph (getRoute)
-// draws to the zone's best reachable spot, and ranks by that length; callers
-// that did not measure a route keep the straight line to the nearest spawn.
 inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
 {
     return zoneLevel > 0 && uint32_t(zoneLevel) <= botLevel;
@@ -450,11 +441,18 @@ inline bool FarmZoneTravelReachable(FarmZoneTravelInputs const& in)
     return in.walkYd - (in.toMasterYd + in.fromLandingYd) >= kFarmFlightSavedYd;
 }
 
-// Zones are ranked for the leg that has to walk to one now: survival first,
-// then the journey the travel graph draws (walk, taxi, boat) when the travel
-// pick measured it, then the straight line to the nearest spawn on the bot's
-// map. The zone level is a property of the ground, not of the walk: ranking it
-// before the distance sent a level 30 bot from Thousand Needles to Darkshore
+// Farm-zone plan order: zones on the bot's map first, then a zone it can
+// survive, then the ones the travel layer can serve now (a near zone walks, a
+// far one flies), then the shortest journey there. The journey is the
+// node-graph route's own time when the travel pick probed one: walking,
+// flights, boats and portals priced with this bot's fare, faction and level,
+// so a zone a short flight away outranks one whose straight line is short but
+// whose opening is a long walk. Without a measured time the probe's route
+// length stands in, then the straight line to the nearest spawn. A zone with
+// no spawn on the bot's map has no distance and ranks after every same-map
+// zone, by score among the rest.
+// The zone level is a property of the ground, not of the walk: ranking it
+// before the journey sent a level 30 bot from Thousand Needles to Darkshore
 // (level 15) for Briarthorn while a spawn stood 6,600 yd away, and a level 24
 // bot from Ashenvale to Darkshore to mine copper standing 37 yd from it.
 inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
@@ -471,18 +469,25 @@ inline bool FarmZoneBefore(FarmZone const& a, FarmZone const& b)
         // is workable; one it cannot serve waits behind.
         if (a.reachable != b.reachable)
             return a.reachable;
-        // The route the bot would actually take: walk, taxi or boat edges of
-        // the travel graph. A zone measured by the travel pick outranks one
-        // the caller ranked by straight line only; among measured zones the
-        // shorter journey wins.
-        if (a.routeYd >= 0.0f || b.routeYd >= 0.0f)
+        // The journey's measured time decides first: a short flight beats a
+        // long walk the straight line hides, and an unknown time never wins
+        // this key.
+        bool const aTimed = a.travelSeconds >= 0.0f;
+        bool const bTimed = b.travelSeconds >= 0.0f;
+        if (aTimed != bTimed)
+            return aTimed;
+        if (aTimed && a.travelSeconds != b.travelSeconds)
+            return a.travelSeconds < b.travelSeconds;
+        // No journey time measured: the route length the travel pick probed
+        // is the next best journey signal.
+        if (!aTimed && (a.routeYd >= 0.0f || b.routeYd >= 0.0f))
         {
             if (a.routeYd < 0.0f || b.routeYd < 0.0f)
                 return a.routeYd >= 0.0f;
             if (a.routeYd != b.routeYd)
                 return a.routeYd < b.routeYd;
         }
-        // The spawn nearest the bot decides first: the leg's clock runs while
+        // The spawn nearest the bot breaks a tie: the leg's clock runs while
         // it walks, so a nearer safe zone is usable where a lower-level one
         // across the continent is not. No spawn on the map (unknown distance)
         // never wins this key.

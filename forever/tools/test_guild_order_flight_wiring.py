@@ -106,29 +106,33 @@ class TestGuildOrderFlight(unittest.TestCase):
         # the leg moved to the next blocked zone. The travel pick now probes
         # the same gate SetTarget runs (graph route, or the taxi an order trip
         # boards) on the zone's best safe spots, drops what it cannot enter,
-        # and ranks the rest by the route the graph draws.
+        # and ranks the rest by the journey time of that same route.
         farm = read(FARM_CPP)
         self.assertNotIn("(void)rankByTravelRoute", farm)
         self.assertIn("bool FarmZoneRouteReachable(Player* bot, uint32_t itemId, uint32_t zoneId,", farm)
-        self.assertIn("ai::SharedOrderRouteLength(bot, &point, length, blocker)", farm)
-        self.assertIn("ai::EvaluateFlightPlan(bot, point, true, true, fromNode, toNode, &length)", farm)
-        self.assertIn("RememberedFarmRouteVerdict(bot, itemId, zoneId, nowMs, reachable, routeYd)", farm)
+        self.assertIn("ai::SharedOrderRouteLength(bot, &point, length, blocker, &seconds)", farm)
+        self.assertIn("ai::EvaluateFlightPlan(bot, point, true, true, fromNode, toNode, &length, &seconds)", farm)
+        self.assertIn("RememberedFarmRouteVerdict(bot, itemId, zoneId, nowMs, reachable, routeYd, routeSeconds)", farm)
         self.assertIn("if (rankByTravelRoute && !plan.zones.empty())", farm)
         self.assertIn("zone.reachable = FarmZoneRouteReachable(bot, itemId, zone.zoneId,", farm)
+        self.assertIn("zone.travelSeconds = routeSeconds;", farm)
         self.assertIn("routeSpots[spot.zoneId].push_back({ spot.mapId, spot.x, spot.y, spot.z, score });", farm)
         self.assertIn("unreachable.push_back(zone.reachable ? 0 : 1);", farm)
 
         gate = read(ROOT / "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp")
         self.assertIn("bool ai::SharedOrderRouteLength(Player* bot, WorldPosition* position, float& routeYd,", gate)
         self.assertIn("routeYd = route.getTotalDistance() + head + tail;", gate)
+        self.assertIn("routeSeconds = seconds + (head + tail) / std::max(1.0f, context.speed);", gate)
 
         mover = read(ROOT / "ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp")
-        self.assertIn("uint32_t& plannedFromNode, uint32_t& plannedToNode, float* routeYdOut)", mover)
+        self.assertIn("uint32_t& plannedFromNode, uint32_t& plannedToNode, float* routeYdOut, float* routeSecondsOut)", mover)
         self.assertIn("tbhost::taxi::NodeRoute(bot, fromNode, toNode)", mover)
         self.assertIn("*routeYdOut = flightYd;", mover)
+        self.assertIn("ai::GetTaxiRouteCost(taxiLegsYd);", mover)
 
         contract = read(ROOT / "runtime/GuildOrderContract.h")
         self.assertIn("float routeYd = -1.0f;", contract)
+        self.assertIn("float travelSeconds = -1.0f;", contract)
         sources = read(ROOT / "runtime/GuildOrderSourcesPolicy.h")
         self.assertIn("return a.routeYd < b.routeYd;", sources)
 
