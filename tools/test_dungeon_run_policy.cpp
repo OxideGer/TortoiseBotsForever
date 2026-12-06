@@ -11648,6 +11648,10 @@ static void TestNearWipeSurvivorWithAttackersIsBroughtAtOnce()
     dead.maxMemberYd = 33.1f;
     CHECK(!WipePartyCollapsed(dead)); // the old latch alone never owes this wipe
     CHECK(NearWipeLeadLost(dead));
+    // r5 (review LOW-1): a resurrector alive but held in a combat the quiet view drops still counts (Facts::rezzerAlive).
+    Facts priestFighting = dead;
+    priestFighting.rezzerAlive = true; // rezzer stays false: it is in combat
+    CHECK(!priestFighting.rezzer && !NearWipeLeadLost(priestFighting));
     CHECK(Tick(r, dead).empty());
     CHECK(r.regroup && r.wipeReturnDue && r.wipeReturnOwed);
     CHECK(Tick(r, dead) == "revive party");
@@ -11661,6 +11665,101 @@ static void TestNearWipeSurvivorWithAttackersIsBroughtAtOnce()
     up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), Mem("Cy", 128.0f), Mem("Di", 2.0f)};
     up.maxMemberYd = 128.0f;
     CHECK(Tick(r, up) == "bring Cy");
+}
+
+// Issue #968 r5 (review LOW-3): a survivor whose attackers stay on it after the revive cannot be teleported (the far
+// bring refuses a member in a fight) and gets no walk (the ladder leaves a far-bring member alone): the regroup waits for
+// its fight, bounded, and the pause that ends the wait names it.
+static void TestNearWipeSurvivorStillAttackedPausesNamingIt()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    Facts dead = Party(130.0f);
+    dead.reviveRouteReturn = true;
+    dead.moveReachYd = 150.0f;
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Di"};
+    MemberFact rogue = Mem("Cy", 33.1f);
+    rogue.attackers = 1;
+    dead.members = {rogue};
+    dead.maxMemberYd = 33.1f;
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+    Facts up = Party(0.0f);
+    up.reviveRouteReturn = true;
+    up.moveReachYd = 150.0f;
+    up.seen = false;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact still = Mem("Cy", 128.0f);
+    still.attackers = 2; // the pack keeps hitting it
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), still, Mem("Di", 2.0f)};
+    up.maxMemberYd = 128.0f;
+    for (int i = 0; i < 2000 && r.state == State::Running; ++i)
+        CHECK(Tick(r, up) != "bring Cy"); // never teleported out of its fight
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Cy") != std::string::npos);
+}
+
+// Issue #968 r5 (review LOW-2): the wipe return's read requests run over every candidate, not only the six the refusal
+// trace keeps. Nine reached points lie inside a later boss's outline; each read shows the boss there except the eighth
+// candidate's (step index 2), which is clear: it is read in its turn and picked.
+static void TestWipeReturnReadsEveryCandidate()
+{
+    DungeonPlan plan;
+    plan.steps.push_back(Step(PlanStepKind::Move, -300.0f, 0.0f, 0.0f)); // 0: the entrance, far off
+    for (int i = 1; i <= 9; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>(i) * 10.0f, 0.0f, 0.0f)); // 1-9: reached
+    plan.steps.push_back(PullStep(200.0f, {77})); // 10: the wipe's pull, far from the points
+    PlanStep boss = Step(PlanStepKind::Boss, 50.0f, 5.0f, 0.0f);
+    boss.entry = 4274;
+    boss.radius = 50.0f; // its outline covers all nine points
+    plan.steps.push_back(boss); // 11
+    for (std::size_t i = 1; i < plan.steps.size(); ++i)
+        plan.steps[i].leg = 1; // the entrance is another leg: the leg's start is the first reached point
+    Run r = Start(&plan, 1);
+    r.startStep = 1;
+    r.step = 10;
+    r.checkpoint = 9;
+    r.routeKnown = true;
+    Facts f = Party(-300.0f);
+    f.pointLiquid = [](float, float, float) { return false; };
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(all.size() == 9 && all[7] == 2);
+    std::size_t target = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> read;
+    for (int tick = 0; tick < 30 && target == static_cast<std::size_t>(-1); ++tick)
+    {
+        target = WipeReturnTarget(r, f);
+        if (target != static_cast<std::size_t>(-1))
+            break;
+        WipeReturnWhy(r, f);
+        CHECK(r.rescueScanWanted);
+        // The glue's read of the requested point, next tick: the boss stands in its outline, except at step index 2.
+        f.rescueRead = true;
+        f.rescueReadX = r.rescueScanX;
+        f.rescueReadY = r.rescueScanY;
+        f.rescueReadZ = r.rescueScanZ;
+        f.rescueReach.clear();
+        bool const clearOne = std::fabs(r.rescueScanX - plan.steps[2].x) < 0.1f;
+        if (!clearOne)
+        {
+            StandPackReach fenrus;
+            fenrus.entry = 4274;
+            fenrus.x = 50.0f;
+            fenrus.y = 5.0f;
+            fenrus.reachYd = 5.0f;
+            f.rescueReach = {fenrus};
+        }
+        read.push_back(static_cast<std::size_t>(r.rescueScanX / 10.0f + 0.5f));
+    }
+    CHECK(target == 2);
+    CHECK(std::find(read.begin(), read.end(), std::size_t(2)) != read.end());
 }
 
 // Issue #968 r4 / #937 (live sfk-968b B, Shadowfang Keep steps 276-290): every full wipe at step 281 was refused "no point
@@ -55008,7 +55107,9 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
+    TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
+    TestWipeReturnReadsEveryCandidate();
     TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();

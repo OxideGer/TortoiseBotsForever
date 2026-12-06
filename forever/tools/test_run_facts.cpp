@@ -1411,7 +1411,12 @@ int main(int argc, char** argv)
         Facts g;
         party[1].canResurrect = fx::RunRezzerCounts(false, true, true);
         fx::RollUpParty(g, party);
-        ok = ok && g.rezzer;
+        ok = ok && g.rezzer && g.rezzerAlive;
+        // #968 r5: a resurrector in combat is no quiet rezzer but is alive (Facts::rezzerAlive, NearWipeLeadLost).
+        Facts h;
+        party[1].inCombat = true;
+        fx::RollUpParty(h, party);
+        ok = ok && !h.rezzer && h.rezzerAlive;
         if (!ok)
             fail("resurrector by known spell");
         else

@@ -2226,6 +2226,7 @@ struct Facts
     std::uint32_t minManaPct = 100;     // mana users that are not healers
     std::uint32_t eating = 0;           // living bots with a food or drink aura up (seated: standing ends it)
     bool rezzer = false;                // a living bot out of combat that can resurrect (priest, paladin, shaman)
+    bool rezzerAlive = false;           // #968 r5: a living bot that can resurrect, in combat or not (NearWipeLeadLost)
     // AiPlayerbot.DungeonRunRezHold: the glue read the roster for the rez hold
     // (RezHoldPolicy.h) and the regroup asks it instead of the fixed kPartyRezWaitMs
     // wait on `rezzer`. Off (the default): rezHold false, rezMembers empty, the
@@ -18444,6 +18445,45 @@ inline std::string WipeReturnHeldBy(const Run& r, const Facts& f, std::uint32_t 
     return "the live hostiles";
 }
 
+// #968 r5: every point the full wipe's return may land on, in the search's order (WipeReturnTarget): the reached points
+// from the newest back to the run's start step (plain move points, dry, never past a direct step), then the leg's
+// start and the run's start point (WipeReturnTarget's fallbacks, the later first). Each appears once.
+inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& f)
+{
+    std::vector<std::size_t> out;
+    std::size_t const last = WipeReturnReached(r);
+    if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return out;
+    auto add = [&](std::size_t i)
+    {
+        if (i != static_cast<std::size_t>(-1) && std::find(out.begin(), out.end(), i) == out.end())
+            out.push_back(i);
+    };
+    for (std::size_t j = last + 1; j-- > r.startStep;)
+    {
+        const PlanStep& p = r.plan->steps[j];
+        if (p.kind == PlanStepKind::MoveDirect)
+            break;
+        if (p.kind != PlanStepKind::Move || PointInLiquid(&f, p.x, p.y, p.z))
+            continue;
+        add(j);
+    }
+    std::size_t runStart = static_cast<std::size_t>(-1);
+    for (std::size_t i = r.startStep; i < last && i < r.plan->steps.size(); ++i)
+        if (IsRunMovePoint(r, i))
+        {
+            runStart = i;
+            break;
+        }
+    std::size_t const legStart = WipeReturnLegStart(r);
+    bool const runFirst = runStart != static_cast<std::size_t>(-1) &&
+        (legStart == static_cast<std::size_t>(-1) || runStart > legStart);
+    for (std::size_t const c : runFirst ? std::vector<std::size_t>{runStart, legStart} : std::vector<std::size_t>{legStart, runStart})
+        if (c == static_cast<std::size_t>(-1) || c < last)
+            add(c);
+    return out;
+}
+
 // Why the full wipe's return cannot go now, and whether a wait can clear it: every early return of
 // WipeReturnRescue is one of these, so a live run names the cause in its events.
 inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
@@ -18517,8 +18557,11 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
         out.waits = true;
         // #968 r4: a candidate held only by a plan pack's outline is read live, one a tick in turn: the next tick judges
         // it on that read (PointNearLivePack's wipe rule), so a pack whose units are not there no longer holds it.
-        if (!r.wipeReturnTried.empty())
-            RequestRescueScan(r, r.wipeReturnTried[r.wipeReturnReadTurn++ % r.wipeReturnTried.size()]);
+        // #968 r5: the turn runs over EVERY candidate of the search (WipeReturnCandidates: the reached points back to the
+        // run's start and both fallbacks), not only the capped trace of the held ones.
+        std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+        if (!all.empty())
+            RequestRescueScan(r, all[r.wipeReturnReadTurn++ % all.size()]);
         return out;
     }
     if (FirstUncrossedDirect(r) != static_cast<std::size_t>(-1))
@@ -30300,7 +30343,9 @@ inline bool PartyAllDead(const Facts& f)
 // resurrector at the wipe level owes the wipe's return, whatever the survivors' attackers say.
 inline bool NearWipeLeadLost(const Facts& f)
 {
-    return !f.leadAlive && f.total > 0 && f.alive > 0 && !f.rezzer && !f.raid.on && !LivingPlayer(f) &&
+    // A resurrector alive counts in or out of combat (Facts::rezzerAlive): the quiet view may drop a combat no unit
+    // fights in (unattackable, unengaged, a returning member's), and a priest held there can still raise the lead bot.
+    return !f.leadAlive && f.total > 0 && f.alive > 0 && !f.rezzer && !f.rezzerAlive && !f.raid.on && !LivingPlayer(f) &&
         WipeLevel(f, PartyDead(f));
 }
 
