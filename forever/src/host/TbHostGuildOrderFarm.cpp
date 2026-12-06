@@ -1,4 +1,5 @@
 #include "host/TbHostGuildOrderFarm.h"
+#include "host/TbHostGuildOrderFarmPure.h"
 
 #include "host/TbEngineBrain.h"
 #include "host/TbHostGuildOrderDrop.h"
@@ -33,7 +34,9 @@
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Log.h"
+#include "Maps/Map.h"
 #include "Maps/TerrainMgr.h"
+#include "Pools/PoolMgr.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "SharedDefines.h"
@@ -67,6 +70,8 @@ struct FarmPoint
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    // The gameobject spawn row of a herb or ore node; 0 for a creature point.
+    uint32_t spawnId = 0;
 };
 
 // One herb or ore node template: the item each loot row can yield and what
@@ -103,6 +108,19 @@ bool InGuardedHostileTown(Player* bot, uint32_t mapId, float x, float y, float z
         return false;
     return TortoiseBots::engine::AvoidHostileTowns() &&
         TortoiseBots::engine::IsGuardedHostileTownFor(bot, mapId, x, y, z, kHostileTownPointYd);
+}
+
+// Pool membership and respawn times live on the map, not in its loaded grids,
+// so this answers for a node whose grid is unloaded. A point on another map
+// says nothing about this map's pools, so it stays eligible.
+bool NodePointLive(Map* map, FarmPoint const& point)
+{
+    if (point.spawnId == 0 || !map || map->GetId() != point.mapId)
+        return true;
+    bool const pooled = sPoolMgr->IsPartOfAPool<GameObject>(point.spawnId) != 0;
+    bool const pooledSpawned = !pooled || map->GetPoolData().IsSpawnedObject<GameObject>(point.spawnId);
+    return tbhost::guild_order_farm::FarmNodeLive(point.spawnId, pooled, pooledSpawned,
+        std::int64_t(map->GetGORespawnTime(point.spawnId)), std::int64_t(GameTime::GetGameTime()));
 }
 
 uint64_t CellKey(uint32_t mapId, float x, float y, float cellYd)
@@ -871,7 +889,7 @@ void BuildGuildOrderSourceIndex()
     std::unordered_set<uint32_t> const instanceAreas = InstanceAreaIds();
     uint32_t points = 0;
 
-    auto noteSpawn = [&](int32_t entry, AsyncGuidPosition& point, AreaTableEntry const* area) -> bool
+    auto noteSpawn = [&](int32_t entry, AsyncGuidPosition& point, AreaTableEntry const* area, uint32_t spawnId) -> bool
     {
         // ForeverCore's WorldPosition carries an AreaTable id (TerrainInfo::GetAreaId),
         // not the classic area *bit* a stored fish row uses.
@@ -930,6 +948,7 @@ void BuildGuildOrderSourceIndex()
         farmPoint.x = point.getX();
         farmPoint.y = point.getY();
         farmPoint.z = point.getZ();
+        farmPoint.spawnId = spawnId;
         index.pointsByEntryZone[entry][zoneId].push_back(farmPoint);
         ++points;
         return true;
@@ -949,7 +968,7 @@ void BuildGuildOrderSourceIndex()
         point.FetchArea();
 
         uint32_t const areaId = uint32_t(point.GetAreaFlag());
-        noteSpawn(-int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr);
+        noteSpawn(-int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr, spawnId);
     }
 
     // Creature spawns for the skin and drop sources: one zone slice per
@@ -970,7 +989,7 @@ void BuildGuildOrderSourceIndex()
         point.FetchArea();
 
         uint32_t const areaId = uint32_t(point.GetAreaFlag());
-        if (!noteSpawn(int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr))
+        if (!noteSpawn(int32_t(data.id), point, areaId ? sAreaTableStore.LookupEntry(areaId) : nullptr, 0))
             continue;
         // A creature can be both a skin and a drop source; the point is one
         // walk either way.
@@ -2305,6 +2324,26 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
 
     if (trip.pointIndex >= trip.points.size())
     {
+        // A node whose pool member or respawn is elsewhere stands empty; a
+        // walk there is wasted. Skin and drop points carry no node spawn id
+        // and stay eligible. With no live node in the zone, fall back to every
+        // point rather than leaving the zone unwalked.
+        Map* const map = bot->GetMap();
+        std::vector<char> live(trip.points.size(), 1);
+        uint32_t nodeCount = 0;
+        uint32_t liveCount = 0;
+        for (size_t i = 0; i < trip.points.size(); ++i)
+            if (trip.points[i].spawnId != 0)
+            {
+                ++nodeCount;
+                live[i] = NodePointLive(map, trip.points[i]) ? 1 : 0;
+                liveCount += live[i];
+            }
+        bool const onlyLive = nodeCount > 0 && liveCount > 0;
+        if (nodeCount > 0)
+            TC_LOG_INFO("tortoisebots", "[W9] live-nodes bot={} item={} zone={} live={} total={}",
+                bot->GetName(), itemId, zoneId, liveCount, uint32_t(trip.points.size()));
+
         size_t best = size_t(-1);
         // A spot where the bot keeps dying is left out while the death memory
         // holds it; with every spot there, the search below still picks one.
@@ -2316,7 +2355,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         float bestScore = -1.0f;
         for (size_t i = 0; i < trip.points.size(); ++i)
         {
-            if (trip.tried.count(i))
+            if ((onlyLive && !live[i]) || trip.tried.count(i))
                 continue;
             FarmPoint const& point = trip.points[i];
             if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
@@ -2354,6 +2393,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             float nearestSq = -1.0f;
             for (size_t i = 0; i < trip.points.size(); ++i)
             {
+                if (onlyLive && !live[i])
+                    continue;
                 FarmPoint const& point = trip.points[i];
                 if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
                     continue;
@@ -2372,6 +2413,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 float farthestSq = -1.0f;
                 for (size_t i = 0; i < trip.points.size(); ++i)
                 {
+                    if (onlyLive && !live[i])
+                        continue;
                     FarmPoint const& point = trip.points[i];
                     if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
                         continue;
