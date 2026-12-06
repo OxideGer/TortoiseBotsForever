@@ -222,7 +222,7 @@ so `.tb spec` must come first (or `reset talents` + `.tb talents`); the kits' pr
 weapon skill (`.tb learn` 1180 / 5011); a masterless tank has no engine (`.tb master party` first); loot filled the tank's
 bags below the 12 free slots a run start needs (two bags each).
 
-**Zul'Farrak: first live run (2026-12-06, forever-test1, TBF #928).** 90 minutes from step 0 to step 177 of 312 (83 pulls
+**Zul'Farrak: first live run (2026-12-06, a test server, TBF #928).** 90 minutes from step 0 to step 177 of 312 (83 pulls
 planned, 47 done): it stopped three times in leg 9 and once in leg 11, all plan rows. Leg 9's 27 opening rows ran a route
 over ground with no navmesh (`no walkable path toward 1718.4 1431.2`, then `unreachable` on every hop); the way back from the
 north pulls crossed the pool (`crosses or ends in liquid`); the gong row asked for the Mallet of Zul'Farrak (item 9240),

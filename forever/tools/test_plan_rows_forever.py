@@ -748,7 +748,7 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     return ''
 
 
-# TBF #928: the first live Zul'Farrak run (forever-test1, 2026-12-06) and what its migration fixes.
+# TBF #928: the first live Zul'Farrak run (a test server, 2026-12-06) and what its migration fixes.
 ZF_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_zulfarrak_leg9_fix.sql')
 ZF_LONG_HOP_YD = 60.0          # DungeonPlanPolicy.h CountLongHops: kLongHopYd of the loader's warning
 ZF_USE_REACH_YD = 5.0          # INTERACTION_DISTANCE 5.5 minus kInteractMargin 0.5 (RemoteCommanderTasks.h)
@@ -873,7 +873,7 @@ def test_zulfarrak_leg9_and_chest_fix():
     return problems
 
 
-# TBF #953: the third live Zul'Farrak run (forever-test5, 2026-12-06) and the stairs migration.
+# TBF #953: the third live Zul'Farrak run (a test server, 2026-12-06) and the stairs migration.
 ZF_STAIRS = os.path.join(ROOT, 'sql', 'world', '2026_12_06_02_tortoisebots_plan_zulfarrak_stairs_fix.sql')
 ZF_MESH_POINTS = os.path.join(ROOT, 'data', 'zulfarrak-mesh-points.tsv')
 ZF_MESH_MAX_YD = 5.0           # the run refuses a move whose path ends farther than this from its point (off-mesh)

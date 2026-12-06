@@ -1,4 +1,4 @@
--- zulfarrak: the two stairs pauses of the third live run (TBF #953, forever-test5, 2026-12-06, plan of #934).
+-- zulfarrak: the two stairs pauses of the third live run (TBF #953, a test server, 2026-12-06, plan of #934).
 --
 -- Leg 12 seq 11 (the stairs path): the move to (1889.094 1244.127 28.903) paused the run "off-mesh: the path ends
 -- more than 5 yd from it". The point sits on the stairs' x and y but 4.73 yd above the mesh: the stairs' floor under that x
