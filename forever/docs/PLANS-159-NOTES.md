@@ -115,25 +115,34 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 854 | 349 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 850 | 335 |
 
-Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 run: two wipes and a back-off pause at run
+Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
-only (48 steps, 28 pulls, 106 units; the plan row, the other legs and `kill_first` stay, and `2026_12_03_98` stays
+only (44 steps, 24 pulls, 92 unit rows; the plan row, the other legs and `kill_first` stay, and `2026_12_03_98` stays
 byte-identical for the regeneration test). Pull group 6 (two Creeping Sludges 12222) and pull group 7 (five) were walked in to
 at 0 yd among neighbours: group 11 stands 12.9 yd from group 6, group 8 16.2 yd from group 7, and groups 6, 11 and 9 27-28 yd
-from it, so one pull took two or three packs. Each sludge pack now has a `pull stand` move 21-23 yd from its nearest sludge
-and 32 yd or more from every unit still alive (points of map 349's navmesh with a walk between consecutive stands, read from
-the Turtle client's mmaps; patroller 12243's lap through the cave, which is not in the plan, passes 10-15 yd from the stands of groups 7, 8 and 9), pulled in the
-order group 6, 11 (it sat on the way back, so it moves up), 7, 8, 9. Group 7 stays one pull of five (its sludges stand 5-12 yd
-apart). Live run 2 (PR #935) passed groups 6 and 11 with no death but wiped twice at group 7: its fight held seven sludges (group 7's
-five and group 8's two, 16-18 yd from its nearest two, inside the 20 yd call-for-help ring, so they wake together in either pull
-order) and three of the first five deaths stood 2.5-9.4 yd from group 8's idle 5 yd Poison Shock pulses. Group 7's stand therefore
-moved from 21.7 yd to group 11's stand (953 -292, cleared ground): 39.4 yd from its nearest sludge, 57.5 yd from group 8's.
-`kill_first` keeps 12222: it only orders the focus within a fight and keeps the entry out of crowd control and of
-deferral; it does not make a pack hit the party at once. Eleven moves are added: five stands, the route points that keep
-every leg-0 move-to-move hop at 60 yd or less (the stand chain ends 105 yd from the old next move) and one that splits the
-102.8 yd hop from the entrance (seq 0 to 6, one of the plan's 32 load warnings; the other 31 are in legs 1-6 and unchanged).
+from it, so one pull took two or three packs. Groups 6 and 11 (it sat on the way back, so it moves up behind group 6) now each
+have a `pull stand` move 21-23 yd from their nearest sludge and 32 yd or more from every unit still alive (points of map 349's
+navmesh with a walk between them; patroller 12243's lap through the cave, which is not in the plan, passes 10-15 yd from the
+cave's later packs). Live run 2 (PR #935) passed both with no death (party minimum 21 % and 35 %) but wiped twice at group 7: its
+fight held seven sludges (group 7's five and group 8's two, 16-18 yd from its nearest two, inside the 20 yd call-for-help ring, so
+they wake together in either pull order; a pull walks the tank only to its pull range and the party fights at the stand, so no
+stand splits them) and three of the first five deaths stood 2.5-9.4 yd from group 8's idle 5 yd Poison Shock pulses. Seven
+elites are a wipe for a level-46 party, so **groups 7 and 8 are not fought**: their pull, stand and unit rows (7) are gone.
+Groups 9 (four 12222) and 10 (three 12220) stand 19.5 yd apart, one more wake group of seven (no pull of three or fewer exists),
+so they are skipped too (7 more unit rows: 106 - 14 = 92). No boss, door or key depends on them and no kept row of any leg is
+within 26.8 yd (3D) of one of the fourteen sludges. The walk goes round them: group 11's stand (953 -292), four `bypass path`
+moves (931 -262, 918 -256, 895.5 -277.3, 906.9 -298.7) and group 12 (926.7 -312.4), each hop a complete walk on the map 349
+navmesh (read with the forever-agent navmesh planner on the test server's mmaps) and each bypass point 26.8 yd or more from
+every skipped sludge. The cave has one link to the rest of leg 0 (and to the floor below), a neck at about 924 -255, and it is
+23.1 yd from group 10's westernmost sludge (932.0 -233.2): no walkable path keeps 25 yd there (the widest crossing on the
+navmesh is about 23 yd), so the 14 yd hop between the first two bypass points passes at that distance, a margin of about a yard
+against the 22 yd wake range of a level-48 creature (20 yd plus the levels above the party). `kill_first` keeps 12222: it only
+orders the focus within a fight and keeps the entry out of crowd control and of deferral; it does not make a pack hit the party
+at once. Eleven moves are added: two stands, the four bypass points and five route points that keep every leg-0 move-to-move hop
+at 60 yd or less (including the 102.8 yd walk in from the entrance, seq 0 to 6, one of the plan's 32 load warnings; the other 31
+are in legs 1-6 and unchanged).
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

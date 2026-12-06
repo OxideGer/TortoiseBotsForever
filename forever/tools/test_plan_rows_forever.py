@@ -746,15 +746,17 @@ MARAUDON_PLAN = '2026_12_03_98_tortoisebots_plan_maraudon_orange.sql'
 
 
 def test_maraudon_orange_sludge_fix():
-    """Issue #929: the Creeping Sludge 12222 pulls of Maraudon (orange) leg 0, each from its own stand.
+    """Issue #929: the Creeping Sludge 12222 packs of Maraudon (orange) leg 0.
 
-    The 2026-12-06 level-46 run wiped twice at run steps 10 and 11 (leg 0 pull groups 6 and 7), which walked in to the
-    pack's centre among neighbours 13-28 yd away. The rows-only migration replaces leg 0's rows: pull groups 6, 11, 7, 8
-    and 9 each get a stand move right before them, 19-25 yd from their nearest sludge and over 30 yd from every unit
-    still alive (group 7, which wakes group 8 with it, stands 36-42 yd out and 50 yd or more from group 8: live run 2
-    of 2026-12-06 wiped there with seven sludges); each pull's radius holds its own units and no other step's; the unit rows are the old ones (only their
-    step numbers move); no leg-0 move-to-move hop is over 60 yd; the plan row (kill_first) stays; the migration replays
-    twice over the old rows with the same result."""
+    The 2026-12-06 level-46 runs wiped at pull groups 6 and 7 (group 7's five sludges wake group 8's two 16-18 yd away, inside
+    the 20 yd call-for-help ring: seven elites in one fight, from any stand; groups 9 and 10 stand 19.5 yd apart and wake as
+    one more pack of seven). The rows-only migration replaces leg 0's rows: pull groups 6 and 11 each get a stand move right
+    before them, 19-25 yd from their nearest sludge and over 30 yd from every unit still alive, and pull groups 7, 8, 9 and 10
+    are NOT fought: their pull, stand and unit rows are gone (106 - 14 = 92 unit rows) and the walk goes round them on four
+    bypass moves that stay 25 yd or more from each of their fourteen sludges (the navmesh's one neck is 23 yd from group 10,
+    no path keeps 25 there: the migration's header says so); every kept row of every leg is 25 yd or more from them in 3D;
+    each pull's radius holds its own units and no other step's; the unit rows are the old ones; no leg-0 move-to-move hop is
+    over 60 yd; the plan row (kill_first) stays; the migration replays twice over the old rows with the same result."""
     import sqlite3
     path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGE_FIX)
     old_path = os.path.join(ROOT, 'sql', 'world', MARAUDON_PLAN)
@@ -789,11 +791,19 @@ def test_maraudon_orange_sludge_fix():
     # The old leg 0, to compare the unit rows and the kept steps.
     old_steps = {int(s['seq']): s for s in O['ai_dungeon_step'][1] if int(s['leg']) == 0}
     old_units = [u for u in O['ai_dungeon_step_unit'][1] if int(u['leg']) == 0]
-    if len(new_units) != len(old_units):
-        errors.append(f'{len(new_units)} unit rows, the plan had {len(old_units)}')
-
     def unit_key(u):
         return (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3), u['role'])
+
+    # Pull groups 7, 8, 9 and 10 are skipped: their fourteen sludges stay asleep, their rows are gone.
+    skip_comments = ('pull group 7', 'pull group 8', 'pull group 9', 'pull group 10')
+    skipped = [u for u in old_units if str(old_steps[int(u['seq'])]['comment']) in skip_comments]
+    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 92:
+        errors.append(f'{len(new_units)} unit rows (want 92 = {len(old_units)} - {len(skipped)}, the plan had 106 and 14 skipped)')
+    skip_pos = [pos(u) for u in skipped]
+    if any(str(s['comment']) in skip_comments for s in new_steps.values()):
+        errors.append('a skipped pull group (7, 8, 9, 10) still has a pull row')
+    if {unit_key(u) for u in skipped} & {unit_key(u) for u in new_units}:
+        errors.append('a skipped sludge still has a unit row')
 
     old_by_comment = {}
     for u in old_units:
@@ -813,12 +823,15 @@ def test_maraudon_orange_sludge_fix():
     row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
                      pos(s), int(s['flags']), int(s['item']))
     if sorted(row(s) for s in new_steps.values() if s['kind'] != 'move') != \
-            sorted(row(s) for s in old_steps.values() if s['kind'] != 'move'):
-        errors.append('a pull or boss row of leg 0 changed (the rows keep their radius, entries and point)')
+            sorted(row(s) for s in old_steps.values() if s['kind'] != 'move' and str(s['comment']) not in skip_comments):
+        errors.append('a pull or boss row of leg 0 changed (the rows keep their radius, entries and point; groups 7-10 are gone)')
     added = [s for s in new_steps.values() if s['kind'] == 'move' and
              not any(row(s) == row(o) for o in old_steps.values())]
-    if len(new_steps) - len(old_steps) != 11 or len(added) != 11:
-        errors.append(f'{len(new_steps) - len(old_steps)} rows added, {len(added)} of them new moves (want 11)')
+    # The old leg 0 less the four skipped pull rows, plus eleven new moves: two stands (groups 6 and 11), four bypass moves and
+    # five route points (the entrance split and the way to the stands).
+    if len(new_steps) != len(old_steps) - len(skip_comments) + 11 or len(added) != 11:
+        errors.append(f'{len(new_steps)} steps from {len(old_steps)} less {len(skip_comments)} skipped pulls, {len(added)} of the new rows '
+                      'are new moves (want 11 added, 44 steps)')
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
     prev = None
@@ -829,10 +842,11 @@ def test_maraudon_orange_sludge_fix():
                 errors.append(f'move seq {q} is {math.dist(pos(prev), pos(s)):.1f} yd from the move before it')
             prev = s
 
-    # The sludge pulls: a stand right before, 19-25 yd from the nearest own sludge, over 30 yd from every live unit.
+    # The sludge pulls kept (groups 6 and 11): a stand right before, 19-25 yd from the nearest own sludge, over 30 yd from every
+    # live unit (the later packs, the skipped sludges and every other leg's).
     spawns, _ = P.read_spawns(349)
     other_legs_units = [pos(u) for u in O['ai_dungeon_step_unit'][1] if int(u['leg']) != 0]
-    order = ['pull group 6', 'pull group 11', 'pull group 7', 'pull group 8', 'pull group 9']
+    order = ['pull group 6', 'pull group 11']
     keys = []
     for comment in order:
         found = [q for q, s in new_steps.items() if s['kind'] == 'pull' and str(s['comment']) == comment]
@@ -840,8 +854,8 @@ def test_maraudon_orange_sludge_fix():
             errors.append(f'{comment}: {len(found)} rows, not one')
             continue
         keys.append(found[0])
-    if len(keys) != 5 or keys != sorted(keys):
-        errors.append('the sludge pulls are not in the order groups 6, 11, 7, 8, 9')
+    if len(keys) != 2 or keys != sorted(keys):
+        errors.append('the sludge pulls are not in the order groups 6, 11')
         keys = []
     for q in keys:
         pull = new_steps[q]
@@ -861,30 +875,41 @@ def test_maraudon_orange_sludge_fix():
             errors.append(f'{pull["comment"]} has no pull stand right before it')
             continue
         nearest = min(math.dist(pos(stand), pos(u)) for u in own)
-        # Group 7 is the five-sludge pack with group 8's two 16-18 yd from its nearest two (inside the 20 yd call-for-help
-        # ring: they wake together, live run 2 of 2026-12-06 wiped there with seven sludges): its stand is the far one.
-        lo, hi = (36.0, 42.0) if pull['comment'] == 'pull group 7' else (19.0, 25.0)
-        if not lo <= nearest <= hi:
-            errors.append(f'{pull["comment"]}: the stand is {nearest:.1f} yd from its nearest sludge (want {lo:.0f}-{hi:.0f})')
-        later = [pos(u) for k, us in by_new.items() if k > q for u in us] + other_legs_units
+        if not 19.0 <= nearest <= 25.0:
+            errors.append(f'{pull["comment"]}: the stand is {nearest:.1f} yd from its nearest sludge (want 19-25)')
+        later = [pos(u) for k, us in by_new.items() if k > q for u in us] + skip_pos + other_legs_units
         live = min(math.dist(pos(stand), p) for p in later)
         if live <= 30.0:
             errors.append(f'{pull["comment"]}: the stand is {live:.1f} yd from the next live pack')
+    if keys and keys[1] != keys[0] + 2:
+        errors.append('pull group 11 does not follow pull group 6')
+    # The skipped sludges stay asleep: the bypass moves right after pull group 11 (up to the next pull) are 25 yd or more from
+    # every one of them in 3D, so is every other kept row of this leg and of every other leg, and no kept pull's radius reaches one.
     if keys:
-        if len(by_new[keys[2]]) != 5:
-            errors.append('pull group 7 is not the five-sludge pack (one pull)')
-        if keys[1] != keys[0] + 2:
-            errors.append('pull group 11 does not follow pull group 6')
-        # The wake pair: group 8's nearest sludge to group 7 is inside the call-for-help ring (so group 7's stand is the far
-        # one, 50 yd or more from group 8), and it is group 11's stand (cleared ground).
-        pair = min(math.dist(pos(a), pos(b)) for a in by_new[keys[2]] for b in by_new[keys[3]])
-        if not 15.0 <= pair <= 20.0:
-            errors.append(f'group 7 and group 8 are {pair:.1f} yd apart (the stand rule above assumes 15-20)')
-        far8 = min(math.dist(pos(new_steps[keys[2] - 1]), pos(u)) for u in by_new[keys[3]])
-        if far8 < 50.0:
-            errors.append(f'group 7\'s stand is {far8:.1f} yd from group 8 (want 50 or more)')
-        if pos(new_steps[keys[2] - 1]) != pos(new_steps[keys[1] - 1]):
-            errors.append('pull group 7 does not stand at group 11\'s stand (953 -292, the cleared ground)')
+        bypass = []
+        for q in range(keys[1] + 1, len(new_steps)):
+            if new_steps[q]['kind'] != 'move' or str(new_steps[q]['comment']) != 'bypass path':
+                break
+            bypass.append(q)
+        if len(bypass) != 4 or new_steps.get(keys[1] + 1 + len(bypass), {}).get('comment') != 'pull group 12':
+            errors.append(f'{len(bypass)} bypass moves after pull group 11, then {new_steps.get(keys[1] + 1 + len(bypass), {}).get("comment")} '
+                          '(want four, then pull group 12)')
+        for q in bypass:
+            near = min(math.dist(pos(new_steps[q]), p) for p in skip_pos)
+            if near < 25.0:
+                errors.append(f'bypass move seq {q} is {near:.1f} yd from a skipped sludge (want 25 or more)')
+    for q, s in new_steps.items():
+        near = min(math.dist(pos(s), p) for p in skip_pos)
+        if near < 25.0:
+            errors.append(f'leg 0 seq {q} ({s["comment"]}) is {near:.1f} yd from a skipped sludge')
+        if s['kind'] == 'pull' and near <= float(s['radius']):
+            errors.append(f'leg 0 seq {q} ({s["comment"]}) pulls a skipped sludge')
+    for s in O['ai_dungeon_step'][1]:
+        if int(s['leg']) != 0 and min(math.dist(pos(s), p) for p in skip_pos) < 25.0:
+            errors.append(f'leg {s["leg"]} seq {s["seq"]} is within 25 yd of a skipped sludge')
+    for p in skip_pos:
+        if not any(math.dist(p, (float(sp['x']), float(sp['y']), float(sp['z']))) < 0.01 for sp in spawns):
+            errors.append(f'a skipped sludge at {p} is not a spawn of map 349')
     # Every spawn the units name is a real spawn of map 349.
     spawn_keys = {(int(sp['entry']), round(float(sp['x']), 3), round(float(sp['y']), 3), round(float(sp['z']), 3))
                   for sp in spawns}
@@ -912,7 +937,7 @@ def test_maraudon_orange_sludge_fix():
         rest_units = "SELECT * FROM ai_dungeon_step_unit WHERE leg <> 0 OR plan <> 'maraudon_orange' ORDER BY 1,2,3,4"
         other_steps, other_units = db.execute(rest_steps).fetchall(), db.execute(rest_units).fetchall()
         sql = text.replace('START TRANSACTION;', 'BEGIN;')
-        want = (len(old_steps) + 11, len(old_units))
+        want = (len(new_steps), len(new_units))
         for run in (1, 2):
             db.executescript(sql)
             got = (db.execute("SELECT COUNT(*) FROM ai_dungeon_step WHERE plan = 'maraudon_orange' AND leg = 0"

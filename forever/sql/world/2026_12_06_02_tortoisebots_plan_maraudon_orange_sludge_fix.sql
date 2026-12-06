@@ -1,31 +1,30 @@
--- Maraudon (orange) plan, leg 0: the Creeping Sludge 12222 pulls (issue #929, the 2026-12-06 level-46 live run).
--- The run wiped twice and was backed off at run steps 10 and 11 (leg 0 seq 9 and 10: pull groups 6 and 7) and ended at step 12.
--- Both pulls walked in to the pack's own centre (0 yd) among neighbours: pull group 6 (two sludges) has group 11's two 12.9 yd
---   away, pull group 7 (five sludges) has group 8's two 16.2 yd away and groups 6, 11 and 9 27-28 yd away, so one pull took
---   two or three packs.
--- Now each sludge pack is pulled from its own stand 21-23 yd from its nearest sludge and 32 yd or more from every pack still
---   alive, in the order group 6, 11, 7, 8, 9 (group 11 stood on the way back, 13 yd from group 6; it is pulled right after
---   group 6). Group 7 stays one pull of five: its sludges stand 5-12 yd apart. The stands are points of map 349's navmesh
---   (a walk exists between consecutive stands); they are not walked live yet.
--- Live run 2 (2026-12-06, PR #935 round 1): groups 6 and 11 (two sludges each) passed with no death (party minimum 21 % and
---   35 %), but pull group 7 (run step 15; the run's step index is the leg 0 seq) wiped twice. Its fight named seven sludges
---   (group 7's five and group 8's two), and three of the first five deaths stood 2.5-9.4 yd from group 8's two sludges (the
---   fourth 11.6 yd; their 5 yd Poison Shock pulses while they idle and the bots' keep-out is 8 yd). Group 8's sludges are
---   16-18 yd from group 7's nearest two, inside the 20 yd call-for-help ring, so groups 7 and 8 wake together whichever is
---   pulled first, and neither an order nor a radius splits them: seven sludges is the pack. What the rows can change is
---   where the party stands for it, so group 7's stand moves from 21.7 yd (42 yd from group 8) to the cleared ground at
---   953 -292 (group 11's stand, a navmesh point): 39.4 yd from group 7's nearest sludge and 57.5 yd from group 8's. The
---   sludges creep at 2 yd/s and need about 20 s to arrive, group 8's two about 9 s behind group 7's five, the party fights
---   over ground with no live pack on it, and the way back from the sludges' 8 yd keep-out runs south over the cleared route
---   instead of toward group 8. Group 8's stand and pull stay: that pack comes to this fight and dies in it, or it stays
---   asleep and its own pull takes its two sludges alone.
--- Route points (a move row at a dead pack's centre, after its pull) keep every move-to-move hop of leg 0 at 60 yd or less:
---   the stand chain ends 105 yd from the old next move (994.1 -343.2), and the walk in from the entrance was 102.8 yd (seq 0
---   to 6, one of the 32 plan load warnings).
+-- Maraudon (orange) plan, leg 0: the Creeping Sludge 12222 packs (issue #929, the 2026-12-06 level-46 live runs).
+-- Live run 1 wiped twice and was backed off at run steps 10 and 11 (leg 0 seq 9 and 10: pull groups 6 and 7) and ended at
+--   step 12: both pulls walked in to the pack's own centre (0 yd) among neighbours (group 6 has group 11's two sludges 12.9 yd
+--   away, group 7's five have group 8's two 16.2 yd away and groups 6, 11 and 9 27-28 yd away).
+-- Pull groups 6 and 11 (two sludges each) are now pulled from a stand 21-23 yd from their nearest sludge and 32 yd or more from
+--   every pack still alive, in the order 6, 11 (group 11 stood on the way back, 13 yd from group 6, so it moves up). Live run 2
+--   (PR #935 round 1) passed both with no death (party minimum 21 % and 35 %).
+-- Groups 7 (five sludges), 8 (two), 9 (four) and 10 (three 12220) are NOT fought any more. Live run 2 wiped twice at group 7:
+--   its fight named seven sludges (group 7's five and group 8's two, which stand 16-18 yd from its nearest two, inside the 20 yd
+--   call-for-help ring, so they wake together whichever is pulled first, and a pull walks the tank only to its pull range and
+--   fights at the stand), and three of the first five deaths stood 2.5-9.4 yd from group 8's idle 5 yd Poison Shock pulses.
+--   Seven elites are a wipe for a level-46 party from any stand, so their pull, stand and unit rows are gone. Groups 9 and 10
+--   stand 19.5 yd apart (one wake group of seven: no pull of three or fewer exists), so they are skipped the same way. No boss,
+--   door or key depends on them, and no kept row of any leg stands within 26.8 yd (3D) of one of the fourteen sludges.
+-- The walk goes round them on the western path: the stand of group 11 (953 -292), then four bypass points (931 -262, 918 -256,
+--   895.5 -277.3, 906.9 -298.7: map 349 navmesh points with a complete walk between each pair) to group 12 (926.7 -312.4). Every
+--   one of the bypass points is 26.8 yd or more from each skipped sludge. The cave's only link to the rest of leg 0 and the floor
+--   below is a neck at about 924 -255 that is 23.1 yd from group 10's westernmost sludge (932.0 -233.2): no walkable path keeps
+--   25 yd there (the best crossing on the navmesh is about 23 yd), so the one 14 yd hop between the first two bypass points
+--   passes at that distance (a pack wakes when a party member stands within 20 yd plus the levels its creatures stand above the
+--   party: 22 yd for level 48 creatures against a level-46 party, so the crossing is a margin of about a yard).
+-- Route points keep every move-to-move hop of leg 0 at 60 yd or less (the walk in from the entrance was 102.8 yd, seq 0 to 6,
+--   one of the 32 plan load warnings).
 -- kill_first (12217,12219,12222) is not touched: it only orders the focus within a fight and keeps those entries out of crowd
 --   control and of deferral; it does not make a pack hit the party at once.
 -- Rows of leg 0 only: the plan row, the other legs and the bosses of 2026_12_03_98_tortoisebots_plan_maraudon_orange.sql stay.
--- maraudon_orange leg 0: 48 steps, 28 pull groups, 106 unit rows
+-- maraudon_orange leg 0: 44 steps, 24 pull groups, 92 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
@@ -44,40 +43,36 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('maraudon_orange', 0, 11, 'pull', 0, 952.330, -282.610, -45.710, 5.000, 0, 0, 0, 0, '12222', 'pull group 6'),
 ('maraudon_orange', 0, 12, 'move', 0, 953.000, -292.000, -45.530, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 13, 'pull', 0, 940.160, -268.980, -45.750, 5.000, 0, 0, 0, 0, '12222', 'pull group 11'),
-('maraudon_orange', 0, 14, 'move', 0, 953.000, -292.000, -45.530, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('maraudon_orange', 0, 15, 'pull', 0, 969.810, -250.900, -48.790, 11.400, 0, 0, 0, 0, '12222', 'pull group 7'),
-('maraudon_orange', 0, 16, 'move', 0, 976.000, -266.000, -45.460, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('maraudon_orange', 0, 17, 'pull', 0, 991.370, -250.370, -45.630, 5.000, 0, 0, 0, 0, '12222', 'pull group 8'),
-('maraudon_orange', 0, 18, 'move', 0, 968.000, -242.000, -48.880, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('maraudon_orange', 0, 19, 'pull', 0, 961.070, -217.170, -46.660, 6.700, 0, 0, 0, 0, '12222', 'pull group 9'),
-('maraudon_orange', 0, 20, 'pull', 0, 935.760, -231.030, -46.470, 5.900, 0, 0, 0, 0, '12220', 'pull group 10'),
-('maraudon_orange', 0, 21, 'move', 0, 940.160, -268.980, -45.750, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 22, 'pull', 0, 926.690, -312.430, -49.710, 5.000, 0, 0, 0, 0, '12219', 'pull group 12'),
-('maraudon_orange', 0, 23, 'move', 0, 926.690, -312.430, -49.710, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 24, 'pull', 0, 905.400, -335.440, -49.670, 6.000, 0, 0, 0, 0, '11793', 'pull group 13'),
-('maraudon_orange', 0, 25, 'pull', 0, 917.640, -337.310, -49.370, 5.900, 0, 0, 0, 0, '12220', 'pull group 14'),
-('maraudon_orange', 0, 26, 'move', 0, 917.640, -337.310, -49.370, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 27, 'pull', 0, 930.640, -368.680, -50.430, 16.600, 0, 0, 0, 0, '12218,13533', 'pull group 15'),
-('maraudon_orange', 0, 28, 'move', 0, 930.640, -368.680, -50.430, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 29, 'pull', 0, 963.770, -379.930, -49.810, 19.500, 0, 0, 0, 0, '12218', 'pull group 16'),
-('maraudon_orange', 0, 30, 'move', 0, 963.770, -379.930, -49.810, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 31, 'pull', 0, 987.310, -378.270, -50.000, 5.300, 0, 0, 0, 0, '12220', 'pull group 17'),
-('maraudon_orange', 0, 32, 'move', 0, 994.133, -343.200, -58.795, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 33, 'move', 0, 994.400, -342.133, -59.595, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 34, 'move', 0, 997.600, -334.400, -64.128, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 35, 'move', 0, 1005.333, -320.000, -69.728, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 36, 'move', 0, 1007.200, -317.600, -70.261, 0.000, 0, 0, 0, 0, '', 'approach path'),
-('maraudon_orange', 0, 37, 'pull', 0, 1028.530, -299.190, -71.830, 5.000, 0, 0, 0, 0, '12220', 'pull group 18'),
-('maraudon_orange', 0, 38, 'pull', 0, 1071.840, -312.370, -72.480, 5.100, 0, 0, 0, 0, '12220', 'pull group 19'),
-('maraudon_orange', 0, 39, 'pull', 0, 1070.060, -269.910, -72.920, 18.100, 0, 0, 0, 0, '12218', 'pull group 20'),
-('maraudon_orange', 0, 40, 'pull', 0, 1035.690, -245.630, -72.250, 16.100, 0, 0, 0, 0, '12218', 'pull group 21'),
-('maraudon_orange', 0, 41, 'pull', 0, 1001.870, -216.370, -67.370, 5.000, 0, 0, 0, 0, '12219', 'pull group 22'),
-('maraudon_orange', 0, 42, 'pull', 0, 984.390, -182.770, -67.900, 7.900, 0, 0, 0, 0, '12219', 'pull group 23'),
-('maraudon_orange', 0, 43, 'pull', 0, 1002.370, -198.140, -67.540, 6.500, 0, 0, 0, 0, '12220', 'pull group 24'),
-('maraudon_orange', 0, 44, 'pull', 0, 1064.300, -222.720, -72.540, 15.100, 0, 0, 0, 0, '12218', 'pull group 25'),
-('maraudon_orange', 0, 45, 'pull', 0, 1097.250, -251.020, -74.920, 19.000, 0, 0, 0, 0, '12218', 'pull group 26'),
-('maraudon_orange', 0, 46, 'pull', 0, 1095.830, -206.170, -74.710, 15.800, 0, 0, 0, 0, '12218', 'pull group 27'),
-('maraudon_orange', 0, 47, 'boss', 13282, 1130.400, -191.342, -80.001, 0.000, 0, 0, 0, 0, '', 'boss');
+('maraudon_orange', 0, 14, 'move', 0, 931.000, -262.000, -45.840, 0.000, 0, 0, 0, 0, '', 'bypass path'),
+('maraudon_orange', 0, 15, 'move', 0, 918.000, -256.000, -46.260, 0.000, 0, 0, 0, 0, '', 'bypass path'),
+('maraudon_orange', 0, 16, 'move', 0, 895.500, -277.300, -45.730, 0.000, 0, 0, 0, 0, '', 'bypass path'),
+('maraudon_orange', 0, 17, 'move', 0, 906.900, -298.700, -49.720, 0.000, 0, 0, 0, 0, '', 'bypass path'),
+('maraudon_orange', 0, 18, 'pull', 0, 926.690, -312.430, -49.710, 5.000, 0, 0, 0, 0, '12219', 'pull group 12'),
+('maraudon_orange', 0, 19, 'move', 0, 926.690, -312.430, -49.710, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 20, 'pull', 0, 905.400, -335.440, -49.670, 6.000, 0, 0, 0, 0, '11793', 'pull group 13'),
+('maraudon_orange', 0, 21, 'pull', 0, 917.640, -337.310, -49.370, 5.900, 0, 0, 0, 0, '12220', 'pull group 14'),
+('maraudon_orange', 0, 22, 'move', 0, 917.640, -337.310, -49.370, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 23, 'pull', 0, 930.640, -368.680, -50.430, 16.600, 0, 0, 0, 0, '12218,13533', 'pull group 15'),
+('maraudon_orange', 0, 24, 'move', 0, 930.640, -368.680, -50.430, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 25, 'pull', 0, 963.770, -379.930, -49.810, 19.500, 0, 0, 0, 0, '12218', 'pull group 16'),
+('maraudon_orange', 0, 26, 'move', 0, 963.770, -379.930, -49.810, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 27, 'pull', 0, 987.310, -378.270, -50.000, 5.300, 0, 0, 0, 0, '12220', 'pull group 17'),
+('maraudon_orange', 0, 28, 'move', 0, 994.133, -343.200, -58.795, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 29, 'move', 0, 994.400, -342.133, -59.595, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 30, 'move', 0, 997.600, -334.400, -64.128, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 31, 'move', 0, 1005.333, -320.000, -69.728, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 32, 'move', 0, 1007.200, -317.600, -70.261, 0.000, 0, 0, 0, 0, '', 'approach path'),
+('maraudon_orange', 0, 33, 'pull', 0, 1028.530, -299.190, -71.830, 5.000, 0, 0, 0, 0, '12220', 'pull group 18'),
+('maraudon_orange', 0, 34, 'pull', 0, 1071.840, -312.370, -72.480, 5.100, 0, 0, 0, 0, '12220', 'pull group 19'),
+('maraudon_orange', 0, 35, 'pull', 0, 1070.060, -269.910, -72.920, 18.100, 0, 0, 0, 0, '12218', 'pull group 20'),
+('maraudon_orange', 0, 36, 'pull', 0, 1035.690, -245.630, -72.250, 16.100, 0, 0, 0, 0, '12218', 'pull group 21'),
+('maraudon_orange', 0, 37, 'pull', 0, 1001.870, -216.370, -67.370, 5.000, 0, 0, 0, 0, '12219', 'pull group 22'),
+('maraudon_orange', 0, 38, 'pull', 0, 984.390, -182.770, -67.900, 7.900, 0, 0, 0, 0, '12219', 'pull group 23'),
+('maraudon_orange', 0, 39, 'pull', 0, 1002.370, -198.140, -67.540, 6.500, 0, 0, 0, 0, '12220', 'pull group 24'),
+('maraudon_orange', 0, 40, 'pull', 0, 1064.300, -222.720, -72.540, 15.100, 0, 0, 0, 0, '12218', 'pull group 25'),
+('maraudon_orange', 0, 41, 'pull', 0, 1097.250, -251.020, -74.920, 19.000, 0, 0, 0, 0, '12218', 'pull group 26'),
+('maraudon_orange', 0, 42, 'pull', 0, 1095.830, -206.170, -74.710, 15.800, 0, 0, 0, 0, '12218', 'pull group 27'),
+('maraudon_orange', 0, 43, 'boss', 13282, 1130.400, -191.342, -80.001, 0.000, 0, 0, 0, 0, '', 'boss');
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
 ('maraudon_orange', 0, 1, 0, 12219, 1062.710, -424.148, -31.573, 'pack', ''),
 ('maraudon_orange', 0, 2, 0, 12219, 1049.320, -379.469, -36.193, 'pack', ''),
@@ -92,97 +87,83 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('maraudon_orange', 0, 11, 1, 12222, 951.876, -286.063, -45.695, 'pack', ''),
 ('maraudon_orange', 0, 13, 0, 12222, 941.602, -272.672, -45.847, 'pack', ''),
 ('maraudon_orange', 0, 13, 1, 12222, 938.721, -265.290, -45.646, 'pack', ''),
-('maraudon_orange', 0, 15, 0, 12222, 973.882, -254.730, -48.754, 'pack', ''),
-('maraudon_orange', 0, 15, 1, 12222, 974.510, -247.362, -48.706, 'pack', ''),
-('maraudon_orange', 0, 15, 2, 12222, 964.469, -254.275, -48.901, 'pack', ''),
-('maraudon_orange', 0, 15, 3, 12222, 966.765, -246.399, -48.793, 'pack', ''),
-('maraudon_orange', 0, 15, 4, 12222, 969.419, -251.714, -48.814, 'pack', ''),
-('maraudon_orange', 0, 17, 0, 12222, 990.719, -248.560, -45.628, 'pack', ''),
-('maraudon_orange', 0, 17, 1, 12222, 992.022, -252.179, -45.628, 'pack', ''),
-('maraudon_orange', 0, 19, 0, 12222, 966.635, -215.979, -46.945, 'pack', ''),
-('maraudon_orange', 0, 19, 1, 12222, 955.871, -218.043, -46.471, 'pack', ''),
-('maraudon_orange', 0, 19, 2, 12222, 959.566, -214.998, -46.471, 'pack', ''),
-('maraudon_orange', 0, 19, 3, 12222, 962.215, -219.668, -46.762, 'pack', ''),
-('maraudon_orange', 0, 20, 0, 12220, 932.047, -233.181, -46.456, 'pack', ''),
-('maraudon_orange', 0, 20, 1, 12220, 936.385, -232.656, -46.477, 'pack', ''),
-('maraudon_orange', 0, 20, 2, 12220, 938.847, -227.259, -46.473, 'pack', ''),
-('maraudon_orange', 0, 22, 0, 12219, 926.689, -312.426, -49.711, 'pack', ''),
-('maraudon_orange', 0, 24, 0, 11793, 904.478, -335.754, -49.760, 'pack', ''),
-('maraudon_orange', 0, 24, 1, 11793, 906.332, -335.134, -49.578, 'pack', ''),
-('maraudon_orange', 0, 25, 0, 12220, 921.980, -335.180, -49.380, 'pack', ''),
-('maraudon_orange', 0, 25, 1, 12220, 915.160, -341.190, -49.530, 'pack', ''),
-('maraudon_orange', 0, 25, 2, 12220, 915.770, -335.570, -49.190, 'pack', ''),
-('maraudon_orange', 0, 25, 3, 13533, 918.644, -355.717, -50.476, 'patrol', ''),
-('maraudon_orange', 0, 27, 0, 12218, 927.379, -362.999, -50.476, 'pack', ''),
-('maraudon_orange', 0, 27, 1, 12218, 931.656, -363.487, -50.476, 'pack', ''),
-('maraudon_orange', 0, 27, 2, 12218, 928.639, -379.264, -50.340, 'pack', ''),
-('maraudon_orange', 0, 27, 3, 12218, 931.700, -374.042, -50.413, 'pack', ''),
-('maraudon_orange', 0, 27, 4, 12218, 936.365, -358.656, -50.476, 'pack', ''),
-('maraudon_orange', 0, 27, 5, 12218, 939.563, -368.764, -50.363, 'pack', ''),
-('maraudon_orange', 0, 27, 6, 12218, 925.115, -371.905, -50.450, 'pack', ''),
-('maraudon_orange', 0, 27, 7, 12218, 921.593, -363.347, -50.476, 'pack', ''),
-('maraudon_orange', 0, 29, 0, 12218, 969.816, -372.657, -49.601, 'pack', ''),
-('maraudon_orange', 0, 29, 1, 12218, 955.098, -391.433, -50.099, 'pack', ''),
-('maraudon_orange', 0, 29, 2, 12218, 958.061, -385.395, -49.925, 'pack', ''),
-('maraudon_orange', 0, 29, 3, 12218, 971.630, -382.009, -49.710, 'pack', ''),
-('maraudon_orange', 0, 29, 4, 12218, 964.631, -377.721, -49.684, 'pack', ''),
-('maraudon_orange', 0, 29, 5, 12218, 965.817, -383.631, -49.830, 'pack', ''),
-('maraudon_orange', 0, 29, 6, 12218, 959.547, -369.447, -49.886, 'pack', ''),
-('maraudon_orange', 0, 29, 7, 12218, 965.587, -377.180, -49.748, 'pack', ''),
-('maraudon_orange', 0, 31, 0, 12220, 991.006, -377.712, -50.028, 'pack', ''),
-('maraudon_orange', 0, 31, 1, 12220, 985.691, -382.148, -50.041, 'pack', ''),
-('maraudon_orange', 0, 31, 2, 12220, 985.241, -374.951, -49.930, 'pack', ''),
-('maraudon_orange', 0, 37, 0, 12220, 1029.570, -302.150, -71.734, 'pack', ''),
-('maraudon_orange', 0, 37, 1, 12220, 1025.440, -297.944, -71.853, 'pack', ''),
-('maraudon_orange', 0, 37, 2, 12220, 1030.580, -297.475, -71.903, 'pack', ''),
-('maraudon_orange', 0, 38, 0, 12220, 1073.200, -314.498, -72.479, 'pack', ''),
-('maraudon_orange', 0, 38, 1, 12220, 1068.490, -313.721, -72.479, 'pack', ''),
-('maraudon_orange', 0, 38, 2, 12220, 1073.840, -308.900, -72.479, 'pack', ''),
-('maraudon_orange', 0, 39, 0, 12218, 1064.960, -274.430, -73.233, 'pack', ''),
-('maraudon_orange', 0, 39, 1, 12218, 1071.780, -275.602, -72.727, 'pack', ''),
-('maraudon_orange', 0, 39, 2, 12218, 1078.980, -279.331, -72.067, 'pack', ''),
-('maraudon_orange', 0, 39, 3, 12218, 1058.680, -267.890, -73.231, 'pack', ''),
-('maraudon_orange', 0, 39, 4, 12218, 1070.460, -269.115, -73.179, 'pack', ''),
-('maraudon_orange', 0, 39, 5, 12218, 1078.920, -268.667, -72.562, 'pack', ''),
-('maraudon_orange', 0, 39, 6, 12218, 1065.270, -263.417, -73.229, 'pack', ''),
-('maraudon_orange', 0, 39, 7, 12218, 1071.410, -260.840, -73.108, 'pack', ''),
-('maraudon_orange', 0, 40, 0, 12218, 1032.010, -252.936, -72.241, 'pack', ''),
-('maraudon_orange', 0, 40, 1, 12218, 1040.280, -255.664, -72.312, 'pack', ''),
-('maraudon_orange', 0, 40, 2, 12218, 1035.730, -238.229, -72.239, 'pack', ''),
-('maraudon_orange', 0, 40, 3, 12218, 1030.310, -238.309, -72.239, 'pack', ''),
-('maraudon_orange', 0, 40, 4, 12218, 1036.240, -247.015, -72.240, 'pack', ''),
-('maraudon_orange', 0, 40, 5, 12218, 1025.830, -245.535, -72.240, 'pack', ''),
-('maraudon_orange', 0, 40, 6, 12218, 1041.780, -247.083, -72.241, 'pack', ''),
-('maraudon_orange', 0, 40, 7, 12218, 1043.370, -240.246, -72.240, 'pack', ''),
-('maraudon_orange', 0, 41, 0, 12219, 1001.870, -216.367, -67.371, 'pack', ''),
-('maraudon_orange', 0, 42, 0, 12219, 982.507, -180.604, -67.976, 'pack', ''),
-('maraudon_orange', 0, 42, 1, 12219, 986.278, -184.941, -67.825, 'pack', ''),
-('maraudon_orange', 0, 43, 0, 12220, 1002.940, -194.713, -67.558, 'pack', ''),
-('maraudon_orange', 0, 43, 1, 12220, 1006.640, -199.078, -67.606, 'pack', ''),
-('maraudon_orange', 0, 43, 2, 12220, 997.528, -200.626, -67.445, 'pack', ''),
-('maraudon_orange', 0, 44, 0, 12218, 1056.110, -225.031, -72.084, 'pack', ''),
-('maraudon_orange', 0, 44, 1, 12218, 1066.570, -227.930, -72.480, 'pack', ''),
-('maraudon_orange', 0, 44, 2, 12218, 1061.090, -217.058, -72.526, 'pack', ''),
-('maraudon_orange', 0, 44, 3, 12218, 1054.620, -220.084, -72.208, 'pack', ''),
-('maraudon_orange', 0, 44, 4, 12218, 1064.450, -222.906, -72.500, 'pack', ''),
-('maraudon_orange', 0, 44, 5, 12218, 1070.190, -229.465, -72.665, 'pack', ''),
-('maraudon_orange', 0, 44, 6, 12218, 1071.630, -222.498, -72.868, 'pack', ''),
-('maraudon_orange', 0, 44, 7, 12218, 1069.710, -216.795, -72.953, 'pack', ''),
-('maraudon_orange', 0, 45, 0, 12218, 1102.810, -243.492, -75.970, 'pack', ''),
-('maraudon_orange', 0, 45, 1, 12218, 1084.430, -253.580, -73.077, 'pack', ''),
-('maraudon_orange', 0, 45, 2, 12218, 1098.140, -239.133, -75.217, 'pack', ''),
-('maraudon_orange', 0, 45, 3, 12218, 1105.030, -253.853, -76.046, 'pack', ''),
-('maraudon_orange', 0, 45, 4, 12218, 1104.530, -261.904, -75.823, 'pack', ''),
-('maraudon_orange', 0, 45, 5, 12218, 1091.720, -244.562, -74.194, 'pack', ''),
-('maraudon_orange', 0, 45, 6, 12218, 1095.180, -264.841, -74.266, 'pack', ''),
-('maraudon_orange', 0, 45, 7, 12218, 1096.150, -246.782, -74.759, 'pack', ''),
-('maraudon_orange', 0, 46, 0, 12218, 1103.890, -209.825, -74.522, 'pack', ''),
-('maraudon_orange', 0, 46, 1, 12218, 1091.680, -208.849, -74.691, 'pack', ''),
-('maraudon_orange', 0, 46, 2, 12218, 1093.510, -215.534, -74.745, 'pack', ''),
-('maraudon_orange', 0, 46, 3, 12218, 1085.170, -204.993, -74.575, 'pack', ''),
-('maraudon_orange', 0, 46, 4, 12218, 1097.100, -212.174, -74.557, 'pack', ''),
-('maraudon_orange', 0, 46, 5, 12218, 1094.710, -199.884, -74.794, 'pack', ''),
-('maraudon_orange', 0, 46, 6, 12218, 1102.860, -201.505, -74.757, 'pack', ''),
-('maraudon_orange', 0, 46, 7, 12218, 1097.700, -196.630, -75.066, 'pack', ''),
-('maraudon_orange', 0, 47, 0, 13282, 1130.400, -191.342, -80.001, 'boss', '');
+('maraudon_orange', 0, 18, 0, 12219, 926.689, -312.426, -49.711, 'pack', ''),
+('maraudon_orange', 0, 20, 0, 11793, 904.478, -335.754, -49.760, 'pack', ''),
+('maraudon_orange', 0, 20, 1, 11793, 906.332, -335.134, -49.578, 'pack', ''),
+('maraudon_orange', 0, 21, 0, 12220, 921.980, -335.180, -49.380, 'pack', ''),
+('maraudon_orange', 0, 21, 1, 12220, 915.160, -341.190, -49.530, 'pack', ''),
+('maraudon_orange', 0, 21, 2, 12220, 915.770, -335.570, -49.190, 'pack', ''),
+('maraudon_orange', 0, 21, 3, 13533, 918.644, -355.717, -50.476, 'patrol', ''),
+('maraudon_orange', 0, 23, 0, 12218, 927.379, -362.999, -50.476, 'pack', ''),
+('maraudon_orange', 0, 23, 1, 12218, 931.656, -363.487, -50.476, 'pack', ''),
+('maraudon_orange', 0, 23, 2, 12218, 928.639, -379.264, -50.340, 'pack', ''),
+('maraudon_orange', 0, 23, 3, 12218, 931.700, -374.042, -50.413, 'pack', ''),
+('maraudon_orange', 0, 23, 4, 12218, 936.365, -358.656, -50.476, 'pack', ''),
+('maraudon_orange', 0, 23, 5, 12218, 939.563, -368.764, -50.363, 'pack', ''),
+('maraudon_orange', 0, 23, 6, 12218, 925.115, -371.905, -50.450, 'pack', ''),
+('maraudon_orange', 0, 23, 7, 12218, 921.593, -363.347, -50.476, 'pack', ''),
+('maraudon_orange', 0, 25, 0, 12218, 969.816, -372.657, -49.601, 'pack', ''),
+('maraudon_orange', 0, 25, 1, 12218, 955.098, -391.433, -50.099, 'pack', ''),
+('maraudon_orange', 0, 25, 2, 12218, 958.061, -385.395, -49.925, 'pack', ''),
+('maraudon_orange', 0, 25, 3, 12218, 971.630, -382.009, -49.710, 'pack', ''),
+('maraudon_orange', 0, 25, 4, 12218, 964.631, -377.721, -49.684, 'pack', ''),
+('maraudon_orange', 0, 25, 5, 12218, 965.817, -383.631, -49.830, 'pack', ''),
+('maraudon_orange', 0, 25, 6, 12218, 959.547, -369.447, -49.886, 'pack', ''),
+('maraudon_orange', 0, 25, 7, 12218, 965.587, -377.180, -49.748, 'pack', ''),
+('maraudon_orange', 0, 27, 0, 12220, 991.006, -377.712, -50.028, 'pack', ''),
+('maraudon_orange', 0, 27, 1, 12220, 985.691, -382.148, -50.041, 'pack', ''),
+('maraudon_orange', 0, 27, 2, 12220, 985.241, -374.951, -49.930, 'pack', ''),
+('maraudon_orange', 0, 33, 0, 12220, 1029.570, -302.150, -71.734, 'pack', ''),
+('maraudon_orange', 0, 33, 1, 12220, 1025.440, -297.944, -71.853, 'pack', ''),
+('maraudon_orange', 0, 33, 2, 12220, 1030.580, -297.475, -71.903, 'pack', ''),
+('maraudon_orange', 0, 34, 0, 12220, 1073.200, -314.498, -72.479, 'pack', ''),
+('maraudon_orange', 0, 34, 1, 12220, 1068.490, -313.721, -72.479, 'pack', ''),
+('maraudon_orange', 0, 34, 2, 12220, 1073.840, -308.900, -72.479, 'pack', ''),
+('maraudon_orange', 0, 35, 0, 12218, 1064.960, -274.430, -73.233, 'pack', ''),
+('maraudon_orange', 0, 35, 1, 12218, 1071.780, -275.602, -72.727, 'pack', ''),
+('maraudon_orange', 0, 35, 2, 12218, 1078.980, -279.331, -72.067, 'pack', ''),
+('maraudon_orange', 0, 35, 3, 12218, 1058.680, -267.890, -73.231, 'pack', ''),
+('maraudon_orange', 0, 35, 4, 12218, 1070.460, -269.115, -73.179, 'pack', ''),
+('maraudon_orange', 0, 35, 5, 12218, 1078.920, -268.667, -72.562, 'pack', ''),
+('maraudon_orange', 0, 35, 6, 12218, 1065.270, -263.417, -73.229, 'pack', ''),
+('maraudon_orange', 0, 35, 7, 12218, 1071.410, -260.840, -73.108, 'pack', ''),
+('maraudon_orange', 0, 36, 0, 12218, 1032.010, -252.936, -72.241, 'pack', ''),
+('maraudon_orange', 0, 36, 1, 12218, 1040.280, -255.664, -72.312, 'pack', ''),
+('maraudon_orange', 0, 36, 2, 12218, 1035.730, -238.229, -72.239, 'pack', ''),
+('maraudon_orange', 0, 36, 3, 12218, 1030.310, -238.309, -72.239, 'pack', ''),
+('maraudon_orange', 0, 36, 4, 12218, 1036.240, -247.015, -72.240, 'pack', ''),
+('maraudon_orange', 0, 36, 5, 12218, 1025.830, -245.535, -72.240, 'pack', ''),
+('maraudon_orange', 0, 36, 6, 12218, 1041.780, -247.083, -72.241, 'pack', ''),
+('maraudon_orange', 0, 36, 7, 12218, 1043.370, -240.246, -72.240, 'pack', ''),
+('maraudon_orange', 0, 37, 0, 12219, 1001.870, -216.367, -67.371, 'pack', ''),
+('maraudon_orange', 0, 38, 0, 12219, 982.507, -180.604, -67.976, 'pack', ''),
+('maraudon_orange', 0, 38, 1, 12219, 986.278, -184.941, -67.825, 'pack', ''),
+('maraudon_orange', 0, 39, 0, 12220, 1002.940, -194.713, -67.558, 'pack', ''),
+('maraudon_orange', 0, 39, 1, 12220, 1006.640, -199.078, -67.606, 'pack', ''),
+('maraudon_orange', 0, 39, 2, 12220, 997.528, -200.626, -67.445, 'pack', ''),
+('maraudon_orange', 0, 40, 0, 12218, 1056.110, -225.031, -72.084, 'pack', ''),
+('maraudon_orange', 0, 40, 1, 12218, 1066.570, -227.930, -72.480, 'pack', ''),
+('maraudon_orange', 0, 40, 2, 12218, 1061.090, -217.058, -72.526, 'pack', ''),
+('maraudon_orange', 0, 40, 3, 12218, 1054.620, -220.084, -72.208, 'pack', ''),
+('maraudon_orange', 0, 40, 4, 12218, 1064.450, -222.906, -72.500, 'pack', ''),
+('maraudon_orange', 0, 40, 5, 12218, 1070.190, -229.465, -72.665, 'pack', ''),
+('maraudon_orange', 0, 40, 6, 12218, 1071.630, -222.498, -72.868, 'pack', ''),
+('maraudon_orange', 0, 40, 7, 12218, 1069.710, -216.795, -72.953, 'pack', ''),
+('maraudon_orange', 0, 41, 0, 12218, 1102.810, -243.492, -75.970, 'pack', ''),
+('maraudon_orange', 0, 41, 1, 12218, 1084.430, -253.580, -73.077, 'pack', ''),
+('maraudon_orange', 0, 41, 2, 12218, 1098.140, -239.133, -75.217, 'pack', ''),
+('maraudon_orange', 0, 41, 3, 12218, 1105.030, -253.853, -76.046, 'pack', ''),
+('maraudon_orange', 0, 41, 4, 12218, 1104.530, -261.904, -75.823, 'pack', ''),
+('maraudon_orange', 0, 41, 5, 12218, 1091.720, -244.562, -74.194, 'pack', ''),
+('maraudon_orange', 0, 41, 6, 12218, 1095.180, -264.841, -74.266, 'pack', ''),
+('maraudon_orange', 0, 41, 7, 12218, 1096.150, -246.782, -74.759, 'pack', ''),
+('maraudon_orange', 0, 42, 0, 12218, 1103.890, -209.825, -74.522, 'pack', ''),
+('maraudon_orange', 0, 42, 1, 12218, 1091.680, -208.849, -74.691, 'pack', ''),
+('maraudon_orange', 0, 42, 2, 12218, 1093.510, -215.534, -74.745, 'pack', ''),
+('maraudon_orange', 0, 42, 3, 12218, 1085.170, -204.993, -74.575, 'pack', ''),
+('maraudon_orange', 0, 42, 4, 12218, 1097.100, -212.174, -74.557, 'pack', ''),
+('maraudon_orange', 0, 42, 5, 12218, 1094.710, -199.884, -74.794, 'pack', ''),
+('maraudon_orange', 0, 42, 6, 12218, 1102.860, -201.505, -74.757, 'pack', ''),
+('maraudon_orange', 0, 42, 7, 12218, 1097.700, -196.630, -75.066, 'pack', ''),
+('maraudon_orange', 0, 43, 0, 13282, 1130.400, -191.342, -80.001, 'boss', '');
 COMMIT;
