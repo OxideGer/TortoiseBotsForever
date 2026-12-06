@@ -121,9 +121,14 @@ Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` byt
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).
 
-Its round 2, `2026_12_06_01` (issue #931, the 2026-12-06 level-57 run: wipes at run steps 2, 162 and 196), replaces the same
-rows again (360 steps, 91 pulls, 278 units; the run's step number is the step index across the legs, leg 1 starts at 179):
-step 2's tangler row pulls inside 37.5 yd (the tangler stands 36.3 yd off, the treants 38.8/39.7); the leg-0 satyr camp
+Its round 2, `2026_12_06_01` (issue #931, the 2026-12-06 level-57 runs: wipes at run steps 2, 17, 162 and 196), replaces the same
+rows again (360 steps, 90 pulls, 278 units; the run's step number is the step index across the legs, leg 1 starts at 179):
+step 2 is ONE pull of the tangler 11464 and the two treants 11462 (they stand 3.7 yd from its spawn and join any pull of it:
+entries `11464,11462`, radius 41; the treants' own later pull is gone, same two units) and `kill_first` is `11462,11464,...`
+(the melee treants first on the tank, then the caster, so the party is not split); on the strip at y -200 the walk east no
+longer passes the stomper 11465 (a patrol), phase lasher 13196 and crusher 13021 unpulled (14 deaths at steps 17-20): the
+whip lashers, stomper, phase lasher, crusher and the second tangler + treants pack are each pulled alone, west to east, from
+a stand 20-25 yd off and 30+ yd from the next live pack; the leg-0 satyr camp
 11454/11455/11456 (pull group 49, three bodies within 5 yd of each other, so one pull) is pulled from a stand 23 yd off;
 and leg 1's walk west along y -398 no longer meets three unpulled camps (the 11452/11453/13276/11457 camp at -22..-33 that
 killed the party at step 196, the 11456 ambusher and the 11452/11453 camp at -79..-95): each is pulled once, east to west,

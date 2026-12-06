@@ -761,6 +761,7 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
     steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
     units = T.get('ai_dungeon_step_unit', (None, []))[1]
     errors = []
+    round2 = name == DME_CAMP_FIX  # issue #931: the treants are pulled with the tangler, kill_first opens 11462
     if 'ai_dungeon_plan' in T:
         errors.append('the live-fix migration inserts a plan row (the plan test would treat it as the plan)')
     legs = sorted({l for (l, _q) in steps})
@@ -826,7 +827,7 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
     if [s['kind'] for s in opening] != ['pull'] * 6:
         errors.append(f'the six rows after the opening stand are {[s["kind"] for s in opening]}')
     else:
-        want_entries = ['11464', '13196', '11465', '13022', '13022', '13022']
+        want_entries = ['11464,11462' if round2 else '11464', '13196', '11465', '13022', '13022', '13022']
         got_entries = [str(s['entries']) for s in opening]
         if got_entries != want_entries:
             errors.append(f'opening pull entries are {got_entries}, not {want_entries}')
@@ -836,8 +837,8 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
         if [int(s['item']) for s in lashers] != [3, 2, 2]:
             errors.append(f"the whip lasher pulls carry {[int(s['item']) for s in lashers]}, not 3/2/2")
         opening_units = [u for s in opening for u in by_step.get((0, int(s['seq'])), [])]
-        want_keys = [11464, 11465] + [13022] * 7 + [13196]
-        if sorted(int(u['entry']) for u in opening_units) != want_keys:
+        want_keys = [11464, 11465] + [11462] * 2 * round2 + [13022] * 7 + [13196]
+        if sorted(int(u['entry']) for u in opening_units) != sorted(want_keys):
             errors.append(f'the opening pulls own {sorted(int(u["entry"]) for u in opening_units)}')
         near = min(dist(stand, u) for u in opening_units)
         if near < 40.0:
@@ -857,11 +858,14 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
         errors.append('an old opening pull row (leg 0 groups 10-12) is still in the plan')
     g8 = next((s for s in steps.values() if int(s['leg']) == 0 and s['kind'] == 'pull'
                and str(s['comment']) == 'pull group 8'), None)
-    if g8 is None or str(g8['entries']) != '11462':
+    if round2:
+        if g8 is not None:
+            errors.append('pull group 8 (the treants) is still a separate pull: they are pulled with the tangler')
+    elif g8 is None or str(g8['entries']) != '11462':
         errors.append(f"pull group 8 is {None if g8 is None else g8['entries']}, not the treants only")
 
     # Decisions 2 and 3: one stand per pack, out of the next live pack's reach.
-    for group in (8, 9, 14, 15, 25):
+    for group in ((9, 14, 15, 25) if round2 else (8, 9, 14, 15, 25)):
         pull = next((s for s in steps.values() if int(s['leg']) == 0 and s['kind'] == 'pull'
                      and str(s['comment']) == f'pull group {group}'), None)
         if pull is None:
@@ -902,15 +906,18 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
             if got != (len(steps), len(units)):
                 errors.append(f'the migration is not idempotent (second run leaves {got})')
                 break
-        if db.execute('SELECT kill_first FROM ai_dungeon_plan').fetchone()[0] != '11464,13196,11461,11457':
-            errors.append('the migration does not put the tangler first in kill_first')
+        want_kill = '11462,11464,13196,11461,11457' if round2 else '11464,13196,11461,11457'
+        if db.execute('SELECT kill_first FROM ai_dungeon_plan').fetchone()[0] != want_kill:
+            errors.append(f'the migration does not set kill_first to {want_kill}')
     return errors
 
 
 def test_dire_maul_east_camp_fix():
-    """Issue #931 (round 2 of the Dire Maul East live run): the tangler opening and the two satyr camps.
+    """Issue #931 (round 2 of the Dire Maul East live run): the tangler opening, the strip at y -200 and the satyr camps.
 
-    Step 2 pulls inside 37.5 yd, which takes the tangler 11464 (36.3 yd) and not the treants 11462 (38.8/39.7 yd).
+    Step 2 is one pull of the tangler 11464 and the treants 11462 (36.3 / 38.9 / 39.7 yd from the row, radius 41); the
+    treants have no pull of their own. On the strip at y -200 the whip lashers, stomper 11465, phase lasher 13196, crusher
+    13021 and the tangler + treants pack (group 3) are each pulled alone, west to east, from a stand 19-25 yd off.
     The leg-0 camp 11454/11455/11456 (pull group 49) is one social group, pulled from a stand 19-25 yd off. In leg 1
     the three camps on the walk west (pull groups 26, 27, 28, and 29's 13197 next to them) are each pulled once, east
     to west, before the walk reaches them, group 26 and 28 from a stand 19-25 yd east of their nearest unit."""
@@ -941,17 +948,27 @@ def test_dire_maul_east_camp_fix():
         return found[0]
 
     spawns, _ = P.read_spawns(429)
-    # 1. The opening tangler row.
+    # 1. The opening row: the tangler and both treants in one pull; the treants have no pull of their own.
     step2 = steps.get((0, 2))
-    if step2 is None or str(step2['entries']) != '11464' or abs(float(step2['radius']) - 37.5) > 1e-6:
-        errors.append('leg 0 seq 2 is not the tangler row with radius 37.5')
+    if step2 is None or str(step2['entries']) != '11464,11462' or float(step2['radius']) < 40.0:
+        errors.append('leg 0 seq 2 is not the tangler + treants row with radius of at least 40')
     else:
-        near = lambda e: [math.dist(pos(step2), (float(sp['x']), float(sp['y']), float(sp['z'])))
-                          for sp in spawns if int(sp['entry']) == e]
-        if min(near(11464)) > 37.5:
-            errors.append(f'the tangler 11464 is {min(near(11464)):.1f} yd from the opening pull, outside 37.5')
-        if min(near(11462)) <= 37.5:
-            errors.append(f'a treant 11462 is {min(near(11462)):.1f} yd from the opening pull, inside 37.5')
+        own2 = by_step.get((0, 2), [])
+        if sorted(int(u['entry']) for u in own2) != [11462, 11462, 11464]:
+            errors.append('leg 0 seq 2 does not own the tangler 11464 and the two treants 11462')
+        for u in own2:
+            if math.dist(pos(step2), pos(u)) > float(step2['radius']):
+                errors.append(f"unit {u['entry']} of the opening row is outside its radius")
+        for other, us in by_step.items():
+            for u in us:
+                if other != (0, 2) and other[0] == 0 and int(u['entry']) in (11462, 11464) \
+                        and math.dist(pos(step2), pos(u)) <= float(step2['radius']):
+                    errors.append(f"unit {u['entry']} of step {other} stands inside the opening radius")
+    if any(str(s['entries']) == '11462' for s in steps.values()):
+        errors.append('a separate treant 11462 pull row is left in the plan')
+    if any(int(u['entry']) == 11462 and (int(u['leg']), int(u['seq'])) != (0, 2) and int(u['leg']) == 0
+           and math.dist(pos(u), (-143.0, -261.0, -4.1)) < 10 for u in units):
+        errors.append('a treant at the opening spawn is owned by a second step')
 
     # 2. The new pull rows: their units inside the radius, no other row's unit inside it, stands 19-25 yd off.
     camps = {(0, 'pull group 44'): True, (0, 'pull group 49'): True, (1, 'pull group 29'): False,
@@ -987,6 +1004,32 @@ def test_dire_maul_east_camp_fix():
             other = min((math.dist(pos(stand), pos(u)) for u in later), default=float('inf'))
             if other <= 30.0:
                 errors.append(f'leg {leg} {comment}: the stand is {other:.1f} yd from the next live pack')
+    # 2b. The strip at y -200: each pack pulled alone, west to east, from a stand 19-25 yd off and 30+ yd off any later pack.
+    strip = [named(0, f'pull group {g}') for g in (1, 7, 2, 6, 3)]
+    if None not in strip:
+        if strip != sorted(strip) or strip[-1][1] - strip[0][1] > 10:
+            errors.append('leg 0: the strip packs (groups 1, 7, 2, 6, 3) are not pulled west to east in one block')
+        for key in strip:
+            stand = steps.get((key[0], key[1] - 1))
+            if stand is None or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+                errors.append(f'leg 0 {steps[key]["comment"]} has no pull stand right before it')
+                continue
+            own = by_step.get(key, [])
+            nearest = min(math.dist(pos(stand), pos(u)) for u in own)
+            if not 19.0 <= nearest <= 25.0:
+                errors.append(f'leg 0 {steps[key]["comment"]}: the stand is {nearest:.1f} yd from its nearest unit (want 19-25)')
+            later = [u for k, us in by_step.items() if k > key for u in us]
+            other = min(math.dist(pos(stand), pos(u)) for u in later)
+            if other <= 30.0:
+                errors.append(f'leg 0 {steps[key]["comment"]}: the stand is {other:.1f} yd from the next live pack')
+            elites = [u for u in own if int(u['entry']) != 13022]
+            if key != strip[-1] and len(elites) > 2:
+                errors.append(f'leg 0 {steps[key]["comment"]} takes {len(elites)} elites; at most 2 per strip pull')
+        lone = {k: sorted(int(u['entry']) for u in by_step[k]) for k in strip}
+        if lone[strip[1]] != [11465] or lone[strip[2]] != [13196] or lone[strip[3]] != [13021]:
+            errors.append('leg 0: stomper, phase lasher and crusher are not three separate single-unit pulls')
+        if [k for k, s in steps.items() if k[0] == 0 and abs(float(s['x']) + 75.0) < 0.01 and abs(float(s['y']) + 195.0) < 0.01]:
+            errors.append('leg 0: the walk-in point -75 -195 (18 yd from the treants) is still a route point')
     if len(T['ai_dungeon_step'][1]) != 360:
         errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 360')
     if len(units) != 278:

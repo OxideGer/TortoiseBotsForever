@@ -1,5 +1,15 @@
 -- Dire Maul East plan, round 2 (issue #931): the camps that wiped the 2026-12-06 level-57 run after #920's fixes.
--- Opening: step 2 (11464 tangler) pulls inside 37.5 yd, so the treants 11462 (38.8/39.7 yd) are no longer drawn with it.
+-- Opening: step 2 is ONE pull of the tangler 11464 and the two treants 11462 (the treants stand 3.7 yd from the tangler's
+--   spawn and join its pull whatever the radius, 2026-12-06 run 3): entries 11464,11462, radius 41 (units 36.3 / 38.9 / 39.7 yd
+--   from the row). The treants' separate pull (old pull group 8, a stand at -152 -245) is gone: the same two units.
+--   kill_first now opens 11462, 11464: the treants are melee and stand on the tank, the tangler casts from behind them, so
+--   the whole party stays on the tank's side until the treants are down and then turns on the tangler without moving.
+-- Leg 0, the strip at y -200 (run steps 17-20, 14 deaths): the walk east (-158 -222 to -75 -195) passed the stomper 11465
+--   (a patrol on that strip), the phase lasher 13196 (11.8 yd off the walk) and the crusher 13021 (23 yd off) before any of
+--   them was pulled, and all three joined. Now each is pulled alone, west to east, from a stand 22-25 yd off that is 30+ yd
+--   from the next live pack: whip lashers (pull group 1) from -158.8 -222.7, stomper (group 7) from -141.6 -204.7,
+--   phase lasher (group 2, caster, never with the other two) from -110 -200, crusher (group 6) from -92.5 -197.5, and the
+--   tangler + treants pack (group 3) from -82 -196 (it took the walk-in point at -75 -195, 18 yd off).
 -- Leg 0 satyr camp 11454/11455/11456 (pull group 49, 68-73 -428..-433): members stand 3-5 yd apart (one social group),
 --   so it stays one pull, but from a stand 23 yd off at 55.0 -448.0 instead of the walk-in at 0 yd.
 -- Leg 1: the walk west along y -398 passed three live camps that the leg pulled only on its way back (pull groups 28,
@@ -8,15 +18,15 @@
 --   group 28 from a stand 24 yd east at 0.0 -397.0, group 27 (ambush) on the walk, group 26 from a stand 24 yd east at
 --   -55.0 -397.0. The old tail rows 68-71 are gone (one pull per camp).
 -- Rows only: the plan header, legs and boss rows of 2026_12_03_92_tortoisebots_plan_dire_maul_east.sql stay.
--- dire_maul_east: map 429, 4 legs, 360 steps, 91 pull groups, 278 unit rows
+-- dire_maul_east: map 429, 4 legs, 360 steps, 90 pull groups, 278 unit rows
 START TRANSACTION;
-UPDATE `ai_dungeon_plan` SET `kill_first` = '11464,13196,11461,11457' WHERE `plan` = 'dire_maul_east';
+UPDATE `ai_dungeon_plan` SET `kill_first` = '11462,11464,13196,11461,11457' WHERE `plan` = 'dire_maul_east';
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'dire_maul_east';
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'dire_maul_east';
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`, `door`) VALUES
 ('dire_maul_east', 0, 0, 'move', 0, -194.667, -333.333, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
 ('dire_maul_east', 0, 1, 'move', 0, -188.800, -336.267, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
-('dire_maul_east', 0, 2, 'pull', 0, -143.000, -300.000, -4.100, 37.500, 0, 0, 8192, 0, '11464', 'opening: tangler 11464', 0),
+('dire_maul_east', 0, 2, 'pull', 0, -143.000, -300.000, -4.100, 41.000, 0, 0, 8192, 0, '11464,11462', 'opening: tangler 11464 + treants 11462 (one pull)', 0),
 ('dire_maul_east', 0, 3, 'pull', 0, -146.400, -366.600, -4.150, 6.000, 0, 0, 8192, 0, '13196', 'opening: phase lasher 13196', 0),
 ('dire_maul_east', 0, 4, 'pull', 0, -145.000, -320.000, -4.100, 40.000, 0, 0, 8192, 0, '11465', 'opening: stomper 11465', 0),
 ('dire_maul_east', 0, 5, 'pull', 0, -137.700, -318.200, -4.100, 14.000, 3, 0, 8192, 0, '13022', 'opening: whip lashers 13022 part 1/3 (3 bodies)', 0),
@@ -29,28 +39,28 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('dire_maul_east', 0, 12, 'move', 0, -166.133, -303.733, -3.962, 0.000, 0, 0, 0, 0, '', 'path', 0),
 ('dire_maul_east', 0, 13, 'move', 0, -168.042, -271.861, -4.129, 0.000, 0, 0, 0, 0, '', 'to', 0),
 ('dire_maul_east', 0, 14, 'pull', 0, -168.040, -271.860, -4.130, 5.000, 0, 0, 0, 0, '13196', 'pull group 0', 0),
-('dire_maul_east', 0, 15, 'move', 0, -158.786, -222.724, -3.894, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 16, 'move', 0, -110.000, -200.000, -4.000, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 17, 'move', 0, -75.000, -195.000, -4.000, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 18, 'pull', 0, -153.950, -197.050, -4.150, 13.500, 0, 0, 0, 0, '13022', 'pull group 1', 0),
-('dire_maul_east', 0, 19, 'pull', 0, -88.450, -208.660, -4.050, 5.000, 0, 0, 0, 0, '13196', 'pull group 2', 0),
-('dire_maul_east', 0, 20, 'pull', 0, -58.850, -207.050, -4.060, 8.500, 0, 0, 0, 0, '11464,11462', 'pull group 3', 0),
-('dire_maul_east', 0, 21, 'pull', 0, -29.430, -208.120, -4.060, 5.000, 0, 0, 0, 0, '13196', 'pull group 4', 0),
-('dire_maul_east', 0, 22, 'pull', 0, -19.980, -175.380, -2.710, 5.000, 0, 0, 0, 0, '13021', 'pull group 5', 0),
-('dire_maul_east', 0, 23, 'move', 0, -42.667, -192.000, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 24, 'move', 0, -50.667, -192.533, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 25, 'move', 0, -64.000, -192.267, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 26, 'move', 0, -67.733, -192.000, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 27, 'move', 0, -102.000, -197.000, -3.960, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 28, 'pull', 0, -87.200, -173.670, -2.710, 5.000, 0, 0, 0, 0, '13021', 'pull group 6', 0),
-('dire_maul_east', 0, 29, 'pull', 0, -119.850, -199.800, -4.120, 5.500, 0, 0, 0, 0, '11465', 'pull group 7', 0),
-('dire_maul_east', 0, 30, 'move', 0, -136.267, -201.867, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 31, 'move', 0, -151.467, -209.867, -3.162, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 32, 'move', 0, -153.333, -212.267, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 33, 'move', 0, -153.333, -213.333, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 34, 'move', 0, -150.933, -227.733, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
-('dire_maul_east', 0, 35, 'move', 0, -152.000, -245.000, -4.100, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
-('dire_maul_east', 0, 36, 'pull', 0, -143.090, -261.780, -4.110, 7.900, 0, 0, 0, 0, '11462', 'pull group 8', 0),
+('dire_maul_east', 0, 15, 'move', 0, -158.786, -222.724, -3.894, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 16, 'pull', 0, -153.950, -197.050, -4.150, 13.500, 0, 0, 0, 0, '13022', 'pull group 1', 0),
+('dire_maul_east', 0, 17, 'move', 0, -141.587, -204.667, -3.682, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 18, 'pull', 0, -119.850, -199.800, -4.120, 5.500, 0, 0, 0, 0, '11465', 'pull group 7', 0),
+('dire_maul_east', 0, 19, 'move', 0, -110.000, -200.000, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 20, 'pull', 0, -88.450, -208.660, -4.050, 5.000, 0, 0, 0, 0, '13196', 'pull group 2', 0),
+('dire_maul_east', 0, 21, 'move', 0, -92.500, -197.500, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 22, 'pull', 0, -87.200, -173.670, -2.710, 5.000, 0, 0, 0, 0, '13021', 'pull group 6', 0),
+('dire_maul_east', 0, 23, 'move', 0, -82.000, -196.000, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 24, 'pull', 0, -58.850, -207.050, -4.060, 8.500, 0, 0, 0, 0, '11464,11462', 'pull group 3', 0),
+('dire_maul_east', 0, 25, 'pull', 0, -29.430, -208.120, -4.060, 5.000, 0, 0, 0, 0, '13196', 'pull group 4', 0),
+('dire_maul_east', 0, 26, 'pull', 0, -19.980, -175.380, -2.710, 5.000, 0, 0, 0, 0, '13021', 'pull group 5', 0),
+('dire_maul_east', 0, 27, 'move', 0, -42.667, -192.000, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 28, 'move', 0, -50.667, -192.533, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 29, 'move', 0, -64.000, -192.267, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 30, 'move', 0, -67.733, -192.000, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 31, 'move', 0, -102.000, -197.000, -3.960, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 32, 'move', 0, -136.267, -201.867, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 33, 'move', 0, -151.467, -209.867, -3.162, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 34, 'move', 0, -153.333, -212.267, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 35, 'move', 0, -153.333, -213.333, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
+('dire_maul_east', 0, 36, 'move', 0, -150.933, -227.733, -3.962, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
 ('dire_maul_east', 0, 37, 'move', 0, -146.000, -260.000, -4.100, 0.000, 0, 0, 0, 0, '', 'approach path', 0),
 ('dire_maul_east', 0, 38, 'move', 0, -150.000, -290.000, -4.100, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 39, 'pull', 0, -135.730, -280.770, -4.050, 5.000, 0, 0, 0, 0, '13021', 'pull group 9', 0),
@@ -376,6 +386,8 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('dire_maul_east', 3, 74, 'boss', 11492, 260.929, -436.773, -119.962, 0.000, 0, 0, 0, 0, '', 'boss', 0);
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
 ('dire_maul_east', 0, 2, 0, 11464, -143.531, -263.738, -4.115, 'pack', ''),
+('dire_maul_east', 0, 2, 1, 11462, -140.734, -261.230, -4.093, 'pack', ''),
+('dire_maul_east', 0, 2, 2, 11462, -144.991, -260.386, -4.126, 'pack', ''),
 ('dire_maul_east', 0, 3, 0, 13196, -146.427, -366.639, -4.068, 'pack', ''),
 ('dire_maul_east', 0, 4, 0, 11465, -146.365, -347.140, -4.141, 'pack', ''),
 ('dire_maul_east', 0, 5, 0, 13022, -143.211, -316.876, -4.112, 'pack', ''),
@@ -386,23 +398,21 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('dire_maul_east', 0, 7, 0, 13022, -135.260, -313.749, -4.051, 'pack', ''),
 ('dire_maul_east', 0, 7, 1, 13022, -132.950, -319.764, -4.034, 'pack', ''),
 ('dire_maul_east', 0, 14, 0, 13196, -166.727, -271.487, -4.063, 'pack', ''),
-('dire_maul_east', 0, 18, 0, 13022, -146.955, -193.193, -4.152, 'pack', ''),
-('dire_maul_east', 0, 18, 1, 13022, -148.254, -201.414, -4.153, 'pack', ''),
-('dire_maul_east', 0, 18, 2, 13022, -151.249, -196.761, -4.153, 'pack', ''),
-('dire_maul_east', 0, 18, 3, 13022, -155.487, -198.933, -4.153, 'pack', ''),
-('dire_maul_east', 0, 18, 4, 13022, -155.451, -192.067, -4.152, 'pack', ''),
-('dire_maul_east', 0, 18, 5, 13022, -159.385, -202.177, -4.153, 'pack', ''),
-('dire_maul_east', 0, 18, 6, 13022, -160.839, -194.833, -4.152, 'pack', ''),
-('dire_maul_east', 0, 19, 0, 13196, -88.451, -208.665, -4.048, 'pack', ''),
-('dire_maul_east', 0, 20, 0, 11464, -55.907, -207.184, -4.061, 'pack', ''),
-('dire_maul_east', 0, 20, 1, 11462, -60.241, -208.327, -4.051, 'pack', ''),
-('dire_maul_east', 0, 20, 2, 11462, -60.414, -205.633, -4.075, 'pack', ''),
-('dire_maul_east', 0, 21, 0, 13196, -25.867, -208.432, -3.970, 'pack', ''),
-('dire_maul_east', 0, 22, 0, 13021, -16.881, -177.090, -2.631, 'pack', ''),
-('dire_maul_east', 0, 28, 0, 13021, -87.201, -173.671, -2.714, 'pack', ''),
-('dire_maul_east', 0, 29, 0, 11465, -119.852, -199.796, -4.124, 'pack', ''),
-('dire_maul_east', 0, 36, 0, 11462, -140.734, -261.230, -4.093, 'pack', ''),
-('dire_maul_east', 0, 36, 1, 11462, -144.991, -260.386, -4.126, 'pack', ''),
+('dire_maul_east', 0, 16, 0, 13022, -146.955, -193.193, -4.152, 'pack', ''),
+('dire_maul_east', 0, 16, 1, 13022, -148.254, -201.414, -4.153, 'pack', ''),
+('dire_maul_east', 0, 16, 2, 13022, -151.249, -196.761, -4.153, 'pack', ''),
+('dire_maul_east', 0, 16, 3, 13022, -155.487, -198.933, -4.153, 'pack', ''),
+('dire_maul_east', 0, 16, 4, 13022, -155.451, -192.067, -4.152, 'pack', ''),
+('dire_maul_east', 0, 16, 5, 13022, -159.385, -202.177, -4.153, 'pack', ''),
+('dire_maul_east', 0, 16, 6, 13022, -160.839, -194.833, -4.152, 'pack', ''),
+('dire_maul_east', 0, 18, 0, 11465, -119.852, -199.796, -4.124, 'pack', ''),
+('dire_maul_east', 0, 20, 0, 13196, -88.451, -208.665, -4.048, 'pack', ''),
+('dire_maul_east', 0, 22, 0, 13021, -87.201, -173.671, -2.714, 'pack', ''),
+('dire_maul_east', 0, 24, 0, 11464, -55.907, -207.184, -4.061, 'pack', ''),
+('dire_maul_east', 0, 24, 1, 11462, -60.241, -208.327, -4.051, 'pack', ''),
+('dire_maul_east', 0, 24, 2, 11462, -60.414, -205.633, -4.075, 'pack', ''),
+('dire_maul_east', 0, 25, 0, 13196, -25.867, -208.432, -3.970, 'pack', ''),
+('dire_maul_east', 0, 26, 0, 13021, -16.881, -177.090, -2.631, 'pack', ''),
 ('dire_maul_east', 0, 39, 0, 13021, -135.726, -280.768, -4.054, 'pack', ''),
 ('dire_maul_east', 0, 42, 0, 13021, -114.686, -357.933, -4.137, 'pack', ''),
 ('dire_maul_east', 0, 45, 0, 13022, -85.334, -348.715, -4.062, 'pack', ''),
