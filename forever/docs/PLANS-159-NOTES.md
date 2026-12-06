@@ -62,7 +62,78 @@ From the in-game checks on this world (client 70959 on the repack, sessions 17-1
 An `open` on a door that is already open does nothing (`TbRunTasksPure.h` `AlreadyUsed`: "already open: not used
 again"), so the new rows are safe when Sneed's or Gilnid's death opened the door first.
 
+### Gnomeregan: the leg 3 wall (pull groups 7-13)
+
+Live runs on 2026-12-03 and 2026-12-04 chained the seven pulls of the descent from the z -291 tier to the z -318 tier:
+the packs stand 17-35 yd apart (pull groups 10-12 are 16.7 and 17.4 yd apart), the party arrives with the healer at
+2-15 % mana, a death or two per pull turns into a full wipe and the run's steps 151-157 cost 6+ deaths. The fix is in the
+generator (`fix_gnomeregan`), not in the rows: a `rest` row before the first pull with `kPlanFlagRestFull` (1048576),
+which holds the rest gate to 95 % health and 95 % mana for every member (its 60 s cap bounds it) instead of the ordinary
+90/80/60 end lines — the 2026-12-04 run rested one second on the row without the flag because the party stood above
+those lines; and, for each of the seven pulls, a `move` row at a back-off stand right before the pull with
+`kPlanFlagStandPull` (8192) on the pull, so the party waits on the cleared ramp above its pack and the pack walks up to
+it. Each stand is 18-27 yd from its pack's nearest spawn and at least 37 yd from the pack not cleared yet; the points are
+on map 90's mesh (floor z read from the server's own mmaps, a complete walk between consecutive stands).
+
+Three more rows fix the joins the 2026-12-04 run saw. Pull group 8's radius is 10 yd instead of the 14.3 yd the
+re-anchor grew: the Mobile Alert System 7849 that spawns 10.7 yd from the row's centre (guid 20030144) counted as a
+pack member and joined its fight. That spawn's loop runs 177 yd from the spawn to its far point and back, and its lane
+passes 24.2 yd from pull group 8's stand and 16.1 yd from pull group 9's, so a `move` + stand-pull `pull` pair right
+before the rest-to-full row and pull group 7's stand pulls it alone first, at its own waypoint 5 (-828.690 489.572
+-303.937, 98.3 yd from the nearest wall pack, 99.0 and 97.6 yd from the units of pull groups 7 and 8). It goes before
+group 7's stand, not group 8's: pulled later it joined pull group 7's fight (try 1) or pull group 8's (try 2) in the
+2026-12-04 live runs. It also goes before the rest row, not after it: the rest is what group 7 opens the wall on, and a
+7849 fight after it spent the party's health and mana again (the rest row happens where the patrol died). The pull's 70 yd radius keeps the whole loop inside the step's patroller listing (radius + 30 =
+100 yd, the farthest point 98.6 yd), so the stand-pull gate always sees the patrol and waits for it; a patrol that misses one loop is
+fetched by the straggler pull. The row's unit row is the spawn the row owns: another 7849 spawn's loop is also
+inside that range (20030141's path reaches about 71 yd from the stand), and the run binds the row to 20030144's
+spawn rather than to the entry, so a live 20030141 never holds or is fetched by it. The other wall patrol (guid
+20030143, its path 800301430) stays 109 yd from that stand, outside the gate's clearance. A `wait_clear` row right after pull group 10, at that pack's own centre with 12 yd, holds
+the party on the cleared ground until the 6232 there is dead: pull group 11's stand stands 10.9 yd from its spawn, and
+the 6232 joined pull group 11 as a second pack. The row guards the 6232's own spawn: a 6232 left alive there out of
+combat (the 2026-12-04 run advanced at the timeout and opened group 11 beside it) pauses the row with its entry
+instead of letting the party walk on. Pull group 11's own pack is 16.5 yd from the wait's point, outside its
+radius. Dark Iron Land Mine 8035 has no spawn row on map 90 in the pinned TDB because the wall's Dark Iron Agent 6212
+summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on itself every 20-24 s (`smart_scripts`
+entry 6212, id 1, target self), and the spell summons 8035 at the agent's feet for 1 min. No row can pull or wait for
+it; the pull of the 6212 brings it and the party fights it at the stand.
+
 ## 4. The plans
+
+### Current event replacements (December 5)
+
+These counts supersede the November export counts below for these nine plans. The
+historical match/navmesh results do **not** certify the changed routes.
+
+| plan | replacement | legs | steps | units |
+|---|---|---|---|---|
+| scholomance | `2026_12_03_90` | 11 | 639 | 353 |
+| stratholme_live | `2026_12_03_91` | 3 | 185 | 208 |
+| dire_maul_east | `2026_12_03_92` | 4 | 308 | 278 |
+| dire_maul_west | `2026_12_03_93` | 6 | 439 | 249 |
+| stratholme_undead | `2026_12_03_94` | 6 | 209 | 299 |
+| sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
+| blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
+| lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
+| maraudon_orange | `2026_12_03_98` | 7 | 843 | 349 |
+
+All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
+Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),
+so their bytes, including headers, remain unchanged. The additive migration
+`2026_12_05_90_tortoisebots_high_plan_needs.sql` clears inherited item requirements
+for the five high-dungeon replacements, which define none; 95–98 already clear
+`ai_dungeon_leg_need` and name `low_plan_events.py` correctly in their headers.
+
+Sunken Temple's 2,348 → 4,328 steps are intentional: **1,979 retrace moves and
+one barrier check**, with no duplicated combat or companion rows. See the
+[route accounting and limits](low-plan-events.md#sunken-temple-route-accounting).
+The test run loaded all nine plans but did not reach their new event sequences;
+end-to-end completion, reverse-path walkability and recovery remain unproven.
+
+### Historical November export evidence
+
+The following table and not-exported list describe the original November snapshot,
+not the current availability or counts of the replacement plans above.
 
 Offline `.tb plan check` = the module's match run on the committed spawn list (my copy reproduces the live numbers of
 Ragefire Chasm, 95 matched 1 near 7 optional, and Wailing Caverns, 193 matched). Navmesh = forever-agent
@@ -76,7 +147,7 @@ warnings about long ways round to a pull spot, not failures).
 | blackrock_depths | `2026_11_23_12` | 10 | 909 | 935 | 935 / 0 / 0 | 5 / 0 / 0 | 39 of 1000 points fail (1 root, 38 re-anchored after an earlier failure) |
 | dire_maul_east | `2026_11_23_13` | 4 | 306 | 278 | 273 / 5 / 0 | 56 / 1 / 0 | ok, 275 points on the map 429 navmesh |
 | dire_maul_north | `2026_11_23_14` | 5 | 151 | 244 | 239 / 5 / 0 | 29 / 0 / 0 | ok, 243 points on the map 429 navmesh |
-| gnomeregan | `2026_11_23_15` | 5 | 165 | 164 | 164 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure) |
+| gnomeregan | `2026_11_23_15` | 5 | 176 | 165 | 165 / 0 / 0 | 3 / 3 / 0 | 1 of 186 points fail (0 root, 1 re-anchored after an earlier failure); the patrol row's two points are waypoint 5 of the patrol's own path and were not re-run through the navmesh check |
 | lower_blackrock_spire | `2026_11_23_16` | 7 | 437 | 358 | 357 / 1 / 0 | 55 / 1 / 0 | 10 of 385 points fail (1 root, 9 re-anchored after an earlier failure) |
 | maraudon_orange | `2026_11_23_17` | 6 | 781 | 348 | 348 / 0 / 0 | 79 / 0 / 0 | 1 of 349 points fail (1 root, 0 re-anchored after an earlier failure) |
 | maraudon_purple | `2026_11_23_18` | 6 | 1498 | 395 | 395 / 0 / 0 | 95 / 2 / 0 | 1 of 401 points fail (1 root, 0 re-anchored after an earlier failure) |
@@ -95,7 +166,7 @@ points is in the files any more (checked by grep). What stays: Blackfathom Deeps
 the entrance water and the mesh has no dry way to it (partial path, 10.7 yd short), so that plan needs a mapping walk
 before a live run; every other root failure is a "detour" (a pull spot 28-44 yd away whose walked way is 90-450 yd: the
 tank finds no firing spot within range), which the run leader's approach-stand search handles but which only a live
-walk proves. **No plan except Deadmines has had a live run** (section 5).
+walk proves. **At the November snapshot, no plan except Deadmines had had a live run** (section 5).
 
 Blackfathom Deeps was regenerated after a live run with an entry walk: leg 0 now opens at the instance entrance and the world mesh's own 401.5 yd route (26 move rows, every hop a complete path-check on map 48) ends at the pool edge, where the plan's original pool point follows as a 4 yd swim. The walk's one route in runs past the packs leg 2 pulls, so seven of leg 2's pull groups (0, 5, 6, 40, 41, 43 and 44: the packs of 4815, 4818 and 4821, whose unit rows stand 1.3-12.4 yd off a walk point) are pulled on the way in: each pack's own pull row keeps its stand, radius and entries and moves to just before the walk point nearest it, with its unit rows (leg 2's rows stay and find their units gone). That file is 355 steps, 205 unit rows; the 322 in the table above is the 2026-11-23 export.
 
