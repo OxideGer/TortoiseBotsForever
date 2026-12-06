@@ -1,6 +1,6 @@
 -- blackfathom_deeps: the deep-water (swim) flag on the rows of the plan that stand in or cross deep water (TBF #970).
 --
--- blackfathom_deeps: map 48, 7 legs, 355 steps, 148 pull groups, 205 unit rows, 41 swim rows
+-- blackfathom_deeps: map 48, 7 legs, 355 steps, 148 pull groups, 205 unit rows, 40 swim rows
 --
 -- tbf/dev's plan (2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql: 7 legs, 355 steps, 148 pull groups, 205 unit rows) carries
 -- no row with the deep-water flag 524288 (kPlanFlagSwimOk: "the map probe found this point in deep water"), so the swim rows the
@@ -12,8 +12,10 @@
 --
 -- A dev row (move, pull or boss) is flagged when the export has a row of the same kind-class at the same spot (0.6 yd, 13 yd of height)
 -- and that row is flagged, or, with no row of the export at its spot, when it stands within 3 yd of a flagged export point or of a hop
--- between two consecutive flagged export points, and nearer to that than to any unflagged export row. 41 rows: leg 0 28
--- (the entrance pool, the Ghamoo-ra basin and its pulls), leg 2 7, leg 4 6; 16 move, 24 pull, 1 boss.
+-- between two consecutive flagged export points, and nearer to that than to any unflagged export row; an export row at the identical spot always wins (leg 2 seq 101 stands where the export has a dry row, so it is not flagged). 40 rows: leg 0 28
+-- (the entrance pool, the Ghamoo-ra basin and its pulls), leg 2 6, leg 4 6; 15 move, 24 pull, 1 boss.
+-- The boss flag on leg 4 seq 35 (Old Serra'kis) is inert today: SwimMoveWalkPoint (runtime/DungeonRunPolicy.h) takes move and pull steps only, so a
+-- boss approach keeps the navmesh hops. It is kept because the export flags the same boss row.
 -- The flag gates nothing by itself (the engine reads the liquid); with AiPlayerbot.DungeonRunSwim = 1 the run swims these points.
 --
 -- Each row is one UPDATE keyed on plan, leg, seq, kind and the point, so a renumbered or moved row is never flagged by mistake.
@@ -51,7 +53,6 @@ UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfat
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 6 AND `kind` = 'pull' AND ABS(`x` - (-302.440)) < 0.01 AND ABS(`y` - (70.650)) < 0.01;
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 7 AND `kind` = 'pull' AND ABS(`x` - (-334.290)) < 0.01 AND ABS(`y` - (78.180)) < 0.01;
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 93 AND `kind` = 'pull' AND ABS(`x` - (-277.160)) < 0.01 AND ABS(`y` - (43.620)) < 0.01;
-UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 101 AND `kind` = 'move' AND ABS(`x` - (-338.933)) < 0.01 AND ABS(`y` - (88.000)) < 0.01;
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 137 AND `kind` = 'move' AND ABS(`x` - (-500.000)) < 0.01 AND ABS(`y` - (-74.400)) < 0.01;
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 140 AND `kind` = 'move' AND ABS(`x` - (-495.467)) < 0.01 AND ABS(`y` - (-80.000)) < 0.01;
 UPDATE `ai_dungeon_step` SET `flags` = `flags` | 524288 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 141 AND `kind` = 'move' AND ABS(`x` - (-500.000)) < 0.01 AND ABS(`y` - (-74.400)) < 0.01;
