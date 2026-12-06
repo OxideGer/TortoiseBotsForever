@@ -1379,7 +1379,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             if (!prev || !next || !prev->hasPathTo(next))
                 continue;
             TravelNodePath* const path = prev->getPathTo(next);
+            context.leavingExcludedZone = prev->isExcludedZone() && !next->isExcludedZone();
             float const cost = path ? path->getCost(context, gold) : -1.0f;
+            context.leavingExcludedZone = false;
             if (cost > 0.0f)
                 seconds += cost;
         }
@@ -1684,6 +1686,8 @@ char const* tbhost::travel::ClassTrainerPointRejection(PlayerbotAI* ai, Player* 
         return "hostiletown";
     AreaTableEntry const* area = position->GetArea();
     uint32 zoneId = AreaZoneOrSelf(area);
+    if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || (area && sPlayerbotAIConfig.IsExcludedZone(area->ID)))
+        return "excludedzone";
     if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
         (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) ||
          (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
@@ -1904,6 +1908,13 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
 
                     AreaTableEntry const* area = areaAt->GetArea();
                     uint32 zoneId = AreaZoneOrSelf(area);
+                    if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || (area && sPlayerbotAIConfig.IsExcludedZone(area->ID)))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - excluded zone", "debug travel");
+                        ++rejects["excludedzone"];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
                     if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
                         (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
                     {

@@ -632,6 +632,9 @@ bool RpgTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     {
         AreaTableEntry const* area = point->GetArea();
         uint32 zoneId = area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
+        if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || (area && sPlayerbotAIConfig.IsExcludedZone(area->ID)))
+            return false;
+
         if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
             (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
             return false;
@@ -767,6 +770,9 @@ bool ExploreTravelDestination::IsPossible(const PlayerTravelInfo& info) const
         return false;
 
     uint32 zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
+    if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || (area && sPlayerbotAIConfig.IsExcludedZone(area->ID)))
+        return false;
+
     if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
         (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
         return false;
@@ -866,6 +872,9 @@ bool GrindTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     {
         AreaTableEntry const* area = point->GetArea();
         uint32 zoneId = area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
+        if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || (area && sPlayerbotAIConfig.IsExcludedZone(area->ID)))
+            return false;
+
         if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
             (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || (area && PlayerbotAIConfig::IsIsolatedCustomZone(area->ID))))
             return false;
@@ -3081,10 +3090,16 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
     // whatsoever.
     //
     AreaTableEntry const* posArea = position.GetArea();
-    if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones && posArea)
+    if (posArea)
     {
         uint32 posZoneId = AreaZoneOrSelf(posArea);
-        if (PlayerbotAIConfig::IsIsolatedCustomZone(posZoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(posArea->ID))
+        // The shared list is unconditional: even a quest hand-in does not
+        // send the bot into an excluded zone.
+        if (sPlayerbotAIConfig.IsExcludedZone(posZoneId) || sPlayerbotAIConfig.IsExcludedZone(posArea->ID))
+            return false;
+
+        if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
+            (PlayerbotAIConfig::IsIsolatedCustomZone(posZoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(posArea->ID)))
             return false;
     }
 
@@ -3644,6 +3659,14 @@ void TravelMgr::LoadMapTransfers()
             // every pick (ai/playerbot/policy/travel/TravelGraphPolicy.h).
             if (!ai::travel_graph::MapTransferWanted(ai::travel_graph::LinkUsableOnForever(uint8(path->getPathType())),
                 startNode->getPosition()->GetMapId(), endNode->getPosition()->GetMapId()))
+                continue;
+            // A custom vehicle the allowlist does not name is no cross-map
+            // transfer, except the one-way exit a bot already inside an
+            // excluded zone may take. MapTransDistance must not call Zephras
+            // reachable from outside, but must not trap a bot there either.
+            if (path->getPathType() == TravelNodePathType::transport &&
+                !sPlayerbotAIConfig.IsTransportEntryAllowed(path->getPathObject()) &&
+                !(startNode->isExcludedZone() && !endNode->isExcludedZone()))
                 continue;
 
             AddMapTransfer(*startNode->getPosition(), *endNode->getPosition(), path->getDistance());

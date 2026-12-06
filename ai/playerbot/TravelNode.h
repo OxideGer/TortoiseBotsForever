@@ -69,6 +69,10 @@ namespace ai
         uint32 level = 0;
         bool isAlliance = false;
         bool taxiCheater = false;
+        //Set for one edge of a route that leaves an excluded zone: a custom
+        //transport the allowlist does not name is still the way out for a bot
+        //that is already inside, but never a way in.
+        bool leavingExcludedZone = false;
         float speed = 8.0f;     //run speed
         float swimSpeed = 4.0f; //swim speed, with the druid aquatic form bonus
 
@@ -277,6 +281,10 @@ namespace ai
         std::vector<TravelNode*> getNodeMap(bool importantOnly = false, std::vector<TravelNode*> ignoreNodes = {}, bool mapOnly = false);
         std::vector<TravelNode*> GetNodeMap(bool importantOnly = false, std::vector<TravelNode*> ignoreNodes = {}, bool mapOnly = false) { return getNodeMap(importantOnly, ignoreNodes, mapOnly); }
 
+        bool isExcludedZone() const { return excludedZone; }
+        bool IsExcludedZone() const { return isExcludedZone(); }
+        void setExcludedZone(bool excluded) { excludedZone = excluded; }
+
         //Checks if it is even possible to route to this node.
         bool hasRouteTo(TravelNode* node, bool mapOnly = false) { if (routes.empty()) for (auto mNode : getNodeMap(false, {}, mapOnly)) routes[mNode] = true; return routes.find(node) != routes.end(); };
         uint32 getRouteSize(bool mapOnly = false) { if (routes.empty()) for (auto mNode : getNodeMap(false, {}, mapOnly)) routes[mNode] = true; return routes.size(); }
@@ -303,6 +311,11 @@ namespace ai
 
         //This node has been checked for nearby links
         bool linked = false;
+
+        // This node sits in a zone the shared exclusion list keeps bots out of.
+        // A route may leave it (a bot already inside is not trapped) but never
+        // enter it from outside.
+        bool excludedZone = false;
 
         //This node is a (moving) transport.
         //bool transport = false;
@@ -535,7 +548,10 @@ namespace ai
         //gameobject entry and becomes the link's pathObject; passing 0 leaves the hop
         //unresolvable and forces a whole-map gameobject scan at boarding time.
         void makeDockNode(TravelNode* node, WorldPosition pos, std::string dockName, uint32 transportEntry);
-        void generateTransportNodes();            //Create node at transport (boats/zepelins/elevators) and also create the path they move.
+        void generateTransportNodes(bool allowedCustomOnly = false); //Create node at transport (boats/zepelins/elevators) and also create the path they move.
+        void refreshAllowedCustomTransportNodes(); //Add stops for allowed custom transports a saved graph predates.
+        void classifyTravelZoneNodes();            //Mark nodes on the shared exclusion list; collect walk-bridge zones.
+        void bridgeWalkZoneNodes();                //Join configured zone nodes to the walk component via Detour.
         void generateZoneMeanNodes();             //Create node at zone mean (the avg location of all objects and creatures of a certain area/zone)
         void generatePortalNodes();               //Create node at static portal (ie. dalaran->ironforge) and the desination of teleport spell (ie. teleport to ironforge)
         void addManualNodes();                    //Nodes manually placed to reach places that can not be pathed automatically.
@@ -587,6 +603,8 @@ namespace ai
 
         std::vector<TravelNode*> m_nodes;
         std::unordered_map<uint32, std::vector<TravelNode*>> m_map_nodes;
+        std::vector<TravelNode*> m_walkBridgeNodes;
+        std::vector<TravelNode*> m_walkAnchorNodes;
 
         std::mutex m_exitMutex;
         std::unordered_map<uint32, std::vector<TravelPortalExit>> m_portalExits;

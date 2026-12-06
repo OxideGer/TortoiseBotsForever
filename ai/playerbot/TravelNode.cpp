@@ -7,6 +7,7 @@
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/TravelGraphPolicy.h"
 #include "playerbot/policy/travel/TravelLinkPolicy.h"
+#include "playerbot/policy/travel/TravelZonePolicy.h"
 #include "playerbot/policy/travel/TravelWalkLegCachePolicy.h"
 #include "playerbot/policy/travel/CreatureLevelPolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
@@ -17,6 +18,7 @@
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <regex>
 
 #include "ObjectMgr.h"
@@ -196,6 +198,15 @@ float TravelNodePath::getCost(TravelCostContext& context, uint32 cGold)
 {
     // Every known link type is a route candidate; an unknown one is no route.
     if (!ai::travel_graph::LinkUsableOnForever(uint8(getPathType())))
+        return -1;
+
+    // A custom vehicle is a route only when the shared allowlist names it.
+    // Vanilla transports stay usable without configuration. The one exception
+    // is a bot already inside an excluded zone: the A* marks that edge as the
+    // way out, so an unlisted airship does not trap it there.
+    if (getPathType() == TravelNodePathType::transport &&
+        !ai::travel_zone::TransportAllowed(getPathObject(), sPlayerbotAIConfig.allowedCustomTransportEntries) &&
+        !context.leavingExcludedZone)
         return -1;
 
     float modifier = 1.0f; //Global modifier
@@ -500,7 +511,24 @@ std::vector<TravelNode*> TravelNode::getNodeMap(bool importantOnly, std::vector<
         [](TravelNode* node) -> std::unordered_map<TravelNode*, TravelNodePath*> const& { return *node->GetLinks(); },
         [](TravelNode* node) { return node->GetMapId(); },
         [](TravelNode* node) { return node->IsImportant(); },
-        [](TravelNodePath* path) { return ai::travel_graph::LinkUsableOnForever(uint8(path->getPathType())); });
+        [](TravelNodePath* path)
+        {
+            return ai::travel_graph::LinkUsableOnForever(uint8(path->getPathType()));
+        },
+        [](TravelNode* current, TravelNode* next, TravelNodePath* path)
+        {
+            bool const currentExcluded = current->isExcludedZone();
+            bool const nextExcluded = next->isExcludedZone();
+            if (!ai::travel_zone::MayEnter(currentExcluded, nextExcluded))
+                return false;
+
+            // Matching the A*: an unlisted custom vehicle is no edge, except
+            // that a bot already inside an excluded zone may ride it out.
+            if (path->getPathType() == TravelNodePathType::transport &&
+                !ai::travel_zone::TransportAllowed(path->getPathObject(), sPlayerbotAIConfig.allowedCustomTransportEntries))
+                return currentExcluded && !nextExcluded;
+            return true;
+        });
 }
 
 bool TravelNode::isUselessLink(TravelNode* farNode)
@@ -1842,6 +1870,14 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     if (start == goal)
         return TravelNodeRoute();
 
+    // A goal in an excluded zone is no route from outside; a bot already in
+    // one may still move within it or leave.
+    if (!ai::travel_zone::GoalAllowed(start->isExcludedZone(), goal->isExcludedZone()))
+    {
+        sLog.outDetail("TortoiseBots: Travel route to '%s' refused: its zone is excluded", goal->getName().c_str());
+        return TravelNodeRoute();
+    }
+
     //Basic A* algoritm
     std::unordered_map<TravelNode*, TravelNodeStub> m_stubs;
 
@@ -1928,6 +1964,8 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             if (AI_VALUE2(bool, "action useful", "hearthstone") && bot->IsAlive())
             {
                 TravelNode* homeNode = sTravelNodeMap.GetNode(AI_VALUE(WorldPosition, "home bind"), nullptr, 50.0f);
+                if (homeNode && !ai::travel_zone::MayEnter(start->isExcludedZone(), homeNode->isExcludedZone()))
+                    homeNode = nullptr;
                 if (homeNode)
                 {
                     PortalNode* portNode = new PortalNode(start);
@@ -1975,7 +2013,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
             WorldPosition telePosition(telePos);
             TravelNode* landingNode = sTravelNodeMap.GetNode(telePosition, nullptr, 10.0f);
-            if (!landingNode)
+            if (!landingNode || !ai::travel_zone::MayEnter(start->isExcludedZone(), landingNode->isExcludedZone()))
                 continue;
 
             PortalNode* portNode = new PortalNode(start);
@@ -2057,7 +2095,14 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
         {
             TravelNode* linkNode = link.first;
 
+            bool const currentExcluded = currentNode->dataNode->isExcludedZone();
+            bool const nextExcluded = linkNode->isExcludedZone();
+            if (!ai::travel_zone::MayEnter(currentExcluded, nextExcluded))
+                continue;
+
+            costContext.leavingExcludedZone = currentExcluded && !nextExcluded;
             float linkCost = link.second->getCost(costContext, currentNode->currentGold);
+            costContext.leavingExcludedZone = false;
 
             if (linkCost <= 0)
                 continue;
@@ -2866,13 +2911,21 @@ void TravelNodeMap::makeDockNode(TravelNode* node, WorldPosition pos, std::strin
     }
 }
 
-void TravelNodeMap::generateTransportNodes()
+void TravelNodeMap::generateTransportNodes(bool allowedCustomOnly)
 {
     for (auto const& [entry, data] : sObjectMgr->GetGameObjectTemplates())
     {
         if (data.type == GAMEOBJECT_TYPE_TRANSPORT || data.type == GAMEOBJECT_TYPE_MAP_OBJ_TRANSPORT)
         {
             if (data.displayId == 808) //Remove plunger
+                continue;
+
+            // A saved graph predates later custom vehicles. Refresh only the
+            // custom entries the allowlist names; vanilla stops are already
+            // in the generated graph and are never touched here.
+            if (allowedCustomOnly &&
+                (entry < ai::travel_zone::kCustomTransportEntryBase ||
+                 !ai::travel_zone::TransportAllowed(entry, sPlayerbotAIConfig.allowedCustomTransportEntries)))
                 continue;
 
             uint32 pathId = data.moTransport.taxiPathID;
@@ -2908,18 +2961,37 @@ void TravelNodeMap::generateTransportNodes()
 
                     if (path[pathIndex]->Delay > 0)
                     {
-                        TravelNode* node = sTravelNodeMap.addNode(pos, data.name, true, true, true, entry);
+                        TravelNode* node = nullptr;
+                        if (allowedCustomOnly)
+                        {
+                            // A saved graph may already hold this stop. Reuse
+                            // it so a refresh never adds a duplicate node at
+                            // the same dock.
+                            std::vector<TravelNode*> const existing = getNodes(pos, 5.0f, entry);
+                            if (!existing.empty())
+                                node = existing.front();
+                        }
 
-                        WorldPosition exitPos = pos;
+                        bool const newStop = node == nullptr;
+                        if (newStop)
+                        {
+                            node = sTravelNodeMap.addNode(pos, data.name, true, !allowedCustomOnly, true, entry);
+                            hasToSave = true;
+                        }
 
-                        if (data.displayId == 3015)  //Boat
-                            exitPos.setZ(exitPos.getZ() + 6.0f);
-                        else if (data.displayId == 3031) //Zepelin
-                            exitPos.setZ(exitPos.getZ() - 17.0f);
-                        else if (data.displayId == 7087) //Moonspray
-                            exitPos.setZ(exitPos.getZ() + 4.88f);
+                        if (!allowedCustomOnly)
+                        {
+                            WorldPosition exitPos = pos;
 
-                        makeDockNode(node, exitPos, "dock", entry);
+                            if (data.displayId == 3015)  //Boat
+                                exitPos.setZ(exitPos.getZ() + 6.0f);
+                            else if (data.displayId == 3031) //Zepelin
+                                exitPos.setZ(exitPos.getZ() - 17.0f);
+                            else if (data.displayId == 7087) //Moonspray
+                                exitPos.setZ(exitPos.getZ() + 4.88f);
+
+                            makeDockNode(node, exitPos, "dock", entry);
+                        }
 
                         if (!prevNode)
                         {
@@ -2929,6 +3001,9 @@ void TravelNodeMap::generateTransportNodes()
                         {
                             TravelNodePath travelPath(0.1f, 0.0, (uint8)TravelNodePathType::transport, entry, true);
                             travelPath.setPathAndCost(ppath, moveSpeed);
+                            if (!prevNode->hasCompletePathTo(node) ||
+                                prevNode->getPathTo(node)->getPathType() != TravelNodePathType::transport)
+                                hasToSave = true;
                             prevNode->setPathTo(node, travelPath);
                             ppath.clear();
                             ppath.push_back(pos);
@@ -3131,8 +3206,11 @@ TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, Wo
 bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
 {
     TravelNodePath* forward = startNode->getPathTo(endNode);
+    // A complete taxi or transport leg is not a walk path: the bridge and the
+    // dock refresh need a real walk edge, never an existing flight edge that
+    // happens to join the same pair.
     if (forward->getComplete())
-        return startNode->hasLinkTo(endNode);
+        return forward->getPathType() == TravelNodePathType::walk && startNode->hasLinkTo(endNode);
 
     std::vector<WorldPosition> path = forward->GetPath();
     WorldPosition startPos = *startNode->getPosition();
@@ -3209,7 +3287,12 @@ bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
         back->setPath(backPath);
         back->setComplete(canPath);
         if (canPath)
+        {
             endNode->setLinkTo(startNode);
+            // Loaded graphs skip the later calculatePathCosts pass; a bridge
+            // link added after load still needs both directions priced.
+            back->calculateCost(true);
+        }
     }
     TravelNodePath* backNodePath = endNode->GetPathTo(startNode);
 
@@ -3245,6 +3328,315 @@ bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
     return canPath;
 }
 } // namespace
+
+void TravelNodeMap::refreshAllowedCustomTransportNodes()
+{
+    std::vector<uint32> const& allowed = sPlayerbotAIConfig.allowedCustomTransportEntries;
+    if (allowed.empty())
+        return;
+
+    // Add the stops a saved graph predates. The first-boot generation path
+    // already added them, so this only creates rows on an older store.
+    generateTransportNodes(true);
+
+    for (uint32 entry : allowed)
+    {
+        if (entry < ai::travel_zone::kCustomTransportEntryBase)
+            continue;
+
+        std::vector<TravelNode*> stops;
+        for (TravelNode* node : m_nodes)
+            if (node->GetTransportId() == entry)
+                stops.push_back(node);
+
+        for (TravelNode* stop : stops)
+        {
+            bool linked = false;
+            uint32 tried = 0;
+            for (TravelNode* candidate : getNodes(*stop->getPosition(), 4000.0f))
+            {
+                if (candidate == stop || candidate->GetMapId() != stop->GetMapId() ||
+                    candidate->isTransport() || candidate->isExcludedZone())
+                    continue;
+
+                if (stop->hasCompletePathTo(candidate) &&
+                    stop->getPathTo(candidate)->getPathType() == TravelNodePathType::walk)
+                {
+                    linked = true;
+                    break;
+                }
+
+                // The nearest land node is the dock's own shore; only try a
+                // few when the navmesh cannot reach the first ones.
+                if (++tried > 4)
+                    break;
+
+                if (LinkTravelNodesDetour(stop, candidate))
+                {
+                    linked = true;
+                    hasToSave = true;
+                    break;
+                }
+            }
+
+            stop->setLinked(true);
+            if (linked)
+                sLog.outString("TortoiseBots: travel graph joined custom transport %u stop at map %u (%.1f, %.1f) to the walk graph",
+                    entry, stop->GetMapId(), stop->getPosition()->getX(), stop->getPosition()->getY());
+        }
+    }
+
+    // New walk links make every cached reachable set stale.
+    for (TravelNode* node : m_nodes)
+        node->clearRoutes();
+}
+
+void TravelNodeMap::classifyTravelZoneNodes()
+{
+    m_walkBridgeNodes.clear();
+    m_walkAnchorNodes.clear();
+    for (TravelNode* node : m_nodes)
+        node->setExcludedZone(false);
+
+    std::vector<uint32> const& bridgeZones = sPlayerbotAIConfig.travelWalkBridgeZones;
+    std::vector<uint32> const& anchorZones = sPlayerbotAIConfig.travelWalkBridgeAnchorZones;
+    if (sPlayerbotAIConfig.excludedZoneIds.empty() && bridgeZones.empty() && anchorZones.empty())
+        return;
+
+    // Only the maps that hold one of the configured zones are walked. The
+    // area row supplies the continent, so a 170-node continent is a cheap
+    // pass and an unrelated map is never touched.
+    std::unordered_set<uint32> maps;
+    auto addZoneMap = [&](uint32 zoneOrAreaId)
+    {
+        AreaTableEntry const* area = sAreaTableStore.LookupEntry(zoneOrAreaId);
+        if (area)
+            maps.insert(area->ContinentID);
+        else
+            sLog.outError("TortoiseBots: travel zone list names %u, but no area row exists; graph nodes are not classified for it",
+                zoneOrAreaId);
+    };
+    for (uint32 zone : sPlayerbotAIConfig.excludedZoneIds)
+        addZoneMap(zone);
+    for (uint32 zone : bridgeZones)
+        addZoneMap(zone);
+    for (uint32 zone : anchorZones)
+        addZoneMap(zone);
+
+    for (uint32 mapId : maps)
+    {
+        for (TravelNode* node : m_map_nodes[mapId])
+        {
+            AreaTableEntry const* area = node->getPosition()->GetArea();
+            if (!area)
+                continue;
+
+            uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
+            bool const excluded = sPlayerbotAIConfig.IsExcludedZone(zoneId) ||
+                sPlayerbotAIConfig.IsExcludedZone(area->ID);
+            node->setExcludedZone(excluded);
+
+            bool const bridge = ai::travel_zone::Contains(bridgeZones, zoneId) ||
+                ai::travel_zone::Contains(bridgeZones, area->ID);
+            if (bridge && !excluded && !node->IsTransport())
+                m_walkBridgeNodes.push_back(node);
+
+            bool const anchor = ai::travel_zone::Contains(anchorZones, zoneId) ||
+                ai::travel_zone::Contains(anchorZones, area->ID);
+            if (anchor && !excluded && !node->IsTransport())
+                m_walkAnchorNodes.push_back(node);
+        }
+    }
+
+    if (!m_walkBridgeNodes.empty())
+        sLog.outString("TortoiseBots: %u travel nodes belong to a walk-bridge zone", uint32(m_walkBridgeNodes.size()));
+    if (!m_walkAnchorNodes.empty())
+        sLog.outString("TortoiseBots: %u travel nodes belong to a walk-bridge anchor zone", uint32(m_walkAnchorNodes.size()));
+
+    // Generation may have cached reachable sets before the marks existed, and
+    // the marks change which nodes a route may enter.
+    for (TravelNode* node : m_nodes)
+        node->clearRoutes();
+    {
+        std::lock_guard<std::mutex> lock(m_exitMutex);
+        m_mapIsolated.clear();
+    }
+}
+
+void TravelNodeMap::bridgeWalkZoneNodes()
+{
+    if (m_walkBridgeNodes.empty())
+        return;
+
+    // Walk-only components: a taxi or transport edge must not make a zone
+    // look connected when no bot can walk there.
+    std::unordered_map<TravelNode*, uint32> component;
+    std::vector<uint32> componentSize;
+    for (TravelNode* start : m_nodes)
+    {
+        if (component.count(start))
+            continue;
+
+        uint32 const id = uint32(componentSize.size());
+        componentSize.push_back(0);
+        std::vector<TravelNode*> open = { start };
+        component[start] = id;
+        for (std::size_t i = 0; i < open.size(); ++i)
+        {
+            TravelNode* current = open[i];
+            ++componentSize[id];
+            for (auto const& link : *current->GetLinks())
+            {
+                TravelNodePath* path = link.second;
+                TravelNode* next = link.first;
+                if (!path || path->getPathType() != TravelNodePathType::walk || !path->getComplete() ||
+                    next->GetMapId() != current->GetMapId() || component.count(next))
+                    continue;
+                component[next] = id;
+                open.push_back(next);
+            }
+        }
+    }
+
+    uint32 mainComponent = 0;
+    for (uint32 id = 1; id < componentSize.size(); ++id)
+        if (componentSize[id] > componentSize[mainComponent])
+            mainComponent = id;
+
+    // The saved walk graph is many small local components, not one continent;
+    // the largest is a city block. When the config names the mainland side,
+    // aim at that zone's components instead, so Riverglades joins Redridge and
+    // not whichever cluster happens to be biggest. Asked per node, because a
+    // successful link renumbers every component below.
+    auto isAnchorComponent = [&](TravelNode* n)
+    {
+        uint32 const id = component[n];
+        for (TravelNode* anchor : m_walkAnchorNodes)
+            if (component[anchor] == id)
+                return true;
+        return false;
+    };
+
+    uint32 linksAdded = 0;
+    for (TravelNode* node : m_walkBridgeNodes)
+    {
+        // A persisted bridge link puts the zone in the anchor component on the
+        // next boot; do not treat that as "still isolated" and add another.
+        bool const alreadyJoined = !m_walkAnchorNodes.empty()
+            ? isAnchorComponent(node)
+            : component[node] == mainComponent;
+        if (alreadyJoined)
+            continue;
+
+        // Prefer the nearest nodes already in the main walk component; fall
+        // back to any other component when the zone is an island of its own.
+        // A handful are tried in distance order: the nearest node can sit
+        // across a ridge with no walkable corridor to it.
+        std::vector<TravelNode*> anchorCandidates;
+        std::vector<TravelNode*> mainCandidates;
+        std::vector<TravelNode*> otherCandidates;
+        for (TravelNode* candidate : getNodes(*node->getPosition(), 10000.0f))
+        {
+            if (candidate == node || candidate->isTransport() || candidate->isExcludedZone() ||
+                candidate->GetMapId() != node->GetMapId())
+                continue;
+            if (component[candidate] == component[node])
+                continue;
+            // A flight on the same pair is not a walk bridge; skip it instead
+            // of spending an attempt that cannot add a walk edge.
+            if (node->hasCompletePathTo(candidate) &&
+                node->getPathTo(candidate)->getPathType() != TravelNodePathType::walk)
+                continue;
+
+            if (!m_walkAnchorNodes.empty() && isAnchorComponent(candidate))
+            {
+                if (anchorCandidates.size() < 12)
+                    anchorCandidates.push_back(candidate);
+            }
+            else if (component[candidate] == mainComponent)
+            {
+                if (mainCandidates.size() < 6)
+                    mainCandidates.push_back(candidate);
+            }
+            else if (otherCandidates.size() < 4)
+                otherCandidates.push_back(candidate);
+        }
+
+        TravelNode* linkedTarget = nullptr;
+        for (TravelNode* target : anchorCandidates)
+            if (LinkTravelNodesDetour(node, target))
+            {
+                linkedTarget = target;
+                break;
+            }
+        if (!linkedTarget)
+            for (TravelNode* target : mainCandidates)
+                if (LinkTravelNodesDetour(node, target))
+                {
+                    linkedTarget = target;
+                    break;
+                }
+        if (!linkedTarget)
+            for (TravelNode* target : otherCandidates)
+                if (LinkTravelNodesDetour(node, target))
+                {
+                    linkedTarget = target;
+                    break;
+                }
+
+        if (linkedTarget)
+        {
+            ++linksAdded;
+            node->setLinked(true);
+            linkedTarget->setLinked(true);
+            hasToSave = true;
+
+            // Recompute so the next zone node sees the merged component.
+            component.clear();
+            componentSize.clear();
+            for (TravelNode* start : m_nodes)
+            {
+                if (component.count(start))
+                    continue;
+                uint32 const id = uint32(componentSize.size());
+                componentSize.push_back(0);
+                std::vector<TravelNode*> open = { start };
+                component[start] = id;
+                for (std::size_t i = 0; i < open.size(); ++i)
+                {
+                    TravelNode* current = open[i];
+                    ++componentSize[id];
+                    for (auto const& link : *current->GetLinks())
+                    {
+                        TravelNodePath* path = link.second;
+                        TravelNode* next = link.first;
+                        if (!path || path->getPathType() != TravelNodePathType::walk || !path->getComplete() ||
+                            next->GetMapId() != current->GetMapId() || component.count(next))
+                            continue;
+                        component[next] = id;
+                        open.push_back(next);
+                    }
+                }
+            }
+            mainComponent = 0;
+            for (uint32 id = 1; id < componentSize.size(); ++id)
+                if (componentSize[id] > componentSize[mainComponent])
+                    mainComponent = id;
+        }
+        else
+        {
+            sLog.outError("TortoiseBots: could not walk-link zone node '%s' to the main walk graph",
+                node->getName().c_str());
+        }
+    }
+
+    if (linksAdded)
+    {
+        sLog.outString("TortoiseBots: joined %u walk-bridge zone nodes to the main walk graph", linksAdded);
+        for (TravelNode* node : m_nodes)
+            node->clearRoutes();
+    }
+}
 
 void TravelNodeMap::generateWalkPathMapSync(uint32 mapId, uint32& doneNodes, uint32 totalNodes, uint32& donePairs, uint32& linkedPairs, uint32& loggedNodes, uint32 startMs)
 {
@@ -3833,6 +4225,24 @@ void TravelNodeMap::generateAll()
             sLog.outString("TortoiseBots: travel graph has unlinked nodes; generation is disabled, using direct movement.");
         else
             generatePaths(false);
+    }
+
+    // The saved graph can predate a custom vehicle and can predate the land
+    // route into a configured zone. Add the allowed transport stops, mark the
+    // excluded zone's nodes, then join configured walk zones to the main walk
+    // component. All three are graph edits, so they ride on generation being
+    // enabled; otherwise the graph stays exactly as loaded.
+    if (sPlayerbotAIConfig.generateTravelNodes)
+    {
+        refreshAllowedCustomTransportNodes();
+        classifyTravelZoneNodes();
+        bridgeWalkZoneNodes();
+    }
+    else
+    {
+        // Marking is a read-side filter; it costs nothing and keeps an
+        // operator's exclusion list effective even with generation off.
+        classifyTravelZoneNodes();
     }
 
     sLog.outString("-Calculating mapoffset");

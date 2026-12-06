@@ -148,6 +148,8 @@ bool PickLevelFittingPoint(Player* bot, ai::WorldPosition& chosen, std::string& 
                 continue;
 
             uint32 const zoneId = ZoneIdOf(area);
+            if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || sPlayerbotAIConfig.IsExcludedZone(area->ID))
+                continue;
             if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
                 (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->ID)))
                 continue;

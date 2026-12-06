@@ -880,6 +880,10 @@ void BuildGuildOrderSourceIndex()
         uint32_t const zoneId = AreaZoneIdOrSelfWL4(area);
         if (!zoneId || instanceAreas.count(zoneId) || !FarmZoneMapSoloWalkable(point.WorldPosition::GetMapId()))
             return false;
+        // One shared list: an order never plans a source in an excluded zone,
+        // and the same list keeps the delivery destination chooser out.
+        if (sPlayerbotAIConfig.IsExcludedZone(zoneId) || sPlayerbotAIConfig.IsExcludedZone(area->ID))
+            return false;
 
         auto& slices = index.zonesByEntry[entry];
         auto slice = std::find_if(slices.begin(), slices.end(),
