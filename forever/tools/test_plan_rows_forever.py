@@ -835,12 +835,26 @@ def test_maraudon_orange_sludge_fix():
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
     prev = None
+    prev_q = None
     for q in sorted(new_steps):
         s = new_steps[q]
         if s['kind'] in ('move', 'move_direct', 'move_hop_exact'):
             if prev is not None and math.dist(pos(prev), pos(s)) > 60.0:
                 errors.append(f'move seq {q} is {math.dist(pos(prev), pos(s)):.1f} yd from the move before it')
+            # Every hop, not only its end points: the segment, sampled every 1 yd, stays 23.0 yd or more from each skipped
+            # sludge. The navmesh's one neck, (931,-262) to (918,-256), is named in the message if it fails.
+            if prev is not None:
+                a, b = pos(prev), pos(s)
+                steps_n = max(1, math.ceil(math.dist(a, b)))
+                hop_min = min(math.dist(tuple(a[k] + (b[k] - a[k]) * i / steps_n for k in range(3)), p)
+                              for i in range(steps_n + 1) for p in skip_pos)
+                if hop_min < 23.0:
+                    neck = ' (this is the one neck hop (931,-262) -> (918,-256))' \
+                        if (round(a[0]), round(a[1]), round(b[0]), round(b[1])) == (931, -262, 918, -256) else ''
+                    errors.append(f'hop seq {prev_q} -> {q} ({prev["comment"]} -> {s["comment"]}) passes {hop_min:.1f} yd '
+                                  f'from a skipped sludge (want 23.0 or more){neck}')
             prev = s
+            prev_q = q
 
     # The sludge pulls kept (groups 6 and 11): a stand right before, 19-25 yd from the nearest own sludge, over 30 yd from every
     # live unit (the later packs, the skipped sludges and every other leg's).
