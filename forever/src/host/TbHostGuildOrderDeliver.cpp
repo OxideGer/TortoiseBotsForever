@@ -11,6 +11,7 @@
 #include "PlayerbotAIStorage.h"
 
 #include "runtime/GuildOrderDeliveryPolicy.h"
+#include "runtime/GuildOrderStore.h"
 #include "runtime/GuildOrderTravelPolicy.h"
 
 #include "Guild.h"
@@ -118,6 +119,9 @@ struct Trip
     uint32_t armedAtMs = 0;
     // Closest this walk has come to the current candidate (< 0: not measured).
     float bestDistanceYd = -1.0f;
+    // Three road deaths changed this walk: the next target must be flown even
+    // where a walk would pass, until the bot reaches a point or the leg ends.
+    bool rerouteFlight = false;
     std::vector<Candidate> candidates;
     size_t index = 0;
     std::unique_ptr<DeliveryDestination> destination;
@@ -359,7 +363,8 @@ SetTargetOutcome SetTarget(Player* bot, Trip& trip)
         bot, &trip.destination->Point(), blocker, -1, false);
     bool const startsAboveLevel = ai::TravelRouteAreaTooHighForOrder(
         ai::WorldPosition(bot).GetAreaLevel(), bot->GetLevel());
-    bool const wantsFlight = TortoiseBots::GuildOrders::OrderTravelWantsFlight(routeSafe, startsAboveLevel, false);
+    bool const wantsFlight = TortoiseBots::GuildOrders::OrderTravelWantsFlight(
+        routeSafe, startsAboveLevel, trip.rerouteFlight);
 
     target->SetTarget(trip.destination.get(), &trip.destination->Point());
     target->SetRetry(true, 0);
@@ -399,7 +404,13 @@ SetTargetOutcome SetTarget(Player* bot, Trip& trip)
         DropTarget(bot, trip);
         return SetTargetOutcome::RouteRefused;
     }
-    if (wantsFlight && (routeSafe || planned))
+    if (trip.rerouteFlight)
+    {
+        TC_LOG_INFO("tortoisebots",
+            "[W9] delivery-reroute-flight bot={} id={} zone={} planned={}",
+            bot->GetName(), trip.itemId, candidate.zoneId, planned ? 1 : 0);
+    }
+    else if (wantsFlight && (routeSafe || planned))
     {
         TC_LOG_INFO("tortoisebots",
             "[W9] delivery-route-flight bot={} id={} zone={} safe={} start_high={} planned={}",
@@ -496,6 +507,50 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
 
     ai::WorldPosition const botPos(bot);
 
+    // A delivery walk that keeps dying on the road changes the way it travels
+    // like the farm approach does: the death spot stays avoided, the next
+    // target is flown, and a second three-death verdict hands the stock over
+    // from here. The point already in reach is not rerouted: the bot can hand
+    // in there on the next tick.
+    bool const atCurrentPoint = trip.index < trip.candidates.size() &&
+        trip.candidates[trip.index].mapId == bot->GetMapId() &&
+        ai::WorldPosition(trip.candidates[trip.index].mapId, trip.candidates[trip.index].x,
+            trip.candidates[trip.index].y, trip.candidates[trip.index].z).sqDistance2d(botPos) <=
+            kDeliveryReachYd * kDeliveryReachYd;
+    if (!atCurrentPoint)
+    {
+        uint32_t deathMapId = 0;
+        float deathX = 0.0f;
+        float deathY = 0.0f;
+        TortoiseBots::GuildOrders::DeliveryDeathMove const deathMove =
+            TortoiseBots::GuildOrders::TakeDeliveryDeathMove(botGuidLow, deathMapId, deathX, deathY);
+        if (deathMove == TortoiseBots::GuildOrders::DeliveryDeathMove::HandOver)
+        {
+            DropTarget(bot, trip);
+            trip.destination.reset();
+            trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
+            trip.rerouteFlight = false;
+            outReason = "cannot: deaths";
+            TC_LOG_INFO("tortoisebots",
+                "[W9] delivery-death-giveup bot={} id={} deaths={}",
+                bot->GetName(), trip.itemId, TortoiseBots::GuildOrders::kDeliveryDeathRerouteDeaths);
+            return false;
+        }
+        if (deathMove == TortoiseBots::GuildOrders::DeliveryDeathMove::Reroute)
+        {
+            ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, uint32_t(GameTime::GetGameTimeMS()));
+            DropTarget(bot, trip);
+            trip.destination.reset();
+            trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
+            trip.rerouteFlight = true;
+            TC_LOG_INFO("tortoisebots",
+                "[W9] delivery-reroute bot={} id={} deaths={} reason=deaths",
+                bot->GetName(), trip.itemId, TortoiseBots::GuildOrders::kDeliveryDeathRerouteDeaths);
+        }
+    }
+
     // The bot changed continent (a death at a spirit healer, a teleport, an
     // instance): the old map's points cannot be walked to any more. Rebuild
     // for the new map instead of walking into the sea.
@@ -553,6 +608,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             trip.destination.reset();
             trip.armedAtMs = 0;
             trip.bestDistanceYd = -1.0f;
+            trip.rerouteFlight = false;
             ++trip.index;
         }
     }
@@ -663,6 +719,7 @@ void ClearTrip(Player* bot)
     if (!bot)
         return;
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    TortoiseBots::GuildOrders::ForgetDeliveryDeathWatch(botGuidLow);
     std::lock_guard<std::mutex> lock(TripMutex());
     auto it = Trips().find(botGuidLow);
     if (it == Trips().end())
@@ -682,6 +739,7 @@ void ForgetTrip(uint32_t botGuidLow)
 {
     if (!botGuidLow)
         return;
+    TortoiseBots::GuildOrders::ForgetDeliveryDeathWatch(botGuidLow);
     std::lock_guard<std::mutex> lock(TripMutex());
     Trips().erase(botGuidLow);
 }

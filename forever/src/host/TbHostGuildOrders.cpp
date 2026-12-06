@@ -203,6 +203,20 @@ struct OrderDeathPlace
     bool inFarmZone = false;
 };
 
+// A delivery walk's road deaths: the last place, whether this walk already
+// changed to a flight, and how many deaths since that change. Kept apart from
+// the farm death place so a full-bags delivery does not inherit the farm
+// zone's death count.
+struct DeliveryDeathPlace
+{
+    uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    uint32_t atMs = 0;
+    uint32_t count = 0;
+    bool rerouted = false;
+};
+
 struct StoreState
 {
     std::mutex mutex;
@@ -235,6 +249,9 @@ struct StoreState
     // the death rule groups by place, so a death on the road to the plan is
     // counted like one inside the zone.
     std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;
+    // A delivery walk's road deaths, kept per bot while the leg runs (memory
+    // only). The delivery trip clears it when the walk ends.
+    std::unordered_map<uint32_t, DeliveryDeathPlace> deliveryDeathPlaces;
     SubOrderQueue subOrders;
     uint32_t nextSubOrderScanMs = 0;
 };
@@ -3425,6 +3442,7 @@ bool DeleteOrderRowLocked(StoreState& s, uint32_t botGuidLow)
 
     s.orders.erase(botGuidLow);
     s.pendingAuctionGold.erase(botGuidLow);
+    s.deliveryDeathPlaces.erase(botGuidLow);
     s.subOrders.Clear(botGuidLow);
     TortoiseBots::h3::guild_read::ForgetOrderHistory(botGuidLow);
     return true;
@@ -6348,12 +6366,31 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     if (it == s.orders.end())
         return;
     OrderRecord& record = it->second;
-    if (record.state != OrderState::Working || record.type != OrderType::Farm)
+    bool const delivering = record.state == OrderState::Delivering;
+    if (!delivering && (record.state != OrderState::Working || record.type != OrderType::Farm))
         return;
     uint32_t const mapId = bot->GetMapId();
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
     uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    if (delivering)
+    {
+        // The delivery leg's deaths are all road deaths: three since the walk
+        // last changed force a flight, the next three hand the stock over from
+        // where the bot stands. The count lives apart from the farm row so a
+        // bags-full delivery does not inherit the farm zone's verdict.
+        DeliveryDeathPlace& place = s.deliveryDeathPlaces[botGuidLow];
+        // Every delivery death is off the planned farm zone, so it feeds one
+        // approach verdict (the same rule as the farm road): a new spot does
+        // not reset the count. Only a reroute or the end of the walk does.
+        place.mapId = mapId;
+        place.x = x;
+        place.y = y;
+        place.atMs = nowMs;
+        if (place.count < UINT32_MAX)
+            ++place.count;
+        return;
+    }
     bool const inFarmZone = record.farmZoneId != 0 &&
         guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;
     // Deaths inside the planned zone are grouped by the place they happened:
@@ -6438,6 +6475,41 @@ bool FarmStoreClearRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
     return true;
 }
 
+DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+{
+    if (!botGuidLow)
+        return DeliveryDeathMove::None;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.deliveryDeathPlaces.find(botGuidLow);
+    if (it == s.deliveryDeathPlaces.end())
+        return DeliveryDeathMove::None;
+    DeliveryDeathPlace& place = it->second;
+    DeliveryDeathMove const move = DeliveryDeathMoveFor(place.count, place.rerouted);
+    if (move == DeliveryDeathMove::None)
+        return move;
+    mapId = place.mapId;
+    x = place.x;
+    y = place.y;
+    if (move == DeliveryDeathMove::Reroute)
+    {
+        place.rerouted = true;
+        place.count = 0;
+    }
+    else
+        s.deliveryDeathPlaces.erase(it);
+    return move;
+}
+
+void ForgetDeliveryStoreWatch(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    s.deliveryDeathPlaces.erase(botGuidLow);
+}
+
 void FarmStoreNoteReason(uint32_t botGuidLow, OrderReason reason)
 {
     if (!botGuidLow)
@@ -6507,6 +6579,16 @@ bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y
 bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
 {
     return tbhost::guild_orders::FarmStoreClearRoadDeaths(botGuidLow, zoneId);
+}
+
+DeliveryDeathMove TakeDeliveryDeathMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+{
+    return tbhost::guild_orders::DeliveryStoreTakeMove(botGuidLow, mapId, x, y);
+}
+
+void ForgetDeliveryDeathWatch(uint32_t botGuidLow)
+{
+    tbhost::guild_orders::ForgetDeliveryStoreWatch(botGuidLow);
 }
 
 void NoteFarmReason(uint32_t botGuidLow, OrderReason reason)
