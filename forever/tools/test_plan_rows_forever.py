@@ -754,6 +754,11 @@ DME_WALK_SEGMENT = ((-181.6, -334.933), (-166.4, -321.067))
 DME_SHOT_YD = 33.0       # a ranged pull's shot (about 34 yd less kStandPullMarginYd 1, DungeonRunPolicy.h StandPullPackInShot)
 DME_SHOT_MARGIN_YD = 4.0  # the own lane must come inside the shot with this margin
 DME_AGGRO_YD = 22.0      # nothing else may stand or patrol closer than this to a stand
+DME_SEEN_YD = 55.0       # a stand-pull row's centre is at most this far from its stand (the run reads a point within 60)
+DME_IN_SHOT_UNIT_YD = 25.0  # no unit that is not pulled earlier within this of the own lane's in-shot points
+# (row, guid) pairs exempt from the in-shot rule: the phase lasher 20300907 stands 17.3 yd from the turnaround (node 12) of
+# the formation 803009430, 44.7 yd from the tank; it cannot be pulled earlier (its stand -110 -200 is on that turnaround).
+DME_IN_SHOT_WAIVER = {((0, 25), 20300907)}
 
 
 def seg_dist(p, a, b):
@@ -766,15 +771,19 @@ def seg_dist(p, a, b):
 
 def dme_round2_opening(steps, by_step, order, start_stand, dist):
     """The rebuilt opening of dire_maul_east (issue #931): one pack per fight from a new stand that the two patrol
-    lanes pass in shot but outside aggro, the stomper first, then the tangler formation, phase lasher, whip lashers."""
+    lanes pass in shot but outside aggro. The phase lasher and the whip lashers go first (every one of them stood
+    22-25 yd from the stomper's in-shot loop node), then the stomper, then the static tangler camp 4290361 from its own
+    stand, then the tangler formation as a stand pull."""
     errors = []
-    after = order[order.index(start_stand) + 1:order.index(start_stand) + 9]
+    after = order[order.index(start_stand) + 1:order.index(start_stand) + 12]
     kinds = [s['kind'] for s in after]
-    if kinds != ['move', 'pull', 'move', 'pull', 'pull', 'pull', 'pull', 'pull']:
-        return [f'the rows after the start stand are {kinds}, not stand, stomper, stand, tangler, lasher, 3 whip lashers']
-    stand1, stomper, stand2, tangler, lasher = after[:5]
-    lashers = after[5:]
-    for st in (stand1, stand2):
+    want_kinds = ['move', 'pull', 'pull', 'pull', 'pull', 'move', 'pull', 'move', 'pull', 'move', 'pull']
+    if kinds != want_kinds:
+        return [f'the rows after the start stand are {kinds}, not stand, lasher, 3 whip lashers, stand, stomper, camp stand, '
+                f'camp, stand, tangler group']
+    stand1, lasher, lasher1, lasher2, lasher3, stand2, stomper, stand_camp, camp, stand3, tangler = after
+    lashers = [lasher1, lasher2, lasher3]
+    for st in (stand1, stand2, stand3):
         if abs(float(st['x']) - DME_OPENING_STAND[0]) > 0.01 or abs(float(st['y']) - DME_OPENING_STAND[1]) > 0.01:
             errors.append(f"the opening stand is at {st['x']} {st['y']}, not {DME_OPENING_STAND}")
         if str(st['comment']) != 'pull stand':
@@ -782,7 +791,8 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
         # No navmesh/LOS data in the repo: the point stays within 6 yd of the plan's own walk.
         if seg_dist((float(st['x']), float(st['y'])), *DME_WALK_SEGMENT) > 6.0:
             errors.append('the opening stand is more than 6 yd from the plan walk -181.6 -334.9 to -166.4 -321.1')
-    want = [(stomper, '11465', 8192, 60), (tangler, '11464,11462', 8192, None), (lasher, '13196', None, None)]
+    want = [(stomper, '11465', 8192, 60), (tangler, '11464,11462', 8192, None), (lasher, '13196', None, None),
+            (camp, '11464,11462', None, None)]
     for row, entries, flags, param in want:
         if str(row['entries']) != entries:
             errors.append(f"opening pull {row['comment']} has entries {row['entries']}, not {entries}")
@@ -790,11 +800,14 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
             errors.append(f'opening pull {entries} is not a stand pull (flag 8192)')
         if param is not None and int(row['param']) != param:
             errors.append(f'opening pull {entries} has param {row["param"]}, not {param} (clearance in yd)')
+    if int(camp['flags']) != 0:
+        errors.append('the static camp pull is not a plain pull')
     if [str(r['entries']) for r in lashers] != ['13022'] * 3 or [int(r['item']) for r in lashers] != [3, 2, 2]:
         errors.append('the whip lasher pulls are not 13022 in packs of 3/2/2')
     want_units = {int(stomper['seq']): [11465], int(tangler['seq']): [11462, 11462, 11464],
                   int(lasher['seq']): [13196], int(lashers[0]['seq']): [13022] * 3,
-                  int(lashers[1]['seq']): [13022] * 2, int(lashers[2]['seq']): [13022] * 2}
+                  int(lashers[1]['seq']): [13022] * 2, int(lashers[2]['seq']): [13022] * 2,
+                  int(camp['seq']): [11462, 11462, 11464]}
     for seq, entries in want_units.items():
         got = sorted(int(u['entry']) for u in by_step.get((0, seq), []))
         if got != entries:
@@ -816,9 +829,36 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
         # Out of aggro and in a ranged pull's shot (33 yd) of the lane with a 4 yd margin.
         if not 26.0 <= near <= DME_SHOT_YD - DME_SHOT_MARGIN_YD:
             errors.append(f'patrol {pid} passes {near:.1f} yd from the opening stand (want 26-29)')
-    for row in (stomper, tangler):
-        others = [u for k, us in by_step.items() if k != (0, int(row['seq'])) for u in us
-                  if int(u['entry']) in (11465, 11464, 11462) and k[0] == 0 and k[1] < 30
+    # The static camp 4290361 (+ treants 4290349/50, -159.1 -285.8) sits on the walk north and on both loops: it is pulled
+    # after the stomper (that loop is dead) from a stand on the walk, 23+ yd from the tangler formation's lane (the only
+    # patrol left) and at least 30 yd from every other pack that is still alive.
+    cx, cy = float(camp['x']), float(camp['y'])
+    if math.dist((cx, cy), (-159.1, -285.8)) > 0.2:
+        errors.append(f"the camp pull is at {cx} {cy}, not at the camp -159.1 -285.8")
+    sx, sy = float(stand_camp['x']), float(stand_camp['y'])
+    if str(stand_camp['comment']) != 'pull stand':
+        errors.append('the camp stand row is not commented pull stand')
+    if seg_dist((sx, sy), (-166.133, -320.0), (-166.133, -303.733)) > 6.0:
+        errors.append('the camp stand is more than 6 yd from the plan walk at x -166.1')
+    ckey = (0, int(camp['seq']))
+    shot = math.dist((sx, sy), (cx, cy))
+    if not 22.0 <= shot <= DME_SHOT_YD - 1.0:
+        errors.append(f'the camp stand is {shot:.1f} yd from the camp (want 22-32: out of aggro, in shot)')
+    lane = paths[803009440]
+    lane_near = min(seg_dist((sx, sy), lane[i], lane[(i + 1) % len(lane)]) for i in range(len(lane)))
+    if lane_near < DME_AGGRO_YD + 1.0:
+        errors.append(f'the camp stand is {lane_near:.1f} yd from the tangler formation lane (want 23+)')
+    for k, us in by_step.items():
+        if k <= ckey or k[0] != 0:
+            continue
+        for u in us:
+            d = math.dist((sx, sy), (float(u['x']), float(u['y'])))
+            if d < 30.0:
+                errors.append(f"the camp stand is {d:.1f} yd from unit {u['entry']} of step {k[1]} (want 30+)")
+    for row in (stomper, tangler, camp):
+        # Units of an earlier step are dead by then (the stomper's spawn is 7.5 yd from the tangler row's centre).
+        others = [u for k, us in by_step.items() if k[0] == 0 and k[1] > int(row['seq']) for u in us
+                  if int(u['entry']) in (11465, 11464, 11462) and k[1] < 35
                   and dist(row, u) <= float(row['radius'])]
         if others:
             errors.append(f"unit {others[0]['entry']} of another step stands inside the {row['entries']} row's radius")
@@ -1038,8 +1078,31 @@ def dme_stand_pull_distances(steps, by_step, units, spawns, paths):
                 near = min(seg_dist(at, nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
                 if near < DME_AGGRO_YD:
                     errors.append(f"stand {key}: lane {s['path']} of {s['entry']} passes {near:.1f} yd from the stand (min 22)")
+        # The run only reads a row's point within kSeeYd (60 yd) of the lead bot (TbRunFactsPure.h f.seen): at the stand the
+        # point must be well inside it, else the row walks off its stand 'approaching the pack' (dme-7 steps 5 and 22).
+        to_centre = math.dist(at[:2], (float(row['x']), float(row['y'])))
+        if to_centre > DME_SEEN_YD:
+            errors.append(f"stand {key}: the row's centre is {to_centre:.1f} yd from the stand (want <= {DME_SEEN_YD:.0f}: the run sees 60)")
         if not own_lanes:
             continue  # a stand pull of a static pack: nothing to check against a lane
+        # Where the own lane is in the tank's shot, no unit that is not pulled earlier may stand within 25 yd of it.
+        for pid in own_lanes:
+            nodes = lane_nodes(pid)
+            shot_pts = []
+            for i in range(len(nodes)):
+                a, b = nodes[i], nodes[(i + 1) % len(nodes)]
+                n = max(1, int(math.dist(a, b)))
+                shot_pts += [tuple(a[j] + (b[j] - a[j]) * t / n for j in range(3)) for t in range(n + 1)]
+            shot_pts = [pt for pt in shot_pts if math.dist(at[:2], pt[:2]) <= DME_SHOT_YD - DME_SHOT_MARGIN_YD]
+            for s in spawns:
+                if owners[s['guid']] is not None and owners[s['guid']] <= key:
+                    continue
+                if (key, s['guid']) in DME_IN_SHOT_WAIVER:
+                    continue
+                d = min((math.dist(pt, (s['x'], s['y'], s['z'])) for pt in shot_pts), default=float('inf'))
+                if d < DME_IN_SHOT_UNIT_YD:
+                    errors.append(f"stand {key}: {s['entry']} (guid {s['guid']}) stands {d:.1f} yd from where lane {pid} is "
+                                  f"in shot of the stand and is not pulled earlier (min {DME_IN_SHOT_UNIT_YD:.0f})")
         for pid in own_lanes:
             near = min(math.dist(at, n) for n in lane_nodes(pid))
             if near > DME_SHOT_YD - DME_SHOT_MARGIN_YD:
@@ -1097,17 +1160,23 @@ def test_dire_maul_east_camp_fix():
         own2 = by_step.get(key2, [])
         if sorted(int(u['entry']) for u in own2) != [11462, 11462, 11464]:
             errors.append('the opening tangler row does not own the tangler 11464 and the two treants 11462')
-        for u in own2:
-            if math.dist(pos(step2), pos(u)) > float(step2['radius']):
-                errors.append(f"unit {u['entry']} of the opening row is outside its radius")
+        # A stand-pull row's centre sits on its own formation's loop (the run only reads a point within 60 yd of the lead
+        # bot, and the formation's spawn is 80 yd from the stand); its unit rows stay on the spawns.
+        lane_pt = min(math.dist(pos(step2)[:2], pt[:2]) for pt in paths_429[803009440])
+        if lane_pt > 0.5:
+            errors.append(f'the opening tangler row centre is {lane_pt:.1f} yd from a node of its loop 803009440')
+        if not any(int(u['entry']) == 11464 and u['role'] == 'pack' and math.dist(pos(u)[:2], (-143.531, -263.738)) < 0.1
+                   for u in own2):
+            errors.append('the opening tangler row does not keep the unit rows on the formation spawns')
         for other, us in by_step.items():
             for u in us:
                 if other != key2 and other[0] == 0 and int(u['entry']) in (11462, 11464) \
                         and math.dist(pos(step2), pos(u)) <= float(step2['radius']):
                     errors.append(f"unit {u['entry']} of step {other} stands inside the opening radius")
     if sum(1 for s in steps.values() if str(s['entries']) == '11464,11462' and int(s['leg']) == 0
-           and float(s['y']) < -150 and float(s['x']) < 0) != 2:
-        errors.append('leg 0 does not have exactly two tangler + treants pull rows west of x 0 (opening, group 3)')
+           and float(s['y']) < -150 and float(s['x']) < 0) != 3:
+        errors.append('leg 0 does not have exactly three tangler + treants pull rows west of x 0 (opening camp, opening '
+                      'formation, group 3)')
     if any(str(s['entries']) == '11462' for s in steps.values()):
         errors.append('a separate treant 11462 pull row is left in the plan')
     if any(int(u['entry']) == 11462 and (int(u['leg']), int(u['seq'])) != key2 and int(u['leg']) == 0
@@ -1185,10 +1254,19 @@ def test_dire_maul_east_camp_fix():
         if [k for k, s in steps.items() if k[0] == 0 and abs(float(s['x']) + 75.0) < 0.01 and abs(float(s['y']) + 195.0) < 0.01]:
             errors.append('leg 0: the walk-in point -75 -195 (18 yd from the treants) is still a route point')
     errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
-    if len(T['ai_dungeon_step'][1]) != 363:
-        errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 363')
-    if len(units) != 278:
-        errors.append(f'{DME_CAMP_FIX} has {len(units)} unit rows, want 278')
+    # The live-only static spawns (spawns-map429.tsv, guids 4290349/50/59/61: the camp at -159.1 -285.8 and the lone
+    # tangler at -36.2 -205.0) are each owned by a unit row of the plan.
+    for guid in (4290349, 4290350, 4290359, 4290361):
+        sp = next((x for x in spawns if x['guid'] == guid), None)
+        if sp is None:
+            errors.append(f'spawn {guid} is missing from spawns-map429.tsv')
+        elif not any(int(u['entry']) == sp['entry'] and math.dist((float(u['x']), float(u['y']), float(u['z'])),
+                                                                 (sp['x'], sp['y'], sp['z'])) < 0.5 for u in units):
+            errors.append(f'spawn {guid} ({sp["entry"]}) has no unit row')
+    if len(T['ai_dungeon_step'][1]) != 366:
+        errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 366')
+    if len(units) != 282:
+        errors.append(f'{DME_CAMP_FIX} has {len(units)} unit rows, want 282')
     camp44 = keys.get((0, 'pull group 44'))
     if camp44 is not None and sorted(int(u['entry']) for u in by_step[camp44]) != [11452, 11452, 11453]:
         errors.append('pull group 44 is not 11452 x2 + 11453')
