@@ -993,7 +993,7 @@ int main()
         CHECK(lines[0].find(".bot stay") == std::string::npos);
     }
 
-    // R3: `.bot run` takes the six run verbs and refuses the GameMaster's own run words as `unsupported`.
+    // R3: `.bot run` takes the player run verbs (skip, list, mode and here since #729) and refuses the GameMaster's own run words as `unsupported`.
     // case: run_verb_list_and_non_player_words
     {
         for (char const* verb : { "start", "stop", "pause", "resume", "status", "events" })
