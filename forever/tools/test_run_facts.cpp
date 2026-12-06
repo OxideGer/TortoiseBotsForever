@@ -1235,7 +1235,7 @@ void StandShotChecks(std::vector<std::string>& failures)
 }
 
 // #942 r2: the stand pull's unit reads (fx::FillStandPullUnits: UnitFact::losLead and ::patrols) through the REAL
-// policy, with ForeverCore's keys (pullStand, standClearance, standDiscipline all off, no standPatrols) and the shot the
+// policy, with ForeverCore's keys (pullStand, standClearance, standDiscipline all off; standPatrols filled since #943) and the shot the
 // glue reads (a 30 yd bow). `fill` false is the b96b006d8 glue: leadShotYd set, every unit at its UnitFact defaults.
 void StandPullFillChecks(std::vector<std::string>& failures)
 {
@@ -1419,6 +1419,107 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (!quiet || !once)
             failures.push_back("#942 r3: the stand-pull read must ask nothing in combat and read a unit in two lists once; got " +
                 std::to_string(calls) + " reads");
+    }
+    // #943: Facts::standPatrols (fx::FillStandPatrols) on Forever's keys. Scholomance's first room: the lane patroller 10471
+    // (not one of the row's entries) walks 18 yd south of the stand while the pack's unit is in shot.
+    {
+        auto obs = [&](std::uint64_t handle, std::uint32_t entry, float dist, float z)
+        {
+            fx::StandPatrolObs o;
+            o.handle = handle;
+            o.entry = entry;
+            o.x = stand.x;
+            o.y = stand.y - dist;
+            o.z = z;
+            o.distLead = dist;
+            o.hostile = true;
+            o.alive = true;
+            o.ownWaypoint = true;
+            return o;
+        };
+        fx::StandPatrolObs const lane = obs(30, 10471, 18.0f, stand.z);
+        world = {{9, Seen{true, true}}};
+        // 1. The fill: the lane patroller kept; a patrol on another floor (16 yd over the stand and 18 over the row), the
+        // row's own unit, a static unit, one in a fight, a friendly one and one past the scan are not.
+        {
+            Run r = Start(&pullPlan, 1);
+            Facts f = pullFacts(22.0f, true);
+            fx::StandPatrolObs upstairs = obs(31, 10471, 12.0f, stand.z + 16.0f);
+            fx::StandPatrolObs ownUnit = obs(9, 14750, 22.0f, pull.z);
+            fx::StandPatrolObs still = obs(32, 10475, 15.0f, stand.z);
+            still.ownWaypoint = false;
+            fx::StandPatrolObs fighting = obs(33, 10471, 15.0f, stand.z);
+            fighting.inCombat = true;
+            fx::StandPatrolObs friendly = obs(34, 10471, 15.0f, stand.z);
+            friendly.hostile = false;
+            fx::StandPatrolObs farOut = obs(35, 10471, fx::StandPatrolScanYd(f) + 1.0f, stand.z);
+            fx::StandPatrolObs follower = obs(36, 10472, 25.0f, pull.z);
+            follower.ownWaypoint = false;
+            follower.followsWaypointLeader = true;
+            std::size_t const n = fx::FillStandPatrols(f, r, pull.z,
+                {upstairs, ownUnit, still, fighting, friendly, farOut, follower, lane});
+            bool const ok = n == 2 && f.standPatrols.size() == 2 && f.standPatrols[0].guid == 30 &&
+                f.standPatrols[0].entry == 10471 && f.standPatrols[0].hostile && f.standPatrols[0].distLead == 18.0f &&
+                f.standPatrols[0].y == stand.y - 18.0f && f.standPatrols[0].z == stand.z && f.standPatrols[1].guid == 36;
+            if (!ok)
+                failures.push_back("#943: the fill must keep the lane patroller and a waypoint follower on the row's floor only, "
+                                   "nearest first; got " + std::to_string(n));
+            // The cap: 20 patrols on the floor, the 16 nearest kept.
+            std::vector<fx::StandPatrolObs> many;
+            for (std::uint64_t i = 0; i < 20; ++i)
+                many.push_back(obs(100 + i, 10471, 50.0f - static_cast<float>(i), stand.z));
+            std::size_t const capped = fx::FillStandPatrols(f, r, pull.z, many);
+            bool const nearest = capped == fx::kMaxStandPatrols && f.standPatrols.front().guid == 119 &&
+                f.standPatrols.back().guid == 104;
+            if (!nearest)
+                failures.push_back("#943: the fill must keep the " + std::to_string(fx::kMaxStandPatrols) + " nearest; got " +
+                    std::to_string(capped));
+            // Not read: in a fight, no shot, a boss stand-pull row, a plain row (the list stays empty).
+            Facts fight = pullFacts(22.0f, true);
+            fight.anyInCombat = true;
+            Facts noShot = pullFacts(22.0f, true);
+            noShot.leadShotYd = 0.0f;
+            Run bossRun = Start(&bossPlan, 1);
+            Facts bossF = bossFacts(28.0f, true);
+            if (fx::FillStandPatrols(fight, r, pull.z, {lane}) != 0 || fx::FillStandPatrols(noShot, r, pull.z, {lane}) != 0 ||
+                fx::FillStandPatrols(bossF, bossRun, boss.z, {lane}) != 0 || !fight.standPatrols.empty())
+                failures.push_back("#943: the fill must read nothing in a fight, without a shot or on a boss row");
+        }
+        // 2. Through the policy: the lane patroller 18 yd off holds the in-shot pull; the unfilled list (33f86ab3b's glue)
+        // pulls at once with it there (the Scholomance fight it joined). Walked off, the pull goes out.
+        {
+            Run r = Start(&pullPlan, 1);
+            Facts f = pullFacts(22.0f, true);
+            fx::FillStandPatrols(f, r, pull.z, {lane});
+            std::string const wait = Tick(r, f, kTickMs);
+            bool const held = wait.empty() && r.note.find("waiting for 10471") != std::string::npos;
+            Facts gone = pullFacts(22.0f, true);
+            fx::FillStandPatrols(gone, r, pull.z, {obs(30, 10471, 75.0f, stand.z)});
+            std::string const shot = Tick(r, gone, kTickMs);
+            Run old = Start(&pullPlan, 1);
+            Facts o = pullFacts(22.0f, true);
+            std::string const oldOrder = Tick(old, o, kTickMs);
+            if (!held || !gone.standPatrols.empty() || shot != "pullback 9" || oldOrder != "pullback 9")
+                failures.push_back("#943: the lane patroller must hold the in-shot pull until it walks off; got '" + wait + "' (" +
+                    r.note + ") then '" + shot + "', unfilled '" + oldOrder + "'");
+        }
+        // 3. It never walks off: 180 s (PatrolCycleWaitMs x2), one tick naming it, then the pull from the stand; no pause.
+        {
+            Run r = Start(&pullPlan, 1);
+            std::string order;
+            std::uint32_t ms = 0;
+            while (order.empty() && r.state == State::Running && ms < DungeonRun::kStandPullWaitMs)
+            {
+                Facts f = pullFacts(22.0f, true);
+                fx::FillStandPatrols(f, r, pull.z, {lane});
+                order = Tick(r, f, kTickMs);
+                ms += kTickMs;
+            }
+            bool const bound = order == "pullback 9" && r.state == State::Running && ms == 2 * DungeonRun::kPatrolPullCycleMs + kTickMs;
+            if (!bound)
+                failures.push_back("#943: a lane patroller that never leaves must hold the in-shot pull 180 s, then pull; got '" +
+                    order + "' after " + std::to_string(ms) + " ms (" + r.note + ")");
+        }
     }
     if (failures.size() == before)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "

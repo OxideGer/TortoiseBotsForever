@@ -36205,12 +36205,80 @@ static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
     }
 }
 
+// #943, Forever (StragglerPull=0, StandClearance off): Scholomance's first room. The pack's unit is in shot (22 yd, in sight)
+// while the lane patroller 10471 (another entry, Facts::standPatrols now filled on Forever) walks 18 yd from the lead
+// bot. The pull holds while it is there and goes out from the stand once it walks off. If it never walks off, the row
+// holds two of its loops (PatrolCycleWaitMs x2: 180 s unread), names it for one tick and then pulls from the stand anyway, never pausing
+// (33f86ab3b held 600 s and paused). With the straggler pull on: 600 s and the pause as before.
+static void TestPatrolStandPullLanePatrollerHoldsInShotOnForever()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto forever = [](bool straggler)
+    {
+        Facts f = PatrolPullFacts(22.0f);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = straggler;
+        f.leadShotYd = 30.0f;
+        f.units.front().formation = 0;
+        UnitFact lane = PatrolUnit(30, 10471, 18.0f, 0);
+        lane.y = f.leadY - 18.0f;
+        lane.x = f.leadX;
+        f.standPatrols = {lane};
+        return f;
+    };
+    std::uint32_t const boundMs = 2 * kPatrolPullCycleMs;
+    CHECK(boundMs == 180000);
+    {
+        // It walks off after 30 s: the pull goes out from the stand on that tick.
+        Run r = Start(&plan, 1);
+        Facts f = forever(false);
+        for (std::uint32_t i = 0; i < 30000 / kTickMs; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("waiting for 10471 0x000000000000001e of another patrol, 18.0 yd from the lead bot") != std::string::npos);
+        f.standPatrols.front().distLead = 62.0f;
+        f.standPatrols.front().y = f.leadY - 62.0f;
+        CHECK(Tick(r, f) == "pullback 9");
+    }
+    {
+        // It never walks off: held until 180 s, then pulled from the stand anyway, no pause.
+        Run r = Start(&plan, 1);
+        Facts f = forever(false);
+        for (std::uint32_t i = 0; i < boundMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty()); // 180 s: one tick of the note
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 is in shot; patrol 10471 0x000000000000001e never left in 180 s: "
+            "pulled anyway");
+        CHECK(Tick(r, f) == "pullback 9");
+        CHECK(r.state == State::Running && r.step == 1);
+        // No pause after it either (the wait is past the bound, under the gate's own 600 s).
+        for (int i = 0; i < 20; ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Running);
+    }
+    {
+        // Straggler pull on: the in-shot hold keeps the 600 s and the pause.
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+    }
+}
+
 // 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
     DungeonPlan plan = PatrolPullPlan();
     Run r = Start(&plan, 1);
     Facts f = PatrolPullFacts(22.0f);
+    f.stragglerPull = true; // #943: with it off an in-shot hold for another patrol pulls anyway at 180 s, no pause
     f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
     for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
         CHECK(Tick(r, f).empty());
@@ -54028,6 +54096,7 @@ int main()
     TestPatrolStandPullForeverShapedFacts();
     TestPatrolStandPullNeverInShotFallsBackOnForever();
     TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
+    TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();

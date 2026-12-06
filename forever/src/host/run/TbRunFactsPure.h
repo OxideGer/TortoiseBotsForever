@@ -1174,6 +1174,87 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
     return asked;
 }
 
+// ---- the stand pull's other patrols (#943) ----
+// Facts::standPatrols: the other patrols PatrolStandPullGate's clearance waits for (otherPatrol: another patrol within the
+// clearance of the lead bot, or within kStandPullPathClearYd of the way the pull runs). Scholomance's first room: the
+// lane patroller 10471 (another entry than the row's) walked 18 yd south of the stand, the list was never filled on
+// ForeverCore, and the in-shot pull went out with it there: it joined the fight.
+constexpr std::size_t kMaxStandPatrols = 16; // the nearest kept; the gate wants the nearest one only
+
+// One creature of the glue's scan around the lead bot (a grid scan of unfriendly units, the hop and wait_clear search).
+struct StandPatrolObs
+{
+    std::uint64_t handle = 0;
+    std::uint32_t entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float distLead = 0.0f;
+    bool hostile = false;               // the lead bot is hostile to it (Unit::IsHostileTo)
+    bool alive = false;
+    bool inCombat = false;
+    bool ownWaypoint = false;           // its default movement is WAYPOINT ...
+    bool followsWaypointLeader = false; // ... or it follows a living WAYPOINT formation leader (ObserveCreature's two reads)
+};
+
+// Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
+// the list) with a shot (fx::LeadShotYd past the margin), the lead bot alive, nobody fighting (the gate returns at once).
+inline bool StandPatrolsWanted(const Facts& f, const DungeonRun::Run& r)
+{
+    return f.leadAlive && !f.anyInCombat && f.leadShotYd > DungeonRun::kShotMarginYd && DungeonRun::StandPullPullRow(r);
+}
+
+// The scan's range: kStandPullClearMaxYd (the largest clearance a row may author), or the shot + kStandPullPathClearYd
+// when that is farther (a patrol 30 yd off the way of a pull at the shot's edge).
+inline float StandPatrolScanYd(const Facts& f)
+{
+    return std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd);
+}
+
+// Fills Facts::standPatrols from the scan (StandPatrolsWanted only; otherwise it stays empty): hostile, alive, out of
+// combat, walking a patrol (StandPatrolObs::ownWaypoint / followsWaypointLeader), within StandPatrolScanYd of the lead bot,
+// on the row's floor (z within kPackResidueZYd of the band between the lead bot's z and the pull row's `rowZ`: the
+// gate's own two floor tests, the lead bot's floor and the way's, lie inside it), and none of the row's own units (units,
+// residue, patrollers: the pack is not its own other patrol). The kMaxStandPatrols nearest, nearest first. Returns how many.
+inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen)
+{
+    f.standPatrols.clear();
+    if (!StandPatrolsWanted(f, r))
+        return 0;
+    float const range = StandPatrolScanYd(f);
+    float const lowZ = std::min(f.leadZ, rowZ) - DungeonRun::kPackResidueZYd;
+    float const highZ = std::max(f.leadZ, rowZ) + DungeonRun::kPackResidueZYd;
+    auto own = [&f](std::uint64_t handle)
+    {
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+                if (u.guid == handle)
+                    return true;
+        return false;
+    };
+    std::vector<StandPatrolObs const*> kept;
+    for (StandPatrolObs const& o : seen)
+        if (o.handle && o.hostile && o.alive && !o.inCombat && (o.ownWaypoint || o.followsWaypointLeader) &&
+            o.distLead <= range && o.z >= lowZ && o.z <= highZ && !own(o.handle))
+            kept.push_back(&o);
+    std::stable_sort(kept.begin(), kept.end(),
+        [](StandPatrolObs const* a, StandPatrolObs const* b) { return a->distLead < b->distLead; });
+    if (kept.size() > kMaxStandPatrols)
+        kept.resize(kMaxStandPatrols);
+    for (StandPatrolObs const* o : kept)
+    {
+        UnitFact u;
+        u.guid = o->handle;
+        u.entry = o->entry;
+        u.x = o->x;
+        u.y = o->y;
+        u.z = o->z;
+        u.distLead = o->distLead;
+        u.hostile = true;
+        u.patrols = true;
+        f.standPatrols.push_back(u);
+    }
+    return f.standPatrols.size();
+}
+
 // ---- the fight reads, shared shape ----
 // A unit hostile to the party that is in a fight with it (the engaged read) as the world gave it; the reader turns it into a UnitFact.
 struct EngagedObs

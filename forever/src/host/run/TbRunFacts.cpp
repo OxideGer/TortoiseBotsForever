@@ -2428,6 +2428,51 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 o.los = IsWithinLOSInMapCompat(c.lead, creature);
             }
         });
+        // ... and, on a stand-pull PULL row with a shot out of combat (fx::StandPatrolsWanted), the other patrols the gate's
+        // clearance waits for (Facts::standPatrols, #943): one grid scan of unfriendly units around the lead bot (the hop
+        // and wait_clear search) out to fx::StandPatrolScanYd, the same WAYPOINT reads as above; no sight query, no
+        // database query. fx::FillStandPatrols keeps the patrols on the row's floor, not the row's own, the nearest 16.
+        ai::PlanStep const* const row = DungeonRun::Current(rec.run);
+        if (row && fx::StandPatrolsWanted(f, rec.run))
+        {
+            float const range = fx::StandPatrolScanYd(f);
+            std::list<Unit*> around;
+            Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, range);
+            Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
+            ++c.R().gridScans;
+            Cell::VisitAllObjects(c.lead, searcher, range);
+            std::vector<fx::StandPatrolObs> seen;
+            for (Unit* unit : around)
+            {
+                if (seen.size() >= 4 * fx::kMaxListed)
+                {
+                    ++c.R().listsCut;
+                    break;
+                }
+                Creature* const creature = unit->ToCreature();
+                if (!creature || !creature->GetOwnerGUID().IsEmpty() || !creature->IsAlive() || creature->IsInCombat() ||
+                    !c.lead->IsHostileTo(creature))
+                    continue;
+                fx::StandPatrolObs o;
+                o.alive = true;
+                o.hostile = true;
+                o.ownWaypoint = creature->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                if (CreatureGroup* group = creature->GetFormation())
+                    if (Creature* leader = group->GetLeader())
+                        o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
+                            leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+                if (!o.ownWaypoint && !o.followsWaypointLeader)
+                    continue;
+                o.handle = c.H(creature->GetGUID());
+                o.entry = creature->GetEntry();
+                o.x = creature->GetPositionX();
+                o.y = creature->GetPositionY();
+                o.z = creature->GetPositionZ();
+                o.distLead = c.lead->GetDistance(creature);
+                seen.push_back(o);
+            }
+            fx::FillStandPatrols(f, rec.run, row->z, seen);
+        }
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");

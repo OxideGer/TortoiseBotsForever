@@ -20245,6 +20245,8 @@ inline float StandPullClearYd(const PlanStep& s)
 // (StandPullClearYd) of the lead bot. The pick: one in shot first, then the plan's kill_first rank, then the nearest.
 // Out of combat only, with a ranged pull (otherwise the row pulls as before), and until the wait has run
 // kStandPullWaitMs (cumulative per step): then the run pauses once, and after a resume the row pulls as before.
+// With the straggler pull off, a unit in shot held for another patrol is pulled from the stand anyway after two of
+// that patrol's loops (180 s unread, #943), never a pause.
 // A unit of the pack that walks no patrol (UnitFact::patrols) and is out of the tank's shot when first judged cannot
 // come to the stand: one tick names it (`not waiting for units that walk no patrol ...`), then it is left to the plain
 // pull for the step (Run::standPullStatic; ZG walk 19 step 33: the static Bat Rider 49141 6.6 yd inside the radius held
@@ -20492,10 +20494,33 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     bool const canPull = !inShotOf(*pick) && StragglerNever(r, f, *pick).empty();
     // With the straggler pull off (Forever's default), a unit out of shot (not a plan boss) is waited for one loop
     // (PatrolCycleWaitMs) and then left to the plain pull, as before the gate read sight and patrols: a patrol whose
-    // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). A unit
-    // in shot held for another patrol keeps the 600 s and the pause; boss rows keep theirs (StandPullGiveUp).
+    // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). Boss rows
+    // keep theirs (StandPullGiveUp).
     bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !other && !PlanBossEntry(r, pick->entry);
-    std::uint32_t const waitMs = canPull || plainAfterLoop ? PatrolCycleWaitMs(*pick) : kStandPullWaitMs;
+    // ... and a unit in shot held for another patrol (Facts::standPatrols, filled on Forever since #943: Scholomance's
+    // lane patroller 10471 18 yd from the stand) is held at most two of that patrol's loops (PatrolCycleWaitMs x2, 180 s
+    // unread), then pulled from the stand anyway: a patrol that never walks off must not pause a row that pulled before
+    // the list was read. Straggler pull on, or a plan boss: the 600 s and the pause as before.
+    bool const pullAnyway = !f.stragglerPull && inShotOf(*pick) && other && !PlanBossEntry(r, pick->entry);
+    std::uint32_t const waitMs = pullAnyway ? std::min(2 * PatrolCycleWaitMs(*other), kStandPullWaitMs)
+        : canPull || plainAfterLoop         ? PatrolCycleWaitMs(*pick)
+                                            : kStandPullWaitMs;
+    if (pullAnyway && r.standPullMs >= waitMs)
+    {
+        // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
+        // (the wait is not reset, so a pull that does not start the fight runs into the gate's own 600 s, which turns
+        // the gate off: a plain pull, never a pause).
+        if (r.standPullMs < waitMs + dt)
+        {
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+            r.note = "patrol pull: " + what + " is in shot; patrol " + std::to_string(other->entry) + " " +
+                GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: pulled anyway";
+            return nullptr;
+        }
+        held = false;
+        r.standPullShotGuid = pick->guid;
+        return pick;
+    }
     if (plainAfterLoop && r.standPullMs >= waitMs)
     {
         // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
