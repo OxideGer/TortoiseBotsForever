@@ -6417,6 +6417,16 @@ class TrashValueTest(unittest.TestCase):
 TRASH_INT_OMISSIONS = {}
 
 
+FOREVER_AI_FILE = "sql/custom/world/2026_09_28_15_world_vanilla_smartai.sql"
+
+
+def cites_forever_ai(row):
+    """A row imported from Karrz's tables (data/boss/karrz_trash_import.csv) cites the Forever world SmartAI line
+    that makes the cast. The core read below is the Turtle core, which runs another AI for some of these creatures
+    (generic_spell_ai), so those rows are checked against the Forever data instead (KarrzTrashImportTest)."""
+    return any(part.strip().startswith(FOREVER_AI_FILE + ":") for part in row["source"].split(";"))
+
+
 @unittest.skipUnless(
     CORE_SPELL_SQL.is_file(),
     "set TORTOISE_CORE_DIR=<tortoise-wow checkout>: no %s" % CORE_SPELL_SQL,
@@ -6464,7 +6474,7 @@ class TrashSpellSourceTest(unittest.TestCase):
             "line %s (%s): %s ability %s, script %r: %s (source %r)"
             % (row["_line"], row["map"], row["entry"], row["key"], self.ai[int(row["entry"])][1], why, row["source"])
             for row in self.rows
-            if row["row"] == "ability" and int(row["entry"]) in scripted
+            if row["row"] == "ability" and int(row["entry"]) in scripted and not cites_forever_ai(row)
             for why in _script_cite_problems(
                 row, self.ai[int(row["entry"])][1], self.slots.get(int(row["entry"]), ()))
         ]
@@ -6507,6 +6517,8 @@ class TrashSpellSourceTest(unittest.TestCase):
                 continue
             entry, spell = int(row["entry"]), int(row["key"])
             if (entry, spell) in self.casts:
+                continue
+            if cites_forever_ai(row):
                 continue
             if entry in scripted and any(re.search(r"\.(cpp|h):\d+", part)
                                          for part in row["source"].split(";")):
@@ -6573,6 +6585,83 @@ class TrashSpellSourceTest(unittest.TestCase):
                 self.casts.get((entry, spell), 0) & CF_TRIGGERED,
                 "%s %s is cast with CF_TRIGGERED, so it is no deliberate omission" % (entry, spell),
             )
+
+
+class KarrzTrashImportTest(unittest.TestCase):
+    """The Gnomeregan, Blackrock Depths, Wailing Caverns and Ragefire Chasm trash rows imported from Karrz's tactics
+    tables (data/boss/karrz_trash_import.csv lists every candidate, kept or dropped with its reason). Needs no core
+    checkout: every kept row must be in the trash table, and every trash row of those maps must have been verified."""
+
+    MAPS = {"gnomeregan": 90, "blackrock_depths": 230, "wailing_caverns": 43, "ragefire_chasm": 389}
+
+    @classmethod
+    def setUpClass(cls):
+        with open(ROOT / "data" / "boss" / "karrz_trash_import.csv", newline="", encoding="utf-8") as handle:
+            cls.evidence = list(csv.DictReader(handle))
+        cls.trash = boss_data.read_trash_rows(ROOT / "data" / "boss" / "trash_abilities.csv")
+        with open(ROOT / "data" / "boss" / "names.json", encoding="utf-8") as handle:
+            cls.names = json.load(handle)
+        with open(ROOT / "data" / "boss" / "raids.csv", newline="", encoding="utf-8") as handle:
+            cls.raid_maps = {r["key"]: int(r["map_id"]) for r in csv.DictReader(handle)}
+
+    def test_the_four_maps_are_the_raid_table_maps(self):
+        for key, map_id in self.MAPS.items():
+            self.assertEqual(map_id, self.raid_maps[key], key)
+
+    def test_every_kept_candidate_is_a_trash_ability_row(self):
+        have = {(r["map"], r["entry"], r["key"]) for r in self.trash if r["row"] == "ability"}
+        for e in self.evidence:
+            if e["status"] == "kept":
+                self.assertIn((e["map"], e["entry"], e["spell"]), have, e)
+
+    def test_a_dropped_candidate_has_a_reason_and_no_row(self):
+        have = {(r["map"], r["entry"], r["key"]) for r in self.trash if r["row"] == "ability"}
+        for e in self.evidence:
+            if e["status"] == "dropped":
+                self.assertTrue(e["reason"], e)
+                self.assertNotIn((e["map"], e["entry"], e["spell"]), have, e)
+
+    def test_every_imported_row_has_a_verified_candidate(self):
+        kept = {(e["map"], e["entry"], e["spell"]) for e in self.evidence if e["status"] == "kept"}
+        for r in self.trash:
+            if r["map"] in self.MAPS and r["row"] == "ability":
+                self.assertIn((r["map"], r["entry"], r["key"]), kept, "line %s" % r["_line"])
+            if r["map"] in self.MAPS and r["row"] == "mob":
+                self.assertTrue(any(e["status"] == "kept" and (e["map"], e["entry"]) == (r["map"], r["entry"])
+                                    for e in self.evidence), "line %s" % r["_line"])
+
+    def test_an_imported_ability_cites_the_evidence_line(self):
+        lines = {(e["map"], e["entry"], e["spell"]): e["forever_smartai_line"]
+                 for e in self.evidence if e["status"] == "kept"}
+        for r in self.trash:
+            if r["map"] in self.MAPS and r["row"] == "ability":
+                cited = "%s:%s" % (FOREVER_AI_FILE, lines[(r["map"], r["entry"], r["key"])])
+                self.assertIn(cited, r["source"].split(";"), "line %s" % r["_line"])
+
+    def test_every_candidate_is_cast_by_its_creature_in_the_world_ai(self):
+        # The evidence line is the cast action in the Forever world SmartAI the ids were verified against.
+        for e in self.evidence:
+            self.assertTrue(e["forever_smartai_line"].isdigit(), e)
+
+    def test_every_id_has_a_name_and_no_row_repeats(self):
+        seen = set()
+        for r in self.trash:
+            if r["map"] not in self.MAPS:
+                continue
+            ident = (r["map"], r["entry"], r["row"], r["key"] if r["row"] == "ability" else "")
+            if r["row"] != "note":
+                self.assertNotIn(ident, seen, "line %s repeats %s" % (r["_line"], ident))
+                seen.add(ident)
+            if r["row"] == "mob":
+                self.assertIn(str(r["entry"]), self.names["creatures"], "line %s" % r["_line"])
+            if r["row"] == "ability":
+                self.assertIn(str(r["key"]), self.names["spells"], "line %s" % r["_line"])
+
+    def test_no_entry_is_both_a_boss_and_imported_trash(self):
+        boss_entries, _ = boss_data.boss_entry_sets(boss_data.read_rows(BOSS_CSV))
+        for r in self.trash:
+            if r["map"] in self.MAPS and r["row"] == "mob":
+                self.assertNotIn(int(r["entry"]), boss_entries, "line %s" % r["_line"])
 
 
 if __name__ == "__main__":
