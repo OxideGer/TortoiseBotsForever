@@ -362,6 +362,46 @@ def check(path, map_id):
                 errs.append('gnomeregan: the wait_clear after pull group 10 is not at its pack centre with 12 yd')
             elif min(math.dist(pos(row), q) for q in pack[4]) <= 12.0:
                 errs.append('gnomeregan: the wait_clear after pull group 10 reaches pull group 11\'s own pack')
+            # live runs 2026-12-06 (#919, 881e): the run stopped at pull group 9 (step 159), three death rounds in both
+            # tries, the deaths 100+ yd from the stand where the party started. From the stand at -774 572 the pack's
+            # nearest 6212 stood 23.0 yd off and the Dark Iron Agent that walks path 800303410 stood 23.3 yd off at the
+            # nearest point of its loop: 12.8 yd BELOW the stand's floor (z -303.8), 247 yd by the mesh (forever
+            # path-check, map 90: stand -> its waypoint at -755.2 575.8 -303.8), so the party sees it but never meets
+            # it the way it walks. The stand moves to the west edge of the ramp, 17.6 yd from the pack's nearest 6212 and
+            # 23.9 yd from that loop; the pack is the nearest 6212 by more than 5 yd, on the pack's own floor.
+            # Mesh facts of the new stand (-775.8 578.0 -290.43, forever path-check map 90, every hop one straight
+            # complete path): from pull group 8's stand 42.6 yd, to the pack's nearest 6212 17.5 yd, to pull group 10's
+            # stand 29.2 yd.
+            stand9 = leg3[leg3.index(wall[2]) - 1]
+            pack9 = pack[2]
+            if not pack9:
+                errs.append('gnomeregan: pull group 9 has no pack unit rows')
+            else:
+                if any(abs(float(stand9['z']) - q[2]) > 3.0 for q in pack9):
+                    errs.append('gnomeregan: pull group 9\'s stand is not on its pack\'s floor (z within 3 yd)')
+                near9 = min(math.dist(pos(stand9), q) for q in pack9)
+                rival = []
+                for sp in by_entry.get(6212, []):
+                    q = (sp['x'], sp['y'], sp['z'])
+                    if q in pack9:
+                        continue
+                    loop = paths.get(sp['path'], []) if sp['path'] else []
+                    if loop:
+                        # a patroller: the nearest point of its loop (sampled every ~1 yd)
+                        for a, b in zip(loop, loop[1:] + loop[:1]):
+                            n = max(1, int(math.dist(a, b)))
+                            rival.append((min(math.dist(pos(stand9), tuple(a[i] + (b[i] - a[i]) * t / n for i in range(3)))
+                                              for t in range(n + 1)), sp['guid']))
+                if not rival:
+                    errs.append('gnomeregan: the 6212 patrol loops of the wall are gone from the path list')
+                elif min(rival)[0] - near9 < 5.0:
+                    errs.append('gnomeregan: pull group 9\'s stand is %.1f yd from its pack and %.1f yd from the loop of '
+                                'the 6212 patrol (spawn %d): the patrol must be 5 yd farther than the pack'
+                                % (near9, min(rival)[0], min(rival)[1]))
+            # Dark Iron Land Mine 8035 is summoned by the 6212 in combat (no spawn on the map): no row names it.
+            if any(str(t['entries']).split(',').count('8035') or int(t['entry']) == 8035 for t in steps.values()
+                   if t['kind'] in ('pull', 'boss')) or any(int(u['entry']) == 8035 for u in units):
+                errs.append('gnomeregan: a row names the Dark Iron Land Mine 8035, which the 6212 summons in combat')
     if plan['plan'] == 'razorfen_kraul':
         # The z 80 platform pack (pull group 10) is pulled from the plan's own platform stand: the 'pull group 20
         # approach' move at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's floor, which
