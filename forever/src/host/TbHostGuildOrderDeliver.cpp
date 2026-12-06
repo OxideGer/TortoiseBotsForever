@@ -29,6 +29,11 @@
 #include <unordered_map>
 #include <vector>
 
+// The prelude's sLog is its printf proxy, which TC_LOG_*'s `Log* logInstance = sLog;` cannot take; put the core's
+// logger back for this file's own lines (as TbHostGuildOrderFarm.cpp).
+#undef sLog
+#define sLog Log::instance()
+
 namespace tbhost
 {
 namespace guild_order_deliver
