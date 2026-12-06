@@ -10,10 +10,21 @@
 // The choice is pure so tools/test_raid_follow_formation_policy.cpp can prove a
 // far follower heads along the trail instead of straight at the leader. No core
 // includes.
+//
+// The second half of the file is the player's jumps (AiPlayerbot.FollowOwnerSteps) and the
+// catch-up (AiPlayerbot.CatchUpToOwner): the walk above is flat points; a chain, a ledge or a
+// gap has no navmesh route, so each bot also keeps the player's jumps and repeats them, and a
+// bot that still cannot follow after 15 s is set beside him. The rules are Karrz's
+// (policy/move/OwnerTrailPolicy.h, OwnerCatchUpPolicy.h); the gates and the per-bot state
+// below are ours, tested in tools/test_follow_owner_steps.cpp.
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
+
+#include "policy/move/OwnerCatchUpPolicy.h"
+#include "policy/move/OwnerTrailPolicy.h"
 
 namespace ai
 {
@@ -165,5 +176,99 @@ namespace ai
         if (trail.size() > kFollowTrailMaxPoints)
             trail.erase(trail.begin(), trail.begin() + (trail.size() - kFollowTrailMaxPoints));
         return true;
+    }
+}
+
+namespace ai
+{
+    // How a bot stands to a dungeon run, as the engine reads it (TortoiseBots::run::RunRoleOf).
+    enum class OwnerRunRole : unsigned char { None, BotLed, PlayerLedLead, PlayerLedMember };
+
+    // Free follow and a player-led run's followers copy the player's jumps and are set beside him. A bot-led run
+    // keeps its own summons (DungeonRunPolicy.h kStuckSummonMs) and orders its members itself; the lead bot of a
+    // player-led run walks the run's pulls away from the player, so neither is moved by the player's way.
+    inline bool OwnerFollowRoleAllowed(OwnerRunRole role)
+    {
+        return role == OwnerRunRole::None || role == OwnerRunRole::PlayerLedMember;
+    }
+
+    // A bot this close to its player does not need his way.
+    constexpr float kOwnerStepsMinGapYd = 4.0f;
+    // The route probe (a navmesh path to him) is asked this often per bot...
+    constexpr std::uint32_t kOwnerStepsProbeMs = 1000;
+    // ...and a bot joins his way when the probe found no walking route this many looks running.
+    constexpr std::uint8_t kOwnerStepsNoRouteLooks = 2;
+    // A bot that lost his way (fell off, came down short) is not put back on it for this long: the catch-up's
+    // 15 s count goes on and brings it if it stays apart.
+    constexpr std::uint32_t kOwnerStepsLostPauseMs = 3000;
+    // A path that stops this far short of the player does not reach him.
+    constexpr float kOwnerRouteEndGapYd = 4.0f;
+
+    // The navmesh path to the player says there is no walking route: none at all, a straight shortcut only, or a
+    // partial one that ends short of him.
+    inline bool OwnerRouteMissing(bool noPath, bool shortcut, bool incomplete, float endGapYd)
+    {
+        return noPath || shortcut || (incomplete && endGapYd > kOwnerRouteEndGapYd);
+    }
+
+    // Only a way with a jump in it is worth walking: without one the ordinary follow finds the route.
+    inline bool OwnerTrailHasJump(OwnerTrail const& trail)
+    {
+        for (TrailStep const& step : trail.steps)
+            if (step.jump)
+                return true;
+        return false;
+    }
+
+    // Whether the bot is worth a route probe now: his way has a jump and two steps, and he is away.
+    inline bool OwnerStepsProbeWorth(OwnerTrail const& trail, float gapYd)
+    {
+        return trail.steps.size() >= 2 && gapYd >= kOwnerStepsMinGapYd && OwnerTrailHasJump(trail);
+    }
+
+    // One bot's copy of the player's way, its walk on it and its catch-up count (PlayerbotAI::ownerSteps).
+    struct OwnerStepsState
+    {
+        OwnerTrail trail;
+        TrailWalk walk;
+        CatchUpState catchUp;
+        std::uint64_t ownerKey = 0;       // the player the trail is his way of
+        std::uint32_t mapId = 0xFFFFFFFFu;
+        std::uint32_t instanceId = 0xFFFFFFFFu;
+        std::uint32_t nextStepMs = 0;     // the step it heads for, by its time stamp (the deque drops steps at the front)
+        std::uint32_t issuedStepMs = 0;   // the step the last walk move went to
+        std::uint32_t probeMs = 0;        // the next route probe is not before this
+        std::uint8_t noRoute = 0;         // probes running that found no walking route to him
+
+        void ResetWalk()
+        {
+            walk = TrailWalk();
+            nextStepMs = 0;
+            issuedStepMs = 0;
+            noRoute = 0;
+        }
+        void Reset()
+        {
+            trail.Clear();
+            ResetWalk();
+            catchUp = CatchUpState();
+            probeMs = 0;
+            ownerKey = 0;
+            mapId = 0xFFFFFFFFu;
+            instanceId = 0xFFFFFFFFu;
+        }
+    };
+
+    // One route probe's answer for a bot that is not yet walking his way. True when it joins his way now.
+    inline bool OwnerStepsRouteLook(OwnerStepsState& st, bool routeMissing)
+    {
+        if (!routeMissing)
+        {
+            st.noRoute = 0;
+            return false;
+        }
+        if (st.noRoute < 255)
+            ++st.noRoute;
+        return st.noRoute >= kOwnerStepsNoRouteLooks;
     }
 }

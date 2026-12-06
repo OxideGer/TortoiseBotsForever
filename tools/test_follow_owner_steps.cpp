@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The player's jumps and the catch-up (AiPlayerbot.FollowOwnerSteps, AiPlayerbot.CatchUpToOwner): ai/playerbot/policy/move/OwnerTrailPolicy.h,
+// OwnerCatchUpPolicy.h and the gates of ai/playerbot/FollowTrailPolicy.h.
+//
+// The cases of the first two sections are ported from Karrz's tests (Copyright (C) Karrz (Karrz1), GPL-2.0-or-later; WoW Forever Bots: Karrz1/Karrz-playerbots-wow-forever
+// NOTICE.md lists them as his own work; the file contents are from the ForeverCore branch forever-bots, tests/game/ClassicOwnerTrail.cpp and
+// ClassicOwnerCatchUp.cpp at c34ff4b), moved from Catch2 to this file's CHECK macro; his flight-boarding case is not ported (the code is not).
+// The last section is ours: the gates and one full walk of the Upper Blackrock Spire chain.
+//
+// Build and run:
+//   g++ -std=c++17 -Wall -Wextra tools/test_follow_owner_steps.cpp -o /tmp/test_follow_owner_steps && /tmp/test_follow_owner_steps
+
+#include "../ai/playerbot/FollowTrailPolicy.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+static int checks = 0;
+#define CHECK(cond) do { \
+    ++checks; \
+    if (!(cond)) { \
+        std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        std::exit(1); \
+    } \
+} while (0)
+
+using namespace ai;
+
+// ---- Karrz's OwnerTrail cases ----
+
+// He runs east along y = 0 from x = 0 to x = 12, jumps up onto a ledge 2 y higher at x = 16, runs on to x = 24.
+static OwnerTrail RunAndJump(uint32_t& t)
+{
+    OwnerTrail tr;
+    t = 1000u;
+    for (float x = 0.f; x <= 12.f; x += 1.f, t += 100u)
+        TrailRecord(tr, x, 0.f, 0.f, false, true, t);
+    TrailRecord(tr, 13.5f, 0.f, 1.5f, true, true, t); t += 100u;   // in the air
+    TrailRecord(tr, 15.f, 0.f, 2.5f, true, true, t); t += 100u;
+    TrailRecord(tr, 16.f, 0.f, 2.f, false, true, t); t += 100u;    // down on the ledge
+    for (float x = 17.f; x <= 24.f; x += 1.f, t += 100u)
+        TrailRecord(tr, x, 0.f, 2.f, false, true, t);
+    return tr;
+}
+
+static void TestWayKeepsStepsAndJump()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    CHECK(tr.steps.size() >= 6);
+    int jumps = 0;
+    for (size_t i = 0; i < tr.steps.size(); ++i)
+        if (tr.steps[i].jump)
+        {
+            ++jumps;
+            CHECK(i > 0);
+            CHECK(tr.steps[i - 1].x == 12.f);    // took off where he last stood
+            CHECK(tr.steps[i].x == 16.f);
+            CHECK(tr.steps[i].z == 2.f);
+            CHECK(tr.steps[i].air_ms == 200u);
+        }
+    CHECK(jumps == 1);
+}
+
+static void TestTeleportOrTaxiForgetsTheWay()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    TrailRecord(tr, 500.f, 0.f, 2.f, false, true, t);
+    CHECK(tr.steps.size() == 1);
+    tr = RunAndJump(t);
+    TrailRecord(tr, 25.f, 0.f, 2.f, false, false, t);   // on a flight
+    CHECK(tr.steps.empty());
+}
+
+static void TestJoinOnlyWithJumpAhead()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    CHECK(TrailJoin(tr, 10.f, 1.f, 0.f) >= 0);       // under the ledge: the jump is ahead
+    CHECK(TrailJoin(tr, 20.f, 0.f, 2.f) < 0);        // on the ledge already: the follow walks
+    CHECK(TrailJoin(tr, 10.f, 20.f, 0.f) < 0);       // nowhere near his way
+}
+
+static void TestWalkJumpDone()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    TrailWalk w;
+    float x = 9.f, y = 0.5f, z = 0.f;
+    TrailBegin(tr, w, TrailJoin(tr, x, y, z), t);
+    CHECK(w.active);
+    bool jumped = false, done = false;
+    for (int i = 0; i < 200 && !done; ++i, t += 100u)
+    {
+        TrailStep target;
+        TrailAction const a = TrailStepFor(tr, w, x, y, z, t, target);
+        CHECK(a != TrailAction::Lost);
+        if (a == TrailAction::Walk || a == TrailAction::Jump)
+        {
+            if (a == TrailAction::Jump)
+            {
+                CHECK(x == 12.f);    // from the take-off
+                jumped = true;
+            }
+            x = target.x; y = target.y; z = target.z;   // the move gets there
+        }
+        done = a == TrailAction::Done;
+    }
+    CHECK(jumped);
+    CHECK(done);
+}
+
+static void TestLostWay()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    TrailWalk w;
+    TrailBegin(tr, w, TrailJoin(tr, 9.f, 0.f, 0.f), t);
+    TrailStep target;
+    TrailAction a = TrailAction::None;
+    for (uint32_t i = 0; i <= kTrailStepMaxMs / 100u + 1u; ++i, t += 100u)
+        a = TrailStepFor(tr, w, 9.f, 0.f, 0.f, t, target);   // stands still
+    CHECK(a == TrailAction::Lost);
+    CHECK(!w.active);
+
+    // Walked to the take-off, jumped, came down under the ledge instead.
+    auto ground = [](TrailStep const& s) { return s.z < 1.f; };   // under the ledge only the ground walks
+    CHECK(TrailJoin(tr, 12.f, 0.f, 0.f) < 0);                      // without the walking check it would pick the ledge
+    TrailBegin(tr, w, TrailJoin(tr, 12.f, 0.f, 0.f, ground), t);
+    a = TrailStepFor(tr, w, 12.f, 0.f, 0.f, t, target);
+    CHECK(a == TrailAction::Jump);
+    t += 2000u;
+    a = TrailStepFor(tr, w, 14.f, 0.f, 0.f, t, target);
+    CHECK(a == TrailAction::Lost);
+}
+
+// ---- Karrz's catch-up cases ----
+
+static void TestApart()
+{
+    CHECK(!CatchUpApart(30.0f, 0.0f));
+    CHECK(CatchUpApart(41.0f, 0.0f));
+    CHECK(CatchUpApart(20.0f, 15.0f));    // he jumped up a ledge
+    CHECK(CatchUpApart(20.0f, -15.0f));   // or the bot is under him
+    CHECK(!CatchUpApart(10.0f, 9.0f));    // close enough, a step or a ramp
+    CHECK(!CatchUpApart(20.0f, 5.0f));
+}
+
+static void TestBroughtAfterFifteenLooks()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    for (int i = 0; i < kCatchUpStrikes - 1; ++i, t += kCatchUpCheckMs)
+        CHECK(!CatchUpUpdate(st, true, false, 60.0f, 0.0f, t));
+    CHECK(CatchUpUpdate(st, true, false, 60.0f, 0.0f, t));
+}
+
+static void TestClosingInIsLeftToWalk()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    float gap = 98.0f;
+    for (int i = 0; i < 16; ++i, t += kCatchUpCheckMs, gap -= 3.5f)
+        CHECK(!CatchUpUpdate(st, true, false, gap, 0.0f, t));
+}
+
+static void TestOutOfRangeIsBroughtEvenWhileWalking()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    float gap = 900.0f;
+    for (int i = 0; i < kCatchUpStrikes - 1; ++i, t += kCatchUpCheckMs, gap -= 7.0f)
+        CHECK(!CatchUpUpdate(st, true, false, gap, 0.0f, t));
+    CHECK(CatchUpUpdate(st, true, false, gap, 0.0f, t));
+}
+
+static void TestFallingBehindCountsAsNoWayCloser()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    float gap = 45.0f;
+    bool brought = false;
+    for (int i = 0; i < kCatchUpStrikes && !brought; ++i, t += kCatchUpCheckMs, gap += 2.0f)
+        brought = CatchUpUpdate(st, true, false, gap, 0.0f, t);
+    CHECK(brought);
+}
+
+static void TestFightOrComingCloseRestartsTheCount()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    for (int i = 0; i < kCatchUpStrikes - 1; ++i, t += kCatchUpCheckMs)
+        CHECK(!CatchUpUpdate(st, true, false, 60.0f, 0.0f, t));
+    CHECK(!CatchUpUpdate(st, false, false, 60.0f, 0.0f, t));   // not eligible this look
+    t += kCatchUpCheckMs;
+    for (int i = 0; i < kCatchUpStrikes - 1; ++i, t += kCatchUpCheckMs)
+        CHECK(!CatchUpUpdate(st, true, false, 60.0f, 0.0f, t));
+    CHECK(!CatchUpUpdate(st, true, false, 20.0f, 0.0f, t));    // came within reach
+    CHECK(st.strikes == 0);
+}
+
+static void TestOtherMapIsBroughtAfterTheSameWait()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    for (int i = 0; i < kCatchUpStrikes - 1; ++i, t += kCatchUpCheckMs)
+        CHECK(!CatchUpUpdate(st, true, true, 0.0f, 0.0f, t));
+    CHECK(CatchUpUpdate(st, true, true, 0.0f, 0.0f, t));
+}
+
+static void TestOneCatchUpPerCooldown()
+{
+    CatchUpState st;
+    uint32_t t = 1000u;
+    for (int i = 0; i < kCatchUpStrikes; ++i, t += kCatchUpCheckMs)
+        CatchUpUpdate(st, true, true, 0.0f, 0.0f, t);
+    CHECK(st.snapped_once);
+    uint32_t const snapped = st.last_snap_ms;
+    bool again = false;
+    for (; t < snapped + kCatchUpCooldownMs; t += kCatchUpCheckMs)
+        again = again || CatchUpUpdate(st, true, true, 0.0f, 0.0f, t);
+    CHECK(!again);
+}
+
+// ---- Ours: the gates and the Upper Blackrock Spire chain ----
+
+static void TestRoleGate()
+{
+    CHECK(OwnerFollowRoleAllowed(OwnerRunRole::None));            // free follow
+    CHECK(OwnerFollowRoleAllowed(OwnerRunRole::PlayerLedMember)); // a follower in a player-led run
+    CHECK(!OwnerFollowRoleAllowed(OwnerRunRole::BotLed));         // a bot-led run keeps its own summons
+    CHECK(!OwnerFollowRoleAllowed(OwnerRunRole::PlayerLedLead));  // the run's lead bot walks the run's pulls
+}
+
+static void TestRouteMissing()
+{
+    CHECK(OwnerRouteMissing(true, false, false, 0.f));
+    CHECK(OwnerRouteMissing(false, true, false, 0.f));            // a straight shortcut is no route
+    CHECK(OwnerRouteMissing(false, false, true, 12.f));           // a partial path that stops short of him
+    CHECK(!OwnerRouteMissing(false, false, true, 2.f));           // a partial path that ends beside him
+    CHECK(!OwnerRouteMissing(false, false, false, 0.f));          // a normal path
+}
+
+static void TestProbeWorth()
+{
+    uint32_t t;
+    OwnerTrail tr = RunAndJump(t);
+    CHECK(OwnerStepsProbeWorth(tr, 20.f));
+    CHECK(!OwnerStepsProbeWorth(tr, 2.f));        // beside him
+    OwnerTrail flat;
+    TrailRecord(flat, 0.f, 0.f, 0.f, false, true, 1000u);
+    TrailRecord(flat, 4.f, 0.f, 0.f, false, true, 1500u);
+    TrailRecord(flat, 8.f, 0.f, 0.f, false, true, 2000u);
+    CHECK(flat.steps.size() >= 2);
+    CHECK(!OwnerStepsProbeWorth(flat, 30.f));     // no jump in his way: the ordinary follow finds the route
+}
+
+// The Blackrock Mountain climb: he runs up to a chain, jumps to the next and jumps onto the ledge. The bot stands under the first chain, the
+// navmesh has no route to him (probe after probe), it joins his way after two looks, walks to the take-off, jumps, jumps again and is done.
+static void TestChainClimbFromTheFloor()
+{
+    OwnerStepsState st;
+    uint32_t t = 1000u;
+    auto run = [&](float x, float y, float z) { TrailRecord(st.trail, x, y, z, false, true, t); t += 100u; };
+    auto air = [&](float x, float y, float z) { TrailRecord(st.trail, x, y, z, true, true, t); t += 100u; };
+    for (float x = 0.f; x <= 12.f; x += 1.f) run(x, 0.f, 0.f);          // along the floor
+    air(13.f, 0.f, 2.f); air(14.f, 0.f, 3.f); run(15.f, 0.f, 3.f);       // jump up to the first chain
+    for (float x = 16.f; x <= 20.f; x += 1.f) run(x, 0.f, 3.f);
+    air(21.f, 0.f, 5.f); air(22.f, 0.f, 6.f); run(23.f, 0.f, 6.f);       // and on to the ledge
+    for (float x = 24.f; x <= 30.f; x += 1.f) run(x, 0.f, 6.f);
+
+    float bx = 9.f, by = 0.5f, bz = 0.f;
+    float const gap = 21.f;
+    CHECK(OwnerStepsProbeWorth(st.trail, gap));
+    CHECK(!OwnerStepsRouteLook(st, true));       // first look: no route, not yet
+    CHECK(OwnerStepsRouteLook(st, true));        // second look: joins his way
+    int const join = TrailJoin(st.trail, bx, by, bz);
+    CHECK(join >= 0);
+    TrailBegin(st.trail, st.walk, join, t);
+    CHECK(st.walk.active);
+
+    int jumps = 0;
+    bool done = false;
+    for (int i = 0; i < 400 && !done; ++i, t += 100u)
+    {
+        TrailStep target;
+        TrailAction const a = TrailStepFor(st.trail, st.walk, bx, by, bz, t, target);
+        CHECK(a != TrailAction::Lost);
+        if (a == TrailAction::Jump)
+            ++jumps;
+        if (a == TrailAction::Walk || a == TrailAction::Jump)
+        {
+            bx = target.x; by = target.y; bz = target.z;
+        }
+        done = a == TrailAction::Done;
+    }
+    CHECK(jumps == 2);
+    CHECK(done);
+    CHECK(bz == 6.f);                      // on the ledge
+}
+
+static void TestRouteFoundResetsTheLooks()
+{
+    OwnerStepsState st;
+    CHECK(!OwnerStepsRouteLook(st, true));
+    CHECK(!OwnerStepsRouteLook(st, false));      // a route again
+    CHECK(st.noRoute == 0);
+    CHECK(!OwnerStepsRouteLook(st, true));       // starts over
+}
+
+static void TestResetClearsTheState()
+{
+    OwnerStepsState st;
+    uint32_t t = 1000u;
+    TrailRecord(st.trail, 0.f, 0.f, 0.f, false, true, t);
+    st.walk.active = true;
+    st.catchUp.strikes = 9;
+    st.ownerKey = 7;
+    st.Reset();
+    CHECK(st.trail.steps.empty());
+    CHECK(!st.walk.active);
+    CHECK(st.catchUp.strikes == 0);
+    CHECK(st.ownerKey == 0);
+}
+
+int main()
+{
+    TestWayKeepsStepsAndJump();
+    TestTeleportOrTaxiForgetsTheWay();
+    TestJoinOnlyWithJumpAhead();
+    TestWalkJumpDone();
+    TestLostWay();
+    TestApart();
+    TestBroughtAfterFifteenLooks();
+    TestClosingInIsLeftToWalk();
+    TestOutOfRangeIsBroughtEvenWhileWalking();
+    TestFallingBehindCountsAsNoWayCloser();
+    TestFightOrComingCloseRestartsTheCount();
+    TestOtherMapIsBroughtAfterTheSameWait();
+    TestOneCatchUpPerCooldown();
+    TestRoleGate();
+    TestRouteMissing();
+    TestProbeWorth();
+    TestChainClimbFromTheFloor();
+    TestRouteFoundResetsTheLooks();
+    TestResetClearsTheState();
+    std::printf("test_follow_owner_steps: %d checks passed\n", checks);
+    return 0;
+}

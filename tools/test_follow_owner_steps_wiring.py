@@ -1,0 +1,124 @@
+"""The player's jumps and the catch-up are wired into the follow (issue #956).
+
+A follower of a real player repeats his jumps where the navmesh has no route to him (the chains up to Upper Blackrock Spire, a ledge) and is
+set down beside him after 15 s if it still cannot follow, in free follow and in a player-led run; a bot-led run keeps its own summons.
+The rules are Karrz's (ai/playerbot/policy/move/OwnerTrailPolicy.h, OwnerCatchUpPolicy.h, tested with the gates in tools/test_follow_owner_steps.cpp);
+this test pins the call sites, the two config keys and the credit.
+"""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+def body(text, start, end="\n}\n"):
+    i = text.index(start)
+    return text[i:text.index(end, i + len(start))]
+
+
+FOLLOW = read("ai/playerbot/strategy/actions/FollowActions.cpp")
+FOLLOW_H = read("ai/playerbot/strategy/actions/FollowActions.h")
+PLAYERBOT_AI = read("ai/playerbot/PlayerbotAI.cpp")
+PLAYERBOT_AI_H = read("ai/playerbot/PlayerbotAI.h")
+TRAIL = read("ai/playerbot/FollowTrailPolicy.h")
+CONFIG_CPP = read("ai/playerbot/PlayerbotAIConfig.cpp")
+CONFIG_H = read("ai/playerbot/PlayerbotAIConfig.h")
+RUN_PLAN_H = read("forever/src/host/run/TbRunPlan.h")
+RUN_CPP = read("forever/src/host/run/TbRun.cpp")
+
+
+class FollowOwnerStepsWiringTest(unittest.TestCase):
+    def test_ported_files_carry_the_donor_notice(self):
+        for name, donor in (("OwnerTrailPolicy.h", "Fleet/OwnerTrail.h"), ("OwnerCatchUpPolicy.h", "Fleet/OwnerCatchUp.h")):
+            text = read("ai/playerbot/policy/move/" + name)
+            head = text[:900]
+            with self.subTest(file=name):
+                self.assertTrue(text.startswith("// SPDX-License-Identifier: GPL-2.0-or-later\n"))
+                self.assertIn("Copyright (C) Karrz (Karrz1)", head)
+                self.assertIn("Karrz1/Karrz-playerbots-wow-forever", head)
+                self.assertIn(donor, head)
+                self.assertIn("AGPL-3.0", head)
+                self.assertIn("NOTICE.md", head)
+
+    def test_the_trail_policy_includes_both_ports(self):
+        self.assertIn('#include "policy/move/OwnerTrailPolicy.h"', TRAIL)
+        self.assertIn('#include "policy/move/OwnerCatchUpPolicy.h"', TRAIL)
+
+    def test_every_ai_tick_copies_his_way_and_runs_the_catch_up(self):
+        update = body(PLAYERBOT_AI, "void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)")
+        self.assertIn("UpdateOwnerSteps();", update)
+        step = body(PLAYERBOT_AI, "void PlayerbotAI::UpdateOwnerSteps()")
+        # a real player only, in the bot's group, with the follow strategy on, and a bot-led run keeps its own summons
+        self.assertIn("IsRealPlayer(followTarget)", step)
+        self.assertIn("HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT)", step)
+        self.assertIn("OwnerFollowRoleAllowed(TortoiseBots::run::RunRoleOf(bot))", step)
+        # his jumps are recorded with the falling flag, off his feet forgets the way
+        self.assertIn("TrailRecord(ownerSteps.trail,", step)
+        self.assertIn("owner->IsFalling()", step)
+        # the route probe, the join and the catch-up
+        self.assertIn("OwnerStepsProbeWorth(", step)
+        self.assertIn("OwnerRouteMissing(", step)
+        self.assertIn("OwnerStepsRouteLook(", step)
+        self.assertIn("TrailJoin(", step)
+        self.assertIn("TrailBegin(", step)
+        self.assertIn("CatchUpUpdate(ownerSteps.catchUp,", step)
+        self.assertIn("SummonAction::FindSpotBeside(", step)
+        self.assertIn("TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET", step)
+        # a bot of another map is the run's and the dungeon's own summon, never this one
+        self.assertIn("CatchUpUpdate(ownerSteps.catchUp, eligible, false,", step)
+        self.assertIn("OwnerStepsState& GetOwnerSteps()", PLAYERBOT_AI_H)
+        self.assertIn("bool OwnerStepsWalking() const", PLAYERBOT_AI_H)
+        self.assertIn("void UpdateOwnerSteps();", PLAYERBOT_AI_H)
+
+    def test_the_follow_action_walks_the_steps_and_jumps(self):
+        self.assertIn("bool FollowOwnerSteps(Unit* followTarget, bool& moved);", FOLLOW_H)
+        execute = body(FOLLOW, "bool FollowAction::Execute(Event& event)")
+        self.assertIn("FollowOwnerSteps(followTarget, moved)", execute)
+        # before the hold and the stall rescues, so the normal follow cannot pull the bot off the way
+        self.assertLess(execute.index("FollowOwnerSteps("), execute.index("FollowHoldingBeforePacks("))
+        walk = body(FOLLOW, "bool FollowAction::FollowOwnerSteps(")
+        for needle in ("ai::TrailReindex(", "ai::TrailStepFor(", "case ai::TrailAction::Jump:", "MoveJump(EVENT_JUMP,",
+                       "case ai::TrailAction::Walk:", "MovePoint(0, target.x, target.y, target.z, false)", "kOwnerStepsLostPauseMs"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, walk)
+        useful = body(FOLLOW, "bool FollowAction::isUseful()")
+        self.assertIn("ai->OwnerStepsWalking()", useful)
+        # the walk holds the bot before the "trusted core follow" return
+        self.assertLess(useful.index("ai->OwnerStepsWalking()"), useful.index("FOLLOW_MOTION_TYPE"))
+
+    def test_run_role_answers_from_the_run_table(self):
+        self.assertIn("ai::OwnerRunRole RunRoleOf(Player* member);", RUN_PLAN_H)
+        role = body(RUN_CPP, "ai::OwnerRunRole RunRoleOf(Player* member)")
+        self.assertIn("Ended(*rec)", role)
+        self.assertIn("!IsPlayerLed(*rec)", role)
+        self.assertIn("ai::OwnerRunRole::BotLed", role)
+        self.assertIn("ai::OwnerRunRole::PlayerLedLead", role)
+        self.assertIn("ai::OwnerRunRole::PlayerLedMember", role)
+
+    def test_config_keys(self):
+        self.assertIn('config.GetBoolDefault("AiPlayerbot.FollowOwnerSteps", true)', CONFIG_CPP)
+        self.assertIn('config.GetBoolDefault("AiPlayerbot.CatchUpToOwner", true)', CONFIG_CPP)
+        self.assertIn("bool followOwnerSteps;", CONFIG_H)
+        self.assertIn("bool catchUpToOwner;", CONFIG_H)
+        template = read("forever/conf/aiplayerbot.conf.dist")
+        self.assertIn("AiPlayerbot.FollowOwnerSteps = 1", template)
+        self.assertIn("AiPlayerbot.CatchUpToOwner = 1", template)
+        settings = read("docs/server/settings/party.md")
+        self.assertIn("AiPlayerbot.FollowOwnerSteps", settings)
+        self.assertIn("AiPlayerbot.CatchUpToOwner", settings)
+
+    def test_credit_and_changelog(self):
+        self.assertIn("Fleet/OwnerTrail.h", read("docs/developers/licensing-audit.md"))
+        self.assertIn("OwnerCatchUp.h", read("docs/developers/licensing-audit.md"))
+        self.assertIn("OwnerTrail.h", read("NOTICE.md"))
+        changelog = read("CHANGELOG.md")[:6000]
+        self.assertIn("FollowOwnerSteps", changelog)
+        self.assertIn("Karrz", changelog)
+
+
+if __name__ == "__main__":
+    unittest.main()

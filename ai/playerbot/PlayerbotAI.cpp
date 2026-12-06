@@ -75,6 +75,8 @@
 #include "PathGenerator.h"
 // The portal walk's verdict (UpdatePortalFollow below).
 #include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/actions/UseMeetingStoneAction.h"
+#include "host/run/TbRunPlan.h"
 #include "playerbot/PartyFlightPolicy.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "BotDiagnostics.h"
@@ -484,6 +486,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // not called while the core follow runs: a straggler needs the points from
     // before it fell behind, and a back-off needs the ground the group came from.
     UpdateLeadTrail();
+    // The player's own way, his jumps included, and the catch-up that brings a bot beside him when it still cannot follow
+    // (AiPlayerbot.FollowOwnerSteps, AiPlayerbot.CatchUpToOwner).
+    UpdateOwnerSteps();
 
     if(aiInternalUpdateDelay > elapsed)
     {
@@ -1116,6 +1121,148 @@ void PlayerbotAI::UpdateLeadTrail()
         return;
     if (!bot->IsInCombat() && !followTarget->IsInCombat())
         FollowTrailRecord(leadTrail, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+}
+
+// The player's way for the jumps a follower cannot walk (AiPlayerbot.FollowOwnerSteps) and the catch-up for a bot that still cannot
+// get to him (AiPlayerbot.CatchUpToOwner). Karrz's rules (policy/move/OwnerTrailPolicy.h, OwnerCatchUpPolicy.h; Upper Blackrock Spire: a
+// run up a chain, a jump to the next, a jump onto the ledge, no route on the navmesh); the world reads and the moves are ours.
+//
+// Every AI tick the bot copies his steps and jumps (a step every 3 yd, a jump with its take-off, landing and air time). Once a second,
+// while he is away and his way has a jump in it, the bot asks the navmesh for a route to him; two looks in a row with none and it
+// joins his way at the step it stands by (one it can walk to), and FollowAction::FollowOwnerSteps walks the steps and makes the
+// jumps. A bot that fell off or cannot do it is left to the catch-up, which sets it down beside him after 15 s of no way closer.
+// Free follow and the followers of a player-led run only; a bot-led run keeps its own summons (ai::OwnerFollowRoleAllowed).
+void PlayerbotAI::UpdateOwnerSteps()
+{
+    bool const stepsOn = sPlayerbotAIConfig.followOwnerSteps;
+    bool const catchUpOn = sPlayerbotAIConfig.catchUpToOwner;
+    Map* map = bot ? bot->FindMap() : nullptr;
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    if ((!stepsOn && !catchUpOn) || !map || !group || !aiObjectContext || !bot->IsInWorld() || bot->InBattleground())
+    {
+        ownerSteps.Reset();
+        return;
+    }
+
+    Unit* followTarget = aiObjectContext->GetValue<Unit*>("follow target")->Get();
+    Player* owner = followTarget && followTarget != bot && IsRealPlayer(followTarget) ? followTarget->ToPlayer() : nullptr;
+    if (!owner || !owner->IsInWorld() || owner->GetGroup() != group || owner->FindMap() != map ||
+        !HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+        !OwnerFollowRoleAllowed(TortoiseBots::run::RunRoleOf(bot)))
+    {
+        ownerSteps.Reset();
+        return;
+    }
+
+    uint32 const nowMs = WorldTimer::getMSTime();
+    uint64 const ownerKey = owner->GetGUID().GetCounter();
+    if (ownerSteps.ownerKey != ownerKey || ownerSteps.mapId != map->GetId() || ownerSteps.instanceId != map->GetInstanceId())
+    {
+        ownerSteps.Reset();
+        ownerSteps.ownerKey = ownerKey;
+        ownerSteps.mapId = map->GetId();
+        ownerSteps.instanceId = map->GetInstanceId();
+    }
+
+    // His own feet only: a taxi, a ship, a vehicle, a swim or a flying mount is no way a bot can copy step by step.
+    bool const ownerUsable = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !owner->IsInFlight() && !owner->GetTransport() &&
+        !owner->GetVehicle() && !owner->IsInWater() && !owner->IsFlying() && !owner->IsBeingTeleported();
+    if (stepsOn)
+        TrailRecord(ownerSteps.trail, owner->GetPositionX(), owner->GetPositionY(), owner->GetPositionZ(), owner->IsFalling(), ownerUsable, nowMs);
+    else
+        ownerSteps.trail.Clear();
+
+    bool const botFree = bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() && !bot->IsBeingTeleported() &&
+        !bot->IsFalling() && !bot->IsInWater();
+    float const gap = bot->GetDistance(owner);
+
+    // The walk: it ends when he is in a fight or off his feet, or the bot is in one or something else carries it (its own jump is no reason).
+    bool const botCarried = !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->GetTransport() || bot->IsBeingTeleported();
+    if (ownerSteps.walk.active && (!stepsOn || !ownerUsable || owner->IsInCombat() || botCarried))
+    {
+        sLog.outString("TortoiseBots: owner steps: %s stops walking %s's way (%s)", bot->GetName().c_str(), owner->GetName().c_str(),
+            !ownerUsable || owner->IsInCombat() ? "he is in a fight or off his feet" : "it is in a fight or carried");
+        ownerSteps.ResetWalk();
+    }
+
+    // Not walking: is there a walking route to him? Once a second, only while he is away and his way has a jump in it.
+    if (stepsOn && !ownerSteps.walk.active && botFree && ownerUsable && !owner->IsInCombat() && CanMove() && !IsJumping() &&
+        int32(nowMs - ownerSteps.probeMs) >= 0)
+    {
+        ownerSteps.probeMs = nowMs + kOwnerStepsProbeMs;
+        if (!OwnerStepsProbeWorth(ownerSteps.trail, gap))
+            ownerSteps.noRoute = 0;
+        else
+        {
+            PathGenerator path(bot);
+            WorldPosition::ExcludeSteepSlopes(path);
+            path.CalculatePath(owner->GetPositionX(), owner->GetPositionY(), owner->GetPositionZ(), false);
+            uint32 const type = static_cast<uint32>(path.GetPathType());
+            G3D::Vector3 const end = path.GetActualEndPosition();
+            float const endGap = owner->GetDistance(end.x, end.y, end.z);
+            bool const missing = OwnerRouteMissing((type & PATHFIND_NOPATH) != 0, (type & PATHFIND_SHORTCUT) != 0,
+                (type & PATHFIND_INCOMPLETE) != 0, endGap);
+            if (OwnerStepsRouteLook(ownerSteps, missing))
+            {
+                // Where it stands on his way: a step it can walk to straight (not the steps on top of the ledge above it).
+                int const join = TrailJoin(ownerSteps.trail, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                    [this](TrailStep const& step)
+                    {
+                        PathGenerator stepPath(bot);
+                        WorldPosition::ExcludeSteepSlopes(stepPath);
+                        stepPath.CalculatePath(step.x, step.y, step.z, false);
+                        uint32 const stepType = static_cast<uint32>(stepPath.GetPathType());
+                        G3D::Vector3 const stepEnd = stepPath.GetActualEndPosition();
+                        float const dx = stepEnd.x - step.x, dy = stepEnd.y - step.y, dz = stepEnd.z - step.z;
+                        return !(stepType & (PATHFIND_NOPATH | PATHFIND_SHORTCUT)) &&
+                            !((stepType & PATHFIND_INCOMPLETE) && std::sqrt(dx * dx + dy * dy + dz * dz) > kOwnerRouteEndGapYd);
+                    });
+                ownerSteps.noRoute = 0;
+                TrailBegin(ownerSteps.trail, ownerSteps.walk, join, nowMs);
+                if (ownerSteps.walk.active)
+                {
+                    ownerSteps.nextStepMs = ownerSteps.trail.steps[ownerSteps.walk.next].ms;
+                    ownerSteps.issuedStepMs = 0;
+                    sLog.outString("TortoiseBots: owner steps: %s has no walking route to %s (%.0f yd away, %.0f yd %s): takes his way at step %d of %d",
+                        bot->GetName().c_str(), owner->GetName().c_str(), gap, std::fabs(bot->GetPositionZ() - owner->GetPositionZ()),
+                        bot->GetPositionZ() < owner->GetPositionZ() ? "below" : "above", join, int(ownerSteps.trail.steps.size()));
+                }
+            }
+        }
+    }
+
+    // The catch-up: no way closer to him for 15 looks while he is well away or on another level. Not in his fight, not while he is in
+    // the air, being ported or on a ship, and never from another map (the run's and the dungeon's own summons bring those).
+    if (catchUpOn)
+    {
+        bool const ownerSettled = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !owner->IsInCombat() && !owner->IsInFlight() &&
+            !owner->GetTransport() && !owner->GetVehicle() && !owner->IsFalling() && !owner->IsBeingTeleported();
+        bool const eligible = ownerSettled && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() &&
+            !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping();
+        if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
+            CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
+        {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (SummonAction::FindSpotBeside(owner, bot, GetRange("follow"), float(M_PI), x, y, z))
+            {
+                float const fromX = bot->GetPositionX(), fromY = bot->GetPositionY(), fromZ = bot->GetPositionZ();
+                bot->GetMotionMaster()->Clear();
+                // A rescue, not a fight change: the core's same-map teleport drops combat and the pet unless told not to.
+                bool const moved = bot->TeleportTo(bot->GetMapId(), x, y, z, bot->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET);
+                if (moved)
+                {
+                    Pet* const pet = bot->GetPet();
+                    if (pet && pet->IsInWorld() && pet->IsAlive() && pet->GetMapId() == bot->GetMapId())
+                        pet->NearTeleportTo(x, y, z, pet->GetOrientation());
+                    ownerSteps.ResetWalk();
+                }
+                sLog.outString("TortoiseBots: owner steps: %s has had no way closer to %s for %u s (%.0f yd away, %.0f yd %s at %.0f %.0f %.0f): %s",
+                    bot->GetName().c_str(), owner->GetName().c_str(), uint32(kCatchUpStrikes * kCatchUpCheckMs / 1000u), gap,
+                    std::fabs(fromZ - owner->GetPositionZ()), fromZ < owner->GetPositionZ() ? "below" : "above", fromX, fromY, fromZ,
+                    moved ? "set down beside him" : "the teleport was refused");
+            }
+        }
+    }
 }
 
 void PlayerbotAI::UpdateFaceTarget(uint32 elapsed, bool minimal)

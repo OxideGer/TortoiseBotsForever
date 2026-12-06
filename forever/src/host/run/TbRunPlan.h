@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "ai/playerbot/FollowTrailPolicy.h"
 #include "ai/playerbot/policy/combat/RunnerFinishPolicy.h"
 
 class Player;
@@ -38,6 +39,11 @@ ai::DungeonPlan const* PlanOfMember(Player* member);
 // so a chase that re-enters combat never re-anchors. False: the player is in no running run, or its step has not
 // started a fight yet.
 bool FightAnchorOfMember(Player* member, float& x, float& y, float& z);
+
+// How the player's way moves a bot (AiPlayerbot.FollowOwnerSteps, AiPlayerbot.CatchUpToOwner): None (no run), BotLed (a member of a live bot-led
+// run or its lead: the run's own orders and summons move it), PlayerLedLead (the lead bot of a live player-led run: it walks the run's pulls)
+// or PlayerLedMember (a follower of the player of a player-led run). A run that has ended counts as none. World thread.
+ai::OwnerRunRole RunRoleOf(Player* member);
 
 // The live packs around a runner a run member's own AI is chasing (the same read as the run's flee scan,
 // TbRunFacts.cpp ReadRunnerPacks), each with its position and the aggro reach it holds the runner within
