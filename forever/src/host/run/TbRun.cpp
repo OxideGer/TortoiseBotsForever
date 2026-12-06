@@ -3743,8 +3743,7 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
     return false;
 }
 
-bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& fightMs, bool& tankFighting,
-    uint64_t& tankTarget)
+bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFighting, uint64_t& tankTarget)
 {
     if (!member)
         return false;
@@ -3759,10 +3758,7 @@ bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& 
         ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
         if (!leash.on)
             return false;
-        x = leash.x;
-        y = leash.y;
-        z = leash.z;
-        fightMs = leash.fightMs;
+        out = leash; // the stand, the fight's clock, the tank's release and the members' suspension
         // The tank of the moment, read live (the run's tick is a second old): on the member's own map only.
         Player* const lead = rec->leader == guid ? member : ObjectAccessor::GetPlayer(*member, rec->leader);
         // Before the fight starts (the pull just went out, the tank's shot not landed) the tank still holds it (r5).

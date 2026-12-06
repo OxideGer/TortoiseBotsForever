@@ -13588,9 +13588,12 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         return;
     r.standLeashOn = true;
     r.standLeashStep = r.step;
-    r.standLeashX = st->x;
-    r.standLeashY = st->y;
-    r.standLeashZ = st->z;
+    // The fight is where the tank stands when the pull goes out from more than kHoldReturnYd off the stand (dme-10b seq 25 pull #2: a
+    // re-pull from 17.5 yd): the leash is anchored there, so the party is not walked to a stand 12-18 yd from the tank.
+    bool const atLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
+    r.standLeashX = atLead ? f.leadX : st->x;
+    r.standLeashY = atLead ? f.leadY : st->y;
+    r.standLeashZ = atLead ? f.leadZ : st->z;
     r.standLeashFightMs = 0;
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
@@ -13611,12 +13614,14 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     std::uint32_t nearestEntry = 0;
     std::uint64_t hp = 0;
     bool any = false;
+    std::set<std::uint64_t> seen;
     auto note = [&](const UnitFact& u)
     {
         if (!u.guid || !u.hostile)
             return;
         any = true;
-        hp += u.health;
+        if (seen.insert(u.guid).second) // each unit's hp once, whichever lists name it (the engaged list first: it carries the hp)
+            hp += u.health;
         float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
         if (nearest < 0.0f || d < nearest)
         {
@@ -13730,6 +13735,9 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.z = r.standLeashZ;
     l.fightMs = r.standLeashFightMs;
     l.tankReleased = r.standLeashReleased;
+    // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
+    // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
+    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased;
     return l;
 }
 

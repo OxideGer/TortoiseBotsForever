@@ -31,6 +31,7 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
     // Another member of the party: a unit on the tank itself is where the tank stands.
     facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
+    facts.fleeing = TortoiseBots::run::UnitIsFleeing(target); // a runner is the tank's to go after
     if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
         return false;
     MotionMaster& mm = *bot->GetMotionMaster();
@@ -53,7 +54,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     StandPullLeash leash;
     StandPullReachFacts facts;
     uint64_t tankTarget = 0;
-    if (!TortoiseBots::run::StandLeashOfMember(bot, leash.x, leash.y, leash.z, leash.fightMs, facts.tankFighting, tankTarget))
+    if (!TortoiseBots::run::StandLeashOfMember(bot, leash, facts.tankFighting, tankTarget))
         return 0;
     leash.on = true;
     if (tank)
@@ -126,8 +127,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
             StandPullLeash tankLeash;
             StandPullReachFacts tankFacts;
             uint64_t tankTank = 0;
-            if (TortoiseBots::run::StandLeashOfMember(bot, tankLeash.x, tankLeash.y, tankLeash.z, tankLeash.fightMs,
-                    tankFacts.tankFighting, tankTank))
+            if (TortoiseBots::run::StandLeashOfMember(bot, tankLeash, tankFacts.tankFighting, tankTank))
             {
                 tankLeash.on = true;
                 StandPullTankHeld(bot, chased, tankLeash, tankFacts);
@@ -138,7 +138,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     StandPullLeash leash;
     StandPullSuperviseFacts facts;
     uint64_t tankTarget = 0;
-    if (!TortoiseBots::run::StandLeashOfMember(bot, leash.x, leash.y, leash.z, leash.fightMs, facts.reach.tankFighting, tankTarget))
+    if (!TortoiseBots::run::StandLeashOfMember(bot, leash, facts.reach.tankFighting, tankTarget))
         return false;
     leash.on = true;
     StandPullReachFacts& reach = facts.reach;

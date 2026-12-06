@@ -37488,6 +37488,15 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     nearAway.leadX += 17.5f;
     ArmStandLeash(offNear, nearAway, true);
     CHECK(offNear.standLeashOn);
+    // #949 review M2: anchored where the tank stands, not at the stand: the members leash to the tank's spot. Fail-before
+    // (e4eb6192d): the anchor was the stand, 17.5 yd from the fight.
+    CHECK(offNear.standLeashX == nearAway.leadX && offNear.standLeashY == nearAway.leadY && offNear.standLeashZ == nearAway.leadZ);
+    ai::StandPullLeash nearLeash = StandLeashFor(offNear);
+    CHECK(nearLeash.on && nearLeash.x == nearAway.leadX);
+    // ... and from the stand itself the anchor is the stand.
+    Run onStand = Start(&plan, 1);
+    ArmStandLeash(onStand, f, true);
+    CHECK(onStand.standLeashX == -12250.0f && onStand.standLeashY == -1497.5f);
     Run later = armed;
     ArmStandLeash(later, away, true); // a later pull of the row sent off the stand: that fight is not the stand's
     CHECK(!StandLeashFor(later).on);
@@ -37719,22 +37728,32 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     l.fightMs = 66000;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    // One attacking another member of the party is picked up within kStandPullTankPickupYd of the stand, never past it
-    // (seq 25 pull #2: the whole party followed a pack 31-54 yd out of the stand).
+    // One attacking another member of the party is picked up wherever it stands within kStandPullTankPickupYd (40 yd) of the stand,
+    // never past it (seq 25 pull #2: the whole party followed a pack 31-54 yd out of the stand). #949 review M1: a caster at 30 yd
+    // on the healer is the tank's. Fail-before (e4eb6192d): the pickup stopped at 16 yd and the tank held while the healer was nuked.
     r.targetHitsParty = true;
+    r.tx = 30.0f;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     r.tx = ai::kStandPullTankPickupYd;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     l.fightMs = 0;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
     r.tx = ai::kStandPullTankPickupYd + 1.0f;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    // #949 review M3: a unit that runs from the fight (the core's flee state, the low-hp flee for help) is the tank's, wherever it
+    // runs: a fleer past the chase edge that hits nobody was held for the whole fight.
+    r.targetHitsParty = false;
     r.tx = 30.0f;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    r.fleeing = true;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    r.fleeing = false;
+    r.targetHitsParty = true;
     // No leash: nothing held.
     r.targetHitsParty = false;
     ai::StandPullLeash off;
     CHECK(ai::StandPullTankReach(off, r) == ai::StandPullReach::Free);
-    CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd < ai::kStandPullTankRoamYd);
+    CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
 }
 
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
@@ -37804,6 +37823,72 @@ static void TestStandPullTankHoldIsReleasedWhenNothingComes()
     for (std::uint32_t t = 0; t < ai::kStandPullTankGiveUpMs * 2; t += kTickMs)
         StandLeashTick(none, empty, kTickMs);
     CHECK(!StandLeashFor(none).tankReleased);
+}
+
+// #949 review L1: the give-up's hp sum counts each unit once. A unit the engaged list and a member's own list both name, or one
+// that leaves a member's list while it stays whole, is no damage. Fail-before (e4eb6192d): the sum took the unit once per list, a
+// member losing it from its list read as hp lost, and the count started over for as long as that went on.
+static void TestStandLeashGiveUpCountsEachUnitsHpOnce()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    UnitFact u = Unit(0x500, 4511, 18.0f);
+    u.x = r.standLeashX + 18.0f; u.y = r.standLeashY; u.z = r.standLeashZ;
+    u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 100;
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {u};
+    fight.partyAttackers = {u};
+    fight.members[1].engaged = {u};
+    std::uint32_t ms = 0;
+    for (; ms < ai::kStandPullTankGiveUpMs; ms += kTickMs)
+    {
+        // The member's list gains and loses the same whole unit tick by tick: no hp is lost.
+        fight.members[1].engaged = (ms / kTickMs) % 2 ? std::vector<UnitFact>{u} : std::vector<UnitFact>{};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(StandLeashFor(r).tankReleased);
+}
+
+// #949 review L2: while the lead bot is more than kStandPullTankRoamYd from the anchor (the roam grace) or after the tank's release,
+// no member is held or walked back to a stand the tank has left: the healer follows its own range logic. Fail-before (e4eb6192d):
+// the member leash stayed on for the whole grace and after a release.
+static void TestStandLeashMembersFreeWhileTheLeadRoams()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    Facts fight = f;
+    fight.anyInCombat = true;
+    Facts dragged = fight;
+    dragged.leadX += ai::kStandPullTankRoamYd + 5.0f;
+    StandLeashTick(r, dragged, kTickMs);
+    ai::StandPullLeash l = StandLeashFor(r);
+    CHECK(l.on && l.membersSuspended);
+    // A caster inside the leash whose target (on nobody) is past it is held under the leash, free while it is suspended; one 14 yd
+    // out is walked back under it, left alone while it is suspended (the stand at the origin here).
+    ai::StandPullLeash o;
+    o.on = true;
+    o.membersSuspended = true;
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    CHECK(LeashReach(o, false, 3.0f, 30.0f, 10.0f) == ai::StandPullReach::Free);
+    CHECK(!ai::StandPullLeashWalkBack(o, SuperviseFacts(false, 14.0f, 40.0f, true), wx, wy, wz));
+    o.membersSuspended = false;
+    CHECK(LeashReach(o, false, 3.0f, 30.0f, 10.0f) != ai::StandPullReach::Free);
+    CHECK(ai::StandPullLeashWalkBack(o, SuperviseFacts(false, 14.0f, 40.0f, true), wx, wy, wz));
+    // Back inside the roam edge the member leash is back.
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    // After the tank's release the members are free too.
+    r.standLeashReleased = true;
+    CHECK(StandLeashFor(r).membersSuspended && StandLeashFor(r).tankReleased);
 }
 
 // #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
@@ -55562,6 +55647,8 @@ int main()
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
+    TestStandLeashGiveUpCountsEachUnitsHpOnce();
+    TestStandLeashMembersFreeWhileTheLeadRoams();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullUnseenPointHoldsAtTheStand();

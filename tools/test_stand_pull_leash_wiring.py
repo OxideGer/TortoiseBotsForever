@@ -9,6 +9,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
+RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
+PLAN_H = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
+RUN_POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -62,6 +66,36 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertRegex(helper, r"if \(ai::StandPullTankReach\(leash, facts\) == ai::StandPullReach::Free\)\s*return false;")
         self.assertTrue(helper.rstrip().endswith("return true;"))  # past the Free check the tank is held
         self.assertIn("victimOwner != bot", helper)  # a unit on the tank itself is not 'hitting another member'
+
+    def test_the_whole_leash_reaches_the_member_reads(self):
+        # #949 review H1: the run's give-up (tankReleased) and the members' suspension are fields of the leash the run builds
+        # (StandLeashFor); the bridge hands the leash whole to every reader, never field by field (a copy of x/y/z/fightMs alone
+        # left the release in the run: it logged `hold released` while the tank kept holding).
+        self.assertIn("l.tankReleased = r.standLeashReleased;", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+        self.assertIn("l.membersSuspended =", body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor("))
+        bridge = body(RUN, "bool StandLeashOfMember(")
+        self.assertIn("out = leash;", bridge)
+        self.assertNotRegex(bridge, r"fightMs\s*=")
+        self.assertIn("bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash,", PLAN_H)
+        callers = [REACH[i:i + 200] for i in range(len(REACH)) if REACH.startswith("StandLeashOfMember(", i)]
+        self.assertEqual(len(callers), 3)  # the member verdict, the tank's chase end, the supervision
+        for call in callers:
+            self.assertRegex(call, r"StandLeashOfMember\(bot, (leash|tankLeash), ")
+        # the tank's own reach reads the release from that leash, and the members' rules read the suspension from it
+        self.assertIn("l.tankReleased", body(POLICY, "inline StandPullReach StandPullTankReach(", "\n    }\n"))
+        self.assertIn("l.membersSuspended", body(POLICY, "inline StandPullReach StandPullLeashReach(", "\n    }\n"))
+        self.assertIn("l.membersSuspended", body(POLICY, "inline bool StandPullLeashWalkBack(", "\n    }\n"))
+
+    def test_the_tank_reads_the_fleeing_state_of_its_target(self):
+        # #949 review M3: a runner is the tank's to go after.
+        helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("facts.fleeing = TortoiseBots::run::UnitIsFleeing(target);", helper)
+        self.assertLess(helper.index("facts.fleeing ="), helper.index("StandPullTankReach("))
+        self.assertIn("return IsFleeingMob(unit);", body(FACTS, "bool UnitIsFleeing(Unit* unit)"))
+
+    def test_party_attackers_carry_their_real_health(self):
+        # #949 review L1: the give-up's hp sum reads them.
+        self.assertIn("u.health = attacker->GetHealth();", FACTS)
 
     def test_supervision_ends_a_tank_chase_past_the_edge(self):
         # #949 dme-9 review: a chase the tank already runs (it stays in melee reach, so its reach never asks again) ends too.

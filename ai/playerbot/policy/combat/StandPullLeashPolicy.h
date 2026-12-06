@@ -44,7 +44,7 @@ namespace ai
     constexpr std::uint32_t kStandPullComeMs = 8000;      // the fight's time the pulled units have to come to the stand
     constexpr std::uint32_t kStandPullGatherMs = 10000;   // the pull waits at most this for the members to be at the stand
     constexpr float kStandPullTankRoamYd = 20.0f;         // the lead bot farther than this from the stand: that fight is not the stand's
-    constexpr float kStandPullTankPickupYd = 16.0f;       // the tank picks up a unit that is on another member within this of the stand, never past it
+    constexpr float kStandPullTankPickupYd = 40.0f;       // the tank picks up a unit that is on another member within this of the stand, never past it
     constexpr std::uint32_t kStandPullTankGiveUpMs = 20000; // the tank's hold is released once no unit came within kStandPullChaseYd and none lost hp for this long
     constexpr std::uint32_t kStandPullRoamGraceMs = 15000; // the lead bot may be past kStandPullTankRoamYd this long (its own pullback run) before the leash goes
 
@@ -55,6 +55,7 @@ namespace ai
         bool on = false;
         float x = 0.0f, y = 0.0f, z = 0.0f;   // the stand
         std::uint32_t fightMs = 0;
+        bool membersSuspended = false; // the lead bot is past kStandPullTankRoamYd of the anchor (the roam grace): no member is held or walked back
         bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
     };
 
@@ -69,6 +70,7 @@ namespace ai
         bool tanksTarget = false;                // the target is the tank's own victim
         bool tankFighting = false;               // the tank is alive and in the fight
         bool pointSees = true;                   // the point the member would stand on (its edge point, or where it stands on it) sees the target
+        bool fleeing = false;                    // the target runs from the fight (the core's flee state, or the low-hp flee for help): the tank goes after it
     };
 
     enum class StandPullReach : std::uint8_t { Free, Hold, EdgeMove, WalkBack };
@@ -119,7 +121,7 @@ namespace ai
     inline StandPullReach StandPullLeashReach(StandPullLeash const& l, StandPullReachFacts const& r, float& wx, float& wy,
         float& wz)
     {
-        if (!l.on || !r.tankFighting)
+        if (!l.on || l.membersSuspended || !r.tankFighting)
             return StandPullReach::Free;
         // A unit attacking the party (and a melee member's own target the tank holds) is the defence: reached wherever it
         // is, unless the member can reach it from inside the leash (r5): then the leash holds and the member stands at its
@@ -165,7 +167,7 @@ namespace ai
     // stand's edge); a unit that stays away for kStandPullTankGiveUpMs with nothing hurt releases the hold (l.tankReleased, DungeonRun::StandLeashAwayTick).
     inline StandPullReach StandPullTankReach(StandPullLeash const& l, StandPullReachFacts const& r)
     {
-        if (!l.on || l.tankReleased)
+        if (!l.on || l.tankReleased || r.fleeing)
             return StandPullReach::Free;
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
         if (target <= kStandPullChaseYd)
@@ -196,7 +198,7 @@ namespace ai
         float& wz)
     {
         StandPullReachFacts const& r = s.reach;
-        if (!l.on || !r.tankFighting || s.underAttack)
+        if (!l.on || l.membersSuspended || !r.tankFighting || s.underAttack)
             return false;
         // A walk to a point that cannot see the member's target would stop its casts: it stays (round-6 review).
         if (s.hasTarget && !s.pointSees)
