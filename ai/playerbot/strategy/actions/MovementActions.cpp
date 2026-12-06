@@ -2,6 +2,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "playerbot/playerbot.h"
+#include "playerbot/GuildOrderSources.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "MovementActions.h"
 #include "playerbot/CastCancelLog.h"
@@ -5360,6 +5361,10 @@ bool IdleWanderAction::Execute(Event& event)
 bool IdleWanderAction::isUseful()
 {
     if (!MovementAction::isUseful())
+        return false;
+    // An order leg owns the bot's walk: the drift must not tug a farm bot
+    // away from the travel move that is taking it to its zone.
+    if (ai::GuildOrderLegOwnsBot(bot))
         return false;
     // No grind-target clause: a held-but-unattackable pick must not veto the
     // only motion that can break the standstill (see IdleWanderAllowed). The

@@ -2188,8 +2188,14 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     // farm step checks this before it gathers too, so a bot that keeps a node
     // in reach cannot sit in the ground that keeps killing it; this read
     // remains for the worked-hour move that only the travel decision owns.
-    ZoneMoveTrigger const trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone)
+    ZoneMoveTrigger trigger = inZone ? ClassifyZoneMove(workedSec, row->deathsInZone)
         : ZoneMoveTrigger::None;
+    // A zone that yielded once keeps the leg through a few empty spots, but
+    // not through a dry spell: once it has paid nothing for the dry bound the
+    // zone is re-planned like any other. The worked clock restarts on every
+    // new item, so a zone that still produces never reaches this.
+    if (trigger == ZoneMoveTrigger::None && inZone && FarmZoneDry(workedSec, row->farmZoneGathered))
+        trigger = ZoneMoveTrigger::NoProgress;
 
     // A slow or stalled trip is not the zone running dry: the plan holds the
     // zone until a farm rule moves it (three empty searches, three deaths, an

@@ -98,10 +98,10 @@ bool GuildOrderCraftWaiting(Player* bot);
 bool GuildOrderRecovering(Player* bot);
 
 // True while a live order leg drives the bot (working or delivering): it picks
-// the bot's fights, so the free-will grind starts none of its own. Self-defence
-// and the order's own prey are answered elsewhere; only a new, optional pull is
-// refused. Without it a farm bot stopped at every camp beside the road, killed
-// and skinned it dry, and never reached its zone.
+// the bot's fights and its walk, so free-will grind, rpg errands (vendor,
+// explore, social) and the idle wander all stand down. Self-defence, food and
+// rest are answered elsewhere; without this a farm bot stopped at every camp
+// beside the road, or went vendoring instead of reaching its zone.
 bool GuildOrderLegOwnsBot(Player* bot);
 
 // A gather node or skinning corpse stayed unqueued because the bags are full

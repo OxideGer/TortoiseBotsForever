@@ -327,6 +327,7 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || bot->InBattleground() ||
+        ai::GuildOrderLegOwnsBot(bot) ||
         bot->IsInCombat() || !bot->IsAlive() || bot->IsInFlight() || bot->GetTransport() || bot->isMoving() ||
         AI_VALUE2(time_t, "manual time", "empty pick wander at") + 20 > time(0))
         return;

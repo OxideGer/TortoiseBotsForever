@@ -228,6 +228,20 @@ inline bool SearchFailsMoveZone(uint32_t searchFailsInZone, bool zoneGathered = 
     return !zoneGathered && searchFailsInZone >= kSearchFailZoneMove;
 }
 
+// A zone that already paid is not workable forever. The gathered exemption
+// above covers a few empty spots, but a spent zone (every node camped by the
+// other bots) can hold the leg for the whole worked hour. When the bot has
+// worked this long in the zone without a new item, the leg re-plans the zone
+// even though it yielded once. Live 2026-12-06: fifteen farm bots sat in
+// spent zones for 37 minutes, re-picking the same dry points while the zone
+// clock ran toward the hour.
+inline constexpr uint32_t kFarmZoneDrySeconds = 20 * 60;
+
+inline bool FarmZoneDry(uint32_t workedSinceGainSec, bool zoneGathered)
+{
+    return zoneGathered && workedSinceGainSec >= kFarmZoneDrySeconds;
+}
+
 // The local 150-yard node search is the planned zone's work. While the order's
 // zone is elsewhere, the trip to it owns the bot: a node in sight on the way
 // (or one it cannot reach) must not chain the bot across the continent instead

@@ -64,6 +64,17 @@ int main()
     CHECK(!SearchFailsMoveZone(3, true));
     CHECK(!SearchFailsMoveZone(9, true));
 
+    // A zone that yielded once still goes dry: after the dry bound with no
+    // new item the leg re-plans the zone, while a zone that never yielded is
+    // left to the failed-search rule above.
+    CHECK(kFarmZoneDrySeconds == 20 * 60);
+    CHECK(!FarmZoneDry(0, true));
+    CHECK(!FarmZoneDry(kFarmZoneDrySeconds - 1, true));
+    CHECK(FarmZoneDry(kFarmZoneDrySeconds, true));
+    CHECK(FarmZoneDry(2 * kFarmZoneDrySeconds, true));
+    CHECK(!FarmZoneDry(kFarmZoneDrySeconds, false));
+    CHECK(!FarmZoneDry(7200, false));
+
     // A finished row reports what reached the guild, never delivered plus a
     // leftover stack above the ordered amount (4/3).
     CHECK(ReportedHaveOnGain(3, 1, 3) == 3);
