@@ -120,14 +120,22 @@ int main()
     CHECK(FarmZoneMoveReason(406, true, false, ZoneMoveTrigger::Deaths) == OrderReason::ZoneDeaths);
     CHECK(FarmZoneMoveReason(0, false, false, ZoneMoveTrigger::NoProgress) == OrderReason::ZoneNoProgress);
 
-    // Deaths off the planned zone are approach deaths: three at one place
-    // there change the approach (another zone, or a flight for a one-zone
-    // plan), while the same count inside the zone is the ordinary zone move.
+    // Deaths off the planned zone are approach deaths: three there change the
+    // approach (a flight or another road), while the same count inside the
+    // zone is the ordinary zone move.
     CHECK(!ApproachDeathsMoveRoute(0, false));
     CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths - 1, false));
     CHECK(ApproachDeathsMoveRoute(kZoneMoveDeaths, false));
     CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths, true));
     CHECK(!ApproachDeathsMoveRoute(kZoneMoveDeaths + 5, true));
+
+    // The count continues while the bot is off the zone, whatever the place:
+    // a road long enough to hold two ambushes would otherwise never reach
+    // three. Inside the zone a distant death starts the count over.
+    CHECK(OrderDeathContinuesCount(false, false));
+    CHECK(OrderDeathContinuesCount(false, true));
+    CHECK(OrderDeathContinuesCount(true, true));
+    CHECK(!OrderDeathContinuesCount(true, false));
 
     // ---- death place ----
     // The order's death count groups by place: the same camp on the road to

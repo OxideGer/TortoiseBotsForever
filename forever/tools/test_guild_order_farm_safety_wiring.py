@@ -53,9 +53,9 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("ClassifyZoneMove(workedSec, row->deathsInZone)", FARM)
 
     def test_deaths_on_the_road_count_and_a_move_leaves_the_zone(self):
-        # Deaths are counted wherever the bot dies on the leg (the store groups
-        # them by place), not only inside the planned zone; a one-zone plan
-        # changes the route instead of reporting "zone-move from=1 to=1".
+        # Deaths are counted wherever the bot dies on the leg, not only inside
+        # the planned zone; a one-zone plan changes the route instead of
+        # reporting "zone-move from=1 to=1".
         self.assertIn("SameOrderDeathPlace(", ORDERS)
         self.assertIn("std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;", ORDERS)
         self.assertNotIn("if (row->deathsInZone < kZoneMoveDeaths || BotFarmZoneId(bot) != zoneId)", FARM)
@@ -64,19 +64,29 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs)", FARM)
 
     def test_approach_deaths_change_the_way_the_leg_travels(self):
-        # Each death records whether the bot stood in its farm zone. Three at
-        # one place outside it are an approach verdict: the leg forces a
-        # flight (not the same corridor), marks the death spot avoided, and a
-        # repeat cluster at that place ends the leg instead of feeding it.
+        # Each death records whether the bot stood in its farm zone. Every
+        # death outside it feeds the same approach verdict (another plan zone
+        # lies behind the same road), the leg forces a flight, marks the death
+        # spot avoided, and a second verdict on that road ends the leg instead
+        # of feeding it.
         self.assertIn("bool FarmStoreLastDeathPlace(", ORDERS)
-        self.assertIn(
-            "place.inFarmZone = record.farmZoneId != 0 &&\n"
-            "        guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;", ORDERS)
+        self.assertIn("guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;", ORDERS)
+        self.assertIn("place.inFarmZone = inFarmZone;", ORDERS)
+        # Off the zone the place does not reset the count; inside it does.
+        self.assertIn("OrderDeathContinuesCount(inFarmZone, samePlace)", ORDERS)
+        self.assertIn("inline bool OrderDeathContinuesCount(bool inFarmZone, bool samePlace)", GIVEUP)
         self.assertIn("ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone)", FARM)
         self.assertIn("LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone)", FARM)
         self.assertIn("ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("[W9] route-giveup", FARM)
+        # The approach branch owns the decision before the plan-zone
+        # bookkeeping: a death off the zone never consumes a plan entry.
+        self.assertLess(FARM.index("if (approach)"), FARM.index("if (!oneZone && !NoteFarmDeathZone("))
+        # A road verdict is spent on arrival; the bot keeps the zone it
+        # finally reached.
+        self.assertIn("ClearFarmRoadDeaths(botGuidLow, zoneId)", FARM)
+        self.assertIn("bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)", ORDERS)
         self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", FARM)
         self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight)", FARM)
         self.assertIn("[W9] reroute-flight", FARM)

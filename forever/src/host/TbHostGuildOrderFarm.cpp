@@ -1307,9 +1307,11 @@ bool ApproachRerouteActive(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId
         nowMs - reroute.notedMs <= TortoiseBots::GuildOrders::kOrderDeathPlaceWindowMs;
 }
 
-// Remember a cluster of approach deaths. True when it repeats one already
-// re-routed inside the window: the flight or other corridor did not break the
-// loop, so another walk at the same place only feeds the same camp.
+// Remember an approach verdict. True when one is already on record for this
+// leg inside the window: the forced flight or alternate corridor did not
+// break the loop, so another try only feeds the same road. The deaths of one
+// verdict can stand far apart (every ambush on the way), so the repeat is
+// keyed by the leg, not by the exact place.
 bool NoteApproachReroute(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId, uint32_t mapId,
     float x, float y, uint32_t nowMs)
 {
@@ -1319,9 +1321,8 @@ bool NoteApproachReroute(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId, 
     if (it != reroutes.end())
     {
         ApproachReroute const& prev = it->second;
-        if (prev.itemId == itemId && prev.zoneId == zoneId &&
-            TortoiseBots::GuildOrders::SameOrderDeathPlace(prev.mapId, prev.x, prev.y, prev.notedMs,
-                mapId, x, y, nowMs))
+        if (prev.itemId == itemId && prev.zoneId == zoneId && prev.notedMs &&
+            nowMs - prev.notedMs <= TortoiseBots::GuildOrders::kOrderDeathPlaceWindowMs)
             return true;
     }
     ApproachReroute& reroute = reroutes[botGuidLow];
@@ -2154,17 +2155,17 @@ void ClearTrip(Player* bot)
     Trips().erase(it);
 }
 
-// Three deaths at one place since the zone last paid move the leg on even
-// while the bot is still gathering there: the travel step only runs when no
-// node is in reach, so a bot with a node beside it never met the rule and
-// walked back into the same mobs after every revive. The deaths counted are
-// the order's (any place on the leg, road included) - the store groups them by
-// place, so three ambushes far apart do not move a healthy zone - and each
-// death records whether the bot stood in its farm zone: three at one place
-// outside it are an approach verdict, and a one-zone plan then changes the
-// way it travels (a forced flight) instead of re-walking the same corridor.
-// The caller runs it at the start of the farm step, before the recovery and
-// local-gather gates.
+// Three deaths since the zone last paid move the leg on even while the bot is
+// still gathering there: the travel step only runs when no node is in reach,
+// so a bot with a node beside it never met the rule and walked back into the
+// same mobs after every revive. Inside the planned zone the store groups the
+// deaths by place, so three ambushes far apart do not move a healthy zone;
+// outside it every death feeds one approach verdict, because the bot is not
+// farming yet and another plan entry lies behind the same road. An approach
+// verdict changes the way the leg travels (a forced flight, the death spot
+// avoided) instead of moving the plan to another zone the bot cannot reach; a
+// second verdict on that road ends the leg. The caller runs it at the start of
+// the farm step, before the recovery and local-gather gates.
 bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
 {
     using namespace TortoiseBots::GuildOrders;
@@ -2175,6 +2176,22 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         row->itemId != itemId || !row->farmZoneId)
         return false;
     uint32_t const zoneId = row->farmZoneId;
+    if (!row->deathsInZone)
+        return false;
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    uint32_t deathMapId = 0;
+    float deathX = 0.0f;
+    float deathY = 0.0f;
+    bool inFarmZone = false;
+    bool const haveDeathPlace = LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone);
+    // The road count belongs to the approach: a bot that finally stands in
+    // the zone it was walking to has spent that verdict. Clear it before the
+    // threshold read, or the first tick in the zone would move it out again.
+    if (row->deathsInZone && haveDeathPlace && !inFarmZone && BotFarmZoneId(bot) == zoneId)
+    {
+        ClearFarmRoadDeaths(botGuidLow, zoneId);
+        return false;
+    }
     if (row->deathsInZone < kZoneMoveDeaths)
         return false;
 
@@ -2191,6 +2208,42 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
             bot->GetName(), itemId, zoneId, row->deathsInZone, plan.zones.size(), cause);
         GiveUpFarmLeg(bot, botGuidLow, itemId);
     };
+    // Deaths while the bot stood outside its planned zone are a verdict on
+    // the approach, not on the zone: another entry of the plan lies behind
+    // the same road, so picking it only re-walks the ground that keeps killing
+    // the bot. Change the way the leg travels (the next SetTarget forces a
+    // flight, and the death spot stays avoided); a second verdict on that road
+    // means the alternate route failed too and the leg ends instead of
+    // feeding it. Inside the zone the same memory refuses the spot too: an
+    // Environment death loop has no killer kind to blacklist, only a place.
+    bool const approach = haveDeathPlace && ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone);
+    if (haveDeathPlace)
+    {
+        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+            ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs);
+    }
+    if (approach)
+    {
+        if (NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs))
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] route-giveup bot={} item={} zone={} deaths={} reason=deaths approach=1",
+                bot->GetName(), itemId, zoneId, row->deathsInZone);
+            GiveUpFarmLeg(bot, botGuidLow, itemId);
+            return true;
+        }
+        // The row says why the route changed while the order works; the next
+        // arrival clears it.
+        NoteFarmReason(botGuidLow, OrderReason::ZoneDeaths);
+        // Re-arm the leg on the same zone: the fresh approach starts with the
+        // death count and the worked clock cleared and the trip forgotten.
+        SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId, zoneId);
+        ClearTrip(bot);
+        NoteGatherMiss(botGuidLow, itemId);
+        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths approach=1",
+            bot->GetName(), itemId, zoneId, row->deathsInZone);
+        return true;
+    }
+    ClearApproachReroute(botGuidLow);
     // Remember the zone the deaths move the leg out of before picking, so the
     // next death move cannot walk back into it. A full history cannot promise
     // that any more: the leg ends instead of cycling.
@@ -2203,24 +2256,6 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     // lower ground first, and never a zone a death move left before.
     size_t const pick = oneZone ? 0
         : DeathMoveZonePick(plan.zones, zoneId, row->deathLeftZones.data(), row->deathLeftZoneCount);
-    // Deaths at one place while the bot stood outside its planned zone are an
-    // approach verdict: the road to the zone (or the graveyard on it) keeps
-    // killing it. The death memory then refuses the same camp and the
-    // one-zone branch below changes the way it travels there. Inside the zone
-    // the same memory refuses the spot too: an Environment death loop has no
-    // killer kind to blacklist, only a place.
-    uint32_t deathMapId = 0;
-    float deathX = 0.0f;
-    float deathY = 0.0f;
-    bool inFarmZone = false;
-    bool const haveDeathPlace = LastFarmDeathPlace(botGuidLow, deathMapId, deathX, deathY, inFarmZone);
-    bool const approach = haveDeathPlace && ApproachDeathsMoveRoute(row->deathsInZone, inFarmZone);
-    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
-    if (haveDeathPlace)
-    {
-        if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
-            ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs);
-    }
     if (!oneZone && pick >= plan.zones.size())
     {
         // Every other zone of the plan was left for deaths already: no safer
@@ -2244,38 +2279,22 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         // it travels there. Reporting that as a zone move ("from=1 to=1")
         // re-armed the same camp every three deaths, so the fresh approach
         // starts with the death count and the worked clock cleared and the
-        // trip forgotten. An approach re-route also forces a flight plan (the
-        // same walk through the same camp is what killed the bot), and a
-        // second cluster at that place means the alternate route failed too.
-        if (approach &&
-            NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs))
-        {
-            TC_LOG_INFO("tortoisebots", "[W9] route-giveup bot={} item={} zone={} deaths={} reason=deaths approach=1",
-                bot->GetName(), itemId, zoneId, row->deathsInZone);
-            GiveUpFarmLeg(bot, botGuidLow, itemId);
-            return true;
-        }
-        if (!approach)
-            ClearApproachReroute(botGuidLow);
+        // trip forgotten.
         SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId, zoneId);
         ClearTrip(bot);
         NoteGatherMiss(botGuidLow, itemId);
-        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths approach={}",
-            bot->GetName(), itemId, zoneId, row->deathsInZone, approach ? 1 : 0);
+        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths",
+            bot->GetName(), itemId, zoneId, row->deathsInZone);
         return true;
     }
     // Moving to another plan zone is the alternate approach: a forced flight
     // to the zone the leg just left must not pull the bot back. The move and
     // its reason go to the store in one write: the row carries why the zone
     // changed and the [W9] zone-move line names it.
-    ClearApproachReroute(botGuidLow);
     SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId, zoneId,
         OrderReason::ZoneDeaths);
     ClearTrip(bot);
     NoteGatherMiss(botGuidLow, itemId);
-    if (approach)
-        TC_LOG_INFO("tortoisebots", "[W9] approach-move bot={} item={} from={} to={} deaths={}",
-            bot->GetName(), itemId, zoneId, nextZone, row->deathsInZone);
     return true;
 }
 
