@@ -25,6 +25,13 @@ namespace ai
     bool SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
         int avoidTownsOverride = -1);
 
+    // The same walk for a guild-order leg: an order trip can fly, so it refuses
+    // ground above the bot's own level instead of the pool's +5 margin. Farm
+    // destinations already obey zone level <= bot level; this covers the
+    // corridor between the bot and the zone (Silithus/Winterspring at 55-57).
+    bool SharedOrderRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
+        int avoidTownsOverride = -1);
+
     // SharedRouteIsSurvivable's live cached verdict only, never a search: 1 ok, 0 blocked (blocker set), -1 none cached.
     int SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::string& blocker,
         int avoidTownsOverride = -1);

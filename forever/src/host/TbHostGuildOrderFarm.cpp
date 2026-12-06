@@ -16,10 +16,12 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelNode.h"
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
+#include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "runtime/GuildOrderContract.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
 #include "runtime/GuildOrderStore.h"
+#include "runtime/GuildOrderTravelPolicy.h"
 #include "runtime/policy/provision/GatherToolPolicy.h"
 
 #include "CellImpl.h"
@@ -1384,8 +1386,9 @@ void DropTarget(Player* bot, Trip& trip)
         sTravelMgr.SetNullTravelTarget(target);
 }
 
-bool SetTarget(Player* bot, Trip& trip)
+bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
 {
+    routeRefused = false;
     if (!trip.destination)
         return false;
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
@@ -1398,6 +1401,25 @@ bool SetTarget(Player* bot, Trip& trip)
     ai::TravelTarget* target = value ? value->Get() : nullptr;
     if (!target)
         return false;
+    // A dead bot cannot walk or board; arm the trip after the revive so the
+    // route and flight verdict is made on live ground, not from the corpse.
+    if (!bot->IsAlive())
+        return false;
+
+    // The farm leg used to set its target directly and so missed the travel
+    // layer's route gate. Check the order walk here: a route through ground
+    // above the bot's level is a flight case (or a refused point), never a
+    // walk. The destination itself is already held to zone level <= bot level
+    // by FarmZoneSafe; this is the corridor between the bot and that zone.
+    uint32_t const botGuidLow = uint32_t(bot->GetGUID().GetCounter());
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    bool const approachReroute = trip.itemId && trip.zoneId &&
+        ApproachRerouteActive(botGuidLow, trip.itemId, trip.zoneId, nowMs);
+    std::string blocker;
+    bool const routeSafe = ai::SharedOrderRouteIsSurvivable(bot, &trip.destination->Point(), blocker);
+    bool const startsAboveLevel = ai::TravelRouteAreaTooHighForOrder(
+        ai::WorldPosition(bot).GetAreaLevel(), bot->GetLevel());
+    bool const wantsFlight = FarmTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute);
 
     target->SetTarget(trip.destination.get(), &trip.destination->Point());
     // A fresh trip starts with a fresh retry budget: SetTarget resets the
@@ -1414,17 +1436,25 @@ bool SetTarget(Player* bot, Trip& trip)
     // master is the intermediate target and the bot flies instead of crossing
     // several hostile zones on foot. A leg whose approach already killed the
     // bot three times at one place boards even where the landing saves little:
-    // the flight is there to leave that road, not to shorten the walk.
-    uint32_t const botGuidLow = uint32_t(bot->GetGUID().GetCounter());
-    if (trip.itemId && trip.zoneId &&
-        ApproachRerouteActive(botGuidLow, trip.itemId, trip.zoneId, uint32_t(GameTime::GetGameTimeMS())))
-    {
-        bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, true);
+    // the flight is there to leave that road, not to shorten the walk. The
+    // same force applies to a walk route the order margin refuses, and to a
+    // bot already standing above its level: it flies out instead of walking.
+    bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);
+    if (approachReroute)
         TC_LOG_INFO("tortoisebots", "[W9] reroute-flight bot={} item={} zone={} planned={}",
             bot->GetName(), trip.itemId, trip.zoneId, planned ? 1 : 0);
+    else if (wantsFlight && (routeSafe || planned))
+        TC_LOG_INFO("tortoisebots", "[W9] route-flight bot={} item={} zone={} safe={} start_high={} planned={}",
+            bot->GetName(), trip.itemId, trip.zoneId, routeSafe ? 1 : 0, startsAboveLevel ? 1 : 0,
+            planned ? 1 : 0);
+
+    if (FarmTravelRefused(routeSafe, planned))
+    {
+        TC_LOG_INFO("tortoisebots", "[W9] route-blocked bot={} item={} zone={} blocker={}",
+            bot->GetName(), trip.itemId, trip.zoneId, blocker);
+        routeRefused = true;
+        return false;
     }
-    else
-        ai::DecideFlightPlanForTarget(ai, bot, target);
     return true;
 }
 
@@ -2058,7 +2088,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     }
     else
     {
-        if (trip.armed)
+        if (trip.armed && bot->IsAlive())
         {
             // The travel layer let our target go without an arrival: its
             // failed-move budget ran out on this point. Retiring the point
@@ -2078,8 +2108,25 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 return true;
             }
         }
-        if (SetTarget(bot, trip))
+        bool routeRefused = false;
+        if (SetTarget(bot, trip, routeRefused))
             trip.armed = true;
+        else if (routeRefused)
+        {
+            // The order margin refused this point's walk and no flight plan
+            // exists: retire it exactly like a failed search, so the third
+            // one moves the zone instead of walking the killing corridor.
+            if (trip.pointIndex != size_t(-1))
+                trip.tried.insert(trip.pointIndex);
+            TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
+            DropTarget(bot, trip);
+            ClearSpot(trip);
+            trip.destination.reset();
+            trip.armed = false;
+            trip.pointDrops = 0;
+            outReason = "walking";
+            return true;
+        }
     }
     outReason = "walking";
     return true;

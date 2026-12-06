@@ -60,6 +60,24 @@ class TestGuildOrderFlight(unittest.TestCase):
         # map-visible nearest can be the other faction's master at the same
         # hub (Flame Crest), and no plan boards from it.
         self.assertIn("tbhost::taxi::NearestBoardingNode(bot, botLocation.GetMapId()", mover)
+
+        # The farm leg sets its target directly, so it must run the order
+        # route gate itself. A walk through ground above the bot's level is
+        # flown (or the point refused when no flight exists); the generic
+        # pool gate's +5 margin admits the level-60 corridors that killed
+        # bots on their way to Feralas/Un'Goro in the w11 run.
+        self.assertIn("ai::SharedOrderRouteIsSurvivable(bot, &trip.destination->Point(), blocker)", farm)
+        self.assertIn("ai::TravelRouteAreaTooHighForOrder(", farm)
+        self.assertIn("FarmTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", farm)
+        self.assertIn("FarmTravelRefused(routeSafe, planned)", farm)
+        self.assertIn("SetTarget(bot, trip, routeRefused)", farm)
+        self.assertIn('"[W9] route-blocked bot={} item={} zone={} blocker={}"', farm)
+        self.assertIn('"[W9] route-flight bot={} item={} zone={} safe={} start_high={} planned={}"', farm)
+        gate = read(ROOT / "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp")
+        self.assertIn("SharedOrderRouteIsSurvivable", gate)
+        self.assertIn("TravelRouteAreaTooHighForOrder", gate)
+        self.assertIn("(orderTrip ? 'o' : 'p')", gate)
+
         taxi = read(ROOT / "forever/src/host/TbHostTaxi.cpp")
         self.assertIn("uint32_t NearestBoardingNode(Player const* bot", taxi)
         self.assertIn("uint32_t NearestKnownNodeAvoidingTowns(Player const* bot", taxi)

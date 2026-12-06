@@ -77,7 +77,8 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("[W9] route-giveup", FARM)
-        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, true)", FARM)
+        self.assertIn("FarmTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", FARM)
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight)", FARM)
         self.assertIn("[W9] reroute-flight", FARM)
         # The row carries the reason while the order works; the arrival clears
         # it again, so the addon never shows a stale move.
@@ -199,9 +200,9 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("kFarmPointDropsBeforeRetire", FARM)
         start = FARM.index("bool StepTravel(")
         body = FARM[start:FARM.index("\n}\n", start)]
-        self.assertIn("if (trip.armed)", body)
+        self.assertIn("if (trip.armed && bot->IsAlive())", body)
         self.assertIn("NoteSearchFailed(botGuidLow, zoneId);", body)
-        self.assertLess(body.index("if (trip.armed)"), body.index("SetTarget(bot, trip)"))
+        self.assertLess(body.index("if (trip.armed && bot->IsAlive())"), body.index("SetTarget(bot, trip, routeRefused)"))
 
     def test_every_zone_move_names_its_reason(self):
         # The store logs the move and writes the reason on the working row, so
