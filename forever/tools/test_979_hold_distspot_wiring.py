@@ -26,8 +26,9 @@ class PartyAttackersCarryTheHoldDistance(unittest.TestCase):
         self.lam = block(self.glue, "auto addAttackers = [&](Unit* victim", "f.partyAttackers.push_back(u);")
 
     def test_the_lambda_sets_distSpot_on_a_hold_step(self):
-        # The current step is read the way the run reads it (FactStep), and only a Hold step sets the distance.
-        self.assertIn("DungeonRun::FactStep(c.rec->run)", self.lam)
+        # The current step is read the way the consumer reads it (Current, as InHoldArea does), and only a Hold step sets the distance.
+        self.assertIn("DungeonRun::Current(c.rec->run)", self.lam)
+        self.assertNotIn("FactStep", self.lam)
         self.assertIn("hold->kind == ai::PlanStepKind::Hold", self.lam)
         self.assertIn("u.distSpot = fx::Dist3(u.x, u.y, u.z, hold->x, hold->y, hold->z);", self.lam)
 

@@ -26181,8 +26181,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
         if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true))
             u = loose;
     // The hold's engage: the tank takes an awake unit of the event off its stay (HoldEngageTarget never picks an escort
-    // NPC's attacker; those are the escort block above).
-    const UnitFact* engage = hold && !u ? HoldEngageTarget(r, f) : nullptr;
+    // NPC's attacker; those are the escort block above). A non-healer pick-up still waiting out its kGuardWaitMs does not
+    // hold the engage back: the engage goes first, and the pick-up's clock keeps running (see the reset below).
+    bool const guardWaits = u && !u->victimHealer && r.guardMs + dt < kGuardWaitMs;
+    const UnitFact* engage = hold && (!u || guardWaits) ? HoldEngageTarget(r, f) : nullptr;
     if (!u && !engage)
     {
         r.guardMs = 0;
@@ -26249,7 +26251,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
         return false;
     if (free.empty() && (healerGuardAdd || trashGuard || (!f.leadAlive && trashOffTank)) && !mainTankLastResort)
         return false;
-    r.guardMs = 0;
+    // An engage order while a pick-up waits leaves the pick-up's clock running: a restart on every engage would hold the
+    // pick-up back for as long as the engaged unit lives (the engage goes out again each kGuardRepeatMs).
+    if (!(u && engage))
+        r.guardMs = 0;
     r.guardSinceOrderMs = 0;
     // The last resort is not an ordinary pick-up: its orders leave guardOrders, fightOrders and guardUnitOrders alone,
     // so three saves cannot spend the ordinary budget (Codex HIGH, 2026-11-02). It counts only in

@@ -1347,7 +1347,7 @@ void ReadGuard(Ctx& c, Facts& f)
             u.z = attacker->GetPositionZ();
             // A hold's guard picks only a unit within the hold's radius of its spot (GuardEligible): distSpot is that
             // distance, read as the patrollers' fromPoint and the hold area are (3D, TbRunFactsPure.h). -1 elsewhere.
-            if (ai::PlanStep const* const hold = DungeonRun::FactStep(c.rec->run); hold && hold->kind == ai::PlanStepKind::Hold)
+            if (ai::PlanStep const* const hold = DungeonRun::Current(c.rec->run); hold && hold->kind == ai::PlanStepKind::Hold)
                 u.distSpot = fx::Dist3(u.x, u.y, u.z, hold->x, hold->y, hold->z);
             u.evading = attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode();
             u.creatureType = attacker->GetCreatureType();

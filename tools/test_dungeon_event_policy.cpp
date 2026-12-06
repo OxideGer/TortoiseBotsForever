@@ -932,6 +932,54 @@ static Facts WipedParty()
     return f;
 }
 
+// The guard's wait does not hold the hold's engage back (the #979 review, LOW 2): while a dps pick-up waits out its
+// kGuardWaitMs, an awake event unit inside the hold is taken at once; the pick-up follows once its wait is spent, and the
+// engage's own order does not restart that wait.
+static void TestGuardWaitDoesNotHoldTheEngage()
+{
+    auto holdRun = [](DungeonPlan& plan)
+    {
+        plan.steps = {KeepersRitual(), KeepersHold()};
+        Run r = Start(&plan);
+        Facts f = Party();
+        f.eventData = 0;
+        Tick(r, f); // the ritual
+        f.eventData = 1;
+        f.taskReply = 1;
+        f.anyInCombat = true;
+        Tick(r, f); // ACK: the hold's fight
+        CHECK(r.step == 1 && r.eventOn);
+        return r;
+    };
+    DungeonPlan plan;
+    Run r = holdRun(plan);
+    Facts f = Party();
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    // The awake event unit the tank can take (nearest), and a dps of the party it is hitting inside the hold's radius.
+    UnitFact awake = Keeper(1, true);
+    awake.engaged = true;
+    awake.distLead = 5.0f;
+    UnitFact dps = Keeper(2, true);
+    dps.engaged = true;
+    dps.distLead = 12.0f;
+    dps.hitting = true;
+    dps.distSpot = 17.0f;
+    // The dps is a party attacker only: the engage's one candidate is the awake unit, so the pick-up's own wait is what
+    // the quiet ticks below measure.
+    f.units = {awake};
+    f.partyAttackers = {dps};
+    // The engage goes out at once, not after the pick-up's 4 s wait.
+    CHECK(Tick(r, f) == "attack 1 Tanky");
+    f.leadStaying = false; // the attack ends the tank's stay, as live
+    // Then the pick-up, once its own kGuardWaitMs is spent (the engage's order does not restart it): three quiet ticks.
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "attack 2 Tanky");
+}
+
 // Live (events-5, wipe 01:38:23 -> pause 01:45:12): after a wipe inside the
 // keepers hold the run regrouped, walked back to the HOLD step (never to the
 // ritual) and held 30 s for data 2 to leave 0, then paused "event failed (data
@@ -1121,6 +1169,7 @@ int main()
     TestTankGuardsTheHold();
     TestHoldGuardLimits();
     TestHoldEngageKeepsItsTarget();
+    TestGuardWaitDoesNotHoldTheEngage();
     TestWipeInTheHoldStartsTheEventAgain();
     TestWipeInTheHoldOnlyRearmsAResetEvent();
     TestFinalWaitObjectIsWaitedOut();
