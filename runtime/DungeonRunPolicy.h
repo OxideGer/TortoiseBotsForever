@@ -6646,6 +6646,15 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
             }
             else
             {
+                // #968 (live Shadowfang Keep step 281): a summon is carried out as a walk on this host (D3), and a walk
+                // that made no way for its whole budget leaves the member where it stands: the rogue that outlived a
+                // near-wipe stood 137.8 yd from the lead bot revived at the entrance, its way down cut by the pack that
+                // killed the party, and the regroup's gather paused twice. Within one walk's reach the far bring never
+                // took it, so in a regroup the walk's own failure hands it to the far bring (FarBringTick: the `bring`
+                // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
+                // ceiling waits for that bring (FarBringPending) instead of pausing.
+                if (r.regroup && f.players.empty() && f.reviveRouteReturn && !m->held)
+                    r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
                 continue;
             }
@@ -6751,8 +6760,8 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
     {
         auto const it = r.straggle.find(m.name);
         if (it == r.straggle.end() || m.inCombat || m.attackers || m.frozen || !OutOfGather(m) ||
-            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name))
-            continue;
+            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name) || r.farBringDue.count(m.name))
+            continue; // a member the far bring teleports (#968) gets no walk over its bring
         bool const due = (it->second.rung == 0 && it->second.outMs >= kStragglerWalkMs) ||
             (it->second.rung == 1 && it->second.rungMs >= kStragglerSummonMs);
         if (due && (!pick || m.yd > pick->yd))
@@ -30026,13 +30035,19 @@ inline bool PartyAllDead(const Facts& f)
 // regroup already waits for the party's fight to end, so survivors who win theirs never owe a return. A raid or a
 // living real player decides by its own rules (the scaled wipe level, the player's own orders), and the return
 // refuses both downstream: the wipe is not this rule's to claim.
+// #968 (live Shadowfang Keep step 281: the tank, the priest, the mage and then the hunter dead, the rogue alive and out of
+// its fight 46 yd from the tank's body): a survivor near the body keeps the deaths a partial loss only when the party
+// can raise the lead bot there (a living resurrector out of combat, Facts::rezzer). With none, the dead are released to
+// the entrance as after a full wipe, the lead bot with them, and the survivors are left in the dungeon: the wipe's
+// return is owed (the regroup gathers on the lead bot at the entrance, the far bring takes a survivor no walk brings, and
+// the rescue teleports the party back) instead of a walk back from the entrance.
 inline bool WipePartyCollapsed(const Facts& f)
 {
     if (f.leadAlive || f.total == 0 || f.alive == 0 || f.raid.on || LivingPlayer(f) || !WipeLevel(f, PartyDead(f)))
         return false;
     for (const MemberFact& m : f.members)
     {
-        if (m.yd <= kSeeYd)
+        if (m.yd <= kSeeYd && f.rezzer)
             return false;
         if (m.inCombat || m.attackers > 0)
             return false;

@@ -10936,6 +10936,73 @@ static void TestWipeReturnAfterAKillThatMissesAMember()
     CHECK(TakeWipeReturnRefusals(r).empty()); // the landing went: no refusal to report
 }
 
+// Issue #968 (live Shadowfang Keep step 281): the tank, the priest and the mage die (the hunter later), the rogue lives
+// out of its fight 46 yd from the tank's body with nobody left who can raise it. The revive puts the dead at the entrance,
+// the tank with them; the rogue stays 137.8 yd away on the stair, its way down cut by the pack that killed the party,
+// and no walk moves it (a summon is a walk on this host). Before: the gather's summon, its ladder walk and its summon
+// went out, then "regroup: the party did not gather within 60 s (a bot is 137.8 yd from the lead bot)", twice. Now: a
+// survivor near the body with no resurrector owes the wipe's return (WipePartyCollapsed), the summon walk that made no
+// way hands the rogue to the far bring (`bring`, before any pause), and once it stands with the party the regroup ends
+// in the rescue teleport back to the last reached point, not a walk back from the entrance.
+static void TestNearWipeSurvivorNoWalkMovesIsBrought()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    auto base = [](float leadX)
+    {
+        Facts f = Party(leadX);
+        f.reviveRouteReturn = true;
+        f.moveReachYd = 150.0f;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        return f;
+    };
+    // The rogue stands off to the side of the fight (not where the tank fell): no hold of the party at the body.
+    auto rogue = [](float yd)
+    {
+        MemberFact m = Mem("Cy", yd);
+        m.x = 0.0f;
+        m.y = 137.8f;
+        return m;
+    };
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    // The fight is over: three dead (the lead bot among them), the rogue and the hunter alive, nobody who can resurrect.
+    Facts dead = base(130.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo"};
+    dead.members = {rogue(46.2f), Mem("Di", 5.0f)};
+    dead.maxMemberYd = 46.2f;
+    Facts withRezzer = dead;
+    withRezzer.rezzer = true;
+    CHECK(!WipePartyCollapsed(withRezzer)); // a resurrector beside the body: a partial loss, as before
+    CHECK(WipePartyCollapsed(dead));
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && r.wipeReturnOwed);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 30; ++i)
+        Tick(r, dead);
+    // Everyone up at the entrance beside the lead bot but the rogue, 137.8 yd away, which never moves.
+    Facts up = base(0.0f);
+    up.seen = false;
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(137.8f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 137.8f;
+    bool brought = false;
+    for (int i = 0; i < 300 && r.state == State::Running && !brought; ++i)
+        brought = Tick(r, up) == "bring Cy";
+    CHECK(brought && r.state == State::Running);
+    CHECK(r.note.find("bringing it to the lead bot") != std::string::npos);
+    // The teleport lands it beside the lead bot: the regroup ends with the return armed, not the walk back.
+    up.members[2] = Mem("Cy", 2.0f);
+    up.maxMemberYd = 2.0f;
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue && r.state == State::Running);
+    CHECK(r.note.find("every bot is teleported to the last reached point") != std::string::npos);
+}
+
 // Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
 // member's own fight is over: a survivor still fighting (or still held by its attackers) may win it and owes no
 // return, the latch sets on the first quiet tick and the regroup waits for that fight anyway. A raid and a party
@@ -54136,6 +54203,7 @@ int main()
     TestWipeReturnHeldByNamesTheUnitAndItsPack();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
+    TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
     TestWipeReturnAfterACollapsedKillHeldByAResurrection();
