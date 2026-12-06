@@ -184,9 +184,23 @@ struct OrderView
     std::string bring;
 };
 
+// Chat markup and the addon wire both use '|': a field whose first character
+// is h/H sits directly after the separator and reads as a hyperlink token, so
+// a chat-text sanitizer strips the separator and merges it with the previous
+// field ("Desolace|hard" became "Desolaceard" in the r13 capture). The addon
+// trims every field (BotOrder.lua splitProtocol/trim), so one leading space
+// keeps the boundary without changing the shown value.
+inline std::string OrderWireField(std::string_view value)
+{
+    std::string out = addon::pure::Safe(value);
+    if (!out.empty() && (out.front() == 'h' || out.front() == 'H'))
+        out.insert(out.begin(), ' ');
+    return out;
+}
+
 inline std::string OrderLine(OrderView const& v)
 {
-    auto const& safe = addon::pure::Safe;
+    auto const& safe = OrderWireField;
     return "TBM:ORDER|" + safe(v.bot) + "|" + safe(v.type) + "|" + std::to_string(v.itemId) + "|" +
         safe(v.item) + "|" + std::to_string(v.have) + "|" + std::to_string(v.want) + "|" +
         safe(v.state) + "|" + safe(v.reason) + "|" + safe(v.zone) + "|" + safe(v.difficulty) + "|" +
