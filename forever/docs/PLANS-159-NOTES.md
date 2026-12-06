@@ -98,6 +98,17 @@ summons it in combat: its SmartAI casts spell 11802 (Dark Iron Land Mine) on its
 entry 6212, id 1, target self), and the spell summons 8035 at the agent's feet for 1 min. No row can pull or wait for
 it; the pull of the 6212 brings it and the party fights it at the stand.
 
+Pull group 9's stand (#919, the 2026-12-06 live check of #881: the run stopped at step 159 in both tries, three death
+rounds, the deaths 100 yd and more from the stand) moved from -774.0 572.0 to -775.8 578.0 -290.43. At the old stand the
+pack's nearest Dark Iron Agent stood 23.0 yd away and the agent of waypoint path 800303410 passed 23.3 yd away at the
+nearest point of its loop, 12.8 yd below the stand's floor (z -303.8) and 247 yd away by the mesh (the lower chamber under the
+ramp has no short way up, and neither has the east corridor's patrol 20030132 at 31.7 yd): a unit the party sees from the
+stand but can only meet after a walk through the wall's front. The new stand is the ramp's west edge, 17.6 yd from the
+pack's nearest agent and 23.9 yd from the lower loop, so the pack is the nearest 6212 by 6.3 yd; it is on the pack's
+floor (mesh z -290.43 against -290.98), one straight walk from pull group 8's stand (42.6 yd) and to the pack (17.5 yd), and
+29.2 yd from pull group 10's stand (`forever path-check`, map 90). Dark Iron Land Mine 8035 stays unrowed (summoned in
+combat); the plan test checks that no row names it.
+
 ## 4. The plans
 
 ### Current event replacements (December 5)
