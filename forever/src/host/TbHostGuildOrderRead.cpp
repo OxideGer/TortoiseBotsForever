@@ -33,6 +33,7 @@
 #include "PlayerbotAIStorage.h"
 #include "runtime/GuildOrderCategoryPolicy.h"
 #include "runtime/GuildOrderEnchantPolicy.h"
+#include "runtime/GuildOrderPreviewPolicy.h"
 #include "runtime/GuildOrderReadPolicy.h"
 #include "runtime/GuildOrderSearchPolicy.h"
 #include "runtime/GuildOrderStepHistoryPolicy.h"
@@ -1138,9 +1139,18 @@ bool HandlePreview(ChatHandler* handler, Words const& words, Player* sender)
         // names it. No zone = nothing to farm there right now.
         if (!plan.zones.empty())
         {
-            rec.N("zoneid", plan.zones.front().zoneId)
-                .S("zone", ZoneNameFor(plan.zones.front().zoneId))
-                .N("chance", uint32_t(plan.zones.front().chance));
+            FarmZone const& zone = plan.zones.front();
+            PreviewEta const eta = PreviewFarmEta(shortfall, zone.chance, zone.spotScore,
+                zone.travelSeconds, zone.sources);
+            std::string const zoneName = shortfall ? ZoneNameFor(zone.zoneId) : std::string();
+            rec.N("zoneid", zone.zoneId)
+                .S("zone", ZoneNameFor(zone.zoneId))
+                .N("chance", uint32_t(zone.chance))
+                .N("minutes", eta.totalMinutes)
+                .N("etatravel", eta.travelMinutes)
+                .N("etawork", eta.workMinutes)
+                .N("etadelivery", eta.deliveryMinutes)
+                .S("eta", PreviewEtaText(eta, zoneName));
         }
     }
     else if (type == OrderType::Craft)

@@ -686,7 +686,8 @@ void HandleCreate(Player* requester, std::string_view tail)
     // `.tb guildorder create` stores the row; `work` is what starts the bot.
     // The addon's give is one action, so the order starts here.
     tbhost::guild_orders::SetOrderWorking(bot->GetGUID().GetCounter(), true);
-    addon::Ack(requester, kIntent, "bot:" + bot->GetName(), 1, args.kind);
+    addon::Ack(requester, kIntent, "bot:" + bot->GetName(), 1,
+        GiveAckDetail(args.kind, preview));
     // The TB server pushes a live TBM:ORDER; TBF has no live order push yet, so
     // the new row is reported with the snapshot the addon already accepts.
     SendOrderList(requester, guildId);

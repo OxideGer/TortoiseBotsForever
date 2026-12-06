@@ -117,11 +117,11 @@ Every structured line starts with `TBM:`. The ones the Forever server sends:
 | `ORDER_ENCHANTS_BEGIN`, `ORDER_ENCHANT`, `ORDER_ENCHANTS_END` | An enchant search result or the enchant catalogue a bot knows: `TBM:ORDER_ENCHANT\|<spellId>\|<name>\|<slot>\|<reqSkill>\|<verdict>\|<reagents>`, where `<reagents>` is `itemId:need:have` joined by `;` (`-` when the cast needs none) and `<verdict>` is `ok` or the reason token. |
 | `ORDER_ITEMS_BEGIN`, `ORDER_ITEM`, `ORDER_ITEMS_END` | An item search result. |
 | `ORDER_WHO_BEGIN`, `ORDER_WHO`, `ORDER_WHO_END` | A guild-wide craft or enchant search: `TBM:ORDER_WHO\|<kind>\|<id>\|<name>\|<quality>\|<slot>\|<reqSkill>\|<bots>`. An enchant row's `<id>` is the spell, `<slot>` its slot token and `<bots>` is `name:skill:have:need:busy` joined by `;`. |
-| `ORDER_PREVIEW` | What an order would do, from the same planner the order uses. |
+| `ORDER_PREVIEW` | What an order would do, from the same planner the order uses: `TBM:ORDER_PREVIEW\|<bot>\|<kind>\|<itemId>\|<item>\|<want>\|<missing>\|<difficulty>\|<zone>\|<reagents>\|<minutes>\|<goldCap>\|<bring>`. `<minutes>` is the farm order's rough finish time (travel, work and delivery) or `0` when the order has no estimate. |
 | `RUN`, `RUN_HERE` | The party's run status and the nearest plan on your map. |
 | `FEATURE`, `CONFIG_BEGIN`, `CONFIG`, `CONFIG_END` | The server's switches, and the result of a settings search. |
 | `ACTION_TARGET`, `ACTION_PENDING` | A slow order (the `cmd loot\|open\|use\|gossip` tasks) resolved its target and was accepted: `ACTION_TARGET\|<intent>\|bot:<Name>\|<guid>\|<entry>` and `ACTION_PENDING\|<intent>\|bot:<Name>\|<seconds>\|<guid>`, sent before the result line. `<guid>` is the target's 32-hex server guid, the same text the order's reply `target=` field carries. |
-| `ACTION_ACK`, `ACTION_ERR` | One answer to one request: what ran (with the scope and count) or why it did not. |
+| `ACTION_ACK`, `ACTION_ERR` | One answer to one request: what ran (with the scope and count) or why it did not. An order give's `ACTION_ACK` detail starts with its kind and, for a farm order, carries the same estimate sentence as its preview. |
 
 The Turtle build's perception feed (`VIEW`) and the scout lines are not wired on Forever, so they never arrive.
 
