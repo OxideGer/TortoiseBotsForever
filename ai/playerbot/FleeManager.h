@@ -39,14 +39,16 @@ namespace ai
     public:
         IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> const& units, Unit* ignore, float stepLength);
         bool Wakes(float x, float y) const;
-        // The sleeper table filled up: sleepers past the cap were not read, so a veto that found nothing is no proof of a clear way.
-        bool Saturated() const { return count >= kMaxSleepers; }
+        // A relevant sleeper did not fit the table (more than kMaxSleepers in reach): it was not read, so a veto that found nothing is no
+        // proof of a clear way. Exactly kMaxSleepers is not saturated.
+        bool Saturated() const { return truncated; }
 
     private:
         struct Sleeper { Unit* unit; float radius; float toBot; };
         static constexpr int kMaxSleepers = 16;
         Sleeper sleepers[kMaxSleepers];
         int count = 0;
+        bool truncated = false;
     };
 
 	class FleeManager

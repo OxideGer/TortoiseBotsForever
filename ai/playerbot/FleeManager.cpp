@@ -16,8 +16,6 @@ IdleMobVeto::IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> con
 {
     for (ObjectGuid const& guid : units)
     {
-        if (count >= kMaxSleepers)
-            break;
         Unit* unit = ai->GetUnit(guid);
         if (!unit || unit == ignore || !sServerFacade.IsAlive(unit) || unit->IsInCombat())
             continue;
@@ -28,6 +26,11 @@ IdleMobVeto::IdleMobVeto(PlayerbotAI* ai, Player* bot, std::list<ObjectGuid> con
         float const toBot = sServerFacade.GetDistance2d(unit, bot);
         if (radius <= 0.0f || !PoolFleeMobInReach(toBot, radius, stepLength))
             continue;
+        if (count >= kMaxSleepers)
+        {
+            truncated = true;   // a relevant sleeper past the cap: Saturated() (#947)
+            break;
+        }
         sleepers[count++] = { unit, radius, toBot };
     }
 }
