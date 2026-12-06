@@ -11739,11 +11739,12 @@ inline float WalkGoalZ(const Facts& f, float x, float y, float z)
 // pool can be a 300 yd walk round its rim (Blackfathom Deeps step 291 live 12-06: the lead bot walked the rim in loops, the
 // stuck pause came 145 yd out, and a member drowned following it under water). The walk goes out once as the straight
 // `direct` move, which swims the line (the swim rule) within the direct step's reach (StallDirectFits); the step's
-// own stall retries and pause stand after it.
+// own stall retries and pause stand after it. Not while a too-far leg is under way (Run::legOn, #951): the lead bot is then walking
+// to the leg on purpose, away from the point if the route winds, and a leg is no walk to the wet point.
 constexpr float kSwimAwayYd = 6.0f;
 inline bool SwimWalkWentAway(const Run& r, const Facts& f, float x, float y, float z, bool direct, float dist)
 {
-    if (direct || r.swimDirectTried || !f.swim || f.leadInWater || f.anyInCombat || f.leadInCombat || !r.plan ||
+    if (direct || r.swimDirectTried || r.legOn || !f.swim || f.leadInWater || f.anyInCombat || f.leadInCombat || !r.plan ||
         r.swimWalkStep != r.step || r.step >= r.plan->steps.size())
         return false;
     const PlanStep& s = r.plan->steps[r.step];

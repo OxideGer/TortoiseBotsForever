@@ -2555,6 +2555,18 @@ static void TestSwimWalkThatLeftTheWaterGoesDirectOnce()
     CHECK(Tick(far, ff) == "move 9.0 0.0 -2.0");
     ff.leadX = -40;
     CHECK(Tick(far, ff).find("direct") == std::string::npos);
+    // A too-far leg under way (#951): the lead bot walks to the leg on purpose, away from the point if the route winds, so the straight
+    // swim move is not sent for it (a leg is not a walk to the wet point, and the direct move is not too-far-legged); once the leg is
+    // walked the walk's own rules apply again.
+    Run leg = Start(&plan);
+    Facts fl = Party(0);
+    wet(leg, fl);
+    CHECK(Tick(leg, fl) == "move 9.0 0.0 -2.0");
+    CHECK(TooFarLegTaken(leg, fl, -20, 0, 0, true, ""));
+    fl.leadX = -14;
+    fl.leadInWater = false;
+    CHECK(Tick(leg, fl).find("direct") == std::string::npos && !leg.swimDirectTried);
+    CHECK(leg.legOn);
     // A dry hop walk away from its point keeps the hop walk's own rules (no swim walk in flight).
     Run dry = Start(&plan);
     Facts fd = Party(0);
