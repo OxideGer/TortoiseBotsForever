@@ -19595,6 +19595,11 @@ inline std::string PassedResidueNote(const Run& r, const Facts& f, const PlanSte
 // read listed nowhere, how far (2D and 3D), how high, and why it was no residue (beyond the band on the ground, or
 // beyond its height bound: another floor, or flying over another floor). Read before NextStep (its ResetStep zeroes
 // Run::pulls).
+// On a stand-pull pull row whose own formations are known (Run::standPullOwn, ScopeStandPullFacts) and the named unit is
+// not one of them, the note says so, and says the row's own pack is dead when none of its formations is alive
+// (Facts::standPullOwnAlive): dme-8 (12-08) seq 8 and 12 cleared after their own packs had died in an earlier fight,
+// and the note named another formation's stomper 92 yd off and a static tangler no row owns, read as the row's own.
+inline bool StandPullPullRow(const Run& r);
 inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep& s)
 {
     if (f.packClearMarginYd <= 0.0f || r.pulls != 0 || !f.packNearestLeft.guid)
@@ -19605,7 +19610,26 @@ inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep&
         why = "outside the " + Num(s.radius + f.packClearMarginYd) + " yd band";
     else
         why = in.airborne ? "flying over another floor" : "other floor";
-    return "; nearest of its units left: " + std::to_string(f.packNearestLeft.entry) + " " +
+    std::string own;
+    std::string whose = "; nearest of its units left: ";
+    if (StandPullPullRow(r) && r.standPullOwnStep == r.step && !r.standPullOwn.empty() &&
+        !(f.packNearestLeft.formation && r.standPullOwn.count(f.packNearestLeft.formation)))
+    {
+        whose = "; nearest of its entries left, another formation's: ";
+        std::vector<std::uint64_t> mine(r.standPullOwn.begin(), r.standPullOwn.end());
+        std::sort(mine.begin(), mine.end());
+        bool alive = false;
+        std::string list;
+        for (std::uint64_t formation : mine)
+        {
+            alive = alive ||
+                std::find(f.standPullOwnAlive.begin(), f.standPullOwnAlive.end(), formation) != f.standPullOwnAlive.end();
+            list += (list.empty() ? "" : ", ") + GuidArg(formation);
+        }
+        if (!alive)
+            own = "; the row's own pack is dead (formation" + std::string(mine.size() == 1 ? " " : "s ") + list + ")";
+    }
+    return own + whose + std::to_string(f.packNearestLeft.entry) + " " +
         GuidArg(f.packNearestLeft.guid) + " " + Num(in.fromPoint2d) + " yd from the centre, " + Num(in.fromPoint) +
         " yd in 3D, " + Num(std::fabs(in.dz)) + (in.dz < 0.0f ? " yd below (" : " yd above (") + why + ")";
 }

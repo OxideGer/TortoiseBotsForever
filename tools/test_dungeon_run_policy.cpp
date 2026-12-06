@@ -36818,6 +36818,61 @@ static Facts DmeSeq22Facts(bool filled)
     return f;
 }
 
+// dme-8 (12-08) seq 8 and 12: a stand-pull row in sight of its stand, nothing of it in the read, and the read's nearest
+// Left unit of its entries is another formation's, far outside the band (seq 8: a stomper 11465 92.1 yd off and 51 yd
+// below; seq 12: a static tangler 11464 55.5 yd off that no row owns). The lead's rule: the row never says "pack
+// cleared" while a formation it owns is alive, wherever it is: it holds at the stand. With its own formation dead (the
+// dme-8 case: both packs had died in an earlier fight, no pack-spawns hold fired), the row clears, and the clear note
+// says the row's own pack is dead and that the unit it names is another formation's, not the row's.
+static Facts DmeSeq8Facts(bool ownAlive)
+{
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packClearMarginYd = 10.0f;
+    f.packClearRepulls = 3;
+    f.packNearestLeft = PatrolUnit(0x31, 11465, 105.3f, 0x31);
+    f.packNearestLeftRead.fromPoint = 105.3f;
+    f.packNearestLeftRead.fromPoint2d = 92.1f;
+    f.packNearestLeftRead.dz = -51.1f;
+    f.standPullOwnRead = {0x30};
+    if (ownAlive)
+        f.standPullOwnAlive = {0x30};
+    return f;
+}
+
+static void TestStandPullOwnFormationAliveFarNeverClears()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    // Alive anywhere: the row holds at the stand for the whole gate and never says "pack cleared" (then the gate's pause).
+    {
+        Run r = Start(&plan, 1);
+        std::uint32_t ms = 0;
+        while (r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs + kTickMs)
+        {
+            Facts f = DmeSeq8Facts(true);
+            ScopeStandPullFacts(r, f);
+            CHECK(Tick(r, f).empty());
+            CHECK(!Has(r.note, "pack cleared"));
+            ms += kTickMs;
+        }
+        CHECK(r.step == 1);
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "patrol pull: the pack's formation 0x0000000000000030 is alive but did not come within sight"));
+    }
+    // Dead: cleared, and the note says whose the named unit is.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmeSeq8Facts(false);
+        ScopeStandPullFacts(r, f);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 2);
+        CHECK(r.note == "pack cleared; the row's own pack is dead (formation 0x0000000000000030); nearest of its entries "
+                        "left, another formation's: 11465 0x0000000000000031 92.1 yd from the centre, 105.3 yd in 3D, "
+                        "51.1 yd below (outside the 14.0 yd band)");
+    }
+}
+
 static void TestStandPullOwnGroupAwayHoldsOnForever()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -54495,6 +54550,7 @@ int main()
     TestStandPullWaitsForItsFormationOutOfSight();
     TestStandPullAwayWaitPausesOnce();
     TestStandPullOwnGroupAwayHoldsOnForever();
+    TestStandPullOwnFormationAliveFarNeverClears();
     TestStandPullUnseenPointHoldsAtTheStand();
     TestStandPullAwayWaitOwnFormationDecides();
     TestStandPullEscortOfThePicksFormationDoesNotHold();
