@@ -822,7 +822,7 @@ public:
             player->SetPreferDrawableAmmo(true);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
             TortoiseBots::p11::EnsureHunterStarterAmmo(player);
-            if (!TortoiseBots::p11::EnsureHunterStarterWeapon(player))
+            if (!TortoiseBots::p11::EnsureHunterStarterWeapon(player) && player->GetClass() == CLASS_HUNTER)
                 TC_LOG_INFO("tortoisebots", "TortoiseBots: hunter {} (level {}) has no ranged weapon; Auto Shot stays off until it gets a bow, gun or crossbow",
                     player->GetName(), uint32(player->GetLevel()));
             TortoiseBots::p11::EnsureShamanStarterTotems(player);
