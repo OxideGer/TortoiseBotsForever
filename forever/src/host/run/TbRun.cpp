@@ -66,6 +66,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace TortoiseBots
@@ -3764,8 +3765,9 @@ std::mutex& RunnerPackCacheMutex()
     return mutex;
 }
 
-// Keyed by the runner's guid key and the instance copy it stands in (two copies of a dungeon share guids).
-using RunnerPackKey = std::pair<std::uint64_t, std::uint32_t>;
+// Keyed by the runner's guid key, the instance copy it stands in (two copies of a dungeon share guids), and the asking
+// member's level and whether it is in a run: the read's aggro reach is the member's, and a run's own pack is left out.
+using RunnerPackKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
 
 std::map<RunnerPackKey, RunnerPackCacheEntry>& RunnerPackCache()
 {
@@ -3797,7 +3799,8 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
     float const rx = runner->GetPositionX();
     float const ry = runner->GetPositionY();
     float const rz = runner->GetPositionZ();
-    RunnerPackKey const key{GuidKeyCompat(runner->GetGUID()), static_cast<std::uint32_t>(runner->GetInstanceId())};
+    RunnerPackKey const key{GuidKeyCompat(runner->GetGUID()), static_cast<std::uint32_t>(runner->GetInstanceId()),
+        static_cast<std::uint32_t>(member->GetLevel()) | (runRec ? 0x100u : 0u)};
     uint32 const now = GameTime::GetGameTimeMS();
     std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
     std::map<RunnerPackKey, RunnerPackCacheEntry>& cache = RunnerPackCache();

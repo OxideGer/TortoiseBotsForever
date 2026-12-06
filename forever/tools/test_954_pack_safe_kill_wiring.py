@@ -46,6 +46,8 @@ class PackSafeKillGlue(unittest.TestCase):
         # no read for a mob within a few yards, and a pack behind a wall (no sight of the walk) does not count
         self.assertLess(helper.index("ai::KillWalkNeedsPackRead("), helper.index("RunnerPacksOfMember("))
         self.assertIn("map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), pack.x", helper)
+        # a near mob skips the read only while it is in sight (across a wall the bot has to walk round)
+        self.assertIn("bot->IsWithinLOSInMap(target))", helper)
 
     def test_the_pack_read_needs_a_run_only_when_asked(self):
         plan = repo("forever/src/host/run/TbRunPlan.h")
@@ -57,6 +59,8 @@ class PackSafeKillGlue(unittest.TestCase):
         # two copies of a dungeon share guids: the cache is keyed by the instance too; a failed read is held as well
         self.assertIn("static_cast<std::uint32_t>(runner->GetInstanceId())", cache)
         self.assertIn("return entry.read;", cache)
+        # the read is the asking member's: its level (aggro reach) and whether a run's own pack is left out
+        self.assertIn("member->GetLevel()) | (runRec ? 0x100u : 0u)", cache)
 
 
 if __name__ == "__main__":

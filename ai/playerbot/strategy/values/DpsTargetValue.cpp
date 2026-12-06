@@ -109,9 +109,10 @@ namespace
         Map* const map = bot->FindMap();
         if (!map || !map->IsDungeon() || map->IsRaid())
             return false;
-        // A mob within a few yards needs no walk and no read.
+        // A mob within a few yards and in sight needs no walk and no read (across a wall it does need the way round).
         if (!ai::KillWalkNeedsPackRead(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) &&
+            bot->IsWithinLOSInMap(target))
             return false;
         std::vector<ai::RunnerPackReach> packs;
         if (!TortoiseBots::run::RunnerPacksOfMember(bot, target, packs, false) || packs.empty())

@@ -62,11 +62,17 @@ int main()
     auto const wall = [](RunnerPackReach const&, float, float, float) { return false; };
     CHECK(KillWalkWakesPack(0, 0, 0, 40, 0, 0, 77, beyond, nonePulled, sees));
     CHECK(!KillWalkWakesPack(0, 0, 0, 40, 0, 0, 77, beyond, nonePulled, wall));
-    // The sight is read at the walk's closest point to the pack.
-    float seenX = -1.0f;
+    // The sight is read along the walk, not only at its closest point: the closest point behind a wall, a doorway
+    // farther along exposes the pack (partial occlusion).
+    auto const doorway = [](RunnerPackReach const&, float x, float, float) { return x > 30.0f; };
+    CHECK(KillWalkWakesPack(0, 0, 0, 40, 0, 0, 77, onTheWay, nonePulled, doorway));
+    auto const wallToTheEnd = [](RunnerPackReach const&, float x, float, float) { return x < 0.0f; };
+    CHECK(!KillWalkWakesPack(0, 0, 0, 40, 0, 0, 77, onTheWay, nonePulled, wallToTheEnd));
+    // Only points inside the reach are read.
+    float minX = 1000.0f, maxX = -1000.0f;
     CHECK(KillWalkWakesPack(0, 0, 0, 40, 0, 0, 77, onTheWay, nonePulled,
-        [&seenX](RunnerPackReach const&, float x, float, float) { seenX = x; return true; }));
-    CHECK(seenX == 20.0f);
+        [&](RunnerPackReach const&, float x, float, float) { minX = x < minX ? x : minX; maxX = x > maxX ? x : maxX; return false; }) == false);
+    CHECK(minX >= 20.0f - 16.0f && maxX <= 20.0f + 16.0f); // reach 12 + margin 3, the pack at x = 20
     CHECK(KillWalkNeedsPackRead(0, 0, 0, 7, 0, 0) && !KillWalkNeedsPackRead(0, 0, 0, 6, 0, 0));
 
     // An unnamed unit (guid 0) never counts as a pack.

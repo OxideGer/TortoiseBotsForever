@@ -26,6 +26,8 @@ namespace ai
     constexpr float kPackSafeMarginYd = 3.0f;
     // A mob this close needs no run: it is fought where the bot stands, whatever stands by it.
     constexpr float kPackSafeNoWalkYd = 6.0f;
+    // The spacing of the points of the walk whose sight to a pack is read.
+    constexpr float kPackSafeSampleYd = 4.0f;
     // How much deeper than its own start a walk must go to count (a bot already in a reach is not stranded).
     constexpr float kPackSafeDeeperYd = 2.0f;
 
@@ -55,7 +57,9 @@ namespace ai
     // Whether the walk from the bot (bx, by, bz) to the mob (tx, ty, tz) goes deeper into a live, unpulled pack's
     // aggro reach than the bot already stands. `targetGuid` is the mob itself (never a pack of its own);
     // `pulled(guid)` names a unit of this fight, which is not another pack's; `sees(pack, x, y, z)` says whether the
-    // pack's unit has sight of the point (the walk's closest point to it): a pack behind a wall does not aggro.
+    // pack's unit has sight of a point of the walk: a pack behind a wall does not aggro, but a doorway farther along
+    // the walk can expose it, so the walk is sampled every kPackSafeSampleYd and any exposed sample inside the reach
+    // (that is deeper than the start) counts.
     template <typename PackRange, typename PulledFn, typename SeesFn>
     inline bool KillWalkWakesPack(float bx, float by, float bz, float tx, float ty, float tz,
         std::uint64_t targetGuid, PackRange const& packs, PulledFn pulled, SeesFn sees,
@@ -63,19 +67,30 @@ namespace ai
     {
         if (!KillWalkNeedsPackRead(bx, by, bz, tx, ty, tz))
             return false;
+        float const wx = tx - bx, wy = ty - by, wz = tz - bz;
+        float const len = std::sqrt(wx * wx + wy * wy + wz * wz);
+        int const steps = static_cast<int>(len / kPackSafeSampleYd) + 1;
         for (auto const& g : packs)
         {
             if (!g.guid || g.guid == targetGuid || pulled(g.guid))
                 continue;
             float const reach = g.reachYd + marginYd;
             float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-            float const closest = PackSafeSegmentClosest(bx, by, bz, tx, ty, tz, g.x, g.y, g.z, cx, cy, cz);
-            if (closest > reach)
+            if (PackSafeSegmentClosest(bx, by, bz, tx, ty, tz, g.x, g.y, g.z, cx, cy, cz) > reach)
                 continue;
             float const sx = g.x - bx, sy = g.y - by, sz = g.z - bz;
             float const start = std::sqrt(sx * sx + sy * sy + sz * sz);
-            if (closest + kPackSafeDeeperYd < start && sees(g, cx, cy, cz))
-                return true;
+            // The closest point is a sample too (i == 0), so a reach that only just touches the walk is not missed.
+            for (int i = 0; i <= steps; ++i)
+            {
+                float const t = static_cast<float>(i) / static_cast<float>(steps);
+                float const px = i == 0 ? cx : bx + wx * t, py = i == 0 ? cy : by + wy * t,
+                            pz = i == 0 ? cz : bz + wz * t;
+                float const ex = px - g.x, ey = py - g.y, ez = pz - g.z;
+                float const d = std::sqrt(ex * ex + ey * ey + ez * ez);
+                if (d <= reach && d + kPackSafeDeeperYd < start && sees(g, px, py, pz))
+                    return true;
+            }
         }
         return false;
     }
