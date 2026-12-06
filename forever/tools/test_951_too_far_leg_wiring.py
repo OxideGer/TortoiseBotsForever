@@ -74,7 +74,7 @@ class TooFarLegWiring(unittest.TestCase):
     def test_the_policy_pick_falls_back_to_the_plans_earlier_move_points(self):
         pick = function_body(self.policy, r"inline bool TooFarLegPick\([^{]*")
         self.assertIn("PickSafeLeg(path, maxYd, hostiles, x, y, z)", pick)
-        self.assertIn("PlanLegBack(r, f, maxYd, x, y, z)", pick)
+        self.assertIn("PlanLegBack(r, f, hostiles, maxYd, x, y, z)", pick)
         back = function_body(self.policy, r"inline bool PlanLegBack\([^{]*")
         self.assertIn("s.kind != PlanStepKind::Move", back)
         self.assertIn("r.plan->steps[i]", back)

@@ -4427,18 +4427,23 @@ static void TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath()
         CHECK(ai::PlanDistance(0, 0, 0, lx, ly, lz) <= TooFarLegMaxYd(react) + 0.1f);
         CHECK(r.state == State::Running && r.legOn && r.walkLegs == 1);
     }
-    // 3. A path whose every leg ends beside a hostile falls back to the plan's points (never the pause alone).
+    // 3. A path whose every leg ends beside a hostile falls back to the plan's points, which keep the same hostile clearance: a hostile
+    // beside the last row (x 95) moves the leg to the row before it (x 60); hostiles beside every row leave no leg (the pause).
     {
         Run r = Start(&plan, 4);
         r.restDue = false;
         Facts f = Party(0);
         std::string const move = Tick(r, f);
-        std::vector<PathPoint> path = {{0, 0, 0}, {155, 0, 0}};
-        std::vector<StandHostile> hostiles = {{30, 0, 0, 5}, {60, 0, 0, 5}, {90, 0, 0, 5}, {120, 0, 0, 5}};
+        std::vector<PathPoint> path = {{0, 0, 0}, {0, 155, 0}};   // every leg end (y 120, 90, 60, 30) has a hostile beside it
+        std::vector<StandHostile> hostiles = {{0, 30, 0, 5}, {0, 60, 0, 5}, {0, 90, 0, 5}, {0, 120, 0, 5}, {95, 0, 0, 5}};
         float lx = 0, ly = 0, lz = 0;
         bool fromPlan = false;
         CHECK(TooFarLegPick(r, f, path, hostiles, TooFarLegMaxYd(react), lx, ly, lz, fromPlan));
-        CHECK(fromPlan && lx == 100.0f);
+        CHECK(fromPlan && lx == 60.0f);
+        hostiles.push_back({58, 0, 0, 5});
+        hostiles.push_back({22, 0, 0, 5});
+        CHECK(!TooFarLegPick(r, f, path, hostiles, TooFarLegMaxYd(react), lx, ly, lz, fromPlan));
+        CHECK(fromPlan);
     }
     // 4. No path and no earlier move point within reach: no leg, the refusal pauses as before.
     {
@@ -4462,7 +4467,7 @@ static void TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath()
         Facts f = Party(0);
         float lx = 0, ly = 0, lz = 0;
         Tick(r, f);
-        CHECK(!PlanLegBack(r, f, 120.0f, lx, ly, lz));
+        CHECK(!PlanLegBack(r, f, {}, 120.0f, lx, ly, lz));
     }
     // 6. The leg itself refused: the pause, saying so.
     {

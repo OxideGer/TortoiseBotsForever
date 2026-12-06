@@ -16584,9 +16584,10 @@ inline float TooFarLegMaxYd(float reactDistance)
 // the point (a wet way, a partial path, a shortcut) the legs are the plan's own earlier move points walked back in
 // order: the last move row BEFORE the current step that lies within maxYd of the lead bot (from the step's index
 // down, at most kPlanLegBackSteps rows) and is nearer to the walk's point than the lead bot is by at least
-// kLegProgressYd. The leg is a point the run has already walked or is about to walk, never a hostile's pull point:
-// move rows only. False when no row qualifies.
-inline bool PlanLegBack(const Run& r, const Facts& f, float maxYd, float& x, float& y, float& z)
+// kLegProgressYd, with no living hostile within kHopPullYd of it (as PickSafeLeg for a path's leg). The leg is a point the run
+// has already walked or is about to walk, never a hostile's pull point: move rows only. False when no row qualifies.
+inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y,
+    float& z)
 {
     if (!r.plan || maxYd <= 0.0f)
         return false;
@@ -16604,6 +16605,11 @@ inline bool PlanLegBack(const Run& r, const Facts& f, float maxYd, float& x, flo
         if (fromLead > maxYd || fromLead <= kArriveYd)
             continue;
         if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkZ) > toGoal - kLegProgressYd)
+            continue;
+        bool clear = true;
+        for (const StandHostile& h : hostiles)
+            clear = clear && ai::PlanDistance(s.x, s.y, s.z, h.x, h.y, h.z) > kHopPullYd;
+        if (!clear)
             continue;
         x = s.x;
         y = s.y;
@@ -16626,7 +16632,7 @@ inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPo
     if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
         return true;
     fromPlan = true;
-    return PlanLegBack(r, f, maxYd, x, y, z);
+    return PlanLegBack(r, f, hostiles, maxYd, x, y, z);
 }
 
 struct StandCandidate
