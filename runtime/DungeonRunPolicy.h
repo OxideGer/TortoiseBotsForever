@@ -7927,7 +7927,18 @@ inline void NextStep(Run& r, const std::string& note)
     SyncDeathRoundArea(r);
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
+    // #961: the fight's shape belongs to the combat, not to the step. The tick that ends a fight often ends its row too
+    // (the pack cleared), and the combat that goes on into the next row is the same fight: the step change keeps the
+    // shape the `fight-end` event reads (ResetStep clears it for every other reset; the next fight open clears it).
+    Run::FightShape const keptShape = r.fightShape;
+    bool const keepShape = r.fightShapeReady || r.fighting;
+    bool const shapeReady = r.fightShapeReady;
     ResetStep(r);
+    if (keepShape)
+    {
+        r.fightShape = keptShape;
+        r.fightShapeReady = shapeReady;
+    }
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
     r.stepEndNote = full; // the `step` event's why=: the tick may go on and overwrite r.note for the new step
@@ -31542,7 +31553,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                if (dead && watched && (graced || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
+                bool const shaped = std::any_of(r.fightShape.units.begin(), r.fightShape.units.end(),
+                    [&u](const Run::FightShape::Unit& shapeUnit) { return shapeUnit.guid == u.guid; });
+                if (dead && watched && (graced || shaped || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
                         r.fightEngagedGuids.count(u.guid)))
                 {
                     ++r.fightShape.kills;

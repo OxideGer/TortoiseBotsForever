@@ -50277,6 +50277,100 @@ static void TestEngagedDeathsAfterTheFightEndCountAsKills()
     CHECK(r.state == State::Running && r.step == 0);
 }
 
+// #961 (dme-8): most fight-end lines read `engaged none; kills 0` although units were fought and died. The fight's last
+// tick also ended the row (its pack cleared), and the step change wiped the fight's shape before the line was written.
+// The shape belongs to the combat, not to the step: the line names every unit the fight engaged and its kills.
+static void TestFightEndLineKeepsTheShapeWhenTheStepEndsWithTheFight()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    std::vector<UnitFact> engaged;
+    for (int i = 0; i < 4; ++i)
+    {
+        UnitFact u = Unit(0x100 + i, i == 0 ? 4511 : 4512 + i, 5 + i);
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 60 - i * 10;
+        engaged.push_back(u);
+    }
+    f.units = {engaged[0]};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = engaged;
+    f.ownFightRead = true;
+    for (UnitFact const& u : engaged)
+        f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    // The party kills all four on the last tick: the combat drops and the row's pack is gone.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.clear();
+    for (OwnUnitFact& u : f.ownFightUnits)
+        u.state = OwnUnitState::Dead;
+    Tick(r, f);
+    CHECK(r.step == 1); // the fight's end was the row's end
+    CHECK(r.fightShapeReady);
+    std::string const text = FightShapeText(r.fightShape);
+    CHECK(text.find("4511 0%") != std::string::npos);
+    CHECK(text.find("4513 0%") != std::string::npos);
+    CHECK(text.find("4514 0%") != std::string::npos);
+    CHECK(text.find("4515 0%") != std::string::npos);
+    CHECK(text.find("kills 4") != std::string::npos);
+    CHECK(text.find("engaged none") == std::string::npos);
+}
+
+// #961: a row that ends while the combat goes on (its pack died, strays still fight) keeps the fight's shape: the line
+// at the combat's end names the units of both rows and counts the strays' deaths after the step change.
+static void TestFightShapeSurvivesTheRowEndingMidCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    std::vector<UnitFact> engaged;
+    for (int i = 0; i < 3; ++i)
+    {
+        UnitFact u = Unit(0x100 + i, i == 0 ? 4511 : 4512 + i, 5 + i);
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 60;
+        engaged.push_back(u);
+    }
+    f.units = {engaged[0]};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = engaged;
+    f.ownFightRead = true;
+    for (UnitFact const& u : engaged)
+        f.ownFightUnits.push_back({u.guid, OwnUnitState::Alive});
+    Tick(r, f);
+    Tick(r, f);
+    // The row's pack dies; the strays still fight, so the combat goes on into the next row.
+    f.units.clear();
+    f.engagedUnits = {engaged[1], engaged[2]};
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}, {0x101, OwnUnitState::Alive}, {0x102, OwnUnitState::Alive}};
+    Tick(r, f);
+    f.ownFightUnits = {{0x101, OwnUnitState::Alive}, {0x102, OwnUnitState::Alive}}; // the glue reads a corpse once
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    CHECK(r.fightShape.units.size() == 3); // never wiped by a step change
+    CHECK(r.fightShape.kills >= 1);
+    // The strays die later and the combat drops.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.ownFightUnits = {{0x101, OwnUnitState::Dead}, {0x102, OwnUnitState::Dead}};
+    Tick(r, f);
+    f.ownFightUnits.clear();
+    Tick(r, f);
+    std::string const text = FightShapeText(r.fightShape);
+    CHECK(text.find("4511") != std::string::npos);
+    CHECK(text.find("4513") != std::string::npos);
+    CHECK(text.find("4514") != std::string::npos);
+    CHECK(text.find("kills 3") != std::string::npos);
+}
+
 // A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
 // that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
 static void TestFightEndNamesAFledLowUnit()
@@ -54643,6 +54737,8 @@ int main()
     TestEngagedUnitWithinTheRowsRadiusCountsAsKill();
     TestStrayThatLeavesTheReadAliveIsNoKill();
     TestEngagedDeathsAfterTheFightEndCountAsKills();
+    TestFightEndLineKeepsTheShapeWhenTheStepEndsWithTheFight();
+    TestFightShapeSurvivesTheRowEndingMidCombat();
     TestFightEndNamesAFledLowUnit();
     TestFightEndDoesNotCallAWholeUnitFled();
     TestFightOpeningDuringTheGraceSettlesTheRound();
