@@ -641,6 +641,17 @@ int main()
         CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{ { 23, false }, { 18, false }, { 19, false } }, 22));
         CHECK(FarmSpotDangerous(std::vector<SpotGuard>{ { 30, false }, { 32, false }, { 20, false } }, 22));
         CHECK(!FarmSpotDangerous(std::vector<SpotGuard>{}, 22));
+        // A node is worked standing still: the plan counts the whole camp
+        // around a herb or ore spot, not only the pulls that reach the node
+        // (w15: the Legashi satyrs just past the old 120-yd ring killed a 54
+        // paladin nine times at one mithril node). A drop or skin spot is a
+        // hunt, so its ring stays the pull reach; otherwise the creatures it
+        // is ordered to kill would count as guards.
+        CHECK(FarmSpotDangerRingYd(SourceOre) == kFarmSpotCampDangerYd);
+        CHECK(FarmSpotDangerRingYd(SourceHerb) == kFarmSpotCampDangerYd);
+        CHECK(FarmSpotDangerRingYd(SourceDrop) == kFarmSpotPullDangerYd);
+        CHECK(FarmSpotDangerRingYd(SourceSkin) == kFarmSpotPullDangerYd);
+        CHECK(FarmSpotDangerRingYd(SourceOre | SourceDrop) == kFarmSpotCampDangerYd);
         // Two zones equally close: the richer spot (its own walk included)
         // ranks first. A richer camp 632 yd out no longer outranks the one at
         // hand: the zone distance decides before the yield.

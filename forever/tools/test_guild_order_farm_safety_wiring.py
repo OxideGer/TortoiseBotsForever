@@ -82,7 +82,7 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("[W9] route-giveup", FARM)
         # The approach branch owns the decision before the plan-zone
         # bookkeeping: a death off the zone never consumes a plan entry.
-        self.assertLess(FARM.index("if (approach)"), FARM.index("if (!oneZone && !NoteFarmDeathZone("))
+        self.assertLess(FARM.index("if (approach)"), FARM.index("if (!keepZone && !NoteFarmDeathZone("))
         # A road verdict is spent on arrival; the bot keeps the zone it
         # finally reached.
         self.assertIn("ClearFarmRoadDeaths(botGuidLow, zoneId)", FARM)

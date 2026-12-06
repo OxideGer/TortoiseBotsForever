@@ -250,6 +250,11 @@ struct StoreState
     // the death rule groups by place, so a death on the road to the plan is
     // counted like one inside the zone.
     std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;
+    // Every hunting ground that killed the bot on the current farm leg, for
+    // the order's lifetime (memory only): the spot picker refuses a
+    // destination inside one, so a camp the leg keeps dying in is worked at
+    // another cluster instead of being reclaimed. Cleared with the order row.
+    std::unordered_map<uint32_t, OrderLegDeathSpots> farmLegDeathSpots;
     // When each bot's last death was counted (WorldTimer ms): the AI's OnDeath
     // hook and the host's [W1] death line see the same death, and one death
     // counts once (DeathCountsOnce, runtime/GuildOrderGiveUpPolicy.h).
@@ -3450,6 +3455,7 @@ bool DeleteOrderRowLocked(StoreState& s, uint32_t botGuidLow)
     s.orders.erase(botGuidLow);
     s.pendingAuctionGold.erase(botGuidLow);
     s.deliveryDeathPlaces.erase(botGuidLow);
+    s.farmLegDeathSpots.erase(botGuidLow);
     s.subOrders.Clear(botGuidLow);
     TortoiseBots::h3::guild_read::ForgetOrderHistory(botGuidLow);
     return true;
@@ -6421,6 +6427,12 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     place.inFarmZone = inFarmZone;
     if (record.deathsInZone < UINT32_MAX)
         ++record.deathsInZone;
+    // The ground that killed the bot is refused for the rest of the leg: a
+    // death count that resets on a zone or route move would otherwise send the
+    // picker back into the same camp (w15: nine deaths in one Azshara camp,
+    // two re-armed approaches).
+    AddOrderLegDeathSpot(s.farmLegDeathSpots[botGuidLow],
+        record.farmItemId ? record.farmItemId : record.itemId, mapId, x, y);
     // Memory only: the death happens on the bot's map thread, and the next
     // order tick writes the row.
 }
@@ -6452,6 +6464,25 @@ bool FarmStoreNoteDeathZone(uint32_t botGuidLow, uint32_t farmItemId, uint32_t z
         return false;
     record.deathLeftZones[record.deathLeftZoneCount++] = zoneId;
     return true;
+}
+
+bool FarmStoreLegDeathSpotNear(uint32_t botGuidLow, uint32_t itemId, uint32_t mapId, float x, float y,
+    float radiusYd)
+{
+    if (!botGuidLow || !itemId)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const row = s.orders.find(botGuidLow);
+    if (row == s.orders.end() || row->second.state != OrderState::Working || row->second.type != OrderType::Farm)
+        return false;
+    uint32_t const farmedItemId = row->second.farmItemId ? row->second.farmItemId : row->second.itemId;
+    if (farmedItemId != itemId)
+        return false;
+    auto const it = s.farmLegDeathSpots.find(botGuidLow);
+    if (it == s.farmLegDeathSpots.end())
+        return false;
+    return OrderLegDeathSpotNear(it->second, itemId, mapId, x, y, radiusYd);
 }
 
 bool FarmStoreLastDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
@@ -6582,6 +6613,11 @@ void NoteDeath(uint32_t botGuidLow)
 bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId)
 {
     return tbhost::guild_orders::FarmStoreNoteDeathZone(botGuidLow, itemId, zoneId);
+}
+
+bool FarmLegDeathSpotNear(uint32_t botGuidLow, uint32_t itemId, uint32_t mapId, float x, float y, float radiusYd)
+{
+    return tbhost::guild_orders::FarmStoreLegDeathSpotNear(botGuidLow, itemId, mapId, x, y, radiusYd);
 }
 
 bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)

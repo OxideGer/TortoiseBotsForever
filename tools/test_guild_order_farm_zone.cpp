@@ -201,6 +201,37 @@ int main()
         CHECK(SameOrderDeathPlace(1, 100.0f, 200.0f, nearWrap, 1, 100.0f, 200.0f, 40u));
     }
 
+    // ---- order-lifetime death ground ----
+    // A death count resets on every zone or route move, so the picker keeps
+    // the places the leg died for the order's lifetime and refuses them. The
+    // ring is the camp, not the exact point: the node fifty yards from the
+    // death is the same hunting ground.
+    {
+        OrderLegDeathSpots leg;
+        AddOrderLegDeathSpot(leg, 3858, 1, 4759.0f, -6787.0f);
+        CHECK(leg.count == 1);
+        AddOrderLegDeathSpot(leg, 3858, 1, 4820.0f, -6730.0f);
+        CHECK(leg.count == 1);
+        CHECK(OrderLegDeathSpotNear(leg, 3858, 1, 4780.0f, -6800.0f));
+        CHECK(!OrderLegDeathSpotNear(leg, 3858, 1, 5400.0f, -6787.0f));
+        // Another map is another ground; another item another leg.
+        CHECK(!OrderLegDeathSpotNear(leg, 3858, 0, 4759.0f, -6787.0f));
+        CHECK(!OrderLegDeathSpotNear(leg, 3859, 1, 4759.0f, -6787.0f));
+        // Only the latest places are held: the camp that killed the bot on
+        // this leg is always refused, the oldest of five gives way.
+        AddOrderLegDeathSpot(leg, 3858, 1, 6000.0f, -6787.0f);
+        AddOrderLegDeathSpot(leg, 3858, 1, 7000.0f, -6787.0f);
+        AddOrderLegDeathSpot(leg, 3858, 1, 8000.0f, -6787.0f);
+        AddOrderLegDeathSpot(leg, 3858, 1, 9000.0f, -6787.0f);
+        CHECK(leg.count == kOrderLegDeathSpots);
+        CHECK(!OrderLegDeathSpotNear(leg, 3858, 1, 4759.0f, -6787.0f));
+        CHECK(OrderLegDeathSpotNear(leg, 3858, 1, 9000.0f, -6787.0f));
+        // The row farms another item now: the old leg's ground says nothing.
+        AddOrderLegDeathSpot(leg, 100, 1, 9000.0f, -6787.0f);
+        CHECK(leg.itemId == 100);
+        CHECK(leg.count == 1);
+    }
+
     // ---- cross-sea filter ----
     {
         std::vector<FarmZone> zones{ Zone(1, false), Zone(2, true), Zone(3, false), Zone(4, true) };

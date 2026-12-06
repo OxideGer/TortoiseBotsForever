@@ -372,6 +372,22 @@ inline constexpr float kFarmSpotCellYd = 80.0f;
 inline constexpr float kFarmSpotYdPerMinute = 420.0f;
 inline constexpr float kFarmSpotVisitMinutes = 1.5f;
 
+// The hostile ring counted around a spot at planning time. A herb or ore spot
+// is worked standing still for the cast, so its danger is the whole camp it
+// sits in: the same 300-yd hunting ground the death rule uses
+// (kOrderDeathPlaceYd in GuildOrderGiveUpPolicy.h), not only the pulls that
+// reach the node. A drop or skin spot is a hunt where the creatures around it
+// are the order's work, so its ring stays the pull reach.
+inline constexpr float kFarmSpotCampDangerYd = 300.0f;
+inline constexpr float kFarmSpotPullDangerYd = 40.0f;
+
+// Which ring the plan counts for an item: a herb or ore item's sources are
+// nodes, a drop or skin item's are creatures.
+inline float FarmSpotDangerRingYd(uint8_t sourceFlags)
+{
+    return (sourceFlags & (SourceHerb | SourceOre)) ? kFarmSpotCampDangerYd : kFarmSpotPullDangerYd;
+}
+
 // Expected items per minute of a spot: its expected yield per visit (the sum
 // of each spawn's chance, 0..1) over the walk there and the visit itself.
 inline float FarmSpotScore(float expectedYield, float distanceYd)

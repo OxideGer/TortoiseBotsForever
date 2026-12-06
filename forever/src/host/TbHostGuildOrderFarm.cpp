@@ -635,6 +635,15 @@ FarmSpotsPtr SpotsFor(uint32_t itemId)
     FarmSourceIndex const& index = Index();
     if (auto const sources = index.byItem.find(itemId); sources != index.byItem.end())
     {
+        uint8_t sourceFlags = 0;
+        for (ai::GuildOrderEntrySource const& source : sources->second)
+            sourceFlags |= source.flag;
+        // A herb or ore spot is graded as the camp it sits in, not only the
+        // pulls that reach the node (w15: a mithril node inside Azshara's
+        // satyr camp read as safe because the camp stood just past the 120-yd
+        // pull ring). A drop or skin spot is a hunt: its ring stays the pull
+        // reach, or the creatures it is ordered to kill would count as guards.
+        float const dangerYd = FarmSpotDangerRingYd(sourceFlags);
         std::unordered_set<int32_t> seen;
         for (ai::GuildOrderEntrySource const& source : sources->second)
         {
@@ -663,13 +672,14 @@ FarmSpotsPtr SpotsFor(uint32_t itemId)
                 }
         }
         // The ground around each spot: the danger cells under the spot cell
-        // and a ring around it, as far as a pull reaches.
+        // and a ring around it - the pull reach for a hunt, the whole camp
+        // for a node (FarmSpotDangerRingYd).
         for (FarmSpot& spot : built->spots)
         {
-            float const left = std::floor(spot.x / kFarmSpotCellYd) * kFarmSpotCellYd - kDangerCellYd;
-            float const bottom = std::floor(spot.y / kFarmSpotCellYd) * kFarmSpotCellYd - kDangerCellYd;
-            for (float dx = 0.0f; dx < kFarmSpotCellYd + 2.0f * kDangerCellYd; dx += kDangerCellYd)
-                for (float dy = 0.0f; dy < kFarmSpotCellYd + 2.0f * kDangerCellYd; dy += kDangerCellYd)
+            float const left = std::floor(spot.x / kFarmSpotCellYd) * kFarmSpotCellYd - dangerYd;
+            float const bottom = std::floor(spot.y / kFarmSpotCellYd) * kFarmSpotCellYd - dangerYd;
+            for (float dx = 0.0f; dx < kFarmSpotCellYd + 2.0f * dangerYd; dx += kDangerCellYd)
+                for (float dy = 0.0f; dy < kFarmSpotCellYd + 2.0f * dangerYd; dy += kDangerCellYd)
                 {
                     auto const cell = index.dangerCells.find(
                         CellKey(spot.mapId, left + dx + 1.0f, bottom + dy + 1.0f, kDangerCellYd));
@@ -2456,6 +2466,12 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             FarmPoint const& point = trip.points[i];
             if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
                 continue;
+            // A camp that killed the bot on this leg stays out for the whole
+            // order: a zone or route move resets the death count, and without
+            // this the picker walked straight back into the same camp.
+            if (TortoiseBots::GuildOrders::FarmLegDeathSpotNear(botGuidLow, itemId,
+                    point.mapId, point.x, point.y))
+                continue;
             if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
                 continue;
             ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
@@ -2479,12 +2495,13 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         }
         if (best == size_t(-1))
         {
-            // Every spot in the zone was searched empty (or sits in the death
-            // memory): try them again rather than pinning the bot at a spot it
-            // already checked. A spot among hostile town guards always stays
-            // out. A spot outside the death memory comes first; with all of
-            // them inside it, the spot farthest from the bot wins - it stands
-            // where it just died, and the nearest point is that camp.
+            // Every spot in the zone was searched empty: try them again rather
+            // than pinning the bot at a spot it already checked. A spot among
+            // hostile town guards always stays out, and so does the ground a
+            // death on this leg left; with every spot refused, the search
+            // fails and the zone moves. Inside the AI's own death memory the
+            // farthest point wins, because the bot stands where it just died
+            // and the nearest point is that camp.
             trip.tried.clear();
             float nearestSq = -1.0f;
             for (size_t i = 0; i < trip.points.size(); ++i)
@@ -2495,6 +2512,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
                     continue;
                 if (botAi && botAi->IsDeathSpotAvoided(point.mapId, point.x, point.y, deathNowMs))
+                    continue;
+                if (TortoiseBots::GuildOrders::FarmLegDeathSpotNear(botGuidLow, itemId,
+                        point.mapId, point.x, point.y))
                     continue;
                 ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
                 float const distance = candidate.sqDistance2d(botPos);
@@ -2513,6 +2533,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                         continue;
                     FarmPoint const& point = trip.points[i];
                     if (InGuardedHostileTown(bot, point.mapId, point.x, point.y, point.z))
+                        continue;
+                    if (TortoiseBots::GuildOrders::FarmLegDeathSpotNear(botGuidLow, itemId,
+                            point.mapId, point.x, point.y))
                         continue;
                     ai::WorldPosition const candidate(point.mapId, point.x, point.y, point.z);
                     float const distance = candidate.sqDistance2d(botPos);
@@ -2679,20 +2702,12 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     }
     if (row->deathsInZone < kZoneMoveDeaths)
         return false;
-
-    SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, false);
-    DropCrossSeaFarmZones(plan.zones);
-    if (plan.zones.empty())
+    // The route probe needs a living position: a dead bot reads every zone
+    // unreachable, which would spend the verdict on "no zone right now". The
+    // first tick after the revive takes it, on the ground the bot actually
+    // stands on.
+    if (!bot->IsAlive())
         return false;
-    // Only a plan that lists another zone can move: a one-zone plan changes
-    // the way it travels to the same zone instead (the route branch below).
-    bool const oneZone = plan.zones.size() == 1 && plan.zones.front().zoneId == zoneId;
-    auto giveUpForDeaths = [&](char const* cause)
-    {
-        TC_LOG_INFO("tortoisebots", "[W9] death-zones-exhausted bot={} item={} zone={} deaths={} plan={} cause={} reason=noprogress",
-            bot->GetName(), itemId, zoneId, row->deathsInZone, plan.zones.size(), cause);
-        GiveUpFarmLeg(bot, botGuidLow, itemId);
-    };
     // Deaths while the bot stood outside its planned zone are a verdict on
     // the approach, not on the zone: another entry of the plan lies behind
     // the same road, so picking it only re-walks the ground that keeps killing
@@ -2729,19 +2744,42 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         return true;
     }
     ClearApproachReroute(botGuidLow);
+    // Rank by the route the travel pick uses, not by zone level alone: the
+    // unranked plan offered Stonetalon's ground under the hostile town guards,
+    // SetTarget refused the walk, and every approach verdict re-armed an
+    // unreachable zone until the leg gave up (w15 Corin). A zone the bot
+    // cannot enter is no death move.
+    SourcePlan plan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, true);
+    DropCrossSeaFarmZones(plan.zones);
+    // A one-zone plan, or no planned zone the bot can reach right now, has no
+    // other ground to move to: change the spot cluster instead of ending the
+    // leg or re-arming the camp. The spot picker refuses every hunting ground
+    // a death on this leg left, so the same zone is farmed elsewhere. An empty
+    // plan that still carries a verdict (dangerous, no source) has nowhere to
+    // go, and a move would only re-arm a zone the plan does not offer.
+    bool const oneZone = plan.zones.size() == 1 && plan.zones.front().zoneId == zoneId;
+    bool const keepZone = plan.zones.empty() ? plan.verdict == OrderReason::None : oneZone;
+    if (plan.zones.empty() && !keepZone)
+        return false;
+    auto giveUpForDeaths = [&](char const* cause)
+    {
+        TC_LOG_INFO("tortoisebots", "[W9] death-zones-exhausted bot={} item={} zone={} deaths={} plan={} cause={} reason=noprogress",
+            bot->GetName(), itemId, zoneId, row->deathsInZone, plan.zones.size(), cause);
+        GiveUpFarmLeg(bot, botGuidLow, itemId);
+    };
     // Remember the zone the deaths move the leg out of before picking, so the
     // next death move cannot walk back into it. A full history cannot promise
     // that any more: the leg ends instead of cycling.
-    if (!oneZone && !NoteFarmDeathZone(botGuidLow, itemId, zoneId))
+    if (!keepZone && !NoteFarmDeathZone(botGuidLow, itemId, zoneId))
     {
         giveUpForDeaths("history-full");
         return true;
     }
     // The safest zone of the plan the leg has not already left for deaths:
     // lower ground first, and never a zone a death move left before.
-    size_t const pick = oneZone ? 0
+    size_t const pick = keepZone ? 0
         : DeathMoveZonePick(plan.zones, zoneId, row->deathLeftZones.data(), row->deathLeftZoneCount);
-    if (!oneZone && pick >= plan.zones.size())
+    if (!keepZone && pick >= plan.zones.size())
     {
         // Every other zone of the plan was left for deaths already: no safer
         // ground is left to walk to, so the leg ends noprogress instead of
@@ -2749,7 +2787,7 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
         giveUpForDeaths("all-left");
         return true;
     }
-    uint32_t const nextZone = plan.zones[pick].zoneId;
+    uint32_t const nextZone = keepZone ? zoneId : plan.zones[pick].zoneId;
     // The row says why the zone or route changed while the order works; the
     // next arrival clears it.
     NoteFarmReason(botGuidLow, OrderReason::ZoneDeaths);
@@ -2760,11 +2798,11 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     // per-bot state the block lives in.
     if (nextZone == zoneId)
     {
-        // A plan with no other zone cannot move the zone; it changes the way
-        // it travels there. Reporting that as a zone move ("from=1 to=1")
-        // re-armed the same camp every three deaths, so the fresh approach
-        // starts with the death count and the worked clock cleared and the
-        // trip forgotten.
+        // A plan with no other reachable zone cannot move the zone; it changes
+        // the spot cluster (the picker's death ground refuses the camp).
+        // Reporting that as a zone move ("from=1 to=1") re-armed the same camp
+        // every three deaths, so the fresh approach starts with the death
+        // count and the worked clock cleared and the trip forgotten.
         SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId, zoneId);
         ClearTrip(bot);
         NoteGatherMiss(botGuidLow, itemId);
