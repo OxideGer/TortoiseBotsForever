@@ -1134,12 +1134,12 @@ void PlayerbotAI::UpdateLeadTrail()
 // Free follow and the followers of a player-led run only; a bot-led run keeps its own summons (ai::OwnerFollowRoleAllowed).
 void PlayerbotAI::UpdateOwnerSteps()
 {
-    bool const catchUpOn = sPlayerbotAIConfig.catchUpToOwner;
     Map* map = bot ? bot->FindMap() : nullptr;
     Group* group = bot ? bot->GetGroup() : nullptr;
-    // The dungeon's hold-before-packs follow keeps a bot short of an unpulled pack: no replay of his steps past it.
-    bool const stepsOn = OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,
-        map && map->IsDungeon());
+    // With the dungeon's hold-before-packs follow on, neither half may carry a bot past the pack it holds the bot short of.
+    bool const inDungeon = map && map->IsDungeon();
+    bool const stepsOn = OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
+    bool const catchUpOn = OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon);
     if ((!stepsOn && !catchUpOn) || !map || !group || !aiObjectContext || !bot->IsInWorld() || bot->InBattleground())
     {
         ownerSteps.Reset();
@@ -1166,9 +1166,14 @@ void PlayerbotAI::UpdateOwnerSteps()
         ownerSteps.instanceId = map->GetInstanceId();
     }
 
-    // His own feet only: a taxi, a ship, a vehicle, a swim or a flying mount is no way a bot can copy step by step.
-    bool const ownerUsable = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !owner->IsInFlight() && !owner->GetTransport() &&
-        !owner->GetVehicle() && !owner->IsInWater() && !owner->IsFlying() && !owner->IsBeingTeleported();
+    // Only a player on his own two feet leaves a way worth copying. Anything else (a ride, a vehicle, water, the air, a teleport in
+    // progress, death) puts him in the "carried" class below and his recorded way is dropped.
+    auto const carried = [](Player* p)
+    {
+        return p->IsInFlight() || p->GetTransport() || p->GetVehicle() || p->IsBeingTeleported() || p->IsInWater() || p->IsFlying();
+    };
+    bool const ownerGone = !owner->IsAlive() || owner->HasPlayerFlag(PLAYER_FLAGS_GHOST);
+    bool const ownerUsable = !ownerGone && !carried(owner);
     if (stepsOn)
         TrailRecord(ownerSteps.trail, owner->GetPositionX(), owner->GetPositionY(), owner->GetPositionZ(), owner->IsFalling(), ownerUsable, nowMs);
     else
@@ -1182,17 +1187,21 @@ void PlayerbotAI::UpdateOwnerSteps()
     bool const botCarried = !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->GetTransport() || bot->IsBeingTeleported();
     if (ownerSteps.walk.active && (!stepsOn || !ownerUsable || owner->IsInCombat() || botCarried))
     {
-        sLog.outString("TortoiseBots: owner steps: %s stops walking %s's way (%s)", bot->GetName().c_str(), owner->GetName().c_str(),
-            !ownerUsable || owner->IsInCombat() ? "he is in a fight or off his feet" : "it is in a fight or carried");
+        sLog.outString("TortoiseBots: owner steps: %s leaves %s's way, reason: %s", bot->GetName().c_str(), owner->GetName().c_str(),
+            !ownerUsable || owner->IsInCombat() ? "the player fights or is not on foot" : "the bot fights or is carried");
         ownerSteps.ResetWalk();
     }
 
-    // Not walking: is there a walking route to him? Once a second, only while he is away and his way has a jump in it.
+    // Not walking: ask the navmesh for a route to him, at most once a second, and only with a reason (see OwnerProbeWanted) and a jump in his way.
     if (stepsOn && !ownerSteps.walk.active && botFree && ownerUsable && !owner->IsInCombat() && CanMove() && !IsJumping() &&
         int32(nowMs - ownerSteps.probeMs) >= 0)
     {
         ownerSteps.probeMs = nowMs + kOwnerStepsProbeMs;
-        if (!OwnerStepsProbeWorth(ownerSteps.trail, gap))
+        LastMovement const& lastMove = aiObjectContext->GetValue<LastMovement&>("last movement")->Get();
+        bool const lastMoveFailed = lastMove.moveFailReason == MOVE_FAIL_NO_LAND_PATH || lastMove.moveFailReason == MOVE_FAIL_DISPATCH_SHORT ||
+            lastMove.moveFailReason == MOVE_FAIL_EMPTY_ROUTE;
+        if (!OwnerStepsProbeWorth(ownerSteps.trail, gap) ||
+            !OwnerProbeWanted(gap, bot->GetPositionZ() - owner->GetPositionZ(), lastMoveFailed))
             ownerSteps.noRoute = 0;
         else
         {
@@ -1206,7 +1215,8 @@ void PlayerbotAI::UpdateOwnerSteps()
                 (type & PATHFIND_INCOMPLETE) != 0, endGap);
             if (OwnerStepsRouteLook(ownerSteps, missing))
             {
-                // Where it stands on his way: a step it can walk to straight (not the steps on top of the ledge above it).
+                // Pick the step of his way to start from: one near the bot that the navmesh lets it walk to, so steps on the ledge above
+                // it are passed over.
                 int const join = TrailJoin(ownerSteps.trail, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
                     [this](TrailStep const& step)
                     {
@@ -1226,7 +1236,7 @@ void PlayerbotAI::UpdateOwnerSteps()
                     ownerSteps.nextStepMs = ownerSteps.trail.steps[ownerSteps.walk.next].ms;
                     ownerSteps.joinStepMs = ownerSteps.nextStepMs;
                     ownerSteps.issuedStepMs = 0;
-                    sLog.outString("TortoiseBots: owner steps: %s has no walking route to %s (%.0f yd away, %.0f yd %s): takes his way at step %d of %d",
+                    sLog.outString("TortoiseBots: owner steps: %s found no walking route to %s (%.0f yd off, %.0f yd %s) and starts on his way at step %d of %d",
                         bot->GetName().c_str(), owner->GetName().c_str(), gap, std::fabs(bot->GetPositionZ() - owner->GetPositionZ()),
                         bot->GetPositionZ() < owner->GetPositionZ() ? "below" : "above", join, int(ownerSteps.trail.steps.size()));
                 }
@@ -1234,15 +1244,14 @@ void PlayerbotAI::UpdateOwnerSteps()
         }
     }
 
-    // The catch-up: no way closer to him for 15 looks while he is well away or on another level. Not in his fight, not while he is in
-    // the air, being ported or on a ship, and never from another map (the run's and the dungeon's own summons bring those).
+    // The catch-up: 15 looks with no way closer while he is far off or on another level. It never works across maps (the dungeon entry
+    // and the run's summons own that) and stands down while he or the bot is fighting, falling, carried or teleporting.
     if (catchUpOn)
     {
-        bool const ownerSettled = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !owner->IsInCombat() && !owner->IsInFlight() &&
-            !owner->GetTransport() && !owner->GetVehicle() && !owner->IsFalling() && !owner->IsBeingTeleported();
+        bool const ownerSettled = !ownerGone && !carried(owner) && !owner->IsInCombat() && !owner->IsFalling();
         bool const eligible = ownerSettled && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() &&
             !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping() &&
-            // Another system owns the movement (a run's revive hold, a root, a stun, a fear): no strikes count meanwhile.
+            // A movement ban (a run's revive hold, a root, a stun, a fear) means someone else owns the bot: no looks count.
             CanMove();
         if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
             CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
@@ -1261,10 +1270,10 @@ void PlayerbotAI::UpdateOwnerSteps()
                         pet->NearTeleportTo(x, y, z, pet->GetOrientation());
                     ownerSteps.ResetWalk();
                 }
-                sLog.outString("TortoiseBots: owner steps: %s has had no way closer to %s for %u s (%.0f yd away, %.0f yd %s at %.0f %.0f %.0f): %s",
+                sLog.outString("TortoiseBots: catch-up: %s made no headway toward %s in %u s (%.0f yd off, %.0f yd %s, at %.0f %.0f %.0f): %s",
                     bot->GetName().c_str(), owner->GetName().c_str(), uint32(kCatchUpStrikes * kCatchUpCheckMs / 1000u), gap,
                     std::fabs(fromZ - owner->GetPositionZ()), fromZ < owner->GetPositionZ() ? "below" : "above", fromX, fromY, fromZ,
-                    moved ? "set down beside him" : "the teleport was refused");
+                    moved ? "teleported next to him" : "teleport refused");
             }
         }
     }

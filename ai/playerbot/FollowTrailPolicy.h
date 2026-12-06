@@ -199,6 +199,22 @@ namespace ai
         return keyOn && !(holdBeforePacks && inDungeon);
     }
 
+    // The catch-up has the same dungeon rule: a bot the hold-before-packs follow keeps short of a pack is not teleported past it.
+    inline bool OwnerCatchUpWanted(bool keyOn, bool holdBeforePacks, bool inDungeon)
+    {
+        return keyOn && !(holdBeforePacks && inDungeon);
+    }
+
+    // A route probe is a navmesh query, so a bot asks only when it has a reason: the player is well away and on another level, or the
+    // bot's own last plain move found no route.
+    constexpr float kOwnerProbeMinGapYd = 8.0f;
+    constexpr float kOwnerProbeMinDzYd = 3.0f;
+    inline bool OwnerProbeWanted(float gapYd, float dzYd, bool lastMoveFailed)
+    {
+        float const climb = dzYd < 0.0f ? -dzYd : dzYd;
+        return lastMoveFailed || (gapYd >= kOwnerProbeMinGapYd && climb > kOwnerProbeMinDzYd);
+    }
+
     // A bot this close to its player does not need his way.
     constexpr float kOwnerStepsMinGapYd = 4.0f;
     // The route probe (a navmesh path to him) is asked this often per bot...

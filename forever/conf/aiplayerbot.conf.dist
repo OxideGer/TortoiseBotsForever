@@ -1797,10 +1797,10 @@ AiPlayerbot.BoostFollow = 1
 AiPlayerbot.RaidFollowWedge = 0
 
 # AiPlayerbot.FollowOwnerSteps  (bool, PlayerbotAIConfig.cpp:1508)
-AiPlayerbot.FollowOwnerSteps = 1
+AiPlayerbot.FollowOwnerSteps = 0
 
 # AiPlayerbot.CatchUpToOwner  (bool, PlayerbotAIConfig.cpp:1509)
-AiPlayerbot.CatchUpToOwner = 1
+AiPlayerbot.CatchUpToOwner = 0
 
 # AiPlayerbot.DungeonFollowHoldBeforePacks  (bool, PlayerbotAIConfig.cpp:1510)
 AiPlayerbot.DungeonFollowHoldBeforePacks = 0

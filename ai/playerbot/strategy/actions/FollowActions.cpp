@@ -132,51 +132,49 @@ bool FollowAction::FollowOwnerSteps(Unit* followTarget, bool& moved)
     ai::TrailAction const action = st.walk.active
         ? ai::TrailStepFor(st.trail, st.walk, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), nowMs, target)
         : ai::TrailAction::Lost;
-    switch (action)
+    if (action == ai::TrailAction::Done)
     {
-        case ai::TrailAction::Walk:
-            if (st.issuedStepMs != target.ms || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
-            {
-                // The first step is where the navmesh route the probe checked ends: walked on that route. The steps after it are where he
-                // ran, with no link on the mesh: straight moves.
-                bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs);
-                st.issuedStepMs = target.ms;
-            }
-            moved = true;
-            break;
-        case ai::TrailAction::Jump:
-        {
-            // His jump: the landing he came down on, in the time he was in the air (a flight at that speed makes the same arc).
-            uint32 const airMs = target.air_ms ? target.air_ms : 600u;
-            float const dx = target.x - bot->GetPositionX();
-            float const dy = target.y - bot->GetPositionY();
-            float const speed = std::max(4.0f, std::min(30.0f, std::sqrt(dx * dx + dy * dy) / (float(airMs) / 1000.0f)));
-            ai->InterruptSpell(false, "jump");
-            ai->StopMoving();
-            bot->SetFacingTo(std::atan2(dy, dx));
-            bot->GetMotionMaster()->MoveJump(EVENT_JUMP, Position(target.x, target.y, target.z), speed, {}, {}, {}, false, true);
-            st.issuedStepMs = target.ms;
-            sLog.outString("TortoiseBots: owner steps: %s jumps after %s: %.1f %.1f %.1f -> %.1f %.1f %.1f in %u ms",
-                bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-                target.x, target.y, target.z, airMs);
-            moved = true;
-            break;
-        }
-        case ai::TrailAction::Wait:
-            moved = true;
-            break;
-        case ai::TrailAction::Done:
-            sLog.outString("TortoiseBots: owner steps: %s came up %s's way to %.0f %.0f %.0f: the follow takes it from here",
-                bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-            st.ResetWalk();
-            return false;
-        default:
-            sLog.outString("TortoiseBots: owner steps: %s lost %s's way at %.0f %.0f %.0f: the catch-up brings it if it stays apart",
-                bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-            bot->StopMoving();
-            st.ResetWalk();
-            st.probeMs = nowMs + ai::kOwnerStepsLostPauseMs;   // not straight back onto the way it just fell off
-            return false;
+        sLog.outString("TortoiseBots: owner steps: %s finished %s's way at %.0f %.0f %.0f, ordinary follow resumes",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        st.ResetWalk();
+        return false;
+    }
+    if (action != ai::TrailAction::Walk && action != ai::TrailAction::Jump && action != ai::TrailAction::Wait)
+    {
+        sLog.outString("TortoiseBots: owner steps: %s dropped %s's way at %.0f %.0f %.0f; the catch-up applies if it stays far off",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        bot->StopMoving();
+        st.ResetWalk();
+        st.probeMs = nowMs + ai::kOwnerStepsLostPauseMs;   // leave the way alone for a moment before the next probe can join it again
+        return false;
+    }
+    moved = true;
+    if (action == ai::TrailAction::Wait)
+    {
+        // Still in the air from the last jump.
+    }
+    else if (action == ai::TrailAction::Jump)
+    {
+        // The landing he used, flown in the time he spent in the air (the same flight time gives the same arc).
+        uint32 const airMs = target.air_ms ? target.air_ms : 600u;
+        float const dx = target.x - bot->GetPositionX();
+        float const dy = target.y - bot->GetPositionY();
+        float const speed = std::max(4.0f, std::min(30.0f, std::sqrt(dx * dx + dy * dy) / (float(airMs) / 1000.0f)));
+        ai->InterruptSpell(false, "jump");
+        ai->StopMoving();
+        bot->SetFacingTo(std::atan2(dy, dx));
+        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, Position(target.x, target.y, target.z), speed, {}, {}, {}, false, true);
+        st.issuedStepMs = target.ms;
+        sLog.outString("TortoiseBots: owner steps: %s repeats %s's jump, %.1f %.1f %.1f to %.1f %.1f %.1f, %u ms of air",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            target.x, target.y, target.z, airMs);
+    }
+    else if (st.issuedStepMs != target.ms || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+    {
+        // The first step is where the navmesh route the probe checked ends, so it is walked on that route. The steps after it are where he
+        // ran, with no link on the mesh: straight moves.
+        bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs);
+        st.issuedStepMs = target.ms;
     }
     st.nextStepMs = st.walk.active && st.walk.next < st.trail.steps.size() ? st.trail.steps[st.walk.next].ms : 0u;
     SetDuration(kOwnerStepsTickMs);

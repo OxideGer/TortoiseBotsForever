@@ -241,6 +241,23 @@ static void TestWantedKeepsToTheHoldBeforePacks()
     CHECK(!OwnerStepsWanted(false, false, false));  // the key
 }
 
+static void TestCatchUpWantedKeepsToTheHoldBeforePacks()
+{
+    CHECK(OwnerCatchUpWanted(true, false, true));
+    CHECK(OwnerCatchUpWanted(true, true, false));   // the hold is a dungeon rule
+    CHECK(!OwnerCatchUpWanted(true, true, true));   // a held bot is not teleported past the pack it is held short of
+    CHECK(!OwnerCatchUpWanted(false, false, false));
+}
+
+static void TestProbeNeedsAReason()
+{
+    CHECK(OwnerProbeWanted(20.f, 6.f, false));      // well away and above him
+    CHECK(OwnerProbeWanted(20.f, -6.f, false));     // or below him
+    CHECK(!OwnerProbeWanted(20.f, 1.f, false));     // far but on the same level: the plain follow is fine
+    CHECK(!OwnerProbeWanted(5.f, 6.f, false));      // close
+    CHECK(OwnerProbeWanted(5.f, 0.f, true));        // its own last plain move failed
+}
+
 static void TestRouteMissing()
 {
     CHECK(OwnerRouteMissing(true, false, false, 0.f));
@@ -349,6 +366,8 @@ int main()
     TestOneCatchUpPerCooldown();
     TestRoleGate();
     TestWantedKeepsToTheHoldBeforePacks();
+    TestCatchUpWantedKeepsToTheHoldBeforePacks();
+    TestProbeNeedsAReason();
     TestRouteMissing();
     TestProbeWorth();
     TestChainClimbFromTheFloor();

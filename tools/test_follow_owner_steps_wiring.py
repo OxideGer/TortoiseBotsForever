@@ -70,6 +70,11 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET", step)
         # the catch-up waits for the movement permission (a run's revive hold, a root, a stun) and the walk for the pack hold
         self.assertIn("CanMove();", step)
+        # the catch-up keeps to the hold-before-packs follow like the walk, and the probe has a reason
+        self.assertIn("OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon)", step)
+        self.assertIn("OwnerProbeWanted(gap,", step)
+        # no catch-up while he swims or flies (the owner's carried test covers water and flight)
+        self.assertIn("p->IsInWater() || p->IsFlying()", step)
         self.assertIn("OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,", step)
         # the join step is the end of the navmesh route the probe checked
         self.assertIn("ownerSteps.joinStepMs = ownerSteps.nextStepMs;", step)
@@ -86,8 +91,8 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         # before the hold and the stall rescues, so the normal follow cannot pull the bot off the way
         self.assertLess(execute.index("FollowOwnerSteps("), execute.index("FollowHoldingBeforePacks("))
         walk = body(FOLLOW, "bool FollowAction::FollowOwnerSteps(")
-        for needle in ("ai::TrailReindex(", "ai::TrailStepFor(", "case ai::TrailAction::Jump:", "MoveJump(EVENT_JUMP,",
-                       "case ai::TrailAction::Walk:", "MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs)", "kOwnerStepsLostPauseMs",
+        for needle in ("ai::TrailReindex(", "ai::TrailStepFor(", "action == ai::TrailAction::Jump", "MoveJump(EVENT_JUMP,",
+                       "ai::TrailAction::Done", "MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs)", "kOwnerStepsLostPauseMs",
                        "ai::OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, walk)
@@ -106,13 +111,14 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("ai::OwnerRunRole::PlayerLedMember", role)
 
     def test_config_keys(self):
-        self.assertIn('config.GetBoolDefault("AiPlayerbot.FollowOwnerSteps", true)', CONFIG_CPP)
-        self.assertIn('config.GetBoolDefault("AiPlayerbot.CatchUpToOwner", true)', CONFIG_CPP)
+        # off until a live check (lead decision, round 2)
+        self.assertIn('config.GetBoolDefault("AiPlayerbot.FollowOwnerSteps", false)', CONFIG_CPP)
+        self.assertIn('config.GetBoolDefault("AiPlayerbot.CatchUpToOwner", false)', CONFIG_CPP)
         self.assertIn("bool followOwnerSteps;", CONFIG_H)
         self.assertIn("bool catchUpToOwner;", CONFIG_H)
         template = read("forever/conf/aiplayerbot.conf.dist")
-        self.assertIn("AiPlayerbot.FollowOwnerSteps = 1", template)
-        self.assertIn("AiPlayerbot.CatchUpToOwner = 1", template)
+        self.assertIn("AiPlayerbot.FollowOwnerSteps = 0", template)
+        self.assertIn("AiPlayerbot.CatchUpToOwner = 0", template)
         settings = read("docs/server/settings/party.md")
         self.assertIn("AiPlayerbot.FollowOwnerSteps", settings)
         self.assertIn("AiPlayerbot.CatchUpToOwner", settings)
