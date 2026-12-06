@@ -55,7 +55,7 @@ class Run313WiringTest(unittest.TestCase):
         self.assertIn("RunPullHolds()[healer->GetGUID()] = tank->GetGUID();", hold)
         # ... released the moment the tank leaves the reach or the sight, every engine tick of the healer.
         supervise = body(ORDERS, "void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)", "\n}\n")
-        self.assertIn("DungeonRun::PullHoldHealerStillHeld(yd, sight)", supervise)
+        self.assertIn("DungeonRun::PullHoldHealerKeep(yd, sight, tank->IsInCombat())", supervise)
         self.assertIn('ai->EndPullWindow("healer-out-of-reach");', supervise)
         self.assertIn("SuperviseRunPullHealer(bot, ai);", ORDERS)
         # The old 319 stand (9 yd behind the tank's spot at order time) is gone. The chat path's stand is one shared

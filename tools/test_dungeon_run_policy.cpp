@@ -26538,6 +26538,19 @@ static void TestPullHoldReleasesOutOfReach()
     CHECK(!PullHoldHealerStillHeld(31.0f, false));
 }
 
+// #947 (Maraudon step 13): the held healer was let go while the tank was still walking in to the pack (20.2 yd with no sight, 30.3 yd
+// with sight) and trailed it off the stand. Until the tank is in combat the healer stays, whatever the distance or sight; once the
+// tank fights, the reach and sight rule is the old one.
+static void TestPullHoldKeepsTheHealerWhileTheTankWalksIn()
+{
+    CHECK(PullHoldHealerKeep(20.2f, false, false));    // the live line "20.2 yd from tank, sight no"
+    CHECK(PullHoldHealerKeep(30.3f, true, false));     // the live line "30.3 yd from tank, sight yes"
+    CHECK(PullHoldHealerKeep(80.0f, false, false));
+    CHECK(PullHoldHealerKeep(11.6f, true, true));
+    CHECK(!PullHoldHealerKeep(30.3f, true, true));     // the tank fights out of reach: the healer is let go as before
+    CHECK(!PullHoldHealerKeep(20.2f, false, true));
+}
+
 // #313 point 4 (a) as reworked (#801's live case, 2026-12-03): a member revived away from the party walks to the lead
 // bot's own spot, not the plan's cleared points (which can stand on another floor and cost 4-5 min) and never a `follow`
 // on the navmesh's shortest path through packs the party never cleared. The walk is re-sent while the member is not
@@ -54191,6 +54204,7 @@ int main()
     TestDeadLeadOffPlanMapStaysPaused();
     TestPullHoldsHealerInPlace();
     TestPullHoldReleasesOutOfReach();
+    TestPullHoldKeepsTheHealerWhileTheTankWalksIn();
     TestRevivedMemberWalksTheRoute();
     TestRouteReturnWalksToTheLeadBot();
     TestRouteReturnTeleportsToTheLeadAfterTheStall();

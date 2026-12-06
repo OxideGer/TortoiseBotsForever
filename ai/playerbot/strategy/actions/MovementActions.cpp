@@ -4112,6 +4112,18 @@ bool MovementAction::Flee(Unit *target)
         }
     }
 
+    // #947: a member hit in a dungeon runs to a group member only where that member's spot does not wake a pack nobody
+    // has pulled (an unpulled mob's aggro radius, the same veto the step-away and the lead trail use). A member standing
+    // inside such a pack's reach (a tank fighting at its edge, a healer that ran ahead) is no refuge: the flee goes on
+    // to the step-away below, which refuses those landings too.
+    if (fleeTarget && instanceMap && instanceMap->IsDungeon())
+    {
+        IdleMobVeto const memberVeto(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target,
+            sServerFacade.GetDistance2d(bot, fleeTarget));
+        if (memberVeto.Wakes(fleeTarget->GetPositionX(), fleeTarget->GetPositionY()))
+            fleeTarget = nullptr;
+    }
+
     bool succeeded = false;
     if (fleeTarget)
     {

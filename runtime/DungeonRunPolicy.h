@@ -14610,6 +14610,17 @@ inline bool PullHoldHealerStillHeld(float ydToTank, bool sightToTank)
     return ydToTank <= kPullHealerMaxYd && sightToTank;
 }
 
+// #947 (Maraudon run, step 13): the hold let the healer go while the tank was still WALKING IN to the pack ("lets healer
+// go (20.2 yd from tank, sight no)", "(30.3 yd, sight yes)"), and the freed healer followed the tank off the stand into
+// the pulled unit's path. Until the tank is in combat the pull has not landed, so the healer stays on its own spot
+// whatever the distance or sight: nothing is there to heal yet, and the units that come to the party hit it or the
+// window's end lets it go (the hit, the party-add, the expiry). Once the tank is in combat the reach and sight rule above
+// applies again: a healer left farther away cannot heal from there.
+inline bool PullHoldHealerKeep(float ydToTank, bool sightToTank, bool tankInCombat)
+{
+    return !tankInCombat || PullHoldHealerStillHeld(ydToTank, sightToTank);
+}
+
 // Gathers the party, crowd-controls the plan's cc targets of the pack (a
 // `cc <mark> <guid> <bot>` each, once per unit and step, PickCcOrder), then
 // sends `pullback <guid>`.
