@@ -22,6 +22,8 @@ using ai::PoolFleePackCentroid;
 using ai::PoolFleeSearchBackedOff;
 using ai::PoolFleeWalkWakes;
 using ai::PoolFleePathWakes;
+using ai::PoolFleeWalkLength;
+using ai::PoolFleeMemberBackedOff;
 
 int main()
 {
@@ -147,6 +149,47 @@ int main()
             winding.emplace_back(static_cast<float>(i), 0.0f);
         CHECK(PoolFleePathWakes(winding, 0.0f, 0.0f, 100.0f, 0.0f, [](float, float) { return false; }));   // too many segments to cover: refused
         std::cout << "  [PASS] walk to a member is read along its navmesh path\n";
+    }
+
+    // #947 r2 L2: the sleeping mobs are picked by the walk's length, not the straight distance. The way to the member (30, 0) bends 40 yd
+    // south; a pack beside the bend is 49 yd from the bot, outside the straight 30 yd step (8 + 2 + 30 = 40) but inside the walk's 85 yd.
+    {
+        std::vector<std::pair<float, float>> bend = { { 0.0f, 0.0f }, { 15.0f, -40.0f }, { 30.0f, 0.0f } };
+        float const packX = 15.0f, packY = -47.0f, radius = 8.0f;
+        float const toBot = std::sqrt(packX * packX + packY * packY);
+        auto readsPack = [&](float stepLength) {
+            if (!PoolFleeMobInReach(toBot, radius, stepLength))
+                return false;   // not a sleeper at all, as IdleMobVeto's constructor filters
+            return PoolFleePathWakes(bend, 0.0f, 0.0f, 30.0f, 0.0f, [&](float x, float y) {
+                return PoolFleeLandingWakesMob(std::sqrt((x - packX) * (x - packX) + (y - packY) * (y - packY)), toBot, radius);
+            });
+        };
+        CHECK(!readsPack(30.0f));                                                        // the straight distance: the pack is never read (the r2 flaw)
+        CHECK(PoolFleeWalkLength(bend, 0.0f, 0.0f, 30.0f, 0.0f) > 80.0f);
+        CHECK(readsPack(PoolFleeWalkLength(bend, 0.0f, 0.0f, 30.0f, 0.0f)));             // the walk's length: it is
+        std::cout << "  [PASS] sleepers are picked by the walk's length\n";
+    }
+
+    // #947 r2 L3: an incomplete path stops short of the member; the stretch from its last point to the member is read too.
+    {
+        std::vector<std::pair<float, float>> shortPath = { { 0.0f, 0.0f }, { 10.0f, 0.0f }, { 20.0f, 0.0f } };
+        auto wakesPack = [](float x, float y) {
+            float const dx = x - 35.0f, dy = y - 3.0f;   // a pack beside the last stretch, reach 6
+            return std::sqrt(dx * dx + dy * dy) < 6.0f;
+        };
+        CHECK(PoolFleePathWakes(shortPath, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));
+        std::vector<std::pair<float, float>> full = { { 0.0f, 0.0f }, { 20.0f, 0.0f }, { 40.0f, 0.0f } };
+        CHECK(PoolFleePathWakes(full, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));                // the complete path reads the same stretch
+        CHECK(PoolFleeWalkLength(shortPath, 0.0f, 0.0f, 40.0f, 0.0f) > 39.9f);              // and the length covers it
+        std::cout << "  [PASS] an incomplete path is read to the member\n";
+    }
+
+    // #947 r2 L1: a refused flee to a member is not read again for a second.
+    {
+        CHECK(!PoolFleeMemberBackedOff(0, 5000));
+        CHECK(PoolFleeMemberBackedOff(5000, 5400));
+        CHECK(!PoolFleeMemberBackedOff(5000, 6000));
+        std::cout << "  [PASS] a refused member flee is backed off\n";
     }
 
     std::cout << "All pool flee policy tests passed.\n";

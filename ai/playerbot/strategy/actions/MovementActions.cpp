@@ -4126,18 +4126,30 @@ bool MovementAction::Flee(Unit *target)
     std::optional<IdleMobVeto> memberVetoStore;
     if (fleeTarget && instanceMap && instanceMap->IsDungeon())
     {
-        memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target,
-            sServerFacade.GetDistance2d(bot, fleeTarget));
-        memberVeto = &*memberVetoStore;
-        // The walk the bot takes is the navmesh path to the member (it can bend round terrain), so that path is read; with no
-        // path the straight line is.
-        std::vector<std::pair<float, float>> pathPoints;
-        for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), fleeTarget->GetPositionX(),
-                 fleeTarget->GetPositionY(), fleeTarget->GetPositionZ()).getPathStepFrom(WorldPosition(bot), bot))
-            pathPoints.emplace_back(step.getX(), step.getY());
-        if (ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), fleeTarget->GetPositionX(),
-                fleeTarget->GetPositionY(), [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
+        // A flee to a member the veto refused a moment ago is not read again: no path query every tick while the bot is hit and the
+        // step-away finds nothing either.
+        if (ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs))
             fleeTarget = nullptr;
+    }
+    if (fleeTarget && instanceMap && instanceMap->IsDungeon())
+    {
+        // The walk the bot takes is the navmesh path to the member (it can bend round terrain, and an incomplete one stops short of the
+        // member), so that path is read; with no path the straight line is. The sleeping mobs are picked by that walk's length, not by the
+        // straight distance: a bend takes the far points beyond it.
+        float const memberX = fleeTarget->GetPositionX(), memberY = fleeTarget->GetPositionY();
+        std::vector<std::pair<float, float>> pathPoints;
+        for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), memberX, memberY, fleeTarget->GetPositionZ())
+                 .getPathStepFrom(WorldPosition(bot), bot))
+            pathPoints.emplace_back(step.getX(), step.getY());
+        float const walkYd = ai::PoolFleeWalkLength(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY);
+        memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, walkYd);
+        memberVeto = &*memberVetoStore;
+        if (ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
+                [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
+        {
+            fleeTarget = nullptr;
+            fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;
+        }
     }
 
     bool succeeded = false;

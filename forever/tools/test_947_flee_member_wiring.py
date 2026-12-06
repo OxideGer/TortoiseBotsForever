@@ -43,6 +43,12 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertLess(walk, near)
         self.assertIn("fleeTarget = nullptr;", flee[walk:near])
         self.assertIn("instanceMap->IsDungeon()", flee[:near])
+        # r2: the path check is throttled after a refusal, sleepers are picked by the walk's length, the path is read to the member.
+        self.assertIn("ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs)", flee[:walk])
+        self.assertIn("fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;", flee[walk:near])
+        self.assertIn("ai::PoolFleeWalkLength(pathPoints,", flee[:walk])
+        self.assertLess(flee.index("ai::PoolFleeWalkLength("), flee.index("memberVetoStore.emplace("))
+        self.assertIn("memberFleeRefusedMs", (ROOT / "ai/playerbot/strategy/values/LastMovementValue.h").read_text())
         move_near = body(MOVEMENT, "bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)", "\n}\n")
         self.assertIn("veto && veto->Wakes(x, y)", move_near)
         self.assertLess(move_near.index("veto->Wakes(x, y)"), move_near.index("MoveTo(target->GetMapId(), x, y, z)"))
