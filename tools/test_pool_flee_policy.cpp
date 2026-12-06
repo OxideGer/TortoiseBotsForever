@@ -21,6 +21,7 @@ using ai::PoolFleeMobInReach;
 using ai::PoolFleePackCentroid;
 using ai::PoolFleeSearchBackedOff;
 using ai::PoolFleeWalkWakes;
+using ai::PoolFleePathWakes;
 
 int main()
 {
@@ -126,6 +127,22 @@ int main()
         PoolFleeWalkWakes(0.0f, 0.0f, 500.0f, 0.0f, [&reads](float, float) { ++reads; return false; });
         CHECK(reads == ai::kPoolFleeWalkSamples);                        // capped
         std::cout << "  [PASS] walk to a member is sampled along its line\n";
+    }
+
+    // #947: the walk is the navmesh path, which can bend round terrain: a straight line and the landing point are safe, the detour is not.
+    {
+        auto wakesPack = [](float x, float y) {
+            float const dx = x - 20.0f, dy = -12.0f - y;   // a pack south of the way at (20, -12), reach 8
+            return std::sqrt(dx * dx + dy * dy) < 8.0f;
+        };
+        std::vector<std::pair<float, float>> detour = { { 0.0f, 0.0f }, { 10.0f, -10.0f }, { 20.0f, -14.0f }, { 30.0f, -10.0f }, { 40.0f, 0.0f } };
+        CHECK(!PoolFleeWalkWakes(0.0f, 0.0f, 40.0f, 0.0f, wakesPack));                       // the straight line is clear
+        CHECK(!wakesPack(40.0f, 0.0f));                                                       // so is the landing point
+        CHECK(PoolFleePathWakes(detour, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));                 // the path through the pack is not
+        CHECK(!PoolFleePathWakes({}, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));                    // no path: the line is read
+        std::vector<std::pair<float, float>> clear = { { 0.0f, 0.0f }, { 20.0f, 5.0f }, { 40.0f, 0.0f } };
+        CHECK(!PoolFleePathWakes(clear, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));
+        std::cout << "  [PASS] walk to a member is read along its navmesh path\n";
     }
 
     std::cout << "All pool flee policy tests passed.\n";

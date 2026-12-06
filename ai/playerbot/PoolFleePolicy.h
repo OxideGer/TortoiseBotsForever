@@ -10,7 +10,10 @@
 // MovementAction::MoveAway shape): straight away from the target first, then
 // fanned out to either side in 22.5 degree steps up to 90 degrees.
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace ai
 {
@@ -73,6 +76,23 @@ namespace ai
             if (wakes(bx + dx * t, by + dy * t))
                 return true;
         }
+        return false;
+    }
+
+    // The same read along the walk the bot will really take: `points` is the navmesh path (the bot's own spot first), each
+    // segment sampled as above, at most kPoolFleePathSegments of them. A path of fewer than two points is no path: the
+    // straight line from (bx, by) to (tx, ty) is read instead.
+    constexpr std::size_t kPoolFleePathSegments = 16;
+    template <typename WakesFn>
+    inline bool PoolFleePathWakes(std::vector<std::pair<float, float>> const& points, float bx, float by, float tx, float ty,
+        WakesFn wakes)
+    {
+        if (points.size() < 2)
+            return PoolFleeWalkWakes(bx, by, tx, ty, wakes);
+        std::size_t const segments = points.size() - 1 < kPoolFleePathSegments ? points.size() - 1 : kPoolFleePathSegments;
+        for (std::size_t i = 0; i < segments; ++i)
+            if (PoolFleeWalkWakes(points[i].first, points[i].second, points[i + 1].first, points[i + 1].second, wakes))
+                return true;
         return false;
     }
 

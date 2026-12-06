@@ -421,7 +421,7 @@ void HoldRunPullHealers(Player* tank)
     }
 }
 
-// Every engine tick of a held healer: once the pull has LANDED (a living attacker of the tank within its melee range, DungeonRun::PullLanded) let it go
+// Every engine tick of a held healer: once the pull has LANDED (a living attacker of the tank within its melee range) let it go
 // the moment the tank is beyond the pull healer's reach or out of its sight, so a healer never stands on an anchor the fight has walked away from.
 // Before the pull lands (the tank walking in, or tagging the pack at range) the healer stays on its spot (#947: it trailed the tank off the stand).
 // The hit, the party-add and the window's expiry release it as for every member. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
@@ -440,17 +440,16 @@ void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
         float const yd = ai::PlanDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
             bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
         bool const sight = TankInHealerSight(tank, bot);
-        // The pull has landed when a living attacker of the tank is within its melee range (DungeonRun::PullLanded): the tank in
-        // combat is not enough, it is in combat from the first tag at the farthest point (#947).
-        float nearestAttackerYd = -1.0f;
+        // The pull has landed when a living attacker of the tank is within the tank's melee range (the core's predicate, as the pull window's
+        // own trigger reads it): the tank in combat is not enough, it is in combat from the first tag at the farthest point (#947).
+        bool pullLanded = false;
         for (Unit* attacker : tank->getAttackers())
-            if (attacker && attacker->IsAlive())
+            if (attacker && attacker->IsAlive() && tank->IsWithinMeleeRange(attacker))
             {
-                float const d = tank->GetDistance(attacker);
-                if (nearestAttackerYd < 0.0f || d < nearestAttackerYd)
-                    nearestAttackerYd = d;
+                pullLanded = true;
+                break;
             }
-        keep = DungeonRun::PullHoldHealerKeep(yd, sight, DungeonRun::PullLanded(nearestAttackerYd));
+        keep = DungeonRun::PullHoldHealerKeep(yd, sight, pullLanded);
         if (!keep)
             sLog.outString("TortoiseBots: the run's pull lets healer %s go (%.1f yd from tank %s, sight %s)", bot->GetName().c_str(), yd,
                 tank->GetName().c_str(), sight ? "yes" : "no");

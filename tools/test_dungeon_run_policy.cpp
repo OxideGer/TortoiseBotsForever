@@ -26543,21 +26543,18 @@ static void TestPullHoldReleasesOutOfReach()
 // The reach and sight rule applies once the pull has LANDED: a living attacker of the tank within melee range.
 static void TestPullHoldKeepsTheHealerUntilThePullLands()
 {
-    float const none = -1.0f;
     // The live lines, the tank still walking in (nothing on it).
-    CHECK(PullHoldHealerKeep(20.2f, false, PullLanded(none)));
-    CHECK(PullHoldHealerKeep(30.3f, true, PullLanded(none)));
-    CHECK(PullHoldHealerKeep(80.0f, false, PullLanded(none)));
-    // The tank tagged the pack at range: in combat at 32 yd, the unit still 25 yd off, nothing on it yet -> kept.
-    CHECK(PullHoldHealerKeep(32.0f, true, PullLanded(25.0f)));
+    CHECK(PullHoldHealerKeep(20.2f, false, false));
+    CHECK(PullHoldHealerKeep(30.3f, true, false));
+    CHECK(PullHoldHealerKeep(80.0f, false, false));
+    // The tank tagged the pack at range: in combat at 32 yd, no unit within melee range of it yet -> kept.
+    CHECK(PullHoldHealerKeep(32.0f, true, false));
     // Tagged around a corner: no sight, the pull not landed -> kept.
-    CHECK(PullHoldHealerKeep(18.0f, false, PullLanded(25.0f)));
-    // The pull landed (an attacker within melee range): the reach and sight rule is the old one.
-    CHECK(!PullHoldHealerKeep(32.0f, true, PullLanded(3.0f)));
-    CHECK(!PullHoldHealerKeep(18.0f, false, PullLanded(kPullLandedMeleeYd)));
-    CHECK(PullHoldHealerKeep(11.6f, true, PullLanded(3.0f)));   // landed with the tank back in reach and sight: the hold simply ends with the window
-    CHECK(!PullLanded(kPullLandedMeleeYd + 0.1f));
-    CHECK(!PullLanded(none));
+    CHECK(PullHoldHealerKeep(18.0f, false, false));
+    // The pull landed (a living attacker within the tank's melee range): the reach and sight rule is the old one.
+    CHECK(!PullHoldHealerKeep(32.0f, true, true));
+    CHECK(!PullHoldHealerKeep(18.0f, false, true));
+    CHECK(PullHoldHealerKeep(11.6f, true, true));   // landed with the tank back in reach and sight: the hold simply ends with the window
 }
 
 // #313 point 4 (a) as reworked (#801's live case, 2026-12-03): a member revived away from the party walks to the lead

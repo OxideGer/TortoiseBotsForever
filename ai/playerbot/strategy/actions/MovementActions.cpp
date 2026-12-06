@@ -4129,7 +4129,13 @@ bool MovementAction::Flee(Unit *target)
         memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target,
             sServerFacade.GetDistance2d(bot, fleeTarget));
         memberVeto = &*memberVetoStore;
-        if (ai::PoolFleeWalkWakes(bot->GetPositionX(), bot->GetPositionY(), fleeTarget->GetPositionX(),
+        // The walk the bot takes is the navmesh path to the member (it can bend round terrain), so that path is read; with no
+        // path the straight line is.
+        std::vector<std::pair<float, float>> pathPoints;
+        for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), fleeTarget->GetPositionX(),
+                 fleeTarget->GetPositionY(), fleeTarget->GetPositionZ()).getPathStepFrom(WorldPosition(bot), bot))
+            pathPoints.emplace_back(step.getX(), step.getY());
+        if (ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), fleeTarget->GetPositionX(),
                 fleeTarget->GetPositionY(), [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
             fleeTarget = nullptr;
     }

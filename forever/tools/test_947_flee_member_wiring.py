@@ -4,8 +4,8 @@ Maraudon step 13: a hit healer ran 27 yd to a spot 16.6 yd from a skipped pack, 
 run's pull hold also let the healer go while the tank was still walking in, and the freed healer trailed the tank off the stand.
 
 (a) The pull healer's hold is let go for reach or sight only once the pull has landed: a living attacker of the tank within its melee range
-    (DungeonRun::PullLanded), not the tank's own combat (it starts at the tag, the farthest point).
-(b) MovementAction::Flee does not send a hit bot to a group member when the way there (PoolFleeWalkWakes along the line) or the spot MoveNear lands
+    (the core's IsWithinMeleeRange), not the tank's own combat (it starts at the tag, the farthest point).
+(b) MovementAction::Flee does not send a hit bot to a group member when the way there (PoolFleePathWakes along the navmesh path, the line when there is none) or the spot MoveNear lands
     on (MoveNear's veto argument) wakes an unpulled pack (IdleMobVeto::Wakes), the veto the step-away and the lead-trail flee use; the flee
     then goes on to the step-away. Every group in a dungeon or raid map, not only a run's.
 The kill-target half of the issue is #954 (PackSafeKillPolicy); this change does not touch it.
@@ -27,8 +27,9 @@ def body(text, start, end):
 class Flee947WiringTest(unittest.TestCase):
     def test_held_healer_is_kept_until_the_pull_lands(self):
         supervise = body(ORDERS, "void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)", "\n}\n")
-        self.assertIn("DungeonRun::PullHoldHealerKeep(yd, sight, DungeonRun::PullLanded(nearestAttackerYd))", supervise)
+        self.assertIn("DungeonRun::PullHoldHealerKeep(yd, sight, pullLanded)", supervise)
         self.assertIn("tank->getAttackers()", supervise)
+        self.assertIn("tank->IsWithinMeleeRange(attacker)", supervise)
         self.assertNotIn("IsInCombat()", supervise)
         self.assertNotIn("PullHoldHealerStillHeld(", supervise)
         keep = body(POLICY, "inline bool PullHoldHealerKeep(", "\n}\n")
@@ -36,7 +37,8 @@ class Flee947WiringTest(unittest.TestCase):
 
     def test_flee_to_a_member_refuses_a_way_or_spot_that_wakes_a_pack(self):
         flee = body(MOVEMENT, "bool MovementAction::Flee(Unit *target)", "// Back off the way the group came")
-        walk = flee.index("ai::PoolFleeWalkWakes(")
+        walk = flee.index("ai::PoolFleePathWakes(")
+        self.assertIn("getPathStepFrom(WorldPosition(bot), bot)", flee[:walk])
         near = flee.index("succeeded = MoveNear(fleeTarget, sPlayerbotAIConfig.contactDistance, memberVeto);")
         self.assertLess(walk, near)
         self.assertIn("fleeTarget = nullptr;", flee[walk:near])
