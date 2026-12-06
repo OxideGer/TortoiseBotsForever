@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ai/playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "ai/playerbot/policy/combat/StandPullLeashPolicy.h"
 
 class Player;
 class Unit;
@@ -38,6 +39,17 @@ ai::DungeonPlan const* PlanOfMember(Player* member);
 // so a chase that re-enters combat never re-anchors. False: the player is in no running run, or its step has not
 // started a fight yet.
 bool FightAnchorOfMember(Player* member, float& x, float& y, float& z);
+
+// Whether a unit runs from the fight (the same read as UnitFact::fleeing: the core's flee state, or the low-hp flee for help).
+bool UnitIsFleeing(Unit* unit);
+
+// #945: the stand-pull leash of the running run this player leads or is bound to (DungeonRun::StandLeashFor): the
+// stand (the lead bot's spot for a pull sent from off the stand), how long the fight has run, the tank's give-up release and the
+// members' suspension while the lead bot roams (`leash` carries them whole), whether the run's tank (its lead bot, on the member's map) is alive and in combat
+// now, and the key of the tank's victim (0: none). False: no running run, or no leash (the bot moves as before).
+// Read by the member's own reach (ReachTargetActions.cpp StandPullLeashVerdict). Like FightAnchorOfMember it reads the
+// run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
+bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
 // The live packs around a runner a run member's own AI is chasing (the same read as the run's flee scan,
 // TbRunFacts.cpp ReadRunnerPacks), each with its position and the aggro reach it holds the runner within
