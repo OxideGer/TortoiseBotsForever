@@ -2,7 +2,6 @@ field	decl	class	status	static_reads	source_or_reason
 players	1564	A	filled	33	slots of the lead's group that are not host bots (Group.h:341, ObjectAccessor::FindPlayer)
 itemPlayer	1566	no	skipped	10	not read by an RFC run (players in the group (player-led / mixed runs)): the Facts() default stands
 lootTurnPlayer	1567	no	skipped	2	not read by an RFC run (players in the group (player-led / mixed runs)): the Facts() default stands
-unreadMemberSlots	2309	check	filled	7	a party slot whose member cannot be read this tick (RollUpParty)
 legNeedRead	1571	no	skipped	2	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 legNeedHolders	1576	no	skipped	3	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
 doorNeedRead	1581	no	skipped	4	not read by an RFC run (doors, objects, loot, items, gossip, tasks): the Facts() default stands
@@ -70,11 +69,11 @@ dryWalk	1698	no	forced	1	forced off: the rescue and return teleports are GM powe
 teleportReturnYd	1702	A	forced	2	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
 reviveHoldYd	1705	A	forced	1	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
 fetchRead	1708	no	skipped	1	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
-rescueRead	1712	A	forced	1	forced off: the rescue and return teleports are GM powers (spec 5.2), the revive stand-still hold and the dry walk have no reader
-rescueReadX	1713	no	skipped	1	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
-rescueReadY	1713	no	skipped	1	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
-rescueReadZ	1713	no	skipped	1	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
-rescueReach	1714	no	skipped	1	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
+rescueRead	2169	A	filled	2	the rescue's own point read, only while the run asks for it (Run::rescueScanWanted): ReadRescueFacts (TbRunFacts.cpp) lists the living, not evading hostile creatures within kRescueScanYd of the asked plan point with their aggro reach; a full wipe's return lands only on a point this read leaves clear
+rescueReadX	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
+rescueReadY	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
+rescueReadZ	2170	A	filled	1	the point the rescue read answered for (Facts::rescueRead): the read's own point, which the policy compares with the point it judges
+rescueReach	2171	A	filled	2	the hostile units the rescue read found, each with its handle, entry, position and aggro reach (ReadRescueFacts)
 fetchReach	1715	no	skipped	2	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 fetchSpots	1716	no	skipped	8	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 fightForward	1718	A	config	1	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
@@ -281,6 +280,8 @@ routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return
 moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
 fleeReadGuid	1933	A	filled	1	the runner the live pack read answers for (the glue asks for it on the tick after the policy wants it)
 fleeReach	1934	A	filled	2	the live packs around that runner within kLiveHostileMarginYd of its walk (one grid read, the tick after the policy asks)
+corpseRead	2181	A	filled	1	the corpse regroup's own pack read answered (Run::corpseScanWanted): ReadCorpseFacts (TbRunFacts.cpp) sets it once the scan around the dead lead bot's body ran; the walk waits for it
+corpseReach	2182	A	filled	2	the live, not friendly creatures within kCorpseScanYd of the dead lead bot's body with their aggro reach (ReadCorpseFacts, the flee read's scan keyed to a living member)
 swim	1912	A	config	1	PlayerbotAIConfig AiPlayerbot.DungeonRunSwim (default 0): the run's moves may swim, copied once per read
 walkSwim	1913	A	filled	2	the live walk point over deep water: a liquid probe in ReadWalk, judged by ai::BotSwimPolicy::SwimGoalZ
 walkSwimX	1914	A	filled	2	the walk point the swim read was made for (Run::walkX)
