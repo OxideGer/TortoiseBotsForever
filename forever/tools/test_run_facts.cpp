@@ -154,6 +154,8 @@ struct Mob
     bool homeAtStep = false;
     // a wait_clear guard spawn the spawn index lists inside the row's radius (CoreStepWorld::WaitClearSpawns reads it by spawn id)
     std::uint32_t waitSpawnId = 0;
+    // the formation it walks in (FormationOf: its group leader's handle; 0: none, it reads as its own handle)
+    std::uint64_t formation = 0;
 };
 
 class ScriptWorld : public fx::StepWorld
@@ -261,6 +263,7 @@ public:
                 c.spawnX = step->x; c.spawnY = step->y; c.spawnZ = step->z;
             }
             c.ownWaypoint = m.ownWaypoint;
+            c.formation = m.formation ? m.formation : m.handle;
             c.fleeing = m.fleeing;
             c.hostile = true; c.attackable = true; c.normalRank = !m.boss; c.level = 17; c.healthPct = m.healthPct;
             out.push_back(c);
@@ -315,6 +318,22 @@ public:
             s.hostile = m.spawnLoaded;
             s.attackable = m.spawnLoaded;
             out.push_back(s);
+        }
+        return !out.empty();
+    }
+    // A stand-pull pull row's own spawns, the way CoreStepWorld::StandPullOwn fills them: each pack spawn's formation, alive
+    // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed.
+    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out) override
+    {
+        for (Mob const& m : mobs)
+        {
+            if (!m.packSpawn || !m.spawnLoaded)
+                continue;
+            fx::StandPullOwnObs o;
+            o.formation = m.formation ? m.formation : m.handle;
+            for (Mob const& other : mobs)
+                o.alive = o.alive || (other.alive && (other.formation ? other.formation : other.handle) == o.formation);
+            out.push_back(o);
         }
         return !out.empty();
     }
@@ -1520,6 +1539,98 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 failures.push_back("#943: a lane patroller that never leaves must hold the in-shot pull 180 s, then pull; got '" +
                     order + "' after " + std::to_string(ms) + " ms (" + r.note + ")");
         }
+    }
+    // #942 r7: the row's own formations on Forever. (a) The read: a stand-pull row's units carry their formation, the pack
+    // spawns' formations fill Facts::standPullOwnRead / standPullOwnAlive, the scope drops another formation walking
+    // through the radius; a plain row's units carry none and nothing is read. (b) The DME seq 22 shape through the policy:
+    // the group out past the band holds at the stand (no "pack cleared"). (c) FillStandPatrols: an escort of another
+    // entry in the pick's formation, a creature of the pack spawns' formation and an unattackable patrol are no other
+    // patrol; the kept patrol carries its formation.
+    {
+        Run r = Start(&pullPlan, 1);
+        ScriptWorld sw;
+        sw.Prepare(r);
+        sw.mobs.clear();
+        sw.x = stand.x; sw.y = stand.y; sw.z = stand.z;
+        Mob rider;
+        rider.handle = 9; rider.entry = 14750; rider.x = pull.x; rider.y = pull.y; rider.z = pull.z;
+        rider.formation = 0x3e; rider.packSpawn = true;
+        Mob bat = rider;
+        bat.handle = 68; bat.entry = 11368; bat.x = pull.x + 60.0f; bat.packSpawn = true; // its loop's far side
+        Mob through = rider;
+        through.handle = 77; through.formation = 0x50; through.packSpawn = false; through.x = pull.x + 1.0f;
+        through.ownWaypoint = true; // walks through on its loop: its spawn is elsewhere (the scripted world reads none)
+        sw.mobs = {rider, bat, through};
+        fx::LeadView lead; lead.x = stand.x; lead.y = stand.y; lead.z = stand.z; lead.alive = true; lead.mapId = pullPlan.map;
+        DungeonRun::MoveProbeCache probe;
+        Facts f;
+        fx::ReadStepFacts(f, r, lead, probe, sw);
+        bool const read = f.standPullOwnRead == std::vector<std::uint64_t>{0x3e} &&
+            f.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} && f.units.size() == 2 &&
+            f.units[0].formation == 0x3e && f.units[1].formation == 0x50;
+        DungeonRun::ScopeStandPullFacts(r, f);
+        bool const scoped = f.units.size() == 1 && f.units.front().guid == 9;
+        Facts plainRead;
+        Run before = Start(&pullPlan, 0); // the move row before it: no stand-pull read
+        sw.Prepare(before);
+        sw.mobs = {rider, bat, through};
+        fx::ReadStepFacts(plainRead, before, lead, probe, sw);
+        bool const plainNone = plainRead.standPullOwnRead.empty() && plainRead.standPullOwnAlive.empty();
+        if (!read || !scoped || !plainNone)
+            failures.push_back("#942 r7: a stand-pull row must read its formations (own read/alive, units' formation) and scope "
+                               "out another formation; a plain row reads none; got read " + std::to_string(f.standPullOwnRead.size()) +
+                               " alive " + std::to_string(f.standPullOwnAlive.size()) + " units " + std::to_string(f.units.size()) +
+                               " scoped " + std::to_string(scoped) + " plain " + std::to_string(plainNone));
+        // (b) The group away: nothing listed, the own formation alive: the row holds at the stand.
+        Run held = Start(&pullPlan, 1);
+        Facts away = pullFacts(22.0f, false);
+        away.units.clear();
+        away.packClearMarginYd = 14.5f;
+        away.packClearRepulls = 3;
+        std::vector<fx::StandPullOwnObs> own(1);
+        own[0].formation = 0x3e;
+        own[0].alive = true;
+        fx::FillStandPullOwn(away, own);
+        fx::FillStandPullOwn(away, own); // each formation once
+        DungeonRun::ScopeStandPullFacts(held, away);
+        std::string const order = Tick(held, away, kTickMs);
+        bool const holds = order.empty() && held.step == 1 && held.state == State::Running && away.standPullOwnRead.size() == 1 &&
+            held.note.find("is alive out of sight: waiting at the stand") != std::string::npos;
+        Run old = Start(&pullPlan, 1);
+        Facts unfilled = pullFacts(22.0f, false);
+        unfilled.units.clear();
+        Tick(old, unfilled, kTickMs);
+        if (!holds || old.step != 2)
+            failures.push_back("#942 r7: the own group away must hold the row at the stand (unfilled: pack cleared); got '" +
+                order + "' (" + held.note + "), unfilled step " + std::to_string(old.step));
+        // (c) The other patrols.
+        Facts pf = pullFacts(22.0f, true);
+        pf.units.front().formation = 0x3e;
+        pf.standPullOwnRead = {0x3e, 0x40};
+        auto patrol = [&](std::uint64_t handle, std::uint32_t entry, float dist, std::uint64_t formation)
+        {
+            fx::StandPatrolObs o;
+            o.handle = handle; o.entry = entry; o.x = stand.x; o.y = stand.y - dist; o.z = stand.z; o.distLead = dist;
+            o.hostile = o.alive = o.ownWaypoint = true;
+            o.formation = formation;
+            return o;
+        };
+        fx::StandPatrolObs escort = patrol(21, 11360, 3.0f, 0x3e);   // another entry, the pick's formation
+        fx::StandPatrolObs sibling = patrol(22, 11368, 30.0f, 0x40); // a pack spawn's formation out on its loop
+        fx::StandPatrolObs trigger = patrol(23, 15384, 10.0f, 0x41); // a waypoint trigger: not attackable
+        trigger.attackable = false;
+        fx::StandPatrolObs lane = patrol(24, 10471, 18.0f, 0x42);
+        Run pr = Start(&pullPlan, 1);
+        std::size_t const n = fx::FillStandPatrols(pf, pr, pull.z, {escort, sibling, trigger, lane});
+        bool const patrols = n == 1 && pf.standPatrols.front().guid == 24 && pf.standPatrols.front().formation == 0x42;
+        Run er = Start(&pullPlan, 1);
+        Facts ef = pullFacts(22.0f, true);
+        ef.units.front().formation = 0x3e;
+        fx::FillStandPatrols(ef, er, pull.z, {escort});
+        std::string const escortOrder = Tick(er, ef, kTickMs);
+        if (!patrols || escortOrder != "pullback 9")
+            failures.push_back("#942 r7: an escort in the pick's formation, a pack formation and an unattackable patrol must not "
+                               "hold the row; got " + std::to_string(n) + " kept, escort order '" + escortOrder + "'");
     }
     if (failures.size() == before)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "

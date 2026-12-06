@@ -20222,13 +20222,22 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
 }
 
 // A stand-pull pull row whose pack has a formation alive on the map (Facts::standPullOwnAlive) that nothing in the read
-// lists (out on the far side of its loop, beyond the grid read): the row is not cleared, it waits at the stand for the
-// formation to come round, on the stand pull's own 600 s (then it pauses once; after a resume the row is a plain pull).
-// True: this tick waits.
-inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt)
+// lists (out on the far side of its loop, or walked out past the band: DME seq 22, 12-07, read 11464 22.7 yd from the
+// centre outside the 18.5 yd band and the row said "pack cleared" with the group alive): the row is not cleared, it
+// waits at the stand for the formation to come round. The wait is bounded as every hold on a stand pull's patrol is
+// (OtherPatrolHoldFor's terms, #942): with AiPlayerbot.DungeonRunStragglerPull off and no plan boss among the row's
+// entries, two patrol loops (kPatrolPullCycleMs x2, 180 s), then the row's pull goes out on the formation's unit the
+// read knows (Facts::packNearestLeft of that formation, pulled where it walks as StepFightHoldTick re-pulls a survivor,
+// bounded by AiPlayerbot.DungeonRunPackClearRepulls, then a pause naming it). No unit of it known, a boss row, or
+// straggler pull on: the stand pull's own 600 s, then a pause once (after a resume the row is a plain pull). A row
+// never counts its pack cleared while the wait runs. `order`: the pull's order (null: hold only, as before).
+// True: this tick waits or pulls.
+inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::string* order = nullptr)
 {
-    if (!StandPullPullRow(r) || f.anyInCombat || r.standPullMs >= kStandPullWaitMs)
+    if (!StandPullPullRow(r) || f.anyInCombat)
         return false;
+    // The formation to wait for: the first alive one nothing in the read lists, the one the read knows a unit of first.
+    std::uint64_t away = 0;
     for (std::uint64_t formation : f.standPullOwnAlive)
     {
         bool listed = false;
@@ -20237,18 +20246,62 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt)
                 listed = listed || u.formation == formation;
         if (listed || !formation)
             continue;
+        if (!away || (f.packNearestLeft.guid && f.packNearestLeft.formation == formation))
+            away = formation;
+    }
+    if (!away)
+        return false;
+    const PlanStep* const s = Current(r);
+    const UnitFact* const known =
+        f.packNearestLeft.guid && f.packNearestLeft.formation == away ? &f.packNearestLeft : nullptr;
+    bool boss = s && PlanBossEntry(r, s->entry);
+    if (s)
+        for (std::uint32_t entry : s->entries)
+            boss = boss || PlanBossEntry(r, entry);
+    boss = boss || (known && PlanBossEntry(r, known->entry));
+    bool const bounded = !f.stragglerPull && !boss;
+    std::uint32_t const waitMs = bounded ? std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs) : kStandPullWaitMs;
+    bool const pullOut = bounded && known && order;
+    // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit.
+    if (r.standPullMs >= kStandPullWaitMs && !pullOut)
+        return false;
+    if (!pullOut || r.standPullMs < waitMs)
+    {
         r.standPullMs += dt;
-        if (r.standPullMs >= kStandPullWaitMs)
+        if (!pullOut && r.standPullMs >= kStandPullWaitMs)
         {
-            Pause(r, "patrol pull: the pack's formation " + GuidArg(formation) + " is alive but did not come within sight of the stand in " +
+            Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive but did not come within sight of the stand in " +
                 std::to_string(kStandPullWaitMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             return true;
         }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: the pack's formation " + GuidArg(formation) + " is alive out of sight: waiting at the stand for it to come round";
+        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
         return true;
     }
-    return false;
+    // Bounded and spent: the row's pull goes out on the formation's known unit where it walks (no pack cleared with
+    // it alive), on the re-pull terms of StepFightHoldTick.
+    std::string const what = std::to_string(known->entry) + " " + GuidArg(known->guid);
+    if (r.packRepulls >= f.packClearRepulls)
+    {
+        Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " stayed out of sight of the stand and " +
+            std::to_string(f.packClearRepulls) + " pulls of " + what + " did not bring it: pull it, then .bot run resume, or .bot run skip");
+        return true;
+    }
+    UnitFact u = *known;
+    u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
+    u.hostile = true;
+    u.attackable = true;
+    auto const before = r.pulls;
+    PullUnit(r, f, u, *order, nullptr, false, dt);
+    if (r.pulls != before)
+    {
+        r.residuePullGuid = u.guid;
+        r.residuePullEntry = u.entry;
+        ++r.packRepulls;
+    }
+    r.note = "patrol pull: the pack's formation " + GuidArg(away) + " did not come within sight of the stand in " +
+        std::to_string(waitMs / 1000) + " s: pulling " + what + " where it walks (" + Num(u.distLead) + " yd)";
+    return true;
 }
 
 // The clearance of a stand-pull pull row: its `param` in yd, 0 the default, never past what the glue lists.
@@ -21579,7 +21632,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         // Cleared, or a patroller to wait for (NotYet): WaitForPatroller decides. Residue is pulled first.
         if (PackResidueTick(r, f, s, dt, order))
             return;
-        if (StandPullAwayWait(r, f, dt))
+        if (StandPullAwayWait(r, f, dt, &order))
             return;
         std::string timedOut;
         if (WaitForPatroller(r, f, s, dt, order, timedOut))

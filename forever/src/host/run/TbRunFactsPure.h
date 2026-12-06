@@ -446,6 +446,9 @@ struct CreatureObs
     float spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
     bool ownWaypoint = false;       // its default movement type is WAYPOINT
     bool followsWaypointLeader = false;
+    // The formation it walks in (fx::FormationOf: its CreatureGroup's leader handle, or its own handle when it walks in
+    // none; 0: not read). Kept on the facts on a stand-pull pull row only (UnitFact::formation, ScopeStandPullFacts).
+    std::uint64_t formation = 0;
     // The step's authored spawn identity: the step has a resolved unit row of this creature's entry, and this
     // creature's own spawn row is one of the step's rows (PullReadIn::stepAuthoredSpawn/authoredSpawn).
     bool stepAuthoredSpawn = false;
@@ -603,6 +606,10 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
     using namespace DungeonRun;
     bool const boss = step.kind == ai::PlanStepKind::Boss;
     bool const pullStep = step.kind == ai::PlanStepKind::Pull;
+    // A stand-pull pull row that is the run's own step: its units carry their formation and whether their spawn lies in
+    // its radius (ScopeStandPullFacts scopes the read to the pack's formations; StandPullAwayWait, the gate's own-
+    // formation skip and FillStandPatrols tell the pack from another patrol by it), as the Turtle glue's read did.
+    bool const standPull = pullStep && DungeonRun::StandPullPullRow(run) && DungeonRun::Current(run) == &step;
     float bossCorpseFromSpot = 0.0f;
     if (boss && own.known)
     {
@@ -653,7 +660,8 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.hostile = c.hostile;
         u.evading = c.evading;
         u.fleeing = c.fleeing;
-        u.spawnOwned = spawnOwned;
+        u.spawnOwned = spawnOwned || (standPull && SpawnOwned(read, step.radius));
+        u.formation = standPull ? c.formation : 0;
         u.spawnYd = read.spawnYd;
         u.hasSpawn = c.hasSpawn;
         u.spawnX = c.spawnX;
@@ -733,6 +741,7 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
                         f.packNearestLeft.x = c.x;
                         f.packNearestLeft.y = c.y;
                         f.packNearestLeft.z = c.z;
+                        f.packNearestLeft.formation = standPull ? c.formation : 0; // StandPullAwayWait pulls it
                         f.packNearestLeftRead = read;
                     }
                     continue;
@@ -784,6 +793,11 @@ inline void ReadStepCreatures(Facts& f, DungeonRun::Run const& run, ai::PlanStep
         u.ccRemainMs = c.ccRemainMs;
         u.ccImmune = c.ccImmune;
         u.attackable = c.attackable;
+        if (standPull)
+        {
+            u.formation = c.formation;
+            u.spawnOwned = SpawnOwned(read, step.radius);
+        }
         if (residue)
         {
             u.x = c.x;
@@ -1193,6 +1207,8 @@ struct StandPatrolObs
     bool inCombat = false;
     bool ownWaypoint = false;           // its default movement is WAYPOINT ...
     bool followsWaypointLeader = false; // ... or it follows a living WAYPOINT formation leader (ObserveCreature's two reads)
+    bool attackable = true;             // the party may attack it (PlayerbotAI's IsValidAttackTarget, as ReadStep reads it)
+    std::uint64_t formation = 0;        // the formation it walks in (CreatureObs::formation; 0: not read)
 };
 
 // Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
@@ -1213,7 +1229,9 @@ inline float StandPatrolScanYd(const Facts& f)
 // combat, walking a patrol (StandPatrolObs::ownWaypoint / followsWaypointLeader), within StandPatrolScanYd of the lead bot,
 // on the row's floor (z within kPackResidueZYd of the band between the lead bot's z and the pull row's `rowZ`: the
 // gate's own two floor tests, the lead bot's floor and the way's, lie inside it), and none of the row's own units (units,
-// residue, patrollers: the pack is not its own other patrol). The kMaxStandPatrols nearest, nearest first. Returns how many.
+// residue, patrollers, any creature of their formations or of the pack's spawns' formations: the pack is not its own
+// other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The kMaxStandPatrols nearest,
+// nearest first. Returns how many.
 inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen)
 {
     f.standPatrols.clear();
@@ -1222,18 +1240,22 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
     float const range = StandPatrolScanYd(f);
     float const lowZ = std::min(f.leadZ, rowZ) - DungeonRun::kPackResidueZYd;
     float const highZ = std::max(f.leadZ, rowZ) + DungeonRun::kPackResidueZYd;
-    auto own = [&f](std::uint64_t handle)
+    // The row's own: one of its units, or a creature walking in a formation of theirs or of the pack's spawns
+    // (Facts::standPullOwnRead): an escort of another entry in the pick's formation comes with the pull, it is no other
+    // patrol (a mixed-entry formation held its own row 180 s, a boss row 600 s and a pause).
+    auto own = [&f](StandPatrolObs const& o)
     {
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
             for (const UnitFact& u : *list)
-                if (u.guid == handle)
+                if (u.guid == o.handle || (o.formation && u.formation == o.formation))
                     return true;
-        return false;
+        return o.formation &&
+            std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), o.formation) != f.standPullOwnRead.end();
     };
     std::vector<StandPatrolObs const*> kept;
     for (StandPatrolObs const& o : seen)
-        if (o.handle && o.hostile && o.alive && !o.inCombat && (o.ownWaypoint || o.followsWaypointLeader) &&
-            o.distLead <= range && o.z >= lowZ && o.z <= highZ && !own(o.handle))
+        if (o.handle && o.hostile && o.attackable && o.alive && !o.inCombat && (o.ownWaypoint || o.followsWaypointLeader) &&
+            o.distLead <= range && o.z >= lowZ && o.z <= highZ && !own(o))
             kept.push_back(&o);
     std::stable_sort(kept.begin(), kept.end(),
         [](StandPatrolObs const* a, StandPatrolObs const* b) { return a->distLead < b->distLead; });
@@ -1249,10 +1271,46 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         u.z = o->z;
         u.distLead = o->distLead;
         u.hostile = true;
+        u.attackable = true;
         u.patrols = true;
+        u.formation = o->formation;
         f.standPatrols.push_back(u);
     }
     return f.standPatrols.size();
+}
+
+// ---- a stand-pull pull row's own formations (#942) ----
+// One DB spawn of a stand-pull pull row (its exactly matched spawns, and the spawns of its entries whose spawn point lies
+// in its radius + kSpawnOwnTolYd), resolved on the map by spawn id: the formation its creature walks in (FormationOf) and
+// whether that formation has a member alive. A spawn the map does not hold (its body gone) is not listed.
+struct StandPullOwnObs
+{
+    std::uint64_t formation = 0;
+    bool alive = false;
+};
+
+// Whether the glue reads the row's own formations this tick: a stand-pull PULL row that is the run's own step, the lead
+// bot alive (the stand fills' terms).
+inline bool StandPullOwnWanted(const DungeonRun::Run& r, ai::PlanStep const* step, bool leadAlive)
+{
+    return leadAlive && step && DungeonRun::StandPullPullRow(r) && DungeonRun::Current(r) == step;
+}
+
+// Facts::standPullOwnRead (every formation of the row's spawns, alive or dead) and Facts::standPullOwnAlive (those with
+// a member alive), each once; 0 (not read) is skipped. ScopeStandPullFacts keeps the pack's formations by the first, and
+// StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read.
+inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
+{
+    for (StandPullOwnObs const& o : seen)
+    {
+        if (!o.formation)
+            continue;
+        if (std::find(f.standPullOwnRead.begin(), f.standPullOwnRead.end(), o.formation) == f.standPullOwnRead.end())
+            f.standPullOwnRead.push_back(o.formation);
+        if (o.alive &&
+            std::find(f.standPullOwnAlive.begin(), f.standPullOwnAlive.end(), o.formation) == f.standPullOwnAlive.end())
+            f.standPullOwnAlive.push_back(o.formation);
+    }
 }
 
 // ---- the fight reads, shared shape ----
@@ -1708,6 +1766,8 @@ public:
     // creature (alive, hostile, attackable, role). False = not read. A spawn the map does not know (unloaded, no
     // respawn pending) is left out (unread, never dead); one whose body is gone with a respawn pending is listed dead.
     virtual bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& /*out*/) { return false; }
+    // A stand-pull pull row's own spawns with the formation each walks in (StandPullOwnObs). False = not read.
+    virtual bool StandPullOwn(ai::PlanStep const& /*step*/, std::vector<StandPullOwnObs>& /*out*/) { return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -1896,6 +1956,11 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
                 std::vector<DungeonRun::PackSpawnFact> spawns;
                 if (w.PackSpawns(spawns))
                     f.stepPackSpawns = std::move(spawns);
+                // A stand-pull pull row's own formations by its DB spawns, wherever their loop is (the pack is known
+                // before any of it is in the read's range, and after the member in the radius died).
+                std::vector<StandPullOwnObs> own;
+                if (StandPullOwnWanted(run, step, lead.alive) && w.StandPullOwn(*step, own))
+                    FillStandPullOwn(f, own);
             }
             if (boss && ownStep && !run.bossPatrolRead && !run.bossSearchWanted)
             {

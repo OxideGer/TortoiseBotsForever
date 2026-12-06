@@ -36784,6 +36784,152 @@ static void TestStandPullAwayWaitPausesOnce()
     CHECK(inSight.state == State::Running && inSight.shotStandFor == 9 && inSight.note.find("patrol pull") == std::string::npos);
 }
 
+// #942, DME seq 22 (12-07) on Forever-shaped facts: the row's own patrolling group (11464 + 11462, formation 0x3e) walked
+// out past the band (11464 22.7 yd from the centre, outside 4 + 14.5 yd): nothing in units/residue/patrollers, the
+// read's nearest Left unit is 11464, its pack-role spawn alive. The glue's fills (Facts::standPullOwnRead/OwnAlive,
+// UnitFact::formation) make the row hold at the stand (never "pack cleared"), fire from the stand when the group comes
+// into shot with sight, and after 180 s pull 11464 where it walks; unfilled (7ba26e0f9's glue) the 60 s pack-spawns
+// hold ran out and the row said "pack cleared" with the group alive.
+static Facts DmeSeq22Facts(bool filled)
+{
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packClearMarginYd = 14.5f;
+    f.packClearRepulls = 3;
+    f.packNearestLeft = PatrolUnit(68, 11464, 30.0f, filled ? 0x3e : 0);
+    f.packNearestLeft.x = -12236.3f; // 22.7 yd east of the row's centre (-12259 -1487)
+    f.packNearestLeft.y = -1487.0f;
+    f.packNearestLeftRead.fromPoint = 22.7f;
+    f.packNearestLeftRead.fromPoint2d = 22.7f;
+    PackSpawnFact spawn;
+    spawn.spawnId = 1186;
+    spawn.guid = 68;
+    spawn.entry = 11464;
+    spawn.role = "pack";
+    spawn.alive = spawn.hostile = spawn.attackable = true;
+    spawn.readLeft = true;
+    f.stepPackSpawns = {spawn};
+    if (filled)
+    {
+        f.standPullOwnRead = {0x3e};
+        f.standPullOwnAlive = {0x3e};
+    }
+    return f;
+}
+
+static void TestStandPullOwnGroupAwayHoldsOnForever()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    // Unfilled (the fail-before shape): the pack-spawns hold's 60 s, then "pack cleared" with the group alive.
+    {
+        Run r = Start(&plan, 1);
+        std::uint32_t ms = 0;
+        while (r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs)
+        {
+            Facts f = DmeSeq22Facts(false);
+            ScopeStandPullFacts(r, f);
+            Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(r.step == 2 && ms <= kSpawnHoldMs + 2 * kTickMs);
+    }
+    // Filled: holds at the stand; never "pack cleared"; at 180 s the row's pull goes out on 11464 where it walks.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmeSeq22Facts(true);
+        ScopeStandPullFacts(r, f);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: the pack's formation 0x000000000000003e is alive out of sight: waiting at the stand for it to come round");
+        std::string order;
+        std::uint32_t ms = kTickMs;
+        while (order.empty() && r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs)
+        {
+            Facts g = DmeSeq22Facts(true);
+            ScopeStandPullFacts(r, g);
+            order = Tick(r, g);
+            ms += kTickMs;
+        }
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(order == "pullback 68");
+        CHECK(ms == 2 * kPatrolPullCycleMs + kTickMs);
+        CHECK(r.packRepulls == 1 && r.pulls == 1);
+        CHECK(r.note.find("did not come within sight of the stand in 180 s: pulling 11464 0x0000000000000044") != std::string::npos);
+    }
+    // Filled: the group comes round into shot with sight: the stand pull fires on it.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmeSeq22Facts(true);
+        ScopeStandPullFacts(r, f);
+        CHECK(Tick(r, f).empty());
+        Facts came = DmeSeq22Facts(true);
+        came.units = {PatrolUnit(68, 11464, 22.0f, 0x3e)};
+        came.units.front().spawnOwned = true;
+        came.packNearestLeft = UnitFact();
+        came.stepPackSpawns.front().readLeft = false;
+        ScopeStandPullFacts(r, came);
+        CHECK(Tick(r, came) == "pullback 68");
+        CHECK(r.step == 1);
+    }
+    // A boss row (11464 a plan boss), or straggler pull on: the stand pull's 600 s, then the pause; never cleared.
+    for (int variant = 0; variant < 2; ++variant)
+    {
+        DungeonPlan bossy = PatrolPullPlan();
+        if (variant == 0)
+        {
+            PlanStep boss = Step(PlanStepKind::Boss, 200);
+            boss.entry = 11464;
+            bossy.steps.push_back(boss);
+        }
+        Run r = Start(&bossy, 1);
+        std::string order;
+        std::uint32_t ms = 0;
+        while (r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs + kTickMs)
+        {
+            Facts f = DmeSeq22Facts(true);
+            f.stragglerPull = variant == 1;
+            ScopeStandPullFacts(r, f);
+            std::string const o = Tick(r, f);
+            if (!o.empty() && order.empty())
+                order = o;
+            ms += kTickMs;
+        }
+        CHECK(r.state == State::Paused && r.step == 1 && order.empty());
+        CHECK(r.note.find("did not come within sight of the stand in 600 s") != std::string::npos);
+    }
+    // Filled but no unit of the group known (the nearest Left unit is another formation's): it holds to 600 s and
+    // pauses; never "pack cleared".
+    {
+        Run r = Start(&plan, 1);
+        std::uint32_t ms = 0;
+        while (r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs + kTickMs)
+        {
+            Facts f = DmeSeq22Facts(true);
+            f.packNearestLeft.formation = 0x99;
+            ScopeStandPullFacts(r, f);
+            CHECK(Tick(r, f).empty());
+            ms += kTickMs;
+        }
+        CHECK(r.state == State::Paused && r.step == 1);
+    }
+}
+
+// #942 r7: an escort of another entry walking in the pick's own formation (a mixed-entry formation; Forever's standPatrols
+// carry the formation now) is no other patrol: the in-shot pull goes out at once, not after 180 s.
+static void TestStandPullEscortOfThePicksFormationDoesNotHold()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.standPatrols = {PatrolUnit(21, 11360, 20.0f, 100)}; // escort, another entry, the pick's formation 100
+    CHECK(Tick(r, f) == "pullback 9");
+    Run other = Start(&plan, 1);
+    Facts g = PatrolPullFacts(22.0f);
+    g.standPatrols = {PatrolUnit(21, 11360, 20.0f, 200)}; // the same creature in another formation holds
+    CHECK(Tick(other, g).empty());
+}
+
 // The stand-pull pull row's see range: a waypoint patroller (or a follower of one) 44 yd from a 4 yd radius is
 // Left at kPatrolSeeYd (a "pack cleared" with the nearest one just outside) and a Patroller at kStandPullSeeYd, gate
 // on or off.
@@ -54186,6 +54332,8 @@ int main()
     TestScopeStandPullFactsKeepsThePacksFormations();
     TestStandPullWaitsForItsFormationOutOfSight();
     TestStandPullAwayWaitPausesOnce();
+    TestStandPullOwnGroupAwayHoldsOnForever();
+    TestStandPullEscortOfThePicksFormationDoesNotHold();
     TestSkippedBossNamedInDoneNoteAliveElsewhere();
     TestSkippedBossNamedInDoneNotePassedBySpot();
     TestDoneNoteUnchangedWithNoSkippedBoss();
