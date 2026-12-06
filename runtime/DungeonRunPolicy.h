@@ -3082,6 +3082,9 @@ struct Run
     };
     FightShape fightShape;
     bool fightShapeReady = false;
+    // The step's fight record units alive when this fight opened (set at the open from the record's read): a record unit
+    // dead before the fight is no kill of it. Reset with the shape; a step change inside the fight keeps it (keptShape).
+    std::unordered_set<std::uint64_t> fightAliveAtStart;
     // Where this step's fight started: the lead bot's spot at the step's first fight tick (a run's fight begins at the
     // tank's pickup stand), kept for the whole step. A runner chase that re-enters combat must not re-anchor there:
     // that would walk the party pack by pack into the helper pack it runs to. A unit of the step that runs at low
@@ -5174,6 +5177,7 @@ inline void ResetStep(Run& r)
     r.fightFullRead = false;
     r.fightShape = Run::FightShape();
     r.fightShapeReady = false;
+    r.fightAliveAtStart.clear();
     r.fightAnchorKnown = false;
     r.fightAnchorStep = static_cast<std::size_t>(-1);
     r.fleeChaseGuid = 0;
@@ -7934,6 +7938,7 @@ inline void NextStep(Run& r, const std::string& note)
     // (the pack cleared), and the combat that goes on into the next row is the same fight: the step change keeps the
     // shape the `fight-end` event reads (ResetStep clears it for every other reset; the next fight open clears it).
     Run::FightShape const keptShape = r.fightShape;
+    std::unordered_set<std::uint64_t> const keptAliveAtStart = r.fightAliveAtStart;
     bool const keepShape = r.fightShapeReady || r.fighting;
     bool const shapeReady = r.fightShapeReady;
     ResetStep(r);
@@ -7941,6 +7946,7 @@ inline void NextStep(Run& r, const std::string& note)
     {
         r.fightShape = keptShape;
         r.fightShapeReady = shapeReady;
+        r.fightAliveAtStart = keptAliveAtStart;
     }
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
@@ -31590,10 +31596,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // record's lookup found the unit dead while the kill watch above, a separate list of guids, never asked for it). A record unit
     // the glue's lookup finds dead, that the step's fight engaged, counts as a kill of the fight on the tick its death is first
     // read (the record drops it after that), once: the watch and the record may both prove the same death.
+    // Fight-scoped (#961 r3): only while the fight is open (never on anyInCombat or the grace alone, nor after the fight-end
+    // line), and only a unit alive when this fight opened or engaged in it (Run::fightAliveAtStart, fightEngagedGuids): a unit
+    // that was dead in the record before the fight, or died between fights, is no kill of it.
     if (f.stepFightRead)
         for (const OwnUnitFact& u : f.stepFightUnits)
-            if (u.state == OwnUnitState::Dead && u.guid && r.stepFoughtGuids.count(u.guid) &&
-                (r.fighting || f.anyInCombat || r.fightGraceOn) && !r.fightShape.killed.count(u.guid))
+            if (u.state == OwnUnitState::Dead && u.guid && r.stepFoughtGuids.count(u.guid) && r.fighting &&
+                (r.fightAliveAtStart.count(u.guid) || r.fightEngagedGuids.count(u.guid)) &&
+                !r.fightShape.killed.count(u.guid))
             {
                 ++r.fightShape.kills;
                 r.fightShape.killed.insert(u.guid);
@@ -31795,6 +31805,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightStartHealthPct = f.minHealthPct;
                 r.fightShape = Run::FightShape();
                 r.fightShapeReady = false;
+                r.fightAliveAtStart.clear();
+                if (f.stepFightRead)
+                    for (OwnUnitFact const& u : f.stepFightUnits)
+                        if (u.guid && u.state != OwnUnitState::Dead)
+                            r.fightAliveAtStart.insert(u.guid);
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();

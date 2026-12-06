@@ -50525,6 +50525,179 @@ static void TestRecordDeathCountsAsTheFightsKill()
     CHECK(after.fightShape.kills == 0);
 }
 
+// #961 r3: a record unit already Dead when the fight opens died before it: its reads during the fight are no kill of it.
+// Fail-before (27d019be8): the record counted it on the first fight tick (anyInCombat), kills 1.
+static void TestRecordUnitDeadAtFightStartIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.stepFoughtGuids.insert(0x101); // recorded earlier in this step, dead before this fight
+    r.stepFoughtStep = r.step;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+}
+
+// #961 r3: a record unit that was alive in an earlier fight of the step and dies between the fights (first read dead when
+// the next fight is on) is no kill of that next fight. Fail-before (27d019be8): the record counted it on the next combat's tick.
+static void TestRecordUnitDyingBetweenFightsIsNoKillOfTheNext()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    UnitFact stray = Unit(0x101, 4512, 6);
+    stray.hostile = true; stray.attackable = true; stray.maxHealth = 100; stray.health = 60;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own, stray};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 60)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    // The first fight ends with both alive and no grace: the stray stays in the step's record.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.clear();
+    Tick(r, f);
+    CHECK(!r.fighting);
+    CHECK(r.step == 0);
+    CHECK(r.stepFoughtGuids.count(0x101) != 0);
+    CHECK(r.fightShape.kills == 0);
+    // Between the fights the record is not read: the stray dies unseen.
+    f.stepFightRead = false;
+    Tick(r, f);
+    // The pack left alive paused the run at the fight's end; the operator's resume keeps the step (and its record).
+    CHECK(Resume(r));
+    // The next fight opens: the stray's first read is dead, the new fight's unit is alive.
+    f.stepFightRead = true;
+    f.anyInCombat = true;
+    f.engagedUnits = {own};
+    f.units = {own};
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+}
+
+// #961 r3: a record unit that dies after the fight-end line was written is no kill of that fight, even while the kill grace
+// runs (the grace's own units are the watch's; the record counts only while the fight is open). Fail-before (27d019be8): the
+// record counted it under the grace, kills 1 after the line.
+static void TestRecordDeathAfterTheFightEndIsNoKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 5;
+    UnitFact stray = Unit(0x101, 4512, 6);
+    stray.hostile = true; stray.attackable = true; stray.maxHealth = 100; stray.health = 60;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own, stray};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x100, 4511, 5), Held(0x101, 4512, 60)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    // The fight ends with the 5 % unit alive: the grace holds the round, the stray still stands.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.clear();
+    Tick(r, f);
+    CHECK(r.fightShapeReady && !r.fighting);
+    CHECK(r.fightGraceOn);
+    CHECK(r.fightShape.kills == 0);
+    // The stray dies while the grace still runs: no kill of the fight that ended.
+    f.stepFightUnits = {Held(0x100, 4511, 5), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 0);
+    CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
+}
+
+// #961 r3: across a step change inside one fight (keptShape) the shape keeps `killed`: a unit already counted is not counted
+// again when it is read dead on the new row's ticks, and a unit alive at the fight's start that dies after the change counts once.
+static void TestRecordKillAcrossAStepChangeInTheFightIsCountedOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    UnitFact stray = Unit(0x101, 4512, 6);
+    stray.hostile = true; stray.attackable = true; stray.maxHealth = 100; stray.health = 60;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own, stray};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x101, OwnUnitState::Alive}};
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 60)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting);
+    // The pack unit dies and the row ends mid-combat: the step changes, the fight goes on.
+    f.units = {stray};
+    f.engagedUnits = {stray};
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}, {0x101, OwnUnitState::Alive}};
+    f.stepFightUnits = {Held(0x100, 4511, 0, OwnUnitState::Dead), Held(0x101, 4512, 60)};
+    Tick(r, f);
+    NextStep(r, "the row ends mid-combat (test)");
+    Tick(r, f);
+    CHECK(r.step == 1);
+    CHECK(r.fighting);
+    CHECK(r.fightShape.kills == 1);
+    // The same death read again on the new row's ticks: still one kill.
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    // The stray dies after the change: its death counts once, the shape's kill count reads 2.
+    f.units.clear();
+    f.engagedUnits.clear();
+    f.ownFightUnits = {{0x100, OwnUnitState::Dead}, {0x101, OwnUnitState::Dead}};
+    f.stepFightUnits = {Held(0x100, 4511, 0, OwnUnitState::Dead), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 2);
+    CHECK(FightShapeText(r.fightShape).find("kills 2") != std::string::npos);
+}
+
 // A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
 // that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
 static void TestFightEndNamesAFledLowUnit()
@@ -54895,6 +55068,10 @@ int main()
     TestFightShapeSurvivesTheRowEndingMidCombat();
     TestShapeUnitDeadReadTwiceCountsOnce();
     TestRecordDeathCountsAsTheFightsKill();
+    TestRecordUnitDeadAtFightStartIsNoKill();
+    TestRecordUnitDyingBetweenFightsIsNoKillOfTheNext();
+    TestRecordDeathAfterTheFightEndIsNoKill();
+    TestRecordKillAcrossAStepChangeInTheFightIsCountedOnce();
     TestShapeUnitDyingAfterTheFightEndIsNoKill();
     TestFightEndNamesAFledLowUnit();
     TestFightEndDoesNotCallAWholeUnitFled();
