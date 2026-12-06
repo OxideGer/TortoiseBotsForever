@@ -109,7 +109,7 @@ historical match/navmesh results do **not** certify the changed routes.
 |---|---|---|---|---|
 | scholomance | `2026_12_03_90` | 11 | 639 | 353 |
 | stratholme_live | `2026_12_03_91` | 3 | 185 | 208 |
-| dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix | 4 | 356 | 278 |
+| dire_maul_east | `2026_12_03_92` + `2026_12_06_00` live fix + `2026_12_06_01` camp fix | 4 | 359 | 278 |
 | dire_maul_west | `2026_12_03_93` | 6 | 439 | 249 |
 | stratholme_undead | `2026_12_03_94` | 6 | 209 | 299 |
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
@@ -120,6 +120,16 @@ historical match/navmesh results do **not** certify the changed routes.
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
 and 40 route points plus 5 pull stands leave no move-to-move hop over 60 yd (issue #920's live run).
+
+Its round 2, `2026_12_06_01` (issue #931, the 2026-12-06 level-57 run: wipes at run steps 2, 162 and 196), replaces the same
+rows again (359 steps, 91 pulls, 278 units; the run's step number is the step index across the legs, leg 1 starts at 178):
+step 2's tangler row pulls inside 37.5 yd (the tangler stands 36.3 yd off, the treants 38.8/39.7); the leg-0 satyr camp
+11454/11455/11456 (pull group 49, three bodies within 5 yd of each other, so one pull) is pulled from a stand 23 yd off;
+and leg 1's walk west along y -398 no longer meets three unpulled camps (the 11452/11453/13276/11457 camp at -22..-33 that
+killed the party at step 196, the 11456 ambusher and the 11452/11453 camp at -79..-95): each is pulled once, east to west,
+right after the point that reaches it (the camps at -22..-33 and -79..-95 from stands 24 yd east of them), and the duplicate
+rows at the end of the leg are gone. Not changed: leg 0's pull group 44 (11452/11453 at -80..-93 -464) was pulled at 0 yd
+with no kills in that run and its rogues are the likely source of the stray 11452 at step 162.
 
 All nine regenerate byte-for-byte on dev after #840's repull-preservation change.
 Migrations 90–98 were already applied in the [PR test run](https://github.com/TortoiseBots/TortoiseBotsForever/pull/864#issuecomment-7434046889),

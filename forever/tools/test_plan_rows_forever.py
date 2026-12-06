@@ -741,16 +741,22 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     return ''
 
 
-def test_dire_maul_east_live_fix():
-    """Issue #920's live-run fixes in the rows-only dire_maul_east migration.
+DME_LIVE_FIX = '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql'
+DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
+# The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
+DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
+
+
+def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
+    """Issue #920's live-run fixes in the rows-only dire_maul_east migration (and, replayed, in issue #931's round 2).
 
     The plan file 2026_12_03_92 stays byte-identical to regenerate_high_plans.py, so the fix is a newer migration
     that replaces the step and unit rows only. It must pull the spawn-point group in parts from the start stand, give
     the treant/crusher and satyr packs a stand out of the next live pack's reach, and leave no move-to-move hop over
     60 yd (the loader's warning)."""
-    path = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql')
+    path = os.path.join(ROOT, 'sql', 'world', name)
     if not os.path.exists(path):
-        return ['the dire_maul_east live-fix migration is gone']
+        return [f'{name} is gone']
     T = read_plan(path)
     steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
     units = T.get('ai_dungeon_step_unit', (None, []))[1]
@@ -901,6 +907,113 @@ def test_dire_maul_east_live_fix():
     return errors
 
 
+def test_dire_maul_east_camp_fix():
+    """Issue #931 (round 2 of the Dire Maul East live run): the tangler opening and the two satyr camps.
+
+    Step 2 pulls inside 37.5 yd, which takes the tangler 11464 (36.3 yd) and not the treants 11462 (38.8/39.7 yd).
+    The leg-0 camp 11454/11455/11456 (pull group 49) is one social group, pulled from a stand 19-25 yd off. In leg 1
+    the three camps on the walk west (pull groups 26, 27, 28, and 29's 13197 next to them) are each pulled once, east
+    to west, before the walk reaches them, group 26 and 28 from a stand 19-25 yd east of their nearest unit."""
+    import hashlib
+    path = os.path.join(ROOT, 'sql', 'world', DME_CAMP_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_CAMP_FIX} is gone']
+    errors = []
+    plan92 = os.path.join(ROOT, 'sql', 'world', '2026_12_03_92_tortoisebots_plan_dire_maul_east.sql')
+    if hashlib.sha256(open(plan92, 'rb').read()).hexdigest() != DME_PLAN_SHA256:
+        errors.append('2026_12_03_92 (the plan file) is changed: the fixes belong in the rows-only migrations')
+    errors += test_dire_maul_east_live_fix(DME_CAMP_FIX)
+    T = read_plan(path)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T['ai_dungeon_step_unit'][1]
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def named(leg, comment):
+        found = [k for k, s in steps.items() if k[0] == leg and s['kind'] == 'pull' and str(s['comment']) == comment]
+        if len(found) != 1:
+            errors.append(f'leg {leg} {comment}: {len(found)} rows, not one')
+            return None
+        return found[0]
+
+    spawns, _ = P.read_spawns(429)
+    # 1. The opening tangler row.
+    step2 = steps.get((0, 2))
+    if step2 is None or str(step2['entries']) != '11464' or abs(float(step2['radius']) - 37.5) > 1e-6:
+        errors.append('leg 0 seq 2 is not the tangler row with radius 37.5')
+    else:
+        near = lambda e: [math.dist(pos(step2), (float(sp['x']), float(sp['y']), float(sp['z'])))
+                          for sp in spawns if int(sp['entry']) == e]
+        if min(near(11464)) > 37.5:
+            errors.append(f'the tangler 11464 is {min(near(11464)):.1f} yd from the opening pull, outside 37.5')
+        if min(near(11462)) <= 37.5:
+            errors.append(f'a treant 11462 is {min(near(11462)):.1f} yd from the opening pull, inside 37.5')
+
+    # 2. The new pull rows: their units inside the radius, no other row's unit inside it, stands 19-25 yd off.
+    camps = {(0, 'pull group 49'): True, (1, 'pull group 29'): False, (1, 'pull group 28'): True,
+             (1, 'pull group 27'): False, (1, 'pull group 26'): True}
+    keys = {}
+    for (leg, comment), staged in camps.items():
+        key = named(leg, comment)
+        if key is None:
+            continue
+        keys[(leg, comment)] = key
+        pull = steps[key]
+        own = by_step.get(key, [])
+        if not own:
+            errors.append(f'leg {leg} {comment} has no unit rows')
+        for u in own:
+            if math.dist(pos(pull), pos(u)) > float(pull['radius']):
+                errors.append(f'leg {leg} {comment}: unit {u["entry"]} is outside the pull radius')
+        for other, us in by_step.items():
+            if other == key:
+                continue
+            for u in us:
+                if math.dist(pos(pull), pos(u)) <= float(pull['radius']):
+                    errors.append(f'leg {leg} {comment}: unit {u["entry"]} of step {other} stands inside its radius')
+        if staged:
+            stand = steps.get((key[0], key[1] - 1))
+            if stand is None or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+                errors.append(f'leg {leg} {comment} has no pull stand right before it')
+                continue
+            nearest = min((math.dist(pos(stand), pos(u)) for u in own), default=0.0)
+            if not 19.0 <= nearest <= 25.0:
+                errors.append(f'leg {leg} {comment}: the stand is {nearest:.1f} yd from its nearest unit (want 19-25)')
+            later = [u for k, us in by_step.items() if k > key for u in us]
+            other = min((math.dist(pos(stand), pos(u)) for u in later), default=float('inf'))
+            if other <= 30.0:
+                errors.append(f'leg {leg} {comment}: the stand is {other:.1f} yd from the next live pack')
+    camp0 = keys.get((0, 'pull group 49'))
+    if camp0 is not None:
+        want = sorted([11454, 11455, 11456])
+        if sorted(int(u['entry']) for u in by_step[camp0]) != want:
+            errors.append('pull group 49 is not 11454/11455/11456')
+        if len(by_step[camp0]) > 3:
+            errors.append('pull group 49 grew past the one social group of three')
+
+    # 3. Leg 1: each camp pulled once, east to west, before the walk turns north (-137.9 -380.5).
+    turn = next((k for k, s in steps.items() if k[0] == 1 and s['kind'] == 'move'
+                 and abs(float(s['x']) + 137.867) < 0.01 and abs(float(s['y']) + 380.533) < 0.01), None)
+    if turn is None:
+        errors.append('leg 1: the walk-west turn point is gone')
+    chain = [keys.get((1, c)) for c in ('pull group 29', 'pull group 28', 'pull group 27', 'pull group 26')]
+    if None not in chain:
+        if chain != sorted(chain):
+            errors.append('leg 1: the camps are not pulled east to west (groups 29, 28, 27, 26)')
+        if turn is not None and chain[-1] > turn:
+            errors.append('leg 1: a camp is still pulled after the walk west passed it')
+        tail = [s for k, s in steps.items() if k[0] == 1 and k > chain[-1] and s['kind'] == 'pull'
+                and str(s['entries']) in ('11452,11453', '11452,11453,13276,11457', '11456')
+                and abs(float(s['y']) + 395) < 15 and float(s['x']) > -100 and float(s['x']) < 5]
+        if tail:
+            errors.append('leg 1: a camp pull row is left in the tail of the leg (one pull per camp)')
+    return errors
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -954,6 +1067,11 @@ def main():
         bad += 1
     problems = test_dire_maul_east_live_fix()
     print('dire_maul_east live fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_camp_fix()
+    print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
