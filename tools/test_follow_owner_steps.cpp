@@ -314,11 +314,14 @@ static void TestLiveCheckNumbers()
     CHECK(OwnerCatchUpModeOk(false, false));
     CHECK(!OwnerCatchUpModeOk(true, false));           // a stay the player gave
     CHECK(!OwnerCatchUpModeOk(false, true));           // a guard
-    // the spot beside him: near his floor is taken, one that fell through is not
-    CHECK(OwnerBesideSpotSane(64.f, 64.4f));
-    CHECK(OwnerBesideSpotSane(64.f, 60.f));
-    CHECK(!OwnerBesideSpotSane(64.f, 31.f));
-    CHECK(!OwnerBesideSpotSane(64.f, 97.f));
+    // the spot beside him: ground under it, near his level, in his sight
+    CHECK(OwnerBesideSpotSane(64.f, 64.4f, true, 64.2f, true));
+    CHECK(OwnerBesideSpotSane(64.f, 60.f, true, 59.5f, true));
+    CHECK(!OwnerBesideSpotSane(64.f, 64.f, false, 0.f, true));       // no floor found: the search left his height
+    CHECK(!OwnerBesideSpotSane(64.f, 64.f, true, 40.f, true));       // empty space over a ledge
+    CHECK(!OwnerBesideSpotSane(64.f, 64.f, true, 64.f, false));      // behind collision
+    CHECK(!OwnerBesideSpotSane(64.f, 31.f, true, 31.f, true));       // far below him
+    CHECK(!OwnerBesideSpotSane(64.f, 97.f, true, 97.f, true));       // far above him
 }
 
 static void TestProbeNeedsAReason()

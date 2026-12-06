@@ -214,13 +214,15 @@ namespace ai
         return !stayHold && !guardHold;
     }
 
-    // The spot beside him the catch-up puts the bot on is a point the core found near him; one far above or below him means the search
-    // fell through (no ground, no floor in sight) and the bot is put on his own spot instead.
+    // The spot beside him the catch-up puts the bot on is a point the core found near him, and the core hands back its first try when every
+    // line-of-sight check fails and leaves the height at his when it found no ground. So the point is used only with ground under it (the
+    // map's floor within kOwnerBesideFloorYd of it), near his level, and in his sight; otherwise the bot is put on his own spot.
     constexpr float kOwnerBesideMaxDzYd = 6.0f;
-    inline bool OwnerBesideSpotSane(float ownerZ, float spotZ)
+    constexpr float kOwnerBesideFloorYd = 2.0f;
+    inline bool OwnerBesideSpotSane(float ownerZ, float spotZ, bool hasFloor, float floorZ, bool inSight)
     {
-        float const dz = spotZ - ownerZ;
-        return (dz < 0.0f ? -dz : dz) <= kOwnerBesideMaxDzYd;
+        auto const abs = [](float v) { return v < 0.0f ? -v : v; };
+        return hasFloor && inSight && abs(spotZ - ownerZ) <= kOwnerBesideMaxDzYd && abs(spotZ - floorZ) <= kOwnerBesideFloorYd;
     }
 
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:

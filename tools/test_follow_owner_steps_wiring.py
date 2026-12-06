@@ -69,7 +69,11 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("CatchUpUpdate(ownerSteps.catchUp,", step)
         # the spot beside him is the core's own near-point search, never a slice stand-in
         self.assertIn("GetNearPointCompat(owner, bot, nx, ny, nz,", step)
-        self.assertIn("OwnerBesideSpotSane(owner->GetPositionZ(), nz)", step)
+        self.assertIn("OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight)", step)
+        self.assertIn("map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), nx, ny, nz + 2.0f)", step)
+        self.assertIn("owner->IsWithinLOS(nx, ny, nz + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS)", step)
+        # a follow target that is set to another unit (an order to follow a bot) is never replaced by the master
+        self.assertIn("if (!followTarget)\n    {", step)
         self.assertNotIn("FindSpotBeside", step)
         # the movement modes: the catch-up does not need the follow mode, only that the player has not parked the bot
         self.assertIn("OwnerCatchUpModeOk(HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT)", step)
