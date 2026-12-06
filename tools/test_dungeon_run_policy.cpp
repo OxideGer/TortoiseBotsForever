@@ -11622,6 +11622,153 @@ static void TestNearWipeSurvivorBesideTheBodyIsRescuedToo()
     CHECK(!handoff(true));
 }
 
+// Issue #968 r4 (live sfk-968b try 1, step 281): the tank, priest, mage and hunter die at once, the rogue lives 33.1 yd
+// from the tank's body, out of combat but still marked by the pull's units (one attacker), nobody alive who can raise
+// the tank. Before: the collapsed-party latch waited for a quiet rogue, the run's `revive party` went out the next tick,
+// the four stood up at the entrance graveyard, no return was owed, no `bring` went out, and the rogue walked alone from
+// the stair to the entrance and was killed. Now: the wipe's regroup owes the return (NearWipeLeadLost), and on the first
+// tick the lead bot is up the rogue is brought to the party (NearWipeSurvivorBring), before any walk of its own.
+static void TestNearWipeSurvivorWithAttackersIsBroughtAtOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    Facts dead = Party(130.0f);
+    dead.reviveRouteReturn = true;
+    dead.moveReachYd = 150.0f;
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Di"};
+    MemberFact rogue = Mem("Cy", 33.1f);
+    rogue.attackers = 1; // the pull's units still on it: no quiet tick for the latch
+    dead.members = {rogue};
+    dead.maxMemberYd = 33.1f;
+    CHECK(!WipePartyCollapsed(dead)); // the old latch alone never owes this wipe
+    CHECK(NearWipeLeadLost(dead));
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && r.wipeReturnOwed);
+    CHECK(Tick(r, dead) == "revive party");
+    // The four up at the entrance graveyard beside the lead bot; the rogue 128 yd away on the stair, its attackers gone.
+    Facts up = Party(0.0f);
+    up.reviveRouteReturn = true;
+    up.moveReachYd = 150.0f;
+    up.seen = false;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), Mem("Cy", 128.0f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 128.0f;
+    CHECK(Tick(r, up) == "bring Cy");
+}
+
+// Issue #968 r4 / #937 (live sfk-968b B, Shadowfang Keep steps 276-290): every full wipe at step 281 was refused "no point
+// before the wipe's step is clear of every live pack": Fenrus's authored boss outline (step 290, radius 30 + 10) covers
+// the whole approach path (277-279), and step 278's own read showed no live unit within 80 yd, step 279's only an
+// Arugal's Voidwalker (4627) at 33.5 yd with a 21 yd clear. Now a read point is judged on its live units: a later pack
+// holds it only while its own units stand there, a live unit only within its own reach plus the margin; an unread
+// point held by an outline is asked for its read; and the run's start point and the leg's start are the last candidates.
+static void TestWipeReturnLaterPackOutlineNeedsItsUnits()
+{
+    auto step = [](std::uint8_t leg, PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                    std::vector<std::uint32_t> entries = {}, std::uint32_t entry = 0)
+    {
+        PlanStep s;
+        s.leg = leg;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        s.entry = entry;
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {
+        step(0, PlanStepKind::Move, -231.683f, 2111.820f, 76.994f),                           // 0: the entrance
+        step(7, PlanStepKind::Move, -122.400f, 2169.600f, 129.961f),                          // 1: step 276
+        step(7, PlanStepKind::Move, -121.333f, 2181.333f, 131.294f),                          // 2: step 277
+        step(7, PlanStepKind::Move, -125.867f, 2191.200f, 132.894f),                          // 3: step 278
+        step(7, PlanStepKind::Move, -134.400f, 2198.133f, 134.761f),                          // 4: step 279
+        step(7, PlanStepKind::Pull, -164.460f, 2192.410f, 138.290f, 10.0f, {3859}),           // 5: step 280
+        step(7, PlanStepKind::Pull, -140.880f, 2182.660f, 110.260f, 10.0f, {3859}),           // 6: step 281 (the wipe)
+        step(7, PlanStepKind::Boss, -135.609f, 2168.660f, 128.779f, 0.0f, {}, 4274),          // 7: step 290 (Fenrus)
+    };
+    auto wiped = [&]()
+    {
+        Run r = Start(&plan, 1);
+        r.startStep = 1; // the run started at step 276
+        r.step = 6;
+        r.checkpoint = 4;
+        r.routeKnown = true;
+        return r;
+    };
+    Facts f = Party(-228.19f);
+    f.leadY = 2111.41f;
+    f.leadZ = 76.89f;
+    f.pointLiquid = [](float, float, float) { return false; };
+    auto readAt = [&](std::size_t idx, std::vector<StandPackReach> units)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = plan.steps[idx].x;
+        f.rescueReadY = plan.steps[idx].y;
+        f.rescueReadZ = plan.steps[idx].z;
+        f.rescueReach = std::move(units);
+    };
+    // Unread, the outline holds every reached point as before, and the return asks for the newest one's read.
+    {
+        Run r = wiped();
+        CHECK(WipeReturnTarget(r, f) == static_cast<std::size_t>(-1));
+        WipeReturnCheck const c = WipeReturnWhy(r, f);
+        CHECK(c.waits && r.rescueScanWanted && r.rescueScanX == plan.steps[4].x && r.rescueScanY == plan.steps[4].y);
+    }
+    // Step 279 read: an Arugal's Voidwalker (4627) 33.5 yd out with a 21 yd clear (13 yd reach + 8): not Fenrus's unit,
+    // beyond its own reach: the point is the return's.
+    {
+        Run r = wiped();
+        StandPackReach voidwalker;
+        voidwalker.entry = 4627;
+        voidwalker.guid = 147;
+        voidwalker.x = plan.steps[4].x;
+        voidwalker.y = plan.steps[4].y - 33.5f;
+        voidwalker.z = plan.steps[4].z;
+        voidwalker.reachYd = 13.0f;
+        readAt(4, {voidwalker});
+        CHECK(WipeReturnTarget(r, f) == 4);
+        // Fenrus himself standing in his outline holds it.
+        StandPackReach fenrus = voidwalker;
+        fenrus.entry = 4274;
+        fenrus.x = plan.steps[7].x;
+        fenrus.y = plan.steps[7].y;
+        fenrus.z = plan.steps[7].z;
+        readAt(4, {voidwalker, fenrus});
+        CHECK(WipeReturnTarget(r, f) != 4);
+    }
+    // Step 278 read: no live unit within 80 yd; step 279 unread: 278 is the return's.
+    {
+        Run r = wiped();
+        readAt(3, {});
+        CHECK(WipeReturnTarget(r, f) == 3);
+    }
+    // Run 2: step 279 held by a live 2529 at 10.8 yd (20 yd clear), step 278 read clear: 278.
+    {
+        Run r = wiped();
+        StandPackReach u;
+        u.entry = 2529;
+        u.x = plan.steps[4].x + 10.8f;
+        u.y = plan.steps[4].y;
+        u.z = plan.steps[4].z;
+        u.reachYd = 12.0f;
+        readAt(4, {u});
+        CHECK(WipeReturnTarget(r, f) == static_cast<std::size_t>(-1)); // 278 unread: outline-held, read next
+        readAt(3, {});
+        CHECK(WipeReturnTarget(r, f) == 3);
+    }
+}
+
 // Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
 // member's own fight is over: a survivor still fighting (or still held by its attackers) may win it and owes no
 // return, the latch sets on the first quiet tick and the regroup waits for that fight anyway. A raid and a party
@@ -54860,6 +55007,8 @@ int main()
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
+    TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
+    TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
