@@ -3415,11 +3415,9 @@ bool GiveOrderImpl(OrderRecord record)
 }
 
 // The bot's row goes, in the same synchronous way as every other order row
-// write of the store.
-bool DeleteOrderRow(uint32_t botGuidLow)
+// write of the store. Caller holds the store lock.
+bool DeleteOrderRowLocked(StoreState& s, uint32_t botGuidLow)
 {
-    StoreState& s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
     if (!EnsureSchema(s))
         return false;
 
@@ -3430,6 +3428,32 @@ bool DeleteOrderRow(uint32_t botGuidLow)
     s.subOrders.Clear(botGuidLow);
     TortoiseBots::h3::guild_read::ForgetOrderHistory(botGuidLow);
     return true;
+}
+
+bool DeleteOrderRow(uint32_t botGuidLow)
+{
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return DeleteOrderRowLocked(s, botGuidLow);
+}
+
+// A refused give must not leave the bot's previous terminal row on the list:
+// the addon shows every row of the guild, so a stale cant/done reads as the
+// result of the give just refused. Rows that still carry value are kept: a
+// cancelled refund stub, a stocked keep watch, and any live row.
+bool ForgetFinishedOrder(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord const& row = it->second;
+    if (!RefusedGiveForgetsRow(row.cancelled, row.guildGoldHeld, row.state))
+        return false;
+    return DeleteOrderRowLocked(s, botGuidLow);
 }
 
 // The rows of a move as the table now has them, replacing only those keys in
@@ -6611,8 +6635,11 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         // A farm order never buys, and an item every shop sells without a
         // stock limit has nothing in the wild to farm.
         if (orderType == GuildOrders::OrderType::Farm && tbhost::guild_orders::IsUnlimitedShopItem(itemId))
+        {
+            tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
             return Fail(handler, words, "guildorder", "nosource",
                 "Every shop sells that item: a farm order only farms.");
+        }
 
         // The same plan the addon preview shows: a farm order starts on a zone
         // the bot can work the item in on its own continent, or it is refused
@@ -6626,6 +6653,7 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
                 char const* detail = plan.verdict == GuildOrders::OrderReason::Dangerous
                     ? "Everywhere that item comes from is too dangerous for this bot's level."
                     : "The bot cannot get that item.";
+                tbhost::guild_orders::ForgetFinishedOrder(bot->GetGUID().GetCounter());
                 return Fail(handler, words, "guildorder", GuildOrders::ReasonToken(plan.verdict), detail);
             }
         }

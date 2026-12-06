@@ -54,5 +54,14 @@ inline bool CancelledDeliveryDone(uint32_t carriedBags)
     return carriedBags == 0;
 }
 
+// A give refused before it created a row has nothing to show for itself: the
+// bot's old terminal row (last round's cant/done) is stale and would make the
+// addon paint that result against the refused give. A refund stub or a stocked
+// keep watch is not stale: both still carry guild value.
+inline bool RefusedGiveForgetsRow(bool cancelled, uint32_t guildGoldHeld, OrderState state)
+{
+    return !cancelled && guildGoldHeld == 0 && IsTerminal(state);
+}
+
 } // namespace GuildOrders
 } // namespace TortoiseBots

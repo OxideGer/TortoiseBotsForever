@@ -55,6 +55,17 @@ int main()
     CHECK(!CancelledDeliveryDone(1));
     CHECK(!CancelledDeliveryDone(10));
 
+    // A refused give drops last round's terminal row, but never a row that
+    // still carries value.
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Cant));
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Done));
+    CHECK(RefusedGiveForgetsRow(false, 0, OrderState::Mailed));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Stocked));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Working));
+    CHECK(!RefusedGiveForgetsRow(false, 0, OrderState::Delivering));
+    CHECK(!RefusedGiveForgetsRow(false, 7, OrderState::Cant));
+    CHECK(!RefusedGiveForgetsRow(true, 0, OrderState::Cant));
+
     if (failures == 0)
         std::printf("test_guild_order_cancel_deposit_policy ok\n");
     return failures ? 1 : 0;
