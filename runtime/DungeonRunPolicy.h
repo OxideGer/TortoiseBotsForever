@@ -3318,8 +3318,9 @@ struct Run
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
     // loot (#940): the step whose loot order a fight cut (its answer was in-combat:), or -1. A chest the order opened can
     // start the fight (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open
-    // already, and that refusal is this run's own opening, not a failure (LootAlreadyOpenIsDone). Run-wide and keyed to the
-    // step, so a wipe, a regroup or a Resume between the cut and the resend (all of which ResetStep) keeps it.
+    // already. Any "already open" answer of a step with no item is done (LootAlreadyOpenIsDone); this only picks the note
+    // (LootAlreadyOpenNote). Run-wide and keyed to the step, so a wipe, a regroup or a Resume between the cut and the
+    // resend (all of which ResetStep) keeps it.
     std::size_t lootFightCutStep = static_cast<std::size_t>(-1);
     // The free-for-all detour of a loot step (LootFfaStart, LootFfaStep). lootFfaUsed: once per step (ResetStep).
     // lootFfaLive and lootRestore are run-wide: the group's method may be ffa because of this run, and was
@@ -9516,17 +9517,26 @@ inline bool LootCutByFightText(const std::string& text)
     return text.compare(0, 10, "in-combat:") == 0;
 }
 
-// #940: a loot step whose order a fight cut (r.lootFightCutStep == r.step) and whose resent order meets a chest that is
-// open already counts as looted: the chest is taken to be this run's own (a grave opens and releases its dead, the fight
-// starts, the order goes out again after it). The module's text is one string for every empty-loot-object case (already
-// open, despawning, on the skip list, not a chest), so this also counts those after a cut; that is accepted because a step
-// that needs an item is done only when a bot carries it now (otherwise the pause names the missing item as before). A chest
-// that is open and was never cut by a fight in this step keeps the refusal (a pause).
-inline bool LootAlreadyOpenIsDone(const Run& r, const PlanStep& s, const Facts& f, const std::string& text)
+// #940: a loot step whose order meets a chest that is open already counts as looted when the step names no item (or a bot
+// carries it now). Whoever opened it: Zul'Farrak's graves are opened by the step's own order, which releases their dead;
+// the answer is "already open" either after the fight cut the order (r.lootFightCutStep == r.step, the order sent again)
+// or at once, when the act began again on the open grave before the dead engaged (zf-3, 2026-12-08: 27 of 31 graves). An
+// open chest has nothing left to take for a step that wants no item, so a pause there only stops the run. The module's
+// text is one string for every empty-loot-object case (already open, despawning, on the skip list, not a chest), so this
+// counts those too; a step that needs an item is done only when a bot carries it (otherwise the pause names the missing
+// item as before).
+inline bool LootAlreadyOpenIsDone(const PlanStep& s, const Facts& f, const std::string& text)
 {
-    if (s.kind != PlanStepKind::Loot || r.lootFightCutStep != r.step || !LootAlreadyOpenText(text))
+    if (s.kind != PlanStepKind::Loot || !LootAlreadyOpenText(text))
         return false;
     return !s.item || f.carrierHasItem || f.partyHasItem;
+}
+
+inline std::string LootAlreadyOpenNote(const Run& r, const PlanStep& s)
+{
+    return "loot " + std::to_string(s.entry) + (r.lootFightCutStep == r.step
+        ? ": the chest is open already after the fight its opening started: counted as looted"
+        : ": the chest is already open: counted as looted");
 }
 
 // A loot order was refused or failed: the step does not pause yet. The next
@@ -9946,13 +9956,18 @@ inline void PassWalkBackPoint(Run& r, float x, float y, float z, const std::stri
 
 // ai::kPlanFlagGoneIsDone: a loot or open row with the flag and no item counts the object being gone as done. `answer`
 // is the module's text for a refused order ("not-found: ...", the by-entry search found nothing spawned) or a failed
-// task ("invalid-target: The object is gone.", it despawned on the bot's way), each led by its code.
+// task ("invalid-target: The object is gone.", it despawned on the bot's way), each led by its code. The ForeverCore
+// host refuses that by-entry miss with its own code and words (forever/src/host/run/TbRunTasks.cpp BeginTask ->
+// TbRunTasksPure.h NotFoundText: "invalid-target: No spawned game object or corpse of entry <n> lies within 5 yd of
+// the plan's point."): the same gone object (#940, zf-3: a grave gone after the fight its opening started).
+constexpr const char* kGoneByEntryText = "invalid-target: No spawned game object or corpse of entry ";
 inline bool GoneIsDone(const PlanStep* s, const std::string& answer)
 {
     if (!s || (s->kind != PlanStepKind::Loot && s->kind != PlanStepKind::Open) || s->item ||
         !(s->flags & ai::kPlanFlagGoneIsDone))
         return false;
-    return answer.rfind("not-found:", 0) == 0 || answer.rfind("invalid-target: The object is gone", 0) == 0;
+    return answer.rfind("not-found:", 0) == 0 || answer.rfind("invalid-target: The object is gone", 0) == 0 ||
+        answer.rfind(kGoneByEntryText, 0) == 0;
 }
 
 // ai::kPlanFlagGoneIsDone on a wait_object row: the object is not found now (Facts::objectState -1) and a wait step
@@ -22724,9 +22739,9 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             GoneStepDone(r, s);
             return;
         }
-        if (LootAlreadyOpenIsDone(r, s, f, f.taskText))
+        if (LootAlreadyOpenIsDone(s, f, f.taskText))
         {
-            NextStep(r, "loot " + std::to_string(s.entry) + ": the chest is open already after the fight its opening started: counted as looted");
+            NextStep(r, LootAlreadyOpenNote(r, s));
             return;
         }
         if (s.kind != PlanStepKind::Open && s.item)
