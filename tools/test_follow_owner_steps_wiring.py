@@ -74,10 +74,14 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("OwnerCatchUpWanted(sPlayerbotAIConfig.catchUpToOwner, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks, inDungeon)", step)
         self.assertIn("OwnerProbeWanted(gap,", step)
         # the far rule's limits: closing in, and a player-led follower in a dungeon
-        self.assertIn("OwnerCatchUpFarAllowed(inDungeon, runRole, ownerSteps.closingIn)", step)
-        self.assertIn("OwnerClosingIn(gap, ownerSteps.gapRef)", step)
-        # no catch-up while he swims or flies (the owner's carried test covers water and flight)
-        self.assertIn("p->IsInWater() || p->IsFlying()", step)
+        # the direction matters: the far gate takes the look away (eligible = false) when the rule says no, and only over the far distance
+        self.assertRegex(step, r"if \(gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed\(inDungeon, runRole, ownerSteps\.closingIn\)\)\s*"
+                               r"eligible = false;")
+        self.assertIn("if (gap > kCatchUpFarYards)\n            ownerSteps.closingIn = OwnerFarClosingIn(ownerSteps.farTrack, gap, nowMs);", step)
+        # no catch-up while he swims or flies: the carried test has both, and both his usable and his settled test refuse a carried owner
+        self.assertIn("p->IsInFlight() || p->GetTransport() || p->GetVehicle() || p->IsBeingTeleported() || p->IsInWater() || p->IsFlying();", step)
+        self.assertIn("bool const ownerUsable = !ownerGone && !carried(owner);", step)
+        self.assertIn("bool const ownerSettled = !ownerGone && !carried(owner) &&", step)
         self.assertIn("OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,", step)
         # the join step is the end of the navmesh route the probe checked
         self.assertIn("ownerSteps.joinStepMs = ownerSteps.nextStepMs;", step)

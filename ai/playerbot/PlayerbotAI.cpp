@@ -1254,12 +1254,13 @@ void PlayerbotAI::UpdateOwnerSteps()
             !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping() &&
             // A movement ban (a run's revive hold, a root, a stun, a fear) means someone else owns the bot: no looks count.
             CanMove();
-        // The far rule's limits: not while the bot closes in, never in a dungeon for a player-led run's follower.
-        if (nowMs - ownerSteps.gapRefMs >= kOwnerClosingWindowMs)
+        // The far rule's limits: not while the bot keeps setting a new best gap, never in a dungeon for a player-led run's follower.
+        if (gap > kCatchUpFarYards)
+            ownerSteps.closingIn = OwnerFarClosingIn(ownerSteps.farTrack, gap, nowMs);
+        else
         {
-            ownerSteps.closingIn = ownerSteps.gapRefMs != 0 && OwnerClosingIn(gap, ownerSteps.gapRef);
-            ownerSteps.gapRef = gap;
-            ownerSteps.gapRefMs = nowMs ? nowMs : 1;
+            ownerSteps.farTrack = OwnerFarTrack();
+            ownerSteps.closingIn = false;
         }
         if (gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed(inDungeon, runRole, ownerSteps.closingIn))
             eligible = false;

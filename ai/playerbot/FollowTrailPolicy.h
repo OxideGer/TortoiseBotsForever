@@ -206,13 +206,31 @@ namespace ai
     }
 
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
-    // a bot that has closed in over the last kOwnerClosingWindowMs is walking fine and is left alone, and a follower of a player-led run in a
-    // dungeon is never brought over such a distance (the teleport would skip the corridor and its packs between pulls).
+    // a bot that keeps setting a new best gap is walking fine and is left alone, and a follower of a player-led run in a dungeon is never
+    // brought over such a distance (the teleport would skip the corridor and its packs between pulls). "Setting a new best gap" means getting
+    // more than kOwnerClosingYd under the smallest gap seen since the bot became far; it counts for kOwnerClosingWindowMs, and a gap that
+    // swings back and forth (a jittering bot behind a wall) never sets one after the first, so it is brought after the strike count.
     constexpr std::uint32_t kOwnerClosingWindowMs = 5000;
     constexpr float kOwnerClosingYd = 2.0f;
-    inline bool OwnerClosingIn(float gapNowYd, float gapThenYd)
+    struct OwnerFarTrack
     {
-        return gapThenYd - gapNowYd > kOwnerClosingYd;
+        float best = -1.0f;                // the smallest gap since the bot became far; -1 = none yet
+        std::uint32_t newBestMs = 0;       // when it last set a new best by more than kOwnerClosingYd (0: never)
+    };
+    inline bool OwnerFarClosingIn(OwnerFarTrack& t, float gapYd, std::uint32_t nowMs)
+    {
+        if (t.best < 0.0f)
+        {
+            t.best = gapYd;
+            t.newBestMs = 0;
+            return false;
+        }
+        if (gapYd < t.best - kOwnerClosingYd)
+        {
+            t.best = gapYd;
+            t.newBestMs = nowMs ? nowMs : 1u;
+        }
+        return t.newBestMs != 0 && nowMs - t.newBestMs < kOwnerClosingWindowMs;
     }
     inline bool OwnerCatchUpFarAllowed(bool inDungeon, OwnerRunRole role, bool closingIn)
     {
@@ -226,7 +244,8 @@ namespace ai
     inline bool OwnerProbeWanted(float gapYd, float dzYd, bool lastMoveFailed)
     {
         float const climb = dzYd < 0.0f ? -dzYd : dzYd;
-        return lastMoveFailed || (gapYd >= kOwnerProbeMinGapYd && climb > kOwnerProbeMinDzYd);
+        // A failed last move is only a reason while he is away: the reason is not cleared by the plain follow, so it can be old.
+        return gapYd >= kOwnerProbeMinGapYd && (lastMoveFailed || climb > kOwnerProbeMinDzYd);
     }
 
     // A bot this close to its player does not need his way.
@@ -277,9 +296,8 @@ namespace ai
         std::uint32_t joinStepMs = 0;     // the step it joined his way at: reached on the navmesh route the probe found, not on a straight line
         std::uint32_t probeMs = 0;        // the next route probe is not before this
         std::uint8_t noRoute = 0;         // probes running that found no walking route to him
-        std::uint32_t gapRefMs = 0;       // the gap to him was last sampled for the closing-in test at this time (0: not yet)
-        float gapRef = 0.0f;              // ... and it was this
-        bool closingIn = false;           // the gap fell over the last window
+        OwnerFarTrack farTrack;           // the best gap while the bot is far (OwnerFarClosingIn)
+        bool closingIn = false;           // it set a new best gap within the last window
 
         void ResetWalk()
         {
@@ -295,8 +313,7 @@ namespace ai
             ResetWalk();
             catchUp = CatchUpState();
             probeMs = 0;
-            gapRefMs = 0;
-            gapRef = 0.0f;
+            farTrack = OwnerFarTrack();
             closingIn = false;
             ownerKey = 0;
             mapId = 0xFFFFFFFFu;

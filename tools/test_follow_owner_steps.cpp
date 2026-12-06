@@ -249,38 +249,49 @@ static void TestCatchUpWantedKeepsToTheHoldBeforePacks()
     CHECK(!OwnerCatchUpWanted(false, false, false));
 }
 
-// Round 2 (review LOW 4): the over-100-yd rule is Karrz's; ours limit it. The policy alone brings a bot that walks closer from 900 yd; the
-// glue's gate (eligible = false while it closes in, or in a dungeon for a player-led follower) resets the count, so no teleport.
+// The over-100-yd rule is Karrz's; ours limit it. The glue feeds OwnerFarClosingIn each look and, while it says closing in (or in a
+// dungeon for a player-led follower), the look is not eligible, which resets the strikes.
+static bool RunFarLooks(float (*gapAt)(int), int looks, int& broughtAtLook)
+{
+    OwnerFarTrack track;
+    CatchUpState st;
+    uint32_t t = 1000u;
+    broughtAtLook = -1;
+    for (int i = 0; i < looks; ++i, t += kCatchUpCheckMs)
+    {
+        float const gap = gapAt(i);
+        bool eligible = true;
+        bool const closing = OwnerFarClosingIn(track, gap, t);
+        if (gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed(false, OwnerRunRole::None, closing))
+            eligible = false;
+        if (CatchUpUpdate(st, eligible, false, gap, 0.f, t) && broughtAtLook < 0)
+            broughtAtLook = i;
+    }
+    return broughtAtLook >= 0;
+}
+
 static void TestFarRuleLimits()
 {
-    CHECK(OwnerClosingIn(140.f, 160.f));                           // 20 yd closer over the window
-    CHECK(!OwnerClosingIn(150.f, 150.f));                          // standing
-    CHECK(!OwnerClosingIn(155.f, 150.f));                          // falling behind
     CHECK(OwnerCatchUpFarAllowed(false, OwnerRunRole::None, false));
     CHECK(!OwnerCatchUpFarAllowed(false, OwnerRunRole::None, true));                    // closing in
     CHECK(!OwnerCatchUpFarAllowed(true, OwnerRunRole::PlayerLedMember, false));         // player-led dungeon
     CHECK(OwnerCatchUpFarAllowed(true, OwnerRunRole::None, false));                     // free follow in a dungeon keeps the rule
 
-    // The glue: a bot closing in from 150 yd (4 yd/s) never counts (eligible false each look), and brings nothing in 40 looks.
-    CatchUpState st;
-    uint32_t t = 1000u;
-    float gap = 150.f;
-    bool brought = false;
-    for (int i = 0; i < 40; ++i, t += kCatchUpCheckMs, gap -= 4.f)
-    {
-        bool const closing = OwnerClosingIn(gap, gap + 20.f);   // fell 20 yd over the last window
-        bool eligible = true;
-        if (gap > kCatchUpFarYards && !OwnerCatchUpFarAllowed(false, OwnerRunRole::None, closing))
-            eligible = false;
-        brought = brought || CatchUpUpdate(st, eligible, false, gap, 0.f, t);
-    }
-    CHECK(!brought);
-    // The same bot standing at 150 yd is brought after 15 looks.
-    CatchUpState st2;
-    t = 1000u;
-    for (int i = 0; i < kCatchUpStrikes; ++i, t += kCatchUpCheckMs)
-        brought = CatchUpUpdate(st2, true, false, 150.f, 0.f, t);
-    CHECK(brought);
+    int at = -1;
+    // Walking in at 4 yd/s from 300 yd: a new best every look, never brought.
+    CHECK(!RunFarLooks([](int i) { return 300.f - 4.f * float(i); }, 40, at));
+    // Walking in slowly (0.5 yd/s, a new best every 4 s): still never brought.
+    CHECK(!RunFarLooks([](int i) { return 300.f - 0.5f * float(i); }, 40, at));
+    // Standing at 150 yd: brought at the 15th look.
+    CHECK(RunFarLooks([](int) { return 150.f; }, 40, at));
+    CHECK(at == kCatchUpStrikes - 1);
+    // Jittering behind a wall, 150 and 147 swapping every 5 s: only the first dip counts as closing, then it is brought.
+    CHECK(RunFarLooks([](int i) { return (i / 5) % 2 ? 147.f : 150.f; }, 60, at));
+    CHECK(at > 0 && at < 40);
+    // The same with a 1 s swing.
+    CHECK(RunFarLooks([](int i) { return i % 2 ? 147.f : 150.f; }, 60, at));
+    // Falling behind (growing gap): brought.
+    CHECK(RunFarLooks([](int i) { return 150.f + float(i); }, 60, at));
 }
 
 static void TestProbeNeedsAReason()
@@ -289,7 +300,9 @@ static void TestProbeNeedsAReason()
     CHECK(OwnerProbeWanted(20.f, -6.f, false));     // or below him
     CHECK(!OwnerProbeWanted(20.f, 1.f, false));     // far but on the same level: the plain follow is fine
     CHECK(!OwnerProbeWanted(5.f, 6.f, false));      // close
-    CHECK(OwnerProbeWanted(5.f, 0.f, true));        // its own last plain move failed
+    CHECK(OwnerProbeWanted(20.f, 0.f, true));       // its own last plain move failed, and he is away
+    CHECK(!OwnerProbeWanted(5.f, 0.f, true));       // an old failure while he is close is no reason
+    CHECK(!OwnerProbeWanted(5.f, 6.f, true));
 }
 
 static void TestRouteMissing()
