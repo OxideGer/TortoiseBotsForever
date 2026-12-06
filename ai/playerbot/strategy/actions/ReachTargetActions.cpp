@@ -20,8 +20,8 @@ bool StandPullPointSees(Player* bot, Unit* target, float x, float y, float z)
 }
 
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
-// the first kStandPullTankComeMs of the fight, is held): true when held, and then a chase of THIS target under way ends (the
-// tank stands where it is; a dodge, a follow or a run walk is left alone). `facts` already holds the leash's tank read.
+// the whole fight, is held; one on another member past kStandPullTankPickupYd too): true when held, and then a chase of THIS target
+// under way ends (the tank stands where it is; a dodge, a follow or a run walk is left alone). `facts` already holds the leash's tank read.
 bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leash, ai::StandPullReachFacts& facts)
 {
     facts.tx = target->GetPositionX();

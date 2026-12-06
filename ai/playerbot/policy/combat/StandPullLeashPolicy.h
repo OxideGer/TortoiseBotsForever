@@ -26,8 +26,10 @@
 //   movement goes on); a member past the leash is walked back to its edge, by its reach and, when its target is in range
 //   and it never reaches, by the per-tick walk back (StandPullLeashWalkBack). The tank is not leashed: it has to pick up
 //   what hits another member, and its own shot walk (DME 12-08: 11.9 yd off the stand) does not end the leash (kStandPullTankRoamYd);
-//   its reach (StandPullTankReach) is held while the unit it would walk to stands past the chase edge, for kStandPullTankComeMs of the
-//   fight, so the pulled pack comes to the stand (DME 12-08/12-09: the tank fought 12-13.5 yd off it).
+//   its reach (StandPullTankReach) is held for the whole fight while the unit it would walk to stands past the chase edge (a unit on
+//   another member: past kStandPullTankPickupYd), so the pulled pack comes to the stand (DME 12-08/12-09: the tank fought 12-13.5 yd
+//   off it; 12-06 dme-10b: it left the stand once a 10 s window ended). The lead bot's own pullback run is no roam: only
+//   kStandPullRoamGraceMs of it past kStandPullTankRoamYd ends the leash.
 //   A unit attacking the party is reached from outside the leash only when the member cannot reach it from inside it (the
 //   leash plus its reach): DME 12-08 seq 25 the casters stood 13-17 yd out for the whole fight on the tank's target.
 //
@@ -42,7 +44,8 @@ namespace ai
     constexpr std::uint32_t kStandPullComeMs = 8000;      // the fight's time the pulled units have to come to the stand
     constexpr std::uint32_t kStandPullGatherMs = 10000;   // the pull waits at most this for the members to be at the stand
     constexpr float kStandPullTankRoamYd = 20.0f;         // the lead bot farther than this from the stand: that fight is not the stand's
-    constexpr std::uint32_t kStandPullTankComeMs = 10000; // the tank waits this long of the fight for a unit past the chase edge to come
+    constexpr float kStandPullTankPickupYd = 16.0f;       // the tank picks up a unit that is on another member within this of the stand, never past it
+    constexpr std::uint32_t kStandPullRoamGraceMs = 15000; // the lead bot may be past kStandPullTankRoamYd this long (its own pullback run) before the leash goes
 
     // The leash a run member's own AI reads (TortoiseBots::run::StandLeashOfMember). on: the member's run is in the fight
     // a stand-pull row's pullback from the stand opened; fightMs: how long that fight has run.
@@ -150,23 +153,24 @@ namespace ai
     }
 
     // The tank's reach toward a hostile in the leash's fight (#949 dme-9: the tank walked 13.5 yd off the stand toward the pulled
-    // treant at both stands and fought there, 12 yd off at the second). The tank is no member to walk back, and it must pick up
-    // what hits another member, but a unit that is not on anyone else comes to it: Free for a unit attacking another member of
-    // the party, a unit within the chase edge (kStandPullChaseYd) of the stand, and once the fight has run
-    // kStandPullTankComeMs (a caster that stays out of range, a unit that did not come); else Hold: no walk, and the caller ends
-    // a chase of THIS target under way. `targetHitsParty` here is a victim other than the tank itself. A ranged unit that
-    // attacks the tank from more than kStandPullChaseYd off the stand is held too, up to kStandPullTankComeMs, by design (the
-    // tank's ranged shot, its taunt and its target switch still run; only its walk toward the unit waits).
+    // treant at both stands and fought there, 12 yd off at the second; dme-10b: the 10 s hold ended and the tank walked 22.6 yd
+    // out, 17.5 yd at seq 25). The tank is no member to walk back, and it must pick up what hits another member, but a unit
+    // that is not on anyone else comes to it: for the WHOLE fight Free for a unit within the chase edge (kStandPullChaseYd) of
+    // the stand and for one attacking another member of the party within kStandPullTankPickupYd; else Hold: no walk, and the
+    // caller ends a chase of THIS target under way. `targetHitsParty` here is a victim other than the tank itself. A ranged unit
+    // that attacks the tank from more than kStandPullChaseYd off the stand is held too, by design (the tank's ranged shot, its
+    // taunt and its target switch still run; only its walk toward the unit waits: the party's ranged members reach it from the
+    // stand's edge, and a unit that never comes ends its fight by evading).
     inline StandPullReach StandPullTankReach(StandPullLeash const& l, StandPullReachFacts const& r)
     {
         if (!l.on)
             return StandPullReach::Free;
-        if (r.targetHitsParty)
-            return StandPullReach::Free;
-        if (l.fightMs >= kStandPullTankComeMs)
-            return StandPullReach::Free;
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
         if (target <= kStandPullChaseYd)
+            return StandPullReach::Free;
+        // A unit on another member is picked up, but only from the part of the room the pack came to (dme-10b seq 25 pull #2:
+        // the tank followed a unit on a member out of the stand and the party after it).
+        if (r.targetHitsParty && target <= kStandPullTankPickupYd)
             return StandPullReach::Free;
         return StandPullReach::Hold;
     }

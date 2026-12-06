@@ -37439,7 +37439,20 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     CHECK(StandLeashFor(off).on);
     Facts dragged = fight;
     dragged.leadX += ai::kStandPullTankRoamYd + 1.0f;
+    // #949 dme-10b: the lead bot's own pullback run (seq 25: 34.5 yd out in 6 s, back at the stand in 3 s more) is no roam: the
+    // leash waits kStandPullRoamGraceMs of the lead bot past the roam edge before it goes. Fail-before (7d4e49643): one
+    // tick past kStandPullTankRoamYd dropped it, and the whole fight ran with no leash (the tank 12-17 yd off, the mage 30).
     StandLeashTick(off, dragged, kTickMs);
+    CHECK(StandLeashFor(off).on);
+    for (std::uint32_t ms = kTickMs; ms + kTickMs < ai::kStandPullRoamGraceMs; ms += kTickMs)
+        StandLeashTick(off, dragged, kTickMs);
+    CHECK(StandLeashFor(off).on);
+    StandLeashTick(off, fight, kTickMs); // back inside the roam edge: the grace starts over
+    for (std::uint32_t ms = kTickMs; ms + kTickMs < ai::kStandPullRoamGraceMs; ms += kTickMs)
+        StandLeashTick(off, dragged, kTickMs);
+    CHECK(StandLeashFor(off).on);
+    for (std::uint32_t ms = 0; ms <= 2 * kTickMs; ms += kTickMs)
+        StandLeashTick(off, dragged, kTickMs); // dragged for the whole grace: that fight is not the stand's
     CHECK(!StandLeashFor(off).on);
     Run tankDead = armed;
     StandLeashTick(tankDead, fight, kTickMs);
@@ -37464,9 +37477,17 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     CHECK(!StandLeashFor(plain).on);
     Run offArm = Start(&plan, 1);
     Facts away = f;
-    away.leadX += 12.0f;
+    away.leadX += ai::kStandPullTankRoamYd + 1.0f;
     ArmStandLeash(offArm, away, true);
     CHECK(!offArm.standLeashOn);
+    // #949 dme-10b seq 25 pull #2: the lead bot stood 17.5 yd off the stand after the first fight and the re-pull went out
+    // from there: that is still the stand's fight (within kStandPullTankRoamYd, the edge StandLeashTick holds it to). Fail-before
+    // (7d4e49643): the leash armed only within kHoldReturnYd (8 yd): the pulled pack's fight had no leash.
+    Run offNear = Start(&plan, 1);
+    Facts nearAway = f;
+    nearAway.leadX += 17.5f;
+    ArmStandLeash(offNear, nearAway, true);
+    CHECK(offNear.standLeashOn);
     Run later = armed;
     ArmStandLeash(later, away, true); // a later pull of the row sent off the stand: that fight is not the stand's
     CHECK(!StandLeashFor(later).on);
@@ -37670,8 +37691,11 @@ static void TestStandPullLeashWalksMembersBack()
 
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd
 // from it) and 12 yd (seq 25: stand -132 -201, fight at -120 -204) off the stand and fought there. The leash held no
-// tank. The tank's reach is held while its target stands past the chase edge and nothing but the tank is on it, for
-// kStandPullTankComeMs of the fight. Fail-before (655de1b47): no StandPullTankReach (the tank was always free).
+// tank. dme-10b (12-06): the hold ended kStandPullTankComeMs (10 s) into the fight and the tank walked 22.6 yd out of the stand (seq 8,
+// ~24 s in, then the leash was gone with it) and 17.5 yd (seq 25). The tank's reach is held for the WHOLE fight while its
+// target stands past the chase edge and nothing but the tank is on it; a unit on another member is picked up within
+// kStandPullTankPickupYd of the stand. Fail-before (7d4e49643): the hold ended at kStandPullTankComeMs and a unit on a
+// member was reached from any distance.
 static void TestStandPullTankReachHoldsTheStand()
 {
     ai::StandPullLeash l;
@@ -37681,26 +37705,36 @@ static void TestStandPullTankReachHoldsTheStand()
     r.tankFighting = true;
     r.reachYd = 5.0f;
     r.tx = 19.2f; // seq 10: the treant 19.2 yd from the tank that stood on the stand
-    // Seq 10 / seq 25 numbers: the unit past the chase edge (10 yd) is no chase, to the end of the come time.
+    // Seq 10 / seq 25 numbers: the unit past the chase edge (10 yd) is no chase, from the first tick to the last of the fight.
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
     r.tx = 17.0f;
-    l.fightMs = ai::kStandPullTankComeMs - 1;
-    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
-    // ... then it is the tank's to reach (a caster that stays out of range, a unit that did not come).
-    l.fightMs = ai::kStandPullTankComeMs;
-    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    // A unit within the chase edge, or one attacking another member of the party, is the tank's at once.
+    for (std::uint32_t ms : {1u, 9999u, 10000u, 24000u, 66000u, 600000u})
+    {
+        l.fightMs = ms;
+        CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    }
+    // A unit within the chase edge is the tank's at once and at any time of the fight.
     l.fightMs = 0;
     r.tx = ai::kStandPullChaseYd;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
-    r.tx = 30.0f;
-    r.targetHitsParty = true;
+    l.fightMs = 66000;
     CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    // One attacking another member of the party is picked up within kStandPullTankPickupYd of the stand, never past it
+    // (seq 25 pull #2: the whole party followed a pack 31-54 yd out of the stand).
+    r.targetHitsParty = true;
+    r.tx = ai::kStandPullTankPickupYd;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    l.fightMs = 0;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Free);
+    r.tx = ai::kStandPullTankPickupYd + 1.0f;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
+    r.tx = 30.0f;
+    CHECK(ai::StandPullTankReach(l, r) == ai::StandPullReach::Hold);
     // No leash: nothing held.
     r.targetHitsParty = false;
     ai::StandPullLeash off;
     CHECK(ai::StandPullTankReach(off, r) == ai::StandPullReach::Free);
-    CHECK(ai::kStandPullTankComeMs == 10000);
+    CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd < ai::kStandPullTankRoamYd);
 }
 
 // #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
