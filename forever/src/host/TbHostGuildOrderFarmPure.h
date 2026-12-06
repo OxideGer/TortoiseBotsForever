@@ -13,7 +13,7 @@ namespace guild_order_farm
 // A node spawn point is live when its pool holds it spawned and it is not
 // waiting to respawn after a gather. Skin and drop points carry no spawn id
 // and always count as live: they are not node spots.
-inline bool FarmNodeLive(std::uint32_t spawnId, bool pooled, bool pooledSpawned,
+inline bool FarmNodeLive(std::uint64_t spawnId, bool pooled, bool pooledSpawned,
     std::int64_t respawnTime, std::int64_t now)
 {
     if (spawnId == 0)

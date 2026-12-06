@@ -71,7 +71,7 @@ struct FarmPoint
     float y = 0.0f;
     float z = 0.0f;
     // The gameobject spawn row of a herb or ore node; 0 for a creature point.
-    uint32_t spawnId = 0;
+    uint64_t spawnId = 0;
 };
 
 // One herb or ore node template: the item each loot row can yield and what
@@ -889,7 +889,7 @@ void BuildGuildOrderSourceIndex()
     std::unordered_set<uint32_t> const instanceAreas = InstanceAreaIds();
     uint32_t points = 0;
 
-    auto noteSpawn = [&](int32_t entry, AsyncGuidPosition& point, AreaTableEntry const* area, uint32_t spawnId) -> bool
+    auto noteSpawn = [&](int32_t entry, AsyncGuidPosition& point, AreaTableEntry const* area, uint64_t spawnId) -> bool
     {
         // ForeverCore's WorldPosition carries an AreaTable id (TerrainInfo::GetAreaId),
         // not the classic area *bit* a stored fish row uses.
