@@ -18,6 +18,30 @@ bool StandPullPointSees(Player* bot, Unit* target, float x, float y, float z)
     return bot->GetMap() && IsInLineOfSightCompat(bot->GetMap(), x, y, z + h, target->GetPositionX(), target->GetPositionY(),
         target->GetPositionZ() + h);
 }
+
+// The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
+// the first kStandPullTankComeMs of the fight, is held): true when held, and then a chase of THIS target under way ends (the
+// tank stands where it is; a dodge, a follow or a run walk is left alone). `facts` already holds the leash's tank read.
+bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leash, ai::StandPullReachFacts& facts)
+{
+    facts.tx = target->GetPositionX();
+    facts.ty = target->GetPositionY();
+    facts.tz = target->GetPositionZ();
+    Unit* const victim = target->GetVictim();
+    Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+    // Another member of the party: a unit on the tank itself is where the tank stands.
+    facts.targetHitsParty = victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner);
+    if (ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free)
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    return true;
+}
 }
 
 int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz)
@@ -33,26 +57,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
         return 0;
     leash.on = true;
     if (tank)
-    {
-        // The tank picks up what hits another member and goes for a unit past the chase edge once it did not come
-        // (StandPullTankReach); a unit within the chase edge is its to chase as before. Held: a chase of this target ends.
-        facts.tx = target->GetPositionX();
-        facts.ty = target->GetPositionY();
-        facts.tz = target->GetPositionZ();
-        Unit* const tankVictim = target->GetVictim();
-        Player* const tankVictimOwner = tankVictim ? tankVictim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
-        facts.targetHitsParty = tankVictimOwner && tankVictimOwner != bot && bot->IsInSameRaidWith(tankVictimOwner);
-        if (StandPullTankReach(leash, facts) == StandPullReach::Free)
-            return 0;
-        MotionMaster& tankMm = *bot->GetMotionMaster();
-        if (tankMm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
-        {
-            tankMm.Clear();
-            tankMm.Clear(MOTION_SLOT_DEFAULT);
-            tankMm.MoveIdle();
-        }
-        return 1;
-    }
+        return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;
     facts.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
     facts.bx = bot->GetPositionX();
     facts.by = bot->GetPositionY();
@@ -108,8 +113,28 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
 
 bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
-    if (!ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() || PlayerbotAI::IsTank(bot, true))
+    if (!ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat())
         return false;
+    if (PlayerbotAI::IsTank(bot, true))
+    {
+        // The tank is never walked back, but a chase it already runs (a unit inside the chase edge that then moved off, the
+        // tank staying in melee reach so its reach never asks again) ends once the unit stands past the edge (#949 review).
+        MotionMaster& mm = *bot->GetMotionMaster();
+        Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
+        if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased))
+        {
+            StandPullLeash tankLeash;
+            StandPullReachFacts tankFacts;
+            uint64_t tankTank = 0;
+            if (TortoiseBots::run::StandLeashOfMember(bot, tankLeash.x, tankLeash.y, tankLeash.z, tankLeash.fightMs,
+                    tankFacts.tankFighting, tankTank))
+            {
+                tankLeash.on = true;
+                StandPullTankHeld(bot, chased, tankLeash, tankFacts);
+            }
+        }
+        return false;
+    }
     StandPullLeash leash;
     StandPullSuperviseFacts facts;
     uint64_t tankTarget = 0;

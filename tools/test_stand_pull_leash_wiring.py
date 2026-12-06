@@ -55,9 +55,19 @@ class StandPullLeashWiringTest(unittest.TestCase):
     def test_tank_reach_is_held_by_the_leash(self):
         # #949 dme-9: the tank is no longer exempt from the leash's reach hook: its own rule (StandPullTankReach) decides.
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
-        self.assertIn("StandPullTankReach(leash, facts) == StandPullReach::Free", fn)
-        self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankReach("))
-        self.assertIn("tankVictimOwner != bot", fn)  # a unit on the tank itself is not 'hitting another member'
+        self.assertIn("StandPullTankHeld(bot, target, leash, facts)", fn)
+        self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
+        helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
+        self.assertIn("ai::StandPullTankReach(leash, facts) == ai::StandPullReach::Free", helper)
+        self.assertIn("victimOwner != bot", helper)  # a unit on the tank itself is not 'hitting another member'
+
+    def test_supervision_ends_a_tank_chase_past_the_edge(self):
+        # #949 dme-9 review: a chase the tank already runs (it stays in melee reach, so its reach never asks again) ends too.
+        fn = body(REACH, "bool ai::StandPullLeashSupervise(")
+        tank = fn.index("PlayerbotAI::IsTank(bot, true)")
+        self.assertLess(tank, fn.index("StandPullLeashWalkBack("))
+        self.assertIn("StandPullTankHeld(bot, chased", fn[tank:fn.index("StandPullLeashWalkBack(")])
+        self.assertIn("return false;", fn[tank:fn.index("StandPullLeashWalkBack(")])  # the tank is still never walked
 
     def test_defence_hold_needs_a_point_that_sees_the_unit(self):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")

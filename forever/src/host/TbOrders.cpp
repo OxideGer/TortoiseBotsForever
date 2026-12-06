@@ -557,7 +557,8 @@ run::RunRec* RunOf(Player* bot)
 // #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
 // tick of the fight the row's pullback from the stand opened. The reach actions alone left a member whose target was in range
 // where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
-// (it picks up what hits the party), and a member that must go out to reach a unit is left to its own reach.
+// (it picks up what hits the party; only a chase of a unit past the chase edge that is on nobody else ends), and a member that
+// must go out to reach a unit is left to its own reach.
 void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
 {
     float wx = 0.0f, wy = 0.0f, wz = 0.0f;
