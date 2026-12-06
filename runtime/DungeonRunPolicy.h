@@ -7924,6 +7924,9 @@ inline void NextStep(Run& r, const std::string& note)
     r.wipeReturnOwed = false;
     r.wipeReturnDue = false;
     r.pendingMissing = 0;
+    // #940: the loot fight-cut marker belongs to the step it was set in: a step done by any route drops it, so a later
+    // return to that step (a wipe go-back) does not name a fight of the earlier visit in its note.
+    r.lootFightCutStep = static_cast<std::size_t>(-1);
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
     r.unreachableMovePauses = 0; // a step done: a later return to it (a wipe go-back) starts its count over
     r.unreachableMovePaused = false;

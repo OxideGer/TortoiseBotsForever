@@ -5050,6 +5050,7 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     Tick(r, f);
     CHECK(r.state == State::Running && r.step == 1);
     CHECK(r.note.find("open already after the fight its opening started") != std::string::npos);
+    CHECK(r.lootFightCutStep == static_cast<std::size_t>(-1)); // the step done dropped its marker
 
     // Never cut by a fight in this step (round 3, zf-3 step 150: the order opened the grave and its act began again
     // before the dead engaged, so the first answer is already "already open"): a step with no item is done too.
