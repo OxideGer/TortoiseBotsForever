@@ -115,7 +115,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 855 | 338 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 856 | 338 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -156,6 +156,17 @@ minimum 52 %): the held priest trailed the tank onto the pulled sludge's path 13
 north-east to 16.6 yd from group 7 and 13.5 yd from group 8 (seven sludges woke), and the tank at 4-39 % health then ran onto
 group 10's vines (2.8 yd). That is run behaviour (issue #945), not a row: the stand 953 -292 stays (22.6 yd from group 11, 39.4
 yd from group 7), and flag 8192 would not hold the party on the Forever host (the run reads no tank shot range there).
+Live run 5 (PR #935 at 831310271: 0 deaths, steps 0-30) passed group 12 from the stand and the neck groups, but the step 23 fight
+engaged group 12 and group 14's three 12220 vines (921.98 -335.18, 915.16 -341.19, 915.77 -335.57), 16.0 / 21.5 / 17.8 yd from the
+stand 913.1 -319.8 (nearest member 10.6 yd from them), and the vine pull at step 16 took the Celebrian Dryad 11793 with it. Group 12
+(926.7 -312.4) is 23.2 yd from the nearest vine and 15.5 yd from the stand; the navmesh floor that reaches group 12 without passing
+it is the one south of the pool (the way to its north-east side runs past the pack itself), so no stand keeps its pull 22 yd (the
+wake ring of a level 48 creature) from the vines. Group 14 is therefore pulled first, from the same stand (`pull group 14`, the
+old row and unit rows moved before group 12), and the `pull stand` row is repeated before group 12 so the party gathers again
+(leg 0: 50 steps, 25 pulls, 95 unit rows). The dryad is group 13's patroller (spawn 906.332 -335.134, path 800541290, lap through
+894.6 -281.2 and 893.1 -281.4, 4.9-7 yd from the vines): its unit row is now a `patrol` row of `pull vines west` and leaves group 13,
+which keeps the one dryad that never moves (904.478 -335.754, 11.3 yd from the nearest vine: it may join the vine fight, and its pull
+then finds the pack gone). Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

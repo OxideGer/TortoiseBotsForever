@@ -769,6 +769,16 @@ POOL_RIM_WET = [(906.5, -300.6, -53.6), (905.5, -300.9, -53.5), (907.1, -298.8, 
 WEST_VINES_COMMENT = 'pull vines west'
 WEST_VINES = [(887.305, -278.695, -45.845), (889.728, -282.184, -45.845), (888.269, -275.058, -45.714)]
 WEST_VINES_WAKE = 22.0  # 20 yd plus the levels a level-48 creature stands above a level-46 party
+# The Celebrian Dryad 11793 that joined the west vines fight in live run 5 (2 x 11793 + 2 x 12220): group 13's patroller (spawn guid
+# 20054129, path 800541290, lap through 894.6 -281.2 and 893.1 -281.4, 5-7 yd from the vines). It is a 'patrol' unit row of the vines
+# step, not of group 13's.
+WEST_DRYAD = (906.332, -335.134, -49.578)
+WEST_DRYAD_PATH = '800541290'
+WEST_DRYAD_REACH = 8.0  # the lap's waypoints pass this close to a vine
+# Group 14 (three 12220 vines, 16-21.5 yd from the group 12 stand) and group 12 (23.2 yd from the nearest vine): live run 5 pulled
+# group 12 from the stand 913.1 -319.8 and group 14 woke with it (nearest member 10.6 yd from the vines). No stand keeps group
+# 12's pull clear of them, so group 14 is pulled first, from the same stand, and the stand is repeated before group 12.
+GROUP12_STAND = (913.1, -319.8, -48.3)
 
 
 def _maraudon_west_vines_errors(new_steps, by_new, skip_pos):
@@ -802,6 +812,37 @@ def _maraudon_west_vines_errors(new_steps, by_new, skip_pos):
                 errors.append(f'leg 0 seq {k} ({m["comment"]}) before the west vines pull is {near:.1f} yd from a vine')
     if min(math.dist(p, sp) for sp in skip_pos) < 25.0:
         errors.append('the west vines pull is within 25 yd of a skipped sludge')
+    return errors
+
+
+def _maraudon_group14_errors(new_steps, by_new):
+    """Group 14 (three 12220 vines) is pulled before group 12, each from a 'pull stand' at GROUP12_STAND, with the stand row
+    right before each pull; group 13 is pulled after group 12 and no longer names the dryad patroller; the dryad's lap passes
+    WEST_DRYAD_REACH yd or less from a west vine (the data the patrol row stands on)."""
+    errors = []
+    q = {}
+    for name in ('pull group 14', 'pull group 12', 'pull group 13', WEST_VINES_COMMENT):
+        found = [k for k, s in new_steps.items() if str(s['comment']) == name]
+        if len(found) != 1:
+            return [f'{len(found)} rows named {name}, not one']
+        q[name] = found[0]
+    if not q[WEST_VINES_COMMENT] < q['pull group 14'] < q['pull group 12'] < q['pull group 13']:
+        errors.append('the pulls are not in the order west vines, group 14, group 12, group 13 (group 12\'s pull must not '
+                      'wake group 14: live run 5)')
+    for name in ('pull group 14', 'pull group 12'):
+        stand = new_steps.get(q[name] - 1, {})
+        if stand.get('kind') != 'move' or str(stand.get('comment')) != 'pull stand' or \
+                math.dist((float(stand['x']), float(stand['y']), float(stand['z'])), GROUP12_STAND) > 0.05:
+            errors.append(f'{name} has no pull stand at {GROUP12_STAND[:2]} right before it')
+    if q['pull group 12'] != q['pull group 14'] + 2:
+        errors.append('the stand is not repeated between pull group 14 and pull group 12')
+    if sorted(int(u['entry']) for u in by_new.get(q['pull group 13'], [])) != [11793]:
+        errors.append('pull group 13 is not the one idle dryad (the patroller is a west vines unit row)')
+    path = os.path.join(ROOT, 'data', 'plans', 'paths-map349.tsv')
+    nodes = [(float(c[2]), float(c[3])) for c in (ln.split('\t') for ln in open(path, encoding='utf-8') if not ln.startswith('#'))
+             if len(c) >= 5 and c[0] == WEST_DRYAD_PATH]
+    if not nodes or min(math.dist(n, v[:2]) for n in nodes for v in WEST_VINES) > WEST_DRYAD_REACH:
+        errors.append(f'path {WEST_DRYAD_PATH} no longer passes within {WEST_DRYAD_REACH} yd of a west vine')
     return errors
 
 
@@ -852,7 +893,10 @@ def test_maraudon_orange_sludge_fix():
     each pull's radius holds its own units and no other step's; the unit rows are the old ones; no leg-0 move-to-move hop is
     over 60 yd; the plan row (kill_first) stays; the migration replays twice over the old rows with the same result.
     Live run 3 walked onto three Constrictor Vines 12220 that no pull row named, 7.5 yd from the west bypass point 895.5 -277.3:
-    they are a pull of their own (WEST_VINES) after the second bypass point, 22 yd or more from every move before it."""
+    they are a pull of their own (WEST_VINES) after the second bypass point, 22 yd or more from every move before it, and the
+    dryad patroller that joined them is a 'patrol' unit row of that step (WEST_DRYAD), no longer group 13's.
+    Live run 5 woke group 14 (three 12220 vines 16-21.5 yd from the group 12 stand) with the group 12 pull: group 14 is now pulled
+    first from the same stand, the stand is repeated before group 12 (_maraudon_group14_errors)."""
     import sqlite3
     path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGE_FIX)
     old_path = os.path.join(ROOT, 'sql', 'world', MARAUDON_PLAN)
@@ -905,6 +949,12 @@ def test_maraudon_orange_sludge_fix():
     old_by_comment = {}
     for u in old_units:
         old_by_comment.setdefault(str(old_steps[int(u['seq'])]['comment']), []).append(unit_key(u))
+    # The dryad patroller leaves group 13's row for the west vines step (it is the same creature, role 'pack' there).
+    dryad_key = (11793,) + tuple(round(c, 3) for c in WEST_DRYAD) + ('pack',)
+    if dryad_key not in old_by_comment.get('pull group 13', []):
+        errors.append('the old group 13 row no longer names the dryad patroller (the test expects to move it)')
+    else:
+        old_by_comment['pull group 13'].remove(dryad_key)
     by_new = {}
     for u in new_units:
         by_new.setdefault(int(u['seq']), []).append(u)
@@ -915,8 +965,9 @@ def test_maraudon_orange_sludge_fix():
         if q not in new_steps:
             errors.append(f'unit rows on a leg 0 seq {q} with no step')
         elif new_steps[q]['kind'] == 'pull' and str(new_steps[q]['comment']) == WEST_VINES_COMMENT:
-            if sorted(unit_key(u) for u in us) != sorted((12220, x, y, z, 'pack') for x, y, z in WEST_VINES):
-                errors.append(f'leg 0 seq {q} ({WEST_VINES_COMMENT}): the units are not the three west vines')
+            want = [(12220, x, y, z, 'pack') for x, y, z in WEST_VINES] + [(11793,) + WEST_DRYAD + ('patrol',)]
+            if sorted(unit_key(u) for u in us) != sorted(want):
+                errors.append(f'leg 0 seq {q} ({WEST_VINES_COMMENT}): the units are not the three west vines and the dryad patrol')
         elif new_steps[q]['kind'] == 'pull':
             if sorted(unit_key(u) for u in us) != sorted(old_by_comment.get(str(new_steps[q]['comment']), [])):
                 errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
@@ -930,9 +981,11 @@ def test_maraudon_orange_sludge_fix():
     # The old leg 0 less the four skipped pull rows, plus fifteen new moves: three stands (groups 6, 11 and 12), seven bypass moves
     # and five route points (the entrance split and the way to the stands).
     # And one new pull: the west vines.
-    if len(new_steps) != len(old_steps) - len(skip_comments) + 16 or len(added) != 15:
+    # And one more stand: the group 12 stand is repeated after the group 14 pull.
+    if len(new_steps) != len(old_steps) - len(skip_comments) + 17 or len(added) != 16:
         errors.append(f'{len(new_steps)} steps from {len(old_steps)} less {len(skip_comments)} skipped pulls, {len(added)} of the new rows '
-                      'are new moves (want 15 added and the west vines pull, 49 steps)')
+                      'are new moves (want 16 added and the west vines pull, 50 steps)')
+    errors.extend(_maraudon_group14_errors(new_steps, by_new))
     errors.extend(_maraudon_west_vines_errors(new_steps, by_new, skip_pos))
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
@@ -1010,10 +1063,10 @@ def test_maraudon_orange_sludge_fix():
                 break
             bypass.append(q)
         after = new_steps.get(keys[1] + 2 + len(bypass), {}).get('comment')
-        stand12 = new_steps.get(keys[1] + 3 + len(bypass), {})
-        if len(bypass) != 7 or after != 'pull stand' or stand12.get('comment') != 'pull group 12':
-            errors.append(f'{len(bypass)} bypass moves after pull group 11, then {after}, then {stand12.get("comment")} '
-                          '(want seven with the west vines pull after the second, a pull stand, then pull group 12)')
+        pull14 = new_steps.get(keys[1] + 3 + len(bypass), {}).get('comment')
+        if len(bypass) != 7 or after != 'pull stand' or pull14 != 'pull group 14':
+            errors.append(f'{len(bypass)} bypass moves after pull group 11, then {after}, then {pull14} '
+                          '(want seven with the west vines pull after the second, a pull stand, then pull group 14)')
         for q in bypass:
             near = min(math.dist(pos(new_steps[q]), p) for p in skip_pos)
             if near < 25.0:
