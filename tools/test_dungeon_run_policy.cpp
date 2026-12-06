@@ -37056,6 +37056,27 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
         CHECK(ms == 2 * kPatrolPullCycleMs + kTickMs);
         CHECK(Has(r.note, "pulling 11368 0x0000000000000044 where it walks"));
     }
+    // #942 r10 L1/L2 (settled: the lead's rule is that static units go to the plain pull): a static unit of the pack out of
+    // shot (Forever-shaped facts: the stand keys off, no sight asked out of the shot) is no wait at the stand. One tick
+    // names it ("not waiting for units that walk no patrol"), then the row's plain pull goes out on it from the stand,
+    // as on a seen row (TestPatrolStandPullForeverShapedFacts); no pause.
+    {
+        Facts stat = f;
+        stat.pullStand = false;
+        stat.standClearance = false;
+        stat.standDiscipline = false;
+        stat.leadShotYd = 30.0f;
+        UnitFact u = PatrolUnit(9, 14750, 40.0f, 100, false);
+        u.patrols = false;
+        stat.units = {u};
+        stat.standPatrols.clear();
+        Run r = Start(&plan, 1);
+        CHECK(Tick(r, stat).empty());
+        CHECK(r.state == State::Running && r.step == 1 && Has(r.note, "not waiting for units that walk no patrol"));
+        std::uint32_t waited = 0;
+        CHECK(TickUntilOrder(r, stat, 5 * kTickMs, waited) == "pullback 9");
+        CHECK(r.state == State::Running && r.step == 1);
+    }
     // The lead bot off the stand (past kHoldReturnYd): the approach as before.
     {
         Facts off = f;
