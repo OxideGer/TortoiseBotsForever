@@ -36988,9 +36988,11 @@ static void TestStandPullLeashReach()
     CHECK(wx == ai::kStandPullHoldYd - ai::kStandPullEdgeMarginYd);
     // ... on its edge point already: held (no walk), its chase of the target ended by the caller.
     CHECK(LeashReach(l, false, 5, 22, spell) == StandPullReach::Hold);
-    // r3: at the edge with the target farther out: Hold (the chase of this target is ended). Fail-before (33c1c5832):
-    // the same verdict left the chase running.
-    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
+    // r3: on its edge point (5.5 yd, within the margin of the 5 yd point) with the target farther out: Hold, and the caller
+    // ends the chase of this target. The policy gave Hold here before too (33c1c5832); the chase end is in the glue
+    // (ReachTargetActions.cpp) and has no test. A member 1.5 yd past its point is moved onto it (r4).
+    CHECK(LeashReach(l, false, 5.5f, 22, spell) == StandPullReach::Hold);
+    CHECK(LeashReach(l, false, 6.5f, 22, spell, false, false, true, &wx) == StandPullReach::EdgeMove && wx == 5.0f);
     CHECK(LeashReach(l, false, 6.5f, 3, spell) == StandPullReach::Free); // a target inside the leash
     CHECK(LeashReach(l, false, 0, 40, spell) == StandPullReach::Hold);  // out of range from anywhere inside
     // M2: a member past the edge is walked back to it (1 yd inside, on its line to the stand), not stopped.
@@ -37010,16 +37012,30 @@ static void TestStandPullLeashReach()
     // ... M3: but the tank's own target 20 yd from the stand they reach (an unbounded chase), wherever the tank holds it.
     CHECK(LeashReach(l, true, 0, 20, melee, false, true) == StandPullReach::Free);
     CHECK(LeashReach(l, true, 14, 20, melee, false, true) == StandPullReach::Free);
-    CHECK(LeashReach(l, false, 6.5f, 20, spell, false, true) == StandPullReach::Hold); // casters shoot it from the stand
+    CHECK(LeashReach(l, false, 5.5f, 20, spell, false, true) == StandPullReach::Hold); // casters shoot it from the stand
     // The unit never came: after kStandPullComeMs melee step toward it to the 10 yd edge (a point move, 9 yd out);
     // casters still not.
     l.fightMs = ai::kStandPullComeMs;
     CHECK(LeashReach(l, true, 0, 22, melee, false, false, true, &wx) == StandPullReach::EdgeMove);
     CHECK(wx == ai::kStandPullChaseYd - ai::kStandPullEdgeMarginYd);
     CHECK(LeashReach(l, true, 9.5f, 22, melee) == StandPullReach::Hold);
-    CHECK(LeashReach(l, true, 10.5f, 22, melee) == StandPullReach::Hold);
+    CHECK(LeashReach(l, true, 10.5f, 22, melee, false, false, true, &wx) == StandPullReach::EdgeMove && wx == 9.0f);
     CHECK(LeashReach(l, true, 12, 22, melee) == StandPullReach::WalkBack);
-    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
+    CHECK(LeashReach(l, false, 5.5f, 22, spell) == StandPullReach::Hold);
+    // r4: a member on the far side of the ring is moved across to the target's edge point, never held where it stands
+    // (the hold tests the distance from the point it would go to, not from the stand). Fail-before (a57aa4872: Hold when
+    // the bot was within the margin of the edge, whichever side): melee at -9.5 yd after 8 s, target 22 yd out the
+    // other side; a caster at -5.5 yd, target 30 yd out (in spell range from the edge).
+    CHECK(LeashReach(l, true, -9.5f, 22, melee, false, false, true, &wx) == StandPullReach::EdgeMove);
+    CHECK(wx == ai::kStandPullChaseYd - ai::kStandPullEdgeMarginYd);
+    CHECK(LeashReach(l, false, -5.5f, 30, spell, false, false, true, &wx) == StandPullReach::EdgeMove);
+    CHECK(wx > 0.0f);
+    // ... but a far-side member that may not go for the target is still held: a target out of the caster's reach, and
+    // melee before the pack's wait is over.
+    CHECK(LeashReach(l, false, -5.5f, 40, spell) == StandPullReach::Hold);
+    l.fightMs = 0;
+    CHECK(LeashReach(l, true, -5.5f, 22, melee) == StandPullReach::Hold);
+    l.fightMs = ai::kStandPullComeMs;
     // No leash: nothing held.
     l.on = false;
     CHECK(LeashReach(l, false, 30, 60, spell) == StandPullReach::Free);

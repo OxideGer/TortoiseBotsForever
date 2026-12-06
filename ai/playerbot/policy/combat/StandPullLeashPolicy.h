@@ -83,8 +83,8 @@ namespace ai
     // point move to (wx, wy, wz), kStandPullEdgeMarginYd inside the edge on the stand's line to the target, never a
     // chase (a chase follows a fleeing or evading unit out past the edge).
     // Hold: the reach issues no walk, and the caller ends a chase of THIS target under way (nothing else is stopped:
-    // other movement goes on). A member inside whose target it may not go for, or one standing at the edge (within
-    // kStandPullEdgeMarginYd of it, or of its edge point).
+    // other movement goes on). A member inside whose target it may not go for, or one standing on its edge point
+    // (within kStandPullEdgeMarginYd of it); a member on the far side of the ring is moved across, not held.
     // WalkBack: a member more than kStandPullEdgeMarginYd past the edge (its chase of this target ended first) is walked
     // back to (wx, wy, wz), kStandPullEdgeMarginYd inside the edge on its line to the stand.
     inline StandPullReach StandPullLeashReach(StandPullLeash const& l, StandPullReachFacts const& r, float& wx, float& wy,
@@ -105,8 +105,6 @@ namespace ai
             wz = l.z + (r.bz - l.z) * k;
             return StandPullReach::WalkBack;
         }
-        if (bot >= limit - kStandPullEdgeMarginYd)
-            return StandPullReach::Hold;
         bool const goes = (r.melee && l.fightMs >= kStandPullComeMs) || target <= limit + r.reachYd;
         if (!goes)
             return StandPullReach::Hold;
