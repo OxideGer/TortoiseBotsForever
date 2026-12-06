@@ -9,6 +9,7 @@ namespace ai::tankface
 constexpr float kPi = 3.14159265358979323846f;
 constexpr unsigned kMaxHeld = 16;
 constexpr std::uint32_t kSettleMs = 4000;
+constexpr std::uint32_t kRetryMs = 3000;
 struct Point { float x = 0, y = 0; };
 inline Point Sub(Point a, Point b) { return {a.x-b.x, a.y-b.y}; }
 inline float Dot(Point a, Point b) { return a.x*b.x+a.y*b.y; }
@@ -25,6 +26,8 @@ struct Memory
     bool moved = false;
     std::uint32_t at = 0;
     int side = 0;
+    bool failed = false;
+    std::uint32_t failedAt = 0;
 };
 struct Choice { Point point; int side = 0; };
 inline Point Anchor(Facts const& f)
@@ -82,10 +85,20 @@ inline bool Safe(Facts const& f, Point p)
     }
     return true;
 }
+inline bool Ready(Memory const& memory, std::uint32_t now)
+{
+    return !(memory.moved && std::uint32_t(now-memory.at)<kSettleMs) &&
+        !(memory.failed && std::uint32_t(now-memory.failedAt)<kRetryMs);
+}
+inline void Failed(Memory& memory, std::uint32_t now)
+{
+    memory.failed = true;
+    memory.failedAt = now;
+}
 inline bool Candidates(Facts const& f, Memory const& memory, std::uint32_t now,
     std::array<Choice,3>& choices)
 {
-    if(!Needed(f) || (memory.moved && std::uint32_t(now-memory.at)<kSettleMs)) return false;
+    if(!Ready(memory, now) || !Needed(f)) return false;
     Point anchor=Anchor(f), party=Sub(f.party,anchor);
     float angle=std::atan2(party.y,party.x);
     float distance=std::max(Length(Sub(f.tank,anchor)),3.0f);

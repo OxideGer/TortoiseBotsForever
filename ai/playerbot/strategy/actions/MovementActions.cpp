@@ -5566,7 +5566,8 @@ struct TankFacingSnapshot
 bool ReadTankFacing(PlayerbotAI* ai, TankFacingSnapshot& snapshot)
 {
     Player* bot = ai->GetBot();
-    if (!ai->IsTank(bot) || !ai->HasStrategy("tank face", BotState::BOT_STATE_COMBAT) ||
+    if (!sPlayerbotAIConfig.tankFaceAway || ai->RunHoldActive() ||
+        !ai->IsTank(bot) || !ai->HasStrategy("tank face", BotState::BOT_STATE_COMBAT) ||
         ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT) ||
         ai->HasStrategy("wait for attack", BotState::BOT_STATE_COMBAT))
         return false;
@@ -5625,10 +5626,12 @@ bool ai::TankFaceAwayNeeded(PlayerbotAI* ai)
 bool TankFaceAwayAction::Execute(Event& event)
 {
     (void)event;
+    std::uint32_t const now = WorldTimer::getMSTime();
+    if (!tankface::Ready(facingMemory, now))
+        return false;
     TankFacingSnapshot snapshot;
     if (!ReadTankFacing(ai, snapshot))
         return false;
-    std::uint32_t const now = WorldTimer::getMSTime();
     std::array<tankface::Choice, 3> choices;
     if (!tankface::Candidates(snapshot.facts, facingMemory, now, choices))
         return false;
@@ -5653,6 +5656,7 @@ bool TankFaceAwayAction::Execute(Event& event)
             return true;
         }
     }
+    tankface::Failed(facingMemory, now);
     return false;
 }
 

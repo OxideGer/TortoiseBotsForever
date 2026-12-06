@@ -45,5 +45,13 @@ int main()
     assert(switched.side!=0);assert(Safe(f,switched.point));
     f.party.x=std::numeric_limits<float>::quiet_NaN();assert(!Needed(f));
     f.party={10,0};Moved(memory,0xfffffff0u,1);assert(!Pick(f,memory,20,switched));
+    memory={};Failed(memory,100);
+    assert(!Ready(memory,100));assert(!Ready(memory,3099));assert(Ready(memory,3100));
+    assert(!Pick(f,memory,3099,switched));assert(Pick(f,memory,3100,switched));
+    // Failure preserves the previous flank preference and survives clock wrap.
+    Moved(memory,10,1);Failed(memory,5000);assert(memory.side==1 && memory.at==10);
+    assert(!Ready(memory,7999));assert(Ready(memory,8000));
+    memory={};Failed(memory,0xfffffff0u);assert(!Ready(memory,20));assert(Ready(memory,3000));
+    Moved(memory,3000,-1);assert(!memory.failed);
     std::cout<<"tank-facing policy: PASS\n";
 }

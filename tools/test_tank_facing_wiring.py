@@ -16,10 +16,12 @@ class TankFacing(unittest.TestCase):
 #include <cassert>
 using uint32=unsigned;constexpr int LINEOFSIGHT_ALL_CHECKS=0;
 struct Event{};struct Group{};
+unsigned reads=0, rays=0;
+struct Config {bool tankFaceAway=true;} sPlayerbotAIConfig;
 struct Unit {float x=0,y=0,z=0;bool alive=true,moving=false;Unit* victim=nullptr;void* map=(void*)1;
  float GetPositionX(){return x;}float GetPositionY(){return y;}float GetPositionZ(){return z;}
  bool IsCreature(){return true;}Unit* GetVictim(){return victim;}bool isMoving(){return moving;}
- void* GetMap(){return map;}bool IsWithinLOS(float,float,float,int){return true;}
+ void* GetMap(){return map;}bool IsWithinLOS(float,float,float,int){++rays;return true;}
 };
 struct Player:Unit {Group group;std::set<Unit*> attackers;
  Group* GetGroup(){return &group;}auto& getAttackers(){return attackers;}
@@ -30,7 +32,7 @@ struct Player:Unit {Group group;std::set<Unit*> attackers;
 Unit* current;Player tank,member;Unit first,second;
 struct Value {Unit* Get(){return current;}};struct Context {Value value;template<class T>Value* GetValue(char const*){return &value;}};
 namespace BotState {constexpr int BOT_STATE_COMBAT=0;}
-struct PlayerbotAI {bool stay=false;Context context;Player* GetBot(){return &tank;}bool IsTank(Player*){return true;}
+struct PlayerbotAI {bool stay=false,runHold=false;bool RunHoldActive(){return runHold;}Context context;Player* GetBot(){++reads;return &tank;}bool IsTank(Player*){return true;}
  bool HasStrategy(char const* s,int){return std::string(s)=="tank face"||(stay&&std::string(s)=="stay");}
  Context* GetAiObjectContext(){return &context;}
 };
@@ -56,6 +58,16 @@ int main(){
  now=4200;assert(action.Execute(event));assert(action.moves==2);
  // Endpoint resolution cannot undo the geometric safety checks.
  now=9000;clipped=true;assert(!action.Execute(event));clipped=false;
+ unsigned beforeReads=reads,beforeRays=rays;
+ current=&first;now=11999;assert(!action.Execute(event));
+ assert(reads==beforeReads && rays==beforeRays); // backoff precedes host snapshot and LOS
+ now=12000;assert(action.Execute(event));assert(rays>beforeRays);
+ now=17000;
+ // A run stand is authoritative even with no combat stay strategy.
+ brain.runHold=true;assert(!TankFaceAwayNeeded(&brain));assert(!action.Execute(event));brain.runHold=false;
+ sPlayerbotAIConfig.tankFaceAway=false;assert(!TankFaceAwayNeeded(&brain));assert(!action.Execute(event));
+ sPlayerbotAIConfig.tankFaceAway=true;assert(TankFaceAwayNeeded(&brain));
+ current=&second;
  brain.stay=true;assert(!TankFaceAwayNeeded(&brain));assert(!action.Execute(event));brain.stay=false;
  second.victim=&member;assert(!action.Execute(event));second.victim=&tank;
  first.moving=true;assert(!action.Execute(event));first.moving=false;

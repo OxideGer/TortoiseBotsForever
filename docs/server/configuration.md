@@ -38,6 +38,8 @@ Most settings load once at startup and need a full server restart. `.reload conf
 
 `.reload config` never starts a pool reset; `TortoiseBots.Pool.Reset` is read at startup only.
 
+`AiPlayerbot.TankFaceAway = 1` enables the generic tank-facing sidestep. Set it to `0` and restart to disable it without removing tank strategies. Dungeon-run holds/stands always suppress the sidestep.
+
 ## First start
 
 A fresh install of the engine build (`TORTOISEBOTS_SLICE1=ON`) is populated: the module, the pool and the battleground fill ship on, so pool bots are created and logged in on the first start and the dungeon finder can fill. The three population services stay behind their switches, so an admin can turn any of them off; the engine's `aiplayerbot.conf` keys need a restart.
