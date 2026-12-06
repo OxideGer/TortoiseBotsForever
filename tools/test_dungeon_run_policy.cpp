@@ -52893,7 +52893,7 @@ static void TestFightCeilingWaitsForAMemberWalkingBack()
     std::uint32_t s = 0;
     for (; s < 300 && r.state == State::Running; ++s)
         Tick(r, WalkerFightFacts(true, 600000));
-    CHECK(r.state == State::Running && r.fightMs == 0 && r.fightWalkerMs >= 299000);
+    CHECK(r.state == State::Running && r.fightMs >= 300000 && r.fightWalkerMs >= 299000); // fightMs runs on; only the ceiling's own clock waits
     // He arrives: the clock runs from where it stood and the ceiling pauses 180 s later (the progress window shows no loss).
     r.waitFor.clear();
     for (s = 0; s < 400 && r.state == State::Running; ++s)
@@ -52930,6 +52930,47 @@ static void TestFightCeilingWaitsForAMemberWalkingBack()
     for (s = 0; s < 400 && d.state == State::Running; ++s)
         Tick(d, WalkerFightFacts(false, 600000));
     CHECK(d.state == State::Paused && d.ceilingPaused && s >= 180 && s <= 185);
+}
+
+// #921 review r1, M1: the walker allowance is the progress ceiling's alone. fightMs stays the shared clock (the wipe level's
+// stop and regroup, the raid guard's re-arm, the boss and hold caps), so:
+// (a) a party at the wipe level with one revived walker still away regroups at the ceiling on time,
+// (b) a raid's ceiling does not wait for a walker either,
+// (c) the 5-man ceiling is extended by the walker's time, up to the bound (TestFightCeilingWaitsForAMemberWalkingBack).
+static void TestWalkerAwayKeepsTheWipeLevelRegroupOnTime()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1}), Step(PlanStepKind::Move, 60)};
+    Run r = Start(&plan);
+    r.waitFor.insert("Healy");
+    std::uint32_t s = 0;
+    for (; s < 400 && !r.regroup && r.state == State::Running; ++s)
+    {
+        Facts f = WalkerFightFacts(true, 600000);
+        f.dead = kWipeDead; // three of five down: a wipe, one of the living walking back from the graveyard
+        f.alive = 2;
+        Tick(r, f);
+    }
+    CHECK(r.regroup && r.state == State::Running && s >= 180 && s <= 185);
+    CHECK(r.note.find("dead and the fight went past 180 s") != std::string::npos);
+    CHECK(r.fightWalkerMs == 0); // no allowance at the wipe level
+}
+
+static void TestWalkerAwayInARaidKeepsTheCeiling()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {1})};
+    Run r = Start(&plan);
+    r.waitFor.insert("Healy");
+    std::uint32_t s = 0;
+    for (; s < 1000 && r.state == State::Running; ++s)
+    {
+        Facts f = WalkerFightFacts(true, 600000);
+        f.raid.on = true;
+        Tick(r, f);
+    }
+    CHECK(r.state == State::Paused && r.ceilingPaused && s >= 180 && s <= 185);
+    CHECK(r.fightWalkerMs == 0);
 }
 
 // #930 (Maraudon, first run): after a graveyard release the party fought trash on its way back and stood 280 yd off the step's
@@ -53089,6 +53130,109 @@ static void TestDriftWalkBackInTheTick()
     for (int i = 0; i < 80 && o.state == State::Running; ++i)
         Tick(o, g);
     CHECK(o.driftWalkBacks == 0 && !o.driftArmed);
+}
+
+// #921 review r1, M2 and L1/L2: the party's walk back through the real tick. A party that fell mid-way on a long leg and stands
+// resting there is on its way (the segment from the last reached point to the step's point), and a rest, a gather, a pull's
+// stand, a hold, an escort or a wait is never walked away from.
+static Run DriftTickRun(DungeonPlan& plan, Facts& f, float leadX)
+{
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 200), Step(PlanStepKind::Move, 1000)};
+    Run r = Start(&plan, 2);
+    f = DriftFacts(leadX);
+    f.seen = false;
+    f.approachKnown = f.approachRead = true;
+    f.approachX = leadX + 100;
+    Tick(r, f);
+    r.driftArmed = true; // a member died at this step
+    for (const MemberFact& m : f.members)
+        r.still[m.name].ms = 31000;
+    return r;
+}
+
+static void TestDriftWalkBackNotInAStillPhaseOfTheTick()
+{
+    DungeonPlan plan;
+    Facts f;
+    {   // the control: the same party in the ordinary phase is walked back by the tick
+        Run r = DriftTickRun(plan, f, -500);
+        Tick(r, f);
+        CHECK(r.driftWalkBacks == 1 && r.regroup);
+    }
+    for (Phase ph : {Phase::Rest, Phase::Gather, Phase::AwaitPull, Phase::AwaitTask, Phase::Wait, Phase::Hold})
+    {
+        Run r = DriftTickRun(plan, f, -500);
+        r.phase = ph;
+        Tick(r, f);
+        CHECK(r.driftWalkBacks == 0 && !r.walkBackDue);
+    }
+    {   // a full rest owed after a wipe
+        Run r = DriftTickRun(plan, f, -500);
+        r.wipeFullRestDue = true;
+        Tick(r, f);
+        CHECK(r.driftWalkBacks == 0 && !r.walkBackDue);
+    }
+    {   // an escort's wait
+        Run r = DriftTickRun(plan, f, -500);
+        r.escortWait = true;
+        Tick(r, f);
+        CHECK(r.driftWalkBacks == 0 && !r.walkBackDue);
+    }
+    {   // a patroller's wait at a pull
+        Run r = DriftTickRun(plan, f, -500);
+        r.patrolWaitMs = 5000;
+        Tick(r, f);
+        CHECK(r.driftWalkBacks == 0 && !r.walkBackDue);
+    }
+}
+
+// Mid-leg: the last reached point is 200 and the step's point 1000, so a party that died and rested at 600 stands on the leg
+// and is not walked back (the endpoint distance was 400 from both); one 300 yd off the leg is.
+static void TestDriftWalkBackMeasuresTheSegment()
+{
+    DungeonPlan plan;
+    Facts f;
+    Run r = DriftTickRun(plan, f, 600);
+    CHECK(DriftWalkBackTick(r, f) == false && r.driftWalkBacks == 0);
+    Tick(r, f);
+    CHECK(r.driftWalkBacks == 0 && !r.walkBackDue && !r.regroup);
+    Facts g;
+    Run q = DriftTickRun(plan, g, -500);
+    CHECK(DriftWalkBackTick(q, g) && q.driftWalkBacks == 1);
+}
+
+// L1: only the operator's resume gives the tries back; an automatic one (the ceiling's) does not.
+static void TestDriftWalkBackTriesSurviveAnAutomaticResume()
+{
+    DungeonPlan plan;
+    Facts f;
+    Run r = DriftTickRun(plan, f, -500);
+    r.driftWalkBacks = 2;
+    r.state = State::Paused;
+    CHECK(Resume(r, ResumeKind::Automatic));
+    CHECK(r.driftWalkBacks == 2);
+    r.state = State::Paused;
+    CHECK(Resume(r, ResumeKind::Player));
+    CHECK(r.driftWalkBacks == 0);
+}
+
+// L2: the drift anchor is the point the walk back goes to, so arriving there disarms the watch. A plan whose checkpoint
+// is an earlier point than the last move point must not leave the anchor behind.
+static void TestDriftAnchorIsTheWalkBackPoint()
+{
+    DungeonPlan plan;
+    Facts f;
+    Run r = DriftTickRun(plan, f, -500);
+    r.routeKnown = true;
+    r.checkpoint = 0; // an earlier checkpoint than the last move point
+    CHECK(DriftAnchor(r) == 1);
+    // At the last move point the watch disarms, whatever the checkpoint says.
+    Facts g = DriftFacts(200);
+    DriftUpdate(r, g);
+    CHECK(!r.driftArmed);
+    // Step 0 has nothing to walk back to: no anchor, no walk back.
+    Run z = Start(&plan, 0);
+    CHECK(DriftAnchor(z) == static_cast<std::size_t>(-1));
 }
 
 int main()
@@ -53714,6 +53858,12 @@ int main()
     TestDriftWalkBackThenPauseWithTheReason();
     TestDriftWalkBackStaysQuietWhenItShould();
     TestDriftWalkBackInTheTick();
+    TestWalkerAwayKeepsTheWipeLevelRegroupOnTime();
+    TestWalkerAwayInARaidKeepsTheCeiling();
+    TestDriftWalkBackNotInAStillPhaseOfTheTick();
+    TestDriftWalkBackMeasuresTheSegment();
+    TestDriftWalkBackTriesSurviveAnAutomaticResume();
+    TestDriftAnchorIsTheWalkBackPoint();
     TestJoinedPlayerCancelsTheOtherPartRescue();
     TestLeadInOtherPartRescueBounds();
     TestLeadRevivedAwayInOtherPartIsRescued();

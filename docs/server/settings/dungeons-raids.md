@@ -36,7 +36,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | A charmed bot stops playing, and the party leaves charmed members alone. |
 | [`AiPlayerbot.DungeonRunCureIgnoresThreat`](#aiplayerbotdungeonruncureignoresthreat) | `0` | Party cures and dispels are not held back by the damage threat limit. |
 | [`AiPlayerbot.DungeonRunFightForward`](#aiplayerbotdungeonrunfightforward) | `1` | After a won fight the next pack close by is pulled from where the tank stands. |
-| [`AiPlayerbot.DungeonRunFightWalkerWaitSec`](#aiplayerbotdungeonrunfightwalkerwaitsec) | `600` | The fight ceiling does not count the time a member is still walking back from the graveyard. |
+| [`AiPlayerbot.DungeonRunFightWalkerWaitSec`](#aiplayerbotdungeonrunfightwalkerwaitsec) | `600` | The fight's progress ceiling does not count the time a member is still walking back from the graveyard. |
 | [`AiPlayerbot.DungeonRunLightRest`](#aiplayerbotdungeonrunlightrest) | `1` | Before a small pull the party rests to light lines instead of the full ones. |
 | [`AiPlayerbot.DungeonRunLinkedDeath`](#aiplayerbotdungeonrunlinkeddeath) | `0` | The run leader treats a "die together" group of boss units as one fight. |
 | [`AiPlayerbot.DungeonRunMaxMinutes`](#aiplayerbotdungeonrunmaxminutes) | `180` | Time limit of a run (`0` = none). |
@@ -302,7 +302,7 @@ Off: each pull starts from its own stand in the plan.
 </details>
 
 ### `AiPlayerbot.DungeonRunFightWalkerWaitSec`
-The fight ceiling waits for a member that is still walking back from the graveyard.
+The fight's progress ceiling waits for a member that is still walking back from the graveyard.
 **Default:** `600` · **Values:** `0` off (the ceiling counts that time as before), otherwise seconds · **Restart:** needed
 
 <details>
@@ -310,8 +310,10 @@ The fight ceiling waits for a member that is still walking back from the graveya
 
 A fight that lasts more than 180 s with no engaged unit losing hp in the last 60 s pauses the run. After a wipe the revived members walk back from the
 graveyard (in Dire Maul East 600 yd) while the rest stand at the pack, and that clock used to run out before they arrived. While a member that came back
-alive is still farther than the gather distance from the lead bot and the run is bringing it back, the ceiling's clock stands still, for at most this
-many seconds in one fight; a member that never comes is then left to the ceiling and to the return's own pauses.
+alive is still farther than the gather distance from the lead bot and the run is bringing it back, that time is not counted against the ceiling, for at
+most this many seconds in one fight; a member that never comes is then left to the ceiling and to the return's own pauses. Only the ceiling gets the
+allowance: the fight's own clock keeps running, so the wipe level's regroup and stop, the raid guard's re-arm and the boss and hold caps are on time. A party
+at the wipe level (three dead), a raid and a run with a real player get none.
 
 </details>
 
@@ -512,11 +514,12 @@ After a member died at a step, a party this far from the last reached point is w
 
 After a graveyard return the party can fight trash on its way and end up standing far off the route with the step going nowhere (Maraudon, 280 yd off).
 Once a member has died at the step, and every fight is over, and nobody in the party has moved for
-[`AiPlayerbot.DungeonRunReturnWalkBackIdleSec`](#aiplayerbotdungeonrunreturnwalkbackidlesec), and the lead bot stands farther than this from the last
-point the run reached (the run's start point when it has reached none) and from the step's own point, the run regroups and walks the party back to that
-point as it does after a wipe. It does not act while a member is still walking back from the graveyard, with a real player in the party, or in an
+[`AiPlayerbot.DungeonRunReturnWalkBackIdleSec`](#aiplayerbotdungeonrunreturnwalkbackidlesec), and the lead bot stands farther than this from the way between the last
+point the run reached (the point the walk back goes to) and the step's own point, the run regroups and walks the party back to that
+point as it does after a wipe. A party that fell mid-way on a long leg and stands on that way is not walked back. It does not act while a member is still
+walking back from the graveyard, while the party rests, gathers, waits for a pull, holds, escorts or waits, with a real player in the party, or in an
 event. Arriving within this distance ends it. After [`AiPlayerbot.DungeonRunReturnWalkBackTries`](#aiplayerbotdungeonrunreturnwalkbacktries) walk backs
-at one step the run pauses with `walk-back failed: <yd> yd from step <n>`; a resume gives it fresh tries.
+at one step the run pauses with `walk-back failed: <yd> yd from step <n>`; only your own `.bot run resume` gives it fresh tries.
 
 </details>
 
