@@ -2268,7 +2268,12 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     {
         FarmPoint const& point = trip.points[trip.pointIndex];
         ai::WorldPosition const target(point.mapId, point.x, point.y, point.z);
-        if (target.sqDistance2d(botPos) <= kArriveYd * kArriveYd)
+        // The dwell clock runs from the first arrival: a fight or a short
+        // wander that steps the bot out of the arrival ring must not restart
+        // it, or a bot that keeps leaving the spot never gives it up (round
+        // 14: 30 min circling one empty Sungrass spot). The gather search
+        // reaches 150 yd around the bot, so the spot was searched either way.
+        if (trip.pointSinceMs || target.sqDistance2d(botPos) <= kArriveYd * kArriveYd)
         {
             if (!trip.pointSinceMs)
                 trip.pointSinceMs = nowMs;
@@ -2295,10 +2300,6 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 }
                 trip.pointSinceMs = nowMs;
             }
-        }
-        else
-        {
-            trip.pointSinceMs = 0;
         }
     }
 
