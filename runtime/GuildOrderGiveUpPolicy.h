@@ -67,6 +67,32 @@ inline bool OrderDeathContinuesCount(bool inFarmZone, bool samePlace)
     return !inFarmZone || samePlace;
 }
 
+// One death, one count. The AI's OnDeath hook and the host's [W1] death line
+// (BotMgr::TrackLife, and GhostRescue for a death between two turns) both
+// observe the same death within a turn or two; the engine hook early-returns
+// once the corpse is released, so the host line is the one that must always
+// count. A revive takes far longer than this window, so two real deaths are
+// never merged. Times are WorldTimer milliseconds.
+inline constexpr uint32_t kOrderDeathDedupeMs = 5000;
+
+inline bool DeathCountsOnce(uint32_t lastCountedMs, uint32_t nowMs)
+{
+    return lastCountedMs == 0 || nowMs - lastCountedMs >= kOrderDeathDedupeMs;
+}
+
+// A bot at or under half health is still recovering. The core's corpse reclaim
+// raises it at exactly 50% (ResurrectPlayer(0.5f), MiscHandler.cpp) and this
+// server hands out no resurrection sickness (BotResurrectionSickness=0), so
+// the old strict `< 50` read the revive point as healthy and sent the bot
+// straight back into the camp that killed it (Myraniel, w14: health pinned at
+// 1565/3130, ten deaths). The food strategy's low band is [20,50) too, so
+// nothing healed it at exactly 50 either. The farm leg treats <= 50 as
+// recovering: it starts no fight and gathers nothing until health is above.
+inline bool OrderNeedsRecovery(bool resurrectionSickness, float healthPct)
+{
+    return resurrectionSickness || healthPct <= 50.0f;
+}
+
 // Player-chosen farm time on `.bot order ... [hours|inf]`: whole hours 1-24,
 // or 0 for no time limit (the hours slot carries `inf` on the wire). No
 // hours given means no time limit.
@@ -180,12 +206,27 @@ inline constexpr uint32_t kOrderLegParkSeconds = 15;
 // landed pick: the leg cannot reach its spots, so the ladder moves on
 // (sub-order or need list). The whole plan, capped: a 30-zone plan would
 // otherwise cost ~1.5 h of empty searches before giving up.
+//
+// A one-zone plan is not a rotation. Its own wrap re-arms the same zone, so
+// counting that wrap as "the plan is exhausted" gave up on the only ground
+// the order had (varcus, w14: one Dustwallow zone, three refused searches,
+// noprogress). Only the worked-hour/no-item verdict may end a one-zone plan.
 inline constexpr uint32_t kSearchZoneMovesExhaustPlan = 8;
 
 inline bool SearchZoneMovesExhaustPlan(uint32_t zoneMoves, size_t planZones)
 {
-    size_t const limit = std::min<size_t>(planZones > 0 ? planZones : 1, kSearchZoneMovesExhaustPlan);
+    if (planZones <= 1)
+        return false;
+    size_t const limit = std::min<size_t>(planZones, kSearchZoneMovesExhaustPlan);
     return zoneMoves > 0 && zoneMoves >= limit;
+}
+
+// A one-zone plan that worked its hour without a new item has nowhere to move:
+// the verdict ends the leg with noprogress instead of wrapping to the same
+// zone every tick. Multi-zone plans keep the normal next-zone move.
+inline bool OneZonePlanWorkedOut(size_t planZones, ZoneMoveTrigger trigger)
+{
+    return planZones <= 1 && trigger == ZoneMoveTrigger::NoProgress;
 }
 
 // The plan rotates only on a farm verdict: the zone's spots run dry (the

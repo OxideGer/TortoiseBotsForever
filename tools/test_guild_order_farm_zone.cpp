@@ -40,6 +40,10 @@ int main()
     // 331, then the plan was left instead of walking back.)
     CHECK(!SearchZoneMovesExhaustPlan(1, 2));
     CHECK(SearchZoneMovesExhaustPlan(2, 2));
+    // A one-zone plan is not a rotation: its own wrap re-arms the same zone,
+    // and only the worked-hour verdict may end it.
+    CHECK(!SearchZoneMovesExhaustPlan(8, 1));
+    CHECK(!SearchZoneMovesExhaustPlan(3, 0));
 
     // ---- the death move ----
     // A death move prefers lower ground and never returns to a zone it

@@ -1273,7 +1273,7 @@ inline std::string PrintPartion(uint32 sqPartition)
 // is what the level rule is for.
 static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPosition const& to,
     TravelNodePath* edge, bool avoidTowns, bool checkLevel, bool orderTrip, bool exemptStartZone,
-    uint32 startZoneId, std::string& blocker)
+    uint32 startZoneId, uint32 destZoneId, std::string& blocker)
 {
     if (from.GetMapId() != to.GetMapId())
         return true;
@@ -1284,6 +1284,9 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
     if (!(length > 0.0f))
         return true;
 
+    // Order ground inside the bot's own zone is the farm plan's own zone: the
+    // walk to it has no flight alternative, so it takes the pool margin.
+    bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;
     uint32 const samples = ai::TravelRouteSampleCount(length);
     for (uint32 i = 0; i < samples; ++i)
     {
@@ -1307,8 +1310,10 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
             // needs this (the pool rule closes at the first outside node).
             bool const ownStartGround = exemptStartZone &&
                 AreaZoneOrSelf(sample.GetArea()) == startZoneId;
+            bool const sameZoneGround = sameZoneTrip &&
+                AreaZoneOrSelf(sample.GetArea()) == destZoneId;
             bool const tooHigh = !ownStartGround && (orderTrip
-                ? ai::TravelRouteAreaTooHighForOrder(areaLevel, bot->GetLevel())
+                ? ai::OrderRouteAreaTooHigh(areaLevel, bot->GetLevel(), sameZoneGround)
                 : ai::TravelRouteAreaTooHigh(areaLevel, bot->GetLevel()));
             if (tooHigh)
             {
@@ -1391,6 +1396,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     AreaTableEntry const* startArea = start.GetArea();
     uint32 const startZoneId = AreaZoneOrSelf(startArea);
     uint32 const destZoneId = AreaZoneOrSelf(position->GetArea());
+    // An order destination in the bot's own zone: the walk to it is the plan's
+    // own ground, with no flight to replace it (see OrderRouteAreaTooHigh).
+    bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;
     bool const startTooHigh = orderTrip
         ? ai::TravelRouteAreaTooHighForOrder(start.GetAreaLevel(), bot->GetLevel())
         : ai::TravelRouteAreaTooHigh(start.GetAreaLevel(), bot->GetLevel());
@@ -1413,7 +1421,7 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         bool const checkTowns = avoidTowns &&
             !start.IsGuardedHostileTownFor(bot, ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false);
         return RouteLegIsSurvivable(bot, start, *position, nullptr, checkTowns, checkLevel, orderTrip,
-            walkOutHighStart, startZoneId, blocker);
+            walkOutHighStart, startZoneId, destZoneId, blocker);
     }
     // Walk waypoints and legs together: one stranded-bot walk-out state for
     // both, so the exemption that frees a waypoint also frees the leg into
@@ -1437,8 +1445,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         uint32 const nodeZoneId = AreaZoneOrSelf(nodeArea);
         bool const exemptLevel = ground.LevelExempt(nodeZoneId, startZoneId);
         int32 const level = p->GetAreaLevel();
+        bool const nodeSameZoneGround = sameZoneTrip && nodeZoneId == destZoneId;
         bool const nodeTooHigh = orderTrip
-            ? ai::TravelRouteAreaTooHighForOrder(level, bot->GetLevel())
+            ? ai::OrderRouteAreaTooHigh(level, bot->GetLevel(), nodeSameZoneGround)
             : ai::TravelRouteAreaTooHigh(level, bot->GetLevel());
         if (!exemptLevel && nodeTooHigh)
         {
@@ -1464,7 +1473,7 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         WorldPosition const& from = prevNode ? *prevNode->getPosition() : start;
         bool const checkLevel = prevNode != nullptr && !exemptLevel;
         if (!RouteLegIsSurvivable(bot, from, *p, edge, avoidTowns && !exemptTown, checkLevel, orderTrip,
-            walkOutHighStart && !leftStartGround, startZoneId, blocker))
+            walkOutHighStart && !leftStartGround, startZoneId, destZoneId, blocker))
         {
             ok = false;
             break;
@@ -1485,7 +1494,7 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         bool const tailExemptTown = ground.TownExempt(start.distance(*position));
         if (!RouteLegIsSurvivable(bot, *prevNode->getPosition(), *position, nullptr,
             avoidTowns && !tailExemptTown, !tailExemptLevel, orderTrip,
-            walkOutHighStart && !leftStartGround, startZoneId, blocker))
+            walkOutHighStart && !leftStartGround, startZoneId, destZoneId, blocker))
             ok = false;
     }
 

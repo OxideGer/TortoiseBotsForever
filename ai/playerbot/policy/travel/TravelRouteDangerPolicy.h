@@ -118,6 +118,23 @@ namespace ai
         return areaLevel > 0 && areaLevel > static_cast<std::int32_t>(botLevel);
     }
 
+    // A guild-order leg inside the bot's own zone walks ground the farm plan
+    // already vetted. A zone the plan chose is at or under the bot's level
+    // (FarmZoneSafe), but a spot inside the current zone can rate a level or
+    // two over it (Dustwallow 40 for a level-39 bot), and an in-zone spot has
+    // no shorter flight to replace the walk: refusing it leaves a one-zone
+    // plan with no road at all (varcus, w14: four refused searches, then the
+    // one-zone plan gave up noprogress). The zone's own ground uses the pool
+    // margin; other zones keep the strict order rule, because a flight can
+    // replace that walk.
+    inline bool OrderRouteAreaTooHigh(std::int32_t areaLevel, std::uint32_t botLevel,
+        bool sameZoneGround)
+    {
+        return sameZoneGround
+            ? TravelRouteAreaTooHigh(areaLevel, botLevel)
+            : TravelRouteAreaTooHighForOrder(areaLevel, botLevel);
+    }
+
     // Whether a high-starting order trip keeps the walk-out exemption: it is
     // for crossing the start zone to reach a destination outside it. A
     // delivery box inside that zone gets none, because the bot can hand the

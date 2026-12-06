@@ -10,6 +10,7 @@
 #include "host/TbCoreNames.h"
 #include "host/TbHostGuildOrders.h"
 #include "runtime/GuildOrderContract.h"
+#include "runtime/GuildOrderGiveUpPolicy.h"
 
 using namespace ai;
 using TortoiseBots::GuildOrders::OrderState;
@@ -58,9 +59,10 @@ bool GuildOrderCraftWaiting(Player* bot)
 }
 
 // The farm leg refuses to gather while the bot heals from a death (the
-// resurrection sickness the spirit healer hands out, or under half health).
-// Without the same gate here the bot's free will walked it back into the mobs
-// that killed it, and each revive ended at the healer with a fresh sickness.
+// resurrection sickness a healer hands out, or at/under half health: the
+// core's corpse reclaim raises the bot at exactly 50%). Without the same gate
+// here the bot's free will walked it back into the mobs that killed it, and
+// each revive ended at the healer with a fresh sickness.
 bool GuildOrderRecovering(Player* bot)
 {
     if (!bot || !bot->IsAlive())
@@ -68,7 +70,8 @@ bool GuildOrderRecovering(Player* bot)
     auto const row = tbhost::guild_orders::FindOrder(bot->GetGUID().GetCounter());
     if (!row || row->cancelled || row->state != OrderState::Working)
         return false;
-    return bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f;
+    return TortoiseBots::GuildOrders::OrderNeedsRecovery(
+        bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS), bot->GetHealthPct());
 }
 
 // Working or delivering: the order store's own definition, so the engine's

@@ -2186,6 +2186,17 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     bool const planDropped = !listed;
     if (zoneId == 0 || acrossSea || trigger != ZoneMoveTrigger::None || planDropped)
     {
+        // A one-zone plan has nowhere to move from its own worked hour: the
+        // verdict ends the leg instead of wrapping to the same zone every tick.
+        // Only the plan's own listed zone: a plan that dropped the zone has a
+        // different one to run, and that zone is a real move, not a wrap.
+        if (listed && OneZonePlanWorkedOut(plan.zones.size(), trigger))
+        {
+            lock.unlock();
+            GiveUpFarmLeg(bot, botGuidLow, itemId);
+            outReason = "cannot: travel";
+            return false;
+        }
         // The plan is exhausted with no zone landed: end the leg with a clear
         // reason instead of walking (or standing) on the same plan forever.
         if (SearchZoneMovesExhaustPlan(row->searchZoneMoves, plan.zones.size()))
@@ -2205,6 +2216,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             return false;
         }
         uint32_t const nextZone = plan.zones[pick].zoneId;
+        // A failed-search clear zeroes the row's zone, so the re-pick of the
+        // same zone arrives as nextZone != zoneId; it is still the same ground.
+        bool const reArmsSameZone = nextZone != 0 && nextZone == trip.zoneId;
         TortoiseBots::GuildOrders::SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance,
             uint32_t(pick), itemId, zoneId, FarmZoneMoveReason(zoneId, listed, acrossSea, trigger));
         if (nextZone != zoneId)
@@ -2217,7 +2231,10 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.destination.reset();
             trip.armed = false;
             trip.pointDrops = 0;
-            trip.zoneSinceMs = 0;
+            // A one-zone plan re-arms the same zone; its worked-hour clock
+            // keeps running, because that verdict is what ends it.
+            if (!reArmsSameZone)
+                trip.zoneSinceMs = 0;
             zoneId = nextZone;
         }
         else

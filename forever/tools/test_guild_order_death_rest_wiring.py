@@ -31,7 +31,9 @@ class OrderDeathRestWiring(unittest.TestCase):
         body = values[start:values.index("\n}\n", start)]
         self.assertIn("row->state != OrderState::Working", body)
         self.assertIn("SPELL_ID_PASSIVE_RESURRECTION_SICKNESS", body)
-        self.assertIn("GetHealthPct() < 50.0f", body)
+        # At/under 50% is recovering: the core's corpse reclaim revives at
+        # exactly 50% and the old strict `< 50` read that as healthy.
+        self.assertIn("OrderNeedsRecovery(", body)
         # The same gate the farm leg waits out; dead bots are not "recovering".
         self.assertIn("!bot->IsAlive()", body)
 
