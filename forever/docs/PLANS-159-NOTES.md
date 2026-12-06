@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix | 7 | 871 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix | 7 | 876 | 374 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -201,7 +201,7 @@ join every fight the patroller joins (live runs 5 and 6: 2 x 11793 + 2 x 12220 a
 918 -256, 6.5 yd from the lap's node 5); its pull row finds the pack gone. Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
 
 Maraudon (orange)'s `2026_12_06_03` migration (issue #946, live run 8 of 2026-12-06) replaces the rows of legs 1 and 2 only
-(leg 1: 23 steps, 8 pulls; leg 2: 302 steps, 42 pulls; the plan carries a count header again: 871 steps, 128 pull groups, 374 unit
+(leg 1: 23 steps, 8 pulls; leg 2: 307 steps, 44 pulls; the plan carries a count header again: 876 steps, 130 pull groups, 374 unit
 rows). Constrictor Vines 12220 are rooted (their one spell, Entangling Roots 11922, hits a random hostile within 30 yd), so a vine
 pack is fought where it stands. Leg 1 wiped at run step 56 (leg 1 seq 6): the old `path` moves seq 6-11 walked through the middle
 of the room of groups 0-3 (three vines, the lasher, the two sisters, three vines) before any was pulled, nine elites in one fight.
@@ -223,10 +223,11 @@ no move of legs 1-2 comes within 22 yd of a living vine, lasher or sister except
 patrol lap reaches 13.7 yd from group 3, and group 4's ledge stands 20.7 yd (3D) from group 3's westernmost vine (group 3's stand and the
 tank's engage point keep it 32.9 and 29.6 yd away; group 4 cannot be pulled first). Past 853.3 -234.7 (live run 8's pause at run step
 97) leg 2 pulls six more packs from stands: four Noxious Slimes 12221 on the upper floor, five on the ramp, the 12224 below it, two
-sisters west, five slimes on the lower floor and the 12223 to the north; the patrol pairs whose laps cross that way are `patrol`
-unit rows of the ramp slimes (20054580 with 20054573) and the lower slimes (20054336 with 20054341), and the north sisters (20054566
-with 20054567, a 545 yd lap) get a pull and a `wait_clear` of their own. The wake check covers every hostile creature spawn of map
-349 no earlier row killed, its spawn point and every yard of its patrol lap (a formation member walks its leader's; a spawn more
+sisters west, five slimes on the lower floor and the 12223 to the north; the three patrol pairs whose laps cross that way (the slimes
+20054580 with 20054573 and 20054336 with 20054341, the sisters 20054566 with 20054567) each get a pull of their own and a `wait_clear`
+that binds them, at a spot on or beside the lap and timing out after two laps (a `patrol` unit row never holds a pull, and a pull
+row is done once its units walk 40 yd off). In the wake check a unit that walks a lap counts as dead only after such a wait. The wake check covers every hostile creature spawn of map
+349 no earlier row killed (the leg 0 patroller 13533, a `patrol` row of leg 0, aside), its spawn point and every yard of its patrol lap (a formation member walks its leader's; a spawn more
 than 8 yd above or below is another storey), up to the 218 yd hop of leg 2. The sisters' lap ends 14.0 yd from group 3's nearest
 vine and no stand on it keeps the living vines 25 yd off before group 3 dies: whether they join group 3 is the first live watch
 point; the three vines west of
