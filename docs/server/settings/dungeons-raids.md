@@ -311,7 +311,9 @@ The fight's progress ceiling waits for a member that is still walking back from 
 A fight that lasts more than 180 s with no engaged unit losing hp in the last 60 s pauses the run. After a wipe the revived members walk back from the
 graveyard (in Dire Maul East 600 yd) while the rest stand at the pack, and that clock used to run out before they arrived. While a member that came back
 alive is still farther than the gather distance from the lead bot and the run is bringing it back, that time is not counted against the ceiling, for at
-most this many seconds in one fight; a member that never comes is then left to the ceiling and to the return's own pauses. Only the ceiling gets the
+most this many seconds in one fight; a member that never comes is then left to the ceiling and to the return's own pauses. The same time is not counted
+while no living member stands within 40 yd of any engaged unit (the fight is left open by units nobody is near yet), or while the full wipe's return is
+still owed, and the revive after a full wipe starts the fight's clock over. Only the ceiling gets the
 allowance: the fight's own clock keeps running, so the wipe level's regroup and stop, the raid guard's re-arm and the boss and hold caps are on time. A party
 at the wipe level (three dead), a raid and a run with a real player get none.
 
