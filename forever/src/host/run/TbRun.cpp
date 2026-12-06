@@ -1933,12 +1933,15 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
     std::vector<DungeonRun::PathPoint> path;
     std::vector<DungeonRun::StandHostile> hostiles;
     ReadTooFarLegWay(rec, maxYd, path, hostiles);
-    // Two tries: the path's leg (or the plan's, when the path has none), then, if the executor refused a path leg, the plan's own point.
+    // Two tries: the path's leg (or the far swim walk's straight leg over the water, or the plan's, when the path has none), then, if the
+    // executor refused one that is no plan point, the next kind (a refused swim leg is not cut again).
+    bool swimTried = false;
     for (int attempt = 0; attempt < 2; ++attempt)
     {
         float lx = 0.0f, ly = 0.0f, lz = 0.0f;
         bool fromPlan = false;
-        if (!DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd, lx, ly, lz, fromPlan))
+        bool swimLeg = false;
+        if (!DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd, lx, ly, lz, fromPlan, &swimLeg, swimTried))
         {
             if (legNote.empty())
                 legNote = " (no leg of the way within " + std::to_string(int(maxYd)) + " yd: no complete navmesh path clear of hostiles, and no earlier move point of the plan nearer to it)";
@@ -1960,6 +1963,7 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
         legNote = " (a leg of the way was refused too: " + leg.text + ")";
         if (fromPlan)
             return false;
+        swimTried = swimTried || swimLeg;
         path.clear();       // the path's leg was refused: the plan's own points are the next try
     }
     return false;
