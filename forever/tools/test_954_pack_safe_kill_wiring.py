@@ -49,6 +49,42 @@ class PackSafeKillGlue(unittest.TestCase):
         # a near mob skips the read only while it is in sight (across a wall the bot has to walk round)
         self.assertIn("bot->IsWithinLOSInMap(target))", helper)
 
+    def test_the_guard_stands_down_caps_its_refusals_and_its_cost(self):
+        dps = repo("ai/playerbot/strategy/values/DpsTargetValue.cpp")
+        helper = block(dps, "bool KillWakesPack(", "// Whether an explicit attack order on")
+        # r2: raid marks are exempt, a hurt party (no tank alive, a member below half) is never made to wait
+        self.assertIn("group->GetTargetIcon(icon) == target->GetGUID()", helper)
+        self.assertIn("ai::PackSafeMayRefuse(true, tankLive, anyLow)", helper)
+        # the 2 s verdict and the 8 s refusal clock, and the pass budget (reset where the pick starts)
+        self.assertIn("ai::PackSafeVerdictFresh(entry, now)", helper)
+        self.assertIn("ai::PackSafeRefuse(entry, now, wakes)", helper)
+        self.assertIn("sees, g_packSafeBudget)", helper)
+        self.assertIn("if (g_packSafeBudget >= 0)", helper)
+        calc = block(dps, "Unit* DpsTargetValue::Calculate()", "Unit* explicitTarget")
+        self.assertIn("g_packSafeBudget = ai::kPackSafeSightBudget;", calc)
+
+    def test_the_pack_read_leaves_out_units_that_are_no_idle_pack(self):
+        facts = repo("forever/src/host/run/TbRunFacts.cpp")
+        read = block(facts, "bool ReadRunnerPacksImpl(", "void ReadFleeFacts(")
+        for flag in ("creature->IsInCombat()", "creature->GetVictim()", "REACT_PASSIVE", "UNIT_FLAG_IMMUNE_TO_PC",
+                     "UNIT_FLAG_NOT_ATTACKABLE_1"):
+            self.assertIn(flag, read)
+        run = repo("forever/src/host/run/TbRun.cpp")
+        cache = block(run, "bool RunnerPacksOfMember(Player* member", "void NoteInterrupt(")
+        self.assertIn("p.reachYd, p.inert}", cache)
+
+    def test_the_grid_scan_runs_outside_the_cache_lock(self):
+        run = repo("forever/src/host/run/TbRun.cpp")
+        cache = block(run, "bool RunnerPacksOfMember(Player* member", "void NoteInterrupt(")
+        scan = cache.index("ReadRunnerPacks(member")
+        # two lock scopes (lookup, store), the scan between them
+        self.assertEqual(cache.count("std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());"), 2)
+        first = cache.index("std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());")
+        second = cache.index("std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());", first + 1)
+        self.assertLess(first, scan)
+        self.assertLess(scan, second)
+        self.assertEqual(cache[first:scan].count("}\n    }"), 1)
+
     def test_the_pack_read_needs_a_run_only_when_asked(self):
         plan = repo("forever/src/host/run/TbRunPlan.h")
         self.assertIn("std::vector<ai::RunnerPackReach>& out, bool runOnly = true);", plan)
