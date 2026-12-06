@@ -63,6 +63,7 @@ Hunters deliver consistent ranged physical damage, pet management, crowd control
 - **Lifecycle:** Hunters obtain their pet at level 10; pool hunters logging in below level 10 give up any previously seeded pet, while player-owned or adopted hunters keep theirs.
 - A newly summoned pet that appears more than 30 yards away, more than 5 yards above or below the hunter, or out of the hunter's sight is moved beside the hunter once. A normal summon is left alone, and a replacement pet is checked again.
 - Automatically summons, feeds, and revives pets out of combat.
+- A revive that ends with the pet still dead (the pet was only in its stable slot) waits five minutes before the next try instead of repeating every mana cycle; a revive that works clears the wait at once, so resting and travel keep their turns in between.
 - A pet slot that names a pet which is not out — a summon that never reached the world, or a pet the core left behind on a teleport — is not treated as having a pet: once no load can still be in flight, the hunter calls the pet back instead of standing petless.
 - When the pet is already fighting a hostile creature while the hunter is out of combat — for example after *Feign Death* dropped the hunter's combat and threat — the hunter attacks the pet's target again and rejoins the fight.
 - Sends pets to attack the primary target, holding them back for about two seconds after the group enters combat so a grouped tank can build a lead first (solo hunters and tankless groups send the pet in at once).

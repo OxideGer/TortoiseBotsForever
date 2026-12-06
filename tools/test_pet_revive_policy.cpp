@@ -1,8 +1,9 @@
 // Standalone regression test for the pet recovery gates
 // (runtime/PetRevivePolicy.h): the 10s Revive Pet channel only starts with a
-// dead pet, zero attackers on the bot, and the bot unmounted; Call Pet fires
-// for a pet that is neither out nor dead, but not for a slot that still
-// names a pet inside the load window or for a summoned minion.
+// dead pet, zero attackers on the bot, and the bot unmounted; a failed revive
+// holds the retry for a window; Call Pet fires for a pet that is neither out
+// nor dead, but not for a slot that still names a pet inside the load window
+// or for a summoned minion.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_pet_revive_policy.cpp -o /tmp/test_pet_revive
@@ -54,6 +55,32 @@ static void TestAttackersVeto()
 static void TestMountedStaysQuiet()
 {
     CHECK(!CanRevivePetNow(Inputs(true, 0, true)));
+}
+
+static PetReviveBackoffInputs BackoffInputs(bool dead, bool out, bool attempted, uint32_t sinceSec)
+{
+    PetReviveBackoffInputs inputs;
+    inputs.petDead = dead;
+    inputs.petOut = out;
+    inputs.attempted = attempted;
+    inputs.sinceAttemptSec = sinceSec;
+    return inputs;
+}
+
+// One revive per window. The first attempt is allowed, a dead pet after one
+// is held, and an expired window frees the next try. A live pet is never
+// held regardless of the stored timestamp (the trigger clears it anyway).
+static void TestFailedReviveBacksOff()
+{
+    CHECK(!RevivePetBackedOff(BackoffInputs(true, false, false, 0)));
+    CHECK(RevivePetBackedOff(BackoffInputs(true, false, true, 0)));
+    CHECK(RevivePetBackedOff(BackoffInputs(true, false, true, kPetReviveBackoffSec - 1)));
+    CHECK(!RevivePetBackedOff(BackoffInputs(true, false, true, kPetReviveBackoffSec)));
+    CHECK(!RevivePetBackedOff(BackoffInputs(true, false, true, 600000)));
+    CHECK(!RevivePetBackedOff(BackoffInputs(false, false, true, 0)));
+    CHECK(!RevivePetBackedOff(BackoffInputs(false, false, true, 999)));
+    // A corpse already out is the case the core can revive; never hold it.
+    CHECK(!RevivePetBackedOff(BackoffInputs(true, true, true, 0)));
 }
 
 static HunterPetCallInputs CallInputs(bool petOut, bool petDead, bool slotNamesPet, bool slotNamesMinion, bool mounted, uint32_t slotAgeMs)
@@ -113,6 +140,7 @@ int main()
     TestLivePetStaysQuiet();
     TestAttackersVeto();
     TestMountedStaysQuiet();
+    TestFailedReviveBacksOff();
     TestNoPetAtAllCalls();
     TestStaleSlotCallsOnlyAfterGrace();
     TestLiveAndDeadPetsStayQuiet();
