@@ -13504,11 +13504,21 @@ inline bool StandPullCcFromStand(const Run& r, const Facts& f, const std::string
 
 // The leash of the fight after a stand-pull row's pullback (ai::StandPullLeashHoldsReach, read by every member's own AI
 // through TortoiseBots::run::StandLeashOfMember): armed when the row's pullback goes out with the lead bot at the stand
-// (PullUnit), kept for the step (ResetStep, a step change, a pause or the run's end let it go).
-inline void ArmStandLeash(Run& r, const Facts& f)
+// (PullUnit, `fromStand`), kept for the step (ResetStep, a step change, a pause or the run's end let it go). A later pull
+// of the row that does not go out from the stand (a body pull, a hop, the lead bot off it) lets it go: that fight is
+// not at the stand.
+inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
 {
     const PlanStep* const st = StandPullRowStand(r);
-    if (!st || r.standLeashOn || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+    if (!st)
+        return;
+    if (!fromStand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+    {
+        r.standLeashOn = false;
+        r.standLeashFightMs = 0;
+        return;
+    }
+    if (r.standLeashOn)
         return;
     r.standLeashOn = true;
     r.standLeashStep = r.step;
@@ -15111,8 +15121,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     EnterPhase(r, Phase::AwaitPull);
     r.note = "pulling " + std::to_string(u.entry);
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
-    if (!body && !hop && !walkBack)
-        ArmStandLeash(r, f); // #945: a stand-pull row's fight stays at the stand
+    ArmStandLeash(r, f, !body && !hop && !walkBack); // #945: a stand-pull row's fight stays at the stand
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);
     if (!body && (f.pullStand || authored || discipline))

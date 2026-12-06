@@ -36906,8 +36906,14 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     Run off = Start(&plan, 1);
     Facts away = f;
     away.leadX += 12.0f;
-    ArmStandLeash(off, away);
+    ArmStandLeash(off, away, true);
     CHECK(!off.standLeashOn);
+    Run later = r;
+    ArmStandLeash(later, away, true); // a later pull of the row sent off the stand: that fight is not the stand's
+    CHECK(!StandLeashFor(later).on);
+    later = r;
+    ArmStandLeash(later, f, false); // a body pull from the stand: the tank walks in
+    CHECK(!StandLeashFor(later).on);
 
     // The member's reach (StandPullLeashHoldsReach), the stand at the origin, the room east (+x).
     ai::StandPullLeash l;
