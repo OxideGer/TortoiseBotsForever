@@ -777,8 +777,9 @@ def zf_apply_fix(rows, units, text):
     units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
     for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
                          r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
-        row = rows[(int(m.group(4)), int(m.group(5)))]
-        row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+        row = rows.get((int(m.group(4)), int(m.group(5))))
+        if row is not None:
+            row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
     return rows, units
 
 
@@ -872,8 +873,8 @@ def test_zulfarrak_leg9_and_chest_fix():
     return problems
 
 
-# TBF #953: the third live Zul'Farrak run (forever-test5, 2026-12-08) and the stairs migration.
-ZF_STAIRS = os.path.join(ROOT, 'sql', 'world', '2026_12_08_00_tortoisebots_plan_zulfarrak_stairs_fix.sql')
+# TBF #953: the third live Zul'Farrak run (forever-test5, 2026-12-06) and the stairs migration.
+ZF_STAIRS = os.path.join(ROOT, 'sql', 'world', '2026_12_06_02_tortoisebots_plan_zulfarrak_stairs_fix.sql')
 ZF_MESH_POINTS = os.path.join(ROOT, 'data', 'zulfarrak-mesh-points.tsv')
 ZF_MESH_MAX_YD = 5.0           # the run refuses a move whose path ends farther than this from its point (off-mesh)
 ZF_AT_LEAST = 2097152          # ai::kPlanFlagDoneDataAtLeast
@@ -886,7 +887,9 @@ def zf_apply_updates(rows, text):
     rows = {k: dict(v) for k, v in rows.items()}
     for m in re.finditer(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND "
                          r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S):
-        row = rows[(int(m.group(2)), int(m.group(3)))]
+        row = rows.get((int(m.group(2)), int(m.group(3))))
+        if row is None:
+            continue
         assert row['kind'] == m.group(4), f'update of leg {m.group(2)} seq {m.group(3)} names kind {m.group(4)}'
         for col, val in re.findall(r"`(\w+)` = ([-\d.]+)", m.group(1)):
             row[col] = val
@@ -894,14 +897,25 @@ def zf_apply_updates(rows, text):
 
 
 def zf_final_rows():
-    """The zulfarrak step rows after the shipped migrations the tests know: the plan, the leg 9 fix, the stairs fix."""
+    """(the plan file's rows, the rows after EVERY zulfarrak migration on the tree, in filename order): the plan file, then each
+    other `*zulfarrak*.sql` file's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a
+    later one adds, e.g. a leg 8 change). An UPDATE of a row the applied plan does not have is skipped."""
     base = None
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak.sql'))):
-        table = read_plan(path)
-        base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
-                [u for u in table['ai_dungeon_step_unit'][1]])
-    rows, _ = zf_apply_fix(base[0], base[1], open(ZF_FIX, encoding='utf-8').read())
-    return base[0], zf_apply_updates(rows, open(ZF_STAIRS, encoding='utf-8').read())
+    later = []
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
+        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
+            table = read_plan(path)
+            base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
+                    [u for u in table['ai_dungeon_step_unit'][1]])
+            later = []
+        else:
+            later.append(path)
+    rows, units = base
+    for path in later:
+        text = open(path, encoding='utf-8').read()
+        rows, units = zf_apply_fix(rows, units, text)
+        rows = zf_apply_updates(rows, text)
+    return base[0], rows
 
 
 def test_zulfarrak_stairs_fix():
@@ -910,7 +924,8 @@ def test_zulfarrak_stairs_fix():
 
     The mesh itself (ForeverCore map 209's tiles) is not in the repository, so the check reads the probe's own output,
     forever/data/zulfarrak-mesh-points.tsv (nearest walkable point of every move row), and holds the plan to it: every move
-    row of the final plan is listed at its point, and none is farther than 5 yd."""
+    row of the final plan (after every zulfarrak migration on the tree) is listed at its point, and none is farther than
+    5 yd."""
     problems = []
     if not os.path.exists(ZF_STAIRS):
         return [f'{os.path.basename(ZF_STAIRS)} is missing']
@@ -933,8 +948,11 @@ def test_zulfarrak_stairs_fix():
     for a, b in (((12, 10), (12, 11)), ((12, 11), (12, 12))):
         if math.dist(zf_xyz(rows[a]), zf_xyz(rows[b])) > ZF_LONG_HOP_YD:
             problems.append(f'leg {b[0]} seq {b[1]} is over {ZF_LONG_HOP_YD:.0f} yd from leg {a[0]} seq {a[1]}')
-    # (2) every move point of the plan is on the mesh (the probe's list covers exactly the move rows, at their points).
-    probe = {}
+    # (2) every move point of the plan is on the mesh. The probe's list is matched by POINT (leg and seq are only where it
+    # was probed): every move row of the plan, after every zulfarrak migration on the tree, must have its point listed within
+    # 0.0015 yd, kind included, and none is farther than 5 yd. A listed point the plan does not use (a row another branch's
+    # migration renumbers or drops) is not checked, so branches that move rows around merge in either order.
+    probe = []
     if not os.path.exists(ZF_MESH_POINTS):
         problems.append('forever/data/zulfarrak-mesh-points.tsv is missing')
     else:
@@ -942,20 +960,21 @@ def test_zulfarrak_stairs_fix():
             if line.startswith('#') or not line.strip():
                 continue
             leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
-            probe[(int(leg), int(seq))] = (kind, (float(x), float(y), float(z)), float(off))
+            probe.append((kind, (float(x), float(y), float(z)), float(off)))
     moves = {k: r for k, r in rows.items() if r['kind'] in ('move', 'move_direct')}
-    if set(probe) != set(moves):
-        problems.append(f'the mesh list and the plan differ in move rows: only in the list {sorted(set(probe) - set(moves))[:5]}, '
-                        f'only in the plan {sorted(set(moves) - set(probe))[:5]}')
-    for k, (kind, point, off) in sorted(probe.items()):
-        r = moves.get(k)
-        if r is None:
+    missing = []
+    for k, r in sorted(moves.items()):
+        near = [e for e in probe if e[0] == r['kind'] and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], zf_xyz(r)))]
+        if not near:
+            missing.append(k)
             continue
-        if kind != r['kind'] or any(abs(a - b) > 0.0015 for a, b in zip(point, zf_xyz(r))):
-            problems.append(f'leg {k[0]} seq {k[1]}: the mesh list probed {kind} {point}, the plan has {r["kind"]} {zf_xyz(r)}')
+        off = max(e[2] for e in near)
         if off > ZF_MESH_MAX_YD:
-            problems.append(f'leg {k[0]} seq {k[1]} {point} is {off:.2f} yd off the mesh (over {ZF_MESH_MAX_YD:.0f})')
-    if probe.get((12, 11), (0, 0, 9e9))[2] > 0.5:
+            problems.append(f'leg {k[0]} seq {k[1]} {zf_xyz(r)} is {off:.2f} yd off the mesh (over {ZF_MESH_MAX_YD:.0f})')
+    if missing:
+        problems.append(f'move rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
+    stairs = [e for e in probe if all(abs(a - b) <= 0.0015 for a, b in zip(e[1], zf_xyz(rows[(12, 11)])))]
+    if not stairs or max(e[2] for e in stairs) > 0.5:
         problems.append('leg 12 seq 11 is not on the stairs floor (over 0.5 yd off the mesh)')
     # (3) the pyramid phase holds: data 1 at 3 (wave 1) and 7 (wave 3) or more; the last phase (8) stays exact.
     for key, param in (((12, 17), '3'), ((13, 0), '7')):

@@ -3,7 +3,7 @@
 # with forever-agent's navmesh.Planner.Nearest (the walkable mesh point nearest to the row's point within 4 yd round and 6 yd up
 # and down): `off_yd` is the 3D distance from the row's point to it, `mesh_z` its z. The run refuses a move whose path ends more
 # than 5 yd from its point ("off-mesh"); forever/tools/test_plan_rows_forever.py (test_zulfarrak_stairs_fix) holds every move
-# row of the plan to this list: same rows, same points, none over 5 yd. Regenerate it after any change to a move row.
+# row of the plan to this list by point: every move point of the plan is listed, none over 5 yd (leg and seq only say where it was probed). Regenerate it after any change to a move row.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	1252.3	836.4	9.1	0.08	9.18
 1	0	move	1289.9	816.1	9.4	0.54	9.94
