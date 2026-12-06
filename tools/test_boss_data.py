@@ -954,16 +954,16 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 392)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1432)
+        self.assertEqual(len(doc["bosses"]), 397)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
 
 
-        self.assertEqual(len(doc["bosses"]), 392)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1432)
+        self.assertEqual(len(doc["bosses"]), 397)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
 
 
-        self.assertEqual(len(doc["bosses"]), 392)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1432)
+        self.assertEqual(len(doc["bosses"]), 397)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
 
     def test_committed_anchored_timers(self):
         rows = boss_data.read_rows(boss_data.DEFAULT_CSV)
@@ -1382,8 +1382,8 @@ class BossDataTest(unittest.TestCase):
         doc = boss_data.build_document(rows, names, extra_maps=TRASH_MAPS)
         committed = boss_data.DEFAULT_JSON.read_text(encoding="utf-8")
         self.assertEqual(committed, boss_data.dump_json(doc))
-        self.assertEqual(len(doc["bosses"]), 392)
-        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1432)
+        self.assertEqual(len(doc["bosses"]), 397)
+        self.assertEqual(sum(len(b["abilities"]) for b in doc["bosses"].values()), 1436)
 
 
     def test_every_panel_name_is_present(self):
