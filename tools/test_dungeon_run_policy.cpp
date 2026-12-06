@@ -36157,6 +36157,54 @@ static void TestPatrolStandPullNeverInShotFallsBackOnForever()
     }
 }
 
+// Forever, StragglerPull=0, StandClearance=1: an out-of-shot pick while another patrol stands 30 yd from the lead bot. The
+// plain pull does not fire at 90 s (the other patrol holds the row as before: 600 s, then a pause); without the other
+// patrol the 90 s plain pull goes out.
+static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto forever = [](bool withOther)
+    {
+        Facts f = PatrolPullFacts(60.0f, false);
+        f.pullStand = false;
+        f.standClearance = true;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        f.leadShotYd = 30.0f;
+        f.standPatrols.clear();
+        if (withOther)
+            f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        f.units.front().formation = 0;
+        return f;
+    };
+    {
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        std::uint32_t const waitMs = PatrolCycleWaitMs(f.units.front());
+        for (std::uint32_t i = 0; i < waitMs / kTickMs && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 - waitMs / kTickMs && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("in 600 s") != std::string::npos);
+        CHECK(r.note.find("never came into shot") == std::string::npos);
+    }
+    {
+        Run r = Start(&plan, 1);
+        Facts f = forever(false);
+        std::uint32_t const waitMs = PatrolCycleWaitMs(f.units.front());
+        for (std::uint32_t i = 0; i < waitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 90 s: plain pull");
+    }
+}
+
 // 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
@@ -53979,6 +54027,7 @@ int main()
     TestStandPullRowStandReadAnsweredOrdersOut();
     TestPatrolStandPullForeverShapedFacts();
     TestPatrolStandPullNeverInShotFallsBackOnForever();
+    TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();

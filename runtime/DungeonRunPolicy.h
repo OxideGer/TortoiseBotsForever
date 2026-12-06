@@ -20494,7 +20494,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // (PatrolCycleWaitMs) and then left to the plain pull, as before the gate read sight and patrols: a patrol whose
     // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). A unit
     // in shot held for another patrol keeps the 600 s and the pause; boss rows keep theirs (StandPullGiveUp).
-    bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !PlanBossEntry(r, pick->entry);
+    bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !other && !PlanBossEntry(r, pick->entry);
     std::uint32_t const waitMs = canPull || plainAfterLoop ? PatrolCycleWaitMs(*pick) : kStandPullWaitMs;
     if (plainAfterLoop && r.standPullMs >= waitMs)
     {
