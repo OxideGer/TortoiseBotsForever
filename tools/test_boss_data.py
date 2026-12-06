@@ -6226,6 +6226,35 @@ TRASH_ABILITY_VALUES = {
     (4814, 15039): (False, "victim", False, False, False, 0),
     (4814, 12548): (False, "victim", False, False, False, 0),
     (4814, 11824): (False, "victim", False, False, False, 0),
+    # Karrz import (KarrzTrashImportTest): spell_template lines and the Forever world SmartAI cast lines in the CSV sources
+    (6329, 9771): (True, "victim", False, False, False, 0),
+    (6392, 22167): (True, "ally", False, False, False, 0),
+    (8895, 13952): (True, "ally", False, False, False, 0),
+    (8896, 9053): (True, "victim", False, False, False, 0),
+    (8896, 11642): (True, "ally", False, False, False, 0),
+    (8898, 15493): (True, "ally", False, False, False, 0),
+    (8900, 13748): (True, "victim", False, False, False, 0),
+    (8902, 9613): (True, "victim", False, False, False, 0),
+    (8904, 12471): (True, "victim", False, False, False, 0),
+    (8904, 14034): (True, "victim", False, False, False, 0),
+    (8904, 15498): (True, "victim", False, False, False, 0),
+    (8909, 15242): (True, "victim", False, False, False, 0),
+    (8910, 12742): (True, "victim", False, False, False, 0),
+    (8912, 14032): (False, "victim", False, False, False, 0),
+    (8913, 12466): (True, "victim", False, False, False, 0),
+    (8913, 15043): (True, "victim", False, False, False, 0),
+    (8913, 13748): (True, "victim", False, False, False, 0),
+    (8915, 12466): (True, "victim", False, False, False, 0),
+    (8915, 15043): (True, "victim", False, False, False, 0),
+    (8915, 13748): (True, "victim", False, False, False, 0),
+    (3840, 5187): (True, "ally", False, False, False, 0),
+    (3840, 8040): (True, "victim", False, False, False, 0),
+    (3840, 9532): (True, "victim", False, False, False, 0),
+    (5056, 7399): (False, "victim", False, False, False, 0),
+    (11319, 11986): (True, "ally", False, False, False, 0),
+    (11319, 9532): (True, "victim", False, False, False, 0),
+    (11322, 18266): (False, "victim", False, False, False, 0),
+    (11324, 20791): (True, "victim", False, False, False, 0),
 }
 
 # The mob rows, from creature_template.sql:118 and the run notes quoted in the CSV's own note rows.
@@ -6260,6 +6289,25 @@ TRASH_MOB_VALUES = {
     4812: ("Twilight Loreseeker", "blackfathom_deeps", 1, ["cc", "runner"], 1),
     4813: ("Twilight Shadowmage", "blackfathom_deeps", 3, ["caster", "mc", "summoner"], 3),
     4814: ("Twilight Elementalist", "blackfathom_deeps", 2, ["caster", "runner"], 1),
+    # Karrz import
+    6329: ("Irradiated Pillager", "gnomeregan", 2, ["caster"], 3),
+    6392: ("Holdout Medic", "gnomeregan", 3, ["healer", "runner"], 3),
+    8895: ("Anvilrage Officer", "blackrock_depths", 3, ["healer", "caster", "runner"], 3),
+    8896: ("Shadowforge Peasant", "blackrock_depths", 3, ["healer", "caster", "runner"], 3),
+    8898: ("Anvilrage Marshal", "blackrock_depths", 3, ["healer", "runner"], 3),
+    8900: ("Doomforge Arcanasmith", "blackrock_depths", 2, ["caster", "runner"], 3),
+    8902: ("Shadowforge Citizen", "blackrock_depths", 1, ["caster", "runner"], 1),
+    8904: ("Shadowforge Senator", "blackrock_depths", 2, ["caster", "runner"], 3),
+    8909: ("Fireguard", "blackrock_depths", 2, ["caster"], 3),
+    8910: ("Blazing Fireguard", "blackrock_depths", 1, ["caster"], 1),
+    8912: ("Twilight's Hammer Torturer", "blackrock_depths", 1, ["runner"], 0),
+    8913: ("Twilight Emissary", "blackrock_depths", 2, ["caster", "runner"], 3),
+    8915: ("Twilight's Hammer Ambassador", "blackrock_depths", 2, ["caster", "runner"], 3),
+    3840: ("Druid of the Fang", "wailing_caverns", 3, ["healer", "caster", "runner"], 3),
+    5056: ("Deviate Dreadfang", "wailing_caverns", 2, ["fear"], 3),
+    11319: ("Ragefire Shaman", "ragefire_chasm", 3, ["healer", "caster", "runner"], 3),
+    11322: ("Searing Blade Cultist", "ragefire_chasm", 1, ["caster"], 0),
+    11324: ("Searing Blade Warlock", "ragefire_chasm", 2, ["caster", "runner"], 3),
 }
 
 
@@ -6394,13 +6442,17 @@ class TrashValueTest(unittest.TestCase):
         self.assertEqual(
             {15111, 15146, 11368, 14750, 10470, 10471, 10499, 10469, 10477, 10476,
              60597, 60596, 5648, 5650, 7246, 7247, 5649, 11471, 11472, 11475, 11484,
-             5263, 5271, 5273, 4809, 4810, 4811, 4812, 4813, 4814},
+             5263, 5271, 5273, 4809, 4810, 4811, 4812, 4813, 4814,
+             # the Karrz import (KarrzTrashImportTest): Gnomeregan, Blackrock Depths, Wailing Caverns, Ragefire Chasm
+             6329, 6392, 8895, 8896, 8898, 8900, 8902, 8904, 8909, 8910, 8912, 8913, 8915, 3840, 5056, 11319, 11322, 11324},
             set(self.mobs))
         self.assertEqual(
             [{"key": "zulgurub", "mapId": 309}, {"key": "scholomance", "mapId": 289},
              {"key": "stormwind_vault", "mapId": 35}, {"key": "zulfarrak", "mapId": 209},
              {"key": "dire_maul", "mapId": 429}, {"key": "sunken_temple", "mapId": 109},
-             {"key": "blackfathom_deeps", "mapId": 48}],
+             {"key": "blackfathom_deeps", "mapId": 48},
+             {"key": "gnomeregan", "mapId": 90}, {"key": "blackrock_depths", "mapId": 230},
+             {"key": "wailing_caverns", "mapId": 43}, {"key": "ragefire_chasm", "mapId": 389}],
             self.maps)
 
     def test_the_committed_json_matches_the_csv(self):
