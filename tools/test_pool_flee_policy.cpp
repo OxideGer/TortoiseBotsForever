@@ -142,6 +142,10 @@ int main()
         CHECK(!PoolFleePathWakes({}, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));                    // no path: the line is read
         std::vector<std::pair<float, float>> clear = { { 0.0f, 0.0f }, { 20.0f, 5.0f }, { 40.0f, 0.0f } };
         CHECK(!PoolFleePathWakes(clear, 0.0f, 0.0f, 40.0f, 0.0f, wakesPack));
+        std::vector<std::pair<float, float>> winding;
+        for (std::size_t i = 0; i <= ai::kPoolFleePathSegments + 1; ++i)
+            winding.emplace_back(static_cast<float>(i), 0.0f);
+        CHECK(PoolFleePathWakes(winding, 0.0f, 0.0f, 100.0f, 0.0f, [](float, float) { return false; }));   // too many segments to cover: refused
         std::cout << "  [PASS] walk to a member is read along its navmesh path\n";
     }
 

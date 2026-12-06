@@ -80,16 +80,19 @@ namespace ai
     }
 
     // The same read along the walk the bot will really take: `points` is the navmesh path (the bot's own spot first), each
-    // segment sampled as above, at most kPoolFleePathSegments of them. A path of fewer than two points is no path: the
+    // segment sampled as above. A path of more than kPoolFleePathSegments segments is a winding walk the check cannot cover: it is refused (a
+    // flee to a member that far round is no refuge). A path of fewer than two points is no path: the
     // straight line from (bx, by) to (tx, ty) is read instead.
-    constexpr std::size_t kPoolFleePathSegments = 16;
+    constexpr std::size_t kPoolFleePathSegments = 64;
     template <typename WakesFn>
     inline bool PoolFleePathWakes(std::vector<std::pair<float, float>> const& points, float bx, float by, float tx, float ty,
         WakesFn wakes)
     {
         if (points.size() < 2)
             return PoolFleeWalkWakes(bx, by, tx, ty, wakes);
-        std::size_t const segments = points.size() - 1 < kPoolFleePathSegments ? points.size() - 1 : kPoolFleePathSegments;
+        std::size_t const segments = points.size() - 1;
+        if (segments > kPoolFleePathSegments)
+            return true;
         for (std::size_t i = 0; i < segments; ++i)
             if (PoolFleeWalkWakes(points[i].first, points[i].second, points[i + 1].first, points[i + 1].second, wakes))
                 return true;
