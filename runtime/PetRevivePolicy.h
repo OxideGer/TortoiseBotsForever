@@ -32,6 +32,30 @@ inline bool CanRevivePetNow(PetReviveGateInputs const& inputs)
 // the slot is stale: no load is in flight.
 inline constexpr uint32_t kHunterPetCallGraceMs = 5000;
 
+// Revive Pet empties the hunter: spell 982 costs 100% of base mana and the
+// 10 s channel is followed by the rest row. A cast that leaves the pet in its
+// stable only never revives (the core's SummonPet loads asynchronously and the
+// effect reads the pet back too early), yet it repeats as soon as mana
+// refills, so that cycle owns every tick and the rest never finishes (live: 60
+// revive casts in 81 minutes, no movement until one retry landed while the
+// corpse was still out). Hold the no-out retry for a window so rest and travel
+// get their ticks; a pet that is alive again drops the hold at once.
+inline constexpr uint32_t kPetReviveBackoffSec = 5 * 60;
+
+struct PetReviveBackoffInputs
+{
+    bool petDead = false;        // AI "pet dead": still a corpse or still dead in the stable
+    bool petOut = false;         // GetPet(): a corpse that is already out is what the core revives
+    bool attempted = false;      // a revive cast started since the pet was last seen alive
+    uint32_t sinceAttemptSec = 0; // how long ago that cast started
+};
+
+inline bool RevivePetBackedOff(PetReviveBackoffInputs const& inputs)
+{
+    return inputs.petDead && !inputs.petOut && inputs.attempted &&
+        inputs.sinceAttemptSec < kPetReviveBackoffSec;
+}
+
 struct HunterPetCallInputs
 {
     bool petOut = false;          // GetPet(): the pet is out, alive or a corpse

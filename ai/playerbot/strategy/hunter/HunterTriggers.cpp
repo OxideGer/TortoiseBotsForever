@@ -203,7 +203,14 @@ bool ChoiceStingTrigger::IsActive()
 
 bool HuntersPetDeadTrigger::IsActive()
 {
-    return AI_VALUE(bool, "pet dead") && !AI_VALUE2(bool, "mounted", "self target");
+    bool const petDead = AI_VALUE(bool, "pet dead");
+    bool const mounted = AI_VALUE2(bool, "mounted", "self target");
+    // This trigger is evaluated every tick in both hunter strategies, so it is
+    // also where a successful revive clears the retry hold. A mounted bot's
+    // "pet dead" is false even for a dead pet, so do not read that as alive.
+    if (!petDead && !mounted)
+        SET_AI_VALUE2(int32, "manual int", kPetReviveAttemptValue, 0);
+    return petDead && !mounted;
 }
 
 // The load window starts when the pet leaves or the slot changes, not when

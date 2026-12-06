@@ -255,6 +255,8 @@ public:
     {
     public:
         CastRevivePetAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "revive pet") {}
+        bool isUseful() override;
+        bool Execute(Event& event) override;
     };
 
     // PET-8b: deliberate threat drop ordered when the pet holds aggro while
