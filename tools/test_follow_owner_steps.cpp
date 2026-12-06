@@ -304,7 +304,9 @@ static void TestProbeNeedsAReason()
     CHECK(!OwnerProbeWanted(5.f, 6.f, false));      // close
     CHECK(OwnerProbeWanted(20.f, 0.f, true));       // its own last plain move failed, and he is away
     CHECK(!OwnerProbeWanted(5.f, 0.f, true));       // an old failure while he is close is no reason
-    CHECK(!OwnerProbeWanted(5.f, 6.f, true));
+    CHECK(OwnerProbeWanted(6.f, 4.f, true));        // a failed move across a ledge a few yards off still probes
+    CHECK(OwnerProbeWanted(5.f, 6.f, true));
+    CHECK(!OwnerProbeWanted(6.f, 4.f, false));      // ... but not without the failure
 }
 
 static void TestRouteMissing()

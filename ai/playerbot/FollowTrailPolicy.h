@@ -246,8 +246,10 @@ namespace ai
     inline bool OwnerProbeWanted(float gapYd, float dzYd, bool lastMoveFailed)
     {
         float const climb = dzYd < 0.0f ? -dzYd : dzYd;
-        // A failed last move is only a reason while he is away: the reason is not cleared by the plain follow, so it can be old.
-        return gapYd >= kOwnerProbeMinGapYd && (lastMoveFailed || climb > kOwnerProbeMinDzYd);
+        // A failed last move is a reason only while he is away or on another level: the plain follow does not clear it, so it can be old.
+        // With him close on flat ground an old failure never probes; across a ledge a few yards off a fresh one still does.
+        bool const away = gapYd >= kOwnerProbeMinGapYd, otherLevel = climb > kOwnerProbeMinDzYd;
+        return (away && otherLevel) || (lastMoveFailed && (away || otherLevel));
     }
 
     // A bot this close to its player does not need his way.
