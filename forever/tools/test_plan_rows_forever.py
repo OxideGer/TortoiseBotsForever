@@ -1169,7 +1169,7 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
 
 
 def dme_named_guids_exist(path, T, spawns, paths):
-    """Every spawn a dire_maul_east row names (a 7-9 digit number in a step row's comment; `patrol N` is a waypoint path)
+    """Every spawn a dire_maul_east row names (a map 429 guid, `429xxxx`, in a step row's comment; `patrol N` is a waypoint path)
     is a spawn of spawns-map429.tsv, its entry is one the row pulls, and a unit row of that row stands on it (within
     0.01 yd). Each `patrol N` is a path of the file. dme-8 (12-08): the run note asked for guids 4290355-4290358 and
     4290360, which exist on no server; the rows name 4290349/50/59/61, which exist (live-only, read from the world DB)."""
@@ -1179,7 +1179,7 @@ def dme_named_guids_exist(path, T, spawns, paths):
     units = T['ai_dungeon_step_unit'][1]
     for s in T['ai_dungeon_step'][1]:
         key = (int(s['leg']), int(s['seq']))
-        for m in re.finditer(r'(\bpatrol )?\b(\d{7,9})\b', str(s['comment'])):
+        for m in re.finditer(r'(\bpatrol )?\b(429\d{4}|(?<=patrol )\d{7,9})\b', str(s['comment'])):
             num = int(m.group(2))
             if m.group(1):
                 if num not in paths:
