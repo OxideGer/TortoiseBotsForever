@@ -24,6 +24,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -164,7 +165,7 @@ def check(path, map_id):
         if u['role'] not in ROLES:
             errs.append(f"unit row role {u['role']!r} is not pack/boss/first/patrol")
 
-    spawns, _ = P.read_spawns(map_id)
+    spawns, paths = P.read_spawns(map_id)
     by_entry = {}
     for s in spawns:
         by_entry.setdefault(s['entry'], []).append(s)
@@ -256,6 +257,112 @@ def check(path, map_id):
                         % ('?' if hit is None else on_the_way[hit]['kind']))
         if not any(t['leg'] == 8 and t['kind'] == 'pull' and str(t['comment']) == 'pull group 0' for t in steps.values()):
             errs.append("razorfen_kraul: leg 8's own pull group 0 row is gone (it stays: its pack is cleared on the way in)")
+    if plan['plan'] == 'gnomeregan':
+        # live runs 2026-12-03/04 (#878): the leg 3 descent's seven pulls (17-35 yd apart) chain their packs when the run
+        # leader's own 15-25 yd stand lands between two of them; the party reaches them with the healer at 2-15 % mana.
+        # The wall must open with the 7849 pull, then a rest-to-full row, then hold each pack's fight on its own
+        # back-off stand: the rest after the 7849 fight is what group 7 opens the wall on.
+        leg3 = [t for _k, t in sorted(steps.items()) if _k[0] == 3]
+        wall = [t for t in leg3 if t['kind'] == 'pull'
+                and re.match(r'pull group (7|8|9|10|11|12|13)(;|$)', str(t['comment']))]
+        if len(wall) != 7:
+            errs.append('gnomeregan: the wall is %d pull rows, not 7 (pull groups 7-13)' % len(wall))
+        else:
+            at = leg3.index(wall[0])
+            if at < 4 or leg3[at - 1]['kind'] != 'move' or leg3[at - 2]['kind'] != 'rest':
+                errs.append('gnomeregan: the wall does not open with the 7849 move and pull, the rest-to-full row, '
+                            'then the stand row of its first pull')
+            elif not (int(leg3[at - 2]['flags']) & 1048576):
+                errs.append('gnomeregan: the rest row before the wall is not a rest to 95 % (flag 1048576)')
+            elif not (leg3[at - 3]['kind'] == 'pull' and str(leg3[at - 3]['entries']) == '7849'
+                      and int(leg3[at - 3]['flags']) & 8192 and leg3[at - 4]['kind'] == 'move'
+                      and str(leg3[at - 4]['comment']).startswith('Mobile Alert System 7849')):
+                errs.append('gnomeregan: the Mobile Alert System 7849 is not pulled before the rest and before '
+                            'pull group 7\'s stand')
+            pos = lambda t: (float(t['x']), float(t['y']), float(t['z']))
+            pack = {i: [pos(u) for u in units if (u['leg'], u['seq']) == (p['leg'], p['seq']) and u['role'] == 'pack']
+                    for i, p in enumerate(wall)}
+            for i, p in enumerate(wall):
+                j = leg3.index(p)
+                if j == 0 or leg3[j - 1]['kind'] != 'move':
+                    errs.append('gnomeregan: %s has no stand row right before it' % p['comment'])
+                if not (int(p['flags']) & 8192):
+                    errs.append('gnomeregan: %s is not a stand pull (flag 8192)' % p['comment'])
+                if not pack[i]:
+                    errs.append('gnomeregan: %s has no pack unit row' % p['comment'])
+                    continue
+                stand = pos(leg3[j - 1]) if j else None
+                # the party waits outside the pack's reach and inside the tank's shot; the next pack is out of reach
+                near = min(math.dist(stand, q) for q in pack[i]) if stand else 0.0
+                if stand and not 15.0 <= near <= 30.0:
+                    errs.append('gnomeregan: %s stands %.1f yd from its pack (15-30 yd)' % (p['comment'], near))
+                later = [q for t in wall[i + 1:] for q in pack[wall.index(t)]]
+                if stand and later and min(math.dist(stand, q) for q in later) < 30.0:
+                    errs.append('gnomeregan: %s stands within 30 yd of a pack not cleared yet' % p['comment'])
+                others = [q for k in range(len(wall)) if k != i for q in pack[k]]
+                if any(math.dist(pos(p), q) <= float(p['radius']) for q in others):
+                    errs.append('gnomeregan: %s pulls a pack outside its own (radius %s)' % (p['comment'], p['radius']))
+            # pull group 8's 10 yd still covers its own two units (within 4.2 yd) and not the patrol above.
+            if max(math.dist(pos(wall[1]), q) for q in pack[1]) > float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 leaves its own pack outside its radius')
+            # live run 2026-12-04: the Mobile Alert System 7849 that spawns 10.7 yd from pull group 8's centre
+            # (guid 20030144) was inside the 14.3 yd radius and joined the fight as a pack member. The row holds
+            # 10 yd now: the patrol is outside it and the stand pull's gate waits for its lane instead.
+            patrol = [s for s in by_entry.get(7849, [])
+                      if abs(s['x'] + 772.734) < 0.01 and abs(s['y'] - 555.942) < 0.01]
+            if not patrol:
+                errs.append('gnomeregan: the Mobile Alert System spawn at -772.734 555.942 is gone from the spawn list')
+            elif math.dist(pos(wall[1]), pos(patrol[0])) <= float(wall[1]['radius']):
+                errs.append('gnomeregan: pull group 8 still holds the Mobile Alert System spawn in its radius')
+            # That spawn walks a 177 yd loop past the stands of pull groups 8 and 9 (24.2 and 16.1 yd from it):
+            # it is pulled alone before the first wall pull it can reach, at its own waypoint 5 (98.3 yd from the
+            # nearest wall pack), with a radius that keeps the whole loop inside the patroller listing (radius + 30).
+            patrol_pull = next((t for t in leg3 if t['kind'] == 'pull' and str(t['entries']) == '7849'), None)
+            if patrol_pull is None:
+                errs.append('gnomeregan: no pull row for the Mobile Alert System 7849 (it joins pull group 8 at the wall)')
+            else:
+                k = leg3.index(patrol_pull)
+                stand = leg3[k - 1] if k else None
+                if stand is None or stand['kind'] != 'move':
+                    errs.append('gnomeregan: the 7849 pull has no stand row right before it')
+                elif not (int(patrol_pull['flags']) & 8192):
+                    errs.append('gnomeregan: the 7849 pull is not a stand pull (flag 8192)')
+                if k != leg3.index(wall[0]) - 3:
+                    errs.append('gnomeregan: the 7849 pull is not right before the rest-to-full row and pull '
+                                'group 7\'s stand')
+                if k < 1 or leg3[k - 1]['kind'] != 'move':
+                    errs.append('gnomeregan: the 7849 pull has no move row right before it')
+                elif leg3[k + 1]['kind'] != 'rest' or leg3[k + 1]['comment'] != 'rest to the full lines before the wall':
+                    errs.append('gnomeregan: the 7849 pull does not come right before the rest-to-full row')
+                if stand is not None and stand['kind'] == 'move':
+                    wall_units = [q for t in wall for q in pack[wall.index(t)]]
+                    if min(math.dist(pos(stand), q) for q in wall_units) < 30.0:
+                        errs.append('gnomeregan: the 7849 stand is within 30 yd of a wall pack')
+                    path = paths.get(800301440, [])
+                    if not path:
+                        errs.append('gnomeregan: the 7849 patrol path 800301440 is gone from the path list')
+                    elif max(math.dist(pos(patrol_pull), q) for q in path) > float(patrol_pull['radius']) + 30.0:
+                        errs.append('gnomeregan: the 7849 pull radius does not keep its whole loop in the patroller listing')
+                    others = paths.get(800301430, [])
+                    if others and min(math.dist(pos(stand), q) for q in others) < 40.0:
+                        errs.append('gnomeregan: the 7849 stand is within 40 yd of the other wall patrol (800301430)')
+                rows = [u for u in units if (u['leg'], u['seq']) == (patrol_pull['leg'], patrol_pull['seq'])]
+                if len(rows) != 1 or rows[0]['role'] != 'patrol' or int(rows[0]['entry']) != 7849:
+                    errs.append('gnomeregan: the 7849 pull does not have exactly one patrol unit row')
+                elif patrol and math.dist(pos(rows[0]), pos(patrol[0])) > 0.1:
+                    errs.append('gnomeregan: the 7849 patrol unit row is not on its spawn')
+            # live run 2026-12-04: a 6232 of pull group 10's pack (16.5 yd from pull group 11's centre, 10.9 yd
+            # from its stand) was left alive and joined pull group 11 as a second pack. The wait_clear row right
+            # after pull group 10 holds the party until it is dead; pull group 11's own pack stays outside 12 yd.
+            j10 = leg3.index(wall[3])
+            row = leg3[j10 + 1] if j10 + 1 < len(leg3) else None
+            if row is None or row['kind'] != 'wait_clear':
+                errs.append('gnomeregan: no wait_clear row right after pull group 10')
+            elif pos(row) != pos(wall[3]) or float(row['radius']) != 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 is not at its pack centre with 12 yd')
+            elif min(math.dist(pos(row), q) for q in pack[4]) <= 12.0:
+                errs.append('gnomeregan: the wait_clear after pull group 10 reaches pull group 11\'s own pack')
+    if plan['plan'] == 'razorfen_kraul':
         # The z 80 platform pack (pull group 10) is pulled from the plan's own platform stand: the 'pull group 20
         # approach' move at 2110.0 1600.0 82.1, 6.2 yd from the row's point and 1.4 yd above the pack's floor, which
         # the plan's route walks up to after the lower floor's packs. Its old place after pull group 9 has no walk up
@@ -593,8 +700,10 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     for path in files:
         text = open(path, encoding='utf-8').read()
         if re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',", text, re.S):
-            inserting = path
             table = P.parse_sql(text)
+            if 'ai_dungeon_plan' not in table:
+                continue    # a later fix of single legs (TBF #928) is no plan insert
+            inserting = path
             rows = {(int(s['leg']), int(s['seq'])): dict(s)
                     for s in table['ai_dungeon_step'][1] if s['plan'] == 'zulfarrak'}
     if inserting is None or not rows:
@@ -628,10 +737,299 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
         return 'no migration after the insert arms 962'
     # A later re-insert would write entry 0 over it.
     for path in files:
-        if path > applied and re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',",
-                                      open(path, encoding='utf-8').read(), re.S):
+        if path <= applied:
+            continue
+        later = open(path, encoding='utf-8').read()
+        if not re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',", later, re.S):
+            continue
+        if any(s['plan'] == 'zulfarrak' and (int(s['leg']), int(s['seq'])) == (leg, seq)
+               for s in P.parse_sql(later).get('ai_dungeon_step', (None, []))[1]):
             return f'{os.path.basename(path)} re-inserts the zulfarrak steps after the trigger update'
     return ''
+
+
+# TBF #928: the first live Zul'Farrak run (forever-test1, 2026-12-06) and what its migration fixes.
+ZF_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_zulfarrak_leg9_fix.sql')
+ZF_LONG_HOP_YD = 60.0          # DungeonPlanPolicy.h CountLongHops: kLongHopYd of the loader's warning
+ZF_USE_REACH_YD = 5.0          # INTERACTION_DISTANCE 5.5 minus kInteractMargin 0.5 (RemoteCommanderTasks.h)
+ZF_ARRIVE_YD = 3.0             # kArriveYd (DungeonRunPolicy.h): a walk is done this close to its point
+ZF_STAND_MAX_YD = ZF_USE_REACH_YD - ZF_ARRIVE_YD   # a chest stand this far from its chest keeps the arrived bot in reach
+ZF_FIX_LEGS = (9, 11)          # the only legs the fix migration may write
+# The return from the north pulls: the dry east bank of leg 9's pool, read on map 209's navmesh tiles
+# (every point 0 yd off the mesh, no hop across a water polygon; the hop from (1706 1206) to the leg 10 start keeps 2 yd).
+ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
+
+
+def zf_apply_fix(rows, units, text):
+    """The zulfarrak step and unit rows after the fix migration: its DELETEs, its INSERTs, its UPDATE."""
+    table = P.parse_sql(text)
+    rows = {k: dict(v) for k, v in rows.items()}
+    units = [dict(u) for u in units]
+    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'zulfarrak' AND `leg` = (\d+);",
+                         text):
+        leg = int(m.group(2))
+        if m.group(1) == 'ai_dungeon_step':
+            rows = {k: v for k, v in rows.items() if k[0] != leg}
+        else:
+            units = [u for u in units if int(u['leg']) != leg]
+    for s in table.get('ai_dungeon_step', (None, []))[1]:
+        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
+                         r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
+        row = rows[(int(m.group(4)), int(m.group(5)))]
+        row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    return rows, units
+
+
+def zf_xyz(row):
+    return (float(row['x']), float(row['y']), float(row['z']))
+
+
+def test_zulfarrak_leg9_and_chest_fix():
+    """TBF #928: leg 9 starts at the leg 8 end and has no 260 yd hop, no use_on of the Mallet, a dry way back from the north
+    pulls, contiguous rows and unit rows on its pull steps; leg 11's first chest stand is inside the loot reach; the
+    migration writes the same rows when it runs twice."""
+    problems = []
+    base = None
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak.sql'))):
+        table = read_plan(path)
+        base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
+                [u for u in table['ai_dungeon_step_unit'][1]])
+    if base is None:
+        return ['no zulfarrak plan file']
+    if not os.path.exists(ZF_FIX):
+        return [f'{os.path.basename(ZF_FIX)} is missing']
+    text = open(ZF_FIX, encoding='utf-8').read()
+    rows, units = zf_apply_fix(base[0], base[1], text)
+    again_rows, again_units = zf_apply_fix(rows, units, text)
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    if not re.search(r"DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'zulfarrak' AND `leg` = 9;.*?"
+                     r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'zulfarrak' AND `leg` = 9;.*?INSERT INTO `ai_dungeon_step`",
+                     text, re.S):
+        problems.append('the migration does not delete the leg 9 rows (children first) before inserting them')
+    if 'DELETE FROM `ai_dungeon_plan`' in text or 'DELETE FROM `ai_dungeon_leg`' in text:
+        problems.append('the migration touches more than the leg 9 and leg 11 rows')
+    # Every DELETE or UPDATE of a step or unit row names leg 9 or leg 11 (an INSERT is checked by the rows above).
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE)\s+`(ai_dungeon_step(?:_unit)?)`(.*?);", text, re.S):
+        leg_m = re.search(r"`leg` = (\d+)", m.group(3))
+        if leg_m is None or int(leg_m.group(1)) not in ZF_FIX_LEGS:
+            named = leg_m.group(1) if leg_m else 'no leg'
+            problems.append(f'the migration {m.group(1)} {m.group(2)} rows of {named}, not legs {sorted(ZF_FIX_LEGS)}')
+    leg9 = sorted((k[1], v) for k, v in rows.items() if k[0] == 9)
+    if [k for k, _ in leg9] != list(range(len(leg9))):
+        problems.append(f'leg 9 seqs are not 0..{len(leg9) - 1}: {[k for k, _ in leg9]}')
+    if any(r['kind'] == 'use_on' or str(r['item']) == '9240' for _, r in leg9):
+        problems.append('leg 9 still uses the Mallet (item 9240 is not in this world)')
+    if leg9 and leg9[-1][1]['kind'] != 'boss':
+        problems.append('leg 9 does not end on its boss row')
+    # The hops the loader counts: a move more than 60 yd from the move before it, over the plan's order.
+    order = sorted(rows.items())
+    moves = [(k, zf_xyz(r)) for k, r in order if r['kind'] in ('move', 'move_direct')]
+    for (ka, a), (kb, b) in zip(moves, moves[1:]):
+        if kb[0] == 9 and math.dist(a, b) > ZF_LONG_HOP_YD:
+            problems.append(f'leg {kb[0]} seq {kb[1]} is {math.dist(a, b):.0f} yd from the move before it {ka}')
+    first = next(r for k, r in leg9 if r['kind'] == 'move')
+    leg8_end = zf_xyz(rows[max(k for k in rows if k[0] == 8)])
+    if math.dist(zf_xyz(first), leg8_end) > 15.0:
+        problems.append(f'leg 9 opens {math.dist(zf_xyz(first), leg8_end):.0f} yd from the leg 8 end {leg8_end}')
+    if any(float(r['y']) > 1300.0 for _, r in leg9):
+        problems.append('leg 9 still has a row of the old north route (y over 1300)')
+    tail = [zf_xyz(r) for _, r in leg9 if r['kind'] == 'move'][-len(ZF_RETURN):]
+    if tail != ZF_RETURN:
+        problems.append(f'leg 9 does not end its walk on the dry east-bank way {ZF_RETURN}: {tail}')
+    for _, r in leg9:
+        if r['kind'] == 'pull' and not any(int(u['leg']) == 9 and int(u['seq']) == int(r['seq']) for u in units):
+            problems.append(f'leg 9 seq {r["seq"]} is a pull without a unit row')
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) not in rows:
+            problems.append(f'unit row leg {u["leg"]} seq {u["seq"]} stands on no step')
+    # leg 11: every chest stand (a move row directly before a loot of a chest) is within ZF_STAND_MAX_YD of its chest, so
+    # a stand plus the 3 yd arrival stays inside the 5 yd loot reach.
+    chests = sorted(k for k, r in rows.items() if k[0] == 11 and r['kind'] == 'loot' and str(r['entry']) == '128403')
+    if not chests:
+        problems.append('leg 11 has no chest loot rows')
+    for _, seq in chests:
+        stand, loot = rows.get((11, seq - 1)), rows[(11, seq)]
+        if stand is None or stand['kind'] != 'move':
+            problems.append(f'leg 11 seq {seq} loots a chest with no move before it as its stand')
+            continue
+        d = math.dist(zf_xyz(stand)[:2], zf_xyz(loot)[:2])
+        if d > ZF_STAND_MAX_YD:
+            problems.append(f'leg 11 seq {seq - 1} stand is {d:.2f} yd from its chest (seq {seq}), over {ZF_STAND_MAX_YD:.1f} yd: '
+                            f'with the {ZF_ARRIVE_YD:.0f} yd arrival the lead bot may stand {d + ZF_ARRIVE_YD:.1f} yd away '
+                            f'(reach {ZF_USE_REACH_YD:.0f})')
+    first = rows.get((11, 9))
+    if first is None or first['kind'] != 'loot':
+        problems.append('leg 11 seq 9 is not the loot of the first chest')
+    else:
+        spawns = [(float(p[2]), float(p[3])) for p in
+                  (l.split('\t') for l in open(os.path.join(ROOT, 'data', 'plans', 'spawns-map209.tsv'))
+                   if l and l[0].isdigit()) if p[1] == str(first['entry'])]
+        if not any(math.dist(sp, zf_xyz(first)[:2]) < 0.5 for sp in spawns):
+            problems.append('the first chest row is not on a spawn of entry %s' % first['entry'])
+    return problems
+
+
+def test_dire_maul_east_live_fix():
+    """Issue #920's live-run fixes in the rows-only dire_maul_east migration.
+
+    The plan file 2026_12_03_92 stays byte-identical to regenerate_high_plans.py, so the fix is a newer migration
+    that replaces the step and unit rows only. It must pull the spawn-point group in parts from the start stand, give
+    the treant/crusher and satyr packs a stand out of the next live pack's reach, and leave no move-to-move hop over
+    60 yd (the loader's warning)."""
+    path = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql')
+    if not os.path.exists(path):
+        return ['the dire_maul_east live-fix migration is gone']
+    T = read_plan(path)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    errors = []
+    if 'ai_dungeon_plan' in T:
+        errors.append('the live-fix migration inserts a plan row (the plan test would treat it as the plan)')
+    legs = sorted({l for (l, _q) in steps})
+    if legs != [0, 1, 2, 3]:
+        errors.append(f'legs are {legs}')
+    for leg in legs:
+        seqs = sorted(q for (l, q) in steps if l == leg)
+        if seqs != list(range(len(seqs))):
+            errors.append(f'leg {leg} steps are not 0..{len(seqs) - 1}')
+    if not steps or min(steps) != (0, 0):
+        errors.append('the first step is not leg 0 seq 0')
+    counts = header_counts(path, 'dire_maul_east')
+    pulls = sum(1 for s in steps.values() if s['kind'] == 'pull')
+    want = (len(legs), len(steps), pulls, len(units))
+    if counts != want:
+        errors.append(f'header counts {counts}, rows {want}')
+
+    def dist(a, b):
+        return math.dist((float(a['x']), float(a['y']), float(a['z'])),
+                         (float(b['x']), float(b['y']), float(b['z'])))
+
+    # Decision 4: every move-to-move hop at most 60 yd.
+    prev = None
+    for s in (steps[k] for k in sorted(steps)):
+        if s['kind'] in ('move', 'move_direct', 'move_hop_exact'):
+            if prev is not None and dist(prev, s) > 60.0:
+                errors.append(f"move leg {s['leg']} seq {s['seq']} is {dist(prev, s):.1f} yd from the move before it")
+            prev = s
+
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    if any(s['kind'] == 'pull' and not by_step.get((int(s['leg']), int(s['seq']))) for s in steps.values()):
+        errors.append('a pull step has no unit row')
+
+    spawns, _ = P.read_spawns(429)
+    spawn_keys = {(int(sp['entry']), round(float(sp['x']), 3), round(float(sp['y']), 3), round(float(sp['z']), 3))
+                  for sp in spawns}
+    by_entry = {}
+    for sp in spawns:
+        by_entry.setdefault(int(sp['entry']), []).append(sp)
+    seen = {}
+    for u in units:
+        key = (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+        if key not in spawn_keys:
+            # A patrol row may sit on a waypoint: the plan test matches it to a spawn of its entry within 25 yd.
+            near = min((math.dist((float(u['x']), float(u['y']), float(u['z'])),
+                                  (float(sp['x']), float(sp['y']), float(sp['z'])))
+                        for sp in by_entry.get(int(u['entry']), [])), default=float('inf'))
+            if u['role'] != 'patrol' or near > P.PATROL_YD:
+                errors.append(f"unit {u['entry']} at {key[1:]} is not a spawn")
+        if key in seen and seen[key] != (int(u['leg']), int(u['seq'])):
+            errors.append(f"unit {u['entry']} at {key[1:]} is owned by two steps")
+        seen[key] = (int(u['leg']), int(u['seq']))
+
+    # Decision 1: the opening group is pulled in parts from the start stand.
+    stand = next((s for s in steps.values() if s['kind'] == 'move' and abs(float(s['x']) + 188.8) < 0.01
+                  and abs(float(s['y']) + 336.267) < 0.01), None)
+    if stand is None:
+        return errors + ['the opening stand move at -188.8 -336.3 is gone']
+    order = [steps[(0, q)] for q in range(1 + max(q for (l, q) in steps if l == 0))]
+    opening = order[order.index(stand) + 1:order.index(stand) + 7]
+    if [s['kind'] for s in opening] != ['pull'] * 6:
+        errors.append(f'the six rows after the opening stand are {[s["kind"] for s in opening]}')
+    else:
+        want_entries = ['11464', '13196', '11465', '13022', '13022', '13022']
+        got_entries = [str(s['entries']) for s in opening]
+        if got_entries != want_entries:
+            errors.append(f'opening pull entries are {got_entries}, not {want_entries}')
+        if any(int(s['flags']) & 8192 == 0 for s in opening):
+            errors.append('an opening pull is not a stand pull (flag 8192)')
+        lashers = [s for s in opening if str(s['entries']) == '13022']
+        if [int(s['item']) for s in lashers] != [3, 2, 2]:
+            errors.append(f"the whip lasher pulls carry {[int(s['item']) for s in lashers]}, not 3/2/2")
+        opening_units = [u for s in opening for u in by_step.get((0, int(s['seq'])), [])]
+        want_keys = [11464, 11465] + [13022] * 7 + [13196]
+        if sorted(int(u['entry']) for u in opening_units) != want_keys:
+            errors.append(f'the opening pulls own {sorted(int(u["entry"]) for u in opening_units)}')
+        near = min(dist(stand, u) for u in opening_units)
+        if near < 40.0:
+            errors.append(f'the opening stand is {near:.1f} yd from an opening unit (the party stands in the group)')
+        paths = {}
+        for line in open(os.path.join(ROOT, 'data', 'plans', 'paths-map429.tsv'), encoding='utf-8'):
+            if line.startswith('#'):
+                continue
+            pid, _node, x, y, z = line.split()
+            paths.setdefault(int(pid), []).append((float(x), float(y), float(z)))
+        for pid in (803009440, 803009470):
+            near = min(math.dist((float(stand['x']), float(stand['y']), float(stand['z'])), pt) for pt in paths[pid])
+            if near < 35.0:
+                errors.append(f'patrol {pid} comes within {near:.1f} yd of the opening stand')
+    if any(int(s['leg']) == 0 and s['kind'] == 'pull'
+           and str(s['comment']) in ('pull group 10', 'pull group 11', 'pull group 12') for s in steps.values()):
+        errors.append('an old opening pull row (leg 0 groups 10-12) is still in the plan')
+    g8 = next((s for s in steps.values() if int(s['leg']) == 0 and s['kind'] == 'pull'
+               and str(s['comment']) == 'pull group 8'), None)
+    if g8 is None or str(g8['entries']) != '11462':
+        errors.append(f"pull group 8 is {None if g8 is None else g8['entries']}, not the treants only")
+
+    # Decisions 2 and 3: one stand per pack, out of the next live pack's reach.
+    for group in (8, 9, 14, 15, 25):
+        pull = next((s for s in steps.values() if int(s['leg']) == 0 and s['kind'] == 'pull'
+                     and str(s['comment']) == f'pull group {group}'), None)
+        if pull is None:
+            errors.append(f'pull group {group} is gone')
+            continue
+        key = (int(pull['leg']), int(pull['seq']))
+        prev = steps.get((key[0], key[1] - 1))
+        if prev is None or prev['kind'] != 'move' or str(prev['comment']) != 'pull stand':
+            errors.append(f'pull group {group} has no stand move right before it')
+            continue
+        own = min((dist(prev, u) for u in by_step.get(key, [])), default=float('inf'))
+        if own > 45.0:
+            errors.append(f'the pull group {group} stand is {own:.1f} yd from its own pack')
+        later = [u for (l, q), us in by_step.items() if (l, q) > key for u in us]
+        other = min((dist(prev, u) for u in later), default=float('inf'))
+        if other <= 30.0:
+            errors.append(f'the pull group {group} stand is {other:.1f} yd from the next live pack')
+        reach = max(float(pull['radius']), 10.0)
+        if min((dist(pull, u) for u in later), default=float('inf')) <= reach:
+            errors.append(f'pull group {group} reaches the next live pack')
+        if group == 25 and len(by_step.get(key, [])) > 3:
+            errors.append('the satyr group is larger than three and not split')
+
+    # The rows-only migration is idempotent and puts the tangler first in kill_first.
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_plan (plan TEXT, kill_first TEXT);'
+                         'CREATE TABLE ai_dungeon_step (plan TEXT, leg INTEGER, seq INTEGER, kind TEXT, entry INTEGER,'
+                         ' x REAL, y REAL, z REAL, radius REAL, item INTEGER, param INTEGER, flags INTEGER,'
+                         ' timeout_s INTEGER, entries TEXT, comment TEXT, door INTEGER);'
+                         'CREATE TABLE ai_dungeon_step_unit (plan TEXT, leg INTEGER, seq INTEGER, idx INTEGER,'
+                         ' entry INTEGER, x REAL, y REAL, z REAL, role TEXT, comment TEXT);'
+                         "INSERT INTO ai_dungeon_plan VALUES ('dire_maul_east', '11461,13196,11457');")
+        sql = open(path, encoding='utf-8').read().replace('START TRANSACTION;', 'BEGIN;')
+        for _ in range(2):
+            db.executescript(sql)
+            got = (db.execute('SELECT COUNT(*) FROM ai_dungeon_step').fetchone()[0],
+                   db.execute('SELECT COUNT(*) FROM ai_dungeon_step_unit').fetchone()[0])
+            if got != (len(steps), len(units)):
+                errors.append(f'the migration is not idempotent (second run leaves {got})')
+                break
+        if db.execute('SELECT kill_first FROM ai_dungeon_plan').fetchone()[0] != '11464,13196,11461,11457':
+            errors.append('the migration does not put the tangler first in kill_first')
+    return errors
 
 
 def main():
@@ -685,6 +1083,13 @@ def main():
     if problem:
         print('   ', problem)
         bad += 1
+    problems = test_zulfarrak_leg9_and_chest_fix()
+    print('zulfarrak leg 9 and chest fix:', 'PASS' if not problems else 'FAIL')
+    problems = test_dire_maul_east_live_fix()
+    print('dire_maul_east live fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
