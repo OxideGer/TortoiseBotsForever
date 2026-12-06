@@ -632,23 +632,28 @@ static void ClearFlightPlan(PlayerbotAI* ai)
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)0);
 }
 
-// Decide-once evaluation for the CURRENT travel target. Called exactly when
-// a new target is set (ChooseTravelTargetAction::setNewTarget), never on
-// travel ticks. Uses the startup taxi-node zone cache and validated area
-// levels only - no WorldPosition::GetArea, no vmap load; the taxi graph route
-// (one Dijkstra over its ~100 nodes) is read once here, not on ticks.
-bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target, bool force)
+// The evaluation behind DecideFlightPlanForTarget, without touching the
+// stored plan: the farm planner asks it whether a zone's spot could be flown
+// to before it offers the zone. Uses the startup taxi-node zone cache and
+// validated area levels only - no WorldPosition::GetArea, no vmap load; the
+// taxi graph route (one Dijkstra over its ~100 nodes) is read once per call,
+// never on travel ticks.
+bool ai::EvaluateFlightPlan(Player* bot, WorldPosition const& location, bool orderTrip, bool force,
+    uint32_t& plannedFromNode, uint32_t& plannedToNode, float* routeYdOut)
 {
-    AiObjectContext* context = ai->GetAiObjectContext();
-    ClearFlightPlan(ai);
-    if (!ai || !bot || !target || !target->getPosition())
+    plannedFromNode = 0;
+    plannedToNode = 0;
+    if (routeYdOut)
+        *routeYdOut = -1.0f;
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!ai)
         return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
         return false;
     if (!bot->IsAlive())
         return false;
     WorldPosition const botLocation(bot);
-    WorldPosition const location = *target->getPosition();
     float const tripDistance = botLocation.distance(location);
     if (tripDistance < ai::FLIGHT_TRANSPORT_MIN_TRIP_YD)
         return false;
@@ -678,8 +683,6 @@ bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
     // An order trip farms where its order says, however low the zone: the
     // source planner already vetted the ground, so the leisure outgrown rule
     // does not veto flying there.
-    bool const orderTrip =
-        AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order";
 
     // A flight leg may only land on a node the bot knows. The nearest node to
     // the destination is often one it has never visited; the nearest KNOWN
@@ -712,6 +715,28 @@ bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
         uint32 cost = 0;
         sObjectMgr->GetTaxiPath(route[i - 1], route[i], pathId, cost);
         fare += cost;
+    }
+
+    // The plan's cost signal for a zone reached by air: walk to the master,
+    // the boarded route's legs, then the landing walk. Same yards as the
+    // graph's walk route, so the planner compares the journeys it can take.
+    float flightYd = -1.0f;
+    if (fromEntry)
+    {
+        flightYd = botLocation.distance(
+            WorldPosition(fromEntry->ContinentID, fromEntry->Pos.X, fromEntry->Pos.Y, fromEntry->Pos.Z));
+        for (size_t i = 1; i < route.size(); ++i)
+        {
+            TaxiNodesEntry const* legFrom = sTaxiNodesStore.LookupEntry(route[i - 1]);
+            TaxiNodesEntry const* legTo = sTaxiNodesStore.LookupEntry(route[i]);
+            if (!legFrom || !legTo)
+                continue;
+            flightYd += WorldPosition(legFrom->ContinentID, legFrom->Pos.X, legFrom->Pos.Y, legFrom->Pos.Z)
+                .distance(WorldPosition(legTo->ContinentID, legTo->Pos.X, legTo->Pos.Y, legTo->Pos.Z));
+        }
+        if (toEntry)
+            flightYd += WorldPosition(toEntry->ContinentID, toEntry->Pos.X, toEntry->Pos.Y, toEntry->Pos.Z)
+                .distance(location);
     }
 
     // Zone ids AND area levels both come from startup caches: the node-zone
@@ -751,6 +776,34 @@ bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
     if (!ai::DecideFlightTransportPlan(facts).planned)
         return false;
 
+    if (routeYdOut)
+        *routeYdOut = flightYd;
+    plannedFromNode = fromNode;
+    plannedToNode = toNode;
+    return true;
+}
+
+// Decide-once evaluation for the CURRENT travel target. Called exactly when
+// a new target is set (ChooseTravelTargetAction::setNewTarget), never on
+// travel ticks. Stores the verdict on manual values; the farm planner's
+// EvaluateFlightPlan above runs the same facts without a target or storage.
+bool ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget const* target, bool force)
+{
+    if (!ai)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    ClearFlightPlan(ai);
+    if (!bot || !target || !target->getPosition())
+        return false;
+    // An order trip farms where its order says, however low the zone: the
+    // source planner already vetted the ground, so the leisure outgrown rule
+    // does not veto flying there.
+    bool const orderTrip =
+        AI_VALUE2(std::string, "manual string", "future travel purpose") == "guild order";
+    uint32_t fromNode = 0;
+    uint32_t toNode = 0;
+    if (!EvaluateFlightPlan(bot, *target->getPosition(), orderTrip, force, fromNode, toNode))
+        return false;
     SET_AI_VALUE2(int32, "manual int", "flight from node", (int32)fromNode);
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)toNode);
     return true;

@@ -15,11 +15,13 @@ namespace ai
 // the item, its verdict and the farm zones ranked best first. Search, give and
 // travel all ask it, so they never disagree.
 //
-// `rankByTravelRoute` also asks the travel layer's route gate for each
-// same-map zone's sample point and ranks the zones it rejects after the ones
-// it accepts. The gate touches the travel node graph and the terrain, so only
-// the travel pick (the bot's map thread) sets it; every other caller leaves it
-// off and ranks by distance alone.
+// `rankByTravelRoute` judges each same-map zone by the route the bot would
+// actually take: the travel graph's walk/taxi/boat route to the zone's best
+// safe spots, or the taxi an order trip can board when the walk gate refuses.
+// A zone with neither is dropped, and the rest rank by that route's length.
+// The check touches the travel node graph and the terrain, so only the travel
+// pick (the bot's map thread) sets it; every other caller leaves it off and
+// ranks by distance alone.
 TortoiseBots::GuildOrders::SourcePlan PlanGuildOrderSources(Player* bot, uint32_t itemId,
     TortoiseBots::GuildOrders::OrderType type, bool rankByTravelRoute = false);
 

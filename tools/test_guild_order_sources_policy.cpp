@@ -279,6 +279,80 @@ int main()
         CHECK(!FarmZoneSkipped(dry, now + kFarmZoneUnreachableMs + 1000));
     }
 
+    // The plan-time route memory: fresh inside the positive or negative
+    // window, never across a start cell, item, zone or map, and a zero stamp
+    // was never measured. The stamp is uptime ms and may wrap.
+    {
+        FarmRouteProbe probe;
+        probe.itemId = 3358; // Feralas
+        probe.zoneId = 357;
+        probe.mapId = 1;
+        probe.cellX = 3;
+        probe.cellY = -2;
+        probe.checkedAtMs = 1000;
+        probe.reachable = true;
+        probe.routeYd = 4200.0f;
+        CHECK(FarmRouteProbeFresh(probe, 1000));
+        CHECK(FarmRouteProbeFresh(probe, 1000 + kFarmRouteProbeReachableMs - 1));
+        CHECK(!FarmRouteProbeFresh(probe, 1000 + kFarmRouteProbeReachableMs));
+
+        // A blocked verdict is short-lived: money, a node or the destination
+        // ground can open the route, so it must not pin the zone.
+        probe.reachable = false;
+        CHECK(FarmRouteProbeFresh(probe, 1000 + kFarmRouteProbeBlockedMs - 1));
+        CHECK(!FarmRouteProbeFresh(probe, 1000 + kFarmRouteProbeBlockedMs));
+
+        // Wrapped uptime still measures a short interval.
+        probe.checkedAtMs = 0xFFFFFF00u;
+        probe.reachable = true;
+        CHECK(FarmRouteProbeFresh(probe, 0x00001000u));
+        probe.checkedAtMs = 0;
+        CHECK(!FarmRouteProbeFresh(probe, 0));
+
+        probe.checkedAtMs = 5000;
+        CHECK(FarmRouteProbeMatches(probe, 3358, 357, 1, 3, -2));
+        CHECK(!FarmRouteProbeMatches(probe, 3359, 357, 1, 3, -2));
+        CHECK(!FarmRouteProbeMatches(probe, 3358, 358, 1, 3, -2));
+        CHECK(!FarmRouteProbeMatches(probe, 3358, 357, 0, 3, -2));
+        CHECK(!FarmRouteProbeMatches(probe, 3358, 357, 1, 4, -2));
+        CHECK(!FarmRouteProbeMatches(probe, 3358, 357, 1, 3, -1));
+
+        CHECK(FarmRouteProbeCell(0.0f) == 0);
+        CHECK(FarmRouteProbeCell(199.9f) == 0);
+        CHECK(FarmRouteProbeCell(200.0f) == 1);
+        CHECK(FarmRouteProbeCell(-0.1f) == -1);
+        CHECK(FarmRouteProbeCell(-200.0f) == -1);
+        CHECK(FarmRouteProbeCell(-200.1f) == -2);
+    }
+
+    // The travel pick measures the graph's route: a zone whose real journey
+    // is short outranks one whose spawn only looks near on the straight line,
+    // and a measured zone outranks one the caller could not measure.
+    {
+        FarmZone byRoad;
+        byRoad.zoneId = 1;
+        byRoad.onBotMap = true;
+        byRoad.safe = true;
+        byRoad.reachable = true;
+        byRoad.distanceSq = 5000.0f * 5000.0f;
+        byRoad.routeYd = 800.0f;
+        FarmZone byLine = byRoad;
+        byLine.zoneId = 2;
+        byLine.distanceSq = 100.0f;
+        byLine.routeYd = -1.0f;
+        CHECK(FarmZoneBefore(byRoad, byLine));
+        CHECK(!FarmZoneBefore(byLine, byRoad));
+
+        byLine.routeYd = 1200.0f;
+        CHECK(FarmZoneBefore(byRoad, byLine));
+        CHECK(!FarmZoneBefore(byLine, byRoad));
+
+        // Equal measured routes fall through to the straight-line key.
+        byLine.routeYd = byRoad.routeYd;
+        CHECK(FarmZoneBefore(byLine, byRoad));
+        CHECK(!FarmZoneBefore(byRoad, byLine));
+    }
+
     // Nearest first, but a zone the travel layer's route gate rejects ranks
     // after the nearer-or-farther zones it accepts.
     {
