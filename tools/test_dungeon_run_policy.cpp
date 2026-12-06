@@ -11517,6 +11517,97 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
     CHECK(r.note.find("every bot is teleported to the last reached point") != std::string::npos);
 }
 
+// Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).
+// Before: the lead bot up at the entrance held the rogue there (FillHold), its three held summons (walks on this host)
+// never moved it, "it stays held and the party walks back without it", and the wipe's rescue teleported the three
+// others only, leaving the rogue beside the pack. Now: with the wipe's return owed nobody is held for it; the rogue is
+// in the regroup's gather, the far bring takes it, and the whole-party rescue teleports all four members and the lead bot.
+static void TestNearWipeSurvivorBesideTheBodyIsRescuedToo()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    auto base = [](float leadX)
+    {
+        Facts f = Party(leadX);
+        f.reviveRouteReturn = true;
+        f.moveReachYd = 150.0f;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        return f;
+    };
+    auto rogue = [](float yd)
+    {
+        MemberFact m = Mem("Cy", yd);
+        m.x = 130.0f;
+        m.y = 46.2f;
+        return m;
+    };
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    // One live tick at the pull: the run sees the lead bot alive where it will fall.
+    Facts live = base(130.0f);
+    live.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(46.2f), Mem("Di", 2.0f)};
+    for (MemberFact& m : live.members)
+        if (m.name != "Cy")
+            m.x = 130.0f;
+    live.maxMemberYd = 46.2f;
+    live.anyInCombat = true;
+    Tick(r, live);
+    Facts dead = base(130.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo"};
+    MemberFact di = Mem("Di", 5.0f);
+    di.x = 130.0f;
+    dead.members = {rogue(46.2f), di};
+    dead.maxMemberYd = 46.2f;
+    Tick(r, dead);
+    CHECK(r.wipeReturnOwed);
+    for (int i = 0; i < 40; ++i)
+        Tick(r, dead);
+    // The lead bot up at the entrance with the dead; the rogue 138 yd away beside the death spot, never moving.
+    Facts up = base(0.0f);
+    up.seen = false;
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(138.0f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 138.0f;
+    bool brought = false;
+    for (int i = 0; i < 300 && r.state == State::Running && !brought && r.regroup; ++i)
+    {
+        brought = Tick(r, up) == "bring Cy";
+        CHECK(r.note.find("stays held and the party walks back without it") == std::string::npos);
+    }
+    CHECK(brought && r.hold.empty() && r.state == State::Running);
+    up.members[2] = Mem("Cy", 2.0f);
+    up.maxMemberYd = 2.0f;
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe);
+    RescueReadClear(up, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 10 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, up);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4].find("rescue from ") == 0);
+
+    // A raid keeps its own gathers: the far bring is the party's (no `bring` for a raid member, no wait on one).
+    Run raid = Start(&plan, 3);
+    raid.farBringDue.insert("Cy");
+    Facts raidFacts = base(0.0f);
+    raidFacts.raid.on = true;
+    raidFacts.members = {rogue(138.0f)};
+    std::string none;
+    CHECK(!FarBringPending(raid, raidFacts) && !FarBringTick(raid, raidFacts, kTickMs, none) && none.empty());
+    raidFacts.raid.on = false;
+    CHECK(FarBringPending(raid, raidFacts));
+}
+
 // Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
 // member's own fight is over: a survivor still fighting (or still held by its attackers) may win it and owes no
 // return, the latch sets on the first quiet tick and the regroup waits for that fight anyway. A raid and a party
@@ -54755,6 +54846,7 @@ int main()
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
+    TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
     TestWipeReturnAfterACollapsedKillHeldByAResurrection();

@@ -6658,8 +6658,9 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // killed the party, and the regroup's gather paused twice. Within one walk's reach the far bring never
                 // took it, so in a regroup the walk's own failure hands it to the far bring (FarBringTick: the `bring`
                 // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
-                // ceiling waits for that bring (FarBringPending) instead of pausing.
-                if (r.regroup && f.players.empty() && f.reviveRouteReturn && !m->held)
+                // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
+                // raid's (the far bring is the party's: FarBringTick refuses a raid too).
+                if (r.regroup && f.players.empty() && !f.raid.on && f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
                 continue;
@@ -18526,6 +18527,12 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
     }
     std::size_t const target = check.target;
     RescueDue(r, f, target);
+    // #968 r2: the whole-party rescue is every member's: a member still held where the lead bot fell (a hold filled before
+    // the wipe was latched) leaves the hold, so the rescue's roster (SkipMemberList, read on the unheld facts) names it and
+    // its own `rescue <name> from <pos>` takes it from there.
+    r.hold.clear();
+    r.heldSummons.clear();
+    r.holdDue = false;
     r.strandApproach = true; // the whole-party rescue: members first, the lead bot last (StrandedTeleportTick), ...
     r.strandWipe = true;     // ... a wipe return: not counted, never a summon, a walk back when nothing has moved
     // The walk back that follows starts over, as StartWalkBack's does.
@@ -27011,6 +27018,12 @@ inline void FillHold(Run& r, const Facts& f)
 {
     r.hold.clear();
     r.heldSummons.clear(); // a new hold: its summons start over
+    // #968 r2: with the wipe's return owed (a bot-only party, the revive's route return on) nobody is held where the lead
+    // bot fell: the whole-party rescue takes every member from wherever it stands, and a held member is left out of it
+    // (HoldView) while its held summons, walks on this host, may never move it (live Shadowfang Keep: the rogue 46.2 yd
+    // from the body, its way down cut by the pack). The regroup's gather and its far bring bring it in instead.
+    if (WipeReturnDecided(r) && WipeReturnApplies(f) && f.reviveRouteReturn)
+        return;
     for (const MemberFact& m : f.members)
         if (!m.name.empty() && m.yd > kGatherYd &&
             ai::PlanDistance(m.x, m.y, m.z, r.leadDeathX, r.leadDeathY, r.leadDeathZ) <= kSeeYd)
@@ -28004,7 +28017,7 @@ inline bool FarBringPending(const Run& r, const Facts& f)
 {
     if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
         return false;
-    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    if (!f.players.empty() || f.raid.on || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const std::string& name : r.farBringDue)
     {
@@ -28073,7 +28086,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         return false;
     // The teleport's own gates: a real player in the party would see it, and a lead bot off the floor or in a fight is no
     // landing (as the route return's teleport and the summon read them).
-    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    // #968 r2: a party's teleport only: a raid keeps its own gathers (party only, as the regroup's handoff to it).
+    if (!f.players.empty() || f.raid.on || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const MemberFact& m : f.members)
     {

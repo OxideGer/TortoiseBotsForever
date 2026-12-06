@@ -50,6 +50,7 @@
 #include "World.h"
 
 #include "TbBotMgr.h"
+#include "host/TbH3.h"
 #include "host/TbSpellHelpers.h"
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAI.h"
@@ -765,7 +766,18 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         if (raidRun)
             roles[order[i]] = RunRec::RaidRole{ e.tank, e.healer };
         uint8 const cls = bot->GetClass();
-        e.canResurrect = cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_SHAMAN;
+        {
+            // #968 r2: a known spell, not the class (RunRezzerCounts). The rez hold is forced on here (ReadRezRoster), so a
+            // druid with Rebirth counts; the Rebirth ranks are ReadRezRoster's own list.
+            static uint32 const rebirth[] = {20748, 20747, 20742, 20739, 20484};
+            bool knowsRebirth = false;
+            if (cls == CLASS_DRUID)
+                for (uint32 id : rebirth)
+                    knowsRebirth = knowsRebirth || bot->HasSpell(id);
+            bool const knowsOoc = (cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_SHAMAN) &&
+                h3::MemberKnowsOocResurrection(bot);
+            e.canResurrect = fx::RunRezzerCounts(knowsOoc, knowsRebirth, true);
+        }
         e.healthPct = bot->GetMaxHealth() ? uint32(uint64(bot->GetHealth()) * 100 / bot->GetMaxHealth()) : 100;
         e.usesMana = bot->GetPowerType() == POWER_MANA && bot->GetMaxPower(POWER_MANA) > 0;
         e.manaPct = e.usesMana ? uint32(uint64(bot->GetPower(POWER_MANA)) * 100 / bot->GetMaxPower(POWER_MANA)) : 100;

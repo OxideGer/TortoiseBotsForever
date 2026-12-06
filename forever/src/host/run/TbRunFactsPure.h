@@ -312,6 +312,17 @@ private:
 // ---- the party ----
 // One slot of the lead's group, as the world gave it. `present` = a player in the world on a map (not logging in or out, not being teleported):
 // an absent member counts as dead and far (spec 5.3 "Roster, roles"), so P waits and never pulls.
+
+// #968 r2: who counts as the party's resurrector (Facts::rezzer, the near-wipe's partial-loss test in WipePartyCollapsed). The
+// same rule as `.tb state` (TbPartyState.cpp CrewFacts, h3::MemberKnowsOocResurrection): a priest, paladin or shaman counts
+// only once it KNOWS its out-of-combat resurrection (a paladin or shaman under level 12 does not), and a druid counts when it
+// knows Rebirth and the regroup's rez hold is on (RezHoldPolicy.h RezClass::Druid casts it there; forced on on this host,
+// TbRunFacts.cpp ReadRezRoster).
+inline bool RunRezzerCounts(bool knowsOocResurrection, bool knowsRebirth, bool rezHoldOn)
+{
+    return knowsOocResurrection || (knowsRebirth && rezHoldOn);
+}
+
 struct PartyEntry
 {
     std::string name;
@@ -328,7 +339,7 @@ struct PartyEntry
     // not the run's revive, brings it back, so the revive bring covers only the members revive raised (RevivePartySent),
     // and a full wipe's return waits for it (WipeGhostReturn).
     bool ghost = false;
-    bool canResurrect = false;      // priest, paladin or shaman
+    bool canResurrect = false;      // RunRezzerCounts: a known out-of-combat resurrection, or a known Rebirth under the rez hold
     std::uint32_t healthPct = 100;
     std::uint32_t manaPct = 100;
     MemberFact fact;                // name, yd, dz, x, y, z, inCombat, attackers, offPlanMap, ... (living members only)
