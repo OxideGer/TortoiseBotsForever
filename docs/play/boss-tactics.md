@@ -81,6 +81,16 @@ Ghamoo-ra, Lady Sarevess, Gelihast, Lorgus Jett, Old Serra'kis, Aku'mai) has not
 row our table can express: an instant nova cannot be stepped out of, a self-buff has no purge kind, and a summon
 that is a quest NPC or an intro cameo is not a fight add.
 
+### Trash casts in Gnomeregan, Blackrock Depths, Wailing Caverns and Ragefire Chasm
+
+`forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql` (Karrz's `forever-bots` tables, GPL-2.0-or-later,
+used with credit) keys the same rows by a trash creature instead of a boss: 22 new `interrupt` rows and 2
+`dispel_priority` rows (Druid's Slumber, Terrify) for 18 creatures, for example the Holdout Medic's Heal and the
+Ragefire Shaman's Healing Wave (the Druid of the Fang's three kicks were already in the Wailing Caverns migration). They are read with `AiPlayerbot.DungeonRunInterruptOrder`
+(the rotation then kicks a listed cast at once) and `AiPlayerbot.DungeonRunAuraTactics` (the cleanse). With both off a bot
+still kicks any kickable cast and puts heals and crowd control first, so the rows add the guaranteed kick of a damage
+cast and the cleanse. `data/boss/karrz_trash_import.csv` lists every candidate and why a spell was dropped.
+
 ## The tables
 
 `ai_boss_tactic` keys a rule by map and the boss the bot is fighting:
