@@ -115,7 +115,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 850 | 335 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 855 | 338 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -148,6 +148,14 @@ orders the focus within a fight and keeps the entry out of crowd control and of 
 at once. Eleven moves are added: two stands, the four bypass points and five route points that keep every leg-0 move-to-move hop
 at 60 yd or less (including the 102.8 yd walk in from the entrance, seq 0 to 6, one of the plan's 32 load warnings; the other 31
 are in legs 1-6 and unchanged).
+Three Constrictor Vines 12220 that no pull row named (887.3 -278.7, 889.7 -282.2, 888.3 -275.1, rooted) stand 7.5-8.3 yd from the
+west bypass point 895.5 -277.3: live run 3 fought them mid-move with the Celebrian Dryad 11793 whose patrol lap passes them, so
+they are a `pull vines west` row of their own (radius 5 round 888.4 -278.6) right after the bypass point 918 -256, 35.3 yd from the
+nearest vine (leg 0 is now 49 steps, 25 pulls, 95 unit rows). Live run 4b wiped at group 11 on the same rows run 3 passed (party
+minimum 52 %): the held priest trailed the tank onto the pulled sludge's path 13.7 yd ahead of the stand, was hit and ran 27 yd
+north-east to 16.6 yd from group 7 and 13.5 yd from group 8 (seven sludges woke), and the tank at 4-39 % health then ran onto
+group 10's vines (2.8 yd). That is run behaviour (issue #945), not a row: the stand 953 -292 stays (22.6 yd from group 11, 39.4
+yd from group 7), and flag 8192 would not hold the party on the Forever host (the run reads no tank shot range there).
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

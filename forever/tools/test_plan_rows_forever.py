@@ -763,6 +763,48 @@ POOL_RIM_WET = [(906.5, -300.6, -53.6), (905.5, -300.9, -53.5), (907.1, -298.8, 
                 (908.9, -319.1, -50.4), (910.4, -317.0, -51.7), (911.9, -316.1, -51.7), (915.3, -314.3, -53.5)]
 
 
+# Three Constrictor Vines 12220 (rooted) in no pull row of the plan, 7.5-8.3 yd from the west bypass point 895.5 -277.3: live run 3
+# (PR #935) walked onto them and fought them mid-move with the Celebrian Dryad 11793 whose lap passes them. They get a pull of their
+# own after the bypass point 918 -256, before the walk goes on past them.
+WEST_VINES_COMMENT = 'pull vines west'
+WEST_VINES = [(887.305, -278.695, -45.845), (889.728, -282.184, -45.845), (888.269, -275.058, -45.714)]
+WEST_VINES_WAKE = 22.0  # 20 yd plus the levels a level-48 creature stands above a level-46 party
+
+
+def _maraudon_west_vines_errors(new_steps, by_new, skip_pos):
+    """The west vines pull: one row, entries 12220, its radius holds the three vines and no other step's unit, every leg-0 move
+    before it is WEST_VINES_WAKE yd or more from each vine (they wake for the pull, not on the walk), it comes right after a move,
+    and it is 25 yd or more from every skipped sludge."""
+    errors = []
+    found = [q for q, s in new_steps.items() if s['kind'] == 'pull' and str(s['comment']) == WEST_VINES_COMMENT]
+    if len(found) != 1:
+        return [f'{len(found)} west vines pull rows, not one']
+    q = found[0]
+    s = new_steps[q]
+    p = (float(s['x']), float(s['y']), float(s['z']))
+    if str(s['entries']) != '12220' or int(s['flags']) != 0:
+        errors.append(f'the west vines pull has entries {s["entries"]} flags {s["flags"]} (want 12220, 0)')
+    for v in WEST_VINES:
+        if math.dist(p, v) > float(s['radius']):
+            errors.append(f'the west vine at {v} is outside the pull radius')
+    for other, us in by_new.items():
+        if other != q:
+            for u in us:
+                if math.dist(p, (float(u['x']), float(u['y']), float(u['z']))) <= float(s['radius']):
+                    errors.append(f'a unit of seq {other} stands inside the west vines pull radius')
+    if new_steps.get(q - 1, {}).get('kind') != 'move':
+        errors.append('the west vines pull does not follow a move')
+    for k in range(q):
+        m = new_steps[k]
+        if m['kind'] in ('move', 'move_direct', 'move_hop_exact'):
+            near = min(math.dist((float(m['x']), float(m['y']), float(m['z'])), v) for v in WEST_VINES)
+            if near < WEST_VINES_WAKE:
+                errors.append(f'leg 0 seq {k} ({m["comment"]}) before the west vines pull is {near:.1f} yd from a vine')
+    if min(math.dist(p, sp) for sp in skip_pos) < 25.0:
+        errors.append('the west vines pull is within 25 yd of a skipped sludge')
+    return errors
+
+
 def _maraudon_pool_errors(new_steps, group11_seq):
     """No move from the first bypass point after group 11 to pull group 12 ends in or crosses the pool: each is POOL_RADIUS yd
     or more from POOL_POINT and POOL_RIM_CLEAR or more from every probed wet rim cell, and no hop between them passes closer
@@ -808,7 +850,9 @@ def test_maraudon_orange_sludge_fix():
     group 10 and no path keeps 25 there: the migration's header says so; the last four go round the pool on the way to group 12, see
     POOL_POINT) and a dry pull stand before group 12; every kept row of every leg is 25 yd or more from them in 3D;
     each pull's radius holds its own units and no other step's; the unit rows are the old ones; no leg-0 move-to-move hop is
-    over 60 yd; the plan row (kill_first) stays; the migration replays twice over the old rows with the same result."""
+    over 60 yd; the plan row (kill_first) stays; the migration replays twice over the old rows with the same result.
+    Live run 3 walked onto three Constrictor Vines 12220 that no pull row named, 7.5 yd from the west bypass point 895.5 -277.3:
+    they are a pull of their own (WEST_VINES) after the second bypass point, 22 yd or more from every move before it."""
     import sqlite3
     path = os.path.join(ROOT, 'sql', 'world', MARAUDON_SLUDGE_FIX)
     old_path = os.path.join(ROOT, 'sql', 'world', MARAUDON_PLAN)
@@ -849,8 +893,9 @@ def test_maraudon_orange_sludge_fix():
     # Pull groups 7, 8, 9 and 10 are skipped: their fourteen sludges stay asleep, their rows are gone.
     skip_comments = ('pull group 7', 'pull group 8', 'pull group 9', 'pull group 10')
     skipped = [u for u in old_units if str(old_steps[int(u['seq'])]['comment']) in skip_comments]
-    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 92:
-        errors.append(f'{len(new_units)} unit rows (want 92 = {len(old_units)} - {len(skipped)}, the plan had 106 and 14 skipped)')
+    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 95:
+        errors.append(f'{len(new_units)} unit rows (want 95 = {len(old_units)} - {len(skipped)} + 3 west vines, the plan had 106 '
+                      'and 14 skipped)')
     skip_pos = [pos(u) for u in skipped]
     if any(str(s['comment']) in skip_comments for s in new_steps.values()):
         errors.append('a skipped pull group (7, 8, 9, 10) still has a pull row')
@@ -869,21 +914,26 @@ def test_maraudon_orange_sludge_fix():
     for q, us in by_new.items():
         if q not in new_steps:
             errors.append(f'unit rows on a leg 0 seq {q} with no step')
+        elif new_steps[q]['kind'] == 'pull' and str(new_steps[q]['comment']) == WEST_VINES_COMMENT:
+            if sorted(unit_key(u) for u in us) != sorted((12220, x, y, z, 'pack') for x, y, z in WEST_VINES):
+                errors.append(f'leg 0 seq {q} ({WEST_VINES_COMMENT}): the units are not the three west vines')
         elif new_steps[q]['kind'] == 'pull':
             if sorted(unit_key(u) for u in us) != sorted(old_by_comment.get(str(new_steps[q]['comment']), [])):
                 errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
     row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
                      pos(s), int(s['flags']), int(s['item']))
-    if sorted(row(s) for s in new_steps.values() if s['kind'] != 'move') != \
+    if sorted(row(s) for s in new_steps.values() if s['kind'] != 'move' and str(s['comment']) != WEST_VINES_COMMENT) != \
             sorted(row(s) for s in old_steps.values() if s['kind'] != 'move' and str(s['comment']) not in skip_comments):
         errors.append('a pull or boss row of leg 0 changed (the rows keep their radius, entries and point; groups 7-10 are gone)')
     added = [s for s in new_steps.values() if s['kind'] == 'move' and
              not any(row(s) == row(o) for o in old_steps.values())]
     # The old leg 0 less the four skipped pull rows, plus fifteen new moves: three stands (groups 6, 11 and 12), seven bypass moves
     # and five route points (the entrance split and the way to the stands).
-    if len(new_steps) != len(old_steps) - len(skip_comments) + 15 or len(added) != 15:
+    # And one new pull: the west vines.
+    if len(new_steps) != len(old_steps) - len(skip_comments) + 16 or len(added) != 15:
         errors.append(f'{len(new_steps)} steps from {len(old_steps)} less {len(skip_comments)} skipped pulls, {len(added)} of the new rows '
-                      'are new moves (want 15 added, 48 steps)')
+                      'are new moves (want 15 added and the west vines pull, 49 steps)')
+    errors.extend(_maraudon_west_vines_errors(new_steps, by_new, skip_pos))
 
     # Hops: no move-to-move hop of leg 0 over 60 yd (the loader's warning); the old plan had one, seq 0 to 6.
     prev = None
@@ -954,14 +1004,16 @@ def test_maraudon_orange_sludge_fix():
     if keys:
         bypass = []
         for q in range(keys[1] + 1, len(new_steps)):
+            if new_steps[q]['kind'] == 'pull' and str(new_steps[q]['comment']) == WEST_VINES_COMMENT and len(bypass) == 2:
+                continue  # the west vines are pulled between the second and the third bypass point
             if new_steps[q]['kind'] != 'move' or str(new_steps[q]['comment']) != 'bypass path':
                 break
             bypass.append(q)
-        after = new_steps.get(keys[1] + 1 + len(bypass), {}).get('comment')
-        stand12 = new_steps.get(keys[1] + 2 + len(bypass), {})
+        after = new_steps.get(keys[1] + 2 + len(bypass), {}).get('comment')
+        stand12 = new_steps.get(keys[1] + 3 + len(bypass), {})
         if len(bypass) != 7 or after != 'pull stand' or stand12.get('comment') != 'pull group 12':
             errors.append(f'{len(bypass)} bypass moves after pull group 11, then {after}, then {stand12.get("comment")} '
-                          '(want seven, a pull stand, then pull group 12)')
+                          '(want seven with the west vines pull after the second, a pull stand, then pull group 12)')
         for q in bypass:
             near = min(math.dist(pos(new_steps[q]), p) for p in skip_pos)
             if near < 25.0:
