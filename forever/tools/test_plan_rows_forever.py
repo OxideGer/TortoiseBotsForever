@@ -752,6 +752,8 @@ ZF_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_zul
 ZF_LONG_HOP_YD = 60.0          # DungeonPlanPolicy.h CountLongHops: kLongHopYd of the loader's warning
 ZF_USE_REACH_YD = 5.0          # INTERACTION_DISTANCE 5.5 minus kInteractMargin 0.5 (RemoteCommanderTasks.h)
 ZF_ARRIVE_YD = 3.0             # kArriveYd (DungeonRunPolicy.h): a walk is done this close to its point
+ZF_STAND_MAX_YD = ZF_USE_REACH_YD - ZF_ARRIVE_YD   # a chest stand this far from its chest keeps the arrived bot in reach
+ZF_FIX_LEGS = (9, 11)          # the only legs the fix migration may write
 # The return from the north pulls: the dry east bank of leg 9's pool, read on map 209's navmesh tiles
 # (every point 0 yd off the mesh, no hop across a water polygon; the hop from (1706 1206) to the leg 10 start keeps 2 yd).
 ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
@@ -808,6 +810,12 @@ def test_zulfarrak_leg9_and_chest_fix():
         problems.append('the migration does not delete the leg 9 rows (children first) before inserting them')
     if 'DELETE FROM `ai_dungeon_plan`' in text or 'DELETE FROM `ai_dungeon_leg`' in text:
         problems.append('the migration touches more than the leg 9 and leg 11 rows')
+    # Every DELETE or UPDATE of a step or unit row names leg 9 or leg 11 (an INSERT is checked by the rows above).
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE)\s+`(ai_dungeon_step(?:_unit)?)`(.*?);", text, re.S):
+        leg_m = re.search(r"`leg` = (\d+)", m.group(3))
+        if leg_m is None or int(leg_m.group(1)) not in ZF_FIX_LEGS:
+            named = leg_m.group(1) if leg_m else 'no leg'
+            problems.append(f'the migration {m.group(1)} {m.group(2)} rows of {named}, not legs {sorted(ZF_FIX_LEGS)}')
     leg9 = sorted((k[1], v) for k, v in rows.items() if k[0] == 9)
     if [k for k, _ in leg9] != list(range(len(leg9))):
         problems.append(f'leg 9 seqs are not 0..{len(leg9) - 1}: {[k for k, _ in leg9]}')
@@ -836,20 +844,30 @@ def test_zulfarrak_leg9_and_chest_fix():
     for u in units:
         if (int(u['leg']), int(u['seq'])) not in rows:
             problems.append(f'unit row leg {u["leg"]} seq {u["seq"]} stands on no step')
-    # leg 11: the chest stand.
-    stand, loot = rows[(11, 8)], rows[(11, 9)]
-    if stand['kind'] != 'move' or loot['kind'] != 'loot':
-        problems.append('leg 11 seq 8/9 are not the stand and the loot of the first chest')
-    else:
+    # leg 11: every chest stand (a move row directly before a loot of a chest) is within ZF_STAND_MAX_YD of its chest, so
+    # a stand plus the 3 yd arrival stays inside the 5 yd loot reach.
+    chests = sorted(k for k, r in rows.items() if k[0] == 11 and r['kind'] == 'loot' and str(r['entry']) == '128403')
+    if not chests:
+        problems.append('leg 11 has no chest loot rows')
+    for _, seq in chests:
+        stand, loot = rows.get((11, seq - 1)), rows[(11, seq)]
+        if stand is None or stand['kind'] != 'move':
+            problems.append(f'leg 11 seq {seq} loots a chest with no move before it as its stand')
+            continue
         d = math.dist(zf_xyz(stand)[:2], zf_xyz(loot)[:2])
-        if d + ZF_ARRIVE_YD >= ZF_USE_REACH_YD:
-            problems.append(f'leg 11 seq 8 stand is {d:.2f} yd from the chest: with the {ZF_ARRIVE_YD:.0f} yd arrival the '
-                            f'lead bot may stand {d + ZF_ARRIVE_YD:.1f} yd away (reach {ZF_USE_REACH_YD:.0f})')
+        if d > ZF_STAND_MAX_YD:
+            problems.append(f'leg 11 seq {seq - 1} stand is {d:.2f} yd from its chest (seq {seq}), over {ZF_STAND_MAX_YD:.1f} yd: '
+                            f'with the {ZF_ARRIVE_YD:.0f} yd arrival the lead bot may stand {d + ZF_ARRIVE_YD:.1f} yd away '
+                            f'(reach {ZF_USE_REACH_YD:.0f})')
+    first = rows.get((11, 9))
+    if first is None or first['kind'] != 'loot':
+        problems.append('leg 11 seq 9 is not the loot of the first chest')
+    else:
         spawns = [(float(p[2]), float(p[3])) for p in
                   (l.split('\t') for l in open(os.path.join(ROOT, 'data', 'plans', 'spawns-map209.tsv'))
-                   if l and l[0].isdigit()) if p[1] == str(loot['entry'])]
-        if not any(math.dist(sp, zf_xyz(loot)[:2]) < 0.5 for sp in spawns):
-            problems.append('the first chest row is not on a spawn of entry %s' % loot['entry'])
+                   if l and l[0].isdigit()) if p[1] == str(first['entry'])]
+        if not any(math.dist(sp, zf_xyz(first)[:2]) < 0.5 for sp in spawns):
+            problems.append('the first chest row is not on a spawn of entry %s' % first['entry'])
     return problems
 
 

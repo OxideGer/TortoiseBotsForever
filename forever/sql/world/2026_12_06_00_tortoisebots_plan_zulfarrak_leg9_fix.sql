@@ -12,12 +12,13 @@
 -- The boss row stays: Gahz'rilla is not spawned, so the run waits at his spot (his own 'not at his spot' wait) and goes on.
 -- The stand row and the approach rows that only served the gong went with it, and the leg's rows are renumbered 0..13.
 --
--- Leg 11 seq 8 (the stand before the first chest): the lead bot stopped 3.5 yd short of the stand (the run counts a stalled
--- walk as arrived within 6 yd) and the loot of chest 128403 at (1858.7 1053.75) was refused 'too-far' from 7.05 yd (a game
--- object is used from inside 5.0 yd). The stand is now 1.5 yd from the chest (the run's own approach back-off), so even
--- the 3 yd arrival leaves the lead bot within 4.5 yd.
+-- Leg 11, every chest stand (31 in all: seq 8, 11, 14 ... 98, each followed by a loot of chest 128403): the lead bot stopped
+-- 3.5 yd short of the stand (the run counts a stalled walk as arrived within 6 yd) and the loot of the first chest at
+-- (1858.7 1053.75) was refused 'too-far' from 7.05 yd (a game object is used from inside 5.0 yd). Each stand is now 1.5 yd
+-- from its chest, on the line from the old stand, with the chest's z: a stop up to 3.5 yd short still leaves the lead bot
+-- within 5 yd of the chest. Each stand is one UPDATE keyed on plan, leg, seq and kind.
 --
--- Idempotent: the leg's own step and unit rows are deleted and written again in one transaction, the stand is one UPDATE.
+-- Idempotent: the leg 9 step and unit rows are deleted and written again in one transaction, the chest stands are UPDATEs.
 -- Never edit this file once applied; add a newer migration.
 
 START TRANSACTION;
@@ -55,4 +56,94 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 UPDATE `ai_dungeon_step` SET `x` = 1858.700, `y` = 1055.250, `z` = 9.300,
 `comment` = 'stand 1.5 yd from the chest (was 3.55 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
 WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 8 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1861.554, `y` = 1052.149, `z` = 9.100,
+`comment` = 'stand 1.5 yd from the chest (was 3.50 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 11 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1870.011, `y` = 1047.812, `z` = 9.000,
+`comment` = 'stand 1.5 yd from the chest (was 3.48 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 14 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1874.787, `y` = 1045.318, `z` = 9.100,
+`comment` = 'stand 1.5 yd from the chest (was 3.46 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 17 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1880.401, `y` = 1042.493, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.49 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 20 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1881.432, `y` = 1036.072, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.47 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 23 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1886.860, `y` = 1037.000, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.46 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 26 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1869.127, `y` = 1041.270, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.52 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 29 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1847.345, `y` = 1046.673, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 32 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1842.580, `y` = 1045.523, `z` = 9.200,
+`comment` = 'stand 1.5 yd from the chest (was 3.52 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 35 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1843.752, `y` = 1042.551, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.49 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 38 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1840.241, `y` = 1037.941, `z` = 9.400,
+`comment` = 'stand 1.5 yd from the chest (was 3.56 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 41 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1833.774, `y` = 1033.457, `z` = 9.500,
+`comment` = 'stand 1.5 yd from the chest (was 3.53 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 44 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1840.742, `y` = 1028.803, `z` = 9.200,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 47 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1839.411, `y` = 1024.990, `z` = 9.600,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 50 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1844.160, `y` = 1024.708, `z` = 9.100,
+`comment` = 'stand 1.5 yd from the chest (was 3.52 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 53 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1850.910, `y` = 1024.789, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 56 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1860.057, `y` = 1020.449, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.56 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 59 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1863.987, `y` = 1013.568, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.49 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 62 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1865.661, `y` = 1009.784, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.47 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 65 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1869.923, `y` = 1008.914, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.48 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 68 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1872.433, `y` = 995.646, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 71 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1888.735, `y` = 990.336, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.49 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 74 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1893.828, `y` = 978.401, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.44 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 77 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1888.030, `y` = 968.527, `z` = 9.000,
+`comment` = 'stand 1.5 yd from the chest (was 3.52 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 80 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1884.085, `y` = 971.254, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.47 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 83 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1880.963, `y` = 973.602, `z` = 8.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.51 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 86 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1877.940, `y` = 972.206, `z` = 9.900,
+`comment` = 'stand 1.5 yd from the chest (was 3.46 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 89 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1891.070, `y` = 1006.370, `z` = 9.100,
+`comment` = 'stand 1.5 yd from the chest (was 2.97 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 92 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1890.100, `y` = 1023.060, `z` = 9.400,
+`comment` = 'stand 1.5 yd from the chest (was 3.00 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 95 AND `kind` = 'move';
+UPDATE `ai_dungeon_step` SET `x` = 1886.440, `y` = 1029.080, `z` = 9.100,
+`comment` = 'stand 1.5 yd from the chest (was 3.04 yd: the lead bot stops up to 3.5 yd short of a stand and the loot reaches 5 yd)'
+WHERE `plan` = 'zulfarrak' AND `leg` = 11 AND `seq` = 98 AND `kind` = 'move';
 COMMIT;
