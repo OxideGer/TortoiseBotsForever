@@ -65,9 +65,6 @@ inline uint32_t PreviewMinutesForKills(double expectedKills, bool hasFarmLeg)
     return minutes < 10 ? 10 : minutes;
 }
 
-// How long a give may take before the order is judged late. The estimate
-// warns above it; the farm leg itself is not cut short by it.
-inline constexpr uint32_t kPreviewLateMinutes = 45;
 
 // The delivery leg: walk to a banker or mailbox and hand the stock over.
 // A fixed allowance, not a measurement, so a far farm zone still reads as
@@ -165,8 +162,6 @@ inline std::string PreviewEtaText(PreviewEta const& eta, std::string const& zone
     if (!eta.travelKnown || !eta.workKnown)
         text += "at least ";
     text += "~" + std::to_string(eta.totalMinutes) + " min";
-    if (eta.totalMinutes > kPreviewLateMinutes)
-        text += " (over " + std::to_string(kPreviewLateMinutes) + ": late)";
     text += ": ";
     if (!eta.travelMinutes && !eta.workMinutes && eta.travelKnown && eta.workKnown)
     {

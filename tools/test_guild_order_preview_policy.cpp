@@ -54,7 +54,7 @@ int main()
     PreviewEta far = PreviewFarmEta(100, 5, 0.0f, 6000.0f, SourceDrop);
     CHECK(far.totalMinutes == 510);
     CHECK(PreviewEtaText(far, "Desolace") ==
-        "estimate ~510 min (over 45: late): travel 100 + work 400 + delivery 10 min; zone Desolace");
+        "estimate ~510 min: travel 100 + work 400 + delivery 10 min; zone Desolace");
 
     PreviewEta saturated = PreviewFarmEta(0xFFFFFFFFu, 1, 0.0f, 6000.0f, SourceDrop);
     CHECK(saturated.totalMinutes == 0xFFFFFFFFu);
