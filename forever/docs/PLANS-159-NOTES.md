@@ -167,7 +167,8 @@ moved before group 12) and the `pull stand` row is repeated before group 12 so t
 of group 12 joined (4 engaged, party minimum 41 %). The stand before group 14 is now the dry bypass point of the step before it,
 902.9 -319.1: 24.7 yd from group 12 and 25.0 / 25.3 / 20.9 yd from the vines, navmesh floor -48.9 (1.3 yd above the pool's water level
 -50.2, 3.8 yd from the nearest wet cell), every hop to and from it a complete walk on the map 349 navmesh with no water polygon
-(the straight walk from it to the vines passes 22.7 yd from group 12 at its nearest). The stand before group 12 stays 913.1 -319.8.
+(the straight walk from it to the nearest vine passes 22.9 yd from group 12, to the pack's point 22.7 yd; the eastern vine is itself
+23.2 yd from group 12 and the walk to it passes 20.4 yd: a live check decides). The stand before group 12 stays 913.1 -319.8.
 The `pull stand` rows are plain move rows: `AiPlayerbot.DungeonRunPullStand`, `StandClearance` and `StandDiscipline` (0 by default) only
 switch the tank's firing-stand rule (`PullStandRuleOn`, `runtime/DungeonRunPolicy.h:13426-13430`), which also needs a ranged shot
 range (`leadShotYd > kShotMarginYd`) that the Forever host never reads (`TbRunFacts.cpp:2399`), so the rows walk the same with every

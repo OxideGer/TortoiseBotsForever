@@ -872,11 +872,13 @@ def _maraudon_group14_errors(new_steps, by_new):
             if vine > GROUP14_STAND_REACH_YD:
                 errors.append(f'the pull stand before pull group 14 is {vine:.1f} yd from the nearest vine '
                               f'(want {GROUP14_STAND_REACH_YD:.0f} or less)')
-            pull14 = pos3(new_steps[q['pull group 14']])
-            walk = min(math.dist(tuple(s14[k] + (pull14[k] - s14[k]) * i / 100 for k in range(3)), p)
+            # The walk to the vine nearest the stand (the first target of a pull from there; the eastern vine 921.98 -335.18 is itself
+            # 23.2 yd from group 12, so a melee fight on its north side is inside the ring from any stand: live run 7 decides).
+            target = min(g14, key=lambda p: math.dist(s14, p))
+            walk = min(math.dist(tuple(s14[k] + (target[k] - s14[k]) * i / 100 for k in range(3)), p)
                        for i in range(101) for p in g12)
             if walk < GROUP14_STAND_CLEAR_YD:
-                errors.append(f'the straight walk from the stand to pull group 14 passes {walk:.1f} yd from a group 12 unit '
+                errors.append(f'the straight walk from the stand to the nearest vine passes {walk:.1f} yd from a group 12 unit '
                               f'(want {GROUP14_STAND_CLEAR_YD:.0f} or more)')
         if s14[2] <= POOL_WATER_LEVEL:
             errors.append(f'the pull stand before pull group 14 is at z {s14[2]}, not above the water level {POOL_WATER_LEVEL}')

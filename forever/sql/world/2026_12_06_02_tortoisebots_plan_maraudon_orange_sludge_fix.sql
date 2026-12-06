@@ -51,8 +51,9 @@
 --   902.9 -319.1 (the 'pull stand' row before it is that point; navmesh floor -48.9, 1.3 yd above the water level -50.2 and 3.8 yd
 --   from the nearest wet cell, every hop to and from it a complete walk with no water polygon): 24.7 yd from group 12, 25.0 / 25.3 /
 --   20.9 yd from the three vines. The pull sends the tank at the vines (the host reads no shot range), so the stand is where the party gathers and the
---   vine at 20.9 yd is in reach (the straight navmesh walk from the stand to the pack's point passes 22.7 yd from group 12 at
---   its nearest, over the 22 yd wake ring of a level 48 creature). The party gathers at 913.1 -319.8 again (the second 'pull
+--   vine at 20.9 yd is in reach (the straight navmesh walk from the stand to the nearest vine passes 22.9 yd from group 12 and to the pack's point 22.7 yd,
+--   over the 22 yd wake ring of a level 48 creature by a yard; the eastern vine 921.98 -335.18 is itself 23.2 yd from group 12, so a
+--   melee fight on its north side is inside the ring from any stand, and the walk to it passes 20.4 yd: a live check decides). The party gathers at 913.1 -319.8 again (the second 'pull
 --   stand' row, 15.5 yd from group 12, with no vine alive) before group 12 is pulled. The 'pull stand' rows are plain move rows:
 --   the pull stand keys of the module (AiPlayerbot.DungeonRunPullStand, StandClearance, StandDiscipline) do nothing for them
 --   (they only steer the tank's firing stand, which needs a ranged shot range the Forever host never reads), so the walk to the
