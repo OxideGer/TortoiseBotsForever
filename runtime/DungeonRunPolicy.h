@@ -3069,12 +3069,13 @@ struct Run
             // Read running (fleeing or evading), or alive at low health when the fight ended: a runner the fight did
             // not kill. The event line says `fled`, not a last living hp that reads like a standing enemy.
             bool fled = false;
-            // Its death is already in the fight's kill count: a second Dead read of the same guid counts nothing (#961 r2).
-            bool counted = false;
         };
         std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
         std::uint32_t minHpPct = 100; // the party's lowest over the fight
         std::uint32_t kills = 0;      // the fight's engaged units the game proves dead for this step
+        // The guids in `kills`: a unit's death counts once whichever list proves it (the engaged watch, the glue's lookup of the
+        // shape's units, or the step's fight record), and a second Dead read of the same guid counts nothing (#961 r2, dme-10b).
+        std::set<std::uint64_t> killed;
         // The step's own fight record at the fight's end (FightRecordEndText): each unit's lookup state and whether it
         // holds the row. Empty: no record on this step.
         std::string record;
@@ -31555,8 +31556,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                // A shape unit belongs to the live fight: it counts once (counted), and only while the fight goes on. After the
-                // fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
+                // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
+                // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
                 Run::FightShape::Unit* shapeUnit = nullptr;
                 for (Run::FightShape::Unit& s : r.fightShape.units)
                     if (s.guid == u.guid)
@@ -31566,12 +31567,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
                 bool const countable = shapeUnit ? r.fighting
                     : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
-                if (dead && watched && !(shapeUnit && shapeUnit->counted) && (graced || countable))
+                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || countable))
                 {
                     ++r.fightShape.kills;
+                    r.fightShape.killed.insert(u.guid);
                     if (shapeUnit)
                     {
-                        shapeUnit->counted = true;
                         shapeUnit->hpPct = 0;
                         shapeUnit->fled = false;
                     }
@@ -31584,6 +31585,24 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.ownFightGuids.erase(u.guid);
                 r.fightEngagedGuids.erase(u.guid);
+            }
+    // The step's fight record proves deaths too (dme-10b seq 25: two fight-end lines read `kills 0` with `record <unit> dead`: the
+    // record's lookup found the unit dead while the kill watch above, a separate list of guids, never asked for it). A record unit
+    // the glue's lookup finds dead, that the step's fight engaged, counts as a kill of the fight on the tick its death is first
+    // read (the record drops it after that), once: the watch and the record may both prove the same death.
+    if (f.stepFightRead)
+        for (const OwnUnitFact& u : f.stepFightUnits)
+            if (u.state == OwnUnitState::Dead && u.guid && r.stepFoughtGuids.count(u.guid) &&
+                (r.fighting || f.anyInCombat || r.fightGraceOn) && !r.fightShape.killed.count(u.guid))
+            {
+                ++r.fightShape.kills;
+                r.fightShape.killed.insert(u.guid);
+                for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
+                    if (shapeUnit.guid == u.guid)
+                    {
+                        shapeUnit.hpPct = 0;
+                        shapeUnit.fled = false;
+                    }
             }
     FightKillGraceTick(r);
     // The step's own fight record: a guid the glue found dead or gone is done with, so the row's end can take its

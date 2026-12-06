@@ -50454,6 +50454,77 @@ static void TestShapeUnitDyingAfterTheFightEndIsNoKill()
     CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
 }
 
+// #961 dme-10b (seq 25): two fight-end lines read `kills 0` with `record <unit> dead`. The step's fight record proved the unit
+// dead (the glue's lookup of the record's guids) while the kill watch (the lookup of the engaged guids) never asked for it, so
+// the line named a dead unit and counted no kill. A record unit proven dead during the fight is a kill, once, whichever list
+// proves it. Fail-before (337f5d5fe): only the watch counted, kills 0 here.
+static void TestRecordDeathCountsAsTheFightsKill()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    UnitFact own = Unit(0x100, 4511, 5);
+    own.hostile = true; own.attackable = true; own.maxHealth = 100; own.health = 60;
+    UnitFact stray = Unit(0x101, 4512, 6); // a joiner of another row: in the record and the shape, in no kill watch
+    stray.hostile = true; stray.attackable = true; stray.maxHealth = 100; stray.health = 5;
+    f.units = {own};
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {own, stray};
+    f.ownFightRead = true;
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}}; // the watch lacks the stray
+    f.stepFightRead = true;
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 5)};
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.fighting && r.fightShape.units.size() == 2 && r.fightShape.kills == 0);
+    // The stray dies: the record's lookup reads it dead, the watch still has no word of it. Counted once, on the tick and the next.
+    f.engagedUnits = {own};
+    f.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    Tick(r, f);
+    CHECK(r.fightShape.kills == 1);
+    // The fight ends: the line names the kill next to the record.
+    f.anyInCombat = false;
+    f.engagedUnits.clear();
+    f.units.clear();
+    f.ownFightUnits = {{0x100, OwnUnitState::Alive}};
+    f.stepFightUnits = {Held(0x100, 4511, 60)};
+    Tick(r, f);
+    CHECK(r.fightShapeReady && FightShapeText(r.fightShape).find("kills 1") != std::string::npos);
+    // The same death proven by both lists is one kill.
+    Run both = Start(&plan);
+    both.restDue = false;
+    Facts g = Party(0);
+    g.units = {own};
+    g.anyInCombat = true;
+    g.engagedRead = true;
+    g.engagedUnits = {own, stray};
+    g.ownFightRead = true;
+    g.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x101, OwnUnitState::Alive}};
+    g.stepFightRead = true;
+    g.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 5)};
+    Tick(both, g);
+    Tick(both, g);
+    g.engagedUnits = {own};
+    g.ownFightUnits = {{0x100, OwnUnitState::Alive}, {0x101, OwnUnitState::Dead}};
+    g.stepFightUnits = {Held(0x100, 4511, 60), Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    Tick(both, g);
+    CHECK(both.fightShape.kills == 1);
+    // A record unit dead while no fight is on (a corpse read after the combat ended) is no kill of a fight.
+    Run after = Start(&plan);
+    after.restDue = false;
+    Facts h = Party(0);
+    h.stepFightRead = true;
+    h.stepFightUnits = {Held(0x101, 4512, 0, OwnUnitState::Dead)};
+    after.stepFoughtGuids.insert(0x101);
+    Tick(after, h);
+    CHECK(after.fightShape.kills == 0);
+}
+
 // A unit that runs at low health and stays alive is no kill: its fight-end line says `fled` (not a last living hp
 // that reads like a still-standing enemy), the round waits the 10 s kill grace and then counts as a fruitless one.
 static void TestFightEndNamesAFledLowUnit()
@@ -54823,6 +54894,7 @@ int main()
     TestFightEndLineKeepsTheShapeWhenTheStepEndsWithTheFight();
     TestFightShapeSurvivesTheRowEndingMidCombat();
     TestShapeUnitDeadReadTwiceCountsOnce();
+    TestRecordDeathCountsAsTheFightsKill();
     TestShapeUnitDyingAfterTheFightEndIsNoKill();
     TestFightEndNamesAFledLowUnit();
     TestFightEndDoesNotCallAWholeUnitFled();
