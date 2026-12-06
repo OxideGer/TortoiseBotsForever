@@ -115,7 +115,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix | 7 | 856 | 338 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix | 7 | 861 | 350 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -188,6 +188,24 @@ which keeps the other dryad (904.478 -335.754, 11.3 yd from the nearest vine). T
 formation member of the patroller (leader 20054129, member 20054128 at 1.955 yd, group AI 515), so it walks the lap with it and both
 join every fight the patroller joins (live runs 5 and 6: 2 x 11793 + 2 x 12220 at the vines west, the first at the bypass point
 918 -256, 6.5 yd from the lap's node 5); its pull row finds the pack gone. Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
+
+Maraudon (orange)'s `2026_12_06_03` migration (issue #946, live run 8 of 2026-12-06) replaces the rows of legs 1 and 2 only
+(leg 1: 22 steps, 8 pulls; leg 2: 293 steps, 35 pulls; the plan carries a count header again: 861 steps, 121 pull groups, 350 unit
+rows). Constrictor Vines 12220 are rooted (their one spell, Entangling Roots 11922, hits a random hostile within 30 yd), so a vine
+pack is fought where it stands. Leg 1 wiped at run step 56 (leg 1 seq 6): the old `path` moves seq 6-11 walked through the middle
+of the room of groups 0-3 (three vines, the lasher, the two sisters, three vines) before any was pulled, nine elites in one fight.
+They are gone; the room is cleared from its south-east edge one pack at a time (a `pull stand` at 950.0 -185.0 for group 3, one at
+945.0 -183.0, every living vine 25.9 yd or more away, for the sisters and the lasher, one at 948.0 -159.5 for group 0). Groups 4
+and 5 (a ledge and the west corridor) are not reachable from the room: the map 349 navmesh walk from group 3 to group 4 is 265 yd
+round by the north, and live run 8's pull of group 4 dragged the party through groups 6, 8 and 5 before it was skipped as out of
+reach. They lie on leg 2's way, so their pull and unit rows move to leg 2, each with a stand; leg 1 goes from the room north to
+group 6 (stand 960.0 -128.0), group 8 (stand 951.7 -84.9), group 9, group 7 and the boss. Leg 2 had no pull row before its 37th
+step and its moves passed six packs (vines and lashers at 846-918 x, -112 to -250 y; the back-off at 853.3 -234.7 of the first
+runs): every one is now a pull with a stand (`pull corridor vines`, `pull junction vines`, `pull west ledge vines`, `pull south
+vines`, `pull south lashers` from 35.9 yd so they fight out of the vines' reach, `pull south-west vines`). Every new point and hop
+is a complete walk on the map 349 navmesh. `test_maraudon_orange_vines_fix` replays the plan's three migrations and checks that
+no move of legs 1-2 comes within 22 yd of a living vine, lasher or sister except a stand's own pack. Not live-proved: the sisters'
+patrol lap reaches 16 yd from group 3, and group 4's ledge stands 20.3 yd from group 3's westernmost vine.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

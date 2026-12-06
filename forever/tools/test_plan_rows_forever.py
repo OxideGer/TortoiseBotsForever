@@ -1420,6 +1420,243 @@ def test_zulfarrak_leg9_and_chest_fix():
     return problems
 
 
+# TBF #946: the rooted Constrictor Vines 12220 of Maraudon (orange) legs 1 and 2. Live run 8 (2026-12-06) wiped at leg 1 seq 6: the
+# old 'path' moves seq 6-11 walked through the room of groups 0-3 (three vines, a lasher, two sisters, three vines) before any of them
+# was pulled; leg 1's group 4 pull (a ledge the room does not reach: 265 yd round by the north on the navmesh) dragged the party past
+# groups 6, 8 and 5 and was skipped; leg 2 walked past six packs no row named. The fix migration rewrites legs 1 and 2.
+MARAUDON_VINES_FIX = '2026_12_06_03_tortoisebots_plan_maraudon_orange_vines_fix.sql'
+VINE_ENTRY = 12220
+VINE_AREA_ENTRIES = (12220, 12219, 11794)   # the rooted vines and the lashers and sisters that stand among them
+VINE_WAKE_YD = 22.0      # 20 yd plus the levels a level-48 creature stands above a level-46 party
+VINE_OTHER_YD = 25.0     # a vines stand keeps every other living vine this far (a margin over the wake ring)
+VINE_STAND_REACH_YD = 22.0   # a vines stand is this close or closer to its own nearest vine (the pull is the short walk in)
+# Leg 1's packs that the room does not reach on the navmesh (groups 4 and 5 of the old leg 1): their rows belong to leg 2.
+MARAUDON_LEDGE_PACKS = {'pull junction vines': [(917.681, -187.961, -57.216), (917.864, -180.282, -58.188), (914.232, -184.988, -57.448)],
+                        'pull corridor vines': [(921.857, -118.687, -61.972), (918.709, -112.563, -61.843), (912.510, -114.300, -61.739)]}
+# The leg 2 packs no row named before (map 349 spawns), each a pull of its own now.
+MARAUDON_LEG2_NEW_PACKS = {
+    'pull west ledge vines': [(12220, 893.471, -192.021, -52.512), (12220, 897.214, -194.957, -52.388),
+                              (12220, 899.508, -188.356, -52.774), (12219, 899.922, -200.105, -52.380)],
+    'pull south vines': [(12220, 874.738, -231.428, -53.426), (12220, 877.289, -225.444, -54.182), (12220, 881.613, -230.559, -52.911)],
+    'pull south lashers': [(12219, 846.405, -234.797, -55.187), (12219, 852.392, -234.648, -54.556)],
+    'pull south-west vines': [(12220, 854.713, -248.638, -54.045), (12220, 859.506, -250.136, -52.666), (12220, 860.817, -245.711, -53.056)],
+}
+# The old leg 1 path points through the room (seq 6-11 of 2026_12_03_98): none of them may come back before the room is cleared.
+MARAUDON_ROOM_PATH = [(947.200, -170.667), (944.000, -168.267), (944.000, -164.267), (945.333, -161.600), (959.562, -156.865)]
+
+
+def _replay_maraudon_orange(files):
+    """The maraudon_orange step and unit rows after the given migrations in order: ({(leg, seq): step}, [unit])."""
+    scols = ['plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment']
+    ucols = ['plan', 'leg', 'seq', 'idx', 'entry', 'x', 'y', 'z', 'role', 'comment']
+    with sqlite3.connect(':memory:') as db:
+        db.executescript('CREATE TABLE ai_dungeon_plan (plan TEXT, map INTEGER, cc_priority TEXT, cc_always TEXT, kill_first TEXT,'
+                         ' source TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_leg (plan TEXT, leg INTEGER, name TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_leg_need (plan TEXT, leg INTEGER, name TEXT, how TEXT, comment TEXT);'
+                         'CREATE TABLE ai_dungeon_step (' + ', '.join(scols) + ');'
+                         'CREATE TABLE ai_dungeon_step_unit (' + ', '.join(ucols) + ');')
+        for path in files:
+            sql = open(path, encoding='utf-8').read().replace('START TRANSACTION;', 'BEGIN;')
+            # The boss names table (MySQL's ON DUPLICATE KEY UPDATE) is not a step or unit row: left out of the replay.
+            sql = re.sub(r"(DELETE FROM|INSERT INTO) `ai_dungeon_boss`.*?;\n", '', sql, flags=re.S)
+            db.executescript(sql)
+        steps = {}
+        for r in db.execute("SELECT %s FROM ai_dungeon_step WHERE plan = 'maraudon_orange'" % ','.join(scols)):
+            s = dict(zip(scols, r))
+            steps[(int(s['leg']), int(s['seq']))] = s
+        units = [dict(zip(ucols, r)) for r in db.execute("SELECT %s FROM ai_dungeon_step_unit WHERE plan = 'maraudon_orange'"
+                                                         % ','.join(ucols))]
+        legs = db.execute("SELECT COUNT(*) FROM ai_dungeon_leg WHERE plan = 'maraudon_orange'").fetchone()[0]
+    return steps, units, legs
+
+
+def _maraudon_vines_errors(steps, units):
+    """The vine rules on legs 1 and 2 (up to the last new pull of leg 2): a plain move and every straight hop into it stay
+    VINE_WAKE_YD or more from every vine, lasher or sister still alive (a unit of a later pull row of the plan); a 'pull stand'
+    may stand closer to the pack of the pull right after it only, is VINE_STAND_REACH_YD or less from that pack when it is vines,
+    and keeps every other living vine VINE_OTHER_YD away; every pull's radius holds its own pack units and no other row's."""
+    errors = []
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    order = sorted(steps)
+    index = {k: i for i, k in enumerate(order)}
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    last2 = [k for k in order if k[0] == 2 and str(steps[k]['comment']) == 'pull south-west vines']
+    end = index[last2[0]] if last2 else index[max(k for k in order if k[0] == 2 and k[1] <= 24)]
+    checked = [k for k in order if k[0] in (1, 2) and index[k] <= end]
+
+    def alive_after(i, skip=()):
+        out = []
+        for k in order[i + 1:]:
+            if k in skip or steps[k]['kind'] not in ('pull', 'boss'):
+                continue
+            out += [(k, u) for u in by_step.get(k, []) if int(u['entry']) in VINE_AREA_ENTRIES and u['role'] != 'patrol']
+        return out
+
+    prev = None
+    for k in checked:
+        s = steps[k]
+        i = index[k]
+        if s['kind'] in ('move', 'move_direct', 'move_hop_exact'):
+            nxt = next((q for q in order[i + 1:] if steps[q]['kind'] != 'move'), None)
+            stand = str(s['comment']) == 'pull stand'
+            own = [nxt] if stand and nxt and steps[nxt]['kind'] == 'pull' else []
+            live = alive_after(i, own)
+            # A pull stand of a mobile pack (lashers, sisters) right after another pull of the same stand: the stand serves both.
+            if stand and nxt:
+                j = index[nxt] + 1
+                while j < len(order) and steps[order[j]]['kind'] == 'pull' and all(
+                        int(u['entry']) != VINE_ENTRY for u in by_step.get(order[j], [])):
+                    own.append(order[j])
+                    j += 1
+                live = alive_after(i, own)
+            for q, u in live:
+                d = math.dist(pos(s), pos(u))
+                want = VINE_OTHER_YD if stand and int(u['entry']) == VINE_ENTRY else VINE_WAKE_YD
+                if d < want:
+                    errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]} {s["x"]} {s["y"]}) is {d:.1f} yd from a living {u["entry"]} '
+                                  f'of leg {q[0]} seq {q[1]} ({steps[q]["comment"]}) (want {want:.0f} or more)')
+            if stand and own:
+                vines = [u for u in by_step.get(own[0], []) if int(u['entry']) == VINE_ENTRY and u['role'] != 'patrol']
+                if vines and min(math.dist(pos(s), pos(u)) for u in vines) > VINE_STAND_REACH_YD:
+                    errors.append(f'leg {k[0]} seq {k[1]}: the pull stand is over {VINE_STAND_REACH_YD:.0f} yd from its vines')
+            # The straight hop from the move before (same leg): its samples keep the wake ring from every living unit that is
+            # not this stand's own pack.
+            if prev is not None and prev[0] == k[0]:
+                a, b = pos(steps[prev]), pos(s)
+                n = max(1, math.ceil(math.dist(a, b)))
+                for q, u in live:
+                    d = min(math.dist(tuple(a[c] + (b[c] - a[c]) * t / n for c in range(3)), pos(u)) for t in range(n + 1))
+                    if d < VINE_WAKE_YD:
+                        errors.append(f'the hop leg {k[0]} seq {prev[1]} -> {k[1]} passes {d:.1f} yd from a living {u["entry"]} '
+                                      f'of leg {q[0]} seq {q[1]} ({steps[q]["comment"]})')
+                        break
+            prev = k
+        elif s['kind'] == 'pull':
+            own = by_step.get(k, [])
+            if not own:
+                errors.append(f'leg {k[0]} seq {k[1]} is a pull without unit rows')
+            for u in own:
+                if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) > float(s['radius']):
+                    errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): unit {u["entry"]} lies outside the radius')
+            for q, us in by_step.items():
+                if q != k and q[0] == k[0]:
+                    for u in us:
+                        if u['role'] != 'patrol' and math.dist(pos(s), pos(u)) <= float(s['radius']):
+                            errors.append(f'leg {k[0]} seq {k[1]} ({s["comment"]}): a unit of seq {q[1]} stands inside its radius')
+    return errors
+
+
+def test_maraudon_orange_vines_fix():
+    """Issue #946: Maraudon (orange) legs 1 and 2 and the rooted Constrictor Vines 12220.
+
+    The plan is replayed from its migrations in name order (the plan file, the #929 leg 0 fix, the #946 legs 1-2 fix). Leg 1
+    clears the room of groups 0-3 from its edge one pack at a time (group 3, the sisters and the lasher, group 0; no move of the
+    old path through the room), then groups 6, 8, 9, 7 and the boss; groups 4 and 5 (on the ledge and the west corridor that leg 1
+    never walks: 265 yd round on the navmesh) are leg 2's pulls, each with a stand; leg 2 also pulls the four packs its moves pass
+    (MARAUDON_LEG2_NEW_PACKS). _maraudon_vines_errors checks every move and stand of both legs against the living vines,
+    lashers and sisters. The migration touches only legs 1 and 2, is idempotent, its count header is the replayed plan, its unit rows
+    are map 349 spawns and no spawn is a unit row of two steps."""
+    errors = []
+    world = os.path.join(ROOT, 'sql', 'world')
+    files = [os.path.join(world, f) for f in (MARAUDON_PLAN, MARAUDON_SLUDGE_FIX, MARAUDON_VINES_FIX)]
+    have = [f for f in files if os.path.exists(f)]
+    if len(have) != 3:
+        errors.append(f'{MARAUDON_VINES_FIX} is gone')
+    steps, units, legs = _replay_maraudon_orange(have)
+    errors.extend(_maraudon_vines_errors(steps, units))
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    leg1 = {k[1]: s for k, s in steps.items() if k[0] == 1}
+    leg2 = {k[1]: s for k, s in steps.items() if k[0] == 2}
+    for seq, s in sorted(leg1.items()):
+        if s['kind'] == 'move' and any(math.dist(pos(s)[:2], p) < 3.0 for p in MARAUDON_ROOM_PATH):
+            errors.append(f'leg 1 seq {seq} is a move of the old path through the room ({s["x"]} {s["y"]})')
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    for name, packs in MARAUDON_LEDGE_PACKS.items():
+        for leg, rows in ((1, leg1), (2, leg2)):
+            for seq, s in rows.items():
+                us = [pos(u) for u in by_step.get((leg, seq), [])]
+                if s['kind'] == 'pull' and any(math.dist(u, p) < 0.01 for u in us for p in packs) and (leg != 2 or str(s['comment']) != name):
+                    errors.append(f'the ledge pack {name} is pulled at leg {leg} seq {seq} ({s["comment"]}), not by leg 2\'s {name!r}')
+        if not [s for s in leg2.values() if str(s['comment']) == name]:
+            errors.append(f'leg 2 has no {name!r} row')
+    for name, packs in MARAUDON_LEG2_NEW_PACKS.items():
+        found = [seq for seq, s in leg2.items() if str(s['comment']) == name and s['kind'] == 'pull']
+        if len(found) != 1:
+            errors.append(f'leg 2 has {len(found)} {name!r} rows, not one')
+            continue
+        got = sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+                     for u in by_step.get((2, found[0]), []))
+        if got != sorted(packs):
+            errors.append(f'leg 2 {name!r}: units {got}')
+    # Every unit row is a spawn of map 349 and no spawn is named by two steps of the plan (one row binds one spawn).
+    spawns, _ = P.read_spawns(349)
+    keys = {(int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3), round(sp['z'], 3)) for sp in spawns}
+    seen = {}
+    for u in units:
+        key = (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3), round(float(u['z']), 3))
+        if int(u['leg']) in (1, 2) and key not in keys:
+            errors.append(f'leg {u["leg"]} seq {u["seq"]} unit {u["entry"]} at {key[1:]} is not a spawn of map 349')
+        seen.setdefault(key, set()).add((int(u['leg']), int(u['seq'])))
+    for key, where in seen.items():
+        if len(where) > 1 and any(l in (1, 2) for l, _ in where):
+            errors.append(f'the spawn {key} is a unit row of {sorted(where)}')
+    # Every leg's seqs are 0.. and every unit row sits on a step.
+    for leg in {k[0] for k in steps}:
+        seqs = sorted(k[1] for k in steps if k[0] == leg)
+        if seqs != list(range(len(seqs))):
+            errors.append(f'leg {leg} seqs are not 0..{len(seqs) - 1}')
+    for k in by_step:
+        if k not in steps:
+            errors.append(f'unit rows on leg {k[0]} seq {k[1]} with no step')
+    if len(have) != 3:
+        return errors
+    path = files[2]
+    text = open(path, encoding='utf-8').read()
+    code = re.sub(r'^--.*$', '', text, flags=re.M)
+    if re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code):
+        errors.append('the migration touches the plan, leg, leg_need or boss rows (rows of legs 1 and 2 only)')
+    if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code, re.M)) != {('maraudon_orange', '1'), ('maraudon_orange', '2')}:
+        errors.append('the migration writes rows of another plan or leg than maraudon_orange legs 1 and 2')
+    if set(re.findall(r"`plan` = '(\w+)' AND `leg` IN \(([\d, ]+)\)", code)) != {('maraudon_orange', '1, 2')}:
+        errors.append('the migration deletes other rows than maraudon_orange legs 1 and 2')
+    head = header_counts(path, 'maraudon_orange')
+    want = (legs, len(steps), sum(1 for s in steps.values() if s['kind'] == 'pull'), len(units))
+    if head != want:
+        errors.append(f'the count header says {head}, the replayed plan is {want}')
+    # Idempotent: the migration again over the replayed rows changes nothing.
+    again, again_units, _ = _replay_maraudon_orange(files + [path])
+    if again != steps or sorted(map(str, again_units)) != sorted(map(str, units)):
+        errors.append('the migration is not idempotent')
+    # Legs 0 and 3-6 are the earlier files' rows.
+    before, before_units, _ = _replay_maraudon_orange(files[:2])
+    if {k: s for k, s in before.items() if k[0] not in (1, 2)} != {k: s for k, s in steps.items() if k[0] not in (1, 2)} or \
+            sorted(str(u) for u in before_units if int(u['leg']) not in (1, 2)) != \
+            sorted(str(u) for u in units if int(u['leg']) not in (1, 2)):
+        errors.append('the migration changed a row of another leg')
+    # Every old pull and boss row of legs 1 and 2 is still there (same point, radius, entries and units), in leg 1 or leg 2.
+    def pull_key(s, us):
+        return (s['kind'], round(float(s['x']), 3), round(float(s['y']), 3), float(s['radius']), str(s['entries']),
+                tuple(sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in us)))
+    before_by = {}
+    for u in before_units:
+        before_by.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    old_pulls = sorted(pull_key(s, before_by.get(k, [])) for k, s in before.items() if k[0] in (1, 2) and s['kind'] in ('pull', 'boss'))
+    new_pulls = [pull_key(s, by_step.get(k, [])) for k, s in steps.items() if k[0] in (1, 2) and s['kind'] in ('pull', 'boss')]
+    missing = [p for p in old_pulls if p not in new_pulls]
+    if missing:
+        errors.append(f'{len(missing)} old pull/boss rows of legs 1-2 are gone: {missing[:2]}')
+    if len(new_pulls) != len(old_pulls) + len(MARAUDON_LEG2_NEW_PACKS):
+        errors.append(f'{len(new_pulls)} pull/boss rows in legs 1-2, want {len(old_pulls)} + {len(MARAUDON_LEG2_NEW_PACKS)}')
+    if leg1 and leg1[max(leg1)]['kind'] != 'boss':
+        errors.append('leg 1 does not end on its boss')
+    return errors
+
+
 def test_dire_maul_east_live_fix():
     """Issue #920's live-run fixes in the rows-only dire_maul_east migration.
 
@@ -1638,6 +1875,11 @@ def main():
     bad += bool(problems)
     problems = test_maraudon_orange_sludge_fix()
     print('maraudon_orange sludge fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_maraudon_orange_vines_fix()
+    print('maraudon_orange vines fix:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
