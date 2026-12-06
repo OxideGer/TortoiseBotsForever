@@ -4525,7 +4525,7 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     f.taskReply = 2;
     f.taskText = "in-combat: The bot is in combat and stopped.";
     Tick(r, f);
-    CHECK(r.state == State::Running && r.step == 0 && r.lootFightCut && r.taskResends == 1);
+    CHECK(r.state == State::Running && r.step == 0 && r.lootFightCutStep == 0 && r.taskResends == 1);
     // The fight is over: the order goes out again and meets the open grave.
     f.taskReply = 0;
     f.taskText.clear();
@@ -4564,6 +4564,90 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     h.taskText = open;
     Tick(w, h);
     CHECK(w.state == State::Paused && w.step == 0);
+
+    // The same step with a bot carrying the item now: done.
+    Run v = Start(&withItem);
+    Facts k = Party(0);
+    CHECK(Tick(v, k).compare(0, 5, "loot ") == 0);
+    k.taskReply = 2;
+    k.taskText = "in-combat: The bot is in combat and stopped.";
+    Tick(v, k);
+    k.taskReply = 0;
+    k.taskText.clear();
+    CHECK(Tick(v, k).compare(0, 5, "loot ") == 0);
+    k.taskReply = 2;
+    k.taskText = open;
+    k.partyHasItem = true;
+    Tick(v, k);
+    CHECK(v.state == State::Running && v.step == 1);
+}
+
+// #940 (round 2): the cut survives what ResetStep does to a step: a Resume (the owner resumes after the in-combat resends
+// ran out) and a full wipe with its regroup between the cut and the resend. The chest the run opened is still counted looted.
+static void TestLootFightCutSurvivesResumeAndWipe()
+{
+    DungeonPlan plan;
+    PlanStep grave = Step(PlanStepKind::Loot, 1, 2, 3);
+    grave.entry = 128403;
+    plan.steps = {grave, Step(PlanStepKind::Move, 9)};
+    char const* open = "failed: The object cannot be looted right now (already open, used up, or on the bot's skip list).";
+    char const* cut = "in-combat: The bot is in combat and stopped.";
+
+    // Resume between the cut and the resend.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = cut;
+        Tick(r, f);
+        CHECK(r.lootFightCutStep == 0);
+        r.state = State::Paused; // the owner paused and resumes
+        CHECK(Resume(r));
+        CHECK(r.lootFightCutStep == 0);
+        f.taskReply = 0;
+        f.taskText.clear();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = open;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+
+    // A full wipe and its regroup between the cut and the resend.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = cut;
+        Tick(r, f);
+        CHECK(r.lootFightCutStep == 0);
+        f.taskReply = 0;
+        f.taskText.clear();
+        f.anyInCombat = true;
+        Tick(r, f);
+        f.anyInCombat = false;
+        f.leadAlive = false;
+        f.dead = 5;
+        f.alive = 0;
+        f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
+        Tick(r, f);
+        CHECK(r.wipes == 1 && r.lootFightCutStep == 0);
+        f.leadAlive = true;
+        f.dead = 0;
+        f.alive = 5;
+        f.deadNames.clear();
+        std::string out;
+        for (int i = 0; i < 40 && out.compare(0, 5, "loot ") != 0; ++i)
+            out = Tick(r, f);
+        CHECK(out.compare(0, 5, "loot ") == 0);
+        CHECK(r.lootFightCutStep == 0);
+        f.taskReply = 2;
+        f.taskText = open;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
 }
 
 static void TestLootRefusalTriesTheTurnBotThenEachBot()
@@ -53209,6 +53293,7 @@ int main()
     TestLootStepIsDoneWhenAnyPartyBotHasTheItem();
     TestLootRefusalTriesTheTurnBotThenEachBot();
     TestLootAlreadyOpenAfterTheFightItStartedIsDone();
+    TestLootFightCutSurvivesResumeAndWipe();
     TestLootFfaOrderSequence();
     TestLootFfaRestoresOnAnErrAnswerAndNeverTwice();
     TestLootFfaStaysLiveThroughAPause();

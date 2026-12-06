@@ -3316,10 +3316,11 @@ struct Run
     std::vector<std::string> lootTried;
     std::string lootRefusal;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
-    // loot (#940): a fight cut this step's loot order (its answer was in-combat:). A chest the order opened can start the fight
-    // (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open already, and that
-    // refusal is this run's own opening, not a failure (LootAlreadyOpenIsDone). ResetStep clears it.
-    bool lootFightCut = false;
+    // loot (#940): the step whose loot order a fight cut (its answer was in-combat:), or -1. A chest the order opened can
+    // start the fight (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open
+    // already, and that refusal is this run's own opening, not a failure (LootAlreadyOpenIsDone). Run-wide and keyed to the
+    // step, so a wipe, a regroup or a Resume between the cut and the resend (all of which ResetStep) keeps it.
+    std::size_t lootFightCutStep = static_cast<std::size_t>(-1);
     // The free-for-all detour of a loot step (LootFfaStart, LootFfaStep). lootFfaUsed: once per step (ResetStep).
     // lootFfaLive and lootRestore are run-wide: the group's method may be ffa because of this run, and was
     // lootRestore (RemoteCommander::kLoot*) before. A running tick with lootFfaLive and no detour in progress
@@ -5116,7 +5117,6 @@ inline void ResetStep(Run& r)
     r.lootTried.clear();
     r.lootRefusal.clear();
     r.lootRights = false;
-    r.lootFightCut = false;
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -9516,13 +9516,15 @@ inline bool LootCutByFightText(const std::string& text)
     return text.compare(0, 10, "in-combat:") == 0;
 }
 
-// #940: a loot step whose order a fight cut (r.lootFightCut) and whose resent order meets a chest that is open already
-// counts as looted: the chest is this run's own (a grave opens and releases its dead, the fight starts, the order goes out
-// again after it). A chest that is open and was never cut by a fight here keeps the refusal (a pause), and a step that
-// needs an item is done only when a bot carries it now (otherwise the pause names the missing item as before).
+// #940: a loot step whose order a fight cut (r.lootFightCutStep == r.step) and whose resent order meets a chest that is
+// open already counts as looted: the chest is taken to be this run's own (a grave opens and releases its dead, the fight
+// starts, the order goes out again after it). The module's text is one string for every empty-loot-object case (already
+// open, despawning, on the skip list, not a chest), so this also counts those after a cut; that is accepted because a step
+// that needs an item is done only when a bot carries it now (otherwise the pause names the missing item as before). A chest
+// that is open and was never cut by a fight in this step keeps the refusal (a pause).
 inline bool LootAlreadyOpenIsDone(const Run& r, const PlanStep& s, const Facts& f, const std::string& text)
 {
-    if (s.kind != PlanStepKind::Loot || !r.lootFightCut || !LootAlreadyOpenText(text))
+    if (s.kind != PlanStepKind::Loot || r.lootFightCutStep != r.step || !LootAlreadyOpenText(text))
         return false;
     return !s.item || f.carrierHasItem || f.partyHasItem;
 }
@@ -22735,7 +22737,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             return;
         }
         if (s.kind == PlanStepKind::Loot && LootCutByFightText(f.taskText))
-            r.lootFightCut = true;
+            r.lootFightCutStep = r.step;
         if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the
