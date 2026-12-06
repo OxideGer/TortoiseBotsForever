@@ -2,8 +2,10 @@
 -- Opening (rebuilt after the dme-4/dme-5 runs): the tangler formation (11464 + treants 11462, patrol 803009440) and the
 --   stomper 11465 (patrol 803009470) walk loops that pass through the whip lasher camp and come within 40-56 yd of the
 --   start stand, so the old pulls (all from the start stand, clearance 40) fought 10-20 yd from both lanes and the stomper
---   walked back into the fight. One pack per fight now, from a new stand at -180.5 -337.7 (3 yd off the walked point
---   -181.6 -334.9; 31.8 yd from the stomper loop, 32.3 yd from the tangler loop, 35 yd from the stomper's spawn): stomper 11465
+--   walked back into the fight. One pack per fight now, from a new stand at -176 -337 (5 yd off the plan's walk from
+--   -181.6 -334.9 to -166.4 -321.1; 27.6 yd from the stomper loop, 28.7 yd from the tangler loop: inside a ranged pull's
+--   ~33 yd shot with a 4+ yd margin, outside aggro; 31 yd from the stomper's spawn, 37 yd from the whip lashers, 42 yd
+--   from the phase lasher 13196): stomper 11465
 --   (stand pull 8192, param 60: no other patrol within 60 yd), the tangler + treants (stand pull 8192, their kill_first
 --   opens 11462, 11464: the melee treants stand on the tank, the tangler casts from behind them), the phase lasher 13196,
 --   then the whip lashers 3/2/2. Each stand pull has its own stand row right before it (the run leader reads the move row
@@ -14,9 +16,10 @@
 --   them was pulled, and all three joined. Now each is pulled alone, west to east, from a stand 22-25 yd off that is 30+ yd
 --   from the next live pack: whip lashers (pull group 1) from -158.8 -222.7, stomper (group 7) from -141.6 -204.7,
 --   phase lasher (group 2, caster, never with the other two) from -110 -200, crusher (group 6) from -92.5 -197.5, and the
---   tangler + treants pack (group 3) as a stand pull from -110 -200, right after the stomper and before the phase lasher
---   (its patrol 803009430 walks y -200 from x 30 to -104.5 and passes 5.7 yd from that stand: dme-5 step 20 pulled the
---   phase lasher while the formation walked past, so the formation is pulled and killed first). Order on the strip:
+--   tangler + treants pack (group 3) as a stand pull from -132 -201 on the walked approach, right after the stomper and
+--   before the phase lasher (its patrol 803009430 walks y -200 from x 30 to its turnaround at -104.5, 27.5 yd from that
+--   stand: in shot, outside aggro; the phase lasher 13196 is 44 yd and the crusher 13021 52 yd off; dme-5 step 20 pulled
+--   the phase lasher while the formation walked past, so the formation is pulled and killed first). Order on the strip:
 --   whip lashers, stomper, tangler + treants, phase lasher, crusher.
 -- Leg 0 satyr camp 11454/11455/11456 (pull group 49, 68-73 -428..-433): members stand 3-5 yd apart (one social group),
 --   so it stays one pull, but from a stand 23 yd off at 55.0 -448.0 instead of the walk-in at 0 yd.
@@ -34,9 +37,9 @@ DELETE FROM `ai_dungeon_step` WHERE `plan` = 'dire_maul_east';
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`, `door`) VALUES
 ('dire_maul_east', 0, 0, 'move', 0, -194.667, -333.333, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
 ('dire_maul_east', 0, 1, 'move', 0, -188.800, -336.267, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
-('dire_maul_east', 0, 2, 'move', 0, -180.500, -337.700, -2.629, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 2, 'move', 0, -176.000, -337.000, -3.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 3, 'pull', 0, -146.365, -347.140, -4.141, 10.000, 0, 60, 8192, 0, '11465', 'opening: stomper 11465 (patrol 803009470), stand pull from the new stand', 0),
-('dire_maul_east', 0, 4, 'move', 0, -180.500, -337.700, -2.629, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 4, 'move', 0, -176.000, -337.000, -3.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 5, 'pull', 0, -143.531, -263.738, -4.115, 8.000, 0, 0, 8192, 0, '11464,11462', 'opening: tangler 11464 + treants 11462 (patrol 803009440), stand pull from the new stand', 0),
 ('dire_maul_east', 0, 6, 'pull', 0, -146.400, -366.600, -4.150, 6.000, 0, 0, 0, 0, '13196', 'opening: phase lasher 13196', 0),
 ('dire_maul_east', 0, 7, 'pull', 0, -137.700, -318.200, -4.100, 14.000, 3, 0, 0, 0, '13022', 'opening: whip lashers 13022 part 1/3 (3 bodies)', 0),
@@ -53,8 +56,8 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('dire_maul_east', 0, 18, 'pull', 0, -153.950, -197.050, -4.150, 13.500, 0, 0, 0, 0, '13022', 'pull group 1', 0),
 ('dire_maul_east', 0, 19, 'move', 0, -141.587, -204.667, -3.682, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 20, 'pull', 0, -119.850, -199.800, -4.120, 5.500, 0, 0, 0, 0, '11465', 'pull group 7', 0),
-('dire_maul_east', 0, 21, 'move', 0, -110.000, -200.000, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
-('dire_maul_east', 0, 22, 'pull', 0, -58.850, -207.050, -4.060, 8.500, 0, 0, 8192, 0, '11464,11462', 'pull group 3; stand pull from -110 -200 (patrol 803009430)', 0),
+('dire_maul_east', 0, 21, 'move', 0, -132.000, -201.000, -3.962, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 22, 'pull', 0, -58.850, -207.050, -4.060, 8.500, 0, 0, 8192, 0, '11464,11462', 'pull group 3; stand pull from -132 -201 (patrol 803009430)', 0),
 ('dire_maul_east', 0, 23, 'move', 0, -110.000, -200.000, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 24, 'pull', 0, -88.450, -208.660, -4.050, 5.000, 0, 0, 0, 0, '13196', 'pull group 2', 0),
 ('dire_maul_east', 0, 25, 'move', 0, -92.500, -197.500, -4.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),

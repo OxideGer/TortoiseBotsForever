@@ -747,8 +747,21 @@ DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
 DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
 
 
-DME_OPENING_STAND = (-180.5, -337.7)  # issue #931 round 3: the new opening stand
-DME_WALKED_POINT = (-181.6, -334.933)  # a point the plan's own walk and the dme-4 run stood on (no navmesh data in the repo)
+DME_OPENING_STAND = (-176.0, -337.0)  # issue #931 round 5: the opening stand (both patrol lanes 26-29 yd off)
+# The plan's own walk from -181.6 -334.9 to -166.4 -321.1 (the dme-4 run walked it). No point of it is both outside the
+# stomper's aggro and in shot of both lanes, so the stand sits a few yd off it (no navmesh data in the repo).
+DME_WALK_SEGMENT = ((-181.6, -334.933), (-166.4, -321.067))
+DME_SHOT_YD = 33.0       # a ranged pull's shot (about 34 yd less kStandPullMarginYd 1, DungeonRunPolicy.h StandPullPackInShot)
+DME_SHOT_MARGIN_YD = 4.0  # the own lane must come inside the shot with this margin
+DME_AGGRO_YD = 22.0      # nothing else may stand or patrol closer than this to a stand
+
+
+def seg_dist(p, a, b):
+    """Distance from point p to the segment a-b (2 or 3 coordinates, all the same length)."""
+    d = [bi - ai for ai, bi in zip(a, b)]
+    length = sum(c * c for c in d)
+    t = max(0.0, min(1.0, sum((pi - ai) * di for pi, ai, di in zip(p, a, d)) / length)) if length else 0.0
+    return math.dist(p, [ai + t * di for ai, di in zip(a, d)])
 
 
 def dme_round2_opening(steps, by_step, order, start_stand, dist):
@@ -766,9 +779,9 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
             errors.append(f"the opening stand is at {st['x']} {st['y']}, not {DME_OPENING_STAND}")
         if str(st['comment']) != 'pull stand':
             errors.append('an opening stand row is not commented pull stand')
-        # No navmesh/LOS data in the repo: the point stays within 3 yd of a point the walk and the run stood on.
-        if math.dist((float(st['x']), float(st['y'])), DME_WALKED_POINT) > 3.0:
-            errors.append('the opening stand is more than 3 yd from the known walked point -181.6 -334.9')
+        # No navmesh/LOS data in the repo: the point stays within 6 yd of the plan's own walk.
+        if seg_dist((float(st['x']), float(st['y'])), *DME_WALK_SEGMENT) > 6.0:
+            errors.append('the opening stand is more than 6 yd from the plan walk -181.6 -334.9 to -166.4 -321.1')
     want = [(stomper, '11465', 8192, 60), (tangler, '11464,11462', 8192, None), (lasher, '13196', None, None)]
     for row, entries, flags, param in want:
         if str(row['entries']) != entries:
@@ -800,9 +813,9 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
         paths.setdefault(int(pid), []).append((float(x), float(y)))
     for pid in (803009440, 803009470):
         near = min(math.dist((float(stand['x']), float(stand['y'])), pt) for pt in paths[pid])
-        # Out of aggro (about 28 yd) and in a ranged pull's shot (about 34 yd, less the margins) of the lane.
-        if not 28.0 <= near <= 34.0:
-            errors.append(f'patrol {pid} passes {near:.1f} yd from the opening stand (want 28-34)')
+        # Out of aggro and in a ranged pull's shot (33 yd) of the lane with a 4 yd margin.
+        if not 26.0 <= near <= DME_SHOT_YD - DME_SHOT_MARGIN_YD:
+            errors.append(f'patrol {pid} passes {near:.1f} yd from the opening stand (want 26-29)')
     for row in (stomper, tangler):
         others = [u for k, us in by_step.items() if k != (0, int(row['seq'])) for u in us
                   if int(u['entry']) in (11465, 11464, 11462) and k[0] == 0 and k[1] < 30
@@ -983,13 +996,64 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
     return errors
 
 
+def dme_stand_pull_distances(steps, by_step, units, spawns, paths):
+    """Every stand-pull row (flag 8192) of dire_maul_east: its stand (the move row right before it) is at least 22 yd from
+    every spawn and every patrol lane that is still alive then (not owned by an earlier or the same step) and not the
+    row's own, and the row's own patrol lane comes within 33 - 4 yd of it (in the ranged shot with a margin). A lane is
+    measured to its segments for the 22 yd floor and to its nodes for the 29 yd ceiling, so the check is the harder one."""
+    errors = []
+
+    def owner(spawn):
+        best = None
+        for u in units:
+            if int(u['entry']) != spawn['entry']:
+                continue
+            d = math.dist((float(u['x']), float(u['y']), float(u['z'])), (spawn['x'], spawn['y'], spawn['z']))
+            if d <= 15.0 and (best is None or d < best[0]):
+                best = (d, (int(u['leg']), int(u['seq'])))
+        return None if best is None else best[1]
+
+    owners = {s['guid']: owner(s) for s in spawns}
+
+    def lane_nodes(pid):
+        return list(paths[pid])
+
+    for key, row in sorted(steps.items()):
+        if row['kind'] != 'pull' or int(row['flags']) & 8192 == 0:
+            continue
+        stand = steps.get((key[0], key[1] - 1))
+        if stand is None or stand['kind'] != 'move':
+            errors.append(f'stand pull {key} has no stand row before it')
+            continue
+        at = (float(stand['x']), float(stand['y']), float(stand['z']))
+        own_lanes = {s['path'] for s in spawns if s['path'] and owners[s['guid']] == key}
+        for s in spawns:
+            if owners[s['guid']] is not None and owners[s['guid']] <= key:
+                continue  # pulled by this or an earlier row: dead by the time the next stand is taken
+            d = math.dist(at, (s['x'], s['y'], s['z']))
+            if owners[s['guid']] != key and d < DME_AGGRO_YD:
+                errors.append(f"stand {key}: {s['entry']} (guid {s['guid']}) spawns {d:.1f} yd from the stand (min 22)")
+            if s['path'] and s['path'] not in own_lanes and s['path'] in paths:
+                nodes = lane_nodes(s['path'])
+                near = min(seg_dist(at, nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
+                if near < DME_AGGRO_YD:
+                    errors.append(f"stand {key}: lane {s['path']} of {s['entry']} passes {near:.1f} yd from the stand (min 22)")
+        if not own_lanes:
+            continue  # a stand pull of a static pack: nothing to check against a lane
+        for pid in own_lanes:
+            near = min(math.dist(at, n) for n in lane_nodes(pid))
+            if near > DME_SHOT_YD - DME_SHOT_MARGIN_YD:
+                errors.append(f"stand {key}: its own lane {pid} comes within {near:.1f} yd of the stand (want <= 29)")
+    return errors
+
+
 def test_dire_maul_east_camp_fix():
     """Issue #931 (round 2 of the Dire Maul East live run): the tangler opening, the strip at y -200 and the satyr camps.
 
-    The opening (steps 2-9) pulls one pack per fight from a new stand at -180.5 -337.7: stomper 11465 (stand pull, param
+    The opening (steps 2-9) pulls one pack per fight from a new stand at -176 -337: stomper 11465 (stand pull, param
     60), then the tangler 11464 + treants 11462 (stand pull; the treants have no pull of their own), the phase lasher
     13196 and the whip lashers 3/2/2. On the strip at y -200 the whip lashers, stomper 11465, the tangler + treants pack
-    (group 3, a stand pull from -110 -200: its patrol walks to that stand), phase lasher 13196 and crusher 13021 are
+    (group 3, a stand pull from -132 -201: its patrol walks to its turnaround 27 yd off), phase lasher 13196 and crusher 13021 are
     each pulled alone, west to east; all but group 3 from a stand 19-25 yd off.
     The leg-0 camp 11454/11455/11456 (pull group 49) is one social group, pulled from a stand 19-25 yd off. In leg 1
     the three camps on the walk west (pull groups 26, 27, 28, and 29's 13197 next to them) are each pulled once, east
@@ -1022,7 +1086,7 @@ def test_dire_maul_east_camp_fix():
             return None
         return found[0]
 
-    spawns, _ = P.read_spawns(429)
+    spawns, paths_429 = P.read_spawns(429)
     # 1. The opening tangler row: the tangler and both treants in one stand pull; the treants have no pull of their own.
     step2 = next((s for k, s in steps.items() if k[0] == 0 and str(s['entries']) == '11464,11462'
                   and str(s['comment']).startswith('opening: tangler')), None)
@@ -1086,7 +1150,7 @@ def test_dire_maul_east_camp_fix():
                 errors.append(f'leg {leg} {comment}: the stand is {other:.1f} yd from the next live pack')
     # 2b. The strip at y -200: each pack pulled alone, west to east. The stand packs (whip lashers, stomper, phase lasher,
     # crusher) are pulled from a stand 19-25 yd off and 30+ yd off any later pack. The tangler + treants pack (group 3) is
-    # a patrol that walks to its stand at -110 -200: a stand pull (8192), after the stomper and BEFORE the phase lasher.
+    # a patrol that walks to its turnaround 27 yd from its stand at -132 -201: a stand pull (8192), after the stomper and BEFORE the phase lasher.
     strip = [named(0, f'pull group {g}') for g in (1, 7, 3, 2, 6)]
     if None not in strip:
         if strip != sorted(strip) or strip[-1][1] - strip[0][1] > 12:
@@ -1098,8 +1162,8 @@ def test_dire_maul_east_camp_fix():
                 continue
             own = by_step.get(key, [])
             if key == strip[2]:
-                if abs(float(stand['x']) + 110.0) > 0.01 or abs(float(stand['y']) + 200.0) > 0.01:
-                    errors.append('leg 0 pull group 3 is not pulled from the stand at -110 -200')
+                if abs(float(stand['x']) + 132.0) > 0.01 or abs(float(stand['y']) + 201.0) > 0.01:
+                    errors.append('leg 0 pull group 3 is not pulled from the stand at -132 -201')
                 if int(steps[key]['flags']) & 8192 == 0:
                     errors.append('leg 0 pull group 3 is not a stand pull (flag 8192)')
                 if str(steps[key]['entries']) != '11464,11462' or sorted(int(u['entry']) for u in own) != [11462, 11462, 11464]:
@@ -1120,6 +1184,7 @@ def test_dire_maul_east_camp_fix():
             errors.append('leg 0: stomper, phase lasher and crusher are not three separate single-unit pulls')
         if [k for k, s in steps.items() if k[0] == 0 and abs(float(s['x']) + 75.0) < 0.01 and abs(float(s['y']) + 195.0) < 0.01]:
             errors.append('leg 0: the walk-in point -75 -195 (18 yd from the treants) is still a route point')
+    errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
     if len(T['ai_dungeon_step'][1]) != 363:
         errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 363')
     if len(units) != 278:
