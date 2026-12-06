@@ -1285,9 +1285,12 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
     if (!(length > 0.0f))
         return true;
 
-    // Order ground inside the bot's own zone is the farm plan's own zone: the
-    // walk to it has no flight alternative, so it takes the pool margin.
-    bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;
+    // The order's destination zone is ground the farm plan already vetted for
+    // this bot, so the walk inside it takes the pool margin; the corridor
+    // through other zones keeps the strict rule. Gating this on the start zone
+    // left a level-49 bot in Tanaris refused Un'Goro (51) for its whole order
+    // (round 15), while the plan had picked Un'Goro for it.
+    bool const sameZoneTrip = orderTrip && destZoneId != 0;
     uint32 const samples = ai::TravelRouteSampleCount(length);
     for (uint32 i = 0; i < samples; ++i)
     {
@@ -1397,9 +1400,8 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     AreaTableEntry const* startArea = start.GetArea();
     uint32 const startZoneId = AreaZoneOrSelf(startArea);
     uint32 const destZoneId = AreaZoneOrSelf(position->GetArea());
-    // An order destination in the bot's own zone: the walk to it is the plan's
-    // own ground, with no flight to replace it (see OrderRouteAreaTooHigh).
-    bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;
+    // The order's destination zone is vetted ground (see RouteLegIsSurvivable).
+    bool const sameZoneTrip = orderTrip && destZoneId != 0;
     bool const startTooHigh = orderTrip
         ? ai::TravelRouteAreaTooHighForOrder(start.GetAreaLevel(), bot->GetLevel())
         : ai::TravelRouteAreaTooHigh(start.GetAreaLevel(), bot->GetLevel());

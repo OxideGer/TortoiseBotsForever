@@ -84,7 +84,7 @@ class TestGuildOrderFlight(unittest.TestCase):
         if MUTATE:
             gate = gate.replace("ai::OrderRouteAreaTooHigh(areaLevel, bot->GetLevel(), sameZoneGround)",
                                 "ai::TravelRouteAreaTooHighForOrder(areaLevel, bot->GetLevel())")
-        self.assertIn("bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;", gate)
+        self.assertIn("bool const sameZoneTrip = orderTrip && destZoneId != 0;", gate)
         self.assertIn("ai::OrderRouteAreaTooHigh(areaLevel, bot->GetLevel(), sameZoneGround)", gate)
         self.assertIn("ai::OrderRouteAreaTooHigh(level, bot->GetLevel(), nodeSameZoneGround)", gate)
         self.assertIn("bool const nodeSameZoneGround = sameZoneTrip && nodeZoneId == destZoneId;", gate)

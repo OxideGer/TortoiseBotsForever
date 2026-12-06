@@ -889,9 +889,13 @@ bool TravelPath::cutTo(PathNodePoint point, bool including)
     {
         auto cutIt = including ? std::next(it) : it;
 
-        if (cutIt != fullPath.begin())
-            if (std::prev(cutIt)->type == PathNodeType::NODE_FLIGHTPATH)
-                ASSERT(cutIt->type != PathNodeType::NODE_FLIGHTPATH || cutIt->entry != std::prev(cutIt)->entry);
+        // A cut between the two points of one flight would leave half a
+        // flight; the inherited ASSERT took the world server down (round 15,
+        // SIGSEGV). Keep the flight whole: cut before its first point instead.
+        while (cutIt != fullPath.begin() && cutIt != fullPath.end() &&
+            std::prev(cutIt)->type == PathNodeType::NODE_FLIGHTPATH &&
+            cutIt->type == PathNodeType::NODE_FLIGHTPATH && cutIt->entry == std::prev(cutIt)->entry)
+            --cutIt;
 
 
         fullPath.erase(fullPath.begin(), cutIt);
