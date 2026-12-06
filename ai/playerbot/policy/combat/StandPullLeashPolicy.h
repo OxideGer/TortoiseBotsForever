@@ -60,6 +60,7 @@ namespace ai
         bool targetHitsParty = false;            // the target's victim is a party member (or its pet)
         bool tanksTarget = false;                // the target is the tank's own victim
         bool tankFighting = false;               // the tank is alive and in the fight
+        bool pointSees = true;                   // the point the member would stand on (its edge point, or where it stands on it) sees the target
     };
 
     enum class StandPullReach : std::uint8_t { Free, Hold, EdgeMove, WalkBack };
@@ -119,7 +120,9 @@ namespace ai
         float const limit = defence && r.melee ? kStandPullChaseYd : StandPullLeashLimitYd(l, r.melee);
         float const bot = StandPullLeashDistance(r.bx, r.by, r.bz, l.x, l.y, l.z);
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
-        if (defence && !StandPullReachableFromEdge(limit, r.reachYd, target))
+        // ... and it is no defence the leash holds when the member would stand where it cannot see the unit (round-6 review: a
+        // caster at its edge point round a corner from the tank's target never cast): then it goes for it as before.
+        if (defence && (!StandPullReachableFromEdge(limit, r.reachYd, target) || !r.pointSees))
             return StandPullReach::Free;
         if (target <= limit)
             return StandPullReach::Free;
@@ -149,18 +152,22 @@ namespace ai
         StandPullReachFacts reach;   // melee, the member, its target (when hasTarget), reachYd, targetHitsParty, tanksTarget, tankFighting
         bool hasTarget = false;
         bool underAttack = false;    // a hostile is on the member itself: it answers it where it stands
+        bool pointSees = true;       // the walk-back point sees the member's current target (the glue reads it from the point this returns)
     };
 
     // A member past its edge whose target is in range never calls its reach (nothing out of range to walk to): nobody
     // walks it back (DME 12-08 seq 25: the priest, mage, rogue and hunter 13-17 yd out for 35 s). True: the member is
     // walked to (wx, wy, wz), kStandPullEdgeMarginYd inside its edge on the line to the stand. False: it stays: no leash,
-    // the tank dead or out of the fight, a hostile on the member, inside the leash, or a unit the member can reach only
-    // from outside the leash (it must move there; its reach does, and the leash does not pull it back).
+    // the tank dead or out of the fight, a hostile on the member, inside the leash, a walk-back point that cannot see its target
+    // (pointSees), or a unit the member can reach only from outside the leash (it must move there; its reach does, and the leash does not pull it back).
     inline bool StandPullLeashWalkBack(StandPullLeash const& l, StandPullSuperviseFacts const& s, float& wx, float& wy,
         float& wz)
     {
         StandPullReachFacts const& r = s.reach;
         if (!l.on || !r.tankFighting || s.underAttack)
+            return false;
+        // A walk to a point that cannot see the member's target would stop its casts: it stays (round-6 review).
+        if (s.hasTarget && !s.pointSees)
             return false;
         bool const defence = s.hasTarget && (r.targetHitsParty || (r.melee && r.tanksTarget));
         float const limit = defence && r.melee ? kStandPullChaseYd : StandPullLeashLimitYd(l, r.melee);

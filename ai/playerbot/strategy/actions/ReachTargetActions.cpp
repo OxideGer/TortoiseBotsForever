@@ -1,6 +1,7 @@
 // Implemented inline by ReachTargetActions.h, except the stand-pull leash hook (#945).
 #include "ReachTargetActions.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
+#include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
 #include "host/run/TbRunPlan.h"
@@ -9,6 +10,14 @@
 namespace
 {
 constexpr uint32 kStandPullWalkBackMs = 3000;
+
+// Whether a member standing at (x, y, z) sees the unit (eye height, the run's stand checks' own line).
+bool StandPullPointSees(Player* bot, Unit* target, float x, float y, float z)
+{
+    float const h = 2.0f;
+    return bot->GetMap() && IsInLineOfSightCompat(bot->GetMap(), x, y, z + h, target->GetPositionX(), target->GetPositionY(),
+        target->GetPositionZ() + h);
+}
 }
 
 int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz)
@@ -37,9 +46,22 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     Unit* const victim = target->GetVictim();
     Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
     facts.targetHitsParty = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
-    StandPullReach const verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
+    StandPullReach verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
     if (verdict == StandPullReach::Free)
         return 0;
+    // A unit attacking the party is held only when the point the member would stand on sees it (its edge point, or the spot
+    // it holds on it): else the reach goes for it as before (round-6 review).
+    if (facts.targetHitsParty || (facts.melee && facts.tanksTarget))
+    {
+        bool const here = verdict == StandPullReach::Hold;
+        if (!StandPullPointSees(bot, target, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz))
+        {
+            facts.pointSees = false;
+            verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
+            if (verdict == StandPullReach::Free)
+                return 0;
+        }
+    }
     // Held, walked to the edge or walked back: a chase of THIS target under way ends first (the core's chase follows a
     // fleeing or evading unit past the edge). Only that chase: a dodge, a follow or a run walk is left alone.
     MotionMaster& mm = *bot->GetMotionMaster();
@@ -96,6 +118,13 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     }
     if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
         return false;
+    // The walk-back point must see the member's target (a caster is not walked out of sight of what it is casting at).
+    if (facts.hasTarget && !StandPullPointSees(bot, target, wx, wy, wz))
+    {
+        facts.pointSees = false;
+        if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
+            return false;
+    }
     // One walk back per member per kStandPullWalkBackMs (the map's own thread owns its bots: one table per thread).
     thread_local std::unordered_map<uint64, uint32> lastWalk;
     uint32 const now = WorldTimer::getMSTime();

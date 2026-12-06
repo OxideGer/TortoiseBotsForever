@@ -37015,6 +37015,28 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, false, 14, 20, spell, true) == StandPullReach::WalkBack);
     CHECK(LeashReach(l, true, 12, 12, melee, false, true) == StandPullReach::WalkBack);
     CHECK(LeashReach(l, true, 12, 18, melee, true) == StandPullReach::Free);
+    // Round-6 review: a defence unit the member's edge point cannot see is no defence the leash holds: a caster there goes for
+    // it as before (Free), instead of sitting at its edge point unable to cast. Fail-before (09a50abf0): WalkBack.
+    {
+        ai::StandPullReachFacts blind;
+        blind.bx = 14.0f;
+        blind.tx = 20.0f;
+        blind.reachYd = spell;
+        blind.targetHitsParty = true;
+        blind.tankFighting = true;
+        float bx = 0.0f, by = 0.0f, bz = 0.0f;
+        CHECK(ai::StandPullLeashReach(l, blind, bx, by, bz) == StandPullReach::WalkBack);
+        blind.pointSees = false;
+        CHECK(ai::StandPullLeashReach(l, blind, bx, by, bz) == StandPullReach::Free);
+        blind.bx = 5.5f; // standing on its edge point: held while it sees, Free (the reach's own LoS walk) when not
+        blind.pointSees = true;
+        CHECK(ai::StandPullLeashReach(l, blind, bx, by, bz) == StandPullReach::Hold);
+        blind.pointSees = false;
+        CHECK(ai::StandPullLeashReach(l, blind, bx, by, bz) == StandPullReach::Free);
+        // a unit that is no defence is held either way
+        blind.targetHitsParty = false;
+        CHECK(ai::StandPullLeashReach(l, blind, bx, by, bz) == StandPullReach::Hold);
+    }
     // r5 review: the cut-off is the reach of the member's edge point (1 yd inside the edge), not of the edge: with a 1.5 yd
     // reach a unit 10.8 yd out is not reachable from the 9 yd point and is gone for, one 10.4 yd out is. Fail-before:
     // the 11 yd cut-off held melee 2 yd short of the first.
@@ -37097,6 +37119,15 @@ static void TestStandPullLeashWalksMembersBack()
     // Melee on the tank's own target 12 yd out (the tank off the stand): the 10 yd edge, 9 yd out.
     CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 16.0f, 12.0f, true, false, true), wx, wy, wz));
     CHECK(wx == ai::kStandPullChaseYd - ai::kStandPullEdgeMarginYd);
+    // Round-6 review: a walk-back point that cannot see the member's target is no walk (its casts would stop). Fail-before
+    // (09a50abf0): walked.
+    {
+        ai::StandPullSuperviseFacts blind = SuperviseFacts(false, -14.0f, 12.0f, true, true);
+        blind.pointSees = false;
+        CHECK(!ai::StandPullLeashWalkBack(l, blind, wx, wy, wz));
+        blind.hasTarget = false; // no target to see: the walk goes
+        CHECK(ai::StandPullLeashWalkBack(l, blind, wx, wy, wz));
+    }
     // Inside the edge (or within the margin of it): nothing to do.
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(false, 6.5f, 12.0f, true, true), wx, wy, wz));
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 10.5f, 12.0f, true, false, true), wx, wy, wz));
