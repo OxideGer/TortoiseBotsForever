@@ -37,7 +37,8 @@
 --   -246..-250, from the old point 853.3 -234.7). Every new point and every hop to, from and between them is a complete
 --   walk on the map 349 navmesh (the server's tiles).
 -- What the plan cannot do: the sisters walk their lap and may come to the room while group 3 is fought (their lap's south
---   end is 16 yd from group 3's vines); group 4's vines stand 20.3 yd from group 3's westernmost vine on the ledge above (no
+--   end is 13.7 yd from group 3's vines; a pull row whose units walk more than 40 yd off is done without them, so the pair may come back to
+--   group 0's fight); group 4's vines stand 20.3 yd from group 3's westernmost vine on the ledge above (no
 --   walk joins them), so a melee fight on that vine's west side may wake them: a live check decides.
 -- maraudon_orange: map 349, 7 legs, 861 steps, 121 pull groups, 350 unit rows
 START TRANSACTION;

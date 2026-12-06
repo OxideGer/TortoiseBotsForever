@@ -216,7 +216,7 @@ runs): every one is now a pull with a stand (`pull corridor vines`, `pull juncti
 vines`, `pull south lashers` from 35.9 yd so they fight out of the vines' reach, `pull south-west vines`). Every new point and hop
 is a complete walk on the map 349 navmesh. `test_maraudon_orange_vines_fix` replays the plan's three migrations and checks that
 no move of legs 1-2 comes within 22 yd of a living vine, lasher or sister except a stand's own pack. Not live-proved: the sisters'
-patrol lap reaches 16 yd from group 3, and group 4's ledge stands 20.3 yd from group 3's westernmost vine.
+patrol lap reaches 13.7 yd from group 3 (and a pull row is done without units walked 40 yd off), and group 4's ledge stands 20.3 yd from group 3's westernmost vine.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
