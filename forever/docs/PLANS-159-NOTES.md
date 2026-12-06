@@ -240,16 +240,15 @@ Blood Leech, a 10 yd drain), a Witch Doctor (5650) and a Shadowhunter (7246). In
 Witch Doctor camp at 36 % health, rested about 30 s and pulled it 2 s after reaching the stand with no rest of its own: five
 deaths (three Blood Drinkers and two Skeletons of Zum'rah from Velratha's room) and a wipe at step 91; the second try rested to
 the ordinary lines first and cleared it (kills 2, party minimum 61 %). The stand (1633.6 1130.7) was 21 yd from the pack,
-26 yd from pull group 1's Blood Drinker, 35 yd from Velratha's room and on or beside three patrol lanes, so the fight ran on
-into the next pack. The 12-06 zf-2 run that "looped" at this step started by teleport at step 85 with legs 0-7 uncleared, so
+26 yd from pull group 1's Blood Drinker and 35 yd from Velratha's room, so the fight ran on into the next pack. The 12-06 zf-2 run that "looped" at this step started by teleport at step 85 with legs 0-7 uncleared, so
 every walk-back from the entrance pulled the packs of those legs: it is not a plan result. The ids: 5648 is the Sandfury
 Shadowcaster, 5649 the Blood Drinker, 5650 the Witch Doctor. Fixed by `2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql`:
-the pack is pulled from the leg's own route point 1604.267 1103.2 (32 yd from the nearest unit, 65 yd from pull group 1), after a
+the pack is pulled from the leg's own route point 1604.267 1103.2 (32 yd from the nearest unit, 65 yd from pull group 1, 74 yd from Velratha's room), after a
 `rest` row with the full flag (1048576) there; the old stand is the move after the pull, so no hop is over 60 yd. Rows after
 pull group 0 move up by one (pull group 1 seq 8, pull group 2 seq 11, the boss seq 12); pinned by
 `test_zulfarrak_leg8_pull_group0` in `forever/tools/test_plan_rows_forever.py`. Not done, on purpose: the run has no line-of-sight
 or range pull (the stand-pull gate needs the tank's shot range, `leadShotYd`, which this build does not read) and a split by
-entry does not split a social pack; the plan's crowd control lists (`cc_priority` 7246,5648) are unchanged, and the live check
+entry does not split a social pack; the shared patrol lane (a Soul Eater 7247 walks the whole route and no step owns it, so it can reach the rest at the stand; the old stand had the same lane); the plan's crowd control lists (`cc_priority` 7246,5648) are unchanged, and the live check
 should say whether the Witch Doctor also needs one.
 
 ## 6. The protection warrior's shield (kits)

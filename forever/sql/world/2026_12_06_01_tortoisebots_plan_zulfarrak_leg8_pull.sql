@@ -5,13 +5,14 @@
 -- 30 s, walked the leg 8 route and pulled this pack 2 s after it reached the stand with no rest of its own: five deaths (three
 -- Blood Drinkers, two Skeletons of Zum'rah) and a wipe at step 91. The second try rested to the ordinary lines first and cleared it
 -- (kills 2, party minimum 61 %). The party died at 1635 1137 and 1649 1145: the old stand (1633.6 1130.7) is 21 yd from the pack,
--- 26 yd from pull group 1's Blood Drinker at 1648 1152, 35 yd from Velratha's room and 8-20 yd from three patrol lanes, so the
--- fight at it ran on into the next pack and Velratha's skeletons. (The 12-06 zf-2 run that "looped" here started at step 85 by
+-- 26 yd from pull group 1's Blood Drinker at 1648 1152, 35 yd from Velratha's room, so the fight at it ran on into
+-- the next pack and Velratha's skeletons. (The 12-06 zf-2 run that "looped" here started at step 85 by
 -- teleport with legs 0-7 uncleared, so its walk-back from the entrance pulled every pack on the way: not a plan result.)
 --
 -- Leg 8 is written again with three changes, nothing else:
 --   * the pack is pulled from the cleared ground at the end of leg 7's route (1604.267 1103.2, the leg's own route point, 32 yd
---     from the nearest unit of the pack and 65 yd from pull group 1, Velratha's room and the other patrol lanes);
+--     from the nearest unit of the pack, 65 yd from pull group 1 and 74 yd from Velratha's room; the old and the new stand both
+--     lie 4-9 yd from the same patrol lanes, which run along the whole route, so the lanes do not decide it);
 --   * a `rest` row with the full flag (1048576) at that stand: the party starts the pack at 95 % health and mana, not at the
 --     ordinary lines (the Gnomeregan wall rest, the same row kind);
 --   * the old stand (1633.6 1130.7) becomes the move after the pull, so the party walks on from the cleared pack to group 1 and no
