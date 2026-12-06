@@ -22,8 +22,8 @@ class LiveNodeWiring(unittest.TestCase):
 
     def test_node_points_keep_their_gameobject_spawn_id(self):
         self.assertIn('#include "host/TbHostGuildOrderFarmPure.h"', FARM)
-        self.assertIn("uint32_t spawnId = 0;", FARM)
-        self.assertIn("uint32_t spawnId) -> bool", FARM)
+        self.assertIn("uint64_t spawnId = 0;", FARM)
+        self.assertIn("uint64_t spawnId) -> bool", FARM)
         self.assertIn("farmPoint.spawnId = spawnId;", FARM)
         # The gameobject pass supplies its own spawn row; creature points pass 0.
         self.assertIn("LookupEntry(areaId) : nullptr, spawnId);", FARM)
