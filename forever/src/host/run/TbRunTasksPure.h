@@ -40,14 +40,19 @@ constexpr int kLootNone = -1;                   // the policy's "no group / not 
 inline char const* LootRightsText() { return "nothing this bot may loot"; }
 inline char const* LootEmptyText() { return "Nothing is left to loot"; }
 
-// #940: a game object the loot code finds empty (ai::LootObject IsEmpty) either reads open now (no longer spawned, its loot
-// state past ready, in use, or its state no longer the closed one: a Zul'Farrak grave its own order opened) or is one the
-// loot code will not touch while it stands ready (the bot's skip list, not a chest, a lock it has no way to open). Only the
-// first says "the chest is open already" (runtime/DungeonRunPolicy.h kLootChestOpenText): a step with no item counts that
-// as looted, the second keeps its pause.
-inline bool ChestReadsOpen(bool spawned, bool lootStateReady, bool inUse, bool goStateReady)
+// #940: a game object the loot code finds empty (ai::LootObject IsEmpty) either reads open now or is one the loot code will
+// not touch (the bot's skip list, not a chest, a lock it has no way to open, a chest not ready yet). Open is a chest only:
+// no longer spawned, its loot state activated or just deactivated (the core's LootState: GO_NOT_READY 0, GO_READY 1,
+// GO_ACTIVATED 2, GO_JUST_DEACTIVATED 3), in use, or its state no longer the closed one. GO_NOT_READY is a chest the
+// core has not made ready yet (a fresh spawn before its update), never proof of an opening. Only an open chest says "the
+// chest is open already" (runtime/DungeonRunPolicy.h kLootChestOpenText): a step with no item counts that as looted,
+// the rest keeps its pause.
+constexpr uint32_t kLootStateNotReady = 0, kLootStateReady = 1, kLootStateActivated = 2, kLootStateJustDeactivated = 3;
+inline bool ChestReadsOpen(bool isChest, bool spawned, uint32_t lootState, bool inUse, bool goStateReady)
 {
-    return !spawned || !lootStateReady || inUse || !goStateReady;
+    if (!isChest || lootState == kLootStateNotReady)
+        return false;
+    return !spawned || lootState == kLootStateActivated || lootState == kLootStateJustDeactivated || inUse || !goStateReady;
 }
 inline char const* LootChestOpenText() { return "The object cannot be looted right now: the chest is open already (used, or despawning)."; }
 inline char const* LootObjectSkippedText() { return "The object cannot be looted by this bot (on its skip list, not a chest, or a lock it has no way to open)."; }

@@ -443,7 +443,10 @@ ActResult BeginLootAct(Task& task, Player* bot, PlayerbotAI* ai, Player* lead, T
             return ActFailed(RC::kCodeFailed, std::string("This corpse has ") + LootRightsText() + " under the group's loot rules (another member's turn, already looted, or not tapped by the group).");
         }
         GameObject* go = target.go;
-        if (go && ChestReadsOpen(go->isSpawned(), go->getLootState() == GO_READY, go->HasFlag(GO_FLAG_IN_USE), go->GetGoState() == GO_STATE_READY))
+        static_assert(GO_NOT_READY == kLootStateNotReady && GO_READY == kLootStateReady && GO_ACTIVATED == kLootStateActivated &&
+            GO_JUST_DEACTIVATED == kLootStateJustDeactivated, "ChestReadsOpen reads the core's LootState numbers");
+        if (go && ChestReadsOpen(go->GetGoType() == GAMEOBJECT_TYPE_CHEST, go->isSpawned(), uint32(go->getLootState()), go->HasFlag(GO_FLAG_IN_USE),
+                go->GetGoState() == GO_STATE_READY))
             return ActFailed(RC::kCodeFailed, LootChestOpenText());
         return ActFailed(RC::kCodeFailed, LootObjectSkippedText());
     }

@@ -4690,11 +4690,15 @@ static void TestLootAlreadyOpenOnTheFirstAnswerIsDone()
     namespace tk = TortoiseBots::run::tasks;
     CHECK(std::string("failed: ") + tk::LootChestOpenText() == open);
     CHECK(!LootAlreadyOpenText(tk::LootObjectSkippedText()));
-    CHECK(!tk::ChestReadsOpen(true, true, false, true));  // spawned, loot ready, not in use, closed: not open
-    CHECK(tk::ChestReadsOpen(true, false, false, true));  // used (loot state past ready)
-    CHECK(tk::ChestReadsOpen(true, true, true, true));    // in use
-    CHECK(tk::ChestReadsOpen(true, true, false, false));  // its state no longer the closed one
-    CHECK(tk::ChestReadsOpen(false, true, false, true));  // despawned
+    CHECK(!tk::ChestReadsOpen(true, true, tk::kLootStateReady, false, true));            // a ready, closed chest: not open
+    CHECK(!tk::ChestReadsOpen(true, true, tk::kLootStateNotReady, false, true));         // a fresh spawn not made ready yet: not open
+    CHECK(!tk::ChestReadsOpen(true, false, tk::kLootStateNotReady, false, false));       // not ready is never proof of an opening
+    CHECK(!tk::ChestReadsOpen(false, true, tk::kLootStateActivated, true, false));       // not a chest: never "open"
+    CHECK(tk::ChestReadsOpen(true, true, tk::kLootStateActivated, false, true));         // used (activated)
+    CHECK(tk::ChestReadsOpen(true, true, tk::kLootStateJustDeactivated, false, true));   // used, about to despawn
+    CHECK(tk::ChestReadsOpen(true, true, tk::kLootStateReady, true, true));              // in use
+    CHECK(tk::ChestReadsOpen(true, true, tk::kLootStateReady, false, false));            // its state no longer the closed one
+    CHECK(tk::ChestReadsOpen(true, false, tk::kLootStateReady, false, true));            // despawned
     DungeonPlan plain;
     plain.steps = {GraveStep(PlanStepKind::Loot, ai::kPlanFlagGoneIsDone), Step(PlanStepKind::Move, 9)};
     Run k = Start(&plain);
