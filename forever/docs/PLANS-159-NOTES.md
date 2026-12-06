@@ -135,8 +135,13 @@ from its in-shot loop node and joined it); the live-only static camp 4290361/429
 19 yd from the walk north) is its own pull after the stomper, from a stand at -172 -310; the lone tangler 4290359 at -36.2 -205.0 is
 pulled with pull group 4's phase lasher; and the two tangler stand-pull rows (the opening one and group 3) have their centre on
 their own loop (nodes 6 and 12), within 55 yd of the stand, because the run reads a row's point only within 60 yd of the lead bot
-(they were 80.2 and 73.4 yd, so the rows walked off their stands). `spawns-map429.tsv` carries four of the live-only spawns, positions
-rounded to 0.1 yd with an estimated z; the other eleven guids of 4290349-4290363 are still owed from the live world DB. `kill_first` is `11462,11464,...`
+(they were 80.2 and 73.4 yd, so the rows walked off their stands). The dme-8 run (12-08) stalled twice on the camp's stand -172 -310,
+8.6 yd off the navmesh: the camp is now pulled after the tangler formation (both loops dead) from -166.133 -312 on the walk lane
+(path-checked from the opening stand). `spawns-map429.tsv` carries every live-only Dire Maul East creature exactly as the test
+servers' world DB stores it (4290355-4290358 and 4290360 exist on none); a plan test checks that every guid a row names is a spawn
+of the file with a unit row of that row on it. Still unowned by any row: the tangler camps 4290353/54/63 (-96.5 -347.6, 5.6 yd
+from the seq 50 stand) and 4290351/52/62 (-34.0 -368.2), the phase lasher 4290846 (-51.4 -358.1), the whip lashers
+4290610-4290613 and 4290618 (near seq 66-68), the satyr 4290254 (11451) and the lower-floor satyrs 4290262, 4290269 and 4290273. `kill_first` is `11462,11464,...`
 (the melee treants first on the tank, then the caster, so the party is not split); on the strip at y -200 the walk east no
 longer passes the stomper 11465 (a patrol), phase lasher 13196 and crusher 13021 unpulled (14 deaths at steps 17-20): the
 whip lashers, stomper, the second tangler + treants pack, phase lasher and crusher are each pulled alone, west to east, from

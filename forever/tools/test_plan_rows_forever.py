@@ -903,16 +903,18 @@ def seg_dist(p, a, b):
 def dme_round2_opening(steps, by_step, order, start_stand, dist):
     """The rebuilt opening of dire_maul_east (issue #931): one pack per fight from a new stand that the two patrol
     lanes pass in shot but outside aggro. The phase lasher and the whip lashers go first (every one of them stood
-    22-25 yd from the stomper's in-shot loop node), then the stomper, then the static tangler camp 4290361 from its own
-    stand, then the tangler formation as a stand pull."""
+    22-25 yd from the stomper's in-shot loop node), then the stomper, then the tangler formation as a stand pull, then
+    the static tangler camp 4290361 from its own stand on the walk (dme-8: the camp's old stand -172 -310 was 8.6 yd off
+    the navmesh and the run stalled there twice; the walk lane at x -166.1 is the mesh, but there the formation's loop
+    passes 18-21 yd off, so the camp is pulled once both loops are dead)."""
     errors = []
     after = order[order.index(start_stand) + 1:order.index(start_stand) + 12]
     kinds = [s['kind'] for s in after]
     want_kinds = ['move', 'pull', 'pull', 'pull', 'pull', 'move', 'pull', 'move', 'pull', 'move', 'pull']
     if kinds != want_kinds:
-        return [f'the rows after the start stand are {kinds}, not stand, lasher, 3 whip lashers, stand, stomper, camp stand, '
-                f'camp, stand, tangler group']
-    stand1, lasher, lasher1, lasher2, lasher3, stand2, stomper, stand_camp, camp, stand3, tangler = after
+        return [f'the rows after the start stand are {kinds}, not stand, lasher, 3 whip lashers, stand, stomper, stand, '
+                f'tangler group, camp stand, camp']
+    stand1, lasher, lasher1, lasher2, lasher3, stand2, stomper, stand3, tangler, stand_camp, camp = after
     lashers = [lasher1, lasher2, lasher3]
     for st in (stand1, stand2, stand3):
         if abs(float(st['x']) - DME_OPENING_STAND[0]) > 0.01 or abs(float(st['y']) - DME_OPENING_STAND[1]) > 0.01:
@@ -961,24 +963,23 @@ def dme_round2_opening(steps, by_step, order, start_stand, dist):
         if not 26.0 <= near <= DME_SHOT_YD - DME_SHOT_MARGIN_YD:
             errors.append(f'patrol {pid} passes {near:.1f} yd from the opening stand (want 26-29)')
     # The static camp 4290361 (+ treants 4290349/50, -159.1 -285.8) sits on the walk north and on both loops: it is pulled
-    # after the stomper (that loop is dead) from a stand on the walk, 23+ yd from the tangler formation's lane (the only
-    # patrol left) and at least 30 yd from every other pack that is still alive.
+    # after the stomper and the tangler formation (both loops dead) from a stand ON the walk lane x -166.133 (the navmesh
+    # there: a server-filter path-check from the opening stand -176 -337 is complete to it; the old stand -172 -310 was
+    # 8.6 yd off the mesh, dme-8 stalled on it twice), in shot of the camp and at least 30 yd from every pack still alive.
     cx, cy = float(camp['x']), float(camp['y'])
     if math.dist((cx, cy), (-159.1, -285.8)) > 0.2:
         errors.append(f"the camp pull is at {cx} {cy}, not at the camp -159.1 -285.8")
     sx, sy = float(stand_camp['x']), float(stand_camp['y'])
     if str(stand_camp['comment']) != 'pull stand':
         errors.append('the camp stand row is not commented pull stand')
-    if seg_dist((sx, sy), (-166.133, -320.0), (-166.133, -303.733)) > 6.0:
-        errors.append('the camp stand is more than 6 yd from the plan walk at x -166.1')
+    if seg_dist((sx, sy), (-166.133, -320.0), (-166.133, -303.733)) > 0.01:
+        errors.append(f'the camp stand {sx} {sy} is not on the walk lane x -166.133 (y -320 to -303.7, the path-checked mesh)')
+    if not int(stomper['seq']) < int(tangler['seq']) < int(camp['seq']):
+        errors.append('the camp is not pulled after the stomper and the tangler formation (their loops pass 8-10 yd from it)')
     ckey = (0, int(camp['seq']))
     shot = math.dist((sx, sy), (cx, cy))
     if not 22.0 <= shot <= DME_SHOT_YD - 1.0:
         errors.append(f'the camp stand is {shot:.1f} yd from the camp (want 22-32: out of aggro, in shot)')
-    lane = paths[803009440]
-    lane_near = min(seg_dist((sx, sy), lane[i], lane[(i + 1) % len(lane)]) for i in range(len(lane)))
-    if lane_near < DME_AGGRO_YD + 1.0:
-        errors.append(f'the camp stand is {lane_near:.1f} yd from the tangler formation lane (want 23+)')
     for k, us in by_step.items():
         if k <= ckey or k[0] != 0:
             continue
@@ -1164,6 +1165,39 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
         want_kill = '11462,11464,13196,11461,11457' if round2 else '11464,13196,11461,11457'
         if db.execute('SELECT kill_first FROM ai_dungeon_plan').fetchone()[0] != want_kill:
             errors.append(f'the migration does not set kill_first to {want_kill}')
+    return errors
+
+
+def dme_named_guids_exist(path, T, spawns, paths):
+    """Every spawn a dire_maul_east row names (a 7-9 digit number in a step row's comment; `patrol N` is a waypoint path)
+    is a spawn of spawns-map429.tsv, its entry is one the row pulls, and a unit row of that row stands on it (within
+    0.01 yd). Each `patrol N` is a path of the file. dme-8 (12-08): the run note asked for guids 4290355-4290358 and
+    4290360, which exist on no server; the rows name 4290349/50/59/61, which exist (live-only, read from the world DB)."""
+    errors = []
+    name = os.path.basename(path)
+    by_guid = {s['guid']: s for s in spawns}
+    units = T['ai_dungeon_step_unit'][1]
+    for s in T['ai_dungeon_step'][1]:
+        key = (int(s['leg']), int(s['seq']))
+        for m in re.finditer(r'(\bpatrol )?\b(\d{7,9})\b', str(s['comment'])):
+            num = int(m.group(2))
+            if m.group(1):
+                if num not in paths:
+                    errors.append(f'{name} {key}: patrol {num} is no waypoint path of spawns-map429.tsv')
+                continue
+            sp = by_guid.get(num)
+            if sp is None:
+                errors.append(f'{name} {key}: guid {num} named in the row is not a spawn of spawns-map429.tsv')
+                continue
+            entries = {int(e) for e in str(s['entries']).split(',') if e}
+            if int(s['entry']):
+                entries.add(int(s['entry']))
+            if sp['entry'] not in entries:
+                errors.append(f'{name} {key}: guid {num} is a {sp["entry"]}, not an entry the row pulls')
+            if not any((int(u['leg']), int(u['seq'])) == key and int(u['entry']) == sp['entry'] and
+                       math.dist((float(u['x']), float(u['y']), float(u['z'])), (sp['x'], sp['y'], sp['z'])) <= 0.01
+                       for u in units):
+                errors.append(f'{name} {key}: guid {num} ({sp["entry"]}) has no unit row of the row on its spawn')
     return errors
 
 
@@ -1385,15 +1419,7 @@ def test_dire_maul_east_camp_fix():
         if [k for k, s in steps.items() if k[0] == 0 and abs(float(s['x']) + 75.0) < 0.01 and abs(float(s['y']) + 195.0) < 0.01]:
             errors.append('leg 0: the walk-in point -75 -195 (18 yd from the treants) is still a route point')
     errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
-    # The live-only static spawns (spawns-map429.tsv, guids 4290349/50/59/61: the camp at -159.1 -285.8 and the lone
-    # tangler at -36.2 -205.0) are each owned by a unit row of the plan.
-    for guid in (4290349, 4290350, 4290359, 4290361):
-        sp = next((x for x in spawns if x['guid'] == guid), None)
-        if sp is None:
-            errors.append(f'spawn {guid} is missing from spawns-map429.tsv')
-        elif not any(int(u['entry']) == sp['entry'] and math.dist((float(u['x']), float(u['y']), float(u['z'])),
-                                                                 (sp['x'], sp['y'], sp['z'])) < 0.5 for u in units):
-            errors.append(f'spawn {guid} ({sp["entry"]}) has no unit row')
+    errors += dme_named_guids_exist(path, T, spawns, paths_429)
     if len(T['ai_dungeon_step'][1]) != 366:
         errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 366')
     if len(units) != 282:

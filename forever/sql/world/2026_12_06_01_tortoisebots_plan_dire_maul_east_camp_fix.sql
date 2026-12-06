@@ -21,13 +21,17 @@
 --     whip lashers 20300022 and 20300912, which joined its fight. The phase lasher and the three whip lasher pulls now come
 --     first (ordinary pulls from the same stand; every unit within 25 yd of the stomper's in-shot points is dead before
 --     the stomper is pulled).
---   * The live DB holds static spawns the pinned spawn file lacks (guids 4290349-4290363): the camp 4290361 (tangler 11464)
+--   * The live DB holds static spawns the pinned spawn file lacks: the camp 4290361 (tangler 11464)
 --     + 4290349/4290350 (treants 11462) at -159.1 -285.8, 8-10 yd from both loops and 19 yd from the plan's walk north,
---     joined step 6 at dme-7; and a lone tangler 4290359 at -36.2 -205.0. The camp is now its own pull right after the
---     stomper (that loop is dead), from a stand on the walk at -172 -310 (27.4 yd from the camp, 23.2 yd from the tangler
---     loop, 38.9 yd from the next lasher 20300935, 54 yd from the formation's spawn), before the tangler formation. The lone
---     tangler is pulled with the phase lasher 20300906 7.5 yd from it (pull group 4: the walk reached the tangler first).
---     spawns-map429.tsv carries these four (positions to 0.1 yd, z estimated); the other guids are still owed.
+--     joined step 6 at dme-7; and a lone tangler 4290359 at -36.2 -205.0. The lone tangler is pulled with the phase
+--     lasher 20300906 7.5 yd from it (pull group 4: the walk reached the tangler first).
+-- dme-8 round (the 2026-12-08 run): the camp's stand -172 -310 was 8.6 yd off the navmesh (a server-filter path-check from
+--   -176 -337 ends at -166.1 -303.7) and the run stalled there twice. The only mesh near it is the walk lane x -166.133,
+--   where the tangler formation's loop passes 18-21 yd off, so the camp is now pulled AFTER the tangler formation (both
+--   loops dead), from -166.133 -312.0 on that lane (27.1 yd from the camp, complete path from the opening stand). The
+--   unit rows sit on the live spawns to 0.001 yd, and spawns-map429.tsv carries every live-only Dire Maul East creature
+--   (read-only SELECT of world.creature on the test servers, identical on three). Of 4290349-4290363 the live DB has
+--   49-54, 59 and 61-63; 4290355-4290358 and 4290360 exist on no server and no row names them.
 -- Leg 0, the strip at y -200 (run steps 17-20, 14 deaths): the walk east (-158 -222 to -75 -195) passed the stomper 11465
 --   (a patrol on that strip), the phase lasher 13196 (11.8 yd off the walk) and the crusher 13021 (23 yd off) before any of
 --   them was pulled, and all three joined. Now each is pulled alone, west to east, from a stand 22-25 yd off that is 30+ yd
@@ -61,10 +65,10 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('dire_maul_east', 0, 6, 'pull', 0, -137.700, -318.200, -4.100, 14.000, 2, 0, 0, 0, '13022', 'opening: whip lashers 13022 part 3/3 (2 bodies)', 0),
 ('dire_maul_east', 0, 7, 'move', 0, -176.000, -337.000, -3.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
 ('dire_maul_east', 0, 8, 'pull', 0, -146.365, -347.140, -4.141, 10.000, 0, 60, 8192, 0, '11465', 'opening: stomper 11465 (patrol 803009470), stand pull from the new stand', 0),
-('dire_maul_east', 0, 9, 'move', 0, -172.000, -310.000, -3.962, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
-('dire_maul_east', 0, 10, 'pull', 0, -159.100, -285.800, -4.100, 6.000, 0, 0, 0, 0, '11464,11462', 'opening: static camp 4290361 (tangler 11464) + 4290349/4290350 (treants 11462), pulled before the tangler group', 0),
-('dire_maul_east', 0, 11, 'move', 0, -176.000, -337.000, -3.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
-('dire_maul_east', 0, 12, 'pull', 0, -151.757, -352.428, -4.152, 8.000, 0, 0, 8192, 0, '11464,11462', 'opening: tangler 11464 + treants 11462 (patrol 803009440), stand pull from the new stand; centre on its loop node 6, 28.7 yd from the stand', 0),
+('dire_maul_east', 0, 9, 'move', 0, -176.000, -337.000, -3.000, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 10, 'pull', 0, -151.757, -352.428, -4.152, 8.000, 0, 0, 8192, 0, '11464,11462', 'opening: tangler 11464 + treants 11462 (patrol 803009440), stand pull from the new stand; centre on its loop node 6, 28.7 yd from the stand', 0),
+('dire_maul_east', 0, 11, 'move', 0, -166.133, -312.000, -3.962, 0.000, 0, 0, 0, 0, '', 'pull stand', 0),
+('dire_maul_east', 0, 12, 'pull', 0, -159.100, -285.800, -4.100, 6.000, 0, 0, 0, 0, '11464,11462', 'opening: static camp 4290361 (tangler 11464) + 4290349/4290350 (treants 11462), pulled after the tangler group (both loops dead) from the walk at -166.1 -312', 0),
 ('dire_maul_east', 0, 13, 'move', 0, -183.467, -336.267, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
 ('dire_maul_east', 0, 14, 'move', 0, -181.600, -334.933, -2.629, 0.000, 0, 0, 0, 0, '', 'path', 0),
 ('dire_maul_east', 0, 15, 'move', 0, -166.400, -321.067, -3.962, 0.000, 0, 0, 0, 0, '', 'path', 0),
@@ -428,12 +432,12 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('dire_maul_east', 0, 6, 0, 13022, -135.260, -313.749, -4.051, 'pack', ''),
 ('dire_maul_east', 0, 6, 1, 13022, -132.950, -319.764, -4.034, 'pack', ''),
 ('dire_maul_east', 0, 8, 0, 11465, -146.365, -347.140, -4.141, 'pack', ''),
-('dire_maul_east', 0, 10, 0, 11464, -159.100, -285.800, -4.100, 'pack', ''),
-('dire_maul_east', 0, 10, 1, 11462, -159.100, -285.800, -4.100, 'pack', ''),
-('dire_maul_east', 0, 10, 2, 11462, -159.100, -285.800, -4.100, 'pack', ''),
-('dire_maul_east', 0, 12, 0, 11464, -143.531, -263.738, -4.115, 'pack', ''),
-('dire_maul_east', 0, 12, 1, 11462, -140.734, -261.230, -4.093, 'pack', ''),
-('dire_maul_east', 0, 12, 2, 11462, -144.991, -260.386, -4.126, 'pack', ''),
+('dire_maul_east', 0, 10, 0, 11464, -143.531, -263.738, -4.115, 'pack', ''),
+('dire_maul_east', 0, 10, 1, 11462, -140.734, -261.230, -4.093, 'pack', ''),
+('dire_maul_east', 0, 10, 2, 11462, -144.991, -260.386, -4.126, 'pack', ''),
+('dire_maul_east', 0, 12, 0, 11464, -159.065, -285.835, -4.175, 'pack', ''),
+('dire_maul_east', 0, 12, 1, 11462, -159.065, -285.835, -4.175, 'pack', ''),
+('dire_maul_east', 0, 12, 2, 11462, -159.065, -285.835, -4.175, 'pack', ''),
 ('dire_maul_east', 0, 19, 0, 13196, -166.727, -271.487, -4.063, 'pack', ''),
 ('dire_maul_east', 0, 21, 0, 13022, -146.955, -193.193, -4.152, 'pack', ''),
 ('dire_maul_east', 0, 21, 1, 13022, -148.254, -201.414, -4.153, 'pack', ''),
@@ -448,7 +452,7 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('dire_maul_east', 0, 25, 2, 11462, -60.414, -205.633, -4.075, 'pack', ''),
 ('dire_maul_east', 0, 27, 0, 13196, -88.451, -208.665, -4.048, 'pack', ''),
 ('dire_maul_east', 0, 29, 0, 13021, -87.201, -173.671, -2.714, 'pack', ''),
-('dire_maul_east', 0, 31, 0, 11464, -36.200, -205.000, -4.100, 'pack', ''),
+('dire_maul_east', 0, 31, 0, 11464, -36.193, -205.040, -4.107, 'pack', ''),
 ('dire_maul_east', 0, 31, 1, 13196, -25.867, -208.432, -3.970, 'pack', ''),
 ('dire_maul_east', 0, 32, 0, 13021, -16.881, -177.090, -2.631, 'pack', ''),
 ('dire_maul_east', 0, 45, 0, 13021, -135.726, -280.768, -4.054, 'pack', ''),
