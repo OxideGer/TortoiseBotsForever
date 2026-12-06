@@ -70,8 +70,9 @@
 --   (spawns of map 349): no larva stands within 23 yd of a vine; group 15's nearest four (921.593 -363.347, 927.379 -362.999,
 --   931.656 -363.487, 936.365 -358.656: 23.1, 25.0, 27.8 and 27.5 yd from a vine) are the only ones within 30 yd, they are pulled at
 --   seq 29, after the vines, and no way to them avoids the vines (the walk to group 15 goes through the vines' ground). They are
---   therefore 'patrol' unit rows of the vines step (like the dryad patroller before: they may join this fight, they never hold the
---   row; their pack rows stay with pull group 15), so the run knows them. The vines stand is moved onto the tank's own walked line:
+--   therefore 'patrol' unit rows of the vines step and leave pull group 15's row (like the dryad patroller before: a spawn binds to
+--   one row only, and a pack row would take it before a patrol row; they may join this fight, they never hold the row; the pull of
+--   group 15 keeps its other four larvae and finds these gone if the vines fight killed them), so the run knows them. The vines stand is moved onto the tank's own walked line:
 --   909.0 -327.0 -48.6 (between 902.9 -319.1 and 910.4 -328.9, both cells the run stood on, dry), 10.9 yd from the nearest vine
 --   (915.77 -335.57; was 20.9), 22.9 yd from group 12 and 30.4 yd from the nearest larva or patroller spawn (7.9 yd from the nearest
 --   wet cell 908.9 -319.1). The tank's engage point, 7 yd short of that vine at 911.4 -330.1 -48.8, is 23.4 yd from group 12, 26.7 yd
@@ -94,7 +95,7 @@
 -- kill_first (12217,12219,12222) is not touched: it only orders the focus within a fight and keeps those entries out of crowd
 --   control and of deferral; it does not make a pack hit the party at once.
 -- Rows of leg 0 only: the plan row, the other legs and the bosses of 2026_12_03_98_tortoisebots_plan_maraudon_orange.sql stay.
--- maraudon_orange leg 0: 50 steps, 25 pull groups, 99 unit rows
+-- maraudon_orange leg 0: 50 steps, 25 pull groups, 95 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
@@ -177,14 +178,10 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('maraudon_orange', 0, 23, 7, 12218, 936.365, -358.656, -50.476, 'patrol', ''),
 ('maraudon_orange', 0, 25, 0, 12219, 926.689, -312.426, -49.711, 'pack', ''),
 ('maraudon_orange', 0, 27, 0, 11793, 904.478, -335.754, -49.760, 'pack', ''),
-('maraudon_orange', 0, 29, 0, 12218, 927.379, -362.999, -50.476, 'pack', ''),
-('maraudon_orange', 0, 29, 1, 12218, 931.656, -363.487, -50.476, 'pack', ''),
-('maraudon_orange', 0, 29, 2, 12218, 928.639, -379.264, -50.340, 'pack', ''),
-('maraudon_orange', 0, 29, 3, 12218, 931.700, -374.042, -50.413, 'pack', ''),
-('maraudon_orange', 0, 29, 4, 12218, 936.365, -358.656, -50.476, 'pack', ''),
-('maraudon_orange', 0, 29, 5, 12218, 939.563, -368.764, -50.363, 'pack', ''),
-('maraudon_orange', 0, 29, 6, 12218, 925.115, -371.905, -50.450, 'pack', ''),
-('maraudon_orange', 0, 29, 7, 12218, 921.593, -363.347, -50.476, 'pack', ''),
+('maraudon_orange', 0, 29, 0, 12218, 928.639, -379.264, -50.340, 'pack', ''),
+('maraudon_orange', 0, 29, 1, 12218, 931.700, -374.042, -50.413, 'pack', ''),
+('maraudon_orange', 0, 29, 2, 12218, 939.563, -368.764, -50.363, 'pack', ''),
+('maraudon_orange', 0, 29, 3, 12218, 925.115, -371.905, -50.450, 'pack', ''),
 ('maraudon_orange', 0, 31, 0, 12218, 969.816, -372.657, -49.601, 'pack', ''),
 ('maraudon_orange', 0, 31, 1, 12218, 955.098, -391.433, -50.099, 'pack', ''),
 ('maraudon_orange', 0, 31, 2, 12218, 958.061, -385.395, -49.925, 'pack', ''),

@@ -799,9 +799,9 @@ GROUP14_STAND_CLEAR_YD = 22.0   # 20 yd plus the levels a level-48 creature stan
 GROUP14_STAND_REACH_YD = 12.0   # the stand is this close or closer to the nearest vine (the tank's walk in is short)
 GROUP14_ENGAGE_YD = 7.0         # the tank pulls from this far from the nearest vine (live run 7: 6.1 and 8.5 yd)
 # Vile Larvae 12218 (group 15, pulled at seq 29 AFTER the vines: no way reaches them without passing the vines) and the 13533
-# patroller: every spawn of them within LARVA_OWNED_YD of the vines is a unit row of the plan; those within LARVA_JOIN_YD of a vine
-# are also 'patrol' unit rows of the vines step (they join its fight when a party member stands within their 22 yd wake ring: live
-# run 7). The stand and the engage point stay LARVA_CLEAR_YD or more from every one of them.
+# patroller: every spawn of them within LARVA_OWNED_YD of the vines is a unit row of exactly one step; those within LARVA_JOIN_YD of
+# a vine are 'patrol' unit rows of the vines step and leave group 15's row (they join its fight when a party member stands within
+# their 22 yd wake ring: live run 7; a spawn named by two steps binds only one row, like the dryad patroller before). The stand and the engage point stay LARVA_CLEAR_YD or more from every one of them.
 LARVA_ENTRIES = (12218, 13533)
 LARVA_OWNED_YD = 60.0
 LARVA_JOIN_YD = 30.0
@@ -967,6 +967,11 @@ def _maraudon_larva_errors(new_steps, by_new):
         key = (int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3))
         near = min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines)
         rows = owned.get(key, [])
+        if len(rows) > 1:
+            # MatchPlanUnits binds one row to one spawn and gives a spawn to a pack row before any patrol row: a spawn named by two
+            # steps leaves the patrol row unbound (the dryad patroller left group 13's row for the same reason).
+            errors.append(f'the {sp["entry"]} spawn {sp["guid"]} at {sp["x"]} {sp["y"]} is a unit row of {len(rows)} steps '
+                          f'{sorted(k for k, _ in rows)} (one row binds one spawn)')
         if not rows:
             errors.append(f'the {sp["entry"]} spawn {sp["guid"]} at {sp["x"]} {sp["y"]} ({near:.1f} yd from a vine) is no unit row of the plan')
         elif near <= LARVA_JOIN_YD and (q14, 'patrol') not in rows:
@@ -1078,9 +1083,9 @@ def test_maraudon_orange_sludge_fix():
     # Pull groups 7, 8, 9 and 10 are skipped: their fourteen sludges stay asleep, their rows are gone.
     skip_comments = ('pull group 7', 'pull group 8', 'pull group 9', 'pull group 10')
     skipped = [u for u in old_units if str(old_steps[int(u['seq'])]['comment']) in skip_comments]
-    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 99:
-        errors.append(f'{len(new_units)} unit rows (want 99 = {len(old_units)} - {len(skipped)} + 3 west vines + 4 larva patrol rows '
-                      'of the vines step, the plan had 106 and 14 skipped)')
+    if len(old_units) != 106 or len(skipped) != 14 or len(new_units) != 95:
+        errors.append(f'{len(new_units)} unit rows (want 95 = {len(old_units)} - {len(skipped)} + 3 west vines, the plan had 106 '
+                      'and 14 skipped; the four larvae move from group 15 to the vines step)')
     skip_pos = [pos(u) for u in skipped]
     if any(str(s['comment']) in skip_comments for s in new_steps.values()):
         errors.append('a skipped pull group (7, 8, 9, 10) still has a pull row')
@@ -1099,6 +1104,11 @@ def test_maraudon_orange_sludge_fix():
     by_new = {}
     for u in new_units:
         by_new.setdefault(int(u['seq']), []).append(u)
+    # The four Vile Larvae within LARVA_JOIN_YD of a vine leave group 15's row for the vines step (role 'patrol' there).
+    vine_keys = [k for k in old_by_comment.get('pull group 14', []) if k[0] == 12220]
+    for k in [k for k in old_by_comment.get('pull group 15', []) if k[0] == 12218 and
+              min(math.dist(k[1:4], v[1:4]) for v in vine_keys) <= LARVA_JOIN_YD]:
+        old_by_comment['pull group 15'].remove(k)
     for q, s in new_steps.items():
         if s['kind'] in ('pull', 'boss') and not by_new.get(q):
             errors.append(f'leg 0 seq {q} is a {s["kind"]} without unit rows')
@@ -1118,6 +1128,8 @@ def test_maraudon_orange_sludge_fix():
                 want += [(12218, round(sp['x'], 3), round(sp['y'], 3), round(sp['z'], 3), 'patrol')
                          for sp in P.read_spawns(349)[0] if int(sp['entry']) == 12218 and
                          min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines14) <= LARVA_JOIN_YD]
+                if len(want) != len(old_by_comment['pull group 14']) + 4:
+                    errors.append('the larvae within the join range of a vine are not four')
             if sorted(unit_key(u) for u in us) != sorted(want):
                 errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
     row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
