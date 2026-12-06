@@ -15559,13 +15559,16 @@ inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
     return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
 }
 
-// A move step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that lies in
-// liquid: with the swim mode on, the move walks and swims straight to it (the glue's swim move) instead of following the
-// navmesh hops, whose route to an underwater point follows the shore around the pool and gets nowhere.
+// A move or pull step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
+// lies in liquid: with the swim mode on, the step walks and swims straight to it (the glue's swim move) instead of
+// following the navmesh hops, whose route to an underwater point follows the shore around the pool and gets nowhere. A
+// move's own approach passes skipByTele (its skip machinery); a pull row's approach reaches the pack's wet point the
+// same way, so a pack standing in the pool is swum to rather than hopped around.
 inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele)
 {
-    if (!skipByTele || !f.swim || s.kind != PlanStepKind::Move || (s.flags & ai::kPlanFlagSwimOk) == 0 ||
-        !PointInLiquid(&f, s.x, s.y, s.z) || !PointSwimWater(&f, s.x, s.y, s.z))
+    bool const move = s.kind == PlanStepKind::Move;
+    if (!f.swim || (!move && s.kind != PlanStepKind::Pull) || (move && !skipByTele) ||
+        (s.flags & ai::kPlanFlagSwimOk) == 0 || !PointInLiquid(&f, s.x, s.y, s.z) || !PointSwimWater(&f, s.x, s.y, s.z))
         return false;
     // One move order carries the walk this far (AiPlayerbot.ReactDistance); a wet point beyond it keeps the hop walk,
     // whose cap still offers the skip teleport.
@@ -17890,29 +17893,28 @@ inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
 }
 
 // The move point of step `idx` held only by the pulls the plan takes next in its own leg: every live hostile that holds
-// the landing stands on a pull row after this move and before the leg's next move row. Such pulls are the run's own next
-// work: the run cannot reach them without reaching the point they hold, so a held landing of that shape is no dead end.
+// the landing stands on a pull row after this move and before the leg's next move row, under the pull's own-unit rule
+// (OwnPullUnit: its entry on that row and within kPullSkipOwnYd of the row's point, or a guid the step read for it), so
+// a second pack of the same entry elsewhere is no excuse. Such pulls are the run's own next work: the run cannot reach
+// them without reaching the point they hold, so a held landing of that shape is no dead end.
 // `entries` gets the holders' entries ("4809, 4827"), so the note names them. False for any other holder (another pack,
 // a boss row, a unit of a pull of another leg) and for a move with no such upcoming pull.
-inline bool OwnNextPullsHoldPoint(const Run& r, std::size_t idx, const std::vector<StandPackReach>& reach, float x,
-    float y, float z, std::string& entries)
+inline bool OwnNextPullsHoldPoint(const Run& r, const Facts& f, std::size_t idx,
+    const std::vector<StandPackReach>& reach, float x, float y, float z, std::string& entries)
 {
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     const PlanStep& s = r.plan->steps[idx];
     if (s.kind != PlanStepKind::Move)
         return false;
-    std::vector<std::uint32_t> pulls;
+    std::vector<const PlanStep*> pulls;
     for (std::size_t j = idx + 1; j < r.plan->steps.size(); ++j)
     {
         const PlanStep& q = r.plan->steps[j];
         if (q.leg != s.leg || q.kind == PlanStepKind::Move || q.kind == PlanStepKind::MoveDirect)
             break;
-        if (q.kind != PlanStepKind::Pull || q.seq <= s.seq)
-            continue;
-        for (std::uint32_t e : q.entries)
-            if (std::find(pulls.begin(), pulls.end(), e) == pulls.end())
-                pulls.push_back(e);
+        if (q.kind == PlanStepKind::Pull && q.seq > s.seq)
+            pulls.push_back(&q);
     }
     if (pulls.empty())
         return false;
@@ -17923,7 +17925,7 @@ inline bool OwnNextPullsHoldPoint(const Run& r, std::size_t idx, const std::vect
         if (!LiveHostileHoldsPoint(u, x, y, z))
             continue;
         held = true;
-        if (std::find(pulls.begin(), pulls.end(), u.entry) == pulls.end())
+        if (std::none_of(pulls.begin(), pulls.end(), [&](const PlanStep* q) { return OwnPullUnit(f, *q, u); }))
             return false;
         if (std::find(holders.begin(), holders.end(), u.entry) == holders.end())
             holders.push_back(u.entry);
@@ -18454,9 +18456,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
     // is not paused: the run goes on to the next step, whose pull meets those packs from here.
-    if (r.strandApproach && !WipeSkip(r) && !destChosen && held && r.strandIdx == r.step &&
-        p.kind == PlanStepKind::Move && f.players.empty() && f.unreadMemberSlots == 0 &&
-        SkipLandingOk(f, ordX, ordY, ordZ))
+    // Only a skip that sent no member to the landing may go on: once one stands there, the lead bot's own re-read still
+    // seeing the packs hold it is exactly the split party the pause exists for (members at the wet landing, the lead bot
+    // on the shore), so this is the whole party's stop, as it was before any advance existed.
+    if (r.strandApproach && !r.skipApproved && r.skipMembersSent == 0 && !WipeSkip(r) && !destChosen && held &&
+        r.strandIdx == r.step && p.kind == PlanStepKind::Move && f.players.empty() && f.unreadMemberSlots == 0)
     {
         if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
         {
@@ -18468,7 +18472,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 hz = f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd;
             }
             std::string entries;
-            if (OwnNextPullsHoldPoint(r, r.strandIdx, *live, hx, hy, hz, entries))
+            if (OwnNextPullsHoldPoint(r, f, r.strandIdx, *live, hx, hy, hz, entries))
             {
                 r.strandDue = false;
                 r.strandApproach = false;

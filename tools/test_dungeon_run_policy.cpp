@@ -2416,6 +2416,213 @@ static void TestMoveHeldByAnotherPackStillPauses()
     CHECK(r.note.find("the teleport to the point of step 1 is not taken") == 0);
 }
 
+// The same 240/241 shape, but every pull row's point stands 30 yd from the landing: a same-entry holder is not that
+// pull's own unit by OwnPullUnit (its entry far from the row's own point, and no guid read for it), so the advance
+// refuses and the step pauses. The entry alone is not the plan's own pull.
+static DungeonPlan OwnEntryFarPullsPlan()
+{
+    DungeonPlan plan;
+    PlanStep move = Step(PlanStepKind::Move, 100, 0, -10);
+    move.leg = 2;
+    move.seq = 28;
+    PlanStep p31 = PullStep(130, {4827});
+    p31.leg = 2;
+    p31.seq = 31;
+    PlanStep p33 = PullStep(130, {4809});
+    p33.leg = 2;
+    p33.seq = 33;
+    PlanStep p35 = PullStep(130, {4811, 4810});
+    p35.leg = 2;
+    p35.seq = 35;
+    PlanStep next = Step(PlanStepKind::Move, 0, 0, 0);
+    next.leg = 2;
+    next.seq = 40;
+    plan.steps = {move, p31, p33, p35, next};
+    return plan;
+}
+
+static void TestMoveHeldBySameEntryFarFromEveryPullPauses()
+{
+    DungeonPlan const plan = OwnEntryFarPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(false); // 4827, 4809, 4811, 4810 all stand on the landing
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
+// The shell of an approved skip whose member teleports went out: the members stand at the landing and the lead bot's
+// own re-read still finds the plan's own next pulls holding it. This is the split party the pause exists for; the
+// advance must not clear the approval and walk on.
+static void TestMoveHeldByOwnPullsAfterMembersMovedStillPauses()
+{
+    DungeonPlan const plan = OwnNextPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    r.skipApproved = true;
+    Facts f = OwnNextPullsFacts(false);
+    f.members.push_back(Mem("Bfwar", 2));
+    r.skipRoster = SkipRosterKey(f);
+    r.skipMembersSent = 1;
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
+// The holders are a pull of another leg: not the plan's next work in this leg, so the pause stays.
+static void TestMoveHeldByAPullOfAnotherLegStillPauses()
+{
+    DungeonPlan plan;
+    PlanStep move = Step(PlanStepKind::Move, 100, 0, -10);
+    move.leg = 2;
+    move.seq = 28;
+    PlanStep other = PullStep(100, {4827, 4809, 4811, 4810});
+    other.leg = 3;
+    other.seq = 1;
+    plan.steps = {move, other};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(false);
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
+// The holders' pull rows stand after the leg's next move row: later work, not the pulls this move meets, so the
+// pause stays.
+static void TestMoveHeldByAPullAfterTheNextMoveStillPauses()
+{
+    DungeonPlan plan;
+    PlanStep move = Step(PlanStepKind::Move, 100, 0, -10);
+    move.leg = 2;
+    move.seq = 28;
+    PlanStep nextPull = PullStep(100, {4827});
+    nextPull.leg = 2;
+    nextPull.seq = 31;
+    PlanStep next = Step(PlanStepKind::Move, 0, 0, 0);
+    next.leg = 2;
+    next.seq = 40;
+    PlanStep later = PullStep(100, {4809, 4811, 4810});
+    later.leg = 2;
+    later.seq = 50;
+    plan.steps = {move, nextPull, next, later};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(false);
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
+// No live read of the landing: no answer is no safe point, so the step pauses even though every holder's entry is a
+// pull row of the leg.
+static void TestMoveHeldByOwnPullsWithoutAReadStillPauses()
+{
+    DungeonPlan const plan = OwnNextPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    r.rescueScanMs = kRescueScanWaitMs + 1;
+    Facts f = OwnNextPullsFacts(false);
+    f.rescueRead = false;
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
+// A far pull whose point the plan flags as deep water is swum straight to with the swim mode on: the approach hops
+// along the shore get nowhere, as they did for the move rows (Blackfathom Deeps' pool packs).
+static void TestFarSwimFlaggedPullWalksToItsPoint()
+{
+    DungeonPlan plan;
+    PlanStep s = PullStep(100, {4827}, ai::kPlanFlagSwimOk);
+    s.z = -10;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    CHECK(Tick(r, f) == "move 100.0 0.0 -10.0");
+    CHECK(r.phase == Phase::Walk && r.walkX == 100.0f);
+    CHECK(!r.hopWalk && r.hopX == 0.0f);
+}
+
+// The same far pull on dry ground: the approach hop is unchanged.
+static void TestDryFarPullKeepsTheHop()
+{
+    DungeonPlan plan;
+    PlanStep s = PullStep(100, {4827}, ai::kPlanFlagSwimOk);
+    s.z = -10;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return false; };
+    CHECK(Tick(r, f) == "move 40.0 0.0 -10.0");
+    CHECK(r.hopWalk && r.hopX == 40.0f);
+}
+
+// A far move point in a damaging or dark liquid (PointSwimWater false) keeps the hop walk: the swim move is for water
+// the bot may enter.
+static void TestLavaFarMovePointKeepsTheHop()
+{
+    DungeonPlan plan;
+    PlanStep s = Step(PlanStepKind::Move, 100, 0, -10);
+    s.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return false; };
+    CHECK(Tick(r, f) == "move 40.0 0.0 -10.0");
+    CHECK(r.hopWalk && r.hopX == 40.0f);
+}
+
 // The 12-03 live hop cap (Razorfen Kraul leg 4, step 152: a move point on the ledge chain, the party 134.8 yd out,
 // five bots alive and together, out of combat, no player): the point is dry and on its floor, but the ledge has no
 // room for the 2 yd ring of member landings (the ground off it is open air). The skip still goes: each other member
@@ -50400,6 +50607,14 @@ int main()
     TestMoveHeldByItsOwnNextPullsGoesOn();
     TestMoveHeldByOwnPullsOnAWetLandingStillPauses();
     TestMoveHeldByAnotherPackStillPauses();
+    TestMoveHeldBySameEntryFarFromEveryPullPauses();
+    TestMoveHeldByOwnPullsAfterMembersMovedStillPauses();
+    TestMoveHeldByAPullOfAnotherLegStillPauses();
+    TestMoveHeldByAPullAfterTheNextMoveStillPauses();
+    TestMoveHeldByOwnPullsWithoutAReadStillPauses();
+    TestFarSwimFlaggedPullWalksToItsPoint();
+    TestDryFarPullKeepsTheHop();
+    TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
     TestPullSkipIgnoresItsOwnPackButNotAnother();
