@@ -36157,19 +36157,24 @@ static void TestPatrolStandPullNeverInShotFallsBackOnForever()
     }
 }
 
-// Forever, StragglerPull=0, StandClearance=1: an out-of-shot pick while another patrol stands 30 yd from the lead bot. The
-// plain pull does not fire at 90 s (the other patrol holds the row as before: 600 s, then a pause); without the other
-// patrol the 90 s plain pull goes out.
+// Forever, StragglerPull=0, StandClearance=1: an out-of-shot pick while another patrol stands 30 yd from the lead bot.
+// The plain pull does not fire at 90 s: the other patrol holds the row two of its loops (OtherPatrolHoldFor: 180 s
+// unread), then one tick names the patrol and the plain pull goes out, no pause (c47210cdd held 600 s and paused).
+// Without the other patrol the 90 s plain pull goes out. Straggler pull on, or a plan boss: 600 s and the pause.
 static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
 {
     DungeonPlan plan = PatrolPullPlan();
-    auto forever = [](bool withOther)
+    DungeonPlan bossPlan = PatrolPullPlan();
+    PlanStep boss = Step(PlanStepKind::Boss, 60);
+    boss.entry = 14750; // the pick is a plan boss
+    bossPlan.steps.push_back(boss);
+    auto forever = [](bool withOther, bool straggler = false)
     {
         Facts f = PatrolPullFacts(60.0f, false);
         f.pullStand = false;
         f.standClearance = true;
         f.standDiscipline = false;
-        f.stragglerPull = false;
+        f.stragglerPull = straggler;
         f.leadShotYd = 30.0f;
         f.standPatrols.clear();
         if (withOther)
@@ -36177,6 +36182,8 @@ static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
         f.units.front().formation = 0;
         return f;
     };
+    std::uint32_t const boundMs = 2 * kPatrolPullCycleMs;
+    CHECK(boundMs == 180000);
     {
         Run r = Start(&plan, 1);
         Facts f = forever(true);
@@ -36185,13 +36192,18 @@ static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running && r.step == 1);
         CHECK(r.note.find("plain pull") == std::string::npos);
-        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 - waitMs / kTickMs && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < boundMs / kTickMs - 1 - waitMs / kTickMs && r.state == State::Running; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running && r.step == 1);
-        Tick(r, f);
-        CHECK(r.state == State::Paused);
-        CHECK(r.note.find("in 600 s") != std::string::npos);
-        CHECK(r.note.find("never came into shot") == std::string::npos);
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty()); // 180 s: one tick of the note
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 is out of shot; patrol 11368 0x0000000000000014 never left in "
+            "180 s: plain pull");
+        CHECK(r.standPullMs == kStandPullWaitMs); // the gate is spent for the step
+        Tick(r, f); // the plain pull: with the clearance key on, its firing stand read (HoldForShot), no patrol wait
+        CHECK(r.state == State::Running && r.step == 1 && r.shotStandFor == 9);
+        CHECK(r.note.find("patrol pull") == std::string::npos);
     }
     {
         Run r = Start(&plan, 1);
@@ -36202,6 +36214,19 @@ static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
         CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Running && r.step == 1);
         CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 90 s: plain pull");
+    }
+    // Straggler pull on, and a plan boss pick: the 600 s and the pause as before.
+    for (int k = 0; k < 2; ++k)
+    {
+        Run r = Start(k ? &bossPlan : &plan, 1);
+        Facts f = forever(true, k == 0);
+        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("in 600 s") != std::string::npos);
     }
 }
 
@@ -36507,6 +36532,7 @@ static void TestPatrolStandPullStaticUnitCeilingPauses()
     Facts held = PatrolPullFacts(40.0f);
     held.units.front().patrols = false;
     held.standPatrols = {PatrolUnit(20, 11368, 30.0f, 200)};
+    held.stragglerPull = true; // with it off (Forever) the hold is bounded at 180 s, then the plain pull, no pause
     for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
         CHECK(Tick(r, held).empty());
     Tick(r, held);
@@ -36516,6 +36542,48 @@ static void TestPatrolStandPullStaticUnitCeilingPauses()
     CHECK(Resume(r));
     Tick(r, held); // the plain pull: the firing stand read (HoldForShot), no patrol wait
     CHECK(r.state == State::Running && r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
+}
+
+// Forever (StragglerPull=0): the clearance hold of a static unit left to the plain pull, another patrol 30 yd from the
+// lead bot that never walks off. Held two of its loops (OtherPatrolHoldFor: 180 s unread), one tick names it, then the
+// plain pull goes out, no pause (c47210cdd held 600 s and paused). A plan boss unit: 600 s and the pause as before.
+static void TestPatrolStandPullStaticClearanceBoundedOnForever()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    DungeonPlan bossPlan = PatrolPullPlan();
+    PlanStep boss = Step(PlanStepKind::Boss, 60);
+    boss.entry = 14750;
+    bossPlan.steps.push_back(boss);
+    for (int k = 0; k < 2; ++k)
+    {
+        Run r = Start(k ? &bossPlan : &plan, 1);
+        Facts f = PatrolPullFacts(40.0f);
+        f.units.front().patrols = false;
+        f.standPatrols.clear();
+        f.stragglerPull = false;
+        CHECK(Tick(r, f).empty()); // the one-tick note: left to the plain pull
+        CHECK(r.standPullStatic.count(9) == 1);
+        Facts held = f;
+        held.standPatrols = {PatrolUnit(20, 11368, 30.0f, 200)};
+        std::uint32_t const limitMs = k ? kStandPullWaitMs : 2 * kPatrolPullCycleMs;
+        for (std::uint32_t i = 0; i < limitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, held).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("of another patrol") != std::string::npos);
+        CHECK(Tick(r, held).empty());
+        if (k)
+        {
+            CHECK(r.state == State::Paused);
+            CHECK(r.note.find("in 600 s") != std::string::npos);
+            continue;
+        }
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: patrol 11368 0x0000000000000014 never left in 180 s: the units that walk no patrol are "
+            "pulled as a plain pull anyway");
+        CHECK(r.standPullMs == kStandPullWaitMs);
+        Tick(r, held); // the plain pull: the firing stand read (HoldForShot), no patrol wait
+        CHECK(r.state == State::Running && r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
+    }
 }
 
 // The row's param sets the clearance (25 yd): another patrol 30 yd off no longer holds the pull; past the 60 yd
@@ -54108,6 +54176,7 @@ int main()
     TestPatrolStandPullStaticClearanceChecksEverySetUnit();
     TestPatrolStandPullStaticClearanceSkipsANonPullableUnit();
     TestPatrolStandPullStaticUnitCeilingPauses();
+    TestPatrolStandPullStaticClearanceBoundedOnForever();
     TestPatrolStandPullParamSetsTheClearance();
     TestPatrolStandPullOffInCombat();
     TestPlainPullIgnoresOtherPatrols();
