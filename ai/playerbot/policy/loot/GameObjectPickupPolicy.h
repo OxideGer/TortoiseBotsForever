@@ -39,4 +39,16 @@ namespace ai
     {
         return activated && isChest && holdsWonLootForBot;
     }
+
+    // #940: an explicit order (a player's use, a commander's or a run's loot act) may also reopen an activated chest
+    // whose window closed with loot still in it: a Zul'Farrak grave its own order opened releases its dead, the fight
+    // closes the window, and the core leaves the chest GO_ACTIVATED (WorldSession::DoLootRelease). Only while loot this
+    // bot may take is left (an item for it or gold) and no one else has the chest's window open; a spent chest, one
+    // another player is looting, or a plain activated object stays refused. The two rules add up: a won roll
+    // (AllowActivatedChestLoot) reopens a chest for its winner with or without an order, this one only for an order.
+    inline bool AllowReopenOrderedChest(bool isChest, bool activated, bool playerOrder, bool lootLeftForBot,
+        bool anotherLooter)
+    {
+        return isChest && activated && playerOrder && lootLeftForBot && !anotherLooter;
+    }
 }

@@ -10,6 +10,8 @@
 #include "playerbot/policy/loot/GameObjectPickupPolicy.h"
 #include "../../runtime/policy/provision/GatherToolPolicy.h"
 #include "../../runtime/CommandedGroupQuery.h"
+#include "Map.h"
+#include "MapReference.h"
 #include "../../runtime/HireLifecycle.h"
 #include "../../runtime/policy/hire/HireLootPolicy.h"
 #include "../../runtime/RemoteCommanderTasks.h"
@@ -195,6 +197,20 @@ bool LootObject::HoldsWonLoot(Player* bot, GameObject* go)
     return loot && ai::HasWonLootFor(*loot, bot);
 }
 
+bool LootObject::ReopenableByOrder(Player* bot, GameObject* go, bool playerOrder)
+{
+    if (!playerOrder || !go || !bot || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || go->getLootState() != GO_ACTIVATED)
+        return false;
+    Loot const* loot = go->GetLootForPlayer(bot);
+    bool const lootLeftForBot = loot && !loot->isLooted() && (loot->hasItemFor(bot) || loot->gold > 0);
+    bool anotherLooter = false;
+    if (Map* map = go->GetMap())
+        for (MapReference const& ref : map->GetPlayers())
+            if (Player* player = ref.GetSource(); player && player != bot && player->GetLootByWorldObjectGUID(go->GetGUID()))
+                anotherLooter = true;
+    return ai::AllowReopenOrderedChest(true, true, playerOrder, lootLeftForBot, anotherLooter);
+}
+
 void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
 {
     skillId = SKILL_NONE;
@@ -280,7 +296,8 @@ void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
     GameObject* go = ai->GetGameObject(guid);
     if (go && sServerFacade.isSpawned(go) && go->GetGoType() == GAMEOBJECT_TYPE_CHEST &&
         (go->getLootState() == GO_READY ||
-         ai::AllowActivatedChestLoot(true, go->getLootState() == GO_ACTIVATED, HoldsWonLoot(bot, go))))
+         ai::AllowActivatedChestLoot(true, go->getLootState() == GO_ACTIVATED, HoldsWonLoot(bot, go)) ||
+         ReopenableByOrder(bot, go, playerOrder)))
     {
         bool isQuestItemOnly = false;
 
@@ -583,7 +600,8 @@ bool LootObject::IsLootPossible(Player* bot, char const** why)
             // activated object this bot may still open (Refresh and DoLoot agree).
             if ((go->getLootState() != GO_READY &&
                  !ai::AllowActivatedChestLoot(go->GetGoType() == GAMEOBJECT_TYPE_CHEST,
-                     go->getLootState() == GO_ACTIVATED, holdsGoWonLoot)) ||
+                     go->getLootState() == GO_ACTIVATED, holdsGoWonLoot) &&
+                 !ReopenableByOrder(bot, go, playerOrder)) ||
                 go->GetGoState() == GO_STATE_ACTIVE)
                 return LootRefused(why, "in-use");
         }

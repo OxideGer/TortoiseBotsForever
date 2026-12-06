@@ -74,6 +74,15 @@ int main()
     CHECK(!AllowActivatedChestLoot(true, false, true));
     CHECK(!AllowActivatedChestLoot(false, true, true));
 
+    // #940: an explicit order reopens an activated chest with loot left for this bot and no other looter (a Zul'Farrak
+    // grave whose window its own fight closed); never without the order, a spent one, another looter's or a non-chest.
+    CHECK(AllowReopenOrderedChest(true, true, true, true, false));
+    CHECK(!AllowReopenOrderedChest(true, true, false, true, false)); // the bot's own pickup: no
+    CHECK(!AllowReopenOrderedChest(true, true, true, false, false)); // spent (nothing left for this bot)
+    CHECK(!AllowReopenOrderedChest(true, true, true, true, true));   // another player has its window open
+    CHECK(!AllowReopenOrderedChest(true, false, true, true, false)); // not activated (ready: the normal open)
+    CHECK(!AllowReopenOrderedChest(false, true, true, true, false)); // not a chest
+
     std::printf("OK (%d checks)\n", checks);
     return 0;
 }
