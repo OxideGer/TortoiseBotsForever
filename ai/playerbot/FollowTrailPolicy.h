@@ -212,6 +212,8 @@ namespace ai
     // swings back and forth (a jittering bot behind a wall) never sets one after the first, so it is brought after the strike count.
     constexpr std::uint32_t kOwnerClosingWindowMs = 5000;
     constexpr float kOwnerClosingYd = 2.0f;
+    // A gap this much above the smallest one seen means he was ported (or the bot was carried away): the record starts afresh.
+    constexpr float kOwnerFarRestartYd = 30.0f;
     struct OwnerFarTrack
     {
         float best = -1.0f;                // the smallest gap since the bot became far; -1 = none yet
@@ -219,7 +221,7 @@ namespace ai
     };
     inline bool OwnerFarClosingIn(OwnerFarTrack& t, float gapYd, std::uint32_t nowMs)
     {
-        if (t.best < 0.0f)
+        if (t.best < 0.0f || gapYd > t.best + kOwnerFarRestartYd)
         {
             t.best = gapYd;
             t.newBestMs = 0;

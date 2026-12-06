@@ -290,6 +290,8 @@ static void TestFarRuleLimits()
     CHECK(at > 0 && at < 40);
     // The same with a 1 s swing.
     CHECK(RunFarLooks([](int i) { return i % 2 ? 147.f : 150.f; }, 60, at));
+    // He is ported from 110 to 300 yd away on the same map while the bot had closed to 110: the bot then closing in steadily is not brought.
+    CHECK(!RunFarLooks([](int i) { return i < 10 ? 160.f - 5.f * float(i) : 300.f - 4.f * float(i - 10); }, 50, at));
     // Falling behind (growing gap): brought.
     CHECK(RunFarLooks([](int i) { return 150.f + float(i); }, 60, at));
 }
