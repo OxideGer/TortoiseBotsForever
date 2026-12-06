@@ -766,6 +766,10 @@ constexpr float kStandPullPathClearYd = 30.0f;
 // and the fight ceiling paused four times on the same unkillable fight). 30 s: the step must clear within 30 s of
 // every hostile being dead or held (Shadowfang Keep's Deathstalker Vincent 4444).
 constexpr std::uint32_t kHpHeldMs = 30000;
+// An event unit held at 1 hp (Mograine) waits this long beyond kHpHeldMs for the hold's other entry (Whitemane, who is
+// sent to raise him) to come into the fight before the run pauses (#959: the pause came at 30 s, the other entry never
+// showed in the read, and skip was refused in the fight).
+constexpr std::uint32_t kEventPartnerWaitMs = 60000;
 // A pull step's patroller (WaitForPatroller; Uldaman r10-19z29 step 66): the
 // Stone Steward 4860 walks a lane whose north end only is in the step's 10 yd
 // radius, so the step said "pack cleared" in 0 s in r8, r9 and r10, and where
@@ -4151,6 +4155,15 @@ struct Run
         std::uint32_t ms = 0;
     };
     std::unordered_map<std::uint64_t, HpWatch> hpWatch;
+    // The held units a skip let go (HpHeldTick's pause named the skip): not an event's fight any more for the leg
+    // (EngagedPlanBossOrHold, HpHeldTick), cleared with hpWatch. Skip fills it, so the next step is not paused on the same unit.
+    std::unordered_set<std::uint64_t> heldWaived;
+    // The step the run's HpHeldTick pause was on (-1: none) and whether the last tick's whole fight was held units (and
+    // units the group cannot attack): the two reads HeldFightSkipAllowed answers from.
+    std::size_t heldPauseStep = static_cast<std::size_t>(-1);
+    bool heldOnlyFight = false;
+    // The event-partner wait was named in the run's events this leg (HpHeldTick); cleared with hpWatch.
+    bool heldPartnerWaitNoted = false;
     // The plan leg hpWatch was filled on (0xFF: none): ResetStep clears the watch when the current leg differs.
     std::uint8_t hpWatchLeg = 0xFF;
     // HeldCombatDropTick: how long the party has stood in a fight the run lets go (unattackable-only, or units the
@@ -5224,6 +5237,8 @@ inline void ResetStep(Run& r)
     if (const PlanStep* const watchStep = Current(r); !watchStep || watchStep->leg != r.hpWatchLeg)
     {
         r.hpWatch.clear();
+        r.heldWaived.clear();
+        r.heldPartnerWaitNoted = false;
         r.hpWatchLeg = 0xFF;
     }
     ClearFightProgress(r);
@@ -7875,6 +7890,10 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.wipeReturnOwed = false; // the run ends: no return is owed across a later start
     r.wipeReturnDue = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
+    r.heldWaived.clear();
+    r.heldPartnerWaitNoted = false;
+    r.heldOnlyFight = false;
+    r.heldPauseStep = static_cast<std::size_t>(-1);
     r.hpWatchLeg = 0xFF;
     r.state = State::Done;
     r.corpseScanWanted = false; // the run is over: no read is asked for
@@ -8908,6 +8927,13 @@ inline bool Skip(Run& r)
     if (r.state == State::Done || !s)
         return false;
     bool const wasPaused = r.state == State::Paused;
+    // A skip from the pause for a unit that cannot die now lets that unit go for the leg: it is no event fight, so the
+    // next step does not pause on it again (the watch stays, CannotDieNow still reads it held).
+    if (wasPaused && r.heldPauseStep == r.step)
+        for (const auto& [guid, w] : r.hpWatch)
+            if (w.ms >= kHpHeldMs)
+                r.heldWaived.insert(guid);
+    r.heldPauseStep = static_cast<std::size_t>(-1);
     // A skip from the door hold walks the party past the still-closed door by
     // hand: the leg's door is decided (no hold on it again this run).
     if (wasPaused && r.doorPaused)
@@ -8957,6 +8983,15 @@ inline bool PausedByPlayer(const Run& r)
 inline bool BackOffSkipAllowed(const Run& r)
 {
     return r.state == State::Paused && r.backOffPaused;
+}
+
+// A skip goes through a fight the run itself has given up on (#959: pilot run A sat 22 minutes in Mograine's fight, the run
+// paused naming `.bot run skip` and the skip answered in-fight): the run paused on a unit that cannot die now (HpHeldTick)
+// and this step is the one it named, or every unit engaged with the party is one the watch proved held or one that cannot
+// be attacked (Run::heldOnlyFight, the last tick's read). A fight with a unit the party can still hurt keeps the rule.
+inline bool HeldFightSkipAllowed(const Run& r)
+{
+    return r.heldOnlyFight || (r.state == State::Paused && r.heldPauseStep == r.step);
 }
 
 // A pause from the fight ceiling (kFightCapMs) goes on by itself once the
@@ -28133,7 +28168,7 @@ inline bool PlanBossOrHoldEntry(const Run& r, std::uint32_t entry)
 inline bool EngagedPlanBossOrHold(const Run& r, const Facts& f)
 {
     for (const UnitFact& u : f.engagedUnits)
-        if (PlanBossOrHoldEntry(r, u.entry))
+        if (PlanBossOrHoldEntry(r, u.entry) && r.heldWaived.count(u.guid) == 0)
             return true;
     return false;
 }
@@ -29071,6 +29106,7 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     // No combat read (the drop of such a fight leaves the party out of combat, and a tick can come before the units
     // are read): the watch stands for the leg rather than dying with the fight, or the unit's next attack would
     // start the 60 s over. ResetStep clears it at the leg's end, EndRunEarly with the run.
+    r.heldOnlyFight = false;
     if (!f.anyInCombat || !f.engagedRead)
         return std::string();
     bool const pauseWanted = CannotDiePauseWanted(r, f);
@@ -29099,11 +29135,63 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     }
     r.hpWatch = std::move(next);
     r.hpWatchLeg = Current(r) ? Current(r)->leg : static_cast<std::uint8_t>(0xFF);
+    // The whole fight is units the watch proved held (and units the group cannot attack), at least one held: a fight
+    // the run cannot win by damage, which a skip may leave (HeldFightSkipAllowed).
+    bool anyHeld = false;
+    bool allHeld = !f.engagedUnits.empty();
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (CannotDieNow(r, u.guid))
+            anyHeld = true;
+        else if (u.attackable)
+            allHeld = false;
+    }
+    r.heldOnlyFight = anyHeld && allHeld;
     return note;
 }
 
-// The pause for a held unit whose fight is the plan's (CannotDiePauseWanted): the old note, unchanged. Elsewhere
-// the unit is ignored and the run goes on (CannotDieTick's note). True when it paused.
+// The first hold step of the plan that names an entry (an event's unit), null for none.
+inline const PlanStep* HoldStepOfEntry(const Run& r, std::uint32_t entry)
+{
+    if (!r.plan || !entry)
+        return nullptr;
+    for (const PlanStep& s : r.plan->steps)
+        if (s.kind == PlanStepKind::Hold && std::find(s.entries.begin(), s.entries.end(), entry) != s.entries.end())
+            return &s;
+    return nullptr;
+}
+
+// The entry of a hold's other units that no engaged unit stands for (0: all are in the fight). Mograine at 1 hp waits for
+// Whitemane to come out of the chapel and raise him: she is no unit of the party's fight until she arrives.
+inline std::uint32_t EventPartnerMissing(const PlanStep& hold, const Facts& f, std::uint32_t heldEntry)
+{
+    for (std::uint32_t const e : hold.entries)
+    {
+        if (e == heldEntry)
+            continue;
+        bool in = false;
+        for (const UnitFact& u : f.engagedUnits)
+            in = in || u.entry == e;
+        if (!in)
+            return e;
+    }
+    return 0;
+}
+
+// An engaged unit the party can still hurt: attackable, not evading, not one the watch proved held or a skip let go.
+inline bool EngagedUnitCanBeHurt(const Run& r, const Facts& f)
+{
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.attackable && !u.evading && !CannotDieNow(r, u.guid) && r.heldWaived.count(u.guid) == 0)
+            return true;
+    return false;
+}
+
+// The pause for a held unit whose fight is the plan's (CannotDiePauseWanted): the old note. Elsewhere the unit is ignored
+// and the run goes on (CannotDieTick's note). True when it paused. An event unit (a hold's entry, Mograine at 1 hp until
+// Whitemane raises him) does not pause while another unit of the fight can still be hurt (Whitemane fighting: the event
+// is on), nor kEventPartnerWaitMs more while the hold's other entry has not come into the fight at all; the pause then
+// names that entry. A skip lets the unit go (Skip, heldWaived) and the pause names the skip as the way on.
 inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     (void)dt;
@@ -29111,12 +29199,39 @@ inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
         return false;
     for (const auto& [guid, w] : r.hpWatch)
     {
-        if (w.ms < kHpHeldMs)
+        if (w.ms < kHpHeldMs || r.heldWaived.count(guid) != 0)
             continue;
+        std::string tail;
+        if (const PlanStep* const hold = HoldStepOfEntry(r, w.entry))
+        {
+            if (EngagedUnitCanBeHurt(r, f))
+                continue;
+            if (const std::uint32_t partner = EventPartnerMissing(*hold, f, w.entry))
+            {
+                if (w.ms < kHpHeldMs + kEventPartnerWaitMs)
+                {
+                    if (!r.heldPartnerWaitNoted)
+                    {
+                        r.heldPartnerWaitNoted = true;
+                        Run::EventNote event;
+                        event.name = "event-partner-wait";
+                        event.why = "entry " + std::to_string(w.entry) + " holds at " +
+                            (w.hp == 1 ? std::string("1 hp") : std::to_string(w.hp) + " hp") +
+                            ": the run waits up to " + std::to_string(kEventPartnerWaitMs / 1000) + " s for entry " +
+                            std::to_string(partner) + " to join the fight before it pauses";
+                        r.runEvents.push_back(event);
+                    }
+                    continue;
+                }
+                tail = " (entry " + std::to_string(partner) + " did not join the fight in " +
+                    std::to_string(kEventPartnerWaitMs / 1000) + " s)";
+            }
+        }
         std::string const at = w.hp == 1 ? std::string("1 hp") : std::to_string(w.hp) + " hp (1 % or less)";
         Pause(r, "entry " + std::to_string(w.entry) + " stays at " + at +
             ": it cannot die now (an event or script holds it); unit " + GuidHex(guid) +
-            ": .bot run skip goes on without this step, .bot run stop ends the run (a resume fights it again)");
+            ": .bot run skip goes on without this step, .bot run stop ends the run (a resume fights it again)" + tail);
+        r.heldPauseStep = r.step;
         return true;
     }
     return false;

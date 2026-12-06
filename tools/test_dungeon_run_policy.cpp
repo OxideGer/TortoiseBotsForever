@@ -37418,6 +37418,75 @@ static void TestUnitThatCannotDieNowPauses()
     CHECK(EngagedUnitsNote(charmed).find("entry 3977") == 0);
 }
 
+// Scarlet Cathedral, pilot run A (#959): Mograine's event began on a move step (the party stood by the chapel), he went
+// down to 1 hp with the party on him, and Whitemane (3977, the hold's other entry) never showed in the run's read. The
+// run paused after 30 s ("entry 3976 stays at 1 hp ... .bot run skip goes on"), and `skip` answered in-fight for 22 minutes:
+// a deadlock. An event unit held at 1 hp now waits for the hold's other entry for kEventPartnerWaitMs more, never pauses
+// while another unit of the fight can still be hurt (Whitemane fighting), and once it pauses (or while every engaged unit
+// is one the run judged held) a skip goes through the fight and lets the held unit go for the leg.
+static void TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough()
+{
+    DungeonPlan plan;
+    PlanStep hold = Step(PlanStepKind::Hold, 1, 2, 3);
+    hold.entries = {3976, 3977};
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 0), Step(PlanStepKind::Pull, 60), hold};
+    auto mograine = [](std::uint32_t hp)
+    {
+        UnitFact u = Engaged(Unit(0x66ull, 3976, 3));
+        u.health = hp;
+        u.maxHealth = 1000;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {mograine(1)};
+    f.units = {Unit(0x66ull, 3976, 3)};
+    std::uint32_t const heldTicks = kHpHeldMs / kTickMs;
+    std::uint32_t const waitTicks = kEventPartnerWaitMs / kTickMs;
+    // No Whitemane: no pause at kHpHeldMs (the old one), a pause that names her after the wait.
+    Run a = Start(&plan);
+    a.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running && CannotDieNow(a, 0x66ull));
+    CHECK(HeldFightSkipAllowed(a)); // the run judged the only engaged unit held: a skip is no cut under a fight
+    for (std::uint32_t i = 0; i <= waitTicks + 5 && a.state == State::Running; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Paused && a.step == 0);
+    CHECK(a.note.find("entry 3976 stays at 1 hp: it cannot die now (an event or script holds it); unit 0x0000000000000066: "
+        ".bot run skip goes on without this step") == 0);
+    CHECK(a.note.find("entry 3977") != std::string::npos && a.note.find("did not join") != std::string::npos);
+    CHECK(HeldFightSkipAllowed(a));
+    // The skip goes on and the held unit is let go for the leg: no pause on the next steps, the fight is no fight.
+    CHECK(Skip(a) && a.step == 1 && a.state == State::Running);
+    for (int i = 0; i < 200 && a.state == State::Running; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running);
+    // Whitemane in the fight (attackable, hurt, not held) at any point: the event is on, no pause for Mograine.
+    Run b = Start(&plan);
+    b.fighting = true;
+    Facts withW = f;
+    UnitFact w = Engaged(Unit(0x77ull, 3977, 5));
+    w.health = 400;
+    w.maxHealth = 1000;
+    w.partyHits = true;
+    withW.engagedUnits = {mograine(1), w};
+    for (std::uint32_t i = 0; i < heldTicks + waitTicks + 40; ++i)
+        Tick(b, i < heldTicks / 2 ? f : withW);
+    CHECK(b.state == State::Running && CannotDieNow(b, 0x66ull));
+    CHECK(!HeldFightSkipAllowed(b)); // Whitemane can be hurt: a real fight, the skip waits for it
+    // The step did not suggest a skip and an ordinary pack fights: the skip keeps its in-fight rule.
+    Run c = Start(&plan);
+    c.fighting = true;
+    Facts pack = f;
+    pack.engagedUnits = {Engaged(Unit(0x88ull, 4300, 5))};
+    Tick(c, pack);
+    CHECK(c.state == State::Running && !HeldFightSkipAllowed(c));
+}
+
 // Shadowfang Keep leg 7: Deathstalker Vincent (4444) goes down at 5 hp and is not meant to die there. He is no plan
 // boss and stands on a pull step, so once the watch proves the hold he is no kill target: the skull comes off him,
 // no ceiling pause, and the pull clears with him still standing (his combat is dropped after the unattackable
@@ -54363,6 +54432,7 @@ int main()
     TestDoneNoteUnchangedWithNoSkippedBoss();
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
+    TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough();
     TestHeldUnitOnAPullStepIsIgnored();
     TestHeldUnitIsRecognisedAfterTheCombatDrop();
     TestHeldUnitClearsTheStepWithinThirtySeconds();
