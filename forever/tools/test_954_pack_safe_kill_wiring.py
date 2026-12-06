@@ -43,6 +43,9 @@ class PackSafeKillGlue(unittest.TestCase):
             self.assertIn(gate, helper)
         self.assertIn("RunnerPacksOfMember(bot, target, packs, false)", helper)
         self.assertEqual(helper.count("ai::KillWalkWakesPack("), 1)
+        # no read for a mob within a few yards, and a pack behind a wall (no sight of the walk) does not count
+        self.assertLess(helper.index("ai::KillWalkNeedsPackRead("), helper.index("RunnerPacksOfMember("))
+        self.assertIn("WorldPosition::MapLineOfSight(map, pack.x", helper)
 
     def test_the_pack_read_needs_a_run_only_when_asked(self):
         plan = repo("forever/src/host/run/TbRunPlan.h")
@@ -51,6 +54,9 @@ class PackSafeKillGlue(unittest.TestCase):
         cache = block(run, "bool RunnerPacksOfMember(Player* member", "void NoteInterrupt(")
         self.assertIn("if (!runRec && runOnly)", cache)
         self.assertIn("if (!runRec || !runRec->run.joinerPack.count(p.guid))", cache)
+        # two copies of a dungeon share guids: the cache is keyed by the instance too; a failed read is held as well
+        self.assertIn("static_cast<std::uint32_t>(runner->GetInstanceId())", cache)
+        self.assertIn("return entry.read;", cache)
 
 
 if __name__ == "__main__":

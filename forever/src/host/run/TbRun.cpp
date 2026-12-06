@@ -3764,9 +3764,12 @@ std::mutex& RunnerPackCacheMutex()
     return mutex;
 }
 
-std::map<std::uint64_t, RunnerPackCacheEntry>& RunnerPackCache()
+// Keyed by the runner's guid key and the instance copy it stands in (two copies of a dungeon share guids).
+using RunnerPackKey = std::pair<std::uint64_t, std::uint32_t>;
+
+std::map<RunnerPackKey, RunnerPackCacheEntry>& RunnerPackCache()
 {
-    static std::map<std::uint64_t, RunnerPackCacheEntry> cache;
+    static std::map<RunnerPackKey, RunnerPackCacheEntry> cache;
     return cache;
 }
 }
@@ -3794,10 +3797,10 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
     float const rx = runner->GetPositionX();
     float const ry = runner->GetPositionY();
     float const rz = runner->GetPositionZ();
-    std::uint64_t const key = GuidKeyCompat(runner->GetGUID());
+    RunnerPackKey const key{GuidKeyCompat(runner->GetGUID()), static_cast<std::uint32_t>(runner->GetInstanceId())};
     uint32 const now = GameTime::GetGameTimeMS();
     std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
-    std::map<std::uint64_t, RunnerPackCacheEntry>& cache = RunnerPackCache();
+    std::map<RunnerPackKey, RunnerPackCacheEntry>& cache = RunnerPackCache();
     auto const hit = cache.find(key);
     if (hit != cache.end())
     {
@@ -3805,11 +3808,12 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
         float const dx = entry.x - rx;
         float const dy = entry.y - ry;
         float const dz = entry.z - rz;
-        if (entry.read && now < entry.untilMs &&
-            dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
+        if (now < entry.untilMs && dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
         {
+            // A read that failed (an unloaded grid, a cut list) is held as long as one that answered, so the bots and
+            // candidates of one party do not repeat the same scan every tick.
             out = entry.packs;
-            return true;
+            return entry.read;
         }
     }
     std::vector<RunnerPackFact> packs;

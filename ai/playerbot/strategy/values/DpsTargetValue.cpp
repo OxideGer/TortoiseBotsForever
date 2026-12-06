@@ -14,6 +14,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
+#include "playerbot/WorldPosition.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
@@ -107,13 +108,22 @@ namespace
         Map* const map = bot->FindMap();
         if (!map || !map->IsDungeon() || map->IsRaid())
             return false;
+        // A mob within a few yards needs no walk and no read.
+        if (!ai::KillWalkNeedsPackRead(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+            return false;
         std::vector<ai::RunnerPackReach> packs;
         if (!TortoiseBots::run::RunnerPacksOfMember(bot, target, packs, false) || packs.empty())
             return false;
         auto const pulled = [ai](std::uint64_t guid) { return InThisFight(ai, guid); };
+        // A pack with no sight of the walk (a wall between) does not aggro.
+        auto const sees = [map](ai::RunnerPackReach const& pack, float x, float y, float z)
+        {
+            return WorldPosition::MapLineOfSight(map, pack.x, pack.y, pack.z + 2.0f, x, y, z + 2.0f);
+        };
         return ai::KillWalkWakesPack(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
             target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-            TortoiseBots::guid::Key(target->GetGUID()), packs, pulled);
+            TortoiseBots::guid::Key(target->GetGUID()), packs, pulled, sees);
     }
 
     // Whether an explicit attack order on `unit` is a one_at_a_time non-pick: the unit's entry has a one_at_a_time row
