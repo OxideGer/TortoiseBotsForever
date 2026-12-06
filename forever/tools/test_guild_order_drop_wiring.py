@@ -154,7 +154,7 @@ class TestGuildOrderDrop(unittest.TestCase):
         self.assertIn("row.dropMinLevel = gather->second.dropMinLevel;", reads)
         self.assertIn("(row.sources & SourceDrop) != 0, row.dropMinLevel", reads)
         self.assertIn("PlanGuildOrderSources(bot, itemId, OrderType::Farm, false)", reads)
-        self.assertIn('S("zone", ZoneNameFor(plan.zones.front().zoneId))', reads)
+        self.assertIn('.S("zone", ZoneNameFor(zone.zoneId))', reads)
 
     def test_player_doc_names_drops(self):
         doc = read(ROOT / "docs/play/guild-orders.md")
