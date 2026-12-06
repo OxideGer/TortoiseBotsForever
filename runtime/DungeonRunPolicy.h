@@ -23630,7 +23630,7 @@ inline bool HoldSweeps(const ai::PlanStep& s)
     return s.kind == ai::PlanStepKind::Hold && (s.flags & ai::kPlanFlagDoneData) != 0 &&
         (s.flags & ai::kPlanFlagDoneDataAtLeast) != 0 && !s.entries.empty();
 }
-// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and the one it fights and guards in.
+// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and HoldGuardTarget bounds its pick to.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
     return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
@@ -25330,8 +25330,10 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // by the old point's radius: the places are around the NPC now.
     bool const npcAnchor = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
         ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
-    // A data hold with unit entries (HoldSweeps) reads and guards out to kHoldReadYd: a mob on a party bot 18-21 yd from the spot
-    // (a hold of radius 14 on Zul'Farrak's dais, the wave fighting Bly's crew at the landing) is the tank's to take off it.
+    // A data hold with unit entries (HoldSweeps) bounds the pick at kHoldReadYd: a mob on a party bot 18-21 yd from the spot
+    // (a hold of radius 14 on Zul'Farrak's dais) is the tank's to take off it. NOT live yet: the glue never sets distSpot on
+    // partyAttackers (TbRunFacts.cpp addAttackers), GuardEligible then refuses every hold pick; this widening takes effect once
+    // partyAttackers carry distSpot (TBF #979).
     return GuardPick(f, npcAnchor ? 0.0f : HoldReadRadius(*s), nullptr, &r);
 }
 

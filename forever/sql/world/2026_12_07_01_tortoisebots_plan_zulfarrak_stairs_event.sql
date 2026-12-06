@@ -20,12 +20,13 @@
 -- fight after the revive) kept the wave open and the data at 3 or 5 while nothing was in sight. The run leader now reads a
 -- phase-counter data hold (flag 2097152 with unit entries) out to 30 yd, idle-pulls only inside the radius, and pulls a unit
 -- beyond it once the data has stood still for 120 s (HoldSweeps, kHoldSweepMs). Leg 13 seq 0's 600 s ceiling is kept, five
--- sweeps long; test_zulfarrak_stairs_event holds it to at least twice the sweep.
+-- sweeps long; leg 12 seq 17 (wave 1) is raised from 90 s to 240 s so a wave-1 straggler is swept before the row pauses.
+-- test_zulfarrak_stairs_event holds both rows to at least twice the sweep.
 --
--- Idempotent: two UPDATEs of the plan's own rows (seq numbers do not move).
+-- Idempotent: two UPDATEs of the plan's own rows (seq numbers do not move; leg 12 seq 17 also gets timeout 240 s).
 -- Never edit this file once applied; add a newer migration.
 
-UPDATE `ai_dungeon_step` SET `x` = 1887.000, `y` = 1284.000, `z` = 43.700, `radius` = 14,
+UPDATE `ai_dungeon_step` SET `x` = 1887.000, `y` = 1284.000, `z` = 43.700, `radius` = 14, `timeout_s` = 240,
 `comment` = 'wait hold: stand on the dais'' foot behind Bly''s crew; the event''s mobs are fought here until instance data 1 reads 3 or more (wave 1 or later: the script only raises it, a wipe sends the run back here after a later wave); radius 14 ends at the landing, so the hold never pulls the party down the ramp'
 WHERE `plan` = 'zulfarrak' AND `leg` = 12 AND `seq` = 17 AND `kind` = 'hold';
 
