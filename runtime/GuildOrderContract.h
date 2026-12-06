@@ -54,7 +54,7 @@ enum class OrderReason : uint8_t
     // order window can explain a zone change the player did not plan.
     ZoneSearch,     // three searches in the zone came up empty
     ZoneDeaths,     // three deaths at one place on the leg
-    ZoneNoProgress, // an hour worked in the zone without a new item
+    ZoneNoProgress, // a worked hour without a new item, or 20 dry minutes after a gain
     ZonePlan,       // the plan no longer lists the zone
 };
 
