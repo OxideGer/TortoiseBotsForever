@@ -14,7 +14,8 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
-#include "playerbot/WorldPosition.h"
+#include "Map.h"
+#include "PhasingHandler.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
@@ -119,7 +120,8 @@ namespace
         // A pack with no sight of the walk (a wall between) does not aggro.
         auto const sees = [map](ai::RunnerPackReach const& pack, float x, float y, float z)
         {
-            return WorldPosition::MapLineOfSight(map, pack.x, pack.y, pack.z + 2.0f, x, y, z + 2.0f);
+            return map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), pack.x, pack.y, pack.z + 2.0f, x, y,
+                z + 2.0f, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing);
         };
         return ai::KillWalkWakesPack(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
             target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),

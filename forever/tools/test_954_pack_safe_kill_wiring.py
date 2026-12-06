@@ -45,7 +45,7 @@ class PackSafeKillGlue(unittest.TestCase):
         self.assertEqual(helper.count("ai::KillWalkWakesPack("), 1)
         # no read for a mob within a few yards, and a pack behind a wall (no sight of the walk) does not count
         self.assertLess(helper.index("ai::KillWalkNeedsPackRead("), helper.index("RunnerPacksOfMember("))
-        self.assertIn("WorldPosition::MapLineOfSight(map, pack.x", helper)
+        self.assertIn("map->isInLineOfSight(PhasingHandler::GetEmptyPhaseShift(), pack.x", helper)
 
     def test_the_pack_read_needs_a_run_only_when_asked(self):
         plan = repo("forever/src/host/run/TbRunPlan.h")
