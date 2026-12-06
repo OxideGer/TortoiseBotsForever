@@ -2259,6 +2259,71 @@ static void TestFarSwimFlaggedMoveWalksToItsPoint()
     CHECK(!r.hopWalk && r.hopX == 0.0f);
 }
 
+// A swim walk to a wet point 9 yd off whose lead bot leaves the water and walks away (the core's navmesh route over the
+// pool's surface runs a long way round the rim; Blackfathom Deeps step 291 live 12-06: 145 yd out when the stuck pause
+// came) goes out once more as the straight direct move, which swims the line. Bounded: once a walk, only a lead bot out of
+// the water, only within the direct step's reach, never for a lead bot that stays near or comes nearer.
+static void TestSwimWalkThatLeftTheWaterGoesDirectOnce()
+{
+    DungeonPlan plan;
+    PlanStep s = Step(PlanStepKind::Move, 9, 0, -2);
+    s.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {s};
+    auto wet = [&](Run& r, Facts& f)
+    {
+        r.restDue = false;
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 9;
+        f.approachY = 0;
+        f.approachZ = -2;
+        f.swim = true;
+        f.pointLiquid = [](float, float, float) { return true; };
+        f.pointSwimWater = [](float, float, float) { return true; };
+    };
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    wet(r, f);
+    CHECK(Tick(r, f) == "move 9.0 0.0 -2.0");
+    CHECK(r.swimWalkStep == r.step && !r.swimDirectTried);
+    // The lead bot walks off the wrong way, out of the water, 23 yd from the point: the straight swim move, once.
+    f.leadX = -14;
+    f.leadInWater = false;
+    CHECK(Tick(r, f) == "move 9.0 0.0 -2.0 direct");
+    CHECK(r.swimDirectTried && r.note.rfind("the lead bot left the water", 0) == 0);
+    f.leadX = -20;
+    CHECK(Tick(r, f).find("direct") == std::string::npos);
+    // The lead bot in the water (a swim round an obstacle), or only a little off, is left to the walk.
+    Run wetLead = Start(&plan);
+    Facts fw = Party(0);
+    wet(wetLead, fw);
+    CHECK(Tick(wetLead, fw) == "move 9.0 0.0 -2.0");
+    fw.leadX = -14;
+    fw.leadInWater = true;
+    CHECK(Tick(wetLead, fw).find("direct") == std::string::npos);
+    Run near = Start(&plan);
+    Facts fn = Party(0);
+    wet(near, fn);
+    CHECK(Tick(near, fn) == "move 9.0 0.0 -2.0");
+    fn.leadX = -2;
+    CHECK(Tick(near, fn).find("direct") == std::string::npos);
+    // Past the direct step's 25 yd reach the straight move is not asked for.
+    Run far = Start(&plan);
+    Facts ff = Party(0);
+    wet(far, ff);
+    CHECK(Tick(far, ff) == "move 9.0 0.0 -2.0");
+    ff.leadX = -40;
+    CHECK(Tick(far, ff).find("direct") == std::string::npos);
+    // A dry hop walk away from its point keeps the hop walk's own rules (no swim walk in flight).
+    Run dry = Start(&plan);
+    Facts fd = Party(0);
+    wet(dry, fd);
+    fd.swim = false;
+    CHECK(Tick(dry, fd) == "move 9.0 0.0 -2.0");
+    fd.leadX = -14;
+    CHECK(Tick(dry, fd).find("direct") == std::string::npos);
+}
+
 // Without the swim mode, and for a dry far point, the hop walk is unchanged.
 static void TestDryFarMovePointKeepsTheHop()
 {
@@ -50663,6 +50728,7 @@ int main()
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
     TestFarSwimFlaggedMoveWalksToItsPoint();
+    TestSwimWalkThatLeftTheWaterGoesDirectOnce();
     TestDryFarMovePointKeepsTheHop();
     TestMoveHeldByItsOwnNextPullsGoesOn();
     TestMoveHeldByOwnPullsOnAWetLandingStillPauses();

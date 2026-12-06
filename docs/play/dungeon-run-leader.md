@@ -200,6 +200,8 @@ With `AiPlayerbot.DungeonRunSwim = 1` a move, pull or boss point the run issues 
 
 A move or pull row whose own point is farther than sight but within that move distance is walked and swum straight to with the swim move instead of taking approach hops along the shore; a pull row's swim ends on the tick its pack comes in sight, where the ordinary in-sight approach and pull decide, and a row farther than the move distance keeps the hops and their skip.
 
+A swim walk whose lead bot leaves the water and walks away from its wet point (the game's route over a pool's surface can run a long way round the rim) goes out once more as the straight `direct` move, which swims the line, while the lead bot is within the direct step's 25 yd reach; it is sent once per walk, never for a lead bot that is in the water or fighting, and the walk's own retries and stuck pause stand after it.
+
 A move point the approach hops cannot reach and whose teleport the plan's own next pulls hold — every holder on a pull row of the same leg before its next move row, matched by that row's own units — is not paused for when the skip has sent no member yet: the run records the event and goes on to that pull, never landing on the held ground; a holder of another pack, of another leg or of a later row, and a skip whose members already moved, still pauses it.
 
 ## Joining a dungeon fill

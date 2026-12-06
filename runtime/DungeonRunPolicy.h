@@ -2646,6 +2646,7 @@ struct Run
     // The step whose swim walk (SwimMoveWalkPoint) is in flight, to end a pull row's on the tick its pack comes
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
+    bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -4875,6 +4876,7 @@ inline void ResetStep(Run& r)
     r.walkBestYd = 0.0f;
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     r.swimWalkStep = static_cast<std::size_t>(-1);
+    r.swimDirectTried = false;
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -11265,6 +11267,24 @@ inline float WalkGoalZ(const Facts& f, float x, float y, float z)
         GroundDistance(f.walkSwimX, f.walkSwimY, x, y) <= kArriveYd ? f.walkSwimZ : z;
 }
 
+// A swim walk (SwimMoveWalkPoint) whose lead bot left the water and is walking away from the wet point: the glue's `cmd move`
+// follows the core's navmesh route when it finds one, and a pool's surface is on that mesh, so a point 9 yd across the
+// pool can be a 300 yd walk round its rim (Blackfathom Deeps step 291 live 12-06: the lead bot walked the rim in loops, the
+// stuck pause came 145 yd out, and a member drowned following it under water). The walk goes out once as the straight
+// `direct` move, which swims the line (the swim rule) within the direct step's reach (StallDirectFits); the step's
+// own stall retries and pause stand after it.
+constexpr float kSwimAwayYd = 6.0f;
+inline bool SwimWalkWentAway(const Run& r, const Facts& f, float x, float y, float z, bool direct, float dist)
+{
+    if (direct || r.swimDirectTried || !f.swim || f.leadInWater || f.anyInCombat || f.leadInCombat || !r.plan ||
+        r.swimWalkStep != r.step || r.step >= r.plan->steps.size())
+        return false;
+    const PlanStep& s = r.plan->steps[r.step];
+    if (s.x != x || s.y != y || s.z != z)
+        return false;
+    return dist > r.walkBestYd + kSwimAwayYd && StallDirectFits(f, x, y, z);
+}
+
 // Walks the party to a point. True once the lead bot is there; otherwise
 // `order` may hold the move to send. Pauses after kWalkTries moves without
 // progress.
@@ -11301,6 +11321,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.walkTries = 1;
         r.walkStillMs = 0;
         r.walkBestYd = dist;
+        r.swimDirectTried = false;
         r.stallFallback = 0;
         r.stallStandInWanted = false;
         r.walkPathPartial = false;
@@ -11325,6 +11346,15 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     }
     if (SpeedLeashTick(r, f, x, y, goalZ, direct, dist, dt, order))
         return false;
+    if (SwimWalkWentAway(r, f, x, y, z, direct, dist))
+    {
+        r.swimDirectTried = true;
+        r.walkStillMs = 0;
+        order = MoveOrder(x, y, goalZ, true);
+        r.note = "the lead bot left the water on the way to the wet point " + Num(x) + " " + Num(y) + " " + Num(goalZ) +
+            " (" + Num(dist) + " yd, nearest " + Num(r.walkBestYd) + "): the straight swim move instead";
+        return false;
+    }
     // A goal re-sent without motion (AiPlayerbot.DungeonRunStallGuards): the guard's clock runs here, but its answer is only
     // recorded. Acting on it at once cut the engine's own recovery short (the dry stand-in search, the third try, the rescues);
     // the pause below is raised from it only once that chain has run out.
