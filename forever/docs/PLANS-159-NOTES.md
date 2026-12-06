@@ -235,6 +235,16 @@ pinned by `test_zulfarrak_leg9_and_chest_fix` in `forever/tools/test_plan_rows_f
 summoned in this world until ForeverCore has the Mallet. Still open: ten other plan moves more than 60 yd from the move
 before them (loader warning).
 
+**Zul'Farrak: third live run (2026-12-08, TBF #953).** The stairs paused twice. Leg 12 seq 11 walked to (1889.094 1244.127 28.903),
+4.73 yd above the stairs' floor at that x and y (z 24.18; the z 28.9 floor is 4.8 yd further up the ramp): `off-mesh`. It is now
+(1888.750 1248.970 28.900), 0.01 yd off the mesh with a complete route in and out. The hold at leg 12 seq 17 read the pyramid
+event's data 1 for exactly 3 (wave 1); a wipe in wave 3 (data 7) sent the run back to it and it waited its 90 s for a value the script
+never writes again (`event not done after 90 s (18 of 18 down)`). The script only raises that data, so the holds at leg 12 seq 17
+and leg 13 seq 0 carry the new flag 2097152 (done at the value or more); leg 15's hold (8, the last phase) stays exact. Fixed by
+`2026_12_08_00_tortoisebots_plan_zulfarrak_stairs_fix.sql`. Every move row of the plan is listed with its distance to the mesh in
+`forever/data/zulfarrak-mesh-points.tsv` (probed offline on map 209's tiles, none over 3 yd) and `test_zulfarrak_stairs_fix` holds
+the plan to it.
+
 ## 6. The protection warrior's shield (kits)
 
 Both RFC kits gave the protection warrior a two-hander in the off hand (level 18: Big Bad Basher 276887, level 22: Bronze
