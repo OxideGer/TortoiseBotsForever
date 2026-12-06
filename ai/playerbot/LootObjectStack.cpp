@@ -202,7 +202,21 @@ bool LootObject::ReopenableByOrder(Player* bot, GameObject* go, bool playerOrder
     if (!playerOrder || !go || !bot || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || go->getLootState() != GO_ACTIVATED)
         return false;
     Loot const* loot = go->GetLootForPlayer(bot);
-    bool const lootLeftForBot = loot && !loot->isLooted() && (loot->hasItemFor(bot) || loot->gold > 0);
+    static_assert(int(LOOT_SLOT_TYPE_ALLOW_LOOT) == ai::kLootSlotAllowLoot && int(LOOT_SLOT_TYPE_OWNER) == ai::kLootSlotOwner,
+        "LootSlotTakeable reads the core's LootSlotType numbers");
+    bool normalItemTakeable = false;
+    if (loot)
+        for (LootItem const& item : loot->items)
+        {
+            Optional<LootSlotType> const ui = item.GetUiTypeForPlayer(bot, *loot);
+            if (ai::LootSlotTakeable(ui.has_value(), ui ? int(*ui) : -1))
+            {
+                normalItemTakeable = true;
+                break;
+            }
+        }
+    bool const lootLeftForBot = loot && ai::OrderedChestLootLeft(loot->isLooted(), loot->hasItemFor(bot), loot->gold > 0,
+        normalItemTakeable);
     bool anotherLooter = false;
     if (Map* map = go->GetMap())
         for (MapReference const& ref : map->GetPlayers())

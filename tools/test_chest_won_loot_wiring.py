@@ -73,7 +73,9 @@ class ChestWonLootWiringTest(unittest.TestCase):
     def test_the_reopen_reads_loot_left_and_other_looters(self):
         reopen = body(STACK, "bool LootObject::ReopenableByOrder(")
         self.assertIn("go->getLootState() != GO_ACTIVATED", reopen)
-        self.assertIn("!loot->isLooted() && (loot->hasItemFor(bot) || loot->gold > 0)", reopen)
+        self.assertIn("item.GetUiTypeForPlayer(bot, *loot)", reopen)
+        self.assertIn("ai::OrderedChestLootLeft(loot->isLooted(), loot->hasItemFor(bot), loot->gold > 0,", reopen)
+        self.assertIn("normalItemTakeable", reopen)
         self.assertIn("player != bot && player->GetLootByWorldObjectGUID(go->GetGUID())", reopen)
         self.assertIn("ai::AllowReopenOrderedChest(", reopen)
         rule = body(POLICY, "inline bool AllowReopenOrderedChest(")
