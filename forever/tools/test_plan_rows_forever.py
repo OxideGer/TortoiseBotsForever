@@ -954,6 +954,11 @@ def _maraudon_larva_errors(new_steps, by_new):
     vines = [pos3(u) for u in by_new.get(q14, []) if u['role'] == 'pack']
     if len(vines) != 3:
         return ['pull group 14 is not three vines (larva check)']
+    # The vines step's engaged list names the larvae and the patroller too: a larva that joins the fight is then in the step's entries.
+    engaged = {int(x) for x in str(new_steps[q14]['entries']).split(',') if x.strip()}
+    for e in LARVA_ENTRIES:
+        if e not in engaged:
+            errors.append(f'the vines step (seq {q14}) has entries {new_steps[q14]["entries"]}, no {e} (a joining {e} is not engaged)')
     spawns, _ = P.read_spawns(349)
     larvae = [sp for sp in spawns if int(sp['entry']) in LARVA_ENTRIES and
               min(math.dist((sp['x'], sp['y'], sp['z']), v) for v in vines) <= LARVA_OWNED_YD]
@@ -1132,7 +1137,9 @@ def test_maraudon_orange_sludge_fix():
                     errors.append('the larvae within the join range of a vine are not four')
             if sorted(unit_key(u) for u in us) != sorted(want):
                 errors.append(f'leg 0 seq {q} ({new_steps[q]["comment"]}): the units are not the plan\'s')
-    row = lambda s: (s['kind'], str(s['comment']), str(s['entry']), str(s['entries']), round(float(s['radius']), 3),
+    # The vines step's entries gain the larvae and the patroller (the larva check above); its other columns are unchanged.
+    row = lambda s: (s['kind'], str(s['comment']), str(s['entry']),
+                     '' if str(s['comment']) == 'pull group 14' else str(s['entries']), round(float(s['radius']), 3),
                      pos(s), int(s['flags']), int(s['item']))
     if sorted(row(s) for s in new_steps.values() if s['kind'] != 'move' and str(s['comment']) != WEST_VINES_COMMENT) != \
             sorted(row(s) for s in old_steps.values() if s['kind'] != 'move' and str(s['comment']) not in skip_comments):
