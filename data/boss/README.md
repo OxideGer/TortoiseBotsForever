@@ -143,7 +143,7 @@ in the Forever world SmartAI (`forever_smartai_line` is the cast action's line i
 accepts a kick, and the creature is no boss or boss add. The ability rows cite
 that SmartAI line next to the spell's `spell_template` line; the check skips a
 citation whose file the `--core-dir` checkout does not hold.
-`KarrzTrashImportTest` in `tools/test_boss_data.py` pins the table to the list.
+The bots read the same facts from `ai_boss_tactic` (migration `forever/sql/world/2026_12_08_00_tortoisebots_trash_tactics_karrz.sql`: an `interrupt` row per kept kick, a `dispel_priority` row per dispel of severity 2 or more). `KarrzTrashImportTest` in `tools/test_boss_data.py` pins the table and the migration to the list; `tools/test_trash_tactics_karrz.cpp` runs the loader's rules over the migration.
 Karrz's step-out, purge and crowd-control columns are not imported: the crowd
 control he advises is quoted in the mob's note.
 

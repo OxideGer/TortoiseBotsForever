@@ -6690,6 +6690,23 @@ class KarrzTrashImportTest(unittest.TestCase):
                 cited = "%s:%s" % (FOREVER_AI_FILE, lines[(r["map"], r["entry"], r["key"])])
                 self.assertIn(cited, r["source"].split(";"), "line %s" % r["_line"])
 
+    def test_the_bot_migration_carries_every_kept_kick(self):
+        # The bots read ai_boss_tactic (BossTacticsMgr.cpp), not this CSV: every kept kick is an `interrupt` row of the
+        # trash migration, and every row of it is a kept candidate (tools/test_trash_tactics_karrz.cpp runs the loader
+        # rules over it).
+        text = (ROOT / "forever" / "sql" / "world" / "2026_12_08_00_tortoisebots_trash_tactics_karrz.sql").read_text(
+            encoding="utf-8")
+        rows = re.findall(r"^\((\d+), (\d+), '(\w+)', 0, (\d+), \d+, 0, 0, 100, '", text, re.M)
+        migrated = {(int(m), int(b), int(sp), kind) for m, b, kind, sp in rows}
+        by_map = {v: k for k, v in self.MAPS.items()}
+        kept = [e for e in self.evidence if e["status"] == "kept"]
+        kicks = {(int(e["entry"]), int(e["spell"])) for e in kept if e["counter"] in ("kick", "kick+dispel")}
+        self.assertEqual(kicks, {(b, sp) for _, b, sp, kind in migrated if kind == "interrupt"})
+        for m, b, sp, kind in migrated:
+            self.assertTrue(any(e["map"] == by_map[m] and int(e["entry"]) == b and int(e["spell"]) == sp
+                                for e in kept), (m, b, sp))
+        self.assertEqual(27, len(rows))
+
     def test_every_candidate_is_cast_by_its_creature_in_the_world_ai(self):
         # The evidence line is the cast action in the Forever world SmartAI the ids were verified against.
         for e in self.evidence:
