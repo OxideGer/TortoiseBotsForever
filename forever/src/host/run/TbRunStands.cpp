@@ -262,8 +262,8 @@ void ReadTooFarLegWay(RunRec const& rec, float maxYd, std::vector<DungeonRun::Pa
     float const ox = lead->GetPositionX(), oy = lead->GetPositionY(), oz = lead->GetPositionZ();
     // The mover's own path step loads the tiles between its spot and the goal before it queries (CheckLeadMove does the same): a goal in a part of the map
     // nothing has loaded yet answers NOPATH while the move itself would find the route.
-    WorldPosition const startPos(lead->GetMapId(), ox, oy, oz);
-    WorldPosition const goalPos(lead->GetMapId(), run.walkX, run.walkY, run.walkGoalZ);
+    ai::WorldPosition const startPos(lead->GetMapId(), ox, oy, oz);
+    ai::WorldPosition const goalPos(lead->GetMapId(), run.walkX, run.walkY, run.walkGoalZ);
     startPos.loadMapAndVMaps(goalPos, lead->GetInstanceId());
     PathGenerator way(lead);
     PathCalculateCompat(way, G3D::Vector3(ox, oy, oz), G3D::Vector3(run.walkX, run.walkY, run.walkGoalZ), false);
