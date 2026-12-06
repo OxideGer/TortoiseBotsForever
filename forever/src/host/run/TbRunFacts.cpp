@@ -768,12 +768,25 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         uint8 const cls = bot->GetClass();
         {
             // #968 r2: a known spell, not the class (RunRezzerCounts). The rez hold is forced on here (ReadRezRoster), so a
-            // druid with Rebirth counts; the Rebirth ranks are ReadRezRoster's own list.
+            // druid counts with a Rebirth it can cast now: ReadRezRoster's own ranks and readiness (no cooldown, the reagent
+            // in its bags), so a druid whose Rebirth is spent never keeps a near-wipe from its return.
             static uint32 const rebirth[] = {20748, 20747, 20742, 20739, 20484};
             bool knowsRebirth = false;
             if (cls == CLASS_DRUID)
                 for (uint32 id : rebirth)
-                    knowsRebirth = knowsRebirth || bot->HasSpell(id);
+                {
+                    if (knowsRebirth || !bot->HasSpell(id))
+                        continue;
+                    SpellInfo const* spell = sSpellMgr->GetSpellInfo(id, DIFFICULTY_NONE);
+                    bool ready = spell && !bot->GetSpellHistory()->HasCooldown(id) &&
+                        !(spell->GetCategory() && HasSpellCategoryCooldownCompat(bot, spell->GetCategory()));
+                    for (uint32 k = 0; ready && k < MAX_SPELL_REAGENTS; ++k)
+                        if (spell->Reagent[k] > 0 && spell->ReagentCount[k] > 0 &&
+                            !bot->HasItemCount(uint32(spell->Reagent[k]), uint32(spell->ReagentCount[k])))
+                            ready = false;
+                    knowsRebirth = ready;
+                    break; // the highest rank known decides, as ReadRezRoster's pick
+                }
             bool const knowsOoc = (cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_SHAMAN) &&
                 h3::MemberKnowsOocResurrection(bot);
             e.canResurrect = fx::RunRezzerCounts(knowsOoc, knowsRebirth, true);

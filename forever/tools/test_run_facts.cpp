@@ -1399,8 +1399,8 @@ int main(int argc, char** argv)
     {
         bool ok = !fx::RunRezzerCounts(false, false, true)   // a paladin or shaman under 12: no Redemption / Ancestral Spirit yet
             && fx::RunRezzerCounts(true, false, false)      // a priest who knows Resurrection
-            && fx::RunRezzerCounts(false, true, true)       // a druid with Rebirth under the rez hold
-            && !fx::RunRezzerCounts(false, true, false);    // ... but not without it
+            && fx::RunRezzerCounts(false, true, true)       // a druid with a Rebirth ready under the rez hold
+            && !fx::RunRezzerCounts(false, true, false);    // ... but not without the rez hold
         Facts f;
         std::vector<fx::PartyEntry> party(2);
         party[0].name = "A"; party[0].present = true; party[0].alive = true; party[0].isLead = true; party[0].fact.name = "A";

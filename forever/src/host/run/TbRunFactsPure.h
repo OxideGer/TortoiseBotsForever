@@ -316,11 +316,11 @@ private:
 // #968 r2: who counts as the party's resurrector (Facts::rezzer, the near-wipe's partial-loss test in WipePartyCollapsed). The
 // same rule as `.tb state` (TbPartyState.cpp CrewFacts, h3::MemberKnowsOocResurrection): a priest, paladin or shaman counts
 // only once it KNOWS its out-of-combat resurrection (a paladin or shaman under level 12 does not), and a druid counts when it
-// knows Rebirth and the regroup's rez hold is on (RezHoldPolicy.h RezClass::Druid casts it there; forced on on this host,
+// has a Rebirth ready (known, off cooldown, its reagent in the bags) and the regroup's rez hold is on (RezHoldPolicy.h RezClass::Druid casts it there; forced on on this host,
 // TbRunFacts.cpp ReadRezRoster).
-inline bool RunRezzerCounts(bool knowsOocResurrection, bool knowsRebirth, bool rezHoldOn)
+inline bool RunRezzerCounts(bool knowsOocResurrection, bool rebirthReady, bool rezHoldOn)
 {
-    return knowsOocResurrection || (knowsRebirth && rezHoldOn);
+    return knowsOocResurrection || (rebirthReady && rezHoldOn);
 }
 
 struct PartyEntry
