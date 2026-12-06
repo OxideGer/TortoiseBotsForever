@@ -3455,25 +3455,6 @@ bool DeleteOrderRow(uint32_t botGuidLow)
     return DeleteOrderRowLocked(s, botGuidLow);
 }
 
-// A refused give must not leave the bot's previous terminal row on the list:
-// the addon shows every row of the guild, so a stale cant/done reads as the
-// result of the give just refused. Rows that still carry value are kept: a
-// cancelled refund stub, a stocked keep watch, and any live row.
-bool ForgetFinishedOrder(uint32_t botGuidLow)
-{
-    if (!botGuidLow)
-        return false;
-    StoreState& s = State();
-    std::lock_guard<std::mutex> lock(s.mutex);
-    auto const it = s.orders.find(botGuidLow);
-    if (it == s.orders.end())
-        return false;
-    OrderRecord const& row = it->second;
-    if (!RefusedGiveForgetsRow(row.cancelled, row.guildGoldHeld, row.state))
-        return false;
-    return DeleteOrderRowLocked(s, botGuidLow);
-}
-
 // The rows of a move as the table now has them, replacing only those keys in
 // memory: a failed verification must not drop unrelated orders or their
 // auction reservations. Caller holds the store lock.
@@ -3521,6 +3502,25 @@ void ReconcileMoveRowsLocked(StoreState& s, uint32_t destinationBotGuidLow, uint
         s.refunds[key] = RefundEntry{ carryRefund->botGuidLow, carryRefund->guildId, *owed, carryRefund->updatedAt };
 }
 } // namespace
+
+// A refused give must not leave the bot's previous terminal row on the list:
+// the addon shows every row of the guild, so a stale cant/done reads as the
+// result of the give just refused. Rows that still carry value are kept: a
+// cancelled refund stub, a stocked keep watch, and any live row.
+bool ForgetFinishedOrder(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord const& row = it->second;
+    if (!RefusedGiveForgetsRow(row.cancelled, row.guildGoldHeld, row.state))
+        return false;
+    return DeleteOrderRowLocked(s, botGuidLow);
+}
 
 bool GiveOrder(OrderRecord record)
 {

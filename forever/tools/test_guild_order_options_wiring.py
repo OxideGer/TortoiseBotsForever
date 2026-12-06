@@ -87,7 +87,7 @@ class GuildOrderOptionsWiring(unittest.TestCase):
         self.assertIn("rec.reason = OrderReason::Timeout;", host)
         self.assertIn("rec.state = OrderState::Cant;", host)
         # A staying row hands over every held stack before it ends.
-        self.assertIn("uint32_t const missing = stopping", host)
+        self.assertIn("uint32_t const missing = (stopping || rec.cancelled)", host)
         self.assertIn("rec.state = OrderState::Delivering;", host)
 
     def test_keep_watch_counts_the_bank_and_rearms_a_round(self):

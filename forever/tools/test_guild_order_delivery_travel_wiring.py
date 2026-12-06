@@ -220,7 +220,7 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         # (instant mail) when no flight can shorten it.
         self.assertIn("blocker, -1, false);", leg)
         self.assertIn("ai::TravelRouteAreaTooHighForOrder(", leg)
-        self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, false)", leg)
+        self.assertIn("OrderTravelWantsFlight(\n        routeSafe, startsAboveLevel, trip.rerouteFlight)", leg)
         self.assertIn("OrderTravelRefused(routeSafe, planned)", leg)
         self.assertIn("[W9] delivery-route-blocked", leg)
         self.assertIn("[W9] delivery-route-flight", leg)
