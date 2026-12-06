@@ -274,9 +274,9 @@ namespace ai
             }
 
             time_t const duelStart = bot && bot->duel ? bot->duel->StartTime : 0;
-            if (duelStart && duelStart - time(0) > 15 * MINUTE)
+            if (duelStart && time(0) - duelStart > 15 * MINUTE)
             {
-                ai->TellDebug(ai->GetMaster(), "Stuck: In Duel for " + std::to_string(duelStart - time(0)) + " seconds.", "debug stuck");
+                ai->TellDebug(ai->GetMaster(), "Stuck: In Duel for " + std::to_string(time(0) - duelStart) + " seconds.", "debug stuck");
 
                 return true;
             }
@@ -334,9 +334,9 @@ namespace ai
             }
 
             time_t const duelStart = bot && bot->duel ? bot->duel->StartTime : 0;
-            if (duelStart && duelStart - time(0) > 15 * MINUTE)
+            if (duelStart && time(0) - duelStart > 15 * MINUTE)
             {
-                ai->TellDebug(ai->GetMaster(), "Stuck: In Duel for " + std::to_string(duelStart - time(0)) + " seconds.", "debug stuck");
+                ai->TellDebug(ai->GetMaster(), "Stuck: In Duel for " + std::to_string(time(0) - duelStart) + " seconds.", "debug stuck");
 
                 return true;
             }

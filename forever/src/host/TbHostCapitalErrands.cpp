@@ -465,6 +465,24 @@ void RespondToDuel(Player* bot, BotErrandState& st, uint64_t nowMs)
 
     if (bot->duel->State == DUEL_STATE_IN_PROGRESS && bot->duel->Opponent)
     {
+        // Two bots that cannot hurt each other (hunters without a ranged
+        // weapon) would duel for ever and hold both in combat, so a bot-only
+        // duel ends after two minutes, or as soon as a guild order owns the bot.
+        Player* const opponent = bot->duel->Opponent;
+        bool const opponentIsBot = opponent->GetSession() && opponent->GetSession()->IsBot();
+        if (opponentIsBot)
+        {
+            bool const tooLong = bot->duel->StartTime && time(nullptr) - bot->duel->StartTime > kBotDuelMaxSecs;
+            bool const orderOwnsBot = tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter());
+            if (tooLong || orderOwnsBot)
+            {
+                TC_LOG_INFO("tortoisebots", "[W2] duel-end bot={} opponent={} reason={}",
+                    bot->GetName(), opponent->GetName(), tooLong ? "timeout" : "order");
+                bot->DuelComplete(DUEL_INTERRUPTED);
+                st.duelFightLogged = false;
+                return;
+            }
+        }
         if (!bot->GetVictim())
             bot->Attack(bot->duel->Opponent, true);
         if (!st.duelFightLogged)
