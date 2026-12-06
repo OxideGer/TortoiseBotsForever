@@ -71,9 +71,10 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("GetNearPointCompat(owner, bot, nx, ny, nz,", step)
         self.assertIn("OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight)", step)
         self.assertIn("map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), nx, ny, nz + 2.0f)", step)
-        self.assertIn("owner->IsWithinLOS(nx, ny, nz + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS)", step)
-        # a follow target that is set to another unit (an order to follow a bot) is never replaced by the master
-        self.assertIn("if (!followTarget)\n    {", step)
+        self.assertIn("owner->IsWithinLOS(nx, ny, nz, LINEOFSIGHT_ALL_CHECKS)", step)
+        # only an order (the manual follow target) keeps the bot off the master; a formation's target (another bot) does not
+        self.assertIn('GetValue<GuidPosition>("manual follow target")->Get().GetUnit(bot->GetInstanceId()) != nullptr', step)
+        self.assertIn("Player* const master = ordered ? nullptr : GetMaster();", step)
         self.assertNotIn("FindSpotBeside", step)
         # the movement modes: the catch-up does not need the follow mode, only that the player has not parked the bot
         self.assertIn("OwnerCatchUpModeOk(HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT)", step)

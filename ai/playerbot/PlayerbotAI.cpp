@@ -1149,11 +1149,12 @@ void PlayerbotAI::UpdateOwnerSteps()
     OwnerRunRole runRole = OwnerRunRole::None;
     Unit* followTarget = aiObjectContext->GetValue<Unit*>("follow target")->Get();
     Player* owner = followTarget && followTarget != bot && IsRealPlayer(followTarget) ? followTarget->ToPlayer() : nullptr;
-    if (!followTarget)
+    if (!owner)
     {
-        // A bot with no follow target at all (another movement mode) still has the player it answers to. A target that is set to
-        // something else (an order to follow a bot) is that order's, and the bot is left to it.
-        Player* const master = GetMaster();
+        // The follow target can be another bot (a line formation hands each bot the one before it): the bot still has the player it
+        // answers to. Only an order to follow a given unit (the manual follow target) is that order's, and the bot is left to it.
+        bool const ordered = aiObjectContext->GetValue<GuidPosition>("manual follow target")->Get().GetUnit(bot->GetInstanceId()) != nullptr;
+        Player* const master = ordered ? nullptr : GetMaster();
         owner = master && master != bot && IsRealPlayer(master) ? master : nullptr;
     }
     if (!owner || !owner->IsInWorld() || owner->GetGroup() != group || owner->FindMap() != map ||
@@ -1289,7 +1290,7 @@ void PlayerbotAI::UpdateOwnerSteps()
                 float nx = x, ny = y, nz = z;
                 GetNearPointCompat(owner, bot, nx, ny, nz, 0.0f, std::min(GetRange("follow"), 5.0f), owner->GetOrientation() + float(M_PI));
                 float const floorZ = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), nx, ny, nz + 2.0f);
-                bool const inSight = owner->IsWithinLOS(nx, ny, nz + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS);
+                bool const inSight = owner->IsWithinLOS(nx, ny, nz, LINEOFSIGHT_ALL_CHECKS);
                 if (OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight))
                     x = nx, y = ny, z = nz;
             }
