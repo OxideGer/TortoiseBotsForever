@@ -364,8 +364,9 @@ void WriteStay(PlayerbotAI* ai, float x, float y, float z, uint32 map)
 // (the healer's six deaths were its solo walk back, not this pull). ai::PausePartyPullHold starts every member's pull window (heals only) and puts
 // the damage bots on the tank's anchor, but a healer gets no stay; this holds it on its OWN spot, the stand the review's truth allows, under the same
 // "pull hold" marker and window release. A healer farther than the pull healer's reach (kPullHealerMaxYd) or without sight of the tank is not held,
-// and one held is let go early by SuperviseRunPullHealer once the tank is in combat and either fails (a healer left farther away cannot heal from
-// there); while the tank is still walking in to the pack the healer stays on its spot (#947: it trailed the tank off the stand).
+// and one held is let go early by SuperviseRunPullHealer once the pull has landed (an attacker within the tank's melee range) and either fails (a
+// healer left farther away cannot heal from there); while the tank is still walking in to the pack, or has only tagged it at range, the healer stays
+// on its spot (#947: it trailed the tank off the stand).
 // AiPlayerbot.DungeonRunPullHoldHealer = 0: the old free healer.
 std::map<ObjectGuid, ObjectGuid>& RunPullHolds()
 {
@@ -420,8 +421,10 @@ void HoldRunPullHealers(Player* tank)
     }
 }
 
-// Every engine tick of a held healer: let it go the moment the tank leaves the pull healer's reach or its sight, so a healer never stands on an
-// anchor the fight has walked away from. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
+// Every engine tick of a held healer: once the pull has LANDED (a living attacker of the tank within its melee range, DungeonRun::PullLanded) let it go
+// the moment the tank is beyond the pull healer's reach or out of its sight, so a healer never stands on an anchor the fight has walked away from.
+// Before the pull lands (the tank walking in, or tagging the pack at range) the healer stays on its spot (#947: it trailed the tank off the stand).
+// The hit, the party-add and the window's expiry release it as for every member. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
 // stance all go back), the same one every pull member gets when its pull ends.
 void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
 {
@@ -437,7 +440,17 @@ void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
         float const yd = ai::PlanDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
             bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
         bool const sight = TankInHealerSight(tank, bot);
-        keep = DungeonRun::PullHoldHealerKeep(yd, sight, tank->IsInCombat());
+        // The pull has landed when a living attacker of the tank is within its melee range (DungeonRun::PullLanded): the tank in
+        // combat is not enough, it is in combat from the first tag at the farthest point (#947).
+        float nearestAttackerYd = -1.0f;
+        for (Unit* attacker : tank->getAttackers())
+            if (attacker && attacker->IsAlive())
+            {
+                float const d = tank->GetDistance(attacker);
+                if (nearestAttackerYd < 0.0f || d < nearestAttackerYd)
+                    nearestAttackerYd = d;
+            }
+        keep = DungeonRun::PullHoldHealerKeep(yd, sight, DungeonRun::PullLanded(nearestAttackerYd));
         if (!keep)
             sLog.outString("TortoiseBots: the run's pull lets healer %s go (%.1f yd from tank %s, sight %s)", bot->GetName().c_str(), yd,
                 tank->GetName().c_str(), sight ? "yes" : "no");

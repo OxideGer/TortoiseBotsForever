@@ -9,6 +9,7 @@
 // The step below is a checked point move instead (mod-playerbots @ 79bd4281
 // MovementAction::MoveAway shape): straight away from the target first, then
 // fanned out to either side in 22.5 degree steps up to 90 degrees.
+#include <cmath>
 #include <cstdint>
 
 namespace ai
@@ -48,6 +49,31 @@ namespace ai
     inline bool PoolFleeLandingWakesMob(float mobToLanding, float mobToBot, float aggroRadius)
     {
         return mobToLanding < aggroRadius + kPoolFleeAggroMargin && mobToLanding < mobToBot;
+    }
+
+    // #947: a flee to a group member goes along a line, not to one point: a member 40 yd away behind a sleeping pack
+    // is no refuge if the walk passes through the pack's reach. The line bot -> landing point is sampled (every
+    // kPoolFleeWalkSampleYd, at most kPoolFleeWalkSamples points, the last one the landing point itself, a longer
+    // walk spaces them wider) and any sample the veto wakes refuses the walk. `wakes(x, y)` is IdleMobVeto::Wakes.
+    constexpr float kPoolFleeWalkSampleYd = 5.0f;
+    constexpr int kPoolFleeWalkSamples = 10;
+    template <typename WakesFn>
+    inline bool PoolFleeWalkWakes(float bx, float by, float tx, float ty, WakesFn wakes)
+    {
+        float const dx = tx - bx, dy = ty - by;
+        float const len = std::sqrt(dx * dx + dy * dy);
+        if (len <= 0.0f)
+            return wakes(tx, ty);
+        int n = static_cast<int>(len / kPoolFleeWalkSampleYd) + 1;
+        if (n > kPoolFleeWalkSamples)
+            n = kPoolFleeWalkSamples;
+        for (int i = 1; i <= n; ++i)
+        {
+            float const t = static_cast<float>(i) / static_cast<float>(n);
+            if (wakes(bx + dx * t, by + dy * t))
+                return true;
+        }
+        return false;
     }
 
     // A mob too far for one step to bring the bot into its radius is not

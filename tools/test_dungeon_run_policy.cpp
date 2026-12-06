@@ -26539,16 +26539,25 @@ static void TestPullHoldReleasesOutOfReach()
 }
 
 // #947 (Maraudon step 13): the held healer was let go while the tank was still walking in to the pack (20.2 yd with no sight, 30.3 yd
-// with sight) and trailed it off the stand. Until the tank is in combat the healer stays, whatever the distance or sight; once the
-// tank fights, the reach and sight rule is the old one.
-static void TestPullHoldKeepsTheHealerWhileTheTankWalksIn()
+// with sight) and trailed it off the stand. Gating the release on the tank's own combat only moved it to the tag, the farthest point.
+// The reach and sight rule applies once the pull has LANDED: a living attacker of the tank within melee range.
+static void TestPullHoldKeepsTheHealerUntilThePullLands()
 {
-    CHECK(PullHoldHealerKeep(20.2f, false, false));    // the live line "20.2 yd from tank, sight no"
-    CHECK(PullHoldHealerKeep(30.3f, true, false));     // the live line "30.3 yd from tank, sight yes"
-    CHECK(PullHoldHealerKeep(80.0f, false, false));
-    CHECK(PullHoldHealerKeep(11.6f, true, true));
-    CHECK(!PullHoldHealerKeep(30.3f, true, true));     // the tank fights out of reach: the healer is let go as before
-    CHECK(!PullHoldHealerKeep(20.2f, false, true));
+    float const none = -1.0f;
+    // The live lines, the tank still walking in (nothing on it).
+    CHECK(PullHoldHealerKeep(20.2f, false, PullLanded(none)));
+    CHECK(PullHoldHealerKeep(30.3f, true, PullLanded(none)));
+    CHECK(PullHoldHealerKeep(80.0f, false, PullLanded(none)));
+    // The tank tagged the pack at range: in combat at 32 yd, the unit still 25 yd off, nothing on it yet -> kept.
+    CHECK(PullHoldHealerKeep(32.0f, true, PullLanded(25.0f)));
+    // Tagged around a corner: no sight, the pull not landed -> kept.
+    CHECK(PullHoldHealerKeep(18.0f, false, PullLanded(25.0f)));
+    // The pull landed (an attacker within melee range): the reach and sight rule is the old one.
+    CHECK(!PullHoldHealerKeep(32.0f, true, PullLanded(3.0f)));
+    CHECK(!PullHoldHealerKeep(18.0f, false, PullLanded(kPullLandedMeleeYd)));
+    CHECK(PullHoldHealerKeep(11.6f, true, PullLanded(3.0f)));   // landed with the tank back in reach and sight: the hold simply ends with the window
+    CHECK(!PullLanded(kPullLandedMeleeYd + 0.1f));
+    CHECK(!PullLanded(none));
 }
 
 // #313 point 4 (a) as reworked (#801's live case, 2026-12-03): a member revived away from the party walks to the lead
@@ -54204,7 +54213,7 @@ int main()
     TestDeadLeadOffPlanMapStaysPaused();
     TestPullHoldsHealerInPlace();
     TestPullHoldReleasesOutOfReach();
-    TestPullHoldKeepsTheHealerWhileTheTankWalksIn();
+    TestPullHoldKeepsTheHealerUntilThePullLands();
     TestRevivedMemberWalksTheRoute();
     TestRouteReturnWalksToTheLeadBot();
     TestRouteReturnTeleportsToTheLeadAfterTheStall();

@@ -20,6 +20,7 @@ using ai::PoolFleeLandingWakesMob;
 using ai::PoolFleeMobInReach;
 using ai::PoolFleePackCentroid;
 using ai::PoolFleeSearchBackedOff;
+using ai::PoolFleeWalkWakes;
 
 int main()
 {
@@ -105,6 +106,26 @@ int main()
         CHECK(middle.valid);
         CHECK(std::fabs(middle.x) < 1e-6f && std::fabs(middle.y) < 1e-6f);
         std::cout << "  [PASS] pack centroid runs on stack scratch\n";
+    }
+
+    // #947: a walk to a group member is read along its line: a sleeping pack beside the way wakes it, one behind the member or off to
+    // the side does not, and the landing point is the last sample.
+    {
+        // A pack at (20, 2) with reach 15: a walk from (0,0) to (40,0) passes through it; the member's own spot (40,0) is 18 yd away.
+        auto wakesPack = [](float x, float y) {
+            float const dx = x - 20.0f, dy = y - 2.0f;
+            return std::sqrt(dx * dx + dy * dy) < 15.0f;
+        };
+        CHECK(!wakesPack(40.0f, 0.0f));                                  // the member's spot alone passes (the r1 check)
+        CHECK(PoolFleeWalkWakes(0.0f, 0.0f, 40.0f, 0.0f, wakesPack));    // the way does not
+        CHECK(!PoolFleeWalkWakes(0.0f, 0.0f, 0.0f, -40.0f, wakesPack));  // a way off to the side
+        CHECK(!PoolFleeWalkWakes(0.0f, 0.0f, -30.0f, 0.0f, wakesPack));  // away from it
+        CHECK(PoolFleeWalkWakes(0.0f, 0.0f, 2.0f, 0.0f, [](float x, float) { return x > 1.9f; }));   // the landing point is a sample
+        CHECK(!PoolFleeWalkWakes(0.0f, 0.0f, 0.0f, 0.0f, [](float, float) { return false; }));      // zero length: one read, no divide
+        int reads = 0;
+        PoolFleeWalkWakes(0.0f, 0.0f, 500.0f, 0.0f, [&reads](float, float) { ++reads; return false; });
+        CHECK(reads == ai::kPoolFleeWalkSamples);                        // capped
+        std::cout << "  [PASS] walk to a member is sampled along its line\n";
     }
 
     std::cout << "All pool flee policy tests passed.\n";

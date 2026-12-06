@@ -14610,15 +14610,23 @@ inline bool PullHoldHealerStillHeld(float ydToTank, bool sightToTank)
     return ydToTank <= kPullHealerMaxYd && sightToTank;
 }
 
-// #947 (Maraudon run, step 13): the hold let the healer go while the tank was still WALKING IN to the pack ("lets healer
+// #947 (Maraudon run, step 13): the hold let the healer go while the tank was still walking in to the pack ("lets healer
 // go (20.2 yd from tank, sight no)", "(30.3 yd, sight yes)"), and the freed healer followed the tank off the stand into
-// the pulled unit's path. Until the tank is in combat the pull has not landed, so the healer stays on its own spot
-// whatever the distance or sight: nothing is there to heal yet, and the units that come to the party hit it or the
-// window's end lets it go (the hit, the party-add, the expiry). Once the tank is in combat the reach and sight rule above
-// applies again: a healer left farther away cannot heal from there.
-inline bool PullHoldHealerKeep(float ydToTank, bool sightToTank, bool tankInCombat)
+// the pulled unit's path. The reach and sight rule above applies only once the pull has LANDED: a unit that attacks the
+// tank is within its melee range (kPullLandedMeleeYd). The tank's own combat is no proof: it starts when the tank tags
+// the pack, the farthest point from the held healer (or around a corner), so releasing then is the same trailing one
+// tick later. Until the pull lands the healer stays on its own spot whatever the distance or sight; the units that
+// come to the party hit it, and the hit, the party-add and the window's expiry still release it. A landed pull with the
+// tank back within the reach and in sight keeps the hold as before (it simply ends with the window).
+// `nearestAttackerYd`: the distance of the tank's nearest living attacker, negative when none attacks it.
+constexpr float kPullLandedMeleeYd = 8.0f;
+inline bool PullLanded(float nearestAttackerYd)
 {
-    return !tankInCombat || PullHoldHealerStillHeld(ydToTank, sightToTank);
+    return nearestAttackerYd >= 0.0f && nearestAttackerYd <= kPullLandedMeleeYd;
+}
+inline bool PullHoldHealerKeep(float ydToTank, bool sightToTank, bool pullLanded)
+{
+    return !pullLanded || PullHoldHealerStillHeld(ydToTank, sightToTank);
 }
 
 // Gathers the party, crowd-controls the plan's cc targets of the pack (a

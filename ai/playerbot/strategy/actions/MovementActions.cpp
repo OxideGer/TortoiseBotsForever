@@ -33,6 +33,7 @@
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"
 #include "playerbot/PoolFleePolicy.h"
+#include <optional>
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
@@ -680,7 +681,7 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
 }
 
 
-bool MovementAction::MoveNear(WorldObject* target, float distance)
+bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)
 {
     if (!target)
         return false;
@@ -705,6 +706,9 @@ bool MovementAction::MoveNear(WorldObject* target, float distance)
              z = target->GetPositionZ();
 #endif
         if (!bot->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS))
+            continue;
+        // #947: the flee to a member lands only on a point that wakes no unpulled pack.
+        if (veto && veto->Wakes(x, y))
             continue;
         bool moved = MoveTo(target->GetMapId(), x, y, z);
         if (moved)
@@ -4112,22 +4116,28 @@ bool MovementAction::Flee(Unit *target)
         }
     }
 
-    // #947: a member hit in a dungeon runs to a group member only where that member's spot does not wake a pack nobody
-    // has pulled (an unpulled mob's aggro radius, the same veto the step-away and the lead trail use). A member standing
-    // inside such a pack's reach (a tank fighting at its edge, a healer that ran ahead) is no refuge: the flee goes on
-    // to the step-away below, which refuses those landings too.
+    // #947: a member hit in a dungeon runs to a group member only where neither the way there nor the spot it lands
+    // on wakes a pack nobody has pulled (an unpulled mob's aggro radius, the same veto the step-away and the lead trail
+    // use). `IsDungeon()` is every dungeon or raid map and every group, not only a run's: a real player's bots in a
+    // dungeon get the same protection. A member standing inside such a pack's reach (a tank fighting at its edge, a
+    // healer that ran ahead) is no refuge, nor is one behind a sleeping pack: the flee goes on to the step-away below,
+    // which refuses those landings too.
+    IdleMobVeto const* memberVeto = nullptr;
+    std::optional<IdleMobVeto> memberVetoStore;
     if (fleeTarget && instanceMap && instanceMap->IsDungeon())
     {
-        IdleMobVeto const memberVeto(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target,
+        memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target,
             sServerFacade.GetDistance2d(bot, fleeTarget));
-        if (memberVeto.Wakes(fleeTarget->GetPositionX(), fleeTarget->GetPositionY()))
+        memberVeto = &*memberVetoStore;
+        if (ai::PoolFleeWalkWakes(bot->GetPositionX(), bot->GetPositionY(), fleeTarget->GetPositionX(),
+                fleeTarget->GetPositionY(), [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
             fleeTarget = nullptr;
     }
 
     bool succeeded = false;
     if (fleeTarget)
     {
-        succeeded = MoveNear(fleeTarget);
+        succeeded = MoveNear(fleeTarget, sPlayerbotAIConfig.contactDistance, memberVeto);
     }
 
     if (!ai->HasRealPlayerMaster() && !ai->IsRealPlayer(target))
