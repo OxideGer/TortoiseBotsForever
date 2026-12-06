@@ -58,6 +58,10 @@ class PackSafeKillGlue(unittest.TestCase):
         # the 2 s verdict and the 8 s refusal clock, and the pass budget (reset where the pick starts)
         self.assertIn("ai::PackSafeVerdictFresh(entry, now)", helper)
         self.assertIn("ai::PackSafeRefuse(entry, now, wakes)", helper)
+        # low: the book of bots is pruned by age, never wiped, and a hit pet counts as its owner being hit
+        self.assertIn("ai::PackSafePruneBooks(g_packSafeBooks, now)", helper)
+        self.assertNotIn("g_packSafeBooks.clear()", helper)
+        self.assertIn("victim->GetCharmerOrOwnerPlayerOrPlayerItself()", helper)
         self.assertIn("sees, g_packSafeBudget)", helper)
         self.assertIn("if (g_packSafeBudget >= 0)", helper)
         calc = block(dps, "Unit* DpsTargetValue::Calculate()", "Unit* explicitTarget")

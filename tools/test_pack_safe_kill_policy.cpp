@@ -125,6 +125,36 @@ int main()
         CHECK(book.Touch(5, 9000).read == false);            // the oldest was dropped, a fresh entry now
     }
 
+    // (#954 low) Past the cap on books, stale books go first and a fresh book keeps its refusal clock; it is never
+    // a wipe of every book.
+    {
+        std::map<std::uint64_t, PackSafeBook> books;
+        std::uint32_t const now = 100000;
+        // a live refusal clock for bot 1, touched just now
+        PackSafeEntry& live = books[1].Touch(7, now - 1000);
+        CHECK(PackSafeRefuse(live, now - 1000, true));
+        // a few hundred stale books and many fresh ones, past the cap
+        for (std::uint64_t b = 1000; b < 1000 + 300; ++b)
+            books[b].Touch(9, now - 20000);
+        for (std::uint64_t b = 5000; b < 5000 + 300; ++b)
+            books[b].Touch(9, now - 500);
+        CHECK(books.size() > kPackSafeBooksCap);
+        PackSafePruneBooks(books, now);
+        CHECK(books.size() == 300 + 1);                      // the 300 stale ones went, nothing fresh did
+        CHECK(books.count(1) == 1 && books[1].entries[0].refusing);
+        CHECK(books.count(5000) == 1 && books.count(1000) == 0);
+        // all fresh past the cap: the least recently touched go, down to the cap, and the newest stay
+        std::map<std::uint64_t, PackSafeBook> fresh;
+        for (std::uint64_t b = 0; b < kPackSafeBooksCap + 10; ++b)
+            fresh[b].Touch(9, now - 5000 + static_cast<std::uint32_t>(b));
+        PackSafePruneBooks(fresh, now);
+        CHECK(fresh.size() == kPackSafeBooksCap);
+        CHECK(fresh.count(0) == 0 && fresh.count(9) == 0 && fresh.count(10) == 1);
+        // under the cap nothing moves
+        PackSafePruneBooks(books, now);
+        CHECK(books.size() == 301);
+    }
+
     // (#954 r2) Sight reads per pass, on a 192-creature input (the scan's cap) round the walk: unbounded, every
     // sample point inside any reach is read when nothing sees; with the pass budget at most kPackSafeSightBudget are,
     // the pass reads as not waking, and the budget shows it ran out (below 0), so the verdict is not kept.

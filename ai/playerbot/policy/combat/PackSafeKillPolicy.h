@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <vector>
 
 #include "RunnerFinishPolicy.h"
@@ -161,6 +162,45 @@ namespace ai
             return entries.back();
         }
     };
+
+    // The books are kept for at most kPackSafeBooksCap bots. Past the cap the books not touched for
+    // kPackSafeRefuseForgetMs go first (their refusal clocks start over anyway), then the least recently touched
+    // ones: a fresh book (a live refusal clock, a kept verdict) is not wiped with the stale ones.
+    constexpr std::size_t kPackSafeBooksCap = 512;
+
+    inline std::uint32_t PackSafeBookLastTouch(PackSafeBook const& book)
+    {
+        std::uint32_t last = 0;
+        bool any = false;
+        for (PackSafeEntry const& e : book.entries)
+            if (!any || static_cast<std::int32_t>(e.touchMs - last) > 0)
+            {
+                last = e.touchMs;
+                any = true;
+            }
+        return last;
+    }
+
+    inline void PackSafePruneBooks(std::map<std::uint64_t, PackSafeBook>& books, std::uint32_t now)
+    {
+        if (books.size() <= kPackSafeBooksCap)
+            return;
+        for (auto it = books.begin(); it != books.end();)
+        {
+            if (now - PackSafeBookLastTouch(it->second) >= kPackSafeRefuseForgetMs)
+                it = books.erase(it);
+            else
+                ++it;
+        }
+        while (books.size() > kPackSafeBooksCap)
+        {
+            auto oldest = books.begin();
+            for (auto it = books.begin(); it != books.end(); ++it)
+                if (now - PackSafeBookLastTouch(it->second) > now - PackSafeBookLastTouch(oldest->second))
+                    oldest = it;
+            books.erase(oldest);
+        }
+    }
 
     inline bool PackSafeVerdictFresh(PackSafeEntry const& e, std::uint32_t now)
     {

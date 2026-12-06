@@ -145,7 +145,8 @@ namespace
                 return false;
         if (Unit* victim = target->GetVictim())
         {
-            Player* const hit = victim->ToPlayer();
+            // A member's pet or charm being hit counts as the member being hit.
+            Player* const hit = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
             if (hit && hit->GetGroup() == group && !PlayerbotAI::IsTank(hit))
             {
                 bool tankLive = false, anyLow = false;
@@ -194,8 +195,7 @@ namespace
         entry.touchMs = now;
         {
             std::lock_guard<std::mutex> lock(g_packSafeMutex);
-            if (g_packSafeBooks.size() > 512)
-                g_packSafeBooks.clear();
+            ai::PackSafePruneBooks(g_packSafeBooks, now);
             ai::PackSafeBook& book = g_packSafeBooks[botKey];
             book.Touch(targetKey, now) = entry;
         }
