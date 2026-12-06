@@ -15559,6 +15559,20 @@ inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
     return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
 }
 
+// A move step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that lies in
+// liquid: with the swim mode on, the move walks and swims straight to it (the glue's swim move) instead of following the
+// navmesh hops, whose route to an underwater point follows the shore around the pool and gets nowhere.
+inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele)
+{
+    if (!skipByTele || !f.swim || s.kind != PlanStepKind::Move || (s.flags & ai::kPlanFlagSwimOk) == 0 ||
+        !PointInLiquid(&f, s.x, s.y, s.z) || !PointSwimWater(&f, s.x, s.y, s.z))
+        return false;
+    // One move order carries the walk this far (AiPlayerbot.ReactDistance); a wet point beyond it keeps the hop walk,
+    // whose cap still offers the skip teleport.
+    return f.moveReachYd <= 0.0f ||
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= f.moveReachYd;
+}
+
 // Walks toward a step whose point is out of sight, one navmesh hop at a time
 // (the glue's approach point). A hop is fixed when its walk starts; once there
 // the next tick asks for the next one. Bounded by kMaxApproachHops. skipByTele
@@ -15568,6 +15582,14 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     const std::string& what, bool skipByTele = false)
 {
     r.note = "approaching the " + what;
+    // A swim-flagged wet move point is walked and swum straight to: the navmesh path to it runs along the shore
+    // (ApproachHop's hops), and the glue's own move judge swims a run-issued move whose destination is in water.
+    if (SwimMoveWalkPoint(f, s, skipByTele))
+    {
+        if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
+            EnterPhase(r, Phase::Begin);
+        return;
+    }
     if (r.phase == Phase::Walk)
     {
         if (WalkTo(r, f, r.walkX, r.walkY, r.walkZ, false, dt, order))
@@ -17867,6 +17889,52 @@ inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
     Pause(r, wipeReturn ? "wipe return refused: " + why : why);
 }
 
+// The move point of step `idx` held only by the pulls the plan takes next in its own leg: every live hostile that holds
+// the landing stands on a pull row after this move and before the leg's next move row. Such pulls are the run's own next
+// work: the run cannot reach them without reaching the point they hold, so a held landing of that shape is no dead end.
+// `entries` gets the holders' entries ("4809, 4827"), so the note names them. False for any other holder (another pack,
+// a boss row, a unit of a pull of another leg) and for a move with no such upcoming pull.
+inline bool OwnNextPullsHoldPoint(const Run& r, std::size_t idx, const std::vector<StandPackReach>& reach, float x,
+    float y, float z, std::string& entries)
+{
+    if (!r.plan || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& s = r.plan->steps[idx];
+    if (s.kind != PlanStepKind::Move)
+        return false;
+    std::vector<std::uint32_t> pulls;
+    for (std::size_t j = idx + 1; j < r.plan->steps.size(); ++j)
+    {
+        const PlanStep& q = r.plan->steps[j];
+        if (q.leg != s.leg || q.kind == PlanStepKind::Move || q.kind == PlanStepKind::MoveDirect)
+            break;
+        if (q.kind != PlanStepKind::Pull || q.seq <= s.seq)
+            continue;
+        for (std::uint32_t e : q.entries)
+            if (std::find(pulls.begin(), pulls.end(), e) == pulls.end())
+                pulls.push_back(e);
+    }
+    if (pulls.empty())
+        return false;
+    std::vector<std::uint32_t> holders;
+    bool held = false;
+    for (const StandPackReach& u : reach)
+    {
+        if (!LiveHostileHoldsPoint(u, x, y, z))
+            continue;
+        held = true;
+        if (std::find(pulls.begin(), pulls.end(), u.entry) == pulls.end())
+            return false;
+        if (std::find(holders.begin(), holders.end(), u.entry) == holders.end())
+            holders.push_back(u.entry);
+    }
+    if (!held)
+        return false;
+    for (std::size_t i = 0; i < holders.size(); ++i)
+        entries += (i == 0 ? "" : ", ") + std::to_string(holders[i]);
+    return true;
+}
+
 // The stranded lead bot's teleport (StrandedLead): sent on the first walk-back tick
 // with the party out of combat ("rescue from lx ly lz to x y z", the glue's own
 // RunStrandedTeleport, not a `cmd`; the spot read afresh from this tick's facts),
@@ -18382,6 +18450,40 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         else
             held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
+    }
+    // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
+    // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
+    // is not paused: the run goes on to the next step, whose pull meets those packs from here.
+    if (r.strandApproach && !WipeSkip(r) && !destChosen && held && r.strandIdx == r.step &&
+        p.kind == PlanStepKind::Move && f.players.empty() && f.unreadMemberSlots == 0)
+    {
+        if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
+        {
+            float hx = p.x, hy = p.y, hz = p.z;
+            if (f.pointFloorZ)
+            {
+                hx = ordX;
+                hy = ordY;
+                hz = f.pointFloorZ(ordX, ordY, ordZ) + kSkipFloorAboveYd;
+            }
+            std::string entries;
+            if (OwnNextPullsHoldPoint(r, r.strandIdx, *live, hx, hy, hz, entries))
+            {
+                r.strandDue = false;
+                r.strandApproach = false;
+                r.strandWipe = false;
+                r.strandStand = false;
+                r.skipApproved = false;
+                r.walkBack = false;
+                r.rescueScanWanted = false;
+                r.rescueHoldMs = 0;
+                r.rescueScanMs = 0;
+                NextStep(r, "move " + std::to_string(r.strandIdx + 1) +
+                    ": point held by the plan's own next pulls (" + entries + "), going on to step " +
+                    std::to_string(r.strandIdx + 2));
+                return true;
+            }
+        }
     }
     // The approach skip (ApproachHop) goes to its own point only: a held point (live hostiles, liquid, or no read within
     // kRescueScanWaitMs), a point off its floor, or a player who joined the party after the arming pauses the step here.

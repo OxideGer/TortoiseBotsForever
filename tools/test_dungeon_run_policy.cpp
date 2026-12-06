@@ -2234,6 +2234,169 @@ static void TestApproachHopCapSkipsMoveStepByTeleport()
     CHECK(std::string(MoveSkipRefusal(why, wf, ps)) == "its point is wet or off its floor");
 }
 
+// A far move point the plan flags as deep water (ai::kPlanFlagSwimOk) and the liquid read confirms is walked and swum
+// straight to with the swim mode on: the navmesh hops toward it run along the shore and get nowhere (Blackfathom Deeps'
+// pool).
+static void TestFarSwimFlaggedMoveWalksToItsPoint()
+{
+    DungeonPlan plan;
+    PlanStep s = Step(PlanStepKind::Move, 100, 0, -10);
+    s.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {s};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    f.approachY = 0;
+    f.approachZ = -10;
+    f.swim = true;
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    CHECK(Tick(r, f) == "move 100.0 0.0 -10.0");
+    CHECK(r.phase == Phase::Walk && r.walkX == 100.0f);
+    CHECK(!r.hopWalk && r.hopX == 0.0f);
+}
+
+// Without the swim mode, and for a dry far point, the hop walk is unchanged.
+static void TestDryFarMovePointKeepsTheHop()
+{
+    DungeonPlan plan;
+    PlanStep s = Step(PlanStepKind::Move, 100, 0, -10);
+    s.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {s};
+    // Swimming off: the wet point is no swim move, the hop walk stays.
+    Run off = Start(&plan);
+    off.restDue = false;
+    Facts fo = Party(0);
+    fo.seen = false;
+    fo.approachKnown = true;
+    fo.approachX = 40;
+    fo.approachY = 0;
+    fo.approachZ = -10;
+    fo.pointLiquid = [](float, float, float) { return true; };
+    CHECK(Tick(off, fo) == "move 40.0 0.0 -10.0");
+    CHECK(off.hopWalk && off.hopX == 40.0f);
+    // A dry far point with the flag: the hop walk is unchanged.
+    Run dry = Start(&plan);
+    dry.restDue = false;
+    Facts fd = Party(0);
+    fd.seen = false;
+    fd.approachKnown = true;
+    fd.approachX = 40;
+    fd.approachY = 0;
+    fd.approachZ = -10;
+    fd.swim = true;
+    fd.pointLiquid = [](float, float, float) { return false; };
+    CHECK(Tick(dry, fd) == "move 40.0 0.0 -10.0");
+    CHECK(dry.hopWalk && dry.hopX == 40.0f);
+    // A wet point beyond one move order's reach (AiPlayerbot.ReactDistance): the hop walk stays, its cap still offers
+    // the skip teleport.
+    Run far = Start(&plan);
+    far.restDue = false;
+    Facts ff = Party(0);
+    ff.seen = false;
+    ff.approachKnown = true;
+    ff.approachX = 40;
+    ff.approachY = 0;
+    ff.approachZ = -10;
+    ff.swim = true;
+    ff.moveReachYd = 50.0f;
+    ff.pointLiquid = [](float, float, float) { return true; };
+    CHECK(Tick(far, ff) == "move 40.0 0.0 -10.0");
+    CHECK(far.hopWalk && far.hopX == 40.0f);
+}
+
+// The 240/241 plan shape: a move at leg 2 seq 28, then the pulls it meets (seq 31, 33, 35), then the leg's next move.
+static DungeonPlan OwnNextPullsPlan()
+{
+    DungeonPlan plan;
+    PlanStep move = Step(PlanStepKind::Move, 100, 0, -10);
+    move.leg = 2;
+    move.seq = 28;
+    PlanStep p31 = PullStep(100, {4827});
+    p31.leg = 2;
+    p31.seq = 31;
+    PlanStep p33 = PullStep(100, {4809});
+    p33.leg = 2;
+    p33.seq = 33;
+    PlanStep p35 = PullStep(100, {4811, 4810});
+    p35.leg = 2;
+    p35.seq = 35;
+    PlanStep next = Step(PlanStepKind::Move, 0, 0, 0);
+    next.leg = 2;
+    next.seq = 40;
+    plan.steps = {move, p31, p33, p35, next};
+    return plan;
+}
+
+// The live read of the move's landing: the four pulls above hold it; `extra` adds a unit of another pack.
+static Facts OwnNextPullsFacts(bool extra)
+{
+    Facts f = Party(0);
+    f.seen = false;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.rescueRead = true;
+    f.rescueReadX = 100;
+    f.rescueReadY = 0;
+    f.rescueReadZ = -10;
+    auto holder = [](std::uint32_t entry)
+    {
+        StandPackReach u;
+        u.entry = entry;
+        u.x = 100;
+        u.y = 0;
+        u.z = -9.5f;
+        u.reachYd = 1.0f;
+        return u;
+    };
+    f.rescueReach = {holder(4827), holder(4809), holder(4811), holder(4810)};
+    if (extra)
+        f.rescueReach.push_back(holder(12345));
+    return f;
+}
+
+// The 240/241 stop as facts: the move's landing is held by four units of the pulls the plan takes next in the same leg
+// (4809, 4827, 4811, 4810, before the leg's next move row). The teleport stays refused, but the step is not paused: the
+// run records the event and goes on to the next step.
+static void TestMoveHeldByItsOwnNextPullsGoesOn()
+{
+    DungeonPlan const plan = OwnNextPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(false);
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Running);
+    CHECK(r.step == 1);
+    CHECK(!r.strandDue && !r.strandApproach);
+    CHECK(r.note == "move 1: point held by the plan's own next pulls (4827, 4809, 4811, 4810), going on to step 2");
+}
+
+// One holder that is not on an upcoming pull row (another pack): the step pauses exactly as before.
+static void TestMoveHeldByAnotherPackStillPauses()
+{
+    DungeonPlan const plan = OwnNextPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(true);
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+    CHECK(r.note.find("the teleport to the point of step 1 is not taken") == 0);
+}
+
 // The 12-03 live hop cap (Razorfen Kraul leg 4, step 152: a move point on the ledge chain, the party 134.8 yd out,
 // five bots alive and together, out of combat, no player): the point is dry and on its floor, but the ledge has no
 // room for the 2 yd ring of member landings (the ground off it is open air). The skip still goes: each other member
@@ -50213,6 +50376,10 @@ int main()
     TestFarPackHopIsNotUndoneByTheGatherBack();
     TestApproachHopCapCountsHopsWithoutProgress();
     TestApproachHopCapSkipsMoveStepByTeleport();
+    TestFarSwimFlaggedMoveWalksToItsPoint();
+    TestDryFarMovePointKeepsTheHop();
+    TestMoveHeldByItsOwnNextPullsGoesOn();
+    TestMoveHeldByAnotherPackStillPauses();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
     TestPullSkipIgnoresItsOwnPackButNotAnother();
