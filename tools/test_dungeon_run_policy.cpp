@@ -36871,6 +36871,18 @@ static void TestStandPullOwnFormationAliveFarNeverClears()
                         "left, another formation's: 11465 0x0000000000000031 92.1 yd from the centre, 105.3 yd in 3D, "
                         "51.1 yd below (outside the 14.0 yd band)");
     }
+    // The named unit's formation unread (0): it may be the row's own, so it is not called another formation's.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = DmeSeq8Facts(false);
+        f.packNearestLeft.formation = 0;
+        ScopeStandPullFacts(r, f);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.step == 2);
+        CHECK(r.note == "pack cleared; the row's own pack is dead (formation 0x0000000000000030); nearest of its units "
+                        "left: 11465 0x0000000000000031 92.1 yd from the centre, 105.3 yd in 3D, 51.1 yd below (outside "
+                        "the 14.0 yd band)");
+    }
 }
 
 static void TestStandPullOwnGroupAwayHoldsOnForever()

@@ -19615,7 +19615,9 @@ inline std::string NearestLeftNote(const Run& r, const Facts& f, const PlanStep&
     if (StandPullPullRow(r) && r.standPullOwnStep == r.step && !r.standPullOwn.empty() &&
         !(f.packNearestLeft.formation && r.standPullOwn.count(f.packNearestLeft.formation)))
     {
-        whose = "; nearest of its entries left, another formation's: ";
+        // An unread formation (0) may be the row's own: only a read one that is not is named another formation's.
+        if (f.packNearestLeft.formation)
+            whose = "; nearest of its entries left, another formation's: ";
         std::vector<std::uint64_t> mine(r.standPullOwn.begin(), r.standPullOwn.end());
         std::sort(mine.begin(), mine.end());
         bool alive = false;
