@@ -32241,6 +32241,27 @@ static void TestIslandEscapeInOtherPartRescues()
     }
 }
 
+// #937 r4 L2: the other-part hold from IslandEscape keeps the island read AT the lead bot's spot, so the FightStep caller
+// (which drops a suspicion whose stored spot is more than kIslandSuspectMoveYd away) asks again next tick, and a re-entry
+// inside kOtherPartWaitGapMs keeps the 120 s clock.
+static void TestIslandEscapeHoldInOtherPartKeepsTheSpot()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 200), PullStep(220, {1})};
+    Run r = Start(&plan, 2);
+    Facts f = Party(2000);
+    f.doors = TwoDoors();
+    f.anyInCombat = true; // held back by the fight: the wait, not the rescue
+    f.leadX = 2003.5f;
+    f.leadY = 7.25f;
+    f.leadZ = -4.5f;
+    CHECK(LeadInOtherPart(r, f));
+    std::string order;
+    IslandEscape(r, f, 220, 0, 0, "the pack", order);
+    CHECK(order.empty() && r.state == State::Running && r.islandSuspect && r.otherPartWaitOn);
+    CHECK(r.islandSuspectX == f.leadX && r.islandSuspectY == f.leadY && r.islandSuspectZ == f.leadZ);
+}
+
 // The regroup's summons never pull a bot toward a lead bot in another part:
 // the last member at the fight spot stays (r20: Nightcrest, summoned 1000 yd
 // into the Graveyard wing at 444.8).
@@ -54368,6 +54389,7 @@ int main()
     TestOtherPartRescueCapThenResume();
     TestOtherPartBusyResumesIntoTheRescue();
     TestIslandEscapeInOtherPartRescues();
+    TestIslandEscapeHoldInOtherPartKeepsTheSpot();
     TestNoSummonTowardALeadInAnotherPart();
     TestNoSummonOntoALeadOffTheFloor();
     TestNoSummonOntoAnOffFloorLeadAtEverySite();
