@@ -989,6 +989,74 @@ def test_zulfarrak_stairs_fix():
     return problems
 
 
+# TBF #977: the fourth and fifth live Zul'Farrak runs wiped the party in wave 1 of the pyramid event (step 257).
+# ForeverCore's classic_instance_zulfarrak sends the wave up the ramp to these points (SendAddsUpStairs: x 1880-1890, y 1274, z 42),
+# in groups of 2, 3, 4 ... every 10 s, and the freed crew of Sergeant Bly walks to the points below (classic_go_troll_cage).
+ZF_ARRIVAL = (1887.0, 1274.0, 42.0)            # the arrival strip's nearest point to the dais (x 1880-1890)
+ZF_ARRIVAL_STRIP_X = (1880.0, 1890.0)
+ZF_CREW = [(1887.17, 1263.72), (1890.76, 1265.82), (1883.3, 1272.53), (1883.87, 1263.49), (1886.48, 1272.76)]
+ZF_RAMP_HEAD_Y = 1266.0        # the ramp (z below 41) ends here (map 209's tiles); the landing (z 42) lies north of it
+ZF_EVENT_HOLDS = ((12, 17), (13, 0))
+ZF_HOLD_MAX_RADIUS = 16.0      # a hold reads and idle-pulls (kHoldIdlePullMs) every awake unit of the row inside its radius
+
+
+def test_zulfarrak_stairs_event():
+    """TBF #977: the two holds of the pyramid event stand on the dais' foot behind Bly's crew, and their circle ends on the
+    landing: no point of it on the ramp, so the hold never pulls the party down the ramp into the wave (the wipe of zf-3 and
+    zf-4: five deaths at z 22-41 on the ramp, 20-38 yd from the old spot (1887 1274 42) with radius 30). The spot is on the
+    navmesh (the offline probe's list), the two holds share it, and the migration changes nothing but their spot, radius and
+    comment."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', '2026_12_07_01_tortoisebots_plan_zulfarrak_stairs_event.sql')
+    if not os.path.exists(path):
+        return [f'{os.path.basename(path)} is missing']
+    text = open(path, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the event migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != set(ZF_EVENT_HOLDS):
+        problems.append(f'the event migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the event migration is not idempotent')
+    probe = []
+    for line in open(ZF_MESH_POINTS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((kind, (float(x), float(y), float(z)), float(off)))
+    spots = set()
+    for key in ZF_EVENT_HOLDS:
+        r = rows[key]
+        name = f'leg {key[0]} seq {key[1]}'
+        if r['kind'] != 'hold' or int(r['flags']) != ZF_DONE_DATA | ZF_AT_LEAST:
+            problems.append(f'{name} is no longer the data hold (kind {r["kind"]}, flags {r["flags"]})')
+            continue
+        x, y, z = zf_xyz(r)
+        radius = float(r['radius'])
+        spots.add((x, y, z))
+        if not 0 < radius <= ZF_HOLD_MAX_RADIUS:
+            problems.append(f'{name} radius {radius:g} is over {ZF_HOLD_MAX_RADIUS:g} yd: the hold would read and pull the ramp')
+        if y - radius < ZF_RAMP_HEAD_Y:
+            problems.append(f'{name}: its circle (y {y - radius:.1f} and up) reaches the ramp (head at y {ZF_RAMP_HEAD_Y:g})')
+        # behind the crew and clear of the arrival strip: every crew point is south of the spot, the strip at least 8 yd off.
+        if any(cy >= y for _cx, cy in ZF_CREW):
+            problems.append(f'{name}: the spot is not north of Bly\'s crew (they stand at y 1263-1273)')
+        near = math.dist((x, y), (min(max(x, ZF_ARRIVAL_STRIP_X[0]), ZF_ARRIVAL_STRIP_X[1]), ZF_ARRIVAL[1]))
+        if near < 8.0:
+            problems.append(f'{name}: the spot is {near:.1f} yd from the wave\'s arrival strip (under 8)')
+        listed = [e for e in probe if e[0] == 'hold' and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], (x, y, z)))]
+        if not listed or max(e[2] for e in listed) > 0.5:
+            problems.append(f'{name} {(x, y, z)} is not on the navmesh list as a hold point (over 0.5 yd off the mesh, or not probed)')
+        old = zf_xyz(before[key])
+        if (x, y, z) == old and radius == float(before[key]['radius']):
+            problems.append(f'{name} is unchanged')
+    if len(spots) > 1:
+        problems.append(f'the two event holds stand on different spots: {sorted(spots)}')
+    return problems
+
+
 def test_dire_maul_east_live_fix():
     """Issue #920's live-run fixes in the rows-only dire_maul_east migration.
 
@@ -1207,6 +1275,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_fix()
     print('zulfarrak stairs fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_stairs_event()
+    print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
