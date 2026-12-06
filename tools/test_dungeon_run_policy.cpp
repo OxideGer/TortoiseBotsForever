@@ -4858,6 +4858,17 @@ static void TestMoveRefusedTooFarGoesInLegsAlongThePath()
     for (int i = 0; i < 5 && again.empty(); ++i)
         again = Tick(part, on);
     CHECK(again == move && !part.legOn);
+    // A leg that stalls with less than 5 yd of way is no leg any more once the stall retry re-sends the walk's point: legOn
+    // is cleared, so the swim walk's straight move (SwimWalkWentAway) is not held off for the rest of the walk.
+    Run stalled = Start(&plan);
+    stalled.restDue = false;
+    Facts nomove = Party(0);
+    CHECK(Tick(stalled, nomove) == move);
+    CHECK(TooFarLegTaken(stalled, nomove, 120, 0, 0, true, ""));
+    std::string retry;
+    for (int i = 0; i < 400 && retry.empty(); ++i)
+        retry = Tick(stalled, nomove);
+    CHECK(retry == move && stalled.walkTries == 2 && !stalled.legOn);
     // The leg refused too: the refusal goes on as before (the pause).
     Run q = Start(&plan);
     q.restDue = false;
@@ -5000,12 +5011,21 @@ static void TestMoveBeyondReactDistanceGoesInLegsWithOrWithoutAPath()
         Run r = Start(&plan, 4);
         r.restDue = false;
         Facts f = Party(0);
+        f.swim = true;
         f.pointLiquid = [](float x, float, float) { return x > 95.0f && x < 105.0f; };
         std::string const move = Tick(r, f);
         float lx = 0, ly = 0, lz = 0;
         bool fromPlan = false;
         CHECK(GlueTooFarLeg(r, f, move, tooFar, {}, react, lx, ly, lz, &fromPlan));
         CHECK(fromPlan && lx == 60.0f);
+        // Without the swim mode the lead bot never dives: a wet (wading) row is a leg like a dry one (the last row, x 100).
+        Run nos = Start(&plan, 4);
+        nos.restDue = false;
+        Facts fs = f;
+        fs.swim = false;
+        std::string const smove = Tick(nos, fs);
+        CHECK(GlueTooFarLeg(nos, fs, smove, tooFar, {}, react, lx, ly, lz, &fromPlan));
+        CHECK(fromPlan && lx == 100.0f);
         // Every row within reach wet: no leg, the pause.
         Run w = Start(&plan, 4);
         w.restDue = false;

@@ -11925,6 +11925,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             {
                 r.walkPartialSeenAtLastResend = r.walkPartialSeen; // one extra try per answer: a refused resend cannot loop
                 r.walkStillMs = 0;
+                r.legOn = false; // the walk's own point goes out again: no leg is under way
                 order = MoveOrder(x, y, goalZ, direct);
                 return false;
             }
@@ -11946,6 +11947,9 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         }
         ++r.walkTries;
         r.walkStillMs = 0;
+        // The retry re-sends the walk's own point: a leg that stalled is over (a refusal cuts a new one), so a swim
+        // walk's straight move is not held off for the rest of the walk (SwimWalkWentAway gates on legOn).
+        r.legOn = false;
         order = MoveOrder(x, y, goalZ, direct);
     }
     return false;
@@ -16693,9 +16697,10 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
             continue;
         if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkGoalZ) > toGoal - kLegProgressYd)
             continue;
-        // A wet row is no leg: its z is the pool floor, and a leg there would send the lead bot diving to it (the walk lifts a swim
-        // point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point goes out from there.
-        if (PointInLiquid(&f, s.x, s.y, s.z))
+        // In the swim mode a wet row is no leg: its z is the pool floor, and a leg there would send the lead bot diving to it
+        // (the walk lifts a swim point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point
+        // goes out from there. Without the swim mode the lead bot never swims, so a wet row (wading depth) is a leg like any.
+        if (f.swim && PointInLiquid(&f, s.x, s.y, s.z))
             continue;
         bool clear = true;
         for (const StandHostile& h : hostiles)
