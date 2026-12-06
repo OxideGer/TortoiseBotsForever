@@ -111,12 +111,35 @@ int main()
     CHECK(!SearchZoneMovesExhaustPlan(0, 1));
     CHECK(!SearchZoneMovesExhaustPlan(7, 30));
     CHECK(SearchZoneMovesExhaustPlan(8, 30));
-    CHECK(SearchZoneMovesExhaustPlan(8, 1));
-    CHECK(SearchZoneMovesExhaustPlan(1, 1));
+    // A one-zone plan is not a rotation: its own wrap re-arms the same zone.
+    CHECK(!SearchZoneMovesExhaustPlan(8, 1));
+    CHECK(!SearchZoneMovesExhaustPlan(1, 1));
+    CHECK(!SearchZoneMovesExhaustPlan(1, 0));
     CHECK(SearchZoneMovesExhaustPlan(3, 3));
     CHECK(!SearchZoneMovesExhaustPlan(2, 3));
-    CHECK(SearchZoneMovesExhaustPlan(1, 0));
     CHECK(SearchZoneMovesExhaustPlan(9, 30));
+
+    // A one-zone plan that worked its hour ends; deaths and re-arms do not.
+    CHECK(OneZonePlanWorkedOut(1, ZoneMoveTrigger::NoProgress));
+    CHECK(!OneZonePlanWorkedOut(1, ZoneMoveTrigger::Deaths));
+    CHECK(!OneZonePlanWorkedOut(1, ZoneMoveTrigger::None));
+    CHECK(!OneZonePlanWorkedOut(2, ZoneMoveTrigger::NoProgress));
+
+    // One death counts once even when the AI hook and the host line both see
+    // it; the next real death is far outside this window.
+    CHECK(DeathCountsOnce(0, 1000));
+    CHECK(!DeathCountsOnce(1000, 1000));
+    CHECK(!DeathCountsOnce(6000, 10001));  // 4 s apart: the same death
+    CHECK(!DeathCountsOnce(5001, 10000));  // 4.999 s: still the same death
+    CHECK(DeathCountsOnce(5000, 10000));   // 5 s: a new death
+
+    // The core's corpse reclaim revives at exactly 50%: that is recovering,
+    // not healthy. Any sickness is recovering whatever the health.
+    CHECK(OrderNeedsRecovery(false, 0.0f));
+    CHECK(OrderNeedsRecovery(false, 50.0f));
+    CHECK(!OrderNeedsRecovery(false, 50.01f));
+    CHECK(!OrderNeedsRecovery(false, 100.0f));
+    CHECK(OrderNeedsRecovery(true, 100.0f));
 
     // Arrived auction visits without an auctioneer in reach move the leg
     // down at the configured limit: the search layer keeps offering the

@@ -33,6 +33,7 @@
 #include "host/TbHostQuestOffer.h"
 #include "host/TbHostRelocate.h"
 #include "host/TbHostSocial.h"
+#include "runtime/GuildOrderStore.h"
 #include "TbBotSession.h"
 #include "AccountMgr.h"
 #include "AreaTriggerDataStore.h"
@@ -2011,7 +2012,12 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             bot.wasGhost = false;
             bot.diedAt = time(nullptr);
             if (bot.free || OrderDrivesBot(me))
+            {
+                // Every logged death feeds the order's death rule: the AI's
+                // OnDeath hook is the same death, and the store counts it once.
+                TortoiseBots::GuildOrders::NoteDeath(me->GetGUID().GetCounter());
                 TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
+            }
         }
         // The core's release teleports the ghost to the graveyard: count it as the bot's first teleport of this death.
         if (ghost && !bot.wasGhost)
@@ -2116,6 +2122,7 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
         {
             // The death between two turns: count it, so `.tb state` and the revive line name this death too.
             ++bot.deaths;
+            TortoiseBots::GuildOrders::NoteDeath(me->GetGUID().GetCounter());
             TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
         }
         bot.rescueDeathTime = corpseTime;

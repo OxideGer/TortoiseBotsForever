@@ -249,6 +249,10 @@ struct StoreState
     // the death rule groups by place, so a death on the road to the plan is
     // counted like one inside the zone.
     std::unordered_map<uint32_t, OrderDeathPlace> farmDeathPlaces;
+    // When each bot's last death was counted (WorldTimer ms): the AI's OnDeath
+    // hook and the host's [W1] death line see the same death, and one death
+    // counts once (DeathCountsOnce, runtime/GuildOrderGiveUpPolicy.h).
+    std::unordered_map<uint32_t, uint32_t> deathCountedMs;
     // A delivery walk's road deaths, kept per bot while the leg runs (memory
     // only). The delivery trip clears it when the walk ends.
     std::unordered_map<uint32_t, DeliveryDeathPlace> deliveryDeathPlaces;
@@ -1443,12 +1447,14 @@ private:
             // parking the order on mail it cannot fetch.
         }
 
-        // Back from the spirit healer (or badly hurt) the bot rests and starts
-        // no fight (the AI's own gate), but it does not wait out the sickness
-        // in the camp that killed it: with the plan elsewhere the travel leg
+        // Back from the spirit healer (or hurt to half or less: the core's
+        // corpse reclaim revives at exactly 50%) the bot rests and starts no
+        // fight (the AI's own gate), but it does not wait out the sickness in
+        // the camp that killed it: with the plan elsewhere the travel leg
         // walks or flies it there while it heals.
         if (bot->IsAlive() && !bot->IsInCombat() &&
-            (bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS) || bot->GetHealthPct() < 50.0f))
+            OrderNeedsRecovery(bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS),
+                bot->GetHealthPct()))
         {
             std::optional<OrderRecord> const row = FindOrder(botGuidLow);
             if (row && row->farmZoneId &&
@@ -6369,10 +6375,16 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     bool const delivering = record.state == OrderState::Delivering;
     if (!delivering && (record.state != OrderState::Working || record.type != OrderType::Farm))
         return;
+    // One death, one count: the engine hook and the host's [W1] line both
+    // report it, and the engine hook is skipped once the corpse is released.
+    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
+    uint32_t& lastCountedMs = s.deathCountedMs[botGuidLow];
+    if (!DeathCountsOnce(lastCountedMs, nowMs))
+        return;
+    lastCountedMs = nowMs;
     uint32_t const mapId = bot->GetMapId();
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
-    uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
     if (delivering)
     {
         // The delivery leg's deaths are all road deaths: three since the walk

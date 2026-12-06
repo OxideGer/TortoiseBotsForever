@@ -75,9 +75,21 @@ class TestGuildOrderFlight(unittest.TestCase):
         self.assertIn('"[W9] route-flight bot={} item={} zone={} safe={} start_high={} planned={}"', farm)
         gate = read(ROOT / "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp")
         self.assertIn("SharedOrderRouteIsSurvivable", gate)
-        self.assertIn("TravelRouteAreaTooHighForOrder", gate)
         self.assertIn("ai::RouteKeepsHighStartWalkOut(orderTrip, startTooHigh,", gate)
         self.assertIn("(orderTrip ? (allowHighStartSameZoneWalk ? 'o' : 's') : 'p')", gate)
+        # An order leg inside the bot's own zone uses the pool margin: a
+        # level-40 spot in the level-39 bot's zone is the plan's own ground,
+        # and no flight can replace that walk (w14 varcus: one zone, four
+        # refused searches, noprogress). Other zones keep the strict rule.
+        if MUTATE:
+            gate = gate.replace("ai::OrderRouteAreaTooHigh(areaLevel, bot->GetLevel(), sameZoneGround)",
+                                "ai::TravelRouteAreaTooHighForOrder(areaLevel, bot->GetLevel())")
+        self.assertIn("bool const sameZoneTrip = orderTrip && startZoneId != 0 && startZoneId == destZoneId;", gate)
+        self.assertIn("ai::OrderRouteAreaTooHigh(areaLevel, bot->GetLevel(), sameZoneGround)", gate)
+        self.assertIn("ai::OrderRouteAreaTooHigh(level, bot->GetLevel(), nodeSameZoneGround)", gate)
+        self.assertIn("bool const nodeSameZoneGround = sameZoneTrip && nodeZoneId == destZoneId;", gate)
+        self.assertIn("uint32 startZoneId, uint32 destZoneId, std::string& blocker)", gate)
+        self.assertIn("bool OrderRouteAreaTooHigh", read(ROOT / "ai/playerbot/policy/travel/TravelRouteDangerPolicy.h"))
 
         taxi = read(ROOT / "forever/src/host/TbHostTaxi.cpp")
         self.assertIn("uint32_t NearestBoardingNode(Player const* bot", taxi)

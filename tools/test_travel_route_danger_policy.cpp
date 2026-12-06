@@ -212,6 +212,24 @@ int main()
     }
     std::cout << "  [PASS] Test 9: order walk-out exemption is for leaving the start zone\n";
 
-    std::cout << "\nAll 9 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
+    // -------------------------------------------------------------
+    // Test 10: an order leg inside the bot's own zone takes the pool margin
+    // -------------------------------------------------------------
+    {
+        // varcus (39) was refused Dustwallow's level-40 ground four times and
+        // the one-zone plan gave up noprogress: an in-zone spot has no flight
+        // to replace the walk, so the zone's own ground uses the pool margin.
+        CHECK(!OrderRouteAreaTooHigh(40, 39, true));
+        CHECK(!OrderRouteAreaTooHigh(44, 39, true));
+        CHECK(OrderRouteAreaTooHigh(45, 39, true));
+        // Any other zone keeps the strict order rule: a flight can replace it.
+        CHECK(OrderRouteAreaTooHigh(40, 39, false));
+        CHECK(!OrderRouteAreaTooHigh(39, 39, false));
+        CHECK(!OrderRouteAreaTooHigh(0, 39, true));   // unresolved area: fail open
+        CHECK(!OrderRouteAreaTooHigh(-1, 39, true));
+    }
+    std::cout << "  [PASS] Test 10: same-zone order ground uses the pool margin\n";
+
+    std::cout << "\nAll 10 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
     return 0;
 }

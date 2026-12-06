@@ -8,6 +8,7 @@
 #include "TravelNode.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/policy/travel/TownGuardNamePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 
 #include "Map.h"
@@ -750,16 +751,7 @@ void WorldPosition::EnsureHostileTownIndex()
                 bool isGuard = (info->flags_extra & CREATURE_FLAG_EXTRA_GUARD) != 0 ||
                     sPlayerbotAIConfig.IsExtraTownGuard(entry);
                 if (!isGuard && !info->Name.empty())
-                {
-                    const char* n = info->Name.c_str();
-                    isGuard = strstr(n, "Guard") != nullptr ||
-                        strstr(n, "Sentinel") != nullptr || strstr(n, "Sentry") != nullptr ||
-                        strstr(n, "Deathguard") != nullptr || strstr(n, "Brave") != nullptr ||
-                        strstr(n, "Grunt") != nullptr || strstr(n, "Watcher") != nullptr ||
-                        strstr(n, "Elite") != nullptr || strstr(n, "Cavalryman") != nullptr ||
-                        strstr(n, "Mountaineer") != nullptr || strstr(n, "Gardien") != nullptr ||
-                        strstr(n, "Schildwache") != nullptr || strstr(n, "Guardia") != nullptr;
-                }
+                    isGuard = ai::TownGuardNameIsGuardTitle(info->Name.c_str());
                 if (!isGuard)
                     return false;
                 // Faction routing (data-driven, core IsHostileTo: enemy/friend
