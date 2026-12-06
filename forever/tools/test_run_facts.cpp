@@ -128,6 +128,7 @@ std::shared_ptr<ai::DungeonPlanTable> LoadPlan(char const* path, std::string& na
 }
 
 float Dist2(float ax, float ay, float bx, float by) { return std::sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)); }
+float Dist3(float ax, float ay, float az, float bx, float by, float bz) { return std::sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by) + (az - bz) * (az - bz)); }
 
 // ---- the scripted world ----
 struct Mob
@@ -161,6 +162,43 @@ struct Mob
 class ScriptWorld : public fx::StepWorld
 {
 public:
+    // The host's pack scans (TbRunFacts.cpp ReadRescueFacts / ReadCorpseFacts): while the run asks for a read (Run::rescueScanWanted,
+    // Run::corpseScanWanted) the facts carry the living hostile scripted units around the asked point with their aggro reach, one grid read
+    // like the core's. A full wipe's return lands on a point only once it has this read (a return with no read is refused: the 12-04 wipe
+    // return, #828, pauses "every recent point is held by hostiles"), so a scenario that wipes needs the world to answer it.
+    void AnswerScans(Run const& r, Facts& f) const
+    {
+        auto reachesAround = [this](float px, float py, float pz, float range, std::vector<StandPackReach>& out)
+        {
+            for (Mob const& m : mobs)
+            {
+                if (!m.alive || m.critter || Dist3(m.x, m.y, m.z, px, py, pz) > range)
+                    continue;
+                StandPackReach reach;
+                reach.guid = m.handle;
+                reach.entry = m.entry;
+                reach.x = m.x;
+                reach.y = m.y;
+                reach.z = m.z;
+                reach.reachYd = 20.0f;
+                out.push_back(reach);
+            }
+        };
+        if (r.rescueScanWanted)
+        {
+            reachesAround(r.rescueScanX, r.rescueScanY, r.rescueScanZ, kRescueScanYd, f.rescueReach);
+            f.rescueRead = true;
+            f.rescueReadX = r.rescueScanX;
+            f.rescueReadY = r.rescueScanY;
+            f.rescueReadZ = r.rescueScanZ;
+        }
+        if (r.corpseScanWanted)
+        {
+            reachesAround(r.corpseScanX, r.corpseScanY, r.corpseScanZ, kCorpseScanYd, f.corpseReach);
+            f.corpseRead = true;
+        }
+    }
+
     std::string scn = "happy";
     float x = 0, y = 0, z = 0;                  // the lead
     float tx = 0, ty = 0, tz = 0;
@@ -477,6 +515,9 @@ void BuildFacts(Facts& f, ScriptWorld& w, Run const& r)
         lo.inWater = false; lo.casting = true; lo.moveFailed = false; lo.moveFailReason = "none";
     }
     f.pointLiquid = [](float, float, float) { return false; };       // set by the core reader (terrain liquid status)
+    // set by the core reader (TbRunFacts.cpp pointFloorZ: the walkable height under the point); the scripted dungeon is flat at the plan's z, which
+    // is what a wipe's return needs to judge a landing point dry and on its floor (SkipLandingDry)
+    f.pointFloorZ = [](float, float, float z) { return z; };
     std::vector<fx::EngagedObs> engaged;
     if (f.anyInCombat)
     {
@@ -555,6 +596,7 @@ Result RunScenario(ai::DungeonPlan const* plan, std::string const& scn, int maxT
         fx::LeadView lead;
         lead.x = w.x; lead.y = w.y; lead.z = w.z; lead.alive = !w.wiped; lead.mapId = plan->map;
         fx::ReadStepFacts(f, r, lead, probe, w);
+        w.AnswerScans(r, f);
         auto const us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
         res.fillUs += std::uint64_t(us);
         res.maxUs = std::max<std::uint64_t>(res.maxUs, std::uint64_t(us));
@@ -585,6 +627,25 @@ Result RunScenario(ai::DungeonPlan const* plan, std::string const& scn, int maxT
             os >> w.tx >> w.ty >> w.tz;
             w.walking = true;
         }
+        else if (verb == "rescue")
+        {
+            // "rescue from <x y z> to <x y z> [skip]" is the lead bot's teleport (a full wipe's return, an approach skip), "rescue <name> from ..." a
+            // member's, which the scripted party follows the lead through: the lead lands on the point the order names
+            std::string tok;
+            std::vector<std::string> toks;
+            while (os >> tok)
+                toks.push_back(tok);
+            if (!toks.empty() && toks[0] == "from")
+                for (std::size_t i = 0; i + 3 < toks.size(); ++i)
+                    if (toks[i] == "to")
+                    {
+                        w.x = std::stof(toks[i + 1]);
+                        w.y = std::stof(toks[i + 2]);
+                        w.z = std::stof(toks[i + 3]);
+                        w.walking = false;
+                        break;
+                    }
+        }
         else if (verb == "pull" || verb == "pullback")
         {
             w.fightTicks = 4;
@@ -605,7 +666,9 @@ Result RunScenario(ai::DungeonPlan const* plan, std::string const& scn, int maxT
         if (w.fightTicks > 0 && --w.fightTicks == 0)
         {
             ++w.pullsSeen;
-            if (scn == "death" && w.pullsSeen % 3 == 0)
+            // A member dies on every sixth pull and is revived: 8 member deaths within 5 minutes pause the run at a back-off (#890, the party is
+            // not clearing it), and the scenario's old one death in three pulls reached it at step 61, so the scripted rate stays under it
+            if (scn == "death" && w.pullsSeen % 6 == 0)
                 w.dead = 1;
             if (scn == "wipe" && before && before->kind == ai::PlanStepKind::Boss && !w.wipedOnce)
                 w.wiped = true, w.wipedOnce = true;
