@@ -1077,6 +1077,29 @@ static Facts UpAtTheHold()
     return f;
 }
 
+// The party up again after a wipe: the full wipe's return lands it on the plan point it stands on only on the glue's
+// own read of that point (7b06998a9), and the run goes on from that step (step 0 here, the plan's last move before the
+// gossip), not at the hold. The tick feeds that read, then the test puts the run back at the hold as the gossip's
+// "the event started again" would (the arena's crew is friendly again there), so what the tests below assert, the
+// reset read inside the hold within its 5 s window, still runs at the hold.
+static void BackAtTheHoldAfterTheReturn(Run& r, Facts& f)
+{
+    for (int i = 0; i < 6 && r.step == 2; ++i)
+    {
+        if (r.rescueScanWanted)
+        {
+            f.rescueRead = true;
+            f.rescueReadX = r.rescueScanX;
+            f.rescueReadY = r.rescueScanY;
+            f.rescueReadZ = r.rescueScanZ;
+            f.rescueReach.clear();
+        }
+        Tick(r, f);
+    }
+    CHECK(r.step == 0 && Has(r.note, "already stands at the point of step 1"));
+    r.step = 2;
+}
+
 static void TestArenaSecondWipeGoesBackToTheGossip()
 {
     // The first wipe re-arms to the gossip (once). The event's second attempt starts and is wiped too: no second
@@ -1114,6 +1137,7 @@ static void TestArenaSecondWipeGoesBackToTheGossip()
     CHECK(r.eventRearmed.size() == 1);
     // Up at the spot, the whole crew friendly: the reset comes within the 5 s window.
     f = UpAtTheHold();
+    BackAtTheHoldAfterTheReturn(r, f);
     for (int i = 0; i < 5; ++i)
         Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Paused);
@@ -1144,6 +1168,7 @@ static void TestArenaResetReadAfterAnOutOfSightRegroupTick()
     CHECK(r.step == 2 && !r.eventStarted && r.resetHoldStarted);
     CHECK(r.eventRearmed.empty());
     f = UpAtTheHold();
+    BackAtTheHoldAfterTheReturn(r, f);
     for (int i = 0; i < 5; ++i)
         Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Paused);
