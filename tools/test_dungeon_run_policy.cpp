@@ -37015,6 +37015,11 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, false, 14, 20, spell, true) == StandPullReach::WalkBack);
     CHECK(LeashReach(l, true, 12, 12, melee, false, true) == StandPullReach::WalkBack);
     CHECK(LeashReach(l, true, 12, 18, melee, true) == StandPullReach::Free);
+    // r5 review: the cut-off is the reach of the member's edge point (1 yd inside the edge), not of the edge: with a 1.5 yd
+    // reach a unit 10.8 yd out is not reachable from the 9 yd point and is gone for, one 10.4 yd out is. Fail-before:
+    // the 11 yd cut-off held melee 2 yd short of the first.
+    CHECK(LeashReach(l, true, 12, 10.8f, 1.5f, false, true) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 12, 10.4f, 1.5f, false, true) == StandPullReach::WalkBack);
     // M1: the tank dead or out of the fight: nothing held.
     CHECK(LeashReach(l, false, 0, 40, spell, false, false, false) == StandPullReach::Free);
     CHECK(LeashReach(l, true, 12, 22, melee, false, false, false) == StandPullReach::Free);

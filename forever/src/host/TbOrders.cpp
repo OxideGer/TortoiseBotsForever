@@ -461,6 +461,23 @@ void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     float wx = 0.0f, wy = 0.0f, wz = 0.0f;
     if (!bot || !ai || !ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
         return;
+    // A healer keeps its spot while it casts, and is not sent where it could not reach or see the tank (the heal reach walks it
+    // to the tank; a walk back and a walk in every three seconds would be no healing at all).
+    if (PlayerbotAI::IsHeal(bot, true))
+    {
+        if (bot->IsNonMeleeSpellCast(false, false, true))
+            return;
+        run::RunRec* const runRec = RunOf(bot);
+        Player* const tank = runRec ? ObjectAccessor::FindPlayer(runRec->leader) : nullptr;
+        if (tank && tank->IsInWorld() && tank->IsAlive() && tank->GetMap() == bot->GetMap())
+        {
+            float const h = 2.0f;   // eye height, the stand checks' own line
+            float const dx = wx - tank->GetPositionX(), dy = wy - tank->GetPositionY(), dz = wz - tank->GetPositionZ();
+            if (std::sqrt(dx * dx + dy * dy + dz * dz) > ai->GetRange("spell") - 2.0f ||
+                !IsInLineOfSightCompat(tank->GetMap(), wx, wy, wz + h, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ() + h))
+                return;
+        }
+    }
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }

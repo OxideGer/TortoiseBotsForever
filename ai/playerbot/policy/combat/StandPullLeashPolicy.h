@@ -87,6 +87,14 @@ namespace ai
 
     constexpr float kStandPullEdgeMarginYd = 1.0f; // a walk back ends this far inside the edge; past it by this, walk back
 
+    // Whether a unit at `target` yd from the stand can be reached from the member's edge point (kStandPullEdgeMarginYd inside
+    // the edge, where every leash walk ends): the unit within the reach of that point, not of the edge itself (r5 review: a
+    // unit between the two left melee holding 1 yd short of it).
+    inline bool StandPullReachableFromEdge(float limit, float reachYd, float target)
+    {
+        return target <= limit - kStandPullEdgeMarginYd + reachYd;
+    }
+
     // The member's reach toward a hostile under the leash.
     // Free: the reach moves as before (the core's chase, unbounded). Only for: no leash, the tank dead or out of the
     // fight, a target attacking the party, melee on the tank's own target, and a target standing inside the leash.
@@ -111,7 +119,7 @@ namespace ai
         float const limit = defence && r.melee ? kStandPullChaseYd : StandPullLeashLimitYd(l, r.melee);
         float const bot = StandPullLeashDistance(r.bx, r.by, r.bz, l.x, l.y, l.z);
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
-        if (defence && target > limit + r.reachYd)
+        if (defence && !StandPullReachableFromEdge(limit, r.reachYd, target))
             return StandPullReach::Free;
         if (target <= limit)
             return StandPullReach::Free;
@@ -123,7 +131,7 @@ namespace ai
             wz = l.z + (r.bz - l.z) * k;
             return StandPullReach::WalkBack;
         }
-        bool const goes = (r.melee && l.fightMs >= kStandPullComeMs) || target <= limit + r.reachYd;
+        bool const goes = (r.melee && l.fightMs >= kStandPullComeMs) || StandPullReachableFromEdge(limit, r.reachYd, target);
         if (!goes)
             return StandPullReach::Hold;
         float const k = (limit - kStandPullEdgeMarginYd) / target;
@@ -159,7 +167,7 @@ namespace ai
         float const bot = StandPullLeashDistance(r.bx, r.by, r.bz, l.x, l.y, l.z);
         if (bot <= limit + kStandPullEdgeMarginYd)
             return false;
-        if (defence && StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z) > limit + r.reachYd)
+        if (defence && !StandPullReachableFromEdge(limit, r.reachYd, StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z)))
             return false;
         float const k = (limit - kStandPullEdgeMarginYd) / bot;
         wx = l.x + (r.bx - l.x) * k;
