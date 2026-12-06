@@ -44,6 +44,17 @@ int main()
     CHECK(!CancelledChildDeposits(OrderState::Working, OrderReason::None, 0, 4, 0, 0));
     CHECK(!CancelledChildDeposits(OrderState::Waiting, OrderReason::NeedItems, 0, 4, 0, 4));
 
+    // A cancelled delivery keeps running after a second cancel, and it owns
+    // the bot until the bags are empty.
+    CHECK(CancelledDeliveryRuns(true, OrderState::Delivering));
+    CHECK(!CancelledDeliveryRuns(false, OrderState::Delivering));
+    CHECK(!CancelledDeliveryRuns(true, OrderState::Working));
+    CHECK(!CancelledDeliveryRuns(true, OrderState::Cant));
+    // The hand-over ends on empty bags, not on reaching the cancelled quota.
+    CHECK(CancelledDeliveryDone(0));
+    CHECK(!CancelledDeliveryDone(1));
+    CHECK(!CancelledDeliveryDone(10));
+
     if (failures == 0)
         std::printf("test_guild_order_cancel_deposit_policy ok\n");
     return failures ? 1 : 0;

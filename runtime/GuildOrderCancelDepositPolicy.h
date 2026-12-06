@@ -37,5 +37,22 @@ inline bool CancelledChildDeposits(OrderState state, OrderReason reason, uint32_
     return bagCount != 0;
 }
 
+// A cancelled row whose stock is still being handed over is not a free bot:
+// its delivery owns the work and the travel target until the bags are empty.
+// The row keeps cancelled set, so the order list does not show it as a new
+// order, but the tick and the pool must still let it run.
+inline bool CancelledDeliveryRuns(bool cancelled, OrderState state)
+{
+    return cancelled && state == OrderState::Delivering;
+}
+
+// The cancelled row's final delivery is over with the items it carried: the
+// cancelled quota is gone, so `delivered < amount` is never a reason to go
+// back to work. The row is removed instead of parked as a finished order.
+inline bool CancelledDeliveryDone(uint32_t carriedBags)
+{
+    return carriedBags == 0;
+}
+
 } // namespace GuildOrders
 } // namespace TortoiseBots
