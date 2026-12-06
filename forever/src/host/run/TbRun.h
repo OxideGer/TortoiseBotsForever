@@ -143,6 +143,7 @@ struct RunRec
     // to explain bots leaving the instance.
     std::set<std::string> offPlanSeen;
     size_t wadeLoggedStep = size_t(-1);          // the step whose wet wade hop was logged (one line per wet hop, not per order)
+    size_t swimLoggedStep = size_t(-1);          // the step whose swum route or refusal named the liquid it read (one line per step)
     // A revived member still walking back that is stuck on its way (in water or not): its distance to the lead when the stall window opened and
     // since when (ReviveWaterPolicy.h), so the run can put it beside the lead instead of waiting for the regroup's gather pause.
     std::map<ObjectGuid, ai::revwater::Watch> reviveStuck;
