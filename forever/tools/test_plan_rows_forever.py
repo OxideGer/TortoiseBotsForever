@@ -954,8 +954,8 @@ def test_dire_maul_east_camp_fix():
             errors.append(f'a treant 11462 is {min(near(11462)):.1f} yd from the opening pull, inside 37.5')
 
     # 2. The new pull rows: their units inside the radius, no other row's unit inside it, stands 19-25 yd off.
-    camps = {(0, 'pull group 49'): True, (1, 'pull group 29'): False, (1, 'pull group 28'): True,
-             (1, 'pull group 27'): False, (1, 'pull group 26'): True}
+    camps = {(0, 'pull group 44'): True, (0, 'pull group 49'): True, (1, 'pull group 29'): False,
+             (1, 'pull group 28'): True, (1, 'pull group 27'): False, (1, 'pull group 26'): True}
     keys = {}
     for (leg, comment), staged in camps.items():
         key = named(leg, comment)
@@ -987,6 +987,13 @@ def test_dire_maul_east_camp_fix():
             other = min((math.dist(pos(stand), pos(u)) for u in later), default=float('inf'))
             if other <= 30.0:
                 errors.append(f'leg {leg} {comment}: the stand is {other:.1f} yd from the next live pack')
+    if len(T['ai_dungeon_step'][1]) != 360:
+        errors.append(f'{DME_CAMP_FIX} has {len(T["ai_dungeon_step"][1])} step rows, want 360')
+    if len(units) != 278:
+        errors.append(f'{DME_CAMP_FIX} has {len(units)} unit rows, want 278')
+    camp44 = keys.get((0, 'pull group 44'))
+    if camp44 is not None and sorted(int(u['entry']) for u in by_step[camp44]) != [11452, 11452, 11453]:
+        errors.append('pull group 44 is not 11452 x2 + 11453')
     camp0 = keys.get((0, 'pull group 49'))
     if camp0 is not None:
         want = sorted([11454, 11455, 11456])
