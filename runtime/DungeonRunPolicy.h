@@ -23937,6 +23937,16 @@ inline std::string HoldObjectRead(const Facts& f, const PlanStep& s)
     return "object " + std::to_string(s.entry) + " reads " + std::to_string(f.objectState) + " " + word(f.objectState) +
         ", waits for " + std::to_string(s.param) + " " + word(static_cast<int>(s.param));
 }
+// A data hold's value is reached: it reads `param`, or with kPlanFlagDoneDataAtLeast `param` or more (a phase counter the
+// script only raises: a run sent back to the hold after the event passed its phase must not wait for the value again).
+inline bool HoldDataReached(const PlanStep& s, long long data)
+{
+    if (data < 0)
+        return false;
+    if (s.flags & ai::kPlanFlagDoneDataAtLeast)
+        return data >= static_cast<long long>(s.param);
+    return data == static_cast<long long>(s.param);
+}
 // The hold's done condition from what the glue reads on every tick, with the
 // spot in sight or not, in a fight, a regroup or a pause too (instance data is
 // map-wide; the object counts when it is within the lead bot's reach). Uldaman
@@ -23950,8 +23960,9 @@ inline std::string HoldDoneNote(const PlanStep& s, const Facts& f)
         return std::string();
     if (s.flags & ai::kPlanFlagDoneData)
     {
-        if (f.eventData >= 0 && f.eventData == static_cast<long long>(s.param))
-            return "event done: data " + std::to_string(s.entry) + " reads " + std::to_string(s.param);
+        if (f.eventData >= 0 && HoldDataReached(s, f.eventData))
+            return "event done: data " + std::to_string(s.entry) + " reads " + std::to_string(f.eventData) +
+                (f.eventData == static_cast<long long>(s.param) ? std::string() : " (past " + std::to_string(s.param) + ")");
     }
     else if ((s.flags & ai::kPlanFlagDoneObject) && f.objectState == static_cast<int>(s.param))
         return "event done: object " + std::to_string(s.entry) + " is in state " + std::to_string(s.param);
@@ -24165,9 +24176,10 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             Pause(r, "event: the lead bot's map has no instance data to read (" + data + ")");
             return;
         }
-        if (f.eventData == static_cast<long long>(s.param))
+        if (HoldDataReached(s, f.eventData))
         {
-            NextStep(r, "event done: " + data + " reads " + std::to_string(s.param) + tail);
+            NextStep(r, "event done: " + data + " reads " + std::to_string(f.eventData) +
+                (f.eventData == static_cast<long long>(s.param) ? std::string() : " (past " + std::to_string(s.param) + ")") + tail);
             return;
         }
         if (s.flags & ai::kPlanFlagEncounter)
