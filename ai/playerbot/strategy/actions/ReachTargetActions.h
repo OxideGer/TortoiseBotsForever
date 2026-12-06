@@ -31,9 +31,10 @@ namespace ai
 {
     bool PatchwerkDpsOpeningHold(PlayerbotAI* ai);
     // #945: the stand-pull leash (StandPullLeashPolicy.h) on this member's reach toward a hostile, in the fight a
-    // stand-pull row's pullback from the stand opened (the tank is never leashed). 0: the reach walks as before; 1: it
-    // issues no walk this tick (nothing is stopped); 2: walk back to (wx, wy, wz), the leash's edge toward the stand (at
-    // most once per kStandPullWalkBackMs a member; held in between).
+    // stand-pull row's pullback from the stand opened (the tank is never leashed). 0: the reach moves as before; 1: it
+    // issues no walk this tick (only its own chase of this target is ended); 2: a point move to (wx, wy, wz) on the
+    // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
+    // in between).
     int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
 
     class ReachTargetAction : public MovementAction, public Qualified

@@ -36980,15 +36980,20 @@ static void TestStandPullLeashReach()
     ai::StandPullLeash l;
     l.on = true;
     float const spell = 30.0f, melee = 5.0f;
-    // A caster on the stand casts on the room's unit 22 yd out (in range from inside): its walk is let go (and stops at
-    // the edge); at the edge every reach further in is held, one back toward the stand is not.
-    CHECK(LeashReach(l, false, 0, 22, spell) == StandPullReach::Free);
-    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
-    CHECK(LeashReach(l, false, 6.5f, 3, spell) == StandPullReach::Free);
-    CHECK(LeashReach(l, false, 0, 40, spell) == StandPullReach::Hold); // out of range from anywhere inside, not attacking
-    // M2: a member past the edge is walked back to it (1 yd inside, on its line to the stand), not stopped. Fail-before
-    // (bdc25d856): the hook stopped it where it stood every tick.
     float wx = 0.0f;
+    // r3: a caster on the stand going for the room's unit 22 yd out (in range from inside, out of sight) gets a bounded
+    // point move to the edge toward it (5 yd out, 1 yd inside the 6 yd edge), never the core's chase, which follows a
+    // fleeing unit out. Fail-before (33c1c5832): Free (an unbounded chase).
+    CHECK(LeashReach(l, false, 0, 22, spell, false, false, true, &wx) == StandPullReach::EdgeMove);
+    CHECK(wx == ai::kStandPullHoldYd - ai::kStandPullEdgeMarginYd);
+    // ... on its edge point already: held (no walk), its chase of the target ended by the caller.
+    CHECK(LeashReach(l, false, 5, 22, spell) == StandPullReach::Hold);
+    // r3: at the edge with the target farther out: Hold (the chase of this target is ended). Fail-before (33c1c5832):
+    // the same verdict left the chase running.
+    CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);
+    CHECK(LeashReach(l, false, 6.5f, 3, spell) == StandPullReach::Free); // a target inside the leash
+    CHECK(LeashReach(l, false, 0, 40, spell) == StandPullReach::Hold);  // out of range from anywhere inside
+    // M2: a member past the edge is walked back to it (1 yd inside, on its line to the stand), not stopped.
     CHECK(LeashReach(l, false, 12, 22, spell, false, false, true, &wx) == StandPullReach::WalkBack);
     CHECK(wx == ai::kStandPullHoldYd - ai::kStandPullEdgeMarginYd);
     // M1: a caster mob attacking the healer from 34 yd is reached (34 > 6 + 26 yd spell distance): never held.
@@ -37000,15 +37005,18 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, true, 12, 22, melee, false, false, false) == StandPullReach::Free);
     // Melee wait on the stand for the pack: a unit 22 yd out is held, one at the stand's edge is not ...
     CHECK(LeashReach(l, true, 0, 22, melee) == StandPullReach::Hold);
-    CHECK(LeashReach(l, true, 0, 9, melee) == StandPullReach::Free);
-    // ... M3: but the tank's own target 20 yd from the stand they reach, wherever the tank holds it.
+    CHECK(LeashReach(l, true, 0, 9, melee, false, false, true, &wx) == StandPullReach::EdgeMove && wx == 5.0f);
+    CHECK(LeashReach(l, true, 0, 4, melee) == StandPullReach::Free);
+    // ... M3: but the tank's own target 20 yd from the stand they reach (an unbounded chase), wherever the tank holds it.
     CHECK(LeashReach(l, true, 0, 20, melee, false, true) == StandPullReach::Free);
     CHECK(LeashReach(l, true, 14, 20, melee, false, true) == StandPullReach::Free);
     CHECK(LeashReach(l, false, 6.5f, 20, spell, false, true) == StandPullReach::Hold); // casters shoot it from the stand
-    // The unit never came: after kStandPullComeMs melee step toward it, never past kStandPullChaseYd; casters still not.
+    // The unit never came: after kStandPullComeMs melee step toward it to the 10 yd edge (a point move, 9 yd out);
+    // casters still not.
     l.fightMs = ai::kStandPullComeMs;
-    CHECK(LeashReach(l, true, 0, 22, melee) == StandPullReach::Free);
-    CHECK(LeashReach(l, true, 8, 22, melee) == StandPullReach::Free);
+    CHECK(LeashReach(l, true, 0, 22, melee, false, false, true, &wx) == StandPullReach::EdgeMove);
+    CHECK(wx == ai::kStandPullChaseYd - ai::kStandPullEdgeMarginYd);
+    CHECK(LeashReach(l, true, 9.5f, 22, melee) == StandPullReach::Hold);
     CHECK(LeashReach(l, true, 10.5f, 22, melee) == StandPullReach::Hold);
     CHECK(LeashReach(l, true, 12, 22, melee) == StandPullReach::WalkBack);
     CHECK(LeashReach(l, false, 6.5f, 22, spell) == StandPullReach::Hold);

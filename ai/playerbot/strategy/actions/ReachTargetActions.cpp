@@ -2,6 +2,7 @@
 #include "ReachTargetActions.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
 #include "host/TbGuidKey.h"
+#include "MotionMaster.h"
 #include "host/run/TbRunPlan.h"
 #include <unordered_map>
 
@@ -36,24 +37,30 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     Unit* const victim = target->GetVictim();
     Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
     facts.targetHitsParty = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
-    switch (StandPullLeashReach(leash, facts, wx, wy, wz))
+    StandPullReach const verdict = StandPullLeashReach(leash, facts, wx, wy, wz);
+    if (verdict == StandPullReach::Free)
+        return 0;
+    // Held, walked to the edge or walked back: a chase of THIS target under way ends first (the core's chase follows a
+    // fleeing or evading unit past the edge). Only that chase: a dodge, a follow or a run walk is left alone.
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
     {
-        case StandPullReach::Free:
-            return 0;
-        case StandPullReach::Hold:
-            return 1;
-        case StandPullReach::WalkBack:
-            break;
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
     }
-    // One walk back per member per kStandPullWalkBackMs (the map's own thread owns its bots: one table per thread).
-    thread_local std::unordered_map<uint64, uint32> lastWalkBack;
+    if (verdict == StandPullReach::Hold)
+        return 1;
+    // A point move (to the edge toward the target, or back to it): one per member per kStandPullWalkBackMs (the map's
+    // own thread owns its bots: one table per thread), held in between.
+    thread_local std::unordered_map<uint64, uint32> lastMove;
     uint32 const now = WorldTimer::getMSTime();
     uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
-    auto const last = lastWalkBack.find(key);
-    if (last != lastWalkBack.end() && now - last->second < kStandPullWalkBackMs)
+    auto const last = lastMove.find(key);
+    if (last != lastMove.end() && now - last->second < kStandPullWalkBackMs)
         return 1;
-    if (lastWalkBack.size() > 4096)
-        lastWalkBack.clear();
-    lastWalkBack[key] = now;
+    if (lastMove.size() > 4096)
+        lastMove.clear();
+    lastMove[key] = now;
     return 2;
 }
