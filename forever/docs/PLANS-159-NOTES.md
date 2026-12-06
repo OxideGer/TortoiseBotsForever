@@ -264,10 +264,7 @@ crew (the freed crew stands at 1883-1891 1263-1273): five deaths with the killer
 60 s into the wave. Both holds (leg 12 seq 17 and leg 13 seq 0) now stand on the dais' foot at (1887 1284 43.7), on the navmesh, 10 yd
 behind the arrival points and behind the crew, with radius 14: the circle ends at the landing (y 1270), so no unit on the ramp is read
 or pulled. `2026_12_07_01_tortoisebots_plan_zulfarrak_stairs_event.sql`; `test_zulfarrak_stairs_event` holds the rows to it and
-`forever/data/zulfarrak-mesh-points.tsv` lists the spot. The 6.7 minute `holding the spot` of zf-4 after the wipe: the hold ends on data 1
-reading 7, the script raises it only when every unit of the wave is dead, and a hold reads only the units inside its radius, so a unit
-that went home to the foot of the stairs (the killers 7789 and 7788 were not among the four kills after the revive) keeps the wave
-open while nothing is in sight. Not fixed by data; a wipe's follow-up, open until a live run shows whether wave 1 is survivable now.
+`forever/data/zulfarrak-mesh-points.tsv` lists the spot. The 6.7 minute `holding the spot` of zf-4 after the wipe: the hold ends on data 1 reading 7, the script raises it only when every unit of the wave is dead, and a hold read only the units inside its radius, so a unit that went home to the foot of the stairs (the killers 7789 and 7788 were not among the four kills after the revive) kept the wave open while nothing was in sight. The run leader now reads a phase-counter data hold with unit entries (flag 2097152) out to 30 yd, idle-pulls only inside the radius, and pulls a unit beyond it once the data has stood still for 120 s (`HoldSweeps`, `kHoldSweepMs`; the clock starts again when the data rises), and the hold's guard reaches 30 yd too. Open until a live run shows whether wave 1 is survivable now.
 
 ## 6. The protection warrior's shield (kits)
 

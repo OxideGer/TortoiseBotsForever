@@ -1723,6 +1723,113 @@ static void TestPausedHoldDoneLeavesADoorHold()
     CHECK(r.state == State::Paused && r.doorPaused && r.step == 1);
 }
 
+// TBF #977: Zul'Farrak's pyramid hold stands on the dais with radius 14 (data 1 reads 7 or more, the five wave entries). The
+// hold reads out to 30 yd (HoldReadRadius): a unit inside the radius is idle-pulled after 10 s as before, a unit beyond it
+// (a straggler, a unit gone home, units fighting the freed crew) only after the data stood still for 120 s.
+static PlanStep ZfDaisHold()
+{
+    PlanStep s = ZfPyramidWaveHold(true);
+    s.param = 7;
+    s.timeoutS = 600;
+    s.radius = 14.0f;
+    CHECK(ai::NormalizePlanStep(s) == PlanStepRefusal::None);
+    return s;
+}
+
+// A hold run on its spot with one awake wave unit `yd` east of it; returns the tick of the first order (-1: none in `ticks`).
+static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1)
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, yd, 0, true)};
+    for (int i = 0; i < ticks; ++i)
+    {
+        if (dataAtTick60 >= 0 && i == 60)
+            f.eventData = dataAtTick60;
+        f.units[0].distLead = yd;
+        if (!Tick(r, f).empty())
+            return i;
+        if (r.state != State::Running || r.step != 1)
+            return -2;
+    }
+    return -1;
+}
+
+static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
+{
+    CHECK(HoldReadRadius(ZfDaisHold()) == 30.0f && HoldSweeps(ZfDaisHold()));
+    CHECK(HoldReadRadius(ArchaedasHold(14.0f)) == 14.0f && !HoldSweeps(ArchaedasHold(14.0f)));
+    CHECK(!HoldSweeps(ZfPyramidWaveHold(false)) && HoldReadRadius(ZfPyramidWaveHold(false)) == 30.0f);
+    PlanStep narrowExact = ZfPyramidWaveHold(false);
+    narrowExact.radius = 14.0f;
+    CHECK(HoldReadRadius(narrowExact) == 14.0f);
+    // A unit inside the radius: pulled after the idle 10 s.
+    int const near = FirstOrderTick(10.0f, 40);
+    CHECK(near >= 8 && near <= 14);
+    // A straggler at 25 yd with the data flat: nothing for 119 s, the pull at 120 s.
+    CHECK(FirstOrderTick(25.0f, 119) == -1);
+    int const far = FirstOrderTick(25.0f, 200);
+    CHECK(far >= 118 && far <= 123);
+    // The same unit while the data rises every minute: the sweep clock starts again, nothing is pulled in 179 s.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.units = {Unit(7787, 25.0f, 0, true)};
+    f.units[0].distLead = 25.0f;
+    for (int i = 0; i < 179; ++i)
+    {
+        f.eventData = 4 + (i / 60); // 4, 5, 6 (7 would end the hold)
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+}
+
+// The hold's guard reads out to 30 yd too (HoldGuardTarget): a mob on a party bot 20 yd from a radius-14 spot (the wave at
+// the landing, the freed crew beside it) is picked up; one 35 yd off stays out of the hold; a hold without entries keeps its radius.
+static void TestHoldGuardsAUnitOnTheCrewBeyondTheRadius()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    Tick(r, f);
+    CHECK(r.phase == Phase::Hold && r.eventOn);
+    UnitFact hitter = Unit(7787, 20.0f, 0, true);
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.distLead = 12.0f;
+    hitter.distSpot = 20.0f;
+    f.partyAttackers = {hitter};
+    CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
+    f.partyAttackers[0].distSpot = 35.0f;
+    CHECK(HoldGuardTarget(r, f) == nullptr);
+    // A units hold of radius 14 (no data flag, no sweep) keeps the guard in its radius.
+    DungeonPlan keepers;
+    PlanStep keeperHold = ArchaedasHold(14.0f);
+    keepers.steps = {Move(-30), keeperHold, DoorWait()};
+    Run k = Start(&keepers, 1);
+    Facts g = Party();
+    g.leadIsTank = true;
+    g.leadStaying = true;
+    g.units = {Unit(2748, 20.0f, 0, true)};
+    Tick(k, g);
+    UnitFact h2 = hitter;
+    h2.distSpot = 20.0f;
+    g.partyAttackers = {h2};
+    CHECK(k.phase == Phase::Hold && HoldGuardTarget(k, g) == nullptr);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -1764,6 +1871,8 @@ int main()
     TestCrystalHoldDoneWhenActive();
     TestUnitsHoldNotesCarryNoObjectRead();
     TestPausedHoldDoneLeavesADoorHold();
+    TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill();
+    TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;
 }

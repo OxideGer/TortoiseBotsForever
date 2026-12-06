@@ -1094,6 +1094,19 @@ def test_zulfarrak_stairs_event():
             problems.append(f'{name} is unchanged')
     if len(spots) > 1:
         problems.append(f'the two event holds stand on different spots: {sorted(spots)}')
+    # The run leader reads these holds out to 30 yd and pulls a unit beyond the radius after the data stood still for
+    # kHoldSweepMs (HoldSweeps): the row that waits for wave 3 must not time out before a sweep could run and fight.
+    header = open(os.path.join(os.path.dirname(ROOT), 'runtime', 'DungeonRunPolicy.h'), encoding='utf-8').read()
+    m = re.search(r"constexpr std::uint32_t kHoldSweepMs = (\d+);", header)
+    if not m:
+        problems.append('runtime/DungeonRunPolicy.h has no kHoldSweepMs (the straggler sweep of the data holds)')
+    else:
+        sweep_s = int(m.group(1)) // 1000
+        wave = rows[(13, 0)]
+        if int(wave['timeout_s']) < 2 * sweep_s:
+            problems.append(f'leg 13 seq 0 times out after {wave["timeout_s"]} s, under twice the {sweep_s} s straggler sweep')
+        if not str(wave['entries']).strip():
+            problems.append('leg 13 seq 0 lists no wave units: the sweep needs the hold\'s entries')
     return problems
 
 

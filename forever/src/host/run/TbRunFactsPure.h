@@ -1462,13 +1462,16 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
 {
     using namespace DungeonRun;
     bool const npc = f.eventNpcGuid != 0 && f.eventNpcAlive;
+    // A data hold with entries reads out to kHoldReadYd even with a smaller radius (HoldReadRadius): the policy fights and
+    // idle-pulls inside the radius and sweeps the rest after the data stood still.
+    float const readYd = HoldReadRadius(step);
     for (CreatureObs const& c : creatures)
     {
         bool const onNpc = npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius;
         // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
         // both centers): it keeps the hold open, not just the row's units around the spot or of the NPC.
         bool const attacker = npc && c.victim == f.eventNpcGuid;
-        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius && !onNpc && !attacker)
+        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > readYd && !onNpc && !attacker)
             continue;
         if (!c.alive)
         {
@@ -1991,7 +1994,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // awake event units even when instance data decides when the hold ends.
             if (byObject || (byData && step->entries.empty()))
                 break;
-            float range = std::min(toPoint + step->radius + kPatrolSeeYd, 2.0f * kSeeYd);
+            float const holdReadYd = DungeonRun::HoldReadRadius(*step);
+            float range = std::min(toPoint + holdReadYd + kPatrolSeeYd, 2.0f * kSeeYd);
             // An escort hold's units count around the spot OR around the NPC (ReadHoldUnits): the one scan centered on
             // the lead bot has to reach both, or a wave unit left at the spot (a pet pull) is out of the scan once the
             // party followed him away, and an empty list would end the hold as if the wave were dead.
@@ -2024,7 +2028,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             float const npcReach = (step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && f.eventNpcAlive
                 ? Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) + step->radius
                 : 0.0f;
-            f.holdUnitsRead = range + 0.01f >= npcReach && range + 0.01f >= toPoint + step->radius;
+            f.holdUnitsRead = range + 0.01f >= npcReach && range + 0.01f >= toPoint + holdReadYd;
             break;
         }
         default:

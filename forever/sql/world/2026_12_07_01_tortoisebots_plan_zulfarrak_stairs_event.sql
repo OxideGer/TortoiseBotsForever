@@ -15,10 +15,12 @@
 -- landing 10.1 yd long. Both holds get the same spot, so the party does not walk to the landing and back between them.
 --
 -- The 6.7 minute hold of zf-4 (step 257 after the wipe): the done condition is the script's data 1 reading 7 (wave 3), and
--- it is raised only when every unit of the wave is dead. A hold reads only the units inside its radius, so a unit that left
+-- it is raised only when every unit of the wave is dead. A hold read only the units inside its radius, so a unit that left
 -- the fight and went home to the foot of the stairs (the two killers 7789 and 7788 were not among the four kills of the
--- fight after the revive) keeps the wave open and the data at 3 or 5 while nothing is in sight. That is a wipe's follow-up; the
--- fix here is no wipe in wave 1. The timeout of the row stays 600 s.
+-- fight after the revive) kept the wave open and the data at 3 or 5 while nothing was in sight. The run leader now reads a
+-- phase-counter data hold (flag 2097152 with unit entries) out to 30 yd, idle-pulls only inside the radius, and pulls a unit
+-- beyond it once the data has stood still for 120 s (HoldSweeps, kHoldSweepMs). Leg 13 seq 0's 600 s ceiling is kept, five
+-- sweeps long; test_zulfarrak_stairs_event holds it to at least twice the sweep.
 --
 -- Idempotent: two UPDATEs of the plan's own rows (seq numbers do not move).
 -- Never edit this file once applied; add a newer migration.

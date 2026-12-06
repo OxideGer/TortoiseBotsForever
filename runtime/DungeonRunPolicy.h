@@ -836,6 +836,13 @@ constexpr float kHoldReturnYd = 8.0f;             // out of a fight, a lead bot 
 constexpr float kHoldFollowRangedYd = 30.0f;
 constexpr std::uint32_t kHoldFollowTicks = 2;
 constexpr std::uint32_t kHoldIdlePullMs = 10000;  // an awake event unit that has not come for this long is pulled
+// A phase-counter data hold with unit entries (HoldSweeps: Zul'Farrak's pyramid waves) reads its units out to kHoldReadYd of its spot even when its radius
+// is smaller: the radius is where the party fights and idle-pulls (a unit inside it is pulled after kHoldIdlePullMs), the read
+// is what the hold can see. A unit beyond the radius (a straggler, a unit that left the fight for home, units fighting the freed
+// crew 18-21 yd off the spot) is pulled only after the data has stood still for kHoldSweepMs (Run::holdSweepMs; it starts again
+// when the data rises), so the party is never walked down the ramp into a wave that is still coming (TBF #977).
+constexpr float kHoldReadYd = 30.0f;
+constexpr std::uint32_t kHoldSweepMs = 120000;
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
@@ -4183,6 +4190,8 @@ struct Run
     std::size_t leadBackResumedStep = static_cast<std::size_t>(-1); // the step that has used its one lead-back self-resume (ResetStep keeps it)
     std::size_t playerHoldResumedStep = static_cast<std::size_t>(-1); // the step that has used its one player-hold self-resume (ResetStep keeps it)
     std::uint32_t eventIdleMs = 0; // out of a fight with an awake event unit standing
+    std::uint32_t holdSweepMs = 0; // a data hold with entries: how long its data has stood still (kHoldSweepMs: a unit beyond the radius is then pulled)
+    long long holdSweepData = -1;  // ... and the data it stood still at
     std::uint32_t eventUp = 0, eventDown = 0, eventTotal = 0; // the event's units now: awake, dead, all seen
     // Run-wide counts for the report.
     std::uint32_t wipes = 0;     // the whole party dead, counted once each time
@@ -5370,6 +5379,8 @@ inline void ResetStep(Run& r)
     r.unitsResetMs = 0;
     r.holdArrived = false;
     r.eventIdleMs = 0;
+    r.holdSweepMs = 0;
+    r.holdSweepData = -1;
     r.eventUp = r.eventDown = r.eventTotal = 0;
     r.holdStands.clear();
     r.holdPlaced = false;
@@ -23611,6 +23622,25 @@ inline bool HoldDoneWhilePaused(Run& r, const Facts& f)
     return true;
 }
 
+// Whether `s` is such a hold: a data hold with unit entries whose data is a phase counter the script only raises
+// (kPlanFlagDoneDataAtLeast). An encounter hold's data is a state that stands still through a long fight, and a hold
+// that waits for an exact value keeps the radius it has.
+inline bool HoldSweeps(const ai::PlanStep& s)
+{
+    return s.kind == ai::PlanStepKind::Hold && (s.flags & ai::kPlanFlagDoneData) != 0 &&
+        (s.flags & ai::kPlanFlagDoneDataAtLeast) != 0 && !s.entries.empty();
+}
+// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and the one it fights and guards in.
+inline float HoldReadRadius(const ai::PlanStep& s)
+{
+    return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
+}
+// Whether the unit stands within the radius of the hold's spot (a unit beyond it is the sweep's).
+inline bool HoldUnitInside(const ai::PlanStep& s, const UnitFact& u)
+{
+    return ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius;
+}
+
 // The places of the party on a hold spot (kHoldBehindYd): every living ranged
 // bot (a healer too) but the lead bot, in a row kHoldBehindYd behind the spot
 // on the side away from the event's mobs (the middle of its named mobs, the
@@ -24018,7 +24048,31 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                     break;
                 }
     }
-    if (!idle)
+    if (!idle && HoldSweeps(s))
+    {
+        // The data hold's units are read out to kHoldReadYd (HoldReadRadius): the idle pull takes only a unit inside the radius.
+        // A unit beyond it waits for the sweep: kHoldSweepMs with the data unchanged (it starts again when the data rises).
+        if (f.eventData != r.holdSweepData)
+        {
+            r.holdSweepData = f.eventData;
+            r.holdSweepMs = 0;
+        }
+        else
+            r.holdSweepMs += dt;
+        std::vector<UnitFact> inside;
+        for (const UnitFact& u : f.units)
+            if (HoldUnitInside(s, u))
+                inside.push_back(u);
+        const UnitFact* const near = PickPull(r, inside, 0);
+        if (near)
+            idle = StepUnit(f, near->guid);
+        else if (r.holdSweepMs >= kHoldSweepMs)
+        {
+            idle = PickPull(r, f.units, 0);
+            hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
+        }
+    }
+    else if (!idle)
         idle = PickPull(r, f.units, 0);
     r.eventIdleMs = idle ? r.eventIdleMs + dt : 0;
     if (idle && (hurry || r.eventIdleMs >= kHoldIdlePullMs))
@@ -25276,7 +25330,9 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // by the old point's radius: the places are around the NPC now.
     bool const npcAnchor = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
         ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
-    return GuardPick(f, npcAnchor ? 0.0f : s->radius, nullptr, &r);
+    // A data hold with unit entries (HoldSweeps) reads and guards out to kHoldReadYd: a mob on a party bot 18-21 yd from the spot
+    // (a hold of radius 14 on Zul'Farrak's dais, the wave fighting Bly's crew at the landing) is the tank's to take off it.
+    return GuardPick(f, npcAnchor ? 0.0f : HoldReadRadius(*s), nullptr, &r);
 }
 
 // The tank on "stay" on the hold spot does not fight at all: an attack
@@ -25298,11 +25354,15 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
 // rule sent it A, B, A every 2 s.
 inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
 {
-    if (!(f.leadStaying || r.holdUnstayed) || !InHoldArea(r, f))
+    const PlanStep* const hold = InHoldArea(r, f);
+    if (!(f.leadStaying || r.holdUnstayed) || !hold)
         return nullptr;
-    auto const awake = [](const UnitFact& u)
+    // The units a data hold reads beyond its radius (HoldSweeps) are the sweep's: the tank is not sent at them from the spot.
+    bool const sweeps = HoldSweeps(*hold);
+    auto const awake = [hold, sweeps](const UnitFact& u)
     {
-        return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd;
+        return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd &&
+            (!sweeps || HoldUnitInside(*hold, u));
     };
     bool holding = f.leadHit;
     for (const UnitFact& u : f.units)
