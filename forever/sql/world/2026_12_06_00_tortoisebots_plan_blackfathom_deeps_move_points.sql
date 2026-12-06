@@ -13,15 +13,18 @@
 --     line; clearances 30.2 and 27.1 yd to 4813 and 4814, which need 27 and 27.
 --
 -- Each UPDATE also matches the row's current point (the float columns compared with a small
--- tolerance), so it moves these two swim points only and leaves a plan without them alone
--- (the module's own Blackfathom plan carries different rows at these seqs).
+-- tolerance) and its swim bit, so it moves these two swim points only and leaves a plan
+-- without them, or with either row's flag cleared, alone (the module's own Blackfathom plan
+-- carries different rows at these seqs).
 -- Idempotent: a second run matches nothing.
 -- Never edit this file once applied; add a newer migration.
 
 UPDATE `ai_dungeon_step` SET `x` = -704.014, `y` = -88.403, `z` = -36.327
 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 28 AND `kind` = 'move'
-  AND ABS(`x` + 714.400) < 0.001 AND ABS(`y` + 112.533) < 0.001 AND ABS(`z` + 35.698) < 0.001;
+  AND ABS(`x` + 714.400) < 0.001 AND ABS(`y` + 112.533) < 0.001 AND ABS(`z` + 35.698) < 0.001
+  AND (`flags` & 524288) <> 0;
 
 UPDATE `ai_dungeon_step` SET `x` = -770.767, `y` = -107.873, `z` = -35.499
 WHERE `plan` = 'blackfathom_deeps' AND `leg` = 2 AND `seq` = 75 AND `kind` = 'move'
-  AND ABS(`x` + 788.267) < 0.001 AND ABS(`y` + 103.200) < 0.001 AND ABS(`z` + 35.698) < 0.001;
+  AND ABS(`x` + 788.267) < 0.001 AND ABS(`y` + 103.200) < 0.001 AND ABS(`z` + 35.698) < 0.001
+  AND (`flags` & 524288) <> 0;

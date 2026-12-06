@@ -28,7 +28,7 @@ UPDATE_RE = re.compile(
     r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+)\s+"
     r"WHERE `plan` = '([a-z_]+)' AND `leg` = (\d+) AND `seq` = (\d+) AND `kind` = '([a-z_]+)'\s+"
     r"AND ABS\(`x` \+ ([-\d.]+)\) < 0\.001 AND ABS\(`y` \+ ([-\d.]+)\) < 0\.001 "
-    r"AND ABS\(`z` \+ ([-\d.]+)\) < 0\.001;",
+    r"AND ABS\(`z` \+ ([-\d.]+)\) < 0\.001\s+AND \(`flags` & 524288\) <> 0;",
     re.S,
 )
 
@@ -97,6 +97,8 @@ class MovePoints(unittest.TestCase):
             self.assertEqual((-float(gx), -float(gy), -float(gz)), row["old"], "the UPDATE matches the old point")
             self.assertTrue(row["flags"] & 524288, "the row keeps the swim flag")
         self.assertEqual(keys, set(ROWS))
+        self.assertEqual(self.text.count("(`flags` & 524288) <> 0"), 2,
+                         "both UPDATEs require the row's swim bit")
         # Only x, y and z are set: the swim flag, kind and entries stay as the row has them.
         for match in UPDATE_RE.finditer(self.text):
             sets = match.group(0).split("WHERE", 1)[0]
