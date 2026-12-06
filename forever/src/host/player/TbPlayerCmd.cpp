@@ -322,6 +322,7 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot lfg join <dungeon id> <tank|healer|dps> | status | leave - the dungeon fill for your own character; bot crews advertise in LookingForGroup (whisper inv)");
     if (cmdr::SurfaceOn())
     {
+        Say(player, "TortoiseBots: help: .bot commander bind party [<LeadBot>] - command every bot of your party; the lead is the one that can tank, or the one you name");
         Say(player, "TortoiseBots: help: .bot commander bind <LeadBot> [<Bot> ...] [inparty] - command your own bots from outside their party, or from inside it");
         Say(player, "TortoiseBots: help: .bot commander unbind - release them; they keep you as master and hold where they stand");
         Say(player, "TortoiseBots: help: .bot commander status - the group you command");
@@ -787,6 +788,7 @@ bool HandleRoleVerb(Player* player, Caller const& caller, OwnerScope const& scop
     h3::RoleSpecWrite write;
     write.roleSet = true;
     write.role = static_cast<uint8>(parsed.role);
+    write.lasting = true;
     // The last `.bot role` word owns the spec: a bare role (or clear) drops the tab an earlier spec word set, so the
     // role's own tree applies again instead of being shadowed by it.
     write.specTab = parsed.isSpec ? parsed.specTab : std::int8_t(-1);
@@ -2089,6 +2091,19 @@ bool VisibleToCaller(Player* requester, Player* bot)
     caller.account = scope.bnet;
     caller.guid = requester->GetGUID().GetCounter();
     return Visible(caller, FactsOf(requester, bot, scope));
+}
+
+namespace cmdr
+{
+Outcome BindOwnParty(Player* player, std::string const& lead)
+{
+    Caller caller;
+    caller.gm = player->GetSession() && player->GetSession()->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
+    caller.guid = player->GetGUID().GetCounter();
+    OwnerScope const scope = ScopeOf(player);
+    caller.account = scope.bnet;
+    return BindParty(player, caller, scope, lead);
+}
 }
 
 bool Dispatch(Player* player, std::string_view rest)
