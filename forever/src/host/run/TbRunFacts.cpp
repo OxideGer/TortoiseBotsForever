@@ -1167,6 +1167,12 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         for (std::uint64_t handle : c.rec->run.fightGraceGuids)
             resolve(handle);
+        // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
+        // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
+        if (c.rec->run.fighting)
+            for (auto const& shapeUnit : c.rec->run.fightShape.units)
+                if (shapeUnit.guid)
+                    resolve(shapeUnit.guid);
         ownFightRead = true;
     }
     size_t cut = 0;

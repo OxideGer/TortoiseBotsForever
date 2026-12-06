@@ -3080,12 +3080,18 @@ struct Run
         std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
         std::uint32_t minHpPct = 100; // the party's lowest over the fight
         std::uint32_t kills = 0;      // the fight's engaged units the game proves dead for this step
+        // The guids in `kills`: a unit's death counts once whichever list proves it (the engaged watch, the glue's lookup of the
+        // shape's units, or the step's fight record), and a second Dead read of the same guid counts nothing (#961 r2, dme-10b).
+        std::set<std::uint64_t> killed;
         // The step's own fight record at the fight's end (FightRecordEndText): each unit's lookup state and whether it
         // holds the row. Empty: no record on this step.
         std::string record;
     };
     FightShape fightShape;
     bool fightShapeReady = false;
+    // The step's fight record units alive when this fight opened (set at the open from the record's read): a record unit
+    // dead before the fight is no kill of it. Reset with the shape; a step change inside the fight keeps it (keptShape).
+    std::unordered_set<std::uint64_t> fightAliveAtStart;
     // Where this step's fight started: the lead bot's spot at the step's first fight tick (a run's fight begins at the
     // tank's pickup stand), kept for the whole step. A runner chase that re-enters combat must not re-anchor there:
     // that would walk the party pack by pack into the helper pack it runs to. A unit of the step that runs at low
@@ -5209,6 +5215,7 @@ inline void ResetStep(Run& r)
     r.fightFullRead = false;
     r.fightShape = Run::FightShape();
     r.fightShapeReady = false;
+    r.fightAliveAtStart.clear();
     r.fightAnchorKnown = false;
     r.fightAnchorStep = static_cast<std::size_t>(-1);
     r.fleeChaseGuid = 0;
@@ -7982,7 +7989,20 @@ inline void NextStep(Run& r, const std::string& note)
     SyncDeathRoundArea(r);
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
+    // #961: the fight's shape belongs to the combat, not to the step. The tick that ends a fight often ends its row too
+    // (the pack cleared), and the combat that goes on into the next row is the same fight: the step change keeps the
+    // shape the `fight-end` event reads (ResetStep clears it for every other reset; the next fight open clears it).
+    Run::FightShape const keptShape = r.fightShape;
+    std::unordered_set<std::uint64_t> const keptAliveAtStart = r.fightAliveAtStart;
+    bool const keepShape = r.fightShapeReady || r.fighting;
+    bool const shapeReady = r.fightShapeReady;
     ResetStep(r);
+    if (keepShape)
+    {
+        r.fightShape = keptShape;
+        r.fightShapeReady = shapeReady;
+        r.fightAliveAtStart = keptAliveAtStart;
+    }
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
     r.stepEndNote = full; // the `step` event's why=: the tick may go on and overwrite r.note for the new step
@@ -32311,16 +32331,26 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                if (dead && watched && (graced || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
-                        r.fightEngagedGuids.count(u.guid)))
+                // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
+                // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
+                Run::FightShape::Unit* shapeUnit = nullptr;
+                for (Run::FightShape::Unit& s : r.fightShape.units)
+                    if (s.guid == u.guid)
+                    {
+                        shapeUnit = &s;
+                        break;
+                    }
+                bool const countable = shapeUnit ? r.fighting
+                    : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
+                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || countable))
                 {
                     ++r.fightShape.kills;
-                    for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
-                        if (shapeUnit.guid == u.guid)
-                        {
-                            shapeUnit.hpPct = 0;
-                            shapeUnit.fled = false;
-                        }
+                    r.fightShape.killed.insert(u.guid);
+                    if (shapeUnit)
+                    {
+                        shapeUnit->hpPct = 0;
+                        shapeUnit->fled = false;
+                    }
                 }
                 if (dead && graced)
                 {
@@ -32330,6 +32360,28 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.ownFightGuids.erase(u.guid);
                 r.fightEngagedGuids.erase(u.guid);
+            }
+    // The step's fight record proves deaths too (dme-10b seq 25: two fight-end lines read `kills 0` with `record <unit> dead`: the
+    // record's lookup found the unit dead while the kill watch above, a separate list of guids, never asked for it). A record unit
+    // the glue's lookup finds dead, that the step's fight engaged, counts as a kill of the fight on the tick its death is first
+    // read (the record drops it after that), once: the watch and the record may both prove the same death.
+    // Fight-scoped (#961 r3): only while the fight is open (never on anyInCombat or the grace alone, nor after the fight-end
+    // line), and only a unit alive when this fight opened or engaged in it (Run::fightAliveAtStart, fightEngagedGuids): a unit
+    // that was dead in the record before the fight, or died between fights, is no kill of it.
+    if (f.stepFightRead)
+        for (const OwnUnitFact& u : f.stepFightUnits)
+            if (u.state == OwnUnitState::Dead && u.guid && r.stepFoughtGuids.count(u.guid) && r.fighting &&
+                (r.fightAliveAtStart.count(u.guid) || r.fightEngagedGuids.count(u.guid)) &&
+                !r.fightShape.killed.count(u.guid))
+            {
+                ++r.fightShape.kills;
+                r.fightShape.killed.insert(u.guid);
+                for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
+                    if (shapeUnit.guid == u.guid)
+                    {
+                        shapeUnit.hpPct = 0;
+                        shapeUnit.fled = false;
+                    }
             }
     FightKillGraceTick(r);
     // The step's own fight record: a guid the glue found dead or gone is done with, so the row's end can take its
@@ -32522,6 +32574,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightStartHealthPct = f.minHealthPct;
                 r.fightShape = Run::FightShape();
                 r.fightShapeReady = false;
+                r.fightAliveAtStart.clear();
+                if (f.stepFightRead)
+                    for (OwnUnitFact const& u : f.stepFightUnits)
+                        if (u.guid && u.state != OwnUnitState::Dead)
+                            r.fightAliveAtStart.insert(u.guid);
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
