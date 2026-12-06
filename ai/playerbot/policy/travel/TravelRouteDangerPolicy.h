@@ -118,6 +118,16 @@ namespace ai
         return areaLevel > 0 && areaLevel > static_cast<std::int32_t>(botLevel);
     }
 
+    // Whether a high-starting order trip keeps the walk-out exemption: it is
+    // for crossing the start zone to reach a destination outside it. A
+    // delivery box inside that zone gets none, because the bot can hand the
+    // stock over from where it stands instead of walking high ground to it.
+    inline bool RouteKeepsHighStartWalkOut(bool orderTrip, bool startTooHigh,
+        bool allowHighStartSameZoneWalk, std::uint32_t destZoneId, std::uint32_t startZoneId)
+    {
+        return orderTrip && startTooHigh && (allowHighStartSameZoneWalk || destZoneId != startZoneId);
+    }
+
     // Number of samples on a leg of this length: the two endpoints plus one
     // per step between them, never fewer than two (a leg shorter than a step
     // still gets both ends checked) and never more than the cap.

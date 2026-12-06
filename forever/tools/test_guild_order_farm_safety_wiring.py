@@ -77,7 +77,7 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("[W9] route-giveup", FARM)
-        self.assertIn("FarmTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", FARM)
+        self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", FARM)
         self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight)", FARM)
         self.assertIn("[W9] reroute-flight", FARM)
         # The row carries the reason while the order works; the arrival clears

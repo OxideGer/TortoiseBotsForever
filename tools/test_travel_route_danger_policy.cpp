@@ -195,6 +195,23 @@ int main()
     }
     std::cout << "  [PASS] Test 8: order-trip route margin\n";
 
-    std::cout << "\nAll 8 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
+    // -------------------------------------------------------------
+    // Test 9: high-start walk-out is only for leaving the start zone
+    // -------------------------------------------------------------
+    {
+        // The farm leg may cross high ground to leave it for its farm zone.
+        CHECK(RouteKeepsHighStartWalkOut(true, true, true, 15, 15));
+        CHECK(RouteKeepsHighStartWalkOut(true, true, true, 3, 15));
+        // A delivery box inside that zone gets no exemption: hand over here.
+        CHECK(!RouteKeepsHighStartWalkOut(true, true, false, 15, 15));
+        // A box outside the zone is still walked out to.
+        CHECK(RouteKeepsHighStartWalkOut(true, true, false, 3, 15));
+        // Not standing high, or not an order trip: no walk-out rule at all.
+        CHECK(!RouteKeepsHighStartWalkOut(true, false, true, 15, 15));
+        CHECK(!RouteKeepsHighStartWalkOut(false, true, true, 15, 15));
+    }
+    std::cout << "  [PASS] Test 9: order walk-out exemption is for leaving the start zone\n";
+
+    std::cout << "\nAll 9 TortoiseBots Travel Route Danger Policy tests PASSED!\n";
     return 0;
 }

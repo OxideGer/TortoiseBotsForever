@@ -2,9 +2,11 @@
 // and runtime/GuildOrderDeliveryQueue.h (world-thread handoff).
 // No core, no DB: feeds ClassifyDelivery plain counters.
 #include "../runtime/GuildOrderDeliveryPolicy.h"
+#include "../runtime/GuildOrderWorkPolicy.h"
 #include "../runtime/GuildOrderDeliveryQueue.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace TortoiseBots::GuildOrders;
@@ -146,6 +148,68 @@ int main()
     CHECK(DeliverySkipsBanker(0));
     CHECK(!DeliverySkipsBanker(1));
     CHECK(!DeliverySkipsBanker(5));
+
+    // The order turns to delivery on the first tick the held amount reaches
+    // the quota: equality is the switch, not one item later. The w12 reports
+    // read late switches, but the log shows the deliver-walk on the tick the
+    // bags crossed (Dinkla 9 -> 11 between 01:38:53 and 01:40:36, delivering
+    // at 01:40:36); the lateness was the farm filling after the deadline.
+    {
+        OrderStepInput in;
+        in.type = OrderType::Farm;
+        in.want = 10;
+        in.delivered = 1;
+        in.inBags = 9;             // exactly reached, split across a partial
+        in.canDeliverBank = true;  // hand-off in reach
+        in.canGather = true;       // a node is still in sight: delivery wins
+        OrderStepDecision const d = DecideOrderStep(in);
+        CHECK(d.action == OrderStepAction::DeliverBank);
+        CHECK(d.have == 10);
+        CHECK(d.remaining == 0);
+        CHECK(std::string(d.reason) == "deliver-bank");
+    }
+    {
+        OrderStepInput in;
+        in.type = OrderType::Farm;
+        in.want = 10;
+        in.inBags = 10;            // all in the bags
+        in.canDeliverMail = true;  // only a mailbox in reach
+        in.canGather = true;
+        OrderStepDecision const d = DecideOrderStep(in);
+        CHECK(d.action == OrderStepAction::DeliverMail);
+        CHECK(d.have == 10 && d.remaining == 0);
+        CHECK(std::string(d.reason) == "deliver-mail");
+    }
+    {
+        OrderStepInput in;
+        in.type = OrderType::Farm;
+        in.want = 10;
+        in.inBags = 10;            // neither carrier in reach: walk
+        in.canGather = true;
+        OrderStepDecision const d = DecideOrderStep(in);
+        CHECK(d.action == OrderStepAction::DeliverBags);
+        CHECK(std::string(d.reason) == "deliver-away");
+    }
+    {
+        OrderStepInput in;
+        in.type = OrderType::Farm;
+        in.want = 10;
+        in.inBags = 9;             // one short: keep gathering, never deliver
+        in.canGather = true;
+        OrderStepDecision const d = DecideOrderStep(in);
+        CHECK(d.action == OrderStepAction::Gather);
+        CHECK(d.remaining == 1);
+    }
+    {
+        OrderStepInput in;
+        in.type = OrderType::Farm;
+        in.want = 10;
+        in.delivered = 10;         // already handed over, bags empty
+        in.inBags = 0;
+        in.canGather = true;
+        OrderStepDecision const d = DecideOrderStep(in);
+        CHECK(d.action == OrderStepAction::Complete);
+    }
 
     // The delivery walk keeps its own point: the engine's travel clock expires
     // on fights, deaths and the flight staging, and taking another candidate

@@ -29,8 +29,12 @@ namespace ai
     // ground above the bot's own level instead of the pool's +5 margin. Farm
     // destinations already obey zone level <= bot level; this covers the
     // corridor between the bot and the zone (Silithus/Winterspring at 55-57).
+    // `allowHighStartSameZoneWalk`: a bot standing above its level may cross
+    // its own start zone to leave it; pass false when the destination is in
+    // that zone and the caller can hand over on the spot, so the walk-out
+    // exemption does not hide a high walk to the box.
     bool SharedOrderRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
-        int avoidTownsOverride = -1);
+        int avoidTownsOverride = -1, bool allowHighStartSameZoneWalk = true);
 
     // SharedRouteIsSurvivable's live cached verdict only, never a search: 1 ok, 0 blocked (blocker set), -1 none cached.
     int SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::string& blocker,

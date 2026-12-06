@@ -1,6 +1,6 @@
-// Pure guild-order travel decisions. The farm host owns the state and the
-// flight planner; these rules say when an order leg must fly and when it must
-// not walk at all.
+// Pure guild-order travel decisions. Both order legs (farm and delivery) own
+// their travel target and the flight planner; these rules say when an order
+// leg must fly and when it must not walk at all.
 #pragma once
 
 namespace TortoiseBots
@@ -12,7 +12,7 @@ namespace GuildOrders
     // rather than a walk. `approachReroute` is the existing three-death rule:
     // the same road that killed the bot is left by air even when the landing
     // saves little.
-    inline bool FarmTravelWantsFlight(bool routeSafe, bool startsAboveLevel, bool approachReroute)
+    inline bool OrderTravelWantsFlight(bool routeSafe, bool startsAboveLevel, bool approachReroute)
     {
         return !routeSafe || startsAboveLevel || approachReroute;
     }
@@ -22,7 +22,7 @@ namespace GuildOrders
     // through the corridor that keeps killing it. A high start the bot can
     // walk out of is still allowed (routeSafe), so a bot already standing in
     // bad ground is not stranded; it just does not walk back in.
-    inline bool FarmTravelRefused(bool routeSafe, bool flightPlanned)
+    inline bool OrderTravelRefused(bool routeSafe, bool flightPlanned)
     {
         return !routeSafe && !flightPlanned;
     }

@@ -1419,7 +1419,7 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
     bool const routeSafe = ai::SharedOrderRouteIsSurvivable(bot, &trip.destination->Point(), blocker);
     bool const startsAboveLevel = ai::TravelRouteAreaTooHighForOrder(
         ai::WorldPosition(bot).GetAreaLevel(), bot->GetLevel());
-    bool const wantsFlight = FarmTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute);
+    bool const wantsFlight = OrderTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute);
 
     target->SetTarget(trip.destination.get(), &trip.destination->Point());
     // A fresh trip starts with a fresh retry budget: SetTarget resets the
@@ -1448,7 +1448,7 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
             bot->GetName(), trip.itemId, trip.zoneId, routeSafe ? 1 : 0, startsAboveLevel ? 1 : 0,
             planned ? 1 : 0);
 
-    if (FarmTravelRefused(routeSafe, planned))
+    if (OrderTravelRefused(routeSafe, planned))
     {
         TC_LOG_INFO("tortoisebots", "[W9] route-blocked bot={} item={} zone={} blocker={}",
             bot->GetName(), trip.itemId, trip.zoneId, blocker);

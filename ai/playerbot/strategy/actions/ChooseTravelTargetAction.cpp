@@ -1328,7 +1328,7 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
 // follow, checked both at its waypoints and along the legs between them; a route that
 // does not exist at all (another continent without a transfer) is rejected too.
 static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, WorldPosition* position,
-    std::string& blocker, bool avoidTowns, bool orderTrip)
+    std::string& blocker, bool avoidTowns, bool orderTrip, bool allowHighStartSameZoneWalk)
 {
     std::vector<WorldPosition> beginPath, endPath;
     TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
@@ -1340,9 +1340,15 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     bool ok = true;
     AreaTableEntry const* startArea = start.GetArea();
     uint32 const startZoneId = AreaZoneOrSelf(startArea);
+    uint32 const destZoneId = AreaZoneOrSelf(position->GetArea());
     bool const startTooHigh = orderTrip
         ? ai::TravelRouteAreaTooHighForOrder(start.GetAreaLevel(), bot->GetLevel())
         : ai::TravelRouteAreaTooHigh(start.GetAreaLevel(), bot->GetLevel());
+    // The walk-out exemption only makes sense when the route leaves the high
+    // start zone. A destination inside it (a delivery box in the same zone)
+    // gets no exemption, so its own ground is judged.
+    bool const walkOutHighStart = ai::RouteKeepsHighStartWalkOut(orderTrip, startTooHigh,
+        allowHighStartSameZoneWalk, destZoneId, startZoneId);
     // Pool rule: masterless bots only; the town check needs an ai for the
     // master gate. Callers pass the resolved flag in.
     if (route.isEmpty())
@@ -1357,7 +1363,7 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         bool const checkTowns = avoidTowns &&
             !start.IsGuardedHostileTownFor(bot, ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false);
         return RouteLegIsSurvivable(bot, start, *position, nullptr, checkTowns, checkLevel, orderTrip,
-            orderTrip && startTooHigh, startZoneId, blocker);
+            walkOutHighStart, startZoneId, blocker);
     }
     // Walk waypoints and legs together: one stranded-bot walk-out state for
     // both, so the exemption that frees a waypoint also frees the leg into
@@ -1366,7 +1372,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     // the bot walks with the navmesh pathfinder, not node to node: a leg can
     // cross danger no waypoint sits in. Head leg keeps its original free
     // level pass; the town rule on it is what strands town bots (B1).
-    ai::RouteStartGround ground(startTooHigh,
+    // The pool rule keeps its own walk-out exemption (its head leg never had
+    // one); only the order strict mode narrows it by destination zone.
+    ai::RouteStartGround ground(orderTrip ? walkOutHighStart : startTooHigh,
         avoidTowns && start.IsGuardedHostileTownFor(bot, ai::TRAVEL_ROUTE_SAMPLE_RADIUS_YD, false));
     TravelNode* prevNode = nullptr;
     bool leftStartGround = false;
@@ -1406,7 +1414,7 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         WorldPosition const& from = prevNode ? *prevNode->getPosition() : start;
         bool const checkLevel = prevNode != nullptr && !exemptLevel;
         if (!RouteLegIsSurvivable(bot, from, *p, edge, avoidTowns && !exemptTown, checkLevel, orderTrip,
-            orderTrip && startTooHigh && !leftStartGround, startZoneId, blocker))
+            walkOutHighStart && !leftStartGround, startZoneId, blocker))
         {
             ok = false;
             break;
@@ -1422,12 +1430,12 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     if (ok && prevNode)
     {
         AreaTableEntry const* destArea = position->GetArea();
-        uint32 const destZoneId = AreaZoneOrSelf(destArea);
-        bool const tailExemptLevel = ground.LevelExempt(destZoneId, startZoneId);
+        uint32 const tailZoneId = AreaZoneOrSelf(destArea);
+        bool const tailExemptLevel = ground.LevelExempt(tailZoneId, startZoneId);
         bool const tailExemptTown = ground.TownExempt(start.distance(*position));
         if (!RouteLegIsSurvivable(bot, *prevNode->getPosition(), *position, nullptr,
             avoidTowns && !tailExemptTown, !tailExemptLevel, orderTrip,
-            orderTrip && startTooHigh && !leftStartGround, startZoneId, blocker))
+            walkOutHighStart && !leftStartGround, startZoneId, blocker))
             ok = false;
     }
 
@@ -1499,11 +1507,11 @@ namespace
     }
 
     std::string RouteVerdictKey(Player* bot, WorldPosition const& start, WorldPosition const* position,
-        bool avoidTowns, bool orderTrip)
+        bool avoidTowns, bool orderTrip, bool allowHighStartSameZoneWalk)
     {
         std::ostringstream key;
         key << bot->GetGUID().GetCounter() << ':' << bot->GetLevel() << ':' << avoidTowns << ':'
-            << (orderTrip ? 'o' : 'p') << ':'
+            << (orderTrip ? (allowHighStartSameZoneWalk ? 'o' : 's') : 'p') << ':'
             << start.getMapId() << ':' << int32(std::floor(start.getX() / 200.0f)) << ':' << int32(std::floor(start.getY() / 200.0f)) << ':'
             << position->getMapId() << ':' << int32(std::floor(position->getX() / 25.0f)) << ':' << int32(std::floor(position->getY() / 25.0f));
         return key.str();
@@ -1523,21 +1531,23 @@ namespace
 }
 
 static bool SharedRouteVerdict(Player* bot, WorldPosition* position, std::string& blocker,
-    int avoidTownsOverride, bool orderTrip)
+    int avoidTownsOverride, bool orderTrip, bool allowHighStartSameZoneWalk)
 {
     if (!position)
         return false;
 
     WorldPosition start(bot);
     bool const avoidTowns = RouteAvoidsTowns(bot, avoidTownsOverride);
-    std::string const key = RouteVerdictKey(bot, start, position, avoidTowns, orderTrip);
+    std::string const key = RouteVerdictKey(bot, start, position, avoidTowns, orderTrip,
+        allowHighStartSameZoneWalk);
 
     time_t const now = time(nullptr);
     bool cachedOk = false;
     if (CachedRouteVerdict(key, now, cachedOk, blocker))
         return cachedOk;
 
-    bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns, orderTrip);
+    bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns, orderTrip,
+        allowHighStartSameZoneWalk);
     std::lock_guard<std::mutex> lock(RouteVerdictMutex());
     auto& cache = RouteVerdicts();
     if (cache.size() > 50000)
@@ -1554,13 +1564,13 @@ static bool SharedRouteVerdict(Player* bot, WorldPosition* position, std::string
 bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
     int avoidTownsOverride)
 {
-    return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, false);
+    return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, false, true);
 }
 
 bool ai::SharedOrderRouteIsSurvivable(Player* bot, WorldPosition* position, std::string& blocker,
-    int avoidTownsOverride)
+    int avoidTownsOverride, bool allowHighStartSameZoneWalk)
 {
-    return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, true);
+    return SharedRouteVerdict(bot, position, blocker, avoidTownsOverride, true, allowHighStartSameZoneWalk);
 }
 
 int ai::SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::string& blocker, int avoidTownsOverride)
@@ -1569,8 +1579,8 @@ int ai::SharedRouteVerdictCached(Player* bot, WorldPosition* position, std::stri
         return 0;
     WorldPosition start(bot);
     bool ok = false;
-    if (!CachedRouteVerdict(RouteVerdictKey(bot, start, position, RouteAvoidsTowns(bot, avoidTownsOverride), false),
-            time(nullptr), ok, blocker))
+    if (!CachedRouteVerdict(RouteVerdictKey(bot, start, position, RouteAvoidsTowns(bot, avoidTownsOverride),
+            false, true), time(nullptr), ok, blocker))
         return -1;
     return ok ? 1 : 0;
 }

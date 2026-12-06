@@ -169,8 +169,9 @@ class TestDeliveryTravelWiring(unittest.TestCase):
 
     def test_far_delivery_flies_and_the_walk_is_rearmed(self):
         leg = read(DELIVER)
-        # A far point is a flight trip like the farm leg's.
-        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target);", leg)
+        # A far point is a flight trip like the farm leg's, and an unsafe or
+        # high walk forces the plan instead of walking the corridor.
+        self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);", leg)
         # The delivery phase pins the engine trip to itself, so a leisure
         # pick cannot take the travel target mid-walk.
         self.assertIn('conditions.emplace_back("has guild order delivery");', leg)
@@ -208,6 +209,29 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("if (!deliveryKept)", addon)
         self.assertIn("will still be delivered", addon)
 
+    def test_delivery_walk_refuses_the_high_road_and_spends_the_point(self):
+        leg = read(DELIVER)
+        # The delivery leg sets its own travel target, so it must run the same
+        # order route gate as the farm leg: the shared gate's +5 margin let a
+        # level-58 bot walk level-60 Winterspring for 22 minutes in w12.
+        self.assertIn("ai::SharedOrderRouteIsSurvivable(", leg)
+        # Strict mode: a box inside the bot's own high-level start zone gets
+        # no walk-out exemption, so the 1,200-yd walk is judged and refused
+        # (instant mail) when no flight can shorten it.
+        self.assertIn("blocker, -1, false);", leg)
+        self.assertIn("ai::TravelRouteAreaTooHighForOrder(", leg)
+        self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, false)", leg)
+        self.assertIn("OrderTravelRefused(routeSafe, planned)", leg)
+        self.assertIn("[W9] delivery-route-blocked", leg)
+        self.assertIn("[W9] delivery-route-flight", leg)
+        # A refused point is spent and the next candidate tried; only the last
+        # one answers cannot: travel, which the host hands over by instant mail.
+        block = leg[leg.index("if (placed == SetTargetOutcome::RouteRefused)"):]
+        block = block[:block.index("break;")]
+        self.assertIn("trip.destination.reset();", block)
+        self.assertIn("++trip.index;", block)
+        self.assertIn("continue;", block)
+
     def test_a_stalled_delivery_walk_hands_over_from_where_it_stands(self):
         leg = read(DELIVER)
         # The clock is no-progress, not wall time: a tick that closes the gap
@@ -226,10 +250,11 @@ class TestDeliveryTravelWiring(unittest.TestCase):
     def test_delivery_prefers_its_own_zone_and_plans_the_endpoint(self):
         leg = read(DELIVER)
         # A straight line to a mailbox in the next zone crosses a mountain:
-        # the bot walks a point in its own zone when one exists.
+        # the bot tries a point in its own zone first, but the other zones
+        # stay after it as the fallback when that point is refused.
         self.assertIn("uint32_t const botZone = ZoneOf(ai::WorldPosition(bot));", leg)
         self.assertIn("point.zoneId == botZone", leg)
-        self.assertIn("point.zoneId != botZone", leg)
+        self.assertIn("std::stable_partition(planned.begin(), planned.end(),", leg)
         # The bank is the planned hand-off; a much nearer mailbox wins.
         self.assertIn("TortoiseBots::GuildOrders::DeliveryPrefersMail(bankUsable, bankYd, mailYd)", leg)
         self.assertIn("keptBankers.front().sqDistance", leg)

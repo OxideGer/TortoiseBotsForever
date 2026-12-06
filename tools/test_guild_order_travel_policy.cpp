@@ -12,30 +12,30 @@ static int failures = 0;
 int main()
 {
     // A safe walk with no high start and no approach reroute stays a walk.
-    CHECK(!FarmTravelWantsFlight(true, false, false));
+    CHECK(!OrderTravelWantsFlight(true, false, false));
     // Unsafe route, high start, and the three-death approach each force a
     // flight attempt.
-    CHECK(FarmTravelWantsFlight(false, false, false));
-    CHECK(FarmTravelWantsFlight(true, true, false));
-    CHECK(FarmTravelWantsFlight(true, false, true));
-    CHECK(FarmTravelWantsFlight(false, true, true));
+    CHECK(OrderTravelWantsFlight(false, false, false));
+    CHECK(OrderTravelWantsFlight(true, true, false));
+    CHECK(OrderTravelWantsFlight(true, false, true));
+    CHECK(OrderTravelWantsFlight(false, true, true));
 
     // A refused point means: unsafe route and no plan to fly it.
-    CHECK(!FarmTravelRefused(true, false));   // safe walk
-    CHECK(!FarmTravelRefused(true, true));    // safe but a flight was planned
-    CHECK(!FarmTravelRefused(false, true));   // unsafe route, flies instead
-    CHECK(FarmTravelRefused(false, false));   // unsafe route, no flight: refuse
+    CHECK(!OrderTravelRefused(true, false));   // safe walk
+    CHECK(!OrderTravelRefused(true, true));    // safe but a flight was planned
+    CHECK(!OrderTravelRefused(false, true));   // unsafe route, flies instead
+    CHECK(OrderTravelRefused(false, false));   // unsafe route, no flight: refuse
 
     // Live w11 shape: level 55/57 bot, Silithus/Winterspring rated 60. The
     // route is unsafe; a taxi plan turns it into a flight, no plan refuses.
-    CHECK(FarmTravelWantsFlight(false, false, false));
-    CHECK(!FarmTravelRefused(false, true));
-    CHECK(FarmTravelRefused(false, false));
+    CHECK(OrderTravelWantsFlight(false, false, false));
+    CHECK(!OrderTravelRefused(false, true));
+    CHECK(OrderTravelRefused(false, false));
 
     // A bot already standing in the high ground may walk out (route safe)
     // even when no flight is available; it is not refused.
-    CHECK(FarmTravelWantsFlight(true, true, false));
-    CHECK(!FarmTravelRefused(true, false));
+    CHECK(OrderTravelWantsFlight(true, true, false));
+    CHECK(!OrderTravelRefused(true, false));
 
     if (failures)
     {

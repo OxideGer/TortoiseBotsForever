@@ -144,7 +144,7 @@ When the amount is reached, the bot hands the items in at the nearest delivery p
 
 - The bank may get a few more than ordered: deposits move whole stacks.
 - Items spread over several stacks leave in one pass, one mail per stack, so the order finishes without waiting for another trip between stacks.
-- If neither a banker nor a mailbox exists on the bot's continent, the bot mails the stock from where it stands instead of ending the order: a bot that already carries the items is never refused for travel.
+- If neither a banker nor a mailbox exists on the bot's continent, the bot mails the stock from where it stands instead of ending the order: a bot that already carries the items is never refused for travel. The same fallback applies when the walk to the point runs through ground above the bot's level and no flight can shorten it: the point is dropped, the next reachable one is tried, and the stock is mailed from where the bot stands rather than walked through the corridor.
 - While it walks a delivery, the bot answers anything that attacks it and then resumes the same walk toward the same point. The walk is not interrupted by its usual free time (idle fishing, an auction or capital trip, a duel from another bot): those stand down until the order hands off.
 - Cancelling an order that is already delivering does not stop that hand-over: the stock the bot carries still reaches the guild bank or your mailbox, and the addon tells you so.
 

@@ -7,14 +7,17 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "PlayerbotAIStorage.h"
 
 #include "runtime/GuildOrderDeliveryPolicy.h"
+#include "runtime/GuildOrderTravelPolicy.h"
 
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "Log.h"
 #include "ObjectMgr.h"
 #include "Player.h"
 
@@ -255,16 +258,17 @@ void BuildCandidates(Player* bot, uint64_t guildId, TravelMode mode, std::vector
     // A point in the bot's own zone is the walk a player means: the straight
     // line to a mailbox in the next zone can cross a mountain wall (the live
     // r6 deliveries walked into one and timed out on the way). Only the
-    // planned kind is narrowed; the other stays whole as the fallback.
+    // planned kind is reordered; the other stays whole as the fallback.
+    // Same-zone points come first, never alone: a mailbox 1,600 yd across the
+    // zone can be unreachable while a flyable one in the next zone is not
+    // (w12 Prayercrest fought through the same camp for 22 minutes), and the
+    // walk leg spends the refused point and takes the next.
     uint32_t const botZone = ZoneOf(ai::WorldPosition(bot));
     if (botZone)
     {
         std::vector<Candidate>& planned = preferMail ? keptMail : keptBankers;
-        bool const sameZone = std::any_of(planned.begin(), planned.end(),
+        std::stable_partition(planned.begin(), planned.end(),
             [botZone](Candidate const& point) { return point.zoneId == botZone; });
-        if (sameZone)
-            planned.erase(std::remove_if(planned.begin(), planned.end(),
-                [botZone](Candidate const& point) { return point.zoneId != botZone; }), planned.end());
     }
 
     auto cap = [](std::vector<Candidate>& group, size_t limit)
@@ -310,20 +314,47 @@ void DropTarget(Player* bot, Trip& trip)
         sTravelMgr.SetNullTravelTarget(target);
 }
 
-bool SetTarget(Player* bot, Trip& trip)
+// Whether arming this candidate left the bot a walk it may take. A refused
+// point is spent by the caller and the next candidate tried; the last one
+// answers "cannot: travel" and the host mails the stock from where it stands.
+enum class SetTargetOutcome : uint8_t
+{
+    Placed = 0,
+    RouteRefused = 1,
+    Unavailable = 2,
+};
+
+SetTargetOutcome SetTarget(Player* bot, Trip& trip)
 {
     if (!trip.destination || trip.index >= trip.candidates.size())
-        return false;
+        return SetTargetOutcome::Unavailable;
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
     if (!ai)
-        return false;
+        return SetTargetOutcome::Unavailable;
     ai::AiObjectContext* context = ai->GetAiObjectContext();
     if (!context)
-        return false;
+        return SetTargetOutcome::Unavailable;
     ai::Value<ai::TravelTarget*>* value = context->GetValue<ai::TravelTarget*>("travel target");
     ai::TravelTarget* target = value ? value->Get() : nullptr;
     if (!target)
-        return false;
+        return SetTargetOutcome::Unavailable;
+
+    Candidate const& candidate = trip.candidates[trip.index];
+    // The delivery leg sets its own target, so it must run the order route
+    // gate too: the shared gate's +5 level margin admits the corridors that
+    // killed r12 deliveries, and only the farm leg was checking. A walk
+    // through ground above the bot's level is a flight case; with no flight
+    // plan the point is refused so the next (or the instant mail) takes over.
+    std::string blocker;
+    // Strict order mode: a box inside the bot's own high-level start zone is
+    // judged on its ground (the walk-out exemption would let the 1,200-yd
+    // Dustwallow walk through, and it never flies because the fare node is
+    // the box); outside the start zone the walk-out exemption still applies.
+    bool const routeSafe = ai::SharedOrderRouteIsSurvivable(
+        bot, &trip.destination->Point(), blocker, -1, false);
+    bool const startsAboveLevel = ai::TravelRouteAreaTooHighForOrder(
+        ai::WorldPosition(bot).GetAreaLevel(), bot->GetLevel());
+    bool const wantsFlight = TortoiseBots::GuildOrders::OrderTravelWantsFlight(routeSafe, startsAboveLevel, false);
 
     target->SetTarget(trip.destination.get(), &trip.destination->Point());
     target->SetRetry(true, 0);
@@ -352,9 +383,25 @@ bool SetTarget(Player* bot, Trip& trip)
         detail->Set(trip.candidates[trip.index].banker ? "guild vault" : "guild mail");
     // A far delivery point is a flight trip like any other long walk: the
     // flight master is the intermediate target and the bot flies instead of
-    // crossing several hostile zones on foot.
-    ai::DecideFlightPlanForTarget(ai, bot, target);
-    return true;
+    // crossing several hostile zones on foot. An unsafe or high walk forces
+    // the plan where the landing still passes the planner's own gates.
+    bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);
+    if (TortoiseBots::GuildOrders::OrderTravelRefused(routeSafe, planned))
+    {
+        TC_LOG_INFO("tortoisebots",
+            "[W9] delivery-route-blocked bot={} id={} zone={} index={} blocker={}",
+            bot->GetName(), trip.itemId, candidate.zoneId, trip.index, blocker);
+        DropTarget(bot, trip);
+        return SetTargetOutcome::RouteRefused;
+    }
+    if (wantsFlight && (routeSafe || planned))
+    {
+        TC_LOG_INFO("tortoisebots",
+            "[W9] delivery-route-flight bot={} id={} zone={} safe={} start_high={} planned={}",
+            bot->GetName(), trip.itemId, candidate.zoneId, routeSafe ? 1 : 0, startsAboveLevel ? 1 : 0,
+            planned ? 1 : 0);
+    }
+    return SetTargetOutcome::Placed;
 }
 
 } // namespace
@@ -550,10 +597,21 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         // failed moves is replaced on the next pass.
         if (fresh || step == TortoiseBots::GuildOrders::DeliveryTripAction::ReArm)
         {
-            if (!SetTarget(bot, trip))
+            SetTargetOutcome const placed = SetTarget(bot, trip);
+            if (placed == SetTargetOutcome::Unavailable)
             {
                 outReason = "cannot: travel";
                 return false;
+            }
+            if (placed == SetTargetOutcome::RouteRefused)
+            {
+                // The walk above the bot's level has no flight plan: spend the
+                // point (the next candidate may be flyable) instead of walking
+                // the corridor that killed the last delivery.
+                DropTarget(bot, trip);
+                trip.destination.reset();
+                ++trip.index;
+                continue;
             }
             break;
         }
