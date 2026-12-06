@@ -1399,6 +1399,27 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     world = {{0, Seen{true, true}}};
     if (fx::FillStandPullUnits(plain, read) != 0 || plain.units.front().patrols)
         failures.push_back("#942 r2: a row with no shot must read nothing");
+    // #942 r3: in combat (both gates return at once) nothing is read; a unit listed twice is read once a tick.
+    {
+        std::size_t calls = 0;
+        auto counted = [&](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+        {
+            ++calls;
+            read(handle, wantLos, o);
+        };
+        world = {{9, Seen{true, true}}};
+        Facts fight = pullFacts(20.0f, false);
+        fight.anyInCombat = true;
+        bool const quiet = fx::FillStandPullUnits(fight, counted) == 0 && calls == 0 && !fight.units.front().patrols;
+        Facts twice = pullFacts(20.0f, false);
+        twice.patrollers = twice.units;
+        std::size_t const losAsked = fx::FillStandPullUnits(twice, counted);
+        bool const once = calls == 1 && losAsked == 1 && twice.patrollers.front().losLead && twice.patrollers.front().patrols &&
+            twice.units.front().losLead;
+        if (!quiet || !once)
+            failures.push_back("#942 r3: the stand-pull read must ask nothing in combat and read a unit in two lists once; got " +
+                std::to_string(calls) + " reads");
+    }
     if (failures.size() == before)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);

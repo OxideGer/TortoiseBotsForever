@@ -1142,21 +1142,32 @@ using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLo
 // defaults and pays no sight query. The sight is asked only for a unit within the shot (a unit farther out is out of
 // shot whatever it sees). A handle the world cannot resolve keeps the defaults. Returns the sight queries asked.
 // UnitFact::cycleMs stays 0: the gate then waits kPatrolPullCycleMs (PatrolCycleWaitMs), capped at its own 600 s.
+// Nothing is read while the party fights (Facts::anyInCombat: both gates return at once then), and a unit listed twice
+// (in two lists) is read once a tick, its first answer reused.
 inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
 {
     std::size_t asked = 0;
-    if (f.leadShotYd <= DungeonRun::kShotMarginYd || !read)
+    if (f.leadShotYd <= DungeonRun::kShotMarginYd || f.anyInCombat || !read)
         return asked;
+    std::vector<std::pair<std::uint64_t, StandPullUnitObs>> seen; // this tick's answers by handle
     for (std::vector<UnitFact>* const list : {&f.units, &f.packResidue, &f.patrollers})
         for (UnitFact& u : *list)
         {
             bool const wantLos = u.distLead <= f.leadShotYd;
             StandPullUnitObs o;
-            read(u.guid, wantLos, o);
+            auto const it = std::find_if(seen.begin(), seen.end(),
+                [&u](const std::pair<std::uint64_t, StandPullUnitObs>& e) { return e.first == u.guid; });
+            if (it != seen.end())
+                o = it->second;
+            else
+            {
+                read(u.guid, wantLos, o);
+                seen.emplace_back(u.guid, o);
+                if (o.read && wantLos)
+                    ++asked;
+            }
             if (!o.read)
                 continue;
-            if (wantLos)
-                ++asked;
             u.losLead = wantLos && o.los;
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
         }

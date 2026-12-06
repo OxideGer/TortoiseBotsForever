@@ -36089,6 +36089,74 @@ static void TestPatrolStandPullForeverShapedFacts()
     }
 }
 
+// #942 r3: Forever-shaped facts (the three stand keys off, AiPlayerbot.DungeonRunStragglerPull off) and a patroller
+// whose loop never comes within the shot of the stand (ZG leg 0 seq 33: 14750's loop no closer than 32.4 yd). The row
+// waits one loop (PatrolCycleWaitMs: 90 s with no cycle read), names it one tick, then pulls as a plain pull: no 600 s
+// hold, no pause (ad7b2df17 paused here at 600 s). With the straggler pull on the row keeps today's wait (this
+// kill_first unit: 600 s and the pause). A boss row keeps its 600 s and StandPullGiveUp.
+static void TestPatrolStandPullNeverInShotFallsBackOnForever()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    auto forever = [](bool straggler)
+    {
+        Facts f = PatrolPullFacts(60.0f, false);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = straggler;
+        f.leadShotYd = 30.0f;
+        f.standPatrols.clear();
+        f.units.front().formation = 0;
+        return f;
+    };
+    {
+        Run r = Start(&plan, 1);
+        Facts f = forever(false);
+        std::uint32_t const waitMs = PatrolCycleWaitMs(f.units.front());
+        CHECK(waitMs == kPatrolPullCycleMs);
+        for (std::uint32_t i = 0; i < waitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 60.0 yd, out of sight)");
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 90 s: plain pull");
+        CHECK(r.standPullMs == kStandPullWaitMs); // the gate is spent for the step
+        std::uint32_t waited = 0;
+        std::string const order = TickUntilOrder(r, f, 5 * kTickMs, waited);
+        CHECK(!order.empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("patrol pull") == std::string::npos);
+    }
+    {
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 60.0 yd, out of sight)");
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 did not come within 29.0 yd of the stand with no other patrol within "
+            "40.0 yd in 600 s: pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+    }
+    {
+        DungeonPlan bossPlan = StandPullPlan(false);
+        Run r = Start(&bossPlan, 1);
+        Facts f = StandPullFacts(50.0f, false);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        for (std::uint32_t i = 0; i < kStandPullWaitMs / kTickMs - 1 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "boss 3976 did not come within 29.0 yd of the stand in 600 s: bring him to the party, then .bot run resume, or .bot run skip");
+    }
+}
+
 // 600 s blocked: the run pauses once; after a resume the row pulls as a plain pull (the gate is spent for the step).
 static void TestPatrolStandPullCeilingPauses()
 {
@@ -53910,6 +53978,7 @@ int main()
     TestPatrolStandPullHoldsAndFiresWithForeverKeys();
     TestStandPullRowStandReadAnsweredOrdersOut();
     TestPatrolStandPullForeverShapedFacts();
+    TestPatrolStandPullNeverInShotFallsBackOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();
     TestPatrolStandPullStaticUnitDoesNotHideAPatrol();

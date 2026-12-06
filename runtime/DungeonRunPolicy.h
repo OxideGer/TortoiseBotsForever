@@ -20490,7 +20490,21 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // boss, kill_first, linked_death) keeps the 600 s wait and the pause. A unit in the row's shot is not waited for:
     // the row holds it for another patrol near, which the straggler pull's own clearance does not stand in for.
     bool const canPull = !inShotOf(*pick) && StragglerNever(r, f, *pick).empty();
-    std::uint32_t const waitMs = canPull ? PatrolCycleWaitMs(*pick) : kStandPullWaitMs;
+    // With the straggler pull off (Forever's default), a unit out of shot (not a plan boss) is waited for one loop
+    // (PatrolCycleWaitMs) and then left to the plain pull, as before the gate read sight and patrols: a patrol whose
+    // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). A unit
+    // in shot held for another patrol keeps the 600 s and the pause; boss rows keep theirs (StandPullGiveUp).
+    bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !PlanBossEntry(r, pick->entry);
+    std::uint32_t const waitMs = canPull || plainAfterLoop ? PatrolCycleWaitMs(*pick) : kStandPullWaitMs;
+    if (plainAfterLoop && r.standPullMs >= waitMs)
+    {
+        // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
+        r.standPullMs = kStandPullWaitMs;
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+        r.note = "patrol pull: " + what + " never came into shot (" + Num(inShot) + " yd) in " +
+            std::to_string(waitMs / 1000) + " s: plain pull";
+        return nullptr;
+    }
     if (r.standPullMs >= waitMs)
     {
         std::string const base = "patrol pull: " + what + " did not come within " + Num(inShot) +
