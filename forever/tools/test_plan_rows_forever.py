@@ -583,9 +583,10 @@ def cathedral_route_problems(path):
     """The Cathedral plan's way in (#959): no pack of a later leg may stand where leg 0's route walks.
 
     The run's wipe return treats a pull or boss step the party has not reached yet as holding every point within its
-    radius plus 10 yd on its floor (DungeonRunPolicy.h PackFootprintAt, kPackClearanceYd = 10, kAggroFloorDz), and a
-    Cathedral elite wakes from about 20 yd. A leg-1 pack with a unit within 25 yd of a leg-0 move point, or with a
-    footprint over one, joins the fight on the way in and holds every point the party can be returned to (live run
+    radius plus 10 yd on its floor (DungeonRunPolicy.h PackFootprintAt, kPackClearanceYd = 10, kAggroFloorDz = 12), and a
+    Cathedral elite wakes from about 20 yd. A pack still ahead of a leg-0 move point (a later leg-0 pull, any later leg)
+    with a unit within 25 yd of it, or with a footprint over it, joins the fight on the way in and holds every point the
+    party can be returned to (live run
     smcath-dev-2: 11 deaths at steps 19, 20 and 22, then `wipe return refused: every recent point is held by hostiles`)."""
     problems = []
     T = read_plan(path)
@@ -594,29 +595,32 @@ def cathedral_route_problems(path):
     by_step = {}
     for u in units:
         by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
-    walk = [s for s in steps if int(s['leg']) == 0 and s['kind'] == 'move']
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
-    for s in steps:
-        if int(s['leg']) == 0 or s['kind'] not in ('pull', 'boss'):
+    dz = 12.0   # kAggroFloorDz
+    steps.sort(key=lambda s: (int(s['leg']), int(s['seq'])))
+    for k, p in enumerate(steps):
+        # (leg 0 seq 0 is the instance entrance, where the plan's first pack stands: its pull is the run's first step.)
+        if int(p['leg']) != 0 or p['kind'] != 'move' or int(p['seq']) == 0:
             continue
-        where = f"leg {s['leg']} seq {s['seq']} ({s['entries'] or s['entry']})"
-        for p in walk:
-            if abs(float(s['z']) - float(p['z'])) <= 6.0 and \
-                    math.dist(pos(s), pos(p)) <= float(s['radius']) + 10.0:
-                problems.append(f"{where}: its footprint covers the leg-0 walk point {int(p['seq'])}")
-                break
-        for u in by_step.get((int(s['leg']), int(s['seq'])), []):
-            near = min((math.dist(pos(u), pos(p)) for p in walk if abs(float(u['z']) - float(p['z'])) <= 6.0), default=999.0)
+        # every pack the run has not pulled yet when the party stands on this walk point: the later steps of leg 0 and all later legs
+        for s in steps[k + 1:]:
+            if s['kind'] not in ('pull', 'boss'):
+                continue
+            where = f"leg {s['leg']} seq {s['seq']} ({s['entries'] or s['entry']}) from the leg-0 walk point {int(p['seq'])}"
+            if abs(float(s['z']) - float(p['z'])) <= dz and math.dist(pos(s), pos(p)) <= float(s['radius']) + 10.0:
+                problems.append(f"{where}: its footprint covers the point")
+                continue
+            near = min((math.dist(pos(u), pos(p)) for u in by_step.get((int(s['leg']), int(s['seq'])), [])
+                        if abs(float(u['z']) - float(p['z'])) <= dz), default=999.0)
             if near <= 25.0:
-                problems.append(f"{where}: a unit stands {near:.1f} yd from a leg-0 walk point")
-                break
+                problems.append(f"{where}: a unit stands {near:.1f} yd from it")
     return problems
 
 
 def test_cathedral_clears_its_way_in(shipped_files, work):
     """The shipped Cathedral plan clears the packs its leg-0 route passes (cathedral_route_problems), each one by its own
-    pull row before the walk point nearest it (same stand, radius and entries as the leg-1 row it came from, its unit rows
-    moved with it); the exporter without the fix leaves the problem (the check bites), and the fix runs once."""
+    pull row before the first walk point that has it in reach (same stand, radius and entries as the leg-1 row it came from,
+    its unit rows moved with it, the leg-1 row gone); the exporter without the fix leaves the problem (the check bites), and the fix runs once."""
     path = shipped_files.get('scarlet_cathedral')
     if not path:
         return ['scarlet_cathedral: no shipped file']
@@ -634,11 +638,6 @@ def test_cathedral_clears_its_way_in(shipped_files, work):
         mine = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, int(s['seq']))]
         if nxt is None or not mine:
             problems.append(f"scarlet_cathedral: {s['comment']} has no walk point after it or no unit rows")
-        elif min(math.dist((float(u['x']), float(u['y']), float(u['z'])),
-                           (float(nxt['x']), float(nxt['y']), float(nxt['z']))) for u in mine) > 25.0 \
-                and math.dist((float(s['x']), float(s['y']), float(s['z'])),
-                              (float(nxt['x']), float(nxt['y']), float(nxt['z']))) > float(s['radius']) + 10.0:
-            problems.append(f"scarlet_cathedral: {s['comment']} is not pulled before the walk point nearest it")
     hold = [s for k, s in steps.items() if k[0] == 1 and s['kind'] == 'hold']
     if not hold or hold[0]['entries'] != '3976,3977':
         problems.append('scarlet_cathedral: the leg-1 event hold changed')

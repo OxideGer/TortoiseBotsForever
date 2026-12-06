@@ -808,7 +808,7 @@ PLAN_FIXES = {
 # plus the run's 10 yd pack clearance, DungeonRunPolicy.h kPackClearanceYd) covers a move point on its floor.
 CATHEDRAL_NEAR_YD = 25.0
 CATHEDRAL_CLEARANCE_YD = 10.0
-CATHEDRAL_FLOOR_DZ = 6.0
+CATHEDRAL_FLOOR_DZ = 12.0   # kAggroFloorDz (ai/playerbot/PullAggroEstimatePolicy.h)
 
 
 def fix_scarlet_cathedral(steps, units, log):
@@ -831,24 +831,26 @@ def fix_scarlet_cathedral(steps, units, log):
     by_step = defaultdict(list)
     for u in units:
         by_step[(u['leg'], u['seq'])].append(u)
+    # A pack is pulled before the FIRST walk point that has it in reach (a unit within CATHEDRAL_NEAR_YD, or the row's
+    # footprint over the point): the walk before that point is out of its reach, so the pull is the first thing that wakes it.
     picks = []
     for s in sorted((s for s in steps if s['kind'] == 'pull' and s['leg'] != 0), key=lambda s: (s['leg'], s['seq'])):
         us = by_step.get((s['leg'], s['seq']))
         if not us:
             continue
-        i, yd = min(((i, math.dist((u['x'], u['y'], u['z']), (p['x'], p['y'], p['z'])))
-                     for i, p in enumerate(walk_pts) for u in us if abs(u['z'] - p['z']) <= CATHEDRAL_FLOOR_DZ),
-                    key=lambda t: t[1], default=(None, None))
-        foot = [(math.dist((s['x'], s['y'], s['z']), (p['x'], p['y'], p['z'])), i) for i, p in enumerate(walk_pts)
-                if abs(s['z'] - p['z']) <= CATHEDRAL_FLOOR_DZ
-                and math.dist((s['x'], s['y'], s['z']), (p['x'], p['y'], p['z'])) <= float(s['radius']) + CATHEDRAL_CLEARANCE_YD]
-        if i is None or (yd > CATHEDRAL_NEAR_YD and not foot):
-            continue
-        if yd > CATHEDRAL_NEAR_YD:
-            yd, i = min(foot)
-        picks.append((i, yd, s))
+        for i, p in enumerate(walk_pts):
+            near = min((math.dist((u['x'], u['y'], u['z']), (p['x'], p['y'], p['z'])) for u in us
+                        if abs(u['z'] - p['z']) <= CATHEDRAL_FLOOR_DZ), default=None)
+            foot = math.dist((s['x'], s['y'], s['z']), (p['x'], p['y'], p['z']))
+            foot_hit = abs(s['z'] - p['z']) <= CATHEDRAL_FLOOR_DZ and foot <= float(s['radius']) + CATHEDRAL_CLEARANCE_YD
+            if (near is not None and near <= CATHEDRAL_NEAR_YD) or foot_hit:
+                last = walk_pts[i - 1] if i else walk_pts[0]
+                from_last = min(math.dist((u['x'], u['y'], u['z']), (last['x'], last['y'], last['z'])) for u in us)
+                picks.append((i, from_last, near if near is not None else foot, s))
+                break
+    # Within one walk point the pack nearest the party's last point goes first.
     picks.sort(key=lambda t: (t[0], t[1]))
-    for i, yd, s in picks:
+    for i, _from_last, yd, s in picks:
         point = walk_pts[i]
         # The walk point's seq moves with every pull inserted before it: look it up again for each one.
         seq = next(p['seq'] for p in steps if p['leg'] == 0 and p['kind'] == 'move'
