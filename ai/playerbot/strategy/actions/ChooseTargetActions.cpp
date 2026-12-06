@@ -288,7 +288,8 @@ bool ai::AttackAnythingAction::Execute(Event& event)
 Unit* DefendSelfAction::GetTarget()
 {
     // SelfDefenceTarget() is the damage memory: an attacker that holds the bot
-    // as its victim, or the newest unit that hit it inside the answer window.
+    // as its victim, the newest unit that hit it inside the answer window, or a
+    // creature fighting a unit the bot controls (totem, pet, guardian).
     // Players keep their own kit (attack enemy player); this order answers
     // creatures only.
     Unit* target = ai->SelfDefenceTarget();
