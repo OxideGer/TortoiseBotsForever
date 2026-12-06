@@ -1933,10 +1933,11 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
     std::vector<DungeonRun::PathPoint> path;
     std::vector<DungeonRun::StandHostile> hostiles;
     ReadTooFarLegWay(rec, maxYd, path, hostiles);
-    // Two tries: the path's leg (or the far swim walk's straight leg over the water, or the plan's, when the path has none), then, if the
-    // executor refused one that is no plan point, the next kind (a refused swim leg is not cut again).
+    // Up to three tries: the far swim walk's straight leg over the water (first), the navmesh path's leg, the plan's own earlier point. A leg the
+    // executor refuses (or a swim leg that ends where an earlier leg of this walk did) is not the end: the next kind is tried; a refused or repeated
+    // path or plan leg ends it as before (the bfd-975 run took a path leg to the shore first, then paused on its repeat with no swim leg tried).
     bool swimTried = false;
-    for (int attempt = 0; attempt < 2; ++attempt)
+    for (int attempt = 0; attempt < 3; ++attempt)
     {
         float lx = 0.0f, ly = 0.0f, lz = 0.0f;
         bool fromPlan = false;
@@ -1950,10 +1951,13 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
         if (DungeonRun::TooFarLegRepeats(run, lx, ly, lz))
         {
             legNote = DungeonRun::TooFarLegRepeatNote(run, lx, ly, lz);
-            return false;
+            if (!swimLeg)
+                return false;
+            swimTried = true;   // the swim leg ends where an earlier one did: the path's leg is the next try
+            continue;
         }
         OrderAnswer const leg = Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs);
-        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan))
+        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan, swimLeg))
         {
             if (leg.movePathRead)
                 DungeonRun::NoteMovePathType(run, DungeonRun::MoveOrder(lx, ly, lz, false), leg.movePathType);
@@ -1964,7 +1968,8 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
         if (fromPlan)
             return false;
         swimTried = swimTried || swimLeg;
-        path.clear();       // the path's leg was refused: the plan's own points are the next try
+        if (!swimLeg)
+            path.clear();   // the path's leg was refused: the plan's own points are the next try
     }
     return false;
 }

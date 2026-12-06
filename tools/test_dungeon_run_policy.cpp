@@ -3066,22 +3066,30 @@ static void TestFarSwimFlaggedBossSwimsPastTheHopCap()
 // path's, the far swim walk's straight leg over the water, the plan's) goes out when the executor accepts it (`legAccepted`),
 // a refused swim leg is not cut again, and with no leg the refusal reaches OrderRefused. True: a leg went out.
 static bool GlueFarMove(Run& r, const Facts& f, const std::string& order, float* lx = nullptr, float* ly = nullptr,
-    bool legAccepted = true)
+    bool legAccepted = true, const std::vector<PathPoint>& path0 = {})
 {
     std::string const tooFar = "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
         "Move in shorter legs.";
+    std::string legNote;
     if (TooFarLegWanted(r, order, tooFar))
     {
         bool swimTried = false;
-        std::vector<PathPoint> const path; // the navmesh gave no complete path to a wet point
-        for (int attempt = 0; attempt < 2; ++attempt)
+        std::vector<PathPoint> path = path0; // the navmesh path to the point (empty: none usable)
+        for (int attempt = 0; attempt < 3; ++attempt)
         {
             float x = 0, y = 0, z = 0;
             bool plan = false, swimLeg = false;
-            if (!TooFarLegPick(r, f, path, {}, TooFarLegMaxYd(150.0f), x, y, z, plan, &swimLeg, swimTried) ||
-                TooFarLegRepeats(r, x, y, z))
+            if (!TooFarLegPick(r, f, path, {}, TooFarLegMaxYd(150.0f), x, y, z, plan, &swimLeg, swimTried))
                 break;
-            if (TooFarLegTaken(r, f, x, y, z, legAccepted, "refused", plan))
+            if (TooFarLegRepeats(r, x, y, z))
+            {
+                legNote = TooFarLegRepeatNote(r, x, y, z);
+                if (!swimLeg)
+                    break;
+                swimTried = true;
+                continue;
+            }
+            if (TooFarLegTaken(r, f, x, y, z, legAccepted, "refused", plan, swimLeg))
             {
                 if (lx)
                     *lx = x;
@@ -3092,9 +3100,11 @@ static bool GlueFarMove(Run& r, const Facts& f, const std::string& order, float*
             if (plan)
                 break;
             swimTried = swimTried || swimLeg;
+            if (!swimLeg)
+                path.clear();
         }
     }
-    OrderRefused(r, order, tooFar, &f);
+    OrderRefused(r, order, tooFar + legNote, &f);
     return false;
 }
 
@@ -3252,6 +3262,69 @@ static void TestFarSwimPullRowFallsBackToStandSearchAndSkip()
     CHECK(r.approachStand == 3);
     CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
     CHECK(r.note.find("skipped by a teleport of the party to a stand") != std::string::npos);
+}
+
+// bfd-975 live run 3 (step 300, Old Serra'kis): the first leg of the too-far move was a WALK leg along the navmesh path to the
+// shore (35 yd, 'walking a leg of the way first, to -726.9 -26.9 -29.8'), the lead bot made no way beyond it and the next leg
+// ended where the last one did: the pause, with no swim leg ever cut. The swim leg comes first now, the path's leg only after it.
+static void TestFarSwimLegComesBeforeTheShoreWalkLeg()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    // The navmesh path to the wet point ends at the shore, 35 yd out.
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx > 100.0f);                                             // the swim leg, not the shore's 35 yd
+    CHECK(r.note.find("swimming a leg over the water first") != std::string::npos);
+    // The lead bot made no way (it stands where it was): the same leg again is a repeat, and the walk goes on with the path's leg.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 35.0f && r.state == State::Running && r.note.find("walking a leg of the way first") != std::string::npos);
+    // That leg walked too, still no way: both kinds are spent, and the refusal falls back to the stand search, not the pause.
+    CHECK(!GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(r.state == State::Running && r.approachStandWanted);
+}
+
+// bfd-975 live run 3 #54/#55: the swim walk to the boss point was NOT started by the hop cap but by the in-reach swim
+// (SwimMoveWalkPoint: the point within reach by the facts, refused too-far by the judge), so the refusal after the repeated
+// legs found no swim of the cap's and paused plain. Any swim walk of the step's point falls back to the stand search.
+static void TestInReachSwimRefusedFallsBackToTheStandSearch()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.moveReachYd = 200.0f; // the facts take the point as within reach; the judge refuses it too-far
+    f.approachX = 40;
+    std::string const order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimFarStep != r.step);
+    // No swim leg (no wet point to end one) and no path: nothing to cut, the refusal reaches OrderRefused.
+    Facts dry = f;
+    dry.pointSwimWater = [](float x, float, float) { return x > 150.0f; };
+    CHECK(!GlueFarMove(r, dry, order));
+    CHECK(r.state == State::Running && r.approachStandWanted && r.approachStand == 1);
+    CHECK(r.note.find("the swim to the boss's point 158.0 0.0 -10.0 was refused") != std::string::npos);
+    ApproachStandFound(r, f, false, 0, 0, 0);
+    CHECK(r.state == State::Paused);
+    // The swim is spent: the next tick does not send it again before the stand search.
+    Run q = Start(&plan);
+    q.restDue = false;
+    Facts g = FarWetFacts();
+    g.moveReachYd = 200.0f;
+    g.approachX = 40;
+    CHECK(Tick(q, g) == order);
+    CHECK(!GlueFarMove(q, dry, order));
+    CHECK(Tick(q, g) != order);
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
@@ -54193,6 +54266,8 @@ int main()
     TestFarSwimBossTakesStraightSwimLegs();
     TestFarSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
+    TestFarSwimLegComesBeforeTheShoreWalkLeg();
+    TestInReachSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

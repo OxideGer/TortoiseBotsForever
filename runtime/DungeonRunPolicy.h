@@ -10346,11 +10346,14 @@ inline void ApproachNoWay(Run& r, const Facts& f, const PlanStep& s, const std::
 inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts)
 {
     const PlanStep* s = Current(r);
-    if (!facts || !s || r.swimFarStep != r.step || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkBack ||
+    // Any swim walk of the step's own point (the hop cap's far swim, or the swim a point within reach takes at once: the live
+    // Old Serra'kis run, bfd-975 #55, took the second and paused plain), not only the one the hop cap started.
+    if (!facts || !s || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkBack ||
         (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss) || r.walkX != s->x || r.walkY != s->y ||
         r.walkZ != s->z || order != MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false))
         return false;
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
+    r.swimFarStep = r.step; // spent: no second swim this step (SwimMoveWalkPoint's own walk included, ApproachHop)
     r.swimWalkStep = static_cast<std::size_t>(-1);
     EnterPhase(r, Phase::Begin);
     ApproachNoWay(r, *facts, *s,
@@ -15643,11 +15646,13 @@ inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float
 {
     const PlanStep* s = Current(r);
     // The far swim walk (SwimFarWalkWanted) stuck takes the same way out: it was the swim's one try for the step.
-    bool const swimFar = s && r.swimFarStep == r.step && r.swimWalkStep == r.step && x == s->x && y == s->y && z == s->z;
+    bool const swimFar = s && r.swimWalkStep == r.step && x == s->x && y == s->y && z == s->z;
     if (r.walkBack || !((r.hopWalk && x == r.hopX && y == r.hopY && z == r.hopZ) || swimFar))
         return false;
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
         return false;
+    if (swimFar)
+        r.swimFarStep = r.step; // the swim got stuck: spent, no second swim this step
     r.swimWalkStep = static_cast<std::size_t>(-1);
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
     std::string const why = "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
@@ -16123,7 +16128,7 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
 
 // A pull or boss row's wet point past one move's reach (AiPlayerbot.ReactDistance, Facts::moveReachYd) that the navmesh hops
 // got no nearer to (the hop cap): the swim walk goes out anyway, once a step (also over a resume), and the glue's too-far legs
-// carry the way (TakeTooFarLeg: the navmesh path's leg, else a straight leg over the water, SwimLegStraight, else the plan's own
+// carry the way (TakeTooFarLeg: a straight leg over the water first, SwimLegStraight, then the navmesh path's leg, then the plan's own
 // earlier dry points; every leg goes through the swim rule). A swim the executor refuses or that gets stuck falls back to the
 // stand search, a pull's stand skip and the deferral (SwimFarWalkRefused, ApproachWalkStuck: ApproachNoWay), not the pause. Blackfathom Deeps Old Serra'kis (TBF #975, run 6): the boss point
 // 158 yd from the pool exit, 8 hops stuck at the shore, the dry stand search found none and the boss row (never deferred)
@@ -16165,7 +16170,9 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     r.note = "approaching the " + what;
     // A swim-flagged wet move point is walked and swum straight to: the navmesh path to it runs along the shore
     // (ApproachHop's hops), and the glue's own move judge swims a run-issued move whose destination is in water.
-    if (SwimMoveWalkPoint(f, s, skipByTele))
+    // Not once the step's swim was refused or got stuck (Run::swimFarStep, SwimFarWalkRefused): the stand search and the rest of the
+    // old way follow, and a swim started by the hop cap goes on through the walk phase below.
+    if (r.swimFarStep != r.step && SwimMoveWalkPoint(f, s, skipByTele))
     {
         r.swimWalkStep = r.step;
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
@@ -16553,7 +16560,7 @@ inline bool DryWalkOrder(const Run& r, const Facts& f, const std::string& order,
 // stands at the leg (or stalls on its way) WalkTo sends that point again. True: taken
 // (the refusal is handled); false: the refusal goes on as before (OrderRefused).
 inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz, bool accepted,
-    const std::string& legAnswer, bool fromPlan = false)
+    const std::string& legAnswer, bool fromPlan = false, bool swimLeg = false)
 {
     if (!accepted)
     {
@@ -16568,7 +16575,7 @@ inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz,
     if (fromPlan)
         ++r.walkPlanLegs;
     r.note = "the move to " + Num(r.walkX) + " " + Num(r.walkY) + " " + Num(r.walkZ) +
-        " is beyond the lead bot's reach: walking a leg of the way first, to " + Num(lx) + " " + Num(ly) + " " + Num(lz) +
+        " is beyond the lead bot's reach: " + (swimLeg ? "swimming a leg over the water first, to " : "walking a leg of the way first, to ") + Num(lx) + " " + Num(ly) + " " + Num(lz) +
         " (leg " + std::to_string(r.walkLegs) + ")";
     return true;
 }
@@ -16800,7 +16807,7 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
 inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x,
     float& y, float& z)
 {
-    if (!r.plan || maxYd <= 0.0f || r.step >= r.plan->steps.size() || r.swimFarStep != r.step || r.swimWalkStep != r.step)
+    if (!r.plan || maxYd <= 0.0f || r.step >= r.plan->steps.size() || r.swimWalkStep != r.step)
         return false;
     const PlanStep& s = r.plan->steps[r.step];
     if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || r.walkX != s.x || r.walkY != s.y || r.walkZ != s.z ||
@@ -16842,10 +16849,10 @@ inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<Stan
     return false;
 }
 
-// The glue's whole leg pick for a move refused too-far: a point at most maxYd (TooFarLegMaxYd) from the lead bot
-// along its navmesh path to the walk's point, clear of hostiles (PickSafeLeg; `path` empty when the navmesh gave no
-// usable path), else for the far swim walk a straight leg over the water (SwimLegStraight; `swimLeg` says so; not when
-// `skipSwimLeg`, the glue's second try after the executor refused one), else the plan's earlier move points walked back
+// The glue's whole leg pick for a move refused too-far: for the far swim walk FIRST a straight leg over the water
+// (SwimLegStraight; `swimLeg` says so; not when `skipSwimLeg`, the glue's later try after the executor refused one), else a
+// point at most maxYd (TooFarLegMaxYd) from the lead bot along its navmesh path to the walk's point, clear of hostiles
+// (PickSafeLeg; `path` empty when the navmesh gave no usable path), else the plan's earlier move points walked back
 // (PlanLegBack). `fromPlan` says which one. False: no leg (the refusal falls back or pauses, saying so).
 inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPoint>& path,
     const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan,
@@ -16856,14 +16863,17 @@ inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPo
         *swimLeg = false;
     if (maxYd <= 0.0f)
         return false;
-    if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
-        return true;
+    // The far swim walk's straight leg over the water FIRST: the navmesh path to a wet point ends at the shore (bfd-975 run 3: a path
+    // leg 35 yd to the shore, the next leg ended where it did, 'the lead bot made no way toward it', the pause), so a path leg is
+    // the fallback, not the first choice.
     if (!skipSwimLeg && SwimLegStraight(r, f, hostiles, maxYd, x, y, z))
     {
         if (swimLeg)
             *swimLeg = true;
         return true;
     }
+    if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
+        return true;
     fromPlan = true;
     // At most kMaxPlanLegs of the plan's own points a walk: they are picked by the straight line and may go back and forth.
     if (r.walkLegs > 0 && r.walkPlanLegs >= kMaxPlanLegs)
