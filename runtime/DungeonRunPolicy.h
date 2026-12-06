@@ -9504,12 +9504,14 @@ inline bool LootRefusalOpen(const std::string& text)
     return text.find(kLootRightsText) != std::string::npos || text.find(kLootEmptyText) != std::string::npos;
 }
 
-// The module's refusal of a loot order on a chest that is open already (BeginLootAct: "The object cannot be looted right
-// now (already open, used up, or on the bot's skip list)."), and the answer of an order a fight cut (RemoteCommanderTasks
-// AdvanceTask: "in-combat: The bot is in combat and stopped.").
+// The module's refusal of a loot order on a chest that reads open now (BeginLootAct -> TbRunTasksPure.h LootChestOpenText:
+// "The object cannot be looted right now: the chest is open already (used, or despawning)."; a ready object the loot code
+// will not touch, on the skip list or not a chest, answers LootObjectSkippedText instead and keeps its pause), and the
+// answer of an order a fight cut (RemoteCommanderTasks AdvanceTask: "in-combat: The bot is in combat and stopped.").
+constexpr const char* kLootChestOpenText = "the chest is open already";
 inline bool LootAlreadyOpenText(const std::string& text)
 {
-    return text.find("cannot be looted right now") != std::string::npos && text.find("already open") != std::string::npos;
+    return text.find(kLootChestOpenText) != std::string::npos;
 }
 
 inline bool LootCutByFightText(const std::string& text)
@@ -9521,10 +9523,10 @@ inline bool LootCutByFightText(const std::string& text)
 // carries it now). Whoever opened it: Zul'Farrak's graves are opened by the step's own order, which releases their dead;
 // the answer is "already open" either after the fight cut the order (r.lootFightCutStep == r.step, the order sent again)
 // or at once, when the act began again on the open grave before the dead engaged (zf-3, 2026-12-08: 27 of 31 graves). An
-// open chest has nothing left to take for a step that wants no item, so a pause there only stops the run. The module's
-// text is one string for every empty-loot-object case (already open, despawning, on the skip list, not a chest), so this
-// counts those too; a step that needs an item is done only when a bot carries it (otherwise the pause names the missing
-// item as before).
+// open chest has nothing left to take for a step that wants no item, so a pause there only stops the run. The host says
+// "open" only for an object that reads open (TbRunTasksPure.h ChestReadsOpen); a ready one on the skip list or not a chest
+// answers otherwise and still pauses. A step that needs an item is done only when a bot carries it (otherwise the pause
+// names the missing item as before).
 inline bool LootAlreadyOpenIsDone(const PlanStep& s, const Facts& f, const std::string& text)
 {
     if (s.kind != PlanStepKind::Loot || !LootAlreadyOpenText(text))

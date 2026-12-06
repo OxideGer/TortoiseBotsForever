@@ -4519,7 +4519,7 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     grave.entry = 128403;
     grave.flags = ai::kPlanFlagGoneIsDone;
     plan.steps = {grave, Step(PlanStepKind::Move, 9)};
-    char const* open = "failed: The object cannot be looted right now (already open, used up, or on the bot's skip list).";
+    char const* open = "failed: The object cannot be looted right now: the chest is open already (used, or despawning).";
     Run r = Start(&plan);
     Facts f = Party(0);
     CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
@@ -4593,7 +4593,7 @@ static void TestLootFightCutSurvivesResumeAndWipe()
     PlanStep grave = Step(PlanStepKind::Loot, 1, 2, 3);
     grave.entry = 128403;
     plan.steps = {grave, Step(PlanStepKind::Move, 9)};
-    char const* open = "failed: The object cannot be looted right now (already open, used up, or on the bot's skip list).";
+    char const* open = "failed: The object cannot be looted right now: the chest is open already (used, or despawning).";
     char const* cut = "in-combat: The bot is in combat and stopped.";
 
     // Resume between the cut and the resend.
@@ -4659,7 +4659,7 @@ static void TestLootFightCutSurvivesResumeAndWipe()
 // row or not; a step that needs an item still pauses while no bot carries it.
 static void TestLootAlreadyOpenOnTheFirstAnswerIsDone()
 {
-    char const* open = "failed: The object cannot be looted right now (already open, used up, or on the bot's skip list).";
+    char const* open = "failed: The object cannot be looted right now: the chest is open already (used, or despawning).";
     for (std::uint32_t flags : {0u, std::uint32_t(ai::kPlanFlagGoneIsDone)})
     {
         DungeonPlan plan;
@@ -4684,6 +4684,26 @@ static void TestLootAlreadyOpenOnTheFirstAnswerIsDone()
     g.taskText = open;
     Tick(w, g);
     CHECK(w.state == State::Paused && w.step == 0);
+
+    // The host's texts: "open" only for an object that reads open; a READY chest the loot code will not touch (the bot's
+    // skip list, not a chest, a lock it cannot open) answers otherwise, and that keeps its pause on a step with no item.
+    namespace tk = TortoiseBots::run::tasks;
+    CHECK(std::string("failed: ") + tk::LootChestOpenText() == open);
+    CHECK(!LootAlreadyOpenText(tk::LootObjectSkippedText()));
+    CHECK(!tk::ChestReadsOpen(true, true, false, true));  // spawned, loot ready, not in use, closed: not open
+    CHECK(tk::ChestReadsOpen(true, false, false, true));  // used (loot state past ready)
+    CHECK(tk::ChestReadsOpen(true, true, true, true));    // in use
+    CHECK(tk::ChestReadsOpen(true, true, false, false));  // its state no longer the closed one
+    CHECK(tk::ChestReadsOpen(false, true, false, true));  // despawned
+    DungeonPlan plain;
+    plain.steps = {GraveStep(PlanStepKind::Loot, ai::kPlanFlagGoneIsDone), Step(PlanStepKind::Move, 9)};
+    Run k = Start(&plain);
+    Facts h = Party(0);
+    CHECK(Tick(k, h).compare(0, 5, "loot ") == 0);
+    h.taskReply = 2;
+    h.taskText = std::string("failed: ") + tk::LootObjectSkippedText();
+    Tick(k, h);
+    CHECK(k.state == State::Paused && k.step == 0);
 }
 
 // #940 round 3 (zf-3 steps 147, 174, 216): the grave the order opened is gone after the fight it started, and the order
