@@ -39,6 +39,17 @@ int main()
     CHECK(std::string(PlayerBuyCapToken()).find('|') == std::string::npos);
     CHECK(std::string(PlayerBuyCapToken()).find(',') == std::string::npos);
 
+    // Farm orders are off by default; only Farm is gated by it.
+    CHECK(PlayerFarmOrderRefused(OrderType::Farm, false));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Farm, true));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Craft, false));
+    CHECK(!PlayerFarmOrderRefused(OrderType::Buy, false));
+    CHECK(std::string(PlayerFarmRefusalCode()) == "farm-disabled");
+    CHECK(!ParseReason(PlayerFarmRefusalCode(), reason));
+    CHECK(std::string(PlayerFarmRefusal()).find('|') == std::string::npos);
+    CHECK(std::string(PlayerFarmCapToken()) == "guild-order-farm");
+    CHECK(std::string(PlayerFarmCapToken()).find(',') == std::string::npos);
+
     if (failures == 0)
         std::printf("guild order player buy policy: all tests passed\n");
     return failures != 0;

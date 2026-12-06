@@ -74,6 +74,12 @@ bool PlayerBuyAllowed()
         sPlayerbotAIConfig.guildOrderPlayerBuy);
 }
 
+bool PlayerFarmAllowed()
+{
+    return !GuildOrders::PlayerFarmOrderRefused(GuildOrders::OrderType::Farm,
+        sPlayerbotAIConfig.guildOrderPlayerFarm);
+}
+
 // The `.tb` reply grammar goes through ChatHandler::SendSysMessage (TbH3.cpp
 // Reply::Send); a console handler with the override captures those lines, so
 // the read verbs run unchanged and their permission checks stay authoritative.
@@ -593,6 +599,11 @@ void HandleCreate(Player* requester, std::string_view tail)
         addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), GuildOrders::PlayerBuyRefusal());
         return;
     }
+    if (args.kind == "farm" && !PlayerFarmAllowed())
+    {
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
+        return;
+    }
     if (args.kind != "farm" && args.kind != "craft" && args.kind != "buy")
     {
         addon::Err(requester, kIntent, "bad-type", args.kind);
@@ -706,6 +717,11 @@ void HandlePreview(Player* requester, std::string_view tail)
         addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), GuildOrders::PlayerBuyRefusal());
         return;
     }
+    if (args.kind == "farm" && !PlayerFarmAllowed())
+    {
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
+        return;
+    }
     if (args.kind != "farm" && args.kind != "craft" && args.kind != "buy")
     {
         addon::Err(requester, kIntent, "bad-type", args.kind);
@@ -784,6 +800,11 @@ void HandleSearch(Player* requester, std::string const& tailAfterSearch)
     if (kind == "buy" && !PlayerBuyAllowed())
     {
         addon::Err(requester, kIntent, GuildOrders::PlayerBuyRefusalCode(), GuildOrders::PlayerBuyRefusal());
+        return;
+    }
+    if (kind == "farm" && !PlayerFarmAllowed())
+    {
+        addon::Err(requester, kIntent, GuildOrders::PlayerFarmRefusalCode(), GuildOrders::PlayerFarmRefusal());
         return;
     }
     if (kind != "farm" && kind != "craft" && kind != "buy" && kind != "enchant")
@@ -875,6 +896,8 @@ void AppendDynamicOrderCaps(std::vector<std::string>& caps)
 {
     if (!PlayerBuyAllowed())
         caps.push_back(GuildOrders::PlayerBuyCapToken());
+    if (PlayerFarmAllowed())
+        caps.push_back(GuildOrders::PlayerFarmCapToken());
 }
 
 } // namespace addonorders

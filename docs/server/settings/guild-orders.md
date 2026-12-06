@@ -22,6 +22,7 @@ Guild orders use the guild bank and one shared bot rank. The rank switch lives i
 | [`AiPlayerbot.GuildOrderBankWithdraw`](#aiplayerbotguildorderbankwithdraw) | `1` | Lets a craft order take a missing reagent out of the guild bank. |
 | [`AiPlayerbot.GuildOrderBankGold`](#aiplayerbotguildorderbankgold) | `1` | Lets a capped order spend guild gold on auction purchases before its own gold. |
 | [`AiPlayerbot.GuildOrderPlayerBuy`](#aiplayerbotguildorderplayerbuy) | `0` | Lets a player give a Buy order from the addon. Off, the addon refuses one with `buy-disabled`. |
+| [`AiPlayerbot.GuildOrderPlayerFarm`](#aiplayerbotguildorderplayerfarm) | `0` | Lets a player give a Farm order from the addon. Off (default while the farm leg is reworked), the addon hides Farm and the server refuses one with `farm-disabled`. |
 | [`AiPlayerbot.GuildOrderSubOrders`](#aiplayerbotguildordersuborders) | `1` | Lets a craft order ask another free guild bot for a reagent it cannot source. |
 | [`AiPlayerbot.GuildOrderSubOrderDepth`](#aiplayerbotguildordersuborderdepth) | `3` | Deepest sub-order chain (the top order counts as 1). |
 
@@ -62,6 +63,13 @@ On, a player's Buy order goes through the same preview and order store as a farm
 Off, the addon and the chat command refuse a Buy order with `buy-disabled` and the addon hides the option. Farm and craft orders still buy missing materials on the auction house themselves; this key only gates a Buy order a player gives directly.
 
 See [Buy orders](../../play/guild-orders.md#buy-orders).
+
+### `AiPlayerbot.GuildOrderPlayerFarm`
+Whether a player may give a Farm order from the addon.
+
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no, read on demand (`.reload config` applies it)
+
+Off by default while the farm leg is reworked: bots still do not finish every farm order reliably. Off, the server refuses a Farm give, preview or search with `farm-disabled` and does not advertise `guild-order-farm`, so the addon hides its Farm option and opens on Craft. On, the server advertises `guild-order-farm` and Farm orders work as described in [Guild orders](../../play/guild-orders.md). Craft orders that need a material can still send a helper to farm it; this key only gates a Farm order a player gives directly.
 
 
 ### `AiPlayerbot.GuildOrderBankGold`

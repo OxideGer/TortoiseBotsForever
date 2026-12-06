@@ -42,5 +42,29 @@ inline char const* PlayerBuyCapToken()
     return "guild-order-nobuy";
 }
 
+// Farm orders a player gives are off by default while the farm leg is being
+// reworked; the switch turns them on. Craft sub-orders are not affected.
+inline bool PlayerFarmOrderRefused(OrderType type, bool playerFarmEnabled)
+{
+    return type == OrderType::Farm && !playerFarmEnabled;
+}
+
+inline char const* PlayerFarmRefusalCode()
+{
+    return "farm-disabled";
+}
+
+inline char const* PlayerFarmRefusal()
+{
+    return "Farm orders are turned off on this server. Give a Craft or Enchant order instead.";
+}
+
+// Capability token sent only while player Farm orders are allowed: an addon
+// offers Farm only when it sees it, so the default is off on both sides.
+inline char const* PlayerFarmCapToken()
+{
+    return "guild-order-farm";
+}
+
 } // namespace GuildOrders
 } // namespace TortoiseBots
