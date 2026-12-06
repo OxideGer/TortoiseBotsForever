@@ -699,8 +699,10 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
     for path in files:
         text = open(path, encoding='utf-8').read()
         if re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',", text, re.S):
-            inserting = path
             table = P.parse_sql(text)
+            if 'ai_dungeon_plan' not in table:
+                continue    # a later fix of single legs (TBF #928) is no plan insert
+            inserting = path
             rows = {(int(s['leg']), int(s['seq'])): dict(s)
                     for s in table['ai_dungeon_step'][1] if s['plan'] == 'zulfarrak'}
     if inserting is None or not rows:
@@ -734,10 +736,121 @@ def test_zulfarrak_trigger_is_armed_by_the_shipped_migrations():
         return 'no migration after the insert arms 962'
     # A later re-insert would write entry 0 over it.
     for path in files:
-        if path > applied and re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',",
-                                      open(path, encoding='utf-8').read(), re.S):
+        if path <= applied:
+            continue
+        later = open(path, encoding='utf-8').read()
+        if not re.search(r"INSERT INTO `ai_dungeon_step`.*?\('zulfarrak',", later, re.S):
+            continue
+        if any(s['plan'] == 'zulfarrak' and (int(s['leg']), int(s['seq'])) == (leg, seq)
+               for s in P.parse_sql(later).get('ai_dungeon_step', (None, []))[1]):
             return f'{os.path.basename(path)} re-inserts the zulfarrak steps after the trigger update'
     return ''
+
+
+# TBF #928: the first live Zul'Farrak run (forever-test1, 2026-12-06) and what its migration fixes.
+ZF_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_00_tortoisebots_plan_zulfarrak_leg9_fix.sql')
+ZF_LONG_HOP_YD = 60.0          # DungeonPlanPolicy.h CountLongHops: kLongHopYd of the loader's warning
+ZF_USE_REACH_YD = 5.0          # INTERACTION_DISTANCE 5.5 minus kInteractMargin 0.5 (RemoteCommanderTasks.h)
+ZF_ARRIVE_YD = 3.0             # kArriveYd (DungeonRunPolicy.h): a walk is done this close to its point
+# The return from the north pulls: the dry east bank of leg 9's pool, read on map 209's navmesh tiles
+# (every point 0 yd off the mesh, no hop across a water polygon; the hop from (1706 1206) to the leg 10 start keeps 2 yd).
+ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
+
+
+def zf_apply_fix(rows, units, text):
+    """The zulfarrak step and unit rows after the fix migration: its DELETEs, its INSERTs, its UPDATE."""
+    table = P.parse_sql(text)
+    rows = {k: dict(v) for k, v in rows.items()}
+    units = [dict(u) for u in units]
+    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'zulfarrak' AND `leg` = (\d+);",
+                         text):
+        leg = int(m.group(2))
+        if m.group(1) == 'ai_dungeon_step':
+            rows = {k: v for k, v in rows.items() if k[0] != leg}
+        else:
+            units = [u for u in units if int(u['leg']) != leg]
+    for s in table.get('ai_dungeon_step', (None, []))[1]:
+        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
+                         r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
+        row = rows[(int(m.group(4)), int(m.group(5)))]
+        row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    return rows, units
+
+
+def zf_xyz(row):
+    return (float(row['x']), float(row['y']), float(row['z']))
+
+
+def test_zulfarrak_leg9_and_chest_fix():
+    """TBF #928: leg 9 starts at the leg 8 end and has no 260 yd hop, no use_on of the Mallet, a dry way back from the north
+    pulls, contiguous rows and unit rows on its pull steps; leg 11's first chest stand is inside the loot reach; the
+    migration writes the same rows when it runs twice."""
+    problems = []
+    base = None
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak.sql'))):
+        table = read_plan(path)
+        base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
+                [u for u in table['ai_dungeon_step_unit'][1]])
+    if base is None:
+        return ['no zulfarrak plan file']
+    if not os.path.exists(ZF_FIX):
+        return [f'{os.path.basename(ZF_FIX)} is missing']
+    text = open(ZF_FIX, encoding='utf-8').read()
+    rows, units = zf_apply_fix(base[0], base[1], text)
+    again_rows, again_units = zf_apply_fix(rows, units, text)
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    if not re.search(r"DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'zulfarrak' AND `leg` = 9;.*?"
+                     r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'zulfarrak' AND `leg` = 9;.*?INSERT INTO `ai_dungeon_step`",
+                     text, re.S):
+        problems.append('the migration does not delete the leg 9 rows (children first) before inserting them')
+    if 'DELETE FROM `ai_dungeon_plan`' in text or 'DELETE FROM `ai_dungeon_leg`' in text:
+        problems.append('the migration touches more than the leg 9 and leg 11 rows')
+    leg9 = sorted((k[1], v) for k, v in rows.items() if k[0] == 9)
+    if [k for k, _ in leg9] != list(range(len(leg9))):
+        problems.append(f'leg 9 seqs are not 0..{len(leg9) - 1}: {[k for k, _ in leg9]}')
+    if any(r['kind'] == 'use_on' or str(r['item']) == '9240' for _, r in leg9):
+        problems.append('leg 9 still uses the Mallet (item 9240 is not in this world)')
+    if leg9 and leg9[-1][1]['kind'] != 'boss':
+        problems.append('leg 9 does not end on its boss row')
+    # The hops the loader counts: a move more than 60 yd from the move before it, over the plan's order.
+    order = sorted(rows.items())
+    moves = [(k, zf_xyz(r)) for k, r in order if r['kind'] in ('move', 'move_direct')]
+    for (ka, a), (kb, b) in zip(moves, moves[1:]):
+        if kb[0] == 9 and math.dist(a, b) > ZF_LONG_HOP_YD:
+            problems.append(f'leg {kb[0]} seq {kb[1]} is {math.dist(a, b):.0f} yd from the move before it {ka}')
+    first = next(r for k, r in leg9 if r['kind'] == 'move')
+    leg8_end = zf_xyz(rows[max(k for k in rows if k[0] == 8)])
+    if math.dist(zf_xyz(first), leg8_end) > 15.0:
+        problems.append(f'leg 9 opens {math.dist(zf_xyz(first), leg8_end):.0f} yd from the leg 8 end {leg8_end}')
+    if any(float(r['y']) > 1300.0 for _, r in leg9):
+        problems.append('leg 9 still has a row of the old north route (y over 1300)')
+    tail = [zf_xyz(r) for _, r in leg9 if r['kind'] == 'move'][-len(ZF_RETURN):]
+    if tail != ZF_RETURN:
+        problems.append(f'leg 9 does not end its walk on the dry east-bank way {ZF_RETURN}: {tail}')
+    for _, r in leg9:
+        if r['kind'] == 'pull' and not any(int(u['leg']) == 9 and int(u['seq']) == int(r['seq']) for u in units):
+            problems.append(f'leg 9 seq {r["seq"]} is a pull without a unit row')
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) not in rows:
+            problems.append(f'unit row leg {u["leg"]} seq {u["seq"]} stands on no step')
+    # leg 11: the chest stand.
+    stand, loot = rows[(11, 8)], rows[(11, 9)]
+    if stand['kind'] != 'move' or loot['kind'] != 'loot':
+        problems.append('leg 11 seq 8/9 are not the stand and the loot of the first chest')
+    else:
+        d = math.dist(zf_xyz(stand)[:2], zf_xyz(loot)[:2])
+        if d + ZF_ARRIVE_YD >= ZF_USE_REACH_YD:
+            problems.append(f'leg 11 seq 8 stand is {d:.2f} yd from the chest: with the {ZF_ARRIVE_YD:.0f} yd arrival the '
+                            f'lead bot may stand {d + ZF_ARRIVE_YD:.1f} yd away (reach {ZF_USE_REACH_YD:.0f})')
+        spawns = [(float(p[2]), float(p[3])) for p in
+                  (l.split('\t') for l in open(os.path.join(ROOT, 'data', 'plans', 'spawns-map209.tsv'))
+                   if l and l[0].isdigit()) if p[1] == str(loot['entry'])]
+        if not any(math.dist(sp, zf_xyz(loot)[:2]) < 0.5 for sp in spawns):
+            problems.append('the first chest row is not on a spawn of entry %s' % loot['entry'])
+    return problems
 
 
 def main():
@@ -791,6 +904,11 @@ def main():
     if problem:
         print('   ', problem)
         bad += 1
+    problems = test_zulfarrak_leg9_and_chest_fix()
+    print('zulfarrak leg 9 and chest fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
