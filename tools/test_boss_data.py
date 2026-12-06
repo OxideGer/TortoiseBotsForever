@@ -6694,7 +6694,7 @@ class KarrzTrashImportTest(unittest.TestCase):
         # The bots read ai_boss_tactic (BossTacticsMgr.cpp), not this CSV: every kept kick is an `interrupt` row of the
         # trash migration, and every row of it is a kept candidate (tools/test_trash_tactics_karrz.cpp runs the loader
         # rules over it).
-        text = (ROOT / "forever" / "sql" / "world" / "2026_12_08_00_tortoisebots_trash_tactics_karrz.sql").read_text(
+        text = (ROOT / "forever" / "sql" / "world" / "2026_12_06_03_tortoisebots_trash_tactics_karrz.sql").read_text(
             encoding="utf-8")
         rows = re.findall(r"^\((\d+), (\d+), '(\w+)', 0, (\d+), \d+, 0, 0, 100, '", text, re.M)
         migrated = {(int(m), int(b), int(sp), kind) for m, b, kind, sp in rows}

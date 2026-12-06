@@ -83,7 +83,7 @@ that is a quest NPC or an intro cameo is not a fight add.
 
 ### Trash casts in Gnomeregan, Blackrock Depths, Wailing Caverns and Ragefire Chasm
 
-`forever/sql/world/2026_12_08_00_tortoisebots_trash_tactics_karrz.sql` (Karrz's `forever-bots` tables, GPL-2.0-or-later,
+`forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql` (Karrz's `forever-bots` tables, GPL-2.0-or-later,
 used with credit) keys the same rows by a trash creature instead of a boss: 25 `interrupt` rows and 2
 `dispel_priority` rows (Druid's Slumber, Terrify) for 18 creatures, for example the Holdout Medic's Heal, the Druid of
 the Fang's Healing Touch and the Ragefire Shaman's Healing Wave. They are read with `AiPlayerbot.DungeonRunInterruptOrder`

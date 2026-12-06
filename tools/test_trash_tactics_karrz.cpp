@@ -12,7 +12,7 @@ using namespace ai;
 
 int main(int argc, char** argv)
 {
-    std::string path = argc > 1 ? argv[1] : "forever/sql/world/2026_12_08_00_tortoisebots_trash_tactics_karrz.sql";
+    std::string path = argc > 1 ? argv[1] : "forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql";
     std::ifstream in(path);
     assert(in && "migration not found");
     BossTacticTable table;
