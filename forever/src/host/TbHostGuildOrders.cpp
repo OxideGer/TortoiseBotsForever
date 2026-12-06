@@ -6283,19 +6283,21 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
     uint32_t const nowMs = uint32_t(GameTime::GetGameTimeMS());
-    // Deaths are grouped by the place they happened, not by the farm zone: a
-    // death on the road to the plan (the camp between the bot and its zone)
-    // is the same verdict on the approach as one inside it. A death at a new
-    // place starts a fresh count.
+    bool const inFarmZone = record.farmZoneId != 0 &&
+        guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;
+    // Deaths inside the planned zone are grouped by the place they happened:
+    // a new spot is a new gamble. A death outside it is a road death, and the
+    // road is one approach at every ambush on it, so the count keeps growing
+    // until the bot arrives (ClearFarmRoadDeaths) or the leg is moved.
     OrderDeathPlace& place = s.farmDeathPlaces[botGuidLow];
-    if (!SameOrderDeathPlace(place.mapId, place.x, place.y, place.atMs, mapId, x, y, nowMs))
+    bool const samePlace = SameOrderDeathPlace(place.mapId, place.x, place.y, place.atMs, mapId, x, y, nowMs);
+    if (!OrderDeathContinuesCount(inFarmZone, samePlace))
         record.deathsInZone = 0;
     place.mapId = mapId;
     place.x = x;
     place.y = y;
     place.atMs = nowMs;
-    place.inFarmZone = record.farmZoneId != 0 &&
-        guild_order_farm::BotFarmZoneId(bot) == record.farmZoneId;
+    place.inFarmZone = inFarmZone;
     if (record.deathsInZone < UINT32_MAX)
         ++record.deathsInZone;
     // Memory only: the death happens on the bot's map thread, and the next
@@ -6344,6 +6346,24 @@ bool FarmStoreLastDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, flo
     x = it->second.x;
     y = it->second.y;
     inFarmZone = it->second.inFarmZone;
+    return true;
+}
+
+bool FarmStoreClearRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
+{
+    if (!botGuidLow || !zoneId)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Working || record.type != OrderType::Farm ||
+        record.farmZoneId != zoneId || !record.deathsInZone)
+        return false;
+    record.deathsInZone = 0;
+    PersistFarmRowLocked(s, record);
     return true;
 }
 
@@ -6411,6 +6431,11 @@ bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId)
 bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone)
 {
     return tbhost::guild_orders::FarmStoreLastDeathPlace(botGuidLow, mapId, x, y, inFarmZone);
+}
+
+bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
+{
+    return tbhost::guild_orders::FarmStoreClearRoadDeaths(botGuidLow, zoneId);
 }
 
 void NoteFarmReason(uint32_t botGuidLow, OrderReason reason)

@@ -56,6 +56,17 @@ inline bool SameOrderDeathPlace(uint32_t prevMapId, float prevX, float prevY, ui
     return dx * dx + dy * dy <= kOrderDeathPlaceYd * kOrderDeathPlaceYd;
 }
 
+// Whether a farm-order death continues the count of the one before it. Inside
+// the planned zone deaths are grouped by place: a move to a new spot is a new
+// gamble, not the same camp again. Outside it the bot is not farming at all,
+// so every death on the leg feeds one approach verdict: a road long enough to
+// take three deaths (however far apart the ambushes) is a road the leg should
+// stop walking, not a reason to pick another zone behind the same road.
+inline bool OrderDeathContinuesCount(bool inFarmZone, bool samePlace)
+{
+    return !inFarmZone || samePlace;
+}
+
 // Player-chosen farm time on `.bot order ... [hours|inf]`: whole hours 1-24,
 // or 0 for no time limit (the hours slot carries `inf` on the wire). No
 // hours given means no time limit.
@@ -90,10 +101,10 @@ inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t
     return ZoneMoveTrigger::None;
 }
 
-// Three deaths at one place while the bot stood outside its planned farm zone
-// are approach deaths: the road to the zone, or the graveyard on it, is what
+// Three deaths while the bot stood outside its planned farm zone are an
+// approach verdict: the road to the zone, or the graveyard on it, is what
 // keeps killing it. The leg then changes the approach itself (a flight or
-// another zone) instead of re-picking a spot in a zone it never reached.
+// another road) instead of re-picking a spot in a zone it never reached.
 inline bool ApproachDeathsMoveRoute(uint32_t deathsAtPlace, bool inFarmZone)
 {
     return deathsAtPlace >= kZoneMoveDeaths && !inFarmZone;

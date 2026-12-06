@@ -332,10 +332,16 @@ void NoteDeath(uint32_t botGuidLow);
 bool NoteFarmDeathZone(uint32_t botGuidLow, uint32_t itemId, uint32_t zoneId);
 
 // Where the last counted farm-order death happened and whether the bot stood
-// in the order's farm zone there. Three deaths at one place off the zone are
-// approach verdicts: the leg changes the way it travels, not just a spot.
-// Memory only (a restart forgets it); false when no death is recorded.
+// in the order's farm zone there. Three deaths off the zone are approach
+// verdicts: the leg changes the way it travels, not just a spot. Memory only
+// (a restart forgets it); false when no death is recorded.
 bool LastFarmDeathPlace(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y, bool& inFarmZone);
+
+// The bot finally stands in the farm zone it was walking to: the deaths on
+// the road are spent, not a verdict on the ground it reached. Clears the
+// road count so the first tick in the zone is not read as a death loop.
+// Only Working farm rows in `zoneId` with a count; false otherwise.
+bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId);
 
 // The work reason shown on a working farm row (`deaths` after a farm-rule
 // move); a landed zone or the next reason clears it. Only Working farm rows.
