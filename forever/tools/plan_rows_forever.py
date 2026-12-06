@@ -578,7 +578,7 @@ def fix_gnomeregan(steps, units, log):
     wall = [
         ('pull group 7', (-711.0, 529.0, -281.977), [6212, 6234]),
         ('pull group 8', (-753.0, 542.0, -290.460), [6212, 6234]),
-        ('pull group 9', (-774.0, 572.0, -290.532), [6212]),
+        ('pull group 9', (-775.8, 578.0, -290.43), [6212]),
         ('pull group 10', (-768.0, 606.0, -293.578), [6232]),
         ('pull group 11', (-769.0, 617.0, -296.085), [6234]),
         ('pull group 12', (-761.0, 631.0, -299.949), [6212, 6234]),
@@ -599,10 +599,16 @@ def fix_gnomeregan(steps, units, log):
         if first_seq is None:
             first_seq = pull['seq']
         stand_comment = group + ' approach (back-off stand: the party waits here, the pack walks up to it)'
-        if not any(s['leg'] == 3 and s['kind'] == 'move' and s['comment'] == stand_comment for s in steps):
+        have = next((s for s in steps if s['leg'] == 3 and s['kind'] == 'move' and s['comment'] == stand_comment), None)
+        if have is None:
             insert_step(steps, units, 3, pull['seq'], dict(kind='move', x=x, y=y, z=z, comment=stand_comment))
             log.append(f"  fix: leg 3 {group}: a stand row at {x:.1f} {y:.1f} {z:.1f} before the pull, "
                        f"{math.dist((x, y, z), (pull['x'], pull['y'], pull['z'])):.1f} yd from the pack's centre")
+        elif (have['x'], have['y'], have['z']) != (x, y, z):
+            # A shipped file (or an older fix) holds the stand elsewhere: the table above is the stand (TBF #919).
+            log.append(f"  fix: leg 3 {group}: the stand row moves from {float(have['x']):.1f} {float(have['y']):.1f} "
+                       f"{float(have['z']):.1f} to {x:.1f} {y:.1f} {z:.1f}")
+            have['x'], have['y'], have['z'] = x, y, z
         if not (pull['flags'] & 8192):
             pull['flags'] = int(pull['flags']) | 8192
         if not str(pull['comment']).endswith('; stand pull'):
