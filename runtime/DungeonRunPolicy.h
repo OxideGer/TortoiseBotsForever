@@ -2114,9 +2114,9 @@ struct Facts
     // AiPlayerbot.DungeonRunStallGuards (default 0): the walk to the next step abandons a goal re-sent without motion (and a partial route
     // re-driven without closing in) with a `stall:` pause note. Off: the walk keeps its own retry rule and nothing else changes.
     bool stallGuards = false;
-    // AiPlayerbot.DungeonRunFightWalkerWaitSec (default 600; 0: off, #921): the fight's progress ceiling (kFightCapMs, the progress window)
-    // does not count the time a member that came back alive is still walking back to the party (Run::waitFor and the revive,
-    // route and far-bring returns), at most this long a fight (Run::fightWalkerMs); fightMs itself keeps running. Not at wipe level,
+    // AiPlayerbot.DungeonRunFightWalkerWaitSec (default 600; 0: off, #921): the fight's ceiling (the fight, boss and raid boss caps, the
+    // event hold cap, and the hard cap past it: whichever `cap` the fight is on) does not count the time a member that came
+    // back alive is still walking back to the party (Run::waitFor and the revive, route and far-bring returns), at most this long a fight (Run::fightWalkerMs); fightMs itself keeps running. Not at wipe level,
     // in a raid or with a player.
     std::uint32_t fightWalkerWaitMs = 0;
     // AiPlayerbot.DungeonRunReturnWalkBackYd / ...IdleSec / ...Tries (defaults 60 / 30 / 3; Tries 0: off, #930, #921): after a
@@ -9970,6 +9970,11 @@ inline void IslandEscape(Run& r, const Facts& f, float tx, float ty, float tz, c
         if (OtherPartWaitTick(r, f, waited))
         {
             r.islandSuspect = true;
+            // The spot it was read at: the FightStep caller drops a suspicion whose stored spot is kIslandSuspectMoveYd
+            // away, so without it the hold was not read again next tick (#937 r4 L2).
+            r.islandSuspectX = f.leadX;
+            r.islandSuspectY = f.leadY;
+            r.islandSuspectZ = f.leadZ;
             return;
         }
         OtherPartAutoResume(r, f, why, waited); // the wait ran out: once a step the run's own resume, else the pause
