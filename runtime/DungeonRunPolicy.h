@@ -18455,7 +18455,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
     // is not paused: the run goes on to the next step, whose pull meets those packs from here.
     if (r.strandApproach && !WipeSkip(r) && !destChosen && held && r.strandIdx == r.step &&
-        p.kind == PlanStepKind::Move && f.players.empty() && f.unreadMemberSlots == 0)
+        p.kind == PlanStepKind::Move && f.players.empty() && f.unreadMemberSlots == 0 &&
+        SkipLandingOk(f, ordX, ordY, ordZ))
     {
         if (const std::vector<StandPackReach>* const live = RescueLiveReach(f, destX, destY, destZ))
         {

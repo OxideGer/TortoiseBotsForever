@@ -2379,6 +2379,25 @@ static void TestMoveHeldByItsOwnNextPullsGoesOn()
     CHECK(r.note == "move 1: point held by the plan's own next pulls (4827, 4809, 4811, 4810), going on to step 2");
 }
 
+// The own pulls hold the landing, but the landing itself is refused (wet without the swim mode): only the hold is
+// excused, so the step pauses exactly as before.
+static void TestMoveHeldByOwnPullsOnAWetLandingStillPauses()
+{
+    DungeonPlan const plan = OwnNextPullsPlan();
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandApproach = true;
+    r.strandIdx = 0;
+    Facts f = OwnNextPullsFacts(false);
+    f.pointLiquid = [](float, float, float z) { return z <= -9.5f; };
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, 0, order));
+    CHECK(order.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.step == 0);
+}
+
 // One holder that is not on an upcoming pull row (another pack): the step pauses exactly as before.
 static void TestMoveHeldByAnotherPackStillPauses()
 {
@@ -50379,6 +50398,7 @@ int main()
     TestFarSwimFlaggedMoveWalksToItsPoint();
     TestDryFarMovePointKeepsTheHop();
     TestMoveHeldByItsOwnNextPullsGoesOn();
+    TestMoveHeldByOwnPullsOnAWetLandingStillPauses();
     TestMoveHeldByAnotherPackStillPauses();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
