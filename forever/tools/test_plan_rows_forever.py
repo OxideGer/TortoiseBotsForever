@@ -1040,6 +1040,51 @@ BFD_SWIM_FLAG = 524288
 BFD_POOL_CROSSING = [(0, 15, 'move'), (0, 16, 'pull'), (0, 17, 'move'), (0, 18, 'move'), (0, 19, 'pull'), (0, 20, 'move'),
                      (0, 21, 'move'), (0, 32, 'move'), (0, 33, 'move'), (0, 34, 'pull')]
 BFD_DRY_ENTRY = list(range(0, 15))
+# Every row the migration flags, as (leg, seq, kind, x, y, z) read from the export's wet rows (nearest rule in the migration header):
+# the test fails on a missing or an extra flagged row, whatever the header says.
+BFD_SWIM_ROWS = [
+    (0, 15, 'move', -276.8, 66.93, -57.91),
+    (0, 16, 'pull', -302.44, 70.65, -63.5),
+    (0, 17, 'move', -296.94, 66.4, -57.91),
+    (0, 18, 'move', -317.07, 65.87, -57.91),
+    (0, 19, 'pull', -334.29, 78.18, -60.67),
+    (0, 20, 'move', -328.53, 82.4, -57.91),
+    (0, 21, 'move', -335.58, 86.19, -57.91),
+    (0, 29, 'move', -370.4, 180.0, -55.78),
+    (0, 30, 'move', -350.4, 194.93, -55.78),
+    (0, 31, 'move', -320.0, 192.0, -55.78),
+    (0, 32, 'move', -323.85, 193.84, -55.78),
+    (0, 33, 'move', -323.85, 193.84, -64.68),
+    (0, 34, 'pull', -326.35, 191.84, -65.6),
+    (0, 38, 'pull', -361.31, 200.09, -65.44),
+    (0, 39, 'pull', -365.81, 221.56, -67.72),
+    (0, 41, 'pull', -374.64, 237.53, -67.06),
+    (0, 49, 'move', -447.53, 260.64, -57.36),
+    (0, 50, 'pull', -462.53, 279.64, -62.82),
+    (0, 51, 'pull', -480.21, 274.26, -65.29),
+    (0, 52, 'pull', -505.23, 249.24, -64.08),
+    (0, 53, 'pull', -516.05, 223.75, -62.81),
+    (0, 54, 'pull', -534.88, 220.77, -62.74),
+    (0, 55, 'pull', -550.86, 225.47, -61.45),
+    (0, 56, 'pull', -567.35, 221.68, -57.47),
+    (0, 57, 'pull', -568.34, 238.63, -57.4),
+    (0, 68, 'pull', -515.22, 189.16, -65.34),
+    (0, 70, 'pull', -495.37, 213.27, -59.64),
+    (0, 78, 'pull', -389.2, 178.55, -56.87),
+    (2, 6, 'pull', -302.44, 70.65, -63.5),
+    (2, 7, 'pull', -334.29, 78.18, -60.67),
+    (2, 93, 'pull', -277.16, 43.62, -66.96),
+    (2, 101, 'move', -338.933, 88.0, -55.245),
+    (2, 137, 'move', -500.0, -74.4, -43.698),
+    (2, 140, 'move', -495.467, -80.0, -43.698),
+    (2, 141, 'move', -500.0, -74.4, -43.698),
+    (4, 0, 'move', -726.514, -118.253, -36.898),
+    (4, 1, 'pull', -726.51, -118.25, -36.9),
+    (4, 8, 'pull', -753.07, -87.34, -40.87),
+    (4, 14, 'pull', -721.46, -80.0, -37.7),
+    (4, 15, 'pull', -700.74, -77.35, -38.34),
+    (4, 35, 'boss', -746.744, -169.427, -50.624),
+]
 
 
 def bfd_swim_rows():
@@ -1107,8 +1152,18 @@ def test_blackfathom_swim_rows():
     for seq in BFD_DRY_ENTRY:
         if int(rows[(0, seq)]['flags']) & BFD_SWIM_FLAG:
             problems.append(f'leg 0 seq {seq} (the dry entry walk) is flagged as deep water')
-    if len(flagged) < 30:
-        problems.append(f'only {len(flagged)} rows carry 524288 (the export finds 126 in its own route; dev stands in the water on 41)')
+    got = sorted((l, q, r['kind'], round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3))
+                 for (l, q), r in flagged.items())
+    want = sorted(BFD_SWIM_ROWS)
+    for row in sorted(set(want) - set(got)):
+        problems.append(f'the row {row} should carry 524288 and does not')
+    for row in sorted(set(got) - set(want)):
+        problems.append(f'the row {row} carries 524288 and is not in the expected list')
+    # Flags other than the swim bit are untouched: every row's flags equal the plan file's, or the plan file's with the bit.
+    base = {(int(s['leg']), int(s['seq'])): int(s['flags']) for s in read_plan(os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql'))['ai_dungeon_step'][1]}
+    for k, r in rows.items():
+        if int(r['flags']) & ~BFD_SWIM_FLAG != base[k] & ~BFD_SWIM_FLAG:
+            problems.append(f'leg {k[0]} seq {k[1]}: a flag other than 524288 changed')
     # idempotent: the flag is OR-ed in, so a second run changes nothing
     again = {k: dict(r) for k, r in rows.items()}
     for leg, seq, kind, x, y in keys:
