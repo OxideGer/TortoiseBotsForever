@@ -3765,7 +3765,8 @@ bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& 
         fightMs = leash.fightMs;
         // The tank of the moment, read live (the run's tick is a second old): on the member's own map only.
         Player* const lead = rec->leader == guid ? member : ObjectAccessor::GetPlayer(*member, rec->leader);
-        tankFighting = lead && lead->IsAlive() && lead->IsInCombat();
+        // Before the fight starts (the pull just went out, the tank's shot not landed) the tank still holds it (r5).
+        tankFighting = ai::StandPullTankHolds(lead && lead->IsAlive(), lead && lead->IsInCombat(), leash.fightMs);
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;

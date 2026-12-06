@@ -36,6 +36,10 @@ namespace ai
     // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
     // in between).
     int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
+    // #945 r5: the per-tick supervision of the same leash (StandPullLeashWalkBack): true when the member (never the tank) is past
+    // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
+    // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
+    bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {

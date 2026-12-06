@@ -13546,7 +13546,7 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
 }
 
 // Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
-// or more than kHoldReturnYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
+// or more than ai::kStandPullTankRoamYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
 // in combat once, then out of it), or when no fight came kPullNoFightMs after the pull. A later fight of the step (a
 // second wave at the resting spot, a joiner) gets no leash unless a new pullback from the stand arms it. In the fight,
 // its clock.
@@ -13561,8 +13561,10 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashFought = false;
         r.standLeashWaitMs = 0;
     };
+    // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
+    // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed).
     if (r.standLeashStep != r.step || !f.leadAlive ||
-        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > kHoldReturnYd)
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > ai::kStandPullTankRoamYd)
     {
         drop();
         return;

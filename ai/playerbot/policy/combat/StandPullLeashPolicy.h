@@ -23,8 +23,11 @@
 //   kStandPullChaseYd of the stand; the tank's own target they always reach. A unit attacking a party member is always
 //   reached, and with the tank dead or out of the fight nothing is held. A walk toward a unit past the edge is a point
 //   move to the edge, never a chase; a held reach issues no walk and ends only its own chase of that target (other
-//   movement goes on); a member past the leash is walked back to its edge. The tank is not leashed: it has to pick up what hits
-//   the party.
+//   movement goes on); a member past the leash is walked back to its edge, by its reach and, when its target is in range
+//   and it never reaches, by the per-tick walk back (StandPullLeashWalkBack). The tank is not leashed: it has to pick up
+//   what hits the party, and its own shot walk (DME 12-08: 11.9 yd off the stand) does not end the leash (kStandPullTankRoamYd).
+//   A unit attacking the party is reached from outside the leash only when the member cannot reach it from inside it (the
+//   leash plus its reach): DME 12-08 seq 25 the casters stood 13-17 yd out for the whole fight on the tank's target.
 //
 // kStandPullChaseYd from the Scholomance geometry: the stand stands 22-25 yd from the room's four units, about 18 yd from
 // the lane patroller's line (y 29-30) and 28-30 yd from the south cluster (240,30). 10 yd from the stand toward the room
@@ -36,6 +39,7 @@ namespace ai
     constexpr float kStandPullChaseYd = 10.0f;            // melee toward a unit that did not come: never farther
     constexpr std::uint32_t kStandPullComeMs = 8000;      // the fight's time the pulled units have to come to the stand
     constexpr std::uint32_t kStandPullGatherMs = 10000;   // the pull waits at most this for the members to be at the stand
+    constexpr float kStandPullTankRoamYd = 20.0f;         // the lead bot farther than this from the stand: that fight is not the stand's
 
     // The leash a run member's own AI reads (TortoiseBots::run::StandLeashOfMember). on: the member's run is in the fight
     // a stand-pull row's pullback from the stand opened; fightMs: how long that fight has run.
@@ -66,6 +70,14 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
+    // Whether the tank still holds the fight the leash was armed for (StandPullFacts::tankFighting): alive and in combat,
+    // or alive with the pull just gone out and no fight yet (fightMs 0: the tank's shot has not put it in combat). Before
+    // r5 the window between the pull order and the tank's combat was free: the party walked out to the pulled unit.
+    inline bool StandPullTankHolds(bool tankAlive, bool tankInCombat, std::uint32_t fightMs)
+    {
+        return tankAlive && (tankInCombat || fightMs == 0);
+    }
+
     // How far from the stand the member may stand: kStandPullHoldYd, or kStandPullChaseYd for melee once the fight has
     // run kStandPullComeMs.
     inline float StandPullLeashLimitYd(StandPullLeash const& l, bool melee)
@@ -90,11 +102,17 @@ namespace ai
     inline StandPullReach StandPullLeashReach(StandPullLeash const& l, StandPullReachFacts const& r, float& wx, float& wy,
         float& wz)
     {
-        if (!l.on || !r.tankFighting || r.targetHitsParty || (r.melee && r.tanksTarget))
+        if (!l.on || !r.tankFighting)
             return StandPullReach::Free;
-        float const limit = StandPullLeashLimitYd(l, r.melee);
+        // A unit attacking the party (and a melee member's own target the tank holds) is the defence: reached wherever it
+        // is, unless the member can reach it from inside the leash (r5): then the leash holds and the member stands at its
+        // edge, melee up to the chase edge at once (the pack is on the tank, there is nothing to wait for).
+        bool const defence = r.targetHitsParty || (r.melee && r.tanksTarget);
+        float const limit = defence && r.melee ? kStandPullChaseYd : StandPullLeashLimitYd(l, r.melee);
         float const bot = StandPullLeashDistance(r.bx, r.by, r.bz, l.x, l.y, l.z);
         float const target = StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z);
+        if (defence && target > limit + r.reachYd)
+            return StandPullReach::Free;
         if (target <= limit)
             return StandPullReach::Free;
         if (bot > limit + kStandPullEdgeMarginYd)
@@ -115,5 +133,38 @@ namespace ai
         if (StandPullLeashDistance(r.bx, r.by, r.bz, wx, wy, wz) <= kStandPullEdgeMarginYd)
             return StandPullReach::Hold; // already on its edge point
         return StandPullReach::EdgeMove;
+    }
+
+    // What the per-tick supervision reads about a member in the leash's fight (the glue fills it).
+    struct StandPullSuperviseFacts
+    {
+        StandPullReachFacts reach;   // melee, the member, its target (when hasTarget), reachYd, targetHitsParty, tanksTarget, tankFighting
+        bool hasTarget = false;
+        bool underAttack = false;    // a hostile is on the member itself: it answers it where it stands
+    };
+
+    // A member past its edge whose target is in range never calls its reach (nothing out of range to walk to): nobody
+    // walks it back (DME 12-08 seq 25: the priest, mage, rogue and hunter 13-17 yd out for 35 s). True: the member is
+    // walked to (wx, wy, wz), kStandPullEdgeMarginYd inside its edge on the line to the stand. False: it stays: no leash,
+    // the tank dead or out of the fight, a hostile on the member, inside the leash, or a unit the member can reach only
+    // from outside the leash (it must move there; its reach does, and the leash does not pull it back).
+    inline bool StandPullLeashWalkBack(StandPullLeash const& l, StandPullSuperviseFacts const& s, float& wx, float& wy,
+        float& wz)
+    {
+        StandPullReachFacts const& r = s.reach;
+        if (!l.on || !r.tankFighting || s.underAttack)
+            return false;
+        bool const defence = s.hasTarget && (r.targetHitsParty || (r.melee && r.tanksTarget));
+        float const limit = defence && r.melee ? kStandPullChaseYd : StandPullLeashLimitYd(l, r.melee);
+        float const bot = StandPullLeashDistance(r.bx, r.by, r.bz, l.x, l.y, l.z);
+        if (bot <= limit + kStandPullEdgeMarginYd)
+            return false;
+        if (defence && StandPullLeashDistance(r.tx, r.ty, r.tz, l.x, l.y, l.z) > limit + r.reachYd)
+            return false;
+        float const k = (limit - kStandPullEdgeMarginYd) / bot;
+        wx = l.x + (r.bx - l.x) * k;
+        wy = l.y + (r.by - l.y) * k;
+        wz = l.z + (r.bz - l.z) * k;
+        return true;
     }
 }

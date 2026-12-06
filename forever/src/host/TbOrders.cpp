@@ -81,6 +81,9 @@
 #include "PlayerbotAIStorage.h"
 #include "runtime/BotManager.h"
 
+// #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
+namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
+
 namespace TortoiseBots
 {
 namespace h3
@@ -447,6 +450,19 @@ void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
             ai->EndPullWindow("healer-out-of-reach");
         RunPullHolds().erase(held);
     }
+}
+
+// #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
+// tick of the fight the row's pullback from the stand opened. The reach actions alone left a member whose target was in range
+// where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
+// (it picks up what hits the party), and a member that must go out to reach a unit is left to its own reach.
+void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
+{
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    if (!bot || !ai || !ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
+        return;
+    MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 
 // O6: a run's pull hold anchors on the TANK's own spot. ai::PausePartyPullHold anchors on the tank's master (the bound commander), which may stand outside
@@ -1476,6 +1492,9 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
 
     // #313 (b): a healer the run's pull holds on its own spot is let go the moment the tank leaves its reach or its sight.
     SuperviseRunPullHealer(bot, ai);
+
+    // #945: a member past the stand-pull leash's edge is walked back inside it.
+    SuperviseStandLeash(bot, ai);
 
     // H4: a dead bot with a pending resurrection from its own party answers it ("accept resurrect", the legacy action, with the offerer's guid as the event's
     // object: the shape the action reads). At most once per second per bot; the core's accept (ResurrectResponse, Response 0 = accept, MiscHandler.cpp:507-534)

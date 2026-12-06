@@ -36914,11 +36914,17 @@ static void TestStandPullLeashKeepsTheFightOnTheStand()
     rest.leadX += 16.0f;
     StandLeashTick(r, rest, kTickMs);
     CHECK(!StandLeashFor(r).on && r.step == 1);
-    // The lead bot more than kHoldReturnYd off the stand in the fight, or dead: let go.
+    // r5 (DME 12-08 seq 25): the tank's own shot walks it 11.9 yd off the stand and it fights there; that is still the
+    // stand's fight, the leash stays. Fail-before (d19a10161): the leash went at kHoldReturnYd (8 yd) and the party
+    // walked into the room. A lead bot dragged past kStandPullTankRoamYd, or dead: let go.
     Run off = armed;
     StandLeashTick(off, fight, kTickMs);
+    Facts shot = fight;
+    shot.leadX += 11.9f;
+    StandLeashTick(off, shot, kTickMs);
+    CHECK(StandLeashFor(off).on);
     Facts dragged = fight;
-    dragged.leadX += 9.0f;
+    dragged.leadX += ai::kStandPullTankRoamYd + 1.0f;
     StandLeashTick(off, dragged, kTickMs);
     CHECK(!StandLeashFor(off).on);
     Run tankDead = armed;
@@ -37002,6 +37008,13 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, false, 0, 34, 26.0f) == StandPullReach::Hold);
     CHECK(LeashReach(l, false, 0, 34, 26.0f, true) == StandPullReach::Free);
     CHECK(LeashReach(l, false, 12, 34, 26.0f, true) == StandPullReach::Free);
+    // r5 (DME 12-08 seq 25, tank 11.9 yd off the stand): a unit attacking the party that the member can reach from inside
+    // the leash is no reason to stand outside it: a caster 14 yd out (the target 20 yd from the stand, in range from the
+    // edge) is walked back, melee on the tank's own target 12 yd out is walked back to the 10 yd edge. Fail-before
+    // (d19a10161): Free, the member stayed where it stood. A unit beyond the leash plus the reach is still reached.
+    CHECK(LeashReach(l, false, 14, 20, spell, true) == StandPullReach::WalkBack);
+    CHECK(LeashReach(l, true, 12, 12, melee, false, true) == StandPullReach::WalkBack);
+    CHECK(LeashReach(l, true, 12, 18, melee, true) == StandPullReach::Free);
     // M1: the tank dead or out of the fight: nothing held.
     CHECK(LeashReach(l, false, 0, 40, spell, false, false, false) == StandPullReach::Free);
     CHECK(LeashReach(l, true, 12, 22, melee, false, false, false) == StandPullReach::Free);
@@ -37039,6 +37052,65 @@ static void TestStandPullLeashReach()
     // No leash: nothing held.
     l.on = false;
     CHECK(LeashReach(l, false, 30, 60, spell) == StandPullReach::Free);
+}
+
+// #945 r5, DME 12-08 seq 25 (stand -132 -201, tank's shot walk 11.9 yd east): at the pull the priest, mage, rogue and hunter
+// walked 13-14 yd out and stood there for 35 s, their targets in range so their reach never ran. The per-tick walk back
+// (StandPullLeashWalkBack) brings a member past the edge inside it; the tank's pre-fight window is held (StandPullTankHolds).
+static ai::StandPullSuperviseFacts SuperviseFacts(bool melee, float bx, float tx, bool hasTarget, bool hitsParty = false,
+    bool tanksTarget = false)
+{
+    ai::StandPullSuperviseFacts s;
+    s.reach.melee = melee;
+    s.reach.bx = bx;
+    s.reach.tx = tx;
+    s.reach.reachYd = melee ? 5.0f : 30.0f;
+    s.reach.tankFighting = true;
+    s.reach.targetHitsParty = hitsParty;
+    s.reach.tanksTarget = tanksTarget;
+    s.hasTarget = hasTarget;
+    return s;
+}
+
+static void TestStandPullLeashWalksMembersBack()
+{
+    ai::StandPullLeash l;
+    l.on = true;
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    // The pull window: the pull went out, the tank's shot not landed yet: the tank holds the fight (fightMs 0). Fail-before
+    // (d19a10161): tankFighting was the tank's combat flag alone, so the whole window was free.
+    CHECK(ai::StandPullTankHolds(true, false, 0));
+    CHECK(ai::StandPullTankHolds(true, true, 12000));
+    CHECK(!ai::StandPullTankHolds(true, false, 3000)); // the tank out of the fight it was in
+    CHECK(!ai::StandPullTankHolds(false, true, 3000)); // dead
+    // A caster 14 yd out whose target (on the tank, 12 yd out) is in range: walked back to 1 yd inside the 6 yd edge, on
+    // its line to the stand. Fail-before: no such walk (the reach never ran).
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(false, -14.0f, 12.0f, true, true), wx, wy, wz));
+    CHECK(wx == -(ai::kStandPullHoldYd - ai::kStandPullEdgeMarginYd) && wy == 0.0f && wz == 0.0f);
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(false, -14.0f, 12.0f, false), wx, wy, wz)); // no target at all
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(false, 14.0f, 40.0f, true), wx, wy, wz));  // target beyond reach, none hits the party
+    // Melee on the tank's own target 12 yd out (the tank off the stand): the 10 yd edge, 9 yd out.
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 16.0f, 12.0f, true, false, true), wx, wy, wz));
+    CHECK(wx == ai::kStandPullChaseYd - ai::kStandPullEdgeMarginYd);
+    // Inside the edge (or within the margin of it): nothing to do.
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(false, 6.5f, 12.0f, true, true), wx, wy, wz));
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 10.5f, 12.0f, true, false, true), wx, wy, wz));
+    // A member that must go out to reach a unit attacking the party (past the leash plus its reach) is left to its reach.
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(false, 20.0f, 40.0f, true, true), wx, wy, wz));
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 20.0f, 18.0f, true, true), wx, wy, wz));
+    // A hostile on the member, the tank dead or out of the fight, no leash: nothing.
+    ai::StandPullSuperviseFacts hit = SuperviseFacts(false, 14.0f, 12.0f, true, true);
+    hit.underAttack = true;
+    CHECK(!ai::StandPullLeashWalkBack(l, hit, wx, wy, wz));
+    ai::StandPullSuperviseFacts noTank = SuperviseFacts(false, 14.0f, 12.0f, true, true);
+    noTank.reach.tankFighting = false;
+    CHECK(!ai::StandPullLeashWalkBack(l, noTank, wx, wy, wz));
+    ai::StandPullLeash off;
+    CHECK(!ai::StandPullLeashWalkBack(off, SuperviseFacts(false, 14.0f, 12.0f, true, true), wx, wy, wz));
+    // Melee wait on the stand for the pack until kStandPullComeMs (the 6 yd edge), then the 10 yd edge.
+    CHECK(ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 9.0f, 22.0f, true), wx, wy, wz) && wx == 5.0f);
+    l.fightMs = ai::kStandPullComeMs;
+    CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 9.0f, 22.0f, true), wx, wy, wz));
 }
 
 // #945 M4 (r1 review): "on the stand" is the stand's point, not the lead bot: with the lead bot 7 yd off the stand
@@ -54778,6 +54850,7 @@ int main()
     TestStandPullPullWaitsForMembersOnTheStand();
     TestStandPullLeashKeepsTheFightOnTheStand();
     TestStandPullLeashReach();
+    TestStandPullLeashWalksMembersBack();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullUnseenPointHoldsAtTheStand();

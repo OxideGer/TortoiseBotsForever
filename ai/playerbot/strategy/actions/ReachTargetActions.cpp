@@ -64,3 +64,47 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     lastMove[key] = now;
     return 2;
 }
+
+bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
+{
+    if (!ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() || PlayerbotAI::IsTank(bot, true))
+        return false;
+    StandPullLeash leash;
+    StandPullSuperviseFacts facts;
+    uint64_t tankTarget = 0;
+    if (!TortoiseBots::run::StandLeashOfMember(bot, leash.x, leash.y, leash.z, leash.fightMs, facts.reach.tankFighting, tankTarget))
+        return false;
+    leash.on = true;
+    StandPullReachFacts& reach = facts.reach;
+    reach.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
+    reach.bx = bot->GetPositionX();
+    reach.by = bot->GetPositionY();
+    reach.bz = bot->GetPositionZ();
+    facts.underAttack = !bot->getAttackers().empty();
+    Unit* const target = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
+    if (target && target->IsInWorld() && target->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, target))
+    {
+        facts.hasTarget = true;
+        reach.tx = target->GetPositionX();
+        reach.ty = target->GetPositionY();
+        reach.tz = target->GetPositionZ();
+        reach.reachYd = reach.melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell");
+        reach.tanksTarget = tankTarget && tankTarget == TortoiseBots::guid::Key(target->GetGUID());
+        Unit* const victim = target->GetVictim();
+        Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+        reach.targetHitsParty = victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner));
+    }
+    if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
+        return false;
+    // One walk back per member per kStandPullWalkBackMs (the map's own thread owns its bots: one table per thread).
+    thread_local std::unordered_map<uint64, uint32> lastWalk;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastWalk.find(key);
+    if (last != lastWalk.end() && now - last->second < kStandPullWalkBackMs)
+        return false;
+    if (lastWalk.size() > 4096)
+        lastWalk.clear();
+    lastWalk[key] = now;
+    return true;
+}
