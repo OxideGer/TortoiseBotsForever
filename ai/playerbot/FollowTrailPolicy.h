@@ -192,6 +192,13 @@ namespace ai
         return role == OwnerRunRole::None || role == OwnerRunRole::PlayerLedMember;
     }
 
+    // The walk on his way is on when its key is on and the dungeon's hold-before-packs follow (AiPlayerbot.DungeonFollowHoldBeforePacks)
+    // is not holding the bot: that follow keeps a bot short of an unpulled pack, a replay of his steps would walk it past the hold.
+    inline bool OwnerStepsWanted(bool keyOn, bool holdBeforePacks, bool inDungeon)
+    {
+        return keyOn && !(holdBeforePacks && inDungeon);
+    }
+
     // A bot this close to its player does not need his way.
     constexpr float kOwnerStepsMinGapYd = 4.0f;
     // The route probe (a navmesh path to him) is asked this often per bot...
@@ -237,6 +244,7 @@ namespace ai
         std::uint32_t instanceId = 0xFFFFFFFFu;
         std::uint32_t nextStepMs = 0;     // the step it heads for, by its time stamp (the deque drops steps at the front)
         std::uint32_t issuedStepMs = 0;   // the step the last walk move went to
+        std::uint32_t joinStepMs = 0;     // the step it joined his way at: reached on the navmesh route the probe found, not on a straight line
         std::uint32_t probeMs = 0;        // the next route probe is not before this
         std::uint8_t noRoute = 0;         // probes running that found no walking route to him
 
@@ -245,6 +253,7 @@ namespace ai
             walk = TrailWalk();
             nextStepMs = 0;
             issuedStepMs = 0;
+            joinStepMs = 0;
             noRoute = 0;
         }
         void Reset()

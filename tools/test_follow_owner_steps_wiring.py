@@ -68,6 +68,11 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("CatchUpUpdate(ownerSteps.catchUp,", step)
         self.assertIn("SummonAction::FindSpotBeside(", step)
         self.assertIn("TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET", step)
+        # the catch-up waits for the movement permission (a run's revive hold, a root, a stun) and the walk for the pack hold
+        self.assertIn("CanMove();", step)
+        self.assertIn("OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,", step)
+        # the join step is the end of the navmesh route the probe checked
+        self.assertIn("ownerSteps.joinStepMs = ownerSteps.nextStepMs;", step)
         # a bot of another map is the run's and the dungeon's own summon, never this one
         self.assertIn("CatchUpUpdate(ownerSteps.catchUp, eligible, false,", step)
         self.assertIn("OwnerStepsState& GetOwnerSteps()", PLAYERBOT_AI_H)
@@ -82,7 +87,8 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertLess(execute.index("FollowOwnerSteps("), execute.index("FollowHoldingBeforePacks("))
         walk = body(FOLLOW, "bool FollowAction::FollowOwnerSteps(")
         for needle in ("ai::TrailReindex(", "ai::TrailStepFor(", "case ai::TrailAction::Jump:", "MoveJump(EVENT_JUMP,",
-                       "case ai::TrailAction::Walk:", "MovePoint(0, target.x, target.y, target.z, false)", "kOwnerStepsLostPauseMs"):
+                       "case ai::TrailAction::Walk:", "MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs)", "kOwnerStepsLostPauseMs",
+                       "ai::OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, walk)
         useful = body(FOLLOW, "bool FollowAction::isUseful()")

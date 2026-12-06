@@ -119,7 +119,8 @@ bool FollowAction::FollowOwnerSteps(Unit* followTarget, bool& moved)
     if (!st.walk.active)
         return false;
     uint32 const nowMs = WorldTimer::getMSTime();
-    if (!sPlayerbotAIConfig.followOwnerSteps || !followTarget || !followTarget->IsPlayer() || !bot->IsAlive() ||
+    if (!ai::OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,
+            bot->GetMap() && bot->GetMap()->IsDungeon()) || !followTarget || !followTarget->IsPlayer() || !bot->IsAlive() ||
         bot->IsInCombat() || bot->IsInFlight() || bot->GetTransport())
     {
         st.ResetWalk();
@@ -136,7 +137,9 @@ bool FollowAction::FollowOwnerSteps(Unit* followTarget, bool& moved)
         case ai::TrailAction::Walk:
             if (st.issuedStepMs != target.ms || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
             {
-                bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, false);
+                // The first step is where the navmesh route the probe checked ends: walked on that route. The steps after it are where he
+                // ran, with no link on the mesh: straight moves.
+                bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs);
                 st.issuedStepMs = target.ms;
             }
             moved = true;

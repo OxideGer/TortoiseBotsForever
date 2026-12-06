@@ -233,6 +233,14 @@ static void TestRoleGate()
     CHECK(!OwnerFollowRoleAllowed(OwnerRunRole::PlayerLedLead));  // the run's lead bot walks the run's pulls
 }
 
+static void TestWantedKeepsToTheHoldBeforePacks()
+{
+    CHECK(OwnerStepsWanted(true, false, true));     // a dungeon with no hold
+    CHECK(OwnerStepsWanted(true, true, false));     // the hold is a dungeon rule: the open world copies his jumps
+    CHECK(!OwnerStepsWanted(true, true, true));     // the hold keeps the bot short of an unpulled pack
+    CHECK(!OwnerStepsWanted(false, false, false));  // the key
+}
+
 static void TestRouteMissing()
 {
     CHECK(OwnerRouteMissing(true, false, false, 0.f));
@@ -340,6 +348,7 @@ int main()
     TestOtherMapIsBroughtAfterTheSameWait();
     TestOneCatchUpPerCooldown();
     TestRoleGate();
+    TestWantedKeepsToTheHoldBeforePacks();
     TestRouteMissing();
     TestProbeWorth();
     TestChainClimbFromTheFloor();

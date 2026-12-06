@@ -1134,10 +1134,12 @@ void PlayerbotAI::UpdateLeadTrail()
 // Free follow and the followers of a player-led run only; a bot-led run keeps its own summons (ai::OwnerFollowRoleAllowed).
 void PlayerbotAI::UpdateOwnerSteps()
 {
-    bool const stepsOn = sPlayerbotAIConfig.followOwnerSteps;
     bool const catchUpOn = sPlayerbotAIConfig.catchUpToOwner;
     Map* map = bot ? bot->FindMap() : nullptr;
     Group* group = bot ? bot->GetGroup() : nullptr;
+    // The dungeon's hold-before-packs follow keeps a bot short of an unpulled pack: no replay of his steps past it.
+    bool const stepsOn = OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,
+        map && map->IsDungeon());
     if ((!stepsOn && !catchUpOn) || !map || !group || !aiObjectContext || !bot->IsInWorld() || bot->InBattleground())
     {
         ownerSteps.Reset();
@@ -1222,6 +1224,7 @@ void PlayerbotAI::UpdateOwnerSteps()
                 if (ownerSteps.walk.active)
                 {
                     ownerSteps.nextStepMs = ownerSteps.trail.steps[ownerSteps.walk.next].ms;
+                    ownerSteps.joinStepMs = ownerSteps.nextStepMs;
                     ownerSteps.issuedStepMs = 0;
                     sLog.outString("TortoiseBots: owner steps: %s has no walking route to %s (%.0f yd away, %.0f yd %s): takes his way at step %d of %d",
                         bot->GetName().c_str(), owner->GetName().c_str(), gap, std::fabs(bot->GetPositionZ() - owner->GetPositionZ()),
@@ -1238,7 +1241,9 @@ void PlayerbotAI::UpdateOwnerSteps()
         bool const ownerSettled = owner->IsAlive() && !owner->HasPlayerFlag(PLAYER_FLAGS_GHOST) && !owner->IsInCombat() && !owner->IsInFlight() &&
             !owner->GetTransport() && !owner->GetVehicle() && !owner->IsFalling() && !owner->IsBeingTeleported();
         bool const eligible = ownerSettled && bot->IsAlive() && !bot->IsInCombat() && !bot->IsInFlight() && !bot->GetTransport() &&
-            !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping();
+            !bot->IsFalling() && !bot->IsBeingTeleported() && !bot->GetVehicle() && !IsJumping() &&
+            // Another system owns the movement (a run's revive hold, a root, a stun, a fear): no strikes count meanwhile.
+            CanMove();
         if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
             CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
         {
