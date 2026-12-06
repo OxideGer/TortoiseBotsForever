@@ -4508,6 +4508,64 @@ static void TestLootStepIsDoneWhenAnyPartyBotHasTheItem()
     CHECK(q.step == 1 && q.state == State::Running);
 }
 
+// #940, Zul'Farrak leg 11: a grave's opening starts a fight, the loot order is cut (in-combat), and after the fight the
+// order goes out again onto a grave that is open already ("already open"). That is the run's own opening: the step is
+// done, never a pause. A chest open with no fight in this step keeps the refusal.
+static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
+{
+    DungeonPlan plan;
+    PlanStep grave = Step(PlanStepKind::Loot, 1, 2, 3);
+    grave.entry = 128403;
+    grave.flags = ai::kPlanFlagGoneIsDone;
+    plan.steps = {grave, Step(PlanStepKind::Move, 9)};
+    char const* open = "failed: The object cannot be looted right now (already open, used up, or on the bot's skip list).";
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+    f.taskReply = 2;
+    f.taskText = "in-combat: The bot is in combat and stopped.";
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0 && r.lootFightCut && r.taskResends == 1);
+    // The fight is over: the order goes out again and meets the open grave.
+    f.taskReply = 0;
+    f.taskText.clear();
+    CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+    f.taskReply = 2;
+    f.taskText = open;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(r.note.find("open already after the fight its opening started") != std::string::npos);
+
+    // Never cut by a fight in this step: the chest was opened by someone else, today's pause.
+    Run q = Start(&plan);
+    Facts g = Party(0);
+    CHECK(Tick(q, g).compare(0, 5, "loot ") == 0);
+    g.taskReply = 2;
+    g.taskText = open;
+    Tick(q, g);
+    CHECK(q.state == State::Paused && q.step == 0);
+
+    // A step that needs an item is done only when a bot carries it.
+    PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
+    chest.entry = 3705;
+    chest.item = 5000;
+    DungeonPlan withItem;
+    withItem.steps = {chest, Step(PlanStepKind::Move, 9)};
+    Run w = Start(&withItem);
+    Facts h = Party(0);
+    CHECK(Tick(w, h).compare(0, 5, "loot ") == 0);
+    h.taskReply = 2;
+    h.taskText = "in-combat: The bot is in combat and stopped.";
+    Tick(w, h);
+    h.taskReply = 0;
+    h.taskText.clear();
+    CHECK(Tick(w, h).compare(0, 5, "loot ") == 0);
+    h.taskReply = 2;
+    h.taskText = open;
+    Tick(w, h);
+    CHECK(w.state == State::Paused && w.step == 0);
+}
+
 static void TestLootRefusalTriesTheTurnBotThenEachBot()
 {
     DungeonPlan plan;
@@ -53150,6 +53208,7 @@ int main()
     TestUseItemPausesOnSplitInputs();
     TestLootStepIsDoneWhenAnyPartyBotHasTheItem();
     TestLootRefusalTriesTheTurnBotThenEachBot();
+    TestLootAlreadyOpenAfterTheFightItStartedIsDone();
     TestLootFfaOrderSequence();
     TestLootFfaRestoresOnAnErrAnswerAndNeverTwice();
     TestLootFfaStaysLiveThroughAPause();

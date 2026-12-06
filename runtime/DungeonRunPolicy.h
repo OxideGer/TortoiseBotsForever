@@ -3316,6 +3316,10 @@ struct Run
     std::vector<std::string> lootTried;
     std::string lootRefusal;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
+    // loot (#940): a fight cut this step's loot order (its answer was in-combat:). A chest the order opened can start the fight
+    // (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open already, and that
+    // refusal is this run's own opening, not a failure (LootAlreadyOpenIsDone). ResetStep clears it.
+    bool lootFightCut = false;
     // The free-for-all detour of a loot step (LootFfaStart, LootFfaStep). lootFfaUsed: once per step (ResetStep).
     // lootFfaLive and lootRestore are run-wide: the group's method may be ffa because of this run, and was
     // lootRestore (RemoteCommander::kLoot*) before. A running tick with lootFfaLive and no detour in progress
@@ -5112,6 +5116,7 @@ inline void ResetStep(Run& r)
     r.lootTried.clear();
     r.lootRefusal.clear();
     r.lootRights = false;
+    r.lootFightCut = false;
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -9496,6 +9501,30 @@ constexpr const char* kLootEmptyText = "Nothing is left to loot";
 inline bool LootRefusalOpen(const std::string& text)
 {
     return text.find(kLootRightsText) != std::string::npos || text.find(kLootEmptyText) != std::string::npos;
+}
+
+// The module's refusal of a loot order on a chest that is open already (BeginLootAct: "The object cannot be looted right
+// now (already open, used up, or on the bot's skip list)."), and the answer of an order a fight cut (RemoteCommanderTasks
+// AdvanceTask: "in-combat: The bot is in combat and stopped.").
+inline bool LootAlreadyOpenText(const std::string& text)
+{
+    return text.find("cannot be looted right now") != std::string::npos && text.find("already open") != std::string::npos;
+}
+
+inline bool LootCutByFightText(const std::string& text)
+{
+    return text.compare(0, 10, "in-combat:") == 0;
+}
+
+// #940: a loot step whose order a fight cut (r.lootFightCut) and whose resent order meets a chest that is open already
+// counts as looted: the chest is this run's own (a grave opens and releases its dead, the fight starts, the order goes out
+// again after it). A chest that is open and was never cut by a fight here keeps the refusal (a pause), and a step that
+// needs an item is done only when a bot carries it now (otherwise the pause names the missing item as before).
+inline bool LootAlreadyOpenIsDone(const Run& r, const PlanStep& s, const Facts& f, const std::string& text)
+{
+    if (s.kind != PlanStepKind::Loot || !r.lootFightCut || !LootAlreadyOpenText(text))
+        return false;
+    return !s.item || f.carrierHasItem || f.partyHasItem;
 }
 
 // A loot order was refused or failed: the step does not pause yet. The next
@@ -22693,6 +22722,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             GoneStepDone(r, s);
             return;
         }
+        if (LootAlreadyOpenIsDone(r, s, f, f.taskText))
+        {
+            NextStep(r, "loot " + std::to_string(s.entry) + ": the chest is open already after the fight its opening started: counted as looted");
+            return;
+        }
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
         if (s.kind == PlanStepKind::Loot && LootRefusalOpen(f.taskText))
@@ -22700,6 +22734,8 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             LootRefused(r, kind + " failed: " + f.taskText);
             return;
         }
+        if (s.kind == PlanStepKind::Loot && LootCutByFightText(f.taskText))
+            r.lootFightCut = true;
         if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the
