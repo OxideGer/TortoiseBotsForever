@@ -1289,6 +1289,44 @@ struct StandPullOwnObs
     bool alive = false;
 };
 
+// One indexed spawn near a stand-pull pull row (SpawnsAroundOnMap): its id, entry and spawn point.
+struct StandPullSpawnNear
+{
+    std::uint32_t spawnId = 0;
+    std::uint32_t entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+// The spawn ids that are a stand-pull pull row's own (#942 r8), the read's authored-spawn rule (ClassifyPullRead):
+// - its exactly matched spawns (`matched`, MatchedSpawnsOfStep), always;
+// - a spawn of an entry the step's unit rows name (`authoredEntries`): only as one of those matched spawns. Another spawn
+//   of that entry is never the row's (the read puts it in Left, so a hold on it would never end: ZG 0/41's later 10-pack);
+// - a spawn of an entry the step names (entry/entries) with no unit row: its spawn point within the row's radius +
+//   kSpawnOwnTolYd (3D), unless a later pull, boss or hold step owns it (OwnedByLaterStep at its spawn point).
+// Sorted, each once.
+inline std::vector<std::uint32_t> StandPullOwnSpawnIds(ai::PlanStep const& step, ai::DungeonPlan const* plan,
+    std::size_t stepIndex, std::uint32_t team, std::vector<std::uint32_t> const& matched,
+    std::unordered_set<std::uint32_t> const& authoredEntries, std::vector<StandPullSpawnNear> const& near)
+{
+    std::vector<std::uint32_t> ids = matched;
+    float const reach = step.radius + DungeonRun::kSpawnOwnTolYd;
+    for (StandPullSpawnNear const& s : near)
+    {
+        bool const ownEntry = s.entry == step.entry ||
+            std::find(step.entries.begin(), step.entries.end(), s.entry) != step.entries.end();
+        if (!ownEntry || authoredEntries.count(s.entry))
+            continue;
+        if (Dist3(s.x, s.y, s.z, step.x, step.y, step.z) > reach)
+            continue;
+        if (plan && ai::OwnedByLaterStep(*plan, stepIndex, s.entry, s.x, s.y, s.z, team))
+            continue;
+        ids.push_back(s.spawnId);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
 // Whether the glue reads the row's own formations this tick: a stand-pull PULL row that is the run's own step, the lead
 // bot alive (the stand fills' terms).
 inline bool StandPullOwnWanted(const DungeonRun::Run& r, ai::PlanStep const* step, bool leadAlive)

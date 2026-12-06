@@ -1632,6 +1632,75 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             failures.push_back("#942 r7: an escort in the pick's formation, a pack formation and an unattackable patrol must not "
                                "hold the row; got " + std::to_string(n) + " kept, escort order '" + escortOrder + "'");
     }
+    // #942 r8: the row's own spawns follow the read's authored-spawn rule (StandPullOwnSpawnIds). (a) Radius 4: a spawn
+    // of the row's unnamed entry 0.8 yd past the radius that a later row owns is not the row's; one in the radius no later
+    // row owns is (today's rule); a spawn of an entry the unit rows name that is not one of its matches is not. (b) ZG 0/41:
+    // radius 40, row 43's 10-pack member 40.8 yd off is not the row's, named or not; the matched spawn is. (c) Through the
+    // policy: that later pack alive and the row's own dead does not hold the row; the matched group alive does (DME seq 22).
+    {
+        auto nearSpawn = [&](std::uint32_t id, std::uint32_t entry, float dx)
+        {
+            fx::StandPullSpawnNear s;
+            s.spawnId = id; s.entry = entry; s.x = pull.x + dx; s.y = pull.y; s.z = pull.z;
+            return s;
+        };
+        ai::PlanStep laterA = pull;
+        laterA.flags = 0;
+        laterA.x = pull.x + 8.0f;
+        laterA.entries = {11368};
+        laterA.radius = 6.0f;
+        ai::DungeonPlan planA = pullPlan;
+        planA.steps = {stand, pull, laterA, after};
+        std::vector<std::uint32_t> const idsA = fx::StandPullOwnSpawnIds(pull, &planA, 1, ai::kPlanFlagHorde, {101},
+            {14750}, {nearSpawn(102, 11368, 4.8f), nearSpawn(103, 11368, -4.5f), nearSpawn(104, 14750, 1.0f)});
+        ai::PlanStep pull41 = pull;
+        pull41.radius = 40.0f;
+        ai::PlanStep later43 = pull;
+        later43.flags = 0;
+        later43.x = pull.x + 50.0f;
+        later43.radius = 15.0f;
+        ai::DungeonPlan plan41 = pullPlan;
+        plan41.steps = {stand, pull41, later43, after};
+        std::vector<fx::StandPullSpawnNear> const pack43 = {nearSpawn(202, 11368, 40.8f), nearSpawn(203, 14750, 36.5f)};
+        std::vector<std::uint32_t> const named41 =
+            fx::StandPullOwnSpawnIds(pull41, &plan41, 1, ai::kPlanFlagHorde, {201}, {11368, 14750}, pack43);
+        std::vector<std::uint32_t> const unnamed41 =
+            fx::StandPullOwnSpawnIds(pull41, &plan41, 1, ai::kPlanFlagHorde, {201}, {}, pack43);
+        bool const pick = idsA == std::vector<std::uint32_t>{101, 103} && named41 == std::vector<std::uint32_t>{201} &&
+            unnamed41 == std::vector<std::uint32_t>{201};
+        // (c) Each id its own formation; 201 (the row's) alive or dead, 202/203 (row 43's pack) alive.
+        auto tick41 = [&](std::vector<std::uint32_t> const& ids, bool ownAlive, Run& r)
+        {
+            r = Start(&plan41, 1);
+            Facts f = pullFacts(22.0f, false);
+            f.units.clear();
+            f.packClearMarginYd = 14.5f;
+            f.packClearRepulls = 3;
+            std::vector<fx::StandPullOwnObs> own;
+            for (std::uint32_t id : ids)
+            {
+                fx::StandPullOwnObs o;
+                o.formation = 0x1000 + id;
+                o.alive = id != 201 || ownAlive;
+                own.push_back(o);
+            }
+            fx::FillStandPullOwn(f, own);
+            DungeonRun::ScopeStandPullFacts(r, f);
+            return Tick(r, f, kTickMs);
+        };
+        Run later, own;
+        tick41(unnamed41, false, later);
+        std::string const ownOrder = tick41(named41, true, own);
+        bool const laterGoes = later.step == 2 && later.note.find("waiting at the stand") == std::string::npos;
+        bool const ownHolds = ownOrder.empty() && own.step == 1 && own.state == State::Running &&
+            own.note.find("is alive out of sight: waiting at the stand") != std::string::npos;
+        if (!pick || !laterGoes || !ownHolds)
+            failures.push_back("#942 r8: a stand-pull row's own spawns must be its matched spawns and, of an entry no unit row "
+                               "names, the radius spawns no later row owns; got radius-4 " + std::to_string(idsA.size()) +
+                               " ids, 0/41 named " + std::to_string(named41.size()) + " unnamed " +
+                               std::to_string(unnamed41.size()) + "; later pack step " + std::to_string(later.step) + " (" +
+                               later.note + "), own group '" + ownOrder + "' (" + own.note + ")");
+    }
     if (failures.size() == before)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);

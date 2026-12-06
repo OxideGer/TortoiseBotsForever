@@ -1657,27 +1657,34 @@ public:
         return !out.empty();
     }
 
-    // A stand-pull pull row's own spawns (fx::StandPullOwnObs, #942): its exactly matched spawns and the indexed spawns of
-    // its entries whose spawn point lies within its radius + kSpawnOwnTolYd (3D, DungeonRun::SpawnOwned's bound), each
-    // resolved by spawn id on the map: the formation its creature walks in and whether a member of it is alive
-    // (CreatureGroup::HasAliveMembers; a creature in no group: itself). Map lookups only, no database query.
+    // A stand-pull pull row's own spawns (fx::StandPullOwnObs, #942): fx::StandPullOwnSpawnIds picks them (its exactly
+    // matched spawns; of an entry its unit rows name, those alone; of another entry it names, the indexed spawns whose
+    // spawn point lies within its radius + kSpawnOwnTolYd that no later step owns), each resolved by spawn id on the map:
+    // the formation its creature walks in and whether a member of it is alive (CreatureGroup::HasAliveMembers; a
+    // creature in no group: itself). Map lookups only, no database query.
     bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out) override
     {
         if (!_c.map)
             return false;
-        std::vector<std::uint32_t> spawnIds;
+        std::vector<std::uint32_t> matched;
         for (StepPackSpawn const& row : _packSpawnRows)
-            spawnIds.push_back(row.spawnId);
+            matched.push_back(row.spawnId);
+        std::unordered_set<std::uint32_t> authoredEntries;
+        for (auto const& authored : _authored)
+            authoredEntries.insert(authored.first);
         float const reach = step.radius + DungeonRun::kSpawnOwnTolYd;
+        std::vector<fx::StandPullSpawnNear> near;
         for (SpawnAround const& around : SpawnsAroundOnMap(_c.map, step.x, step.y, step.z, reach, reach))
         {
-            bool const ownEntry = around.entry == step.entry ||
-                std::find(step.entries.begin(), step.entries.end(), around.entry) != step.entries.end();
-            if (ownEntry && fx::Dist3(around.x, around.y, around.z, step.x, step.y, step.z) <= reach)
-                spawnIds.push_back(around.spawnId);
+            fx::StandPullSpawnNear s;
+            s.spawnId = around.spawnId;
+            s.entry = around.entry;
+            s.x = around.x; s.y = around.y; s.z = around.z;
+            near.push_back(s);
         }
-        std::sort(spawnIds.begin(), spawnIds.end());
-        spawnIds.erase(std::unique(spawnIds.begin(), spawnIds.end()), spawnIds.end());
+        DungeonRun::Run const& run = _c.rec->run;
+        std::vector<std::uint32_t> const spawnIds =
+            fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
         for (std::uint32_t spawnId : spawnIds)
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
             {
