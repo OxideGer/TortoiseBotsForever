@@ -786,6 +786,17 @@ WEST_DRYAD_REACH = 8.0  # the lap's waypoints pass this close to a vine
 # group 12 from the stand 913.1 -319.8 and group 14 woke with it (nearest member 10.6 yd from the vines). No stand keeps group
 # 12's pull clear of them, so group 14 is pulled first, from the same stand, and the stand is repeated before group 12.
 GROUP12_STAND = (913.1, -319.8, -48.3)
+# Live run 6 (PR #935 at 86e02e356): group 14 pulled from that stand, 15.5 yd from group 12, and a 12219 of group 12 joined the fight.
+# Group 14 is pulled from the dry bypass point of the step before it instead (the navmesh floor there is -48.93, 24.7 yd from group 12,
+# 25.0 / 25.3 / 20.9 yd from the vines; every hop to and from it is a complete map 349 navmesh walk with no water polygon).
+GROUP14_STAND = (902.9, -319.1, -49.3)
+GROUP14_STAND_CLEAR_YD = 22.0   # 20 yd plus the levels a level-48 creature stands above a level-46 party: group 12 must not wake
+GROUP14_STAND_REACH_YD = 30.0   # a vine stays within the healer gate's 30 yd (kPullHealerMaxYd) of the stand
+# The Celebrian Dryads 11793 of group 13 are one formation (creature_formations: leader 20054129 = the patroller, member 20054128 =
+# the idle dryad at 1.955 yd, angle 90, group AI 515, read on the test server's world DB): the idle one walks with the patroller,
+# so both join the west vines fight (live runs 5 and 6: 2 x 11793 + 2 x 12220).
+WEST_DRYAD_FOLLOWER = (904.478, -335.754, -49.76)
+WEST_DRYAD_SPAWN_YD = 60.0  # every 11793 spawn this close to the west vines pull centre must be owned by a unit row
 
 
 def _maraudon_west_vines_errors(new_steps, by_new, skip_pos):
@@ -828,6 +839,7 @@ def _maraudon_group14_errors(new_steps, by_new):
     WEST_DRYAD_REACH yd or less from a west vine (the data the patrol row stands on)."""
     errors = []
     q = {}
+    pos3 = lambda r: (float(r['x']), float(r['y']), float(r['z']))
     for name in ('pull group 14', 'pull group 12', 'pull group 13', WEST_VINES_COMMENT):
         found = [k for k, s in new_steps.items() if str(s['comment']) == name]
         if len(found) != 1:
@@ -836,13 +848,59 @@ def _maraudon_group14_errors(new_steps, by_new):
     if not q[WEST_VINES_COMMENT] < q['pull group 14'] < q['pull group 12'] < q['pull group 13']:
         errors.append('the pulls are not in the order west vines, group 14, group 12, group 13 (group 12\'s pull must not '
                       'wake group 14: live run 5)')
-    for name in ('pull group 14', 'pull group 12'):
+    for name, want in (('pull group 14', GROUP14_STAND), ('pull group 12', GROUP12_STAND)):
         stand = new_steps.get(q[name] - 1, {})
-        if stand.get('kind') != 'move' or str(stand.get('comment')) != 'pull stand' or \
-                math.dist((float(stand['x']), float(stand['y']), float(stand['z'])), GROUP12_STAND) > 0.05:
-            errors.append(f'{name} has no pull stand at {GROUP12_STAND[:2]} right before it')
+        if stand.get('kind') != 'move' or str(stand.get('comment')) != 'pull stand' or math.dist(pos3(stand), want) > 0.05:
+            errors.append(f'{name} has no pull stand at {want[:2]} right before it')
     if q['pull group 12'] != q['pull group 14'] + 2:
         errors.append('the stand is not repeated between pull group 14 and pull group 12')
+    # Group 14's stand keeps group 12 asleep (live run 6: from 913.1 -319.8, 15.5 yd away, a 12219 joined), stays in reach of the
+    # vines, is dry (above the pool's water level, clear of every wet rim cell) and so is the straight walk to the vines' pack.
+    stand14 = new_steps.get(q['pull group 14'] - 1, {})
+    if stand14:
+        g12 = [pos3(u) for u in by_new.get(q['pull group 12'], [])]
+        g14 = [pos3(u) for u in by_new.get(q['pull group 14'], []) if u['role'] == 'pack']
+        s14 = pos3(stand14)
+        if not g12 or len(g14) != 3:
+            errors.append('pull group 12 has no unit rows or pull group 14 is not three vines')
+        else:
+            near12 = min(math.dist(s14, p) for p in g12)
+            if near12 < GROUP14_STAND_CLEAR_YD:
+                errors.append(f'the pull stand before pull group 14 is {near12:.1f} yd from a group 12 unit '
+                              f'(want {GROUP14_STAND_CLEAR_YD:.0f} or more: live run 6, a 12219 joined from 15.5 yd)')
+            vine = min(math.dist(s14, p) for p in g14)
+            if vine > GROUP14_STAND_REACH_YD:
+                errors.append(f'the pull stand before pull group 14 is {vine:.1f} yd from the nearest vine '
+                              f'(want {GROUP14_STAND_REACH_YD:.0f} or less)')
+            pull14 = pos3(new_steps[q['pull group 14']])
+            walk = min(math.dist(tuple(s14[k] + (pull14[k] - s14[k]) * i / 100 for k in range(3)), p)
+                       for i in range(101) for p in g12)
+            if walk < GROUP14_STAND_CLEAR_YD:
+                errors.append(f'the straight walk from the stand to pull group 14 passes {walk:.1f} yd from a group 12 unit '
+                              f'(want {GROUP14_STAND_CLEAR_YD:.0f} or more)')
+        if s14[2] <= POOL_WATER_LEVEL:
+            errors.append(f'the pull stand before pull group 14 is at z {s14[2]}, not above the water level {POOL_WATER_LEVEL}')
+        for wx, wy, _ in POOL_RIM_WET:
+            if math.dist(s14[:2], (wx, wy)) < POOL_RIM_CLEAR:
+                errors.append(f'the pull stand before pull group 14 is {math.dist(s14[:2], (wx, wy)):.1f} yd from a wet cell {wx} {wy}')
+    # Every 11793 spawn within WEST_DRYAD_SPAWN_YD of the west vines pull is owned: the patroller (a patrol row of that step) and
+    # its formation follower (group 13's pack row), so neither is a surprise add at step 16.
+    spawns, _ = P.read_spawns(349)
+    vines = new_steps[q[WEST_VINES_COMMENT]]
+    owned = {}
+    for k, us in by_new.items():
+        for u in us:
+            owned.setdefault((round(float(u['x']), 3), round(float(u['y']), 3)), set()).add(k)
+    for sp in spawns:
+        if int(sp['entry']) == 11793 and math.dist((float(sp['x']), float(sp['y']), float(sp['z'])), pos3(vines)) <= WEST_DRYAD_SPAWN_YD:
+            seqs = owned.get((round(float(sp['x']), 3), round(float(sp['y']), 3)), set())
+            want = q[WEST_VINES_COMMENT] if abs(float(sp['x']) - WEST_DRYAD[0]) < 0.01 else q['pull group 13']
+            if want not in seqs:
+                errors.append(f'the 11793 spawn {sp["guid"]} at {sp["x"]} {sp["y"]} is not a unit row of seq {want}')
+    follower = [sp for sp in spawns if int(sp['entry']) == 11793 and
+                abs(float(sp['x']) - WEST_DRYAD_FOLLOWER[0]) < 0.01 and abs(float(sp['y']) - WEST_DRYAD_FOLLOWER[1]) < 0.01]
+    if len(follower) != 1 or math.dist(WEST_DRYAD[:2], WEST_DRYAD_FOLLOWER[:2]) > 2.5:
+        errors.append('the patroller\'s formation follower is no longer a spawn within 2.5 yd of it')
     if sorted(int(u['entry']) for u in by_new.get(q['pull group 13'], [])) != [11793]:
         errors.append('pull group 13 is not the one idle dryad (the patroller is a west vines unit row)')
     path = os.path.join(ROOT, 'data', 'plans', 'paths-map349.tsv')

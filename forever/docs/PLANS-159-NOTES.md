@@ -157,16 +157,26 @@ north-east to 16.6 yd from group 7 and 13.5 yd from group 8 (seven sludges woke)
 group 10's vines (2.8 yd). That is run behaviour (issue #945), not a row: the stand 953 -292 stays (22.6 yd from group 11, 39.4
 yd from group 7), and flag 8192 would not hold the party on the Forever host (the run reads no tank shot range there).
 Live run 5 (PR #935 at 831310271: 0 deaths, steps 0-30) passed group 12 from the stand and the neck groups, but the step 23 fight
-engaged group 12 and group 14's three 12220 vines (921.98 -335.18, 915.16 -341.19, 915.77 -335.57), 16.0 / 21.5 / 17.8 yd from the
+engaged group 12 and group 14's three 12220 vines (921.98 -335.18, 915.16 -341.19, 915.77 -335.57), 17.8 / 21.5 / 16.0 yd from the
 stand 913.1 -319.8 (nearest member 10.6 yd from them), and the vine pull at step 16 took the Celebrian Dryad 11793 with it. Group 12
 (926.7 -312.4) is 23.2 yd from the nearest vine and 15.5 yd from the stand; the navmesh floor that reaches group 12 without passing
 it is the one south of the pool (the way to its north-east side runs past the pack itself), so no stand keeps its pull 22 yd (the
-wake ring of a level 48 creature) from the vines. Group 14 is therefore pulled first, from the same stand (`pull group 14`, the
-old row and unit rows moved before group 12), and the `pull stand` row is repeated before group 12 so the party gathers again
-(leg 0: 50 steps, 25 pulls, 95 unit rows). The dryad is group 13's patroller (spawn 906.332 -335.134, path 800541290, lap through
+wake ring of a level 48 creature) from the vines. Group 14 is therefore pulled first (`pull group 14`, the old row and unit rows
+moved before group 12) and the `pull stand` row is repeated before group 12 so the party gathers again (leg 0: 50 steps, 25 pulls,
+95 unit rows). Live run 6 (steps 0-30, 0 wipes, 1 unrelated death) pulled group 14 from 913.1 -319.8, 15.5 yd from group 12, and a 12219
+of group 12 joined (4 engaged, party minimum 41 %). The stand before group 14 is now the dry bypass point of the step before it,
+902.9 -319.1: 24.7 yd from group 12 and 25.0 / 25.3 / 20.9 yd from the vines, navmesh floor -48.9 (1.3 yd above the pool's water level
+-50.2, 3.8 yd from the nearest wet cell), every hop to and from it a complete walk on the map 349 navmesh with no water polygon
+(the straight walk from it to the vines passes 22.7 yd from group 12 at its nearest). The stand before group 12 stays 913.1 -319.8.
+The `pull stand` rows are plain move rows: `AiPlayerbot.DungeonRunPullStand`, `StandClearance` and `StandDiscipline` (0 by default) only
+switch the tank's firing-stand rule (`PullStandRuleOn`, `runtime/DungeonRunPolicy.h:13426-13430`), which also needs a ranged shot
+range (`leadShotYd > kShotMarginYd`) that the Forever host never reads (`TbRunFacts.cpp:2399`), so the rows walk the same with every
+setting of the three keys. The dryad is group 13's patroller (spawn 906.332 -335.134, path 800541290, lap through
 894.6 -281.2 and 893.1 -281.4, 4.9-7 yd from the vines): its unit row is now a `patrol` row of `pull vines west` and leaves group 13,
-which keeps the one dryad that never moves (904.478 -335.754, 11.3 yd from the nearest vine: it may join the vine fight, and its pull
-then finds the pack gone). Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
+which keeps the other dryad (904.478 -335.754, 11.3 yd from the nearest vine). That one is not idle: the world DB makes it the
+formation member of the patroller (leader 20054129, member 20054128 at 1.955 yd, group AI 515), so it walks the lap with it and both
+join every fight the patroller joins (live runs 5 and 6: 2 x 11793 + 2 x 12220 at the vines west, the first at the bypass point
+918 -256, 6.5 yd from the lap's node 5); its pull row finds the pack gone. Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

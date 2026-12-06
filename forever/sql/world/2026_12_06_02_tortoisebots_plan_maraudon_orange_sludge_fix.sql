@@ -41,16 +41,26 @@
 --   shore through 894.6 -281.2 and 893.1 -281.4, 5-7 yd from the vines, so it is now a 'patrol' unit row of this step (the unit
 --   leaves group 13's row, whose other dryad, the one at 904.478 -335.754 that never moves, stays) and the group 13 pull is left
 --   with that one dryad.
--- Groups 14 and 12 (live run 5, PR #935 at 831310271): the pull of group 12 from the stand 913.1 -319.8 engaged group 12 and
---   group 14's three 12220 vines (921.98 -335.18, 915.16 -341.19, 915.77 -335.57), 16.0-21.5 yd south of that stand, the nearest
---   member 10.6 yd from them. Group 12 (926.7 -312.4) and the vines are 23.2 yd apart (the nearest vine) and the only floor that reaches both
---   (the navmesh floor south of the pool; the north-east side of group 12 is reachable only past the pack itself) lies inside
---   the 20-22 yd wake ring of one or the other, so no stand keeps group 12's pull clear of the vines. Group 14 is therefore
---   pulled FIRST, as a pack of its own, from the same stand (the vines are rooted; 15.5 yd from group 12, which sat asleep for
---   the whole walk to the stand in every live run), then the party gathers at the stand again (the second 'pull stand' row,
---   same point) before group 12 is pulled with no vine alive. Group 13's dryad (904.5 -335.8, 11.3 yd from the nearest vine) may
---   join the vine fight; its own pull then finds the pack gone, as steps 25 and 26 did in live run 5. The pull row of group 14 and
---   its unit rows (three vines and the 13533 patrol row) are the old ones, only moved from after group 13 to before group 12.
+-- Groups 14 and 12 (live runs 5 and 6, PR #935): the pull of group 12 from the stand 913.1 -319.8 engaged group 12 and
+--   group 14's three 12220 vines (921.98 -335.18, 915.16 -341.19, 915.77 -335.57), 17.8 / 21.5 / 16.0 yd south of that stand
+--   (nearest member 10.6 yd from them). Group 12 (926.7 -312.4) and the nearest vine are 23.2 yd apart and the only floor that
+--   reaches both (the navmesh floor south of the pool; the north-east side of group 12 is reachable only past the pack itself)
+--   lies inside the 20-22 yd wake ring of one or the other, so group 14 is pulled FIRST, as a pack of its own, and group 12
+--   afterwards with no vine alive. Live run 6 pulled group 14 from the stand 913.1 -319.8, 15.5 yd from group 12, and a 12219 of
+--   group 12 joined that fight (4 engaged, party minimum 41 %). Group 14 is therefore pulled from the dry bypass point of step 21,
+--   902.9 -319.1 (the 'pull stand' row before it is that point; navmesh floor -48.9, 1.3 yd above the water level -50.2 and 3.8 yd
+--   from the nearest wet cell, every hop to and from it a complete walk with no water polygon): 24.7 yd from group 12, 25.0 / 25.3 /
+--   20.9 yd from the three vines. The pull sends the tank at the vines (the host reads no shot range), so the stand is where the party gathers and the
+--   vine at 20.9 yd is in reach (the straight navmesh walk from the stand to the pack's point passes 22.7 yd from group 12 at
+--   its nearest, over the 22 yd wake ring of a level 48 creature). The party gathers at 913.1 -319.8 again (the second 'pull
+--   stand' row, 15.5 yd from group 12, with no vine alive) before group 12 is pulled. The 'pull stand' rows are plain move rows:
+--   the pull stand keys of the module (AiPlayerbot.DungeonRunPullStand, StandClearance, StandDiscipline) do nothing for them
+--   (they only steer the tank's firing stand, which needs a ranged shot range the Forever host never reads), so the walk to the
+--   stand is the same with the shipped 0 as with 1. Group 13's two Celebrian Dryads 11793 are one formation (spawn 20054128 follows
+--   the patroller 20054129 at 1.955 yd, group AI 515): the idle one walks with the patroller and joins every fight it joins, so
+--   two dryads, not one, come with the west vines pull (live runs 5 and 6: 2 x 11793 + 2 x 12220); the patroller is a 'patrol'
+--   row of that step, its follower stays group 13's pack row (the pull of group 13 finds the pack gone). The pull row of group 14
+--   and its unit rows (three vines and the 13533 patrol row) are the old ones, only moved from after group 13 to before group 12.
 -- Group 11 (seq 13) keeps its stand 953 -292 (22.6 yd from its nearer sludge, 39.4 yd from group 7's nearest, 57.5 from group
 --   8's, 64 from the west vines). Live run 4b (2026-12-07) wiped there, not because of the data: the held priest trailed the tank
 --   to its pull point and stood on the pulled sludge's path (944.7 -281.5, 13.7 yd ahead of the stand, a sludge 0.4 yd off),
@@ -92,7 +102,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('maraudon_orange', 0, 19, 'move', 0, 896.500, -303.900, -46.200, 0.000, 0, 0, 0, 0, '', 'bypass path'),
 ('maraudon_orange', 0, 20, 'move', 0, 896.900, -313.100, -48.100, 0.000, 0, 0, 0, 0, '', 'bypass path'),
 ('maraudon_orange', 0, 21, 'move', 0, 902.900, -319.100, -49.300, 0.000, 0, 0, 0, 0, '', 'bypass path'),
-('maraudon_orange', 0, 22, 'move', 0, 913.100, -319.800, -48.300, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('maraudon_orange', 0, 22, 'move', 0, 902.900, -319.100, -49.300, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 23, 'pull', 0, 917.640, -337.310, -49.370, 5.900, 0, 0, 0, 0, '12220', 'pull group 14'),
 ('maraudon_orange', 0, 24, 'move', 0, 913.100, -319.800, -48.300, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('maraudon_orange', 0, 25, 'pull', 0, 926.690, -312.430, -49.710, 5.000, 0, 0, 0, 0, '12219', 'pull group 12'),
