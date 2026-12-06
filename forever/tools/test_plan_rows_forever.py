@@ -1032,6 +1032,110 @@ def test_dire_maul_east_live_fix():
     return errors
 
 
+# TBF #941: leg 8 pull group 0 (3 Blood Drinkers 5649, a Witch Doctor 5650 and a Shadowhunter 7246) wiped the party in the live runs.
+ZF_LEG8_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql')
+ZF_REST_FULL = 1048576         # kPlanFlagRestFull (ai/playerbot/DungeonPlanPolicy.h): a rest row to 95 % health and mana
+ZF_PACK0_STAND_YD = (25.0, 40.0)   # the stand's distance to the nearest unit of its own pack (the run approaches to 30 yd)
+ZF_NEXT_PACK_YD = 40.0         # ... and its distance to every unit of the packs after it and to the boss (old stand: 26 yd)
+
+
+def zf_base_rows():
+    """The zulfarrak plan file's step rows (by (leg, seq)) and unit rows."""
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak.sql'))):
+        table = read_plan(path)
+        base = ({(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]},
+                [dict(u) for u in table['ai_dungeon_step_unit'][1]])
+    return base
+
+
+def zf_rows_after_migrations():
+    """The zulfarrak step and unit rows after the plan file and every zulfarrak fix migration, in name order."""
+    rows, units = zf_base_rows()
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak_*.sql'))):
+        rows, units = zf_apply_fix(rows, units, open(path, encoding='utf-8').read())
+    return rows, units
+
+
+def test_zulfarrak_leg8_pull_group0():
+    """TBF #941: the pack of 3 Blood Drinkers, a Witch Doctor and a Shadowhunter at leg 8 pull group 0 is pulled from a stand
+    inside the run's approach range of it but out of reach of the next pack and the Velratha room, after a rest to the full
+    lines, with the plan's pull and unit rows kept and no 60 yd hop; the migration changes only leg 8 and writes the same
+    rows when it runs twice."""
+    problems = []
+    rows, units = zf_rows_after_migrations()
+    base_rows, base_units = zf_base_rows()
+    ordered = sorted(rows.items())
+    leg8 = [(k[1], v) for k, v in ordered if k[0] == 8]
+    if [k for k, _ in leg8] != list(range(len(leg8))):
+        problems.append(f'leg 8 seqs are not 0..{len(leg8) - 1}')
+    pulls = {str(r['comment']): q for q, r in leg8 if r['kind'] == 'pull'}
+    if 'pull group 0' not in pulls:
+        return problems + ['leg 8 has no pull group 0']
+    q0 = pulls['pull group 0']
+    pull0 = rows[(8, q0)]
+    # The step number the live runs and their notes call it (the run's step 91).
+    if [k for k, _ in ordered].index((8, q0)) != 91:
+        problems.append(f"pull group 0 is step {[k for k, _ in ordered].index((8, q0))}, not 91")
+    pack = [u for u in units if int(u['leg']) == 8 and int(u['seq']) == q0]
+    if sorted(int(u['entry']) for u in pack) != [5649, 5649, 5649, 5650, 7246] or str(pull0['entries']) != '5649,5650,7246':
+        problems.append('pull group 0 no longer pulls its 5 units (3 x 5649, 5650, 7246)')
+    # The row right before the pull is a full-flag rest (the party came from a fight at 36 % health and rested 30 s before the
+    # first wipe), on the stand: the last move before it.
+    rest = rows.get((8, q0 - 1))
+    stand = next((rows[(8, q)] for q in range(q0 - 1, -1, -1) if rows[(8, q)]['kind'] == 'move'), None)
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != ZF_REST_FULL:
+        problems.append(f"the row before pull group 0 is not a rest to the full lines (flag {ZF_REST_FULL}): "
+                        f"{None if rest is None else (rest['kind'], rest['flags'])}")
+    elif stand is None or math.dist(zf_xyz(stand), zf_xyz(rest)) > 1.0:
+        problems.append('the rest is not at the stand (the last move before the pull)')
+    if stand is not None:
+        near = min(math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y']))) for u in pack)
+        if not ZF_PACK0_STAND_YD[0] <= near <= ZF_PACK0_STAND_YD[1]:
+            problems.append(f'the stand is {near:.1f} yd from the nearest unit of its pack (want '
+                            f'{ZF_PACK0_STAND_YD[0]:.0f}-{ZF_PACK0_STAND_YD[1]:.0f})')
+        for u in units:
+            if (int(u['leg']), int(u['seq'])) > (8, q0):
+                d = math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y'])))
+                if d < ZF_NEXT_PACK_YD:
+                    problems.append(f"the stand is {d:.1f} yd from unit {u['entry']} of leg {u['leg']} seq {u['seq']} "
+                                    f"(want {ZF_NEXT_PACK_YD:.0f}+)")
+        boss = next(r for _, r in leg8 if r['kind'] == 'boss')
+        d = math.dist(zf_xyz(stand)[:2], zf_xyz(boss)[:2])
+        if d < ZF_NEXT_PACK_YD:
+            problems.append(f'the stand is {d:.1f} yd from the Velratha room (want {ZF_NEXT_PACK_YD:.0f}+)')
+    # No hop over the loader's 60 yd between moves into leg 8 (a rest row is no move).
+    moves = [(k, zf_xyz(r)) for k, r in ordered if r['kind'] in ('move', 'move_direct')]
+    for (ka, a), (kb, b) in zip(moves, moves[1:]):
+        if kb[0] == 8 and math.dist(a, b) > ZF_LONG_HOP_YD:
+            problems.append(f'leg 8 seq {kb[1]} is {math.dist(a, b):.0f} yd from the move before it {ka}')
+
+    # Nothing else of leg 8 changed: the same pulls with the same unit rows, the same first route points and boss.
+    def pull_units(r, us, comment):
+        step = next(((k[0], k[1]) for k, v in r.items() if k[0] == 8 and v['kind'] == 'pull' and str(v['comment']) == comment), None)
+        return sorted((u['entry'], u['x'], u['y'], u['z'], u['role']) for u in us if step and (int(u['leg']), int(u['seq'])) == step)
+    for comment in ('pull group 0', 'pull group 1', 'pull group 2'):
+        if pull_units(rows, units, comment) != pull_units(base_rows, base_units, comment):
+            problems.append(f'leg 8 {comment} changed its unit rows')
+
+    def route(r):
+        return [(v['kind'], v['x'], v['y'], v['z'], v['entries']) for k, v in sorted(r.items())
+                if k[0] == 8 and v['kind'] != 'rest']
+    if route(rows)[:4] != route(base_rows)[:4] or route(rows)[-5:] != route(base_rows)[-5:]:
+        problems.append('leg 8 route points, later pulls or boss changed')
+    # The migration: leg 8 only, idempotent.
+    if os.path.exists(ZF_LEG8_FIX):
+        text = open(ZF_LEG8_FIX, encoding='utf-8').read()
+        for m in re.finditer(r"(?:DELETE FROM|UPDATE) `(ai_dungeon_\w+)`[^;]*?`leg` = (\d+)", text):
+            if m.group(2) != '8':
+                problems.append(f'the migration touches {m.group(1)} of leg {m.group(2)}')
+        if re.search(r"(DELETE FROM|UPDATE) `ai_dungeon_(plan|leg)`", text):
+            problems.append('the migration touches the plan or leg rows')
+        again_rows, again_units = zf_apply_fix(rows, units, text)
+        if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+            problems.append('the leg 8 migration is not idempotent')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -1085,6 +1189,11 @@ def main():
         bad += 1
     problems = test_zulfarrak_leg9_and_chest_fix()
     print('zulfarrak leg 9 and chest fix:', 'PASS' if not problems else 'FAIL')
+    problems = test_zulfarrak_leg8_pull_group0()
+    print('zulfarrak leg 8 pull group 0:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     problems = test_dire_maul_east_live_fix()
     print('dire_maul_east live fix:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
