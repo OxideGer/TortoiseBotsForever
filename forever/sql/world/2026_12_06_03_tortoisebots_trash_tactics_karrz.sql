@@ -8,6 +8,9 @@
 -- in the Forever world AI and the core can kick (data/boss/karrz_trash_import.csv lists every candidate and the
 -- reason for each drop).
 --
+-- The Druid of the Fang's three interrupts (8040, 5187, 9532) already ship in 2026_11_22_30_tortoisebots_boss_tactics_wc.sql
+-- and are not repeated; this file adds its Druid's Slumber cleanse.
+--
 -- Idempotent: INSERT IGNORE, so an operator row on the same key keeps its values. Never edit this file once applied;
 -- add a newer migration.
 
@@ -15,9 +18,6 @@ INSERT IGNORE INTO `ai_boss_tactic`
 (`map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `hp_min`, `hp_max`, `comment`)
 VALUES
 (43, 3840, 'dispel_priority', 0, 8040, 1, 0, 0, 100, 'Druid of the Fang: Druid''s Slumber 8040 (dispel, severity 3)'),
-(43, 3840, 'interrupt', 0, 5187, 0, 0, 0, 100, 'Druid of the Fang: Healing Touch 5187 (interrupt, severity 3)'),
-(43, 3840, 'interrupt', 0, 8040, 0, 0, 0, 100, 'Druid of the Fang: Druid''s Slumber 8040 (interrupt, severity 3)'),
-(43, 3840, 'interrupt', 0, 9532, 0, 0, 0, 100, 'Druid of the Fang: Lightning Bolt 9532 (interrupt, severity 2)'),
 (43, 5056, 'dispel_priority', 0, 7399, 2, 0, 0, 100, 'Deviate Dreadfang: Terrify 7399 (dispel, severity 2)'),
 (90, 6329, 'interrupt', 0, 9771, 0, 0, 0, 100, 'Irradiated Pillager: Radiation Bolt 9771 (interrupt, severity 2)'),
 (90, 6392, 'interrupt', 0, 22167, 0, 0, 0, 100, 'Holdout Medic: Heal 22167 (interrupt, severity 3)'),

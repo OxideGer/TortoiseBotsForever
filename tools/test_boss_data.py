@@ -6701,11 +6701,18 @@ class KarrzTrashImportTest(unittest.TestCase):
         by_map = {v: k for k, v in self.MAPS.items()}
         kept = [e for e in self.evidence if e["status"] == "kept"]
         kicks = {(int(e["entry"]), int(e["spell"])) for e in kept if e["counter"] in ("kick", "kick+dispel")}
-        self.assertEqual(kicks, {(b, sp) for _, b, sp, kind in migrated if kind == "interrupt"})
+        # The Druid of the Fang's three kicks already ship in the WC migration of 2026-11-22 and are not repeated.
+        older = (ROOT / "forever" / "sql" / "world" / "2026_11_22_30_tortoisebots_boss_tactics_wc.sql").read_text(
+            encoding="utf-8")
+        shipped = {(3840, sp) for sp in (8040, 5187, 9532)}
+        for entry, sp in shipped:
+            self.assertRegex(older, r"\(43,%d,'interrupt',0,%d," % (entry, sp))
+        self.assertTrue(shipped <= kicks)
+        self.assertEqual(kicks - shipped, {(b, sp) for _, b, sp, kind in migrated if kind == "interrupt"})
         for m, b, sp, kind in migrated:
             self.assertTrue(any(e["map"] == by_map[m] and int(e["entry"]) == b and int(e["spell"]) == sp
                                 for e in kept), (m, b, sp))
-        self.assertEqual(27, len(rows))
+        self.assertEqual(24, len(rows))
 
     def test_every_candidate_is_cast_by_its_creature_in_the_world_ai(self):
         # The evidence line is the cast action in the Forever world SmartAI the ids were verified against.
