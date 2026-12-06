@@ -3742,6 +3742,30 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
     return false;
 }
 
+bool StandLeashOfMember(Player* member, float& x, float& y, float& z, uint32_t& fightMs)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
+        if (!leash.on)
+            return false;
+        x = leash.x;
+        y = leash.y;
+        z = leash.z;
+        fightMs = leash.fightMs;
+        return true;
+    }
+    return false;
+}
+
 namespace
 {
 // The bots of one party ask for the same runner on their own ticks: one scan answers them all for this long, and a

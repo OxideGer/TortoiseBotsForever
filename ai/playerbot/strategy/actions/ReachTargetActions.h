@@ -30,6 +30,10 @@
 namespace ai
 {
     bool PatchwerkDpsOpeningHold(PlayerbotAI* ai);
+    // #945: the stand-pull leash (StandPullLeashPolicy.h) holds this member's reach toward a hostile: a run member on a
+    // stand-pull row whose pullback went out does not walk past the stand's leash (the tank is never held). True: the
+    // reach does nothing this tick, and a walk under way is stopped.
+    bool StandPullHoldsReach(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {
@@ -949,6 +953,8 @@ namespace ai
         {
             if (BossOwnerHoldsMeleeReach(ai, bot, GetTarget()))
                 return false;
+            if (StandPullHoldsReach(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance))
+                return false;
             return ReachTargetAction::Execute(event);
         }
 
@@ -991,6 +997,8 @@ namespace ai
         bool Execute(Event& event) override
         {
             if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
+                return false;
+            if (StandPullHoldsReach(ai, bot, GetTarget(), range))
                 return false;
             return ReachTargetAction::Execute(event);
         }
