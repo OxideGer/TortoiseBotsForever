@@ -124,9 +124,26 @@ class SameGroupDoesNotDuel(unittest.TestCase):
         party = read(os.path.join(os.path.dirname(ERRANDS), "TbPartyState.cpp"))
         self.assertIn("void EndGroupDuel(Player* bot)", party)
         self.assertIn("bot->DuelComplete(DUEL_INTERRUPTED);", party)
-        self.assertIn("bot->CombatStop(false, true);", party)
-        # Both `.tb party` (after the join) and the party teleport (before its in-combat check) end the group's duels.
-        self.assertIn("EndGroupDuel(leader);", party[party.index("bool HandleParty"):])
+        end_group = party[party.index("void EndGroupDuel(Player* bot)"):]
+        end_group = end_group[:end_group.index("\n}\n")]
+        # The duel end must not drop every attacker or all PvE combat (CombatStop with no filter): only the pair's PvP reference ends.
+        self.assertNotIn("CombatStop(", end_group)
+        self.assertIn("EndDuelCombat(bot, opponent);", end_group)
+        self.assertIn("EndDuelCombat(opponent, bot);", end_group)
+        helper = party[party.index("static void EndDuelCombat(Player* self, Unit* other)"):]
+        helper = helper[:helper.index("\n}\n")]
+        self.assertIn("GetCombatManager().GetPvPCombatRefs()", helper)
+        self.assertIn("pvpRefs.find(other->GetGUID())", helper)
+        self.assertIn("it->second->EndCombat();", helper)
+        self.assertIn("self->AttackStop();", helper)
+        self.assertNotIn("CombatStop(", helper)
+        # `.tb party` (after the join) sweeps every member of the formed group, not only the named ones, and not just the leader.
+        handle_party = party[party.index("bool HandleParty"):]
+        self.assertNotIn("EndGroupDuel(leader);", handle_party)
+        self.assertIn("for (Group::MemberSlot const& slot : formed->GetMemberSlots())", handle_party)
+        self.assertIn("if (Player* member = ObjectAccessor::FindPlayer(slot.guid))", handle_party)
+        self.assertIn("EndGroupDuel(member);", handle_party)
+        # The party teleport (before its in-combat check) still ends the group's duels.
         tele = read(os.path.join(os.path.dirname(ERRANDS), "TbH4.cpp"))
         self.assertIn("h3::EndGroupDuel(bot);", tele)
         self.assertLess(tele.index("h3::EndGroupDuel(bot);"), tele.index('code = "in-combat", text = CombatWithText(bot);'))

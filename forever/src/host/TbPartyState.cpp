@@ -619,9 +619,22 @@ bool HandleSchool(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     return true;
 }
 
+// #932: ends the combat between `self` and `other` only. CombatManager.h: "To end combat between two units, find their CombatReference and
+// call EndCombat"; the PvP reference is keyed by the other unit's GUID. AttackStop only when `other` is the current victim. Real PvE combat
+// (a mob on the bot) is not touched, so the party teleport's in-combat refusal still holds for a bot in a mob fight.
+static void EndDuelCombat(Player* self, Unit* other)
+{
+    if (self->GetVictim() == other)
+        self->AttackStop();
+    auto const& pvpRefs = self->GetCombatManager().GetPvPCombatRefs();
+    auto const it = pvpRefs.find(other->GetGUID());
+    if (it != pvpRefs.end() && it->second)
+        it->second->EndCombat();
+}
+
 // #932: a duel between the bot and its own group's member ends here. A duel keeps both bots in combat, and `.tb party` and the party
 // teleport refuse a bot in combat. The core's own duel end (Player::DuelComplete, interrupted: no winner, no flee text) comes first, then
-// both bots stop the melee and the PvP combat they have with each other (the fight of a duel is that combat only).
+// only the combat the two bots have with each other ends (EndDuelCombat); their other fights stay.
 void EndGroupDuel(Player* bot)
 {
     if (!bot || !bot->duel || !bot->duel->Opponent)
@@ -632,8 +645,8 @@ void EndGroupDuel(Player* bot)
         return;
     TC_LOG_INFO("tortoisebots", "[W2] duel-end-group bot={} opponent={}", bot->GetName(), opponent->GetName());
     bot->DuelComplete(DUEL_INTERRUPTED);
-    bot->CombatStop(false, true);
-    opponent->CombatStop(false, true);
+    EndDuelCombat(bot, opponent);
+    EndDuelCombat(opponent, bot);
 }
 
 // ---- `.tb party <leader>` (the roster) and `.tb party <leader> <member>...` (forms a party) ----
@@ -725,10 +738,11 @@ bool HandleParty(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             reply.Line(rec);
         }
         // #932: a duel two members started before they shared this party (the bots of a new party challenge each other) ends with the party formed.
-        EndGroupDuel(leader);
-        for (size_t i = 1; i < args.w.size(); ++i)
-            if (Player* member = FindOnline(args.w[i]))
-                EndGroupDuel(member);
+        // Every member of the resulting group is swept, not only the named ones: an unnamed member may be dueling a fellow member too.
+        if (Group const* formed = leader->GetGroup())
+            for (Group::MemberSlot const& slot : formed->GetMemberSlots())
+                if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+                    EndGroupDuel(member);
         Rec end("party");
         Group const* formed = leader->GetGroup();
         bool const raid = formed && formed->isRaidGroup();
