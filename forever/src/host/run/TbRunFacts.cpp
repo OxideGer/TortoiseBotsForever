@@ -2079,6 +2079,41 @@ public:
         return ReadObject(step.entry, step.x, step.y, step.z, tasks::kEntrySearchYd);
     }
 
+    // open_proof: the success sign of a use, a spawned game object (a living creature with kPlanFlagProofCreature) of the row's one `entries` entry within
+    // the row's radius of its point. Same readability as ReadObject (lead alive on the plan's map, the point in reach, the grid loaded).
+    fx::ProofObs ProofAt(ai::PlanStep const& step) override
+    {
+        fx::ProofObs p;
+        if (step.entries.empty())
+            return p;
+        std::uint32_t const entry = step.entries.front();
+        if (!(step.flags & ai::kPlanFlagProofCreature))
+        {
+            fx::ObjectObs const o = ReadObject(entry, step.x, step.y, step.z, step.radius);
+            p.read = o.readable;
+            p.up = o.found;
+            return p;
+        }
+        Player* const lead = _c.lead;
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        float const toPoint = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), step.x, step.y, step.z);
+        bool const reachable = RemoteCommander::EntryPointInReach(toPoint, sPlayerbotAIConfig.reactDistance);
+        p.read = lead->IsAlive() && !lead->IsBeingTeleported() && plan && lead->GetMapId() == plan->map && reachable && _c.map &&
+            _c.map->IsGridLoaded(step.x, step.y);
+        if (!reachable || !plan || lead->GetMapId() != plan->map)
+            return p;
+        std::list<Creature*> found;
+        ++_c.R().gridScans;
+        lead->GetCreatureListWithEntryInGrid(found, entry, toPoint + step.radius + 1.0f);
+        for (Creature* creature : found)
+            if (creature && creature->IsAlive() && DistanceTo(creature, step.x, step.y, step.z) <= step.radius)
+            {
+                p.up = true;
+                break;
+            }
+        return p;
+    }
+
     // A gossip row's door by entry within `radius` of the row's point (the door may stand farther from the NPC than a
     // row's own object; Shadowfang Keep's courtyard door is about 46 yd from the NPC).
     fx::ObjectObs ObjectNear(std::uint32_t entry, float x, float y, float z, float radius) override
