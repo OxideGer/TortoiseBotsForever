@@ -106,6 +106,9 @@ static void WalkStarts(Run& r, Facts& f, std::size_t idx = 1)
     CHECK(r.resumeGateOn);
     r.state = State::Running;
     EnterPhase(r, Phase::Walk);
+    r.walkX = r.plan->steps[idx].x;
+    r.walkY = r.plan->steps[idx].y;
+    r.walkZ = r.plan->steps[idx].z;
     CHECK(!ResumeLiveGateTick(r, f, r.plan->steps[idx], idx, kTickMs));
     CHECK(!r.resumeGateOn);
     CHECK(!r.rescueScanWanted);
@@ -595,6 +598,131 @@ static void TestAnUnlistedNonEliteCampHoldsThePoint()
     CHECK(GatePause(b));
 }
 
+// Review r5 (medium): a camp spread 11+ yd apart is not dropped unit by unit. Units 12 and 24 yd apart each have a neighbour within 30 yd.
+static void TestASpreadCampHoldsThePoint()
+{
+    DungeonPlan plan;
+    for (float spacing : {12.0f, 24.0f})
+    {
+        Run a = PausedAtMove(plan);
+        CHECK(ResumeInPlace(a));
+        Facts f = Far();
+        CHECK(AsksForRead(a, f));
+        ReadFromGlue(f, plan.steps[1], {{9.9f, Insect()}, {9.9f + spacing, Insect()}, {9.9f + 2 * spacing, Insect()}}, 60);
+        CHECK(f.rescueReach.size() == 3);
+        TicksToPause(a, f);
+        CHECK(GatePause(a) && a.note.find("live pack") != std::string::npos);
+    }
+    auto at = [](float x)
+    {
+        fx::TrashObs t;
+        t.at.x = x;
+        t.trash = true;
+        return t;
+    };
+    auto d = fx::DropLoneTrash({at(0), at(29.9f)});
+    CHECK(!d[0] && !d[1]);
+    d = fx::DropLoneTrash({at(0), at(30.5f)});
+    CHECK(d[0] && d[1]);
+}
+
+// Review r5 (low) / Codex r5 (medium): a patrol that flickers in and out of reach cannot hold the gate forever: the gate's total time on a point is capped
+// and the pause names the pack that held it.
+static void TestAFlickeringPatrolPausesAtTheCap()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts held = Far();
+    Facts clear = Far();
+    CHECK(AsksForRead(r, held));
+    ReadFor(held, plan.steps[1], {5.0f});
+    ReadFor(clear, plan.steps[1], {});
+    int ticks = 0;
+    while (r.state == State::Running && ticks < 60)
+    {
+        Tick(r, ticks % 2 ? clear : held);
+        ++ticks;
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(ticks >= 30 && ticks <= 32); // not before the cap, not after
+    CHECK(GatePause(r) && r.note.find("live pack") != std::string::npos);
+}
+
+// A cleared point whose walk never starts (a gather or join wait that runs on) pauses at the cap too, with its own message.
+static void TestALongGatherWaitIsBoundedByTheCap()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    EnterPhase(r, Phase::Gather);
+    ReadFor(f, plan.steps[1], {});
+    int calls = 0;
+    while (r.state == State::Running && calls < 60)
+    {
+        ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+        ++calls;
+    }
+    CHECK(r.state == State::Paused && calls >= 30 && calls <= 32);
+    CHECK(r.note.find("30 s") != std::string::npos);
+}
+
+// Codex r5 (medium): once cleared, a point is read again every kResumeGateRereadMs while the walk waits, and a re-read that does not come takes the
+// clearance away (the move holds and reads again).
+static void TestAFailedRereadTakesTheClearanceAway()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    EnterPhase(r, Phase::Gather);
+    ReadFor(f, plan.steps[1], {});
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));  // first clear read
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // second: cleared
+    Facts none = Far(); // the glue's answers stop (an unloaded grid)
+    r.rescueScanWanted = false;
+    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // within the re-read interval: the last read stands
+    CHECK(!r.rescueScanWanted);
+    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // still inside it (2 s of age)
+    CHECK(!r.rescueScanWanted);
+    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // interval over: a re-read is asked, the move still waits on the last one
+    CHECK(r.rescueScanWanted);
+    CHECK(ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // it did not come: held, reading again
+    CHECK(r.resumeGateClearReads == 0 && r.rescueScanWanted);
+}
+
+// Review r5 (low): the replay reads EVERY point before walking to it: a pack on the second replay point pauses the run after the first walk started.
+static void TestEveryReplayPointIsReadBeforeItsWalk()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(100.0f), MoveAt(200.0f), MoveAt(260.0f), PullAt(320.0f, 10419)};
+    Run r = Start(&plan, 3);
+    r.state = State::Paused;
+    CHECK(Resume(r));
+    r.walkBack = true;
+    Facts f = Far();
+    // Point 1 (index 0): clear, the walk starts toward it; the gate stays armed (a replay).
+    ReadFor(f, plan.steps[0], {});
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs));
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs));
+    EnterPhase(r, Phase::Walk);
+    r.walkX = plan.steps[0].x;
+    r.walkY = plan.steps[0].y;
+    r.walkZ = plan.steps[0].z;
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs));
+    CHECK(r.resumeGateOn);
+    // The replay moves on to the next point while the old walk's phase is still set: the point is read, and a pack on it pauses.
+    ReadFor(f, plan.steps[1], {5.0f});
+    bool paused = false;
+    for (int i = 0; i < 12 && !paused; ++i)
+    {
+        ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+        paused = r.state == State::Paused;
+    }
+    CHECK(paused && r.note.find("step 2") != std::string::npos && r.note.find("live pack") != std::string::npos);
+}
+
 static void TestTheReadAroundThePointSeesPacksFarFromTheLead()
 {
     DungeonPlan plan;
@@ -629,6 +757,11 @@ int main()
     TestUnitsThatCannotThreatenAreLeftOutOfTheRead();
     TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses();
     TestAnUnlistedNonEliteCampHoldsThePoint();
+    TestASpreadCampHoldsThePoint();
+    TestAFlickeringPatrolPausesAtTheCap();
+    TestALongGatherWaitIsBoundedByTheCap();
+    TestAFailedRereadTakesTheClearanceAway();
+    TestEveryReplayPointIsReadBeforeItsWalk();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;

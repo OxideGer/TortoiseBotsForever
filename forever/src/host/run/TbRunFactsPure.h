@@ -78,7 +78,7 @@ inline HoldSpot RescueHoldSpot(bool evading, HoldSpot const& now, HoldSpot const
 // #1013 (live Stratholme: a lone Plagued Insect stalled every resume): a creature the rescue read leaves out because it cannot threaten the
 // party. A critter or one-hp ambient creature, a passive or unattackable one, a civilian or trigger creature never wakes on a point
 // (RescueUnitIgnored). A non-elite unit no plan row lists, at or below the party's lowest level, is lone trash (RescueUnitTrash) and left out
-// only when it stands ALONE (DropLoneTrash: no other unit of the read within kRescueLoneYd of it): two or more together, or one above the
+// only when it stands ALONE (DropLoneTrash: no other unit of the read within kRescueLoneYd (30 yd) of it): two or more together, or one above the
 // party's level, are a camp no row owns (Dire Maul East) and hold the point. An elite, or a unit a plan row lists, is never left out.
 struct RescueUnitObs
 {
@@ -102,7 +102,7 @@ inline bool RescueUnitTrash(RescueUnitObs const& o, std::uint32_t partyLowestLev
 {
     return o.normalRank && !o.planListed && o.level <= partyLowestLevel;
 }
-constexpr float kRescueLoneYd = 10.0f;
+constexpr float kRescueLoneYd = 30.0f; // past a unit's aggro reach and its link radius: a camp spread 11-25 yd apart is no string of lone units
 struct TrashObs
 {
     HoldSpot at;

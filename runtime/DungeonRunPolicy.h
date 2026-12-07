@@ -3620,6 +3620,16 @@ struct Run
     std::uint32_t resumeGateClearReads = 0;                           // consecutive clear reads of the point (kResumeGateClearReads)
     bool resumeGateStandOn = false;                                   // the party stood on the move's point: that move walked nowhere
     std::size_t resumeGateIdx = static_cast<std::size_t>(-1);         // the step whose point the gate is judging (its reads start over for another)
+    std::uint32_t resumeGateTotalMs = 0;                              // the gate's whole time on this point (kResumeGateCapMs): flicker and long waits end in a pause
+    std::uint32_t resumeGateAgeMs = 0;                                // since the last read of the point, once it has cleared (kResumeGateRereadMs)
+    bool resumeGateRereadAsked = false;                               // a re-read of a cleared point was asked and has not come
+    std::string resumeGateHeldBy;                                     // the last pack that held the point (the cap's pause names it)
+    void ResumeGateClear()
+    {
+        resumeGateMs = resumeGateHeldMs = resumeGateClearReads = resumeGateTotalMs = resumeGateAgeMs = 0;
+        resumeGateRereadAsked = false;
+        resumeGateHeldBy.clear();
+    }
     std::size_t resumeGateUnreadStep = static_cast<std::size_t>(-1);  // the step whose unread point already paused once (the next resume walks)
     // The rescue teleport's read of the point it is armed for (a rescue never sends the lead bot alone onto a point
     // live hostiles hold): the glue reads the living hostiles around (rescueScanX/Y/Z) on the tick after the request,
@@ -7068,6 +7078,10 @@ constexpr std::uint32_t kResumeGateRecheckMs = 6000;
 // #1013: the gate walks only on this many consecutive clear reads of the point, so a patrol just stepping out of reach at one read does not
 // let the move walk into it.
 constexpr std::uint32_t kResumeGateClearReads = 2;
+// The gate's whole time on one point: a patrol that flickers in and out of reach (each clear read zeroes the held timer, each held read the clear
+// count) or a gather that never ends pauses here. Once the point has cleared it is read again this often until the walk starts.
+constexpr std::uint32_t kResumeGateCapMs = 30000;
+constexpr std::uint32_t kResumeGateRereadMs = 2000;
 // A rescue with no safe point (live hostiles) and no out-of-combat member group to join holds this long, then pauses
 // for the party to be brought together.
 constexpr std::uint32_t kRescueHoldMs = 30000;
@@ -8257,9 +8271,7 @@ inline void NextStep(Run& r, const std::string& note)
     // #1013: the resume's live gate belongs to the first move after it; a run that goes on to a pull, a boss or a hold has used it up.
     // The gate is for the first move that walks: a move the party already stood on (a wipe return's landing) hands it to the next move row;
     // any other step done, or a run that goes on to a pull, a boss or a hold, has used it up.
-    r.resumeGateMs = 0;
-    r.resumeGateHeldMs = 0;
-    r.resumeGateClearReads = 0;
+    r.ResumeGateClear();
     if (r.resumeGateOn && !(r.resumeGateStandOn && r.plan && r.step < r.plan->steps.size() &&
         (r.plan->steps[r.step].kind == PlanStepKind::Move || r.plan->steps[r.step].kind == PlanStepKind::MoveDirect)))
         r.resumeGateOn = false;
@@ -9145,9 +9157,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     // resume walks back (WalkBack), else the row's own move. A resume on a pull, boss or hold row is gated only for its replay: the gate is
     // dropped when that walk back ends (WalkBack) or the row is done (NextStep), so the move after the row's fight is no move "after a resume".
     r.resumeGateOn = true;
-    r.resumeGateMs = 0;
-    r.resumeGateHeldMs = 0;
-    r.resumeGateClearReads = 0;
+    r.ResumeGateClear();
     r.resumeGateStandOn = false;
     r.resumeGateIdx = static_cast<std::size_t>(-1);
     r.note = "resumed: regrouping";
@@ -19652,9 +19662,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.fightMs = 0;
     ResetStep(r);
     r.resumeGateOn = true; // #1013: the first move forward from the landing reads its point for a live pack (ResumeLiveGateTick)
-    r.resumeGateMs = 0;
-    r.resumeGateHeldMs = 0;
-    r.resumeGateClearReads = 0;
+    r.ResumeGateClear();
     r.resumeGateStandOn = false;
     r.resumeGateIdx = static_cast<std::size_t>(-1);
     ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
@@ -23594,9 +23602,10 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
 // the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step). A point
 // that stays unread past kRescueScanWaitMs pauses once, the next resume of that step walks.
 // `s` / `idx`: the point and the plan step it is. The two places that send the first move after a resume call it: the route replay
-// (WalkBack, to its first replay point) and the step's own move (MoveStep). The gate stays armed, and its read goes on every tick, until the
-// walk itself starts (Phase::Walk): a gather or a direct join wait in between does not spend the clear read, the order goes out on a fresh
-// one. True: the move holds this tick.
+// (WalkBack, to every replay point in turn: the gate stays armed through the replay) and the step's own move (MoveStep). The gate stays armed
+// until the walk to the step's own point starts (Phase::Walk), and a point that has cleared is read again every kResumeGateRereadMs while the
+// walk waits (a gather, a direct join): a move goes out on a read no older than that. A point whose re-read fails clears its streak. The
+// gate's whole time on a point is capped (kResumeGateCapMs). True: the move holds this tick.
 inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::size_t idx, std::uint32_t dt)
 {
     if (!r.resumeGateOn)
@@ -23607,18 +23616,22 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         r.rescueScanWanted = false;
         return false;
     }
-    if (r.phase == Phase::Walk)
-    {
-        r.resumeGateOn = false; // the walk is on its way: the gate's check was the one before the order
-        r.resumeGateMs = r.resumeGateHeldMs = r.resumeGateClearReads = 0;
-        r.rescueScanWanted = false;
-        return false;
-    }
-    // Another point than the last one judged (the route replay's first point, then the step's own): its reads start over.
+    // Another point than the last one judged (the route replay's next point, then the step's own): its reads start over.
     if (r.resumeGateIdx != idx)
     {
         r.resumeGateIdx = idx;
-        r.resumeGateMs = r.resumeGateHeldMs = r.resumeGateClearReads = 0;
+        r.ResumeGateClear();
+    }
+    if (r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z)
+    {
+        // The walk to this point is on its way: the check was the one before the order. A replay stays armed for its next point.
+        r.rescueScanWanted = false;
+        if (!r.walkBack)
+        {
+            r.resumeGateOn = false;
+            r.ResumeGateClear();
+        }
+        return false;
     }
     // The party already stands on the point: this move walks nowhere; the gate waits for the first move that does.
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kArriveYd)
@@ -23628,16 +23641,39 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     }
     std::string const point = Num(s.x) + " " + Num(s.y) + " " + Num(s.z);
     std::string const which = "step " + std::to_string(idx + 1);
+    r.resumeGateTotalMs += dt;
+    if (r.resumeGateTotalMs > kResumeGateCapMs)
+    {
+        std::string const heldBy = r.resumeGateHeldBy;
+        r.resumeGateOn = false;
+        r.ResumeGateClear();
+        r.rescueScanWanted = false;
+        if (!heldBy.empty())
+            Pause(r, "resume would walk into a live pack at " + point + " (" + which + ", held by " + heldBy +
+                "): pull it or skip (.tb run skip), or .tb run stop ends the run");
+        else
+            Pause(r, "resume: the walk to " + point + " (" + which + ") did not start within " + std::to_string(kResumeGateCapMs / 1000) +
+                " s of its live-pack check: resume again, or .tb run skip leaves the step out");
+        return true;
+    }
     const std::vector<StandPackReach>* const read = RescueLiveReach(f, s.x, s.y, s.z);
     if (!read)
     {
-        if (r.resumeGateClearReads >= kResumeGateClearReads && r.resumeGateMs < kRescueScanWaitMs)
+        if (r.resumeGateClearReads >= kResumeGateClearReads)
         {
-            // Cleared already, and this tick's read has not come (the glue answers the tick after a request): the walk goes on from the
-            // last clear read for this one tick; the next tick's read judges the point again.
-            r.resumeGateMs += dt;
-            RequestRescueScan(r, idx);
-            return false;
+            if (!r.resumeGateRereadAsked && r.resumeGateAgeMs < kResumeGateRereadMs)
+            {
+                r.resumeGateAgeMs += dt; // cleared a moment ago: the walk may go on this read
+                return false;
+            }
+            if (!r.resumeGateRereadAsked)
+            {
+                r.resumeGateRereadAsked = true; // time for a fresh read; the walk goes on this one tick
+                RequestRescueScan(r, idx);
+                return false;
+            }
+            r.resumeGateClearReads = 0; // the re-read did not come: the clearance is no longer a read's
+            r.resumeGateRereadAsked = false;
         }
         if (r.resumeGateMs < kRescueScanWaitMs)
         {
@@ -23647,7 +23683,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
             return true;
         }
         r.resumeGateOn = false;
-        r.resumeGateMs = 0;
+        r.ResumeGateClear();
         r.rescueScanWanted = false;
         if (r.resumeGateUnreadStep == idx)
             return false; // it paused once for this point; the resume that came after it walks
@@ -23657,23 +23693,29 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         return true;
     }
     r.resumeGateMs = 0;
+    r.resumeGateAgeMs = 0;
+    r.resumeGateRereadAsked = false;
     PackHold hold;
     std::string entries;
     if (!PointNearLivePack(r, f.team, s.x, s.y, s.z, &f, &hold, nullptr, true) ||
         OwnNextPullsHoldPoint(r, f, idx, *read, s.x, s.y, s.z, entries, true))
     {
-        // Clear, or the plan's own next target holds it: the move walks on kResumeGateClearReads consecutive clear reads, and the gate
-        // keeps reading until the walk starts.
+        // Clear, or the plan's own next target holds it: the move walks on kResumeGateClearReads consecutive clear reads; once cleared the
+        // gate reads again only every kResumeGateRereadMs until the walk starts.
         r.resumeGateHeldMs = 0;
-        RequestRescueScan(r, idx);
-        if (r.resumeGateClearReads < kResumeGateClearReads && ++r.resumeGateClearReads < kResumeGateClearReads)
+        if (r.resumeGateClearReads < kResumeGateClearReads)
+            ++r.resumeGateClearReads;
+        if (r.resumeGateClearReads < kResumeGateClearReads)
         {
+            RequestRescueScan(r, idx);
             r.note = "resumed: the point of " + which + " reads clear, reading it once more before the walk";
             return true;
         }
+        r.rescueScanWanted = false;
         return false;
     }
     r.resumeGateClearReads = 0; // held: the clear count starts over
+    r.resumeGateHeldBy = WipeReturnHeldBy(r, f, f.team);
     // Held: read again for kResumeGateRecheckMs before the pause (a patrol that crosses the point at this tick moves on; a camp does not).
     if (r.resumeGateHeldMs < kResumeGateRecheckMs)
     {
@@ -23682,11 +23724,12 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         r.note = "resumed: a live pack holds the point of " + which + ", reading it again before the walk";
         return true;
     }
+    std::string const heldBy = r.resumeGateHeldBy;
     r.resumeGateOn = false;
-    r.resumeGateHeldMs = 0;
+    r.ResumeGateClear();
     r.rescueScanWanted = false;
-    Pause(r, "resume would walk into a live pack at " + point + " (" + which + ", held by " +
-        WipeReturnHeldBy(r, f, f.team) + "): pull it or skip (.tb run skip), or .tb run stop ends the run");
+    Pause(r, "resume would walk into a live pack at " + point + " (" + which + ", held by " + heldBy +
+        "): pull it or skip (.tb run skip), or .tb run stop ends the run");
     return true;
 }
 
