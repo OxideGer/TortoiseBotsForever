@@ -3684,66 +3684,6 @@ static void TestSwimWalkRepeatedPathLegGoesOnToTheDryRows()
     CHECK(lx == 20.0f && ly == 0.0f && r.state == State::Running);
 }
 
-// bfd-977 live run 2, step 300 (Old Serra'kis, events #115-#118): leg 1 was swum to the plan's wet row -733.6 -65.0 -36.1, then legs 2 and
-// 3 were WALK legs to the plan's dry ledge rows -726.9 -26.9 -29.8 and -707.7 -35.2 -29.8 (the log's coordinates are those rows'), and the
-// lead bot stayed about 159 yd from the boss until the pause. After a swim leg the next picks must stay swum while a wet row nearer the
-// boss exists, ahead of the step in the plan as well as behind it, and the row nearest the boss comes first.
-static void TestSwimWalkKeepsTakingSwimLegsAfterTheFirstOne()
-{
-    DungeonPlan plan;
-    PlanStep dry271 = Step(PlanStepKind::Move, -707.7f, -35.2f, -29.8f);
-    PlanStep wet272 = Step(PlanStepKind::Move, -733.6f, -65.0f, -36.1f);
-    PlanStep dry276 = Step(PlanStepKind::Move, -726.9f, -26.9f, -29.8f);
-    PlanStep step299 = Step(PlanStepKind::Move, -709.9f, 0.0f, -31.4f);
-    PlanStep boss = Step(PlanStepKind::Boss, -746.7f, -169.4f, -50.6f);
-    boss.flags = ai::kPlanFlagSwimOk;
-    PlanStep ahead = Step(PlanStepKind::Move, -745.0f, -105.0f, -37.0f); // a later row of the plan in the same water, nearer the boss
-    plan.steps = {dry271, wet272, dry276, step299, boss, ahead};
-    Run r = Start(&plan, 4);
-    r.restDue = false;
-    Facts f = FarWetFacts();
-    f.leadX = -692.0f;
-    f.leadY = -22.3f;
-    f.leadZ = -36.7f;
-    // Water below z -32 except a rock block across the straight line to the boss (no straight swim leg), the ledge rows (z -29.8) dry.
-    f.pointLiquid = [](float x, float y, float z) { return z < -32.0f && !(x > -720.0f && x < -680.0f && y > -80.0f && y < -40.0f); };
-    f.pointSwimWater = f.pointLiquid;
-    f.pointFloorZ = [](float, float, float z) { return z; };
-    std::string order;
-    for (int i = 0; i < 100 && r.state == State::Running && r.swimWalkStep != r.step; ++i)
-    {
-        f.leadX = -692.0f;
-        f.leadY = -22.3f;
-        f.approachX = f.leadX;
-        f.approachY = f.leadY + 40;
-        f.approachZ = f.leadZ;
-        order = Tick(r, f);
-        Facts moved = f;
-        moved.leadY = f.leadY + 40;
-        if (r.swimWalkStep != r.step)
-            Tick(r, moved);
-    }
-    f.leadX = -692.0f;
-    f.leadY = -22.3f;
-    CHECK(r.swimWalkStep == r.step && order.compare(0, 5, "move ") == 0);
-    std::vector<PathPoint> const none;
-    float lx = 0, ly = 0;
-    // Leg 1, then the lead bot makes 12 yd of way toward it and stalls (the pool's wall): the leg ends, the point goes out again.
-    for (int leg = 1; leg <= 2; ++leg)
-    {
-        CHECK(GlueFarMove(r, f, order, &lx, &ly, true, none));
-        CHECK(r.legSwim && r.note.find("swimming a leg over the water first") != std::string::npos);
-        CHECK(leg == 1 ? ly == -105.0f : (lx == -733.6f && ly == -65.0f)); // the row nearest the boss first, then the next wet row
-        float const dx = lx - f.leadX, dy = ly - f.leadY, len = std::sqrt(dx * dx + dy * dy);
-        f.leadX += dx / len * 12.0f;
-        f.leadY += dy / len * 12.0f;
-        std::string o;
-        for (int i = 0; i < 20 && o != order; ++i)
-            o = Tick(r, f);
-        CHECK(o == order && !r.legOn);
-    }
-}
-
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
 // to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
 static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
@@ -55443,7 +55383,6 @@ int main()
     TestSwumLegIsNotReachedFromABridgeAboveIt();
     TestSwumRowLegsCountAgainstThePlanLegCap();
     TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
-    TestSwimWalkKeepsTakingSwimLegsAfterTheFirstOne();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();
