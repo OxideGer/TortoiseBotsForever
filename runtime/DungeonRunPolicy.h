@@ -1053,6 +1053,10 @@ constexpr float kFleeFinishLeashYd = 30.0f;
 // bounded by the wait's own spot instead (this far from it), never goes toward a live unpulled pack (the flee read, as every
 // chase) nor into a damaging liquid, is one order per flight, and the party walks back to the spot when it is over.
 constexpr float kGuardChaseMaxYd = 60.0f;
+// #946 (Maraudon run 13): a pull row finishes only its own pack's runners, but the Spewed Larva 13533 joined five pull fights
+// of the first leg as a runner at 2-14 % and was never killed. A joiner (an engaged unit of no row of this step) running at this
+// health or under is finished as well, on the same terms as the row's own (the leash, the pack read, the liquid veto).
+constexpr float kFleeFinishJoinerPct = 10.0f;
 // ... and the chase line's pack check (FleeChaseIntoPack) starts this far off the lead bot's own spot.
 constexpr float kGuardChaseLineSkipYd = 8.0f;
 // How far around the fleeing unit (Run::fleeScanWanted) the glue reads the live packs: enough for any unit whose
@@ -31269,7 +31273,12 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
     {
         if (WaitGuardUnit(r, f, u.guid) ? !GuardFleeFinishable(r, f, u) : !FleeFinishable(r, u))
             return;
-        if (ownRow ? !StepOwnEngagedUnit(r, f, u) : !(u.engaged || u.hitsParty || u.partyHits))
+        bool const engagedWithParty = u.engaged || u.hitsParty || u.partyHits;
+        // A joiner of the row's fight (#946): only at kFleeFinishJoinerPct or under, and only a unit engaged with the party.
+        bool const joiner = ownRow && engagedWithParty &&
+            static_cast<std::uint64_t>(u.health) * 100u <=
+                static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishJoinerPct);
+        if (ownRow ? !(StepOwnEngagedUnit(r, f, u) || joiner) : !engagedWithParty)
             return;
         if (FleeRunnerInLiquid(f, u))
             return; // a runner in a damaging liquid (or whose way is) is no chase (the host's reach action stops there too)

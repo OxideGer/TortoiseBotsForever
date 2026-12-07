@@ -54550,6 +54550,45 @@ static void TestFruitlessFightsPauseAwayFromTheStepPoint()
     CHECK(r.note.find("fight ends kill nothing") != std::string::npos);
 }
 
+// #946 (Maraudon run 13): the Spewed Larva 13533 joined five pull fights as a runner at 2-14 % and was never killed: a pull row
+// finished only its own pack's runners. A joiner engaged with the party and running at kFleeFinishJoinerPct or under is the
+// fight's to finish now (within the leash); one above that line is not, and a live unpulled pack by it still stops the chase.
+static void TestFleeFinishTakesALowJoinerOfAPullFight()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30.0f, {4442})};
+    Run r = Start(&plan);
+    r.fightAnchorKnown = true;
+    r.fightAnchorStep = 0;
+    Facts f = Party(0);
+    UnitFact larva = Unit(0x77, 13533, 12.0f);
+    larva.x = 12.0f;
+    larva.hostile = true;
+    larva.attackable = true;
+    larva.engaged = true;
+    larva.fleeing = true;
+    larva.maxHealth = 100;
+    larva.health = 5;
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    const UnitFact* const pick = FleeFinishTarget(r, f);
+    CHECK(pick && pick->guid == 0x77);            // BEFORE: nullptr (a joiner was never the pull row's to finish)
+    f.engagedUnits[0].health = 15;                // over the joiner line: the bots' own runner rule takes it
+    CHECK(FleeFinishTarget(r, f) == nullptr);
+    f.engagedUnits[0].health = 5;
+    f.engagedUnits[0].engaged = false;            // not fighting the party at all: no finish
+    CHECK(FleeFinishTarget(r, f) == nullptr);
+    f.engagedUnits[0].engaged = true;
+    StandPackReach pack;                          // its own pack stands by it: the chase's pack rule leaves it alone
+    pack.guid = 903;
+    pack.entry = 13533;
+    pack.x = 22.0f;
+    pack.reachYd = 9.0f;
+    f.fleeReach = {pack};
+    f.fleeReadGuid = 0x77;
+    CHECK(FleeChaseIntoPack(r, f, f.engagedUnits[0]));
+}
+
 // A unit of the step that runs at low health is finished, not left: it is the party's first target (a party-wide
 // `attack`, so the healers keep healing) and the fight is not counted as over while it runs within kFleeFinishLeashYd
 // of where the fight started. The round it kept open is settled, never lost: a proven kill clears the count, a chase
@@ -59753,6 +59792,7 @@ int main()
     TestFruitlessFightsLeaveMoveStepsAlone();
     TestFruitlessFightsPauseAwayFromTheStepPoint();
     TestFleeingUnitIsFinishedWithinTheLeash();
+    TestFleeFinishTakesALowJoinerOfAPullFight();
     TestFleeingUnitPastTheLeashIsNoChase();
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();

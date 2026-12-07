@@ -1610,6 +1610,13 @@ MARAUDON_LARVA_FIX = '2026_12_06_04_tortoisebots_plan_maraudon_orange_larva_patr
 MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.sql'
 MARAUDON_LARVA_FIRST = '2026_12_07_01_tortoisebots_plan_maraudon_orange_larva_first.sql'
 MARAUDON_LEG2_LIVE11 = '2026_12_07_02_tortoisebots_plan_maraudon_orange_leg2_live11.sql'
+MARAUDON_LEG2_LIVE13 = '2026_12_08_01_tortoisebots_plan_maraudon_orange_leg2_live13.sql'
+# Live run 13: the south vines wiped the party when the tank walked round them into the south-west vines' ring. Their pull is a
+# stand pull from a stand out of the vines' ring (SOUTH_VINES_RING) and in a hunter's reach of all three (SOUTH_VINES_SHOT), with
+# the rest on it, and the stand stays SOUTH_VINES_SW_CLEAR from the south-west vines.
+SOUTH_VINES_RING = 24.0
+SOUTH_VINES_SHOT = 35.0
+SOUTH_VINES_SW_CLEAR = 30.0
 # Patrol pulls that are stand pulls from a stand by their lap, and the laps their wait must outlast (others: 2).
 STAND_PULL_PATROLS = ('pull larva patroller', 'pull dryad pair', 'pull sisters north')
 MIN_WAIT_LAPS = {'pull sisters north': 3}
@@ -1810,7 +1817,9 @@ def _maraudon_vines_errors(steps, units):
                               f'(want {want:.0f} or more)')
         if stand and own:
             vines = [u for u in by_step.get(own[0], []) if int(u['entry']) == VINE_ENTRY and u['role'] != 'patrol']
-            if vines and min(math.dist(here, pos(u)) for u in vines) > VINE_STAND_REACH_YD:
+            # A stand pull (live run 13: the south vines) is shot from its stand: no short walk in is wanted.
+            if vines and not int(steps[own[0]]['flags']) & STAND_PULL_FLAG and \
+                    min(math.dist(here, pos(u)) for u in vines) > VINE_STAND_REACH_YD:
                 errors.append(f'leg {k[0]} seq {k[1]}: the pull stand is over {VINE_STAND_REACH_YD:.0f} yd from its vines')
         if prev is not None and prev[0] == k[0]:
             a = pos(steps[prev])
@@ -2161,6 +2170,38 @@ def _maraudon_own_stand_errors(steps, units, names=('pull slimes east',), ring=2
     return errors
 
 
+def _maraudon_south_vines_errors(steps, units):
+    """Live run 13: the south vines' pull is a stand pull; its stand (the move row right before it, with the rest before that on
+    the same spot) stands SOUTH_VINES_RING or more from every vine of the pull and within SOUTH_VINES_SHOT of each, and
+    SOUTH_VINES_SW_CLEAR or more from the south-west vines (pulled later)."""
+    errors = []
+    leg2 = {k[1]: s for k, s in steps.items() if k[0] == 2}
+    q = [seq for seq, s in leg2.items() if str(s['comment']) == 'pull south vines']
+    w = [seq for seq, s in leg2.items() if str(s['comment']) == 'pull south-west vines']
+    if len(q) != 1 or len(w) != 1:
+        return ['no single south vines / south-west vines pull in leg 2']
+    q, w = q[0], w[0]
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    if not int(leg2[q]['flags']) & STAND_PULL_FLAG:
+        errors.append('pull south vines is no stand pull (live run 13: the tank walked round the vines into the south-west vines)')
+    st, rest = leg2.get(q - 1), leg2.get(q - 2)
+    if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand':
+        return errors + ['pull south vines has no pull stand right before it']
+    if not rest or rest['kind'] != 'rest' or math.dist(pos(rest), pos(st)) > 1.0:
+        errors.append('pull south vines has no rest on its stand right before the stand')
+    own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == (2, q)]
+    sw = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == (2, w)]
+    d = [math.dist(pos(st), o) for o in own]
+    if min(d) < SOUTH_VINES_RING:
+        errors.append(f'the south vines\' stand is {min(d):.1f} yd from a vine (want {SOUTH_VINES_RING} or more)')
+    if max(d) > SOUTH_VINES_SHOT:
+        errors.append(f'the south vines\' stand is {max(d):.1f} yd from a vine (want {SOUTH_VINES_SHOT} or less: a shot)')
+    dsw = min(math.dist(pos(st), o) for o in sw)
+    if dsw < SOUTH_VINES_SW_CLEAR:
+        errors.append(f'the south vines\' stand is {dsw:.1f} yd from the south-west vines (want {SOUTH_VINES_SW_CLEAR} or more)')
+    return errors
+
+
 def test_maraudon_orange_vines_fix():
     """Issue #946: Maraudon (orange) legs 1 and 2 and the rooted Constrictor Vines 12220.
 
@@ -2190,13 +2231,17 @@ def test_maraudon_orange_vines_fix():
     live11 = os.path.join(world, MARAUDON_LEG2_LIVE11)
     if not os.path.exists(live11):
         errors.append(f'{MARAUDON_LEG2_LIVE11} is gone')
-    extra = [f for f in (larva, leg0fix, first, live11) if os.path.exists(f)]
+    live13 = os.path.join(world, MARAUDON_LEG2_LIVE13)
+    if not os.path.exists(live13):
+        errors.append(f'{MARAUDON_LEG2_LIVE13} is gone')
+    extra = [f for f in (larva, leg0fix, first, live11, live13) if os.path.exists(f)]
     steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
     errors.extend(_maraudon_larva_first_errors(steps, units))
     errors.extend(_maraudon_larva_gate_errors(steps, units))
     errors.extend(_maraudon_own_stand_errors(steps, units))
+    errors.extend(_maraudon_south_vines_errors(steps, units))
     # Round 10 review: the north sisters' stand pull gets the same gate check (leg 2, path 800545660).
     errors.extend(_maraudon_larva_gate_errors(steps, units, leg=2, comment='pull sisters north', own=(20054566, 20054567),
                                               path=800545660, who='north sisters'))
@@ -2314,7 +2359,7 @@ def test_maraudon_orange_vines_fix():
             errors.append('the larva migration changed a row of another leg')
     # The leg 0 live-run-9 migration (2026_12_06_05) and the larva-first one (2026_12_07_01): leg 0 rows only, idempotent, each count
     # header the plan replayed through it, the other legs as before.
-    chain = [larva, leg0fix, first, live11]
+    chain = [larva, leg0fix, first, live11, live13]
     if all(os.path.exists(f) for f in chain):
         prev_steps = steps4
         for i, mig in enumerate(chain[1:], start=1):
@@ -2322,7 +2367,7 @@ def test_maraudon_orange_vines_fix():
             st_i, un_i, lg_i = _replay_maraudon_orange(upto)
             code_i = re.sub(r'^--.*$', '', open(mig, encoding='utf-8').read(), flags=re.M)
             name_i = os.path.basename(mig)
-            leg_i = '2' if mig == live11 else '0'
+            leg_i = '2' if mig in (live11, live13) else '0'
             if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', leg_i)} or \
                     re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code_i):
                 errors.append(f'{name_i} writes other rows than maraudon_orange leg {leg_i}')
