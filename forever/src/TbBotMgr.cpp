@@ -339,7 +339,12 @@ void AppendSurnameUpdate(CharacterDatabaseTransaction& trans, uint64 guidLow, st
 // or a master's: a dead body cannot, so the ghost rescue covers it too.
 bool OrderDrivesBot(Player* bot)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     return bot && tbhost::guild_orders::OrderLegDrivesBot(bot->GetGUID().GetCounter());
+#else
+    (void)bot;
+    return false; // the host order store is slice-only (TbHost*.cpp): no order drives a bot without it
+#endif
 }
 } // namespace
 
@@ -2078,7 +2083,9 @@ void BotMgr::TrackLife(Bot& bot, Player* me)
             {
                 // Every logged death feeds the order's death rule: the AI's
                 // OnDeath hook is the same death, and the store counts it once.
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
                 TortoiseBots::GuildOrders::NoteDeath(me->GetGUID().GetCounter());
+#endif
                 TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
             }
         }
@@ -2185,7 +2192,9 @@ void BotMgr::GhostRescue(Bot& bot, Player* me)
         {
             // The death between two turns: count it, so `.tb state` and the revive line name this death too.
             ++bot.deaths;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
             TortoiseBots::GuildOrders::NoteDeath(me->GetGUID().GetCounter());
+#endif
             TC_LOG_INFO("tortoisebots", "[W1] death bot={} level={}", me->GetName(), me->GetLevel());
         }
         bot.rescueDeathTime = corpseTime;
@@ -3031,7 +3040,11 @@ void BotMgr::Think(Bot& bot, Player* me)
             wanted = false;                     // in sight (or not yet 10 s out of it): the engine's own follow walks
             bot.followBlocked = false;
         }
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
         else if (!tbhost::catchup::CatchUpMayPullBot(sameMap, tbhost::guild_orders::HasOpenOrder(me->GetGUID().GetCounter())))
+#else
+        else if (!tbhost::catchup::CatchUpMayPullBot(sameMap, false)) // no order store in this build: no open order
+#endif
         {
             wanted = false;                     // an open order owns the walk: the catch-up would undo the trip
             bot.followBlocked = false;
