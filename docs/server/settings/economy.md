@@ -256,7 +256,7 @@ The organic bot market (`AiPlayerbot.AhMarketEnabled`) keeps running beside it. 
 
 To use this service instead, set `AuctionHouseBot.Seller.Enabled = 0` and `AuctionHouseBot.Buyer.Enabled = 0` in `worldserver.conf.d/zz-9-local.conf` (read last and never replaced by an update; do not edit the zz-1 file) and restart the world server. The two buyers pick listings differently: the core's buyer skips an item listing nobody has bid on yet (it joins only after a player bid), while this service, with [`Buyer.BidAgainstPlayers`](#aiplayerbotahbotbuyerbidagainstplayers) on, may place the first bid itself.
 
-`.tb ahbot status|reload|empty|update` reads, reloads, empties or forces it.
+`.tb ahbot status|reload|empty|update` reads, reloads, empties or forces it. The status line ends with the buyer's cycle: `buy-cycle=[... houseN:ids=,examined=,candidates= passed-over: <rule>=<count> ...]`, how many listings the scan has passed over and the first rule each one failed (`owner-unknown` for the core AuctionHouseBot's own listings, `pool-owner`, `too-young`, `owner-online`, `seller`, `expired`), so a buyer that never bids shows why.
 
 The buyer below (`AiPlayerbot.AhBot.Buyer.Enabled`) is part of the same service and uses the same seller characters.
 
