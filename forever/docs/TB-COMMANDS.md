@@ -890,8 +890,9 @@ the flight ends more than 3 yd above the floor (the higher of the map floor and 
 within `AiPlayerbot.JumpHeightLimit`), the host drops the bot with the core's falling spline and charges the fall from the knockback's
 highest point when it lands; the log says `thrown: grounded <bot> from z A to z B`. A bot in water, on a transport, on a flight path,
 dead, or above magma or slime is left alone, and the fall is never grounded a second time. A map-only floor (the height lookup misses WMO
-decks) is taken only with a navmesh polygon within 3 yd of it, and a bot with a polygon at its feet within 1.5 yd (pinned at a wall or
-edge) is not dropped; otherwise it is left where it is. Water between the feet and the floor is fallen into (to 1 yd under the surface)
+decks) is taken only with a navmesh polygon within 3 yd of it, and a bot standing on a floor (a navmesh polygon under its own x/y, or a deck or terrain within 1.5 yd under its feet, as when pinned at a wall)
+is not dropped, while one just past a ledge is; a map floor with no navmesh is left alone. A fall cut short (a stun, a stop, a new throw) is
+re-grounded once and then snapped, with no damage until it arrives. Water between the feet and the floor is fallen into (to 1 yd under the surface)
 with no fall damage. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
 (clients see it) only when it has not moved.
 

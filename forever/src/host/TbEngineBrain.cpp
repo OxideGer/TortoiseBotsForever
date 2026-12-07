@@ -32,6 +32,7 @@
 // not compile after it, so this file logs with sLog.outString/outError, as the legacy code does.
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -733,7 +734,7 @@ bool NavFloorUnder(Player* bot, float& z)
     return true;
 }
 
-bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ)
+bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ, float& polyDxyYd)
 {
     if (!bot)
         return false;
@@ -741,6 +742,9 @@ bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& p
     if (!probe.isMmapLoaded(bot->GetInstanceId()) || !probe.ClosestCorrectPoint(rangeYd, heightYd, bot->GetInstanceId()))
         return false;
     polyZ = probe.getZ();
+    float const dx = probe.getX() - bot->GetPositionX();
+    float const dy = probe.getY() - bot->GetPositionY();
+    polyDxyYd = std::sqrt(dx * dx + dy * dy);
     return true;
 }
 
@@ -1094,7 +1098,7 @@ void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
 bool NavFloorUnder(Player*, float&) { return false; }
-bool NavPolyAround(Player*, float, float, float, float&) { return false; }
+bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
 bool InFlight(Brain*) { return false; }
 uint32 NextThinkMs(Brain const*) { return 0; }

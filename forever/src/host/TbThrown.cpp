@@ -45,6 +45,7 @@ struct Record
     float groundFloorZ = 0.0f;
     float groundFromZ = 0.0f;
     bool groundIntoWater = false;   // the fall ends in water: no fall damage
+    int groundRetries = 0;          // an interrupted fall is re-grounded once, then snapped
     // The snap is a near teleport (it reaches the clients and drops the queued fall); the damage is charged when it lands.
     bool snapPending = false;
     uint32 snapUntilMs = 0;
@@ -123,16 +124,21 @@ kb::Floors ReadFloors(Player* bot)
     float const z = bot->GetPositionZ();
     float const mapZ = bot->GetMapHeight(x, y, z, true, MAX_FALL_DISTANCE);
     float polyZ = 0.0f;
+    float polyDxy = 0.0f;
     if (mapZ > INVALID_HEIGHT)
     {
         floors.mapFloorFound = true;
         floors.mapFloorZ = mapZ;
         // The height lookup misses WMO decks: a floor of its own needs a navmesh polygon near it.
-        floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd, 2.0f, polyZ);
+        floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd, 2.0f, polyZ, polyDxy);
     }
     floors.probeFound = engine::NavFloorUnder(bot, floors.probeZ);
-    // The mesh is eroded from walls and edges, where a knockback pins a bot: a polygon beside it at its feet is a floor it stands on.
-    floors.supportNearFeet = engine::NavPolyAround(bot, z - 0.5f * kb::kGroundAboveYd, kb::kSupportRangeYd, 0.5f * kb::kGroundAboveYd, polyZ);
+    // Footing: a polygon under the bot's own x/y, or a collision floor (a deck, the terrain) just under its feet. The mesh is eroded from
+    // walls and edges, where a knockback pins a bot: the collision floor is what tells a pinned bot from one just past a ledge.
+    float const nearZ = z - 0.5f * kb::kSupportDepthYd;
+    float const underZ = bot->GetMapHeight(x, y, z, true, kb::kSupportDepthYd);
+    bool const polyNear = engine::NavPolyAround(bot, nearZ, kb::kSupportRangeYd, 0.5f * kb::kSupportDepthYd + 0.5f, polyZ, polyDxy);
+    floors.supportNearFeet = kb::IsSupported(polyNear, polyDxy, polyZ, underZ > INVALID_HEIGHT, underZ, z);
     if (Map* map = bot->FindMap())
     {
         // The liquid column at the bot's x/y (the surface is filled in even above it). Water between the feet and the floor is
@@ -284,13 +290,29 @@ void Update(Player* bot, engine::Brain* brain)
         {
             // Not charged when the flight ended somewhere else (a teleport mid-flight) or in liquid: what the core would
             // charge there is a fall the bot did not take.
-            kb::GroundStep const ground = DecideNow(bot, step.chargesFall, record.groundFall);
+            // A grounding fall that ended short of its floor was interrupted (a stun, a stop, a new throw): no damage for a fall that did
+            // not finish. One bounded recovery by the same spline from where it stopped, then the snap.
+            bool const interrupted = record.groundFall && step.chargesFall && !kb::FallArrived(step.landZ, record.groundFloorZ);
+            bool const retry = interrupted && record.groundRetries < 1;
+            bool const snap = interrupted && !retry;
+            kb::GroundStep const ground = DecideNow(bot, step.chargesFall, interrupted ? false : record.groundFall);
+            if (ground.why == kb::Ground::Drop && snap)
+            {
+                record.groundApexZ = std::max(record.groundApexZ, step.apexZ);
+                record.groundFall = false;
+                record.groundPending = false;
+                SnapToFloor(bot, record, ground.groundZ, ground.intoWater, sample.nowMs);
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall was interrupted twice)",
+                    bot->GetName(), step.landZ, ground.groundZ);
+                break;
+            }
             if (ground.why == kb::Ground::Drop)
             {
                 // A knockback spline ends in the air over a drop and a bot has no client to fall: fall it to the floor.
+                record.groundRetries = retry ? record.groundRetries + 1 : 0;
                 record.groundFall = true;
                 record.groundPending = true;
-                record.groundApexZ = step.apexZ;
+                record.groundApexZ = retry ? std::max(record.groundApexZ, step.apexZ) : step.apexZ;
                 record.groundFloorZ = ground.groundZ;
                 record.groundFromZ = step.landZ;
                 record.groundIntoWater = ground.intoWater;
@@ -304,8 +326,8 @@ void Update(Player* bot, engine::Brain* brain)
                 if (brain)
                     engine::NoteThrown(brain, sample.nowMs + ai::TeleportLandingPolicy::SimulatedFallMs(step.landZ - ground.groundZ) +
                         uint32(kGroundStartWaitMs) + 1000, false);
-                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}{}", bot->GetName(), step.landZ, ground.groundZ,
-                    ground.intoWater ? " (into water)" : "");
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}{}{}", bot->GetName(), step.landZ, ground.groundZ,
+                    ground.intoWater ? " (into water)" : "", retry ? " (the fall was interrupted, once more)" : "");
                 break;
             }
             if (ground.why == kb::Ground::Hazard || ground.why == kb::Ground::NoSupport)
@@ -316,6 +338,7 @@ void Update(Player* bot, engine::Brain* brain)
             record.groundFall = false;
             record.groundPending = false;
             record.groundIntoWater = false;
+            record.groundRetries = 0;
             record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");

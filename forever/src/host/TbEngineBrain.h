@@ -94,8 +94,8 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start);
 bool NavFloorUnder(Player* bot, float& z);
 
 // #1027: a walkable, not steep navmesh polygon within `rangeYd` horizontally of the bot's x/y and `heightYd` vertically of `z`
-// (`polyZ` is the nearest point's height). False when there is none, no mmap tile is loaded, or this build has no engine.
-bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ);
+// (`polyZ` is the nearest point's height, `polyDxyYd` its horizontal distance from the bot). False when there is none, no mmap tile is loaded, or this build has no engine.
+bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ, float& polyDxyYd);
 
 // #1027: AiPlayerbot.JumpHeightLimit, the deepest drop a map-only floor may be taken for (a deck over deeper terrain is no landing).
 float JumpHeightLimit();

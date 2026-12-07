@@ -399,6 +399,45 @@ static void TestSnapDecisionFollowsTheCurrentFloor()
     CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return now; }, NoHazard).why == kb::Ground::OnFloor);
 }
 
+// ---- #1027 round 3 ----------------------------------------------------------------------------------------------------------
+// A bot a knockback left 1 yd past a ledge, 8 yd above the lower floor: the deck polygon beside it is the ledge's edge, not footing.
+// Nothing is under its own x/y within 1.5 yd, so it is not supported and must drop.
+static void TestBotJustPastALedgeIsDropped()
+{
+    // polygon 1.0 yd to the side at the bot's own height; no collision floor within 1.5 yd under it.
+    CHECK(!kb::IsSupported(true, 1.0f, 5.0f, false, 0.0f, 5.0f));
+    CHECK(!kb::IsSupported(true, 1.0f, 5.0f, true, -3.4f, 5.0f));   // the collision floor is the lower room, 8.4 yd down
+    kb::Floors f = MapOnly(-3.4f);
+    f.supportNearFeet = kb::IsSupported(true, 1.0f, 5.0f, true, -3.4f, 5.0f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ < -3.3f);
+    // The wall-pinned bot over a deck: the polygon is in the eroded margin (1 yd away) but the deck's collision is right under it.
+    CHECK(kb::IsSupported(true, 1.0f, 5.0f, true, 4.6f, 5.0f));
+    // A polygon under its own x/y at its feet, or a collision floor within a step under it, is footing.
+    CHECK(kb::IsSupported(true, 0.2f, 4.5f, false, 0.0f, 5.0f));
+    CHECK(kb::IsSupported(false, 0.0f, 0.0f, true, 4.0f, 5.0f));
+    // ... but not a polygon 4 yd below under it, or a deck over its head.
+    CHECK(!kb::IsSupported(true, 0.1f, 1.0f, false, 0.0f, 5.0f));
+    CHECK(!kb::IsSupported(true, 0.1f, 8.0f, true, 9.0f, 5.0f));
+}
+
+// A grounding fall that stopped halfway (a stun, a stop, a new throw) did not arrive.
+static void TestInterruptedFallIsNotArrived()
+{
+    CHECK(kb::FallArrived(-3.3f, -3.4f));
+    CHECK(kb::FallArrived(-4.6f, -3.4f));          // just under the target (swimming)
+    CHECK(!kb::FallArrived(1.0f, -3.4f));          // stopped halfway
+    CHECK(!kb::FallArrived(5.0f, -3.4f));          // never started
+    // The watcher sees an interrupted grounding spline as a Land at the same spot in the air.
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land);
+    kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);      // the grounding fall
+    kb::Step cut = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 1.0f, 2100), Dry);   // cut by a stun, 4 yd down
+    CHECK(cut.kind == kb::Kind::Land && cut.chargesFall && !kb::FallArrived(cut.landZ, -3.4f));
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -423,6 +462,8 @@ int main()
     TestWaterOverTheFloorIsFallenInto();
     TestReplacingKnockbackStartsItsOwnApex();
     TestSnapDecisionFollowsTheCurrentFloor();
+    TestBotJustPastALedgeIsDropped();
+    TestInterruptedFallIsNotArrived();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

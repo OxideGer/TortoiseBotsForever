@@ -137,9 +137,14 @@ inline Step Observe(State& state, Sample const& s, InWater&& inWater)
 // A bot landing more than this above the floor is grounded (the issue's ~3 yd): a step, a ledge lip or a slope is not a drop.
 constexpr float kGroundAboveYd = 3.0f;
 
-// A navmesh polygon within this horizontal distance of the bot (the mesh is eroded ~1 yd from walls and edges, where a knockback pins
-// a bot) at or just under its feet is a floor it stands on: it is not dropped through to the terrain a deck stands over.
-constexpr float kSupportRangeYd = 1.5f;
+// What a bot stands on, read under its own x/y: a navmesh polygon within kSupportRangeYd horizontally (the mesh's rounding, not the
+// eroded margin of a wall or edge) or a collision floor (a WMO deck, the terrain) within kSupportDepthYd under the feet. A polygon
+// 1 yd to the side is a ledge's edge, not support: a bot that a knockback left just past a ledge is in the air and is dropped.
+constexpr float kSupportRangeYd = 0.5f;
+constexpr float kSupportDepthYd = 1.5f;
+
+// A grounding fall that ended within this of its target arrived; further up it was interrupted (a stun, a stop, a new throw).
+constexpr float kFallArrivedYd = 1.5f;
 
 // A map-only floor (the height lookup misses WMO decks) is taken only with a navmesh polygon within this distance of it.
 constexpr float kFloorNavRangeYd = 3.0f;
@@ -172,7 +177,7 @@ struct Floors
     bool mapFloorFound = false;   // the map's height lookup answered below the feet
     float mapFloorZ = 0.0f;
     bool mapFloorNav = false;     // a navmesh polygon within kFloorNavRangeYd of the map floor
-    bool supportNearFeet = false; // a navmesh polygon within kSupportRangeYd at or just under the feet
+    bool supportNearFeet = false; // the bot stands on a floor: IsSupported()
     bool liquidFound = false;     // liquid in the column at the bot's x/y
     float liquidLevel = 0.0f;     // its surface
     bool liquidDamaging = false;  // magma or slime
@@ -257,6 +262,22 @@ inline void RestartFlight(State& state, Sample const& s)
     state.apexZ = s.z;
     state.x = s.x;
     state.y = s.y;
+}
+
+// The bot's own footing, from what the host read under it: the nearest navmesh polygon (its horizontal offset from the bot and its z)
+// and the collision floor under its x/y. Pure.
+inline bool IsSupported(bool polyFound, float polyDxyYd, float polyZ, bool collisionFound, float collisionZ, float feetZ)
+{
+    bool const polyUnder = polyFound && polyDxyYd <= kSupportRangeYd && polyZ <= feetZ + 0.5f && polyZ >= feetZ - kSupportDepthYd;
+    bool const collisionUnder = collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kSupportDepthYd;
+    return polyUnder || collisionUnder;
+}
+
+// The fall ended on its target (a short fall's tolerance), or in the air after an interruption.
+inline bool FallArrived(float landZ, float targetZ)
+{
+    float const d = landZ - targetZ;
+    return (d < 0.0f ? -d : d) <= kFallArrivedYd;
 }
 }
 }

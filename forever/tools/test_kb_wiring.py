@@ -101,14 +101,16 @@ def check_ground(pure, thrown, brain, brain_h):
                   "if (!l.alive)", "hazardAt(out.groundZ)"):
         if guard not in pure:
             raise AssertionError("DecideGround misses the guard " + guard)
-    for needle in ("(f.probeFound ? f.probeZ : landZ)", "bool const mapUsable = f.mapFloorFound && f.mapFloorNav;", "if (f.supportNearFeet) {",
+    for needle in ("constexpr float kSupportRangeYd = 0.5f;", "constexpr float kSupportDepthYd = 1.5f;",
+                   "bool const polyUnder = polyFound && polyDxyYd <= kSupportRangeYd", "bool const collisionUnder = collisionFound &&",
+                   "return (d < 0.0f ? -d : d) <= kFallArrivedYd;", "(f.probeFound ? f.probeZ : landZ)", "bool const mapUsable = f.mapFloorFound && f.mapFloorNav;", "if (f.supportNearFeet) {",
                    "out.intoWater = true;", "if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }"):
         if needle not in pure:
             raise AssertionError("FloorFor misses " + needle)
     if pure.index("if (!l.alive)") > pure.index("Floors const f = readFloors();"):
         raise AssertionError("a terrain read is taken before the cheap guards")
     land = thrown[thrown.index("case Kind::Land:"):thrown.index("case Kind::None:")]
-    if "DecideNow(bot, step.chargesFall, record.groundFall)" not in land:
+    if "DecideNow(bot, step.chargesFall, interrupted ? false : record.groundFall)" not in land:
         raise AssertionError("the land path does not ask DecideGround")
     if land.index("DecideNow(bot,") > land.index("record.falldmg = step.chargesFall && !noCharge ? ChargeFall("):
         raise AssertionError("the landing is charged before the grounding decision")
@@ -118,7 +120,11 @@ def check_ground(pure, thrown, brain, brain_h):
                    "kb::DecideGround(landing,"):
         if needle not in now_fn:
             raise AssertionError("DecideNow misses " + needle)
-    for needle in ("QueueFall(bot, ground.groundZ);", "record.groundIntoWater = ground.intoWater;", "record.groundPending = true;", "thrown: grounded {} from z {:.1f} to z {:.1f}",
+    for needle in ("bool const interrupted = record.groundFall && step.chargesFall && !kb::FallArrived(step.landZ, record.groundFloorZ);",
+                   "bool const retry = interrupted && record.groundRetries < 1;", "bool const snap = interrupted && !retry;",
+                   "DecideNow(bot, step.chargesFall, interrupted ? false : record.groundFall)",
+                   "if (ground.why == kb::Ground::Drop && snap)", "record.groundRetries = retry ? record.groundRetries + 1 : 0;",
+                   "QueueFall(bot, ground.groundZ);", "record.groundIntoWater = ground.intoWater;", "record.groundPending = true;", "thrown: grounded {} from z {:.1f} to z {:.1f}",
                    "record.groundFall = true;", "record.groundFall = false;"):
         if needle not in land:
             raise AssertionError("the land path misses " + needle)
@@ -126,7 +132,8 @@ def check_ground(pure, thrown, brain, brain_h):
     if "engine::NavFloorUnder(bot, floors.probeZ)" not in floors_fn:
         raise AssertionError("the floors are not the map height and the navmesh probe")
     for needle in ("floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd,",
-                   "floors.supportNearFeet = engine::NavPolyAround(bot,", "floors.liquidLevel = data.level;", "floors.liquidDamaging ="):
+                   "floors.supportNearFeet = kb::IsSupported(polyNear, polyDxy, polyZ, underZ > INVALID_HEIGHT, underZ, z);",
+                   "bot->GetMapHeight(x, y, z, true, kb::kSupportDepthYd)", "kb::kSupportRangeYd,", "floors.liquidLevel = data.level;", "floors.liquidDamaging ="):
         if needle not in floors_fn:
             raise AssertionError("ReadFloors misses " + needle)
     if "MAX_FALL_DISTANCE" not in thrown:
@@ -164,9 +171,9 @@ def check_ground(pure, thrown, brain, brain_h):
     if "record.groundFall && !record.groundPending && !fallSpline" not in flying:
         raise AssertionError("a knockback during the fall is still taken for the grounding fall")
     if ("bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h or
-            "bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ);" not in brain_h):
+            "bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ, float& polyDxyYd);" not in brain_h):
         raise AssertionError("TbEngineBrain.h does not declare the floor probe")
-    if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain or "bool NavPolyAround(Player*, float, float, float, float&) { return false; }" not in brain:
+    if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain or "bool NavPolyAround(Player*, float, float, float, float&, float&) { return false; }" not in brain:
         raise AssertionError("the OFF build has no NavFloorUnder stub")
     probe = brain[brain.index("bool NavFloorUnder(Player* bot, float& z)\n{"):]
     probe = probe[:probe.index("\n}\n")]
@@ -276,7 +283,7 @@ def mutation_proofs():
         ("ground: threshold", lambda: check_ground(
             PURE.replace("if (landZ - floorZ <= kGroundAboveYd)", "if (landZ - floorZ <= 0.0f)"), THROWN, BRAIN, BRAIN_H)),
         ("ground: not asked at the land", lambda: check_ground(
-            PURE, THROWN.replace("DecideNow(bot, step.chargesFall, record.groundFall)", "DecideNow(bot, true, false)"), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("DecideNow(bot, step.chargesFall, interrupted ? false : record.groundFall)", "DecideNow(bot, true, false)"), BRAIN, BRAIN_H)),
         ("ground: chain guard", lambda: check_ground(
             PURE, THROWN.replace("landing.fromGroundFall = fromGroundFall;", ""), BRAIN, BRAIN_H)),
         ("ground: hazard guard", lambda: check_ground(
@@ -304,6 +311,15 @@ def mutation_proofs():
             PURE.replace("if (f.supportNearFeet) {", "if (false) {"), THROWN, BRAIN, BRAIN_H)),
         ("ground: water bed", lambda: check_ground(
             PURE.replace("out.intoWater = true;", ""), THROWN, BRAIN, BRAIN_H)),
+        ("ground: ledge counts as footing", lambda: check_ground(
+            PURE.replace("constexpr float kSupportRangeYd = 0.5f;", "constexpr float kSupportRangeYd = 1.5f;"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: interrupted fall is a landing", lambda: check_ground(
+            PURE, THROWN.replace("bool const interrupted = record.groundFall && step.chargesFall && !kb::FallArrived(step.landZ, record.groundFloorZ);",
+                                 "bool const interrupted = false;"), BRAIN, BRAIN_H)),
+        ("ground: unbounded recovery", lambda: check_ground(
+            PURE, THROWN.replace("record.groundRetries < 1", "true"), BRAIN, BRAIN_H)),
+        ("ground: footing needs no collision floor", lambda: check_ground(
+            PURE, THROWN.replace("underZ > INVALID_HEIGHT, underZ, z)", "false, 0.0f, z)"), BRAIN, BRAIN_H)),
         ("ground: snap by teleport", lambda: check_ground(
             PURE, THROWN.replace("bot->TeleportTo(", "bot->UpdatePosition("), BRAIN, BRAIN_H)),
         ("ground: snap rereads the floor", lambda: check_ground(
