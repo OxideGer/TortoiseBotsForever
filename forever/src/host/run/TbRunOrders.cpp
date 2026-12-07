@@ -1364,6 +1364,13 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             ++ghosts;
             continue;
         }
+        // #1045: a body the run's far-ghost rescue is raising by the teleport to the lead bot this very tick (the glue carries it out
+        // before the orders): a release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
+        if (bot->IsBeingTeleported())
+        {
+            ++ghosts;
+            continue;
+        }
         batch.Add(bot, "release", true, false);
         // After its release the revived bot follows the lead again (the follow runs in the same tick, after the release). With
         // AiPlayerbot.DungeonRunReviveRouteReturn on (the default) a bot-led run's revived member gets no follow: the core revives it at

@@ -551,9 +551,10 @@ bool PartyFighting(RunRec const& rec)
 }
 
 // Run::ghostRescues (the policy's WipeGhostReturn and FarGhostRaise): the released members of a full wipe's return that
-// did not run back on their own within the bound, and a released member whose corpse lies far from the lead bot (#1045:
-// it would come alive in the pack that killed it). Each is raised where its ghost stands and put beside the lead bot by the one
-// teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
+// did not run back on their own within the bound (raised where the ghost stands, then teleported), and a dead member, its
+// body lying or released, whose body is far from the lead bot (#1045: revived on the spot it would be alive in the pack that
+// killed it): raised BY the teleport that puts it beside the lead bot, so a refused teleport leaves the body where it lay.
+// One teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
 // raises a real player. The lead bot itself is only raised, it is the teleport's own destination. The run's event
 // ring says what was done with each.
 void Note(RunRec& rec, uint32 nowMs, char const* kind, int32 step, std::string why); // defined below (the ring and the log)

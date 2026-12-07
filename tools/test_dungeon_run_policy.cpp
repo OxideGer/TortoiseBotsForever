@@ -12405,6 +12405,49 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         Tick(r, f, kTickMs);
         CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
     }
+    // The live path (rfk-dev-1-2003): the member died far from the lead bot and its body LIES there, not released (no ghost: on this
+    // core a release inside a dungeon revives at once, and the run's own `revive party` raises the bodies where they lie, in the pack
+    // that killed them). It is named for the raise-by-teleport no later than the first tick the run would send `revive party`.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int named = -1, revive = -1;
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            if (named < 0 && !r.ghostRescues.empty())
+                named = i;
+            if (revive < 0 && order == "revive party")
+                revive = i;
+        }
+        CHECK(named >= 0);
+        CHECK(revive < 0 || named <= revive);
+        CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
+    }
+    // The same body beside the lead bot (30 yd): the run's own revive stays (nothing is raised by teleport).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A member that is not in the world on a map (loading, teleporting) is no body to raise.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.absentNames = {"Cy"};
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
     // A body beside the lead bot keeps the short corpse run: nothing is raised.
     {
         Run r = Start(&plan, 3);

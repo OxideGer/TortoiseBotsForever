@@ -42,6 +42,12 @@ class FarGhostWiring(unittest.TestCase):
         # another copy of the lead bot's dungeon is skipped before any raise
         self.assertLess(body.index("bot->GetInstanceId() != lead->GetInstanceId()"), body.index("bot->ResurrectPlayer(1.0f, false);"))
 
+    def test_the_party_revive_leaves_a_body_being_raised_by_the_teleport(self):
+        orders = text("forever/src/host/run/TbRunOrders.cpp")
+        body = orders[orders.index("OrderAnswer DoReviveParty("):]
+        body = body[:body.index("batch.Add(bot, \"release\", true, false);")]
+        self.assertIn("bot->IsBeingTeleported()", body)
+
     def test_the_teleport_marks_a_practice_revive_only_when_asked(self):
         h4 = text("forever/src/host/TbH4.cpp")
         self.assertIn("if (revive && markPractice)", h4)
