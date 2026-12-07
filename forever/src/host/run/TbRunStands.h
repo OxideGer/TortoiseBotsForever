@@ -15,6 +15,7 @@ namespace DungeonRun
 {
 struct PathPoint;
 struct StandHostile;
+struct Run;
 }
 namespace run
 {
@@ -33,6 +34,11 @@ struct StandCost
 // complete navmesh path of the lead bot, on dry ground, away from every other hostile (DungeonRun::PickApproachStand decides among the candidates). False:
 // none (the policy then says so and pauses by its own rules).
 bool SearchApproachStand(RunRec const& rec, uint32 team, float& x, float& y, float& z, StandCost* cost = nullptr);
+
+// The line-of-sight pull's search (AiPlayerbot.DungeonRunLosPull, Run::losPullWanted): points on rings around the run's stand (Run::losRef*) within
+// DungeonRun::kLosPullMaxYd, each with the lead bot's navmesh path, whether it is wet and how many of the run's ranged units (Run::losShooters) see
+// it, and the living hostiles out of combat near the stand; DungeonRun::LosPullPicked decides and answers on the run. Once per request, never per tick.
+void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandCost* cost = nullptr);
 
 // The nearest point the lead bot can walk to on dry ground at most DungeonRun::MoveFallbackYd from the current step's point (the stalled walk's stand-in).
 bool SearchStallStand(RunRec const& rec, float& x, float& y, float& z, StandCost* cost = nullptr);

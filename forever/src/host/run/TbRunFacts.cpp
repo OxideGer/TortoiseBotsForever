@@ -383,6 +383,7 @@ fx::Config ReadConfig()
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
+    c.losPull = sPlayerbotAIConfig.dungeonRunLosPull;
     c.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
     c.packClearRepulls = sPlayerbotAIConfig.dungeonRunPackClearRepulls;
     c.nearWipeStop = sPlayerbotAIConfig.dungeonRunNearWipeStop;

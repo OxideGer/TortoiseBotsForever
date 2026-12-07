@@ -2346,6 +2346,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
             found ? "found" : "none", cost.candidates, cost.pathQueries, cost.losQueries, cost.costUs);
         DungeonRun::ApproachStandFound(run, facts, found, sx, sy, sz);
     }
+    if (run.losPullWanted)
+    {
+        StandCost cost;
+        SearchLosPoint(rec, run, facts.team, &cost);
+        sLog.outString("TortoiseBots run: %s line-of-sight pull search: %s (%u points, %u paths, %u rays, %u us)", rec.leaderName.c_str(),
+            run.losPhase == DungeonRun::LosPullPhase::Go ? "found" : "none", cost.candidates, cost.pathQueries, cost.losQueries, cost.costUs);
+    }
     (void)DungeonRun::SpeedRateNow(run, facts, dt);     // test speed is off (1.0): this touches nothing, the policy keeps its own clock
     // What the policy leaves for the glue to do, and this host does not: dropped with the reason (a flag left set would only repeat).
     (void)DungeonRun::TakeLinkedEvents(run);

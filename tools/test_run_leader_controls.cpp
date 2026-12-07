@@ -170,8 +170,22 @@ static void TestRescueFactsWiring()
     CHECK(g.joinerCeiling == 0 && !g.aggroWalkRing);
 }
 
+// AiPlayerbot.DungeonRunLosPull (#957): off by default, and the key reaches the fact the line-of-sight pull reads.
+static void TestLosPullFactsWiring()
+{
+    Facts d;
+    fx::ApplyConfig(d, fx::Config());
+    CHECK(fx::Config().losPull == false && d.losPull == false);
+    fx::Config c;
+    c.losPull = true;
+    Facts f;
+    fx::ApplyConfig(f, c);
+    CHECK(f.losPull == true);
+}
+
 int main()
 {
+    TestLosPullFactsWiring();
     TestUntilParse();
     TestUntilResolve();
     TestSkip();

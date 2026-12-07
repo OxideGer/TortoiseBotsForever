@@ -187,6 +187,86 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
     return true;
 }
 
+void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandCost* costOut)
+{
+    using namespace DungeonRun;
+    StandCost local;
+    StandCost& cost = costOut ? *costOut : local;
+    cost = StandCost();
+    Counter counter(cost);
+    std::vector<LosCandidate> candidates;
+    std::vector<StandHostile> idle;
+    Player* const lead = LeadOf(rec);
+    if (!lead || run.losShooters.empty())
+    {
+        LosPullPicked(run, candidates, idle, team);
+        return;
+    }
+    Map* const map = lead->GetMap();
+    float const refX = run.losRefX, refY = run.losRefY, refZ = run.losRefZ;
+    // Living hostile creatures out of combat near the stand: another pack not pulled yet (the pulled one is in combat).
+    float const reach = kLosPullMaxYd + kLosPullIdleYd;
+    std::list<Unit*> around;
+    HostileCreaturesAround(lead, DistLead(lead, refX, refY, refZ) + reach, around);
+    for (Unit* unit : around)
+        if (!unit->IsInCombat() && Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), refX, refY, refZ) <= reach)
+            idle.push_back(StandHostile{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetEntry()});
+    for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
+        for (int i = 0; i < 16; ++i)
+        {
+            float const angle = static_cast<float>(i) * 3.14159265f / 8.0f;
+            float const px = refX + ring * std::cos(angle);
+            float const py = refY + ring * std::sin(angle);
+            float const ground = GetHeightCompat(map, px, py, refZ + 5.0f);
+            if (ground <= INVALID_HEIGHT || std::fabs(ground - refZ) > 10.0f)
+                continue;
+            ++cost.candidates;
+            LosCandidate c;
+            c.x = px;
+            c.y = py;
+            c.z = ground;
+            if (InLiquid(map, px, py, ground))
+            {
+                c.wet = true;               // never a stand in lava or water; no sight or path asked of it
+                candidates.push_back(std::move(c));
+                continue;
+            }
+            // Its sight first (one ray per shooter, the first that sees it is enough): a point that is seen needs no path.
+            for (LosShooter const& shooter : run.losShooters)
+            {
+                ++cost.losQueries;
+                if (IsInLineOfSightCompat(map, px, py, ground + 2.0f, shooter.x, shooter.y, shooter.z + 2.0f, true))
+                {
+                    ++c.seenBy;
+                    break;
+                }
+            }
+            if (c.seenBy == 0)
+            {
+                PathGenerator path(lead);
+                ++cost.pathQueries;
+                PathCalculateCompat(path, px, py, ground, false);
+                uint32 const type = static_cast<uint32>(PathTypeCompat(path));
+                G3D::Vector3 const end = PathActualEndCompat(path);
+                // A complete path that ends on the point: the sight was read at the point, so a path that stops short of it (the exposed side
+                // of the cover) is no way there.
+                c.reachable = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT)) &&
+                    Dist(end.x, end.y, end.z, px, py, ground) <= kArriveYd;
+                Movement::PointsArray const& way = PathPointsCompat(path);
+                if (c.reachable && !way.empty() && PathInLiquid(map, way))
+                    c.reachable = false;    // its path crosses liquid the run may not enter
+                if (c.reachable)
+                {
+                    c.pathYd = PathLengthCompat(path);
+                    for (G3D::Vector3 const& v : way)
+                        c.path.push_back(PathPoint{v.x, v.y, v.z});
+                }
+            }
+            candidates.push_back(std::move(c));
+        }
+    LosPullPicked(run, candidates, idle, team);
+}
+
 bool SearchStallStand(RunRec const& rec, float& ox, float& oy, float& oz, StandCost* costOut)
 {
     using namespace DungeonRun;
