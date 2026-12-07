@@ -1024,7 +1024,17 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.maxHealth = other->GetMaxHealth();
     e.partyHits = victims.count(other->GetGUID()) != 0;
     if (Unit* victim = other->GetVictim())
+    {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        // It can hurt that victim now: within melee reach of it (a crab under the water stands 7-12 yd below the bot it targets).
+        e.reachesTarget = e.hitsParty && other->IsWithinMeleeRange(victim);
+    }
+    // Or it casts at a party bot or pet (a caster in the water hits from where it stands): any generic or channelled cast.
+    if (!e.reachesTarget)
+        for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+            if (Spell const* cast = other->GetCurrentSpell(type))
+                if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
+                    e.reachesTarget = true;
     e.caster = other->GetMaxPower(POWER_MANA) > 0;
     e.creature = other->IsCreature();
     e.creatureType = other->GetCreatureType();

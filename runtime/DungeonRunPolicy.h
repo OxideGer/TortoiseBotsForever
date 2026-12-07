@@ -1240,6 +1240,9 @@ struct UnitFact
     // It attacks a party bot or a party pet now (its victim is one): read for the engaged units. A nest unit that
     // does is a real fight whatever its respawn (NestLeavable).
     bool hitsParty = false;
+    // It can hurt a party bot or pet now: within melee reach of its victim, or casting at one (read for the engaged units). hitsParty alone
+    // is true of a crab 10 yd under the water that only targets a bot it cannot reach; UnitDeepUnderWater lets a unit go only without it.
+    bool reachesTarget = false;
     // Kill-first candidates (Facts::killFirst): in combat with a party member,
     // or summoned / owned (a healing ward) by a unit that is.
     bool engaged = false;
@@ -12282,11 +12285,12 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
 // it, and a hop pull of the underwater 4823 (-36.9) at step 308 woke the ledge packs of the route. Melee reach 5 yd. The depth is
 // read from the liquid surface at the unit's own spot (Facts::pointLiquidSurfaceZ; unread: never deep), not from the lead bot's
 // height: a unit at the surface is never deep, however high the lead bot stands (a ledge over the pool). One that hits a party bot
-// or pet (UnitFact::hitsParty) is a real fight whatever its depth (the Aquamancers of step 308 killed two members from the water).
+// or pet from where it stands (UnitFact::reachesTarget: in melee reach of its victim, or casting at a party member; not merely targeting one it cannot
+// reach, which is true of every engaged unit) is a real fight whatever its depth (the Aquamancers of step 308 killed two members from the water).
 constexpr float kDeepUnitYd = 5.0f;
 inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
 {
-    if (u.hitsParty || !f.pointLiquidSurfaceZ)
+    if (u.reachesTarget || !f.pointLiquidSurfaceZ)
         return false;
     float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
     return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;

@@ -3751,10 +3751,23 @@ static void TestUnitsDeepUnderTheWaterHoldNoFight()
     Facts unread = f;
     unread.pointLiquidSurfaceZ = nullptr;
     CHECK(!FightLetGoWith(unread, DeepUnit(7, 4827, -37.0f), plan));
-    // M1: a deep unit that hits a party bot is a real fight.
+    // M1: a deep unit that can hurt a party bot (in reach of its victim, or casting at a member) is a real fight.
     UnitFact hits = DeepUnit(7, 4811, -37.0f);
     hits.hitsParty = true;
+    hits.reachesTarget = true;
     CHECK(!FightLetGoWith(f, hits, plan));
+    // The glue sets hitsParty for nearly every engaged unit (its victim is a bot): a deep crab that only targets a bot it cannot
+    // reach (hitsParty, no reach) is let go, or the step-265 stall comes back.
+    UnitFact targets = DeepUnit(7, 4827, -37.0f);
+    targets.hitsParty = true;
+    targets.reachesTarget = false;
+    CHECK(FightLetGoWith(f, targets, plan));
+    // A deep caster casting at a member (reachesTarget, as the glue reads a current spell aimed at a party bot) holds the fight.
+    UnitFact caster = DeepUnit(7, 4811, -37.0f);
+    caster.hitsParty = true;
+    caster.caster = true;
+    caster.reachesTarget = true;
+    CHECK(!FightLetGoWith(f, caster, plan));
     // A boss step keeps its fight (UnattackableLetGoStep).
     DungeonPlan bossPlan;
     PlanStep boss = Step(PlanStepKind::Boss, 40);
@@ -3826,6 +3839,9 @@ static void TestDeepUnitsDropTheMembersCombat()
     CHECK(!HeldByUnattackable(f.members[0]));            // no facts: the old read
     UnitFact hits = deep;
     hits.hitsParty = true;
+    Facts g0 = party(hits);                                // targets a member it cannot reach: still dropped
+    CHECK(HeldByNoKill(Start(&plan), g0.members[0], g0) && HeldByUnattackable(g0.members[0], &g0));
+    hits.reachesTarget = true;
     Facts g = party(hits);
     CHECK(!HeldByNoKill(Start(&plan), g.members[0], g) && !HeldByUnattackable(g.members[0], &g));
     UnitFact shallow = DeepUnit(7, 4827, -33.0f);

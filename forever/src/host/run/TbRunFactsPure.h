@@ -1380,6 +1380,7 @@ struct EngagedObs
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
+    bool reachesTarget = false;     // it is within melee reach of that victim, or casts a spell at a party bot or pet (UnitFact::reachesTarget)
     bool caster = false;
     bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
@@ -1408,6 +1409,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
     u.hitsParty = e.hitsParty;
+    u.reachesTarget = e.reachesTarget;
     u.caster = e.caster;
     u.creatureType = e.creatureType;
     u.normalRank = e.normalRank;
