@@ -1569,7 +1569,7 @@ bool PlayerbotAIConfig::Initialize()
     syncAltLevelToMaster = config.GetBoolDefault("AiPlayerbot.SyncAltLevelToMaster", false);
     talentsInPublicNote = config.GetBoolDefault("AiPlayerbot.TalentsInPublicNote", true);
     professionsGrowWithLevel = config.GetBoolDefault("AiPlayerbot.ProfessionsGrowWithLevel", true);
-
+    tankFaceAway = config.GetBoolDefault("AiPlayerbot.TankFaceAway", true);
     // Gear progression system
     gearProgressionSystemEnabled = config.GetBoolDefault("AiPlayerbot.GearProgressionSystem.Enable", false);
 
