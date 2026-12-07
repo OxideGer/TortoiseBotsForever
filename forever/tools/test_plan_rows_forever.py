@@ -1008,6 +1008,170 @@ def test_zulfarrak_leg9_and_chest_fix():
     return problems
 
 
+# TBF #977: the fourth and fifth live Zul'Farrak runs wiped the party in wave 1 of the pyramid event (step 257).
+# ForeverCore's classic_instance_zulfarrak sends the wave up the ramp to these points (SendAddsUpStairs: x 1880-1890, y 1274, z 42),
+# in groups of 2, 3, 4 ... every 10 s, and the freed crew of Sergeant Bly walks to the points below (classic_go_troll_cage).
+ZF_ARRIVAL = (1887.0, 1274.0, 42.0)            # the arrival strip's nearest point to the dais (x 1880-1890)
+ZF_ARRIVAL_STRIP_X = (1880.0, 1890.0)
+ZF_CREW = [(1887.17, 1263.72), (1890.76, 1265.82), (1883.3, 1272.53), (1883.87, 1263.49), (1886.48, 1272.76)]
+ZF_RAMP_HEAD_Y = 1266.0        # the ramp (z below 41) ends here (map 209's tiles); the landing (z 42) lies north of it
+ZF_EVENT_HOLDS = ((12, 17), (13, 0))
+ZF_HOLD_MAX_RADIUS = 16.0      # a hold reads and idle-pulls (kHoldIdlePullMs) every awake unit of the row inside its radius
+
+
+def test_zulfarrak_stairs_event():
+    """TBF #977: the two holds of the pyramid event stand on the dais' foot behind Bly's crew, and their circle ends on the
+    landing: no point of it on the ramp, so the hold never pulls the party down the ramp into the wave (the wipe of zf-3 and
+    zf-4: five deaths at z 22-41 on the ramp, 20-38 yd from the old spot (1887 1274 42) with radius 30). The spot is on the
+    navmesh (the offline probe's list), the two holds share it, and the migration changes nothing but their spot, radius and
+    comment."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', '2026_12_07_01_tortoisebots_plan_zulfarrak_stairs_event.sql')
+    if not os.path.exists(path):
+        return [f'{os.path.basename(path)} is missing']
+    text = open(path, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the event migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != set(ZF_EVENT_HOLDS):
+        problems.append(f'the event migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the event migration is not idempotent')
+    probe = []
+    for line in open(ZF_MESH_POINTS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((kind, (float(x), float(y), float(z)), float(off)))
+    spots = set()
+    for key in ZF_EVENT_HOLDS:
+        r = rows[key]
+        name = f'leg {key[0]} seq {key[1]}'
+        if r['kind'] != 'hold' or int(r['flags']) != ZF_DONE_DATA | ZF_AT_LEAST:
+            problems.append(f'{name} is no longer the data hold (kind {r["kind"]}, flags {r["flags"]})')
+            continue
+        x, y, z = zf_xyz(r)
+        radius = float(r['radius'])
+        spots.add((x, y, z))
+        if not 0 < radius <= ZF_HOLD_MAX_RADIUS:
+            problems.append(f'{name} radius {radius:g} is over {ZF_HOLD_MAX_RADIUS:g} yd: the hold would read and pull the ramp')
+        if y - radius < ZF_RAMP_HEAD_Y:
+            problems.append(f'{name}: its circle (y {y - radius:.1f} and up) reaches the ramp (head at y {ZF_RAMP_HEAD_Y:g})')
+        # behind the crew and clear of the arrival strip: every crew point is south of the spot, the strip at least 8 yd off.
+        if any(cy >= y for _cx, cy in ZF_CREW):
+            problems.append(f'{name}: the spot is not north of Bly\'s crew (they stand at y 1263-1273)')
+        near = math.dist((x, y), (min(max(x, ZF_ARRIVAL_STRIP_X[0]), ZF_ARRIVAL_STRIP_X[1]), ZF_ARRIVAL[1]))
+        if near < 8.0:
+            problems.append(f'{name}: the spot is {near:.1f} yd from the wave\'s arrival strip (under 8)')
+        listed = [e for e in probe if e[0] == 'hold' and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], (x, y, z)))]
+        if not listed or max(e[2] for e in listed) > 0.5:
+            problems.append(f'{name} {(x, y, z)} is not on the navmesh list as a hold point (over 0.5 yd off the mesh, or not probed)')
+        old = zf_xyz(before[key])
+        if (x, y, z) == old and radius == float(before[key]['radius']):
+            problems.append(f'{name} is unchanged')
+    if len(spots) > 1:
+        problems.append(f'the two event holds stand on different spots: {sorted(spots)}')
+    # The run leader reads these holds out to 30 yd and pulls a unit beyond the radius after the data stood still for
+    # kHoldSweepMs (HoldSweeps): the row that waits for wave 3 must not time out before a sweep could run and fight.
+    header = open(os.path.join(os.path.dirname(ROOT), 'runtime', 'DungeonRunPolicy.h'), encoding='utf-8').read()
+    m = re.search(r"constexpr std::uint32_t kHoldSweepMs = (\d+);", header)
+    if not m:
+        problems.append('runtime/DungeonRunPolicy.h has no kHoldSweepMs (the straggler sweep of the data holds)')
+    else:
+        sweep_s = int(m.group(1)) // 1000
+        for key in ZF_EVENT_HOLDS:
+            wave = rows[key]
+            if int(wave['timeout_s']) < 2 * sweep_s:
+                problems.append(f'leg {key[0]} seq {key[1]} times out after {wave["timeout_s"]} s, under twice the {sweep_s} s straggler sweep')
+            # zf-10: wave 1's and wave 2's stragglers each wait out a sweep (120 s, or 240 s for a walk) with the data flat; the row that
+            # waits for wave 3 must outlast both, with the fights between them (2026_12_08_00 raises it to 1200 s).
+            if key == (13, 0) and int(wave['timeout_s']) < 10 * sweep_s:
+                problems.append(f'leg 13 seq 0 times out after {wave["timeout_s"]} s, under ten times the {sweep_s} s sweep: two straggler sweeps and the waves do not fit')
+            if not str(wave['entries']).strip():
+                problems.append(f'leg {key[0]} seq {key[1]} lists no wave units: the sweep needs the hold\'s entries')
+    return problems
+
+
+def sql_row_strings(row):
+    """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
+    (numbers, NULL, expressions)."""
+    out, i, n = [], 0, len(row)
+    while i < n:
+        while i < n and row[i] in ' ,':
+            i += 1
+        if i >= n:
+            break
+        if row[i] == "'":
+            i += 1
+            buf = []
+            while i < n:
+                if row[i] == "'" and i + 1 < n and row[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                elif row[i] == "'":
+                    i += 1
+                    break
+                else:
+                    buf.append(row[i])
+                    i += 1
+            out.append(''.join(buf))
+        else:
+            depth = 0
+            while i < n and not (row[i] == ',' and depth == 0):
+                depth += (row[i] == '(') - (row[i] == ')')
+                i += 1
+            out.append(None)
+    return out
+
+
+def world_varchar_widths():
+    """{(table, column): n} for every `varchar(n)` column of every CREATE TABLE in forever/sql/world (the table definitions)."""
+    widths = {}
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        text = open(path, encoding='utf-8').read()
+        for m in re.finditer(r"CREATE TABLE(?: IF NOT EXISTS)? `(\w+)` \((.*?)\n\)", text, re.S):
+            for c in re.finditer(r"^\s*`(\w+)` varchar\((\d+)\)", m.group(2), re.M):
+                widths[(m.group(1), c.group(1))] = int(c.group(2))
+    return widths
+
+
+def test_plan_migration_strings_fit_their_columns():
+    """Every plan migration (every file in forever/sql/world that writes an ai_dungeon_* or ai_boss_* table) writes only strings
+    that fit their varchar column: the INSERT rows and the UPDATE ... SET `col` = '...' values. A comment of 313 characters in
+    a varchar(255) column made the world database update fail (TBF #977, zf-5 could not start). Lengths are the table
+    definitions' own (the CREATE TABLE statements in the same folder)."""
+    problems = []
+    widths = world_varchar_widths()
+    if ('ai_dungeon_step', 'comment') not in widths:
+        return ['the ai_dungeon_step table definition is not in forever/sql/world']
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        text = open(path, encoding='utf-8').read()
+        name = os.path.basename(path)
+        for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*|ai_boss\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)",
+                             text, re.S):
+            table = m.group(1)
+            cols = [c.strip(' `') for c in m.group(2).split(',')]
+            for line in m.group(3).split('\n'):
+                line = line.strip().rstrip(',')
+                if not line.startswith('('):
+                    continue
+                for col, val in zip(cols, sql_row_strings(line[1:-1])):
+                    n = widths.get((table, col))
+                    if n is not None and val is not None and len(val) > n:
+                        problems.append(f"{name}: {table}.{col} is {len(val)} characters, the column holds {n}: {line[:60]}")
+        for m in re.finditer(r"UPDATE `(ai_dungeon\w*|ai_boss\w*)` SET (.*?)\s+WHERE (.*?);\n", text, re.S):
+            table = m.group(1)
+            for c in re.finditer(r"`(\w+)` = '((?:[^']|'')*)'", m.group(2)):
+                val = c.group(2).replace("''", "'")
+                n = widths.get((table, c.group(1)))
+                if n is not None and len(val) > n:
+                    problems.append(f"{name}: UPDATE {table}.{c.group(1)} is {len(val)} characters, the column holds {n}: "
+                                    f"{m.group(3)[:70]}")
+    return problems
+
+
 DME_LIVE_FIX = '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql'
 DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
 # The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
@@ -2018,6 +2182,16 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_fix()
     print('zulfarrak stairs fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_stairs_event()
+    print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_plan_migration_strings_fit_their_columns()
+    print('plan migration strings fit their columns:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
