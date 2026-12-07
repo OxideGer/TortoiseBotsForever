@@ -1107,6 +1107,8 @@ struct LeadObs
     UnitFact attacker;              // the nearest such mob
     bool reaching = false;          // the lead's own pull is still reaching its target
     std::uint32_t reachAggro = 0;
+    bool pullRead = false;          // the lead's pull strategy was asked (#1016)
+    bool pullActive = false;        // PullStrategy::HasPullStarted() || IsCommandActive()
 };
 
 inline void ReadLeadFacts(Facts& f, LeadObs const& l)
@@ -1143,6 +1145,8 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
             f.leadAttacker = l.attacker;
         f.leadReaching = l.reaching;
         f.reachAggro = l.reachAggro;
+        f.leadPullRead = l.pullRead;
+        f.leadPullActive = l.pullActive;
     }
 }
 

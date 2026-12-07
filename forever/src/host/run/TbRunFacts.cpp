@@ -1317,6 +1317,9 @@ void ReadGuard(Ctx& c, Facts& f)
     {
         // The pull in flight: the lead's own pull is still reaching its target (the target has not come for it).
         PullStrategy* pull = PullStrategy::Get(leadAi);
+        // #1016: the pull strategy itself still running (a stand pull's tank walk back waits for its end).
+        c.lo.pullRead = true;
+        c.lo.pullActive = pull && (pull->HasPullStarted() || pull->IsCommandActive());
         Unit* target = pull && pull->IsCommandActive() && pull->HasTarget() && pull->GetReturnStartTime() == 0 ? pull->GetTarget() : nullptr;
         if (target)
         {

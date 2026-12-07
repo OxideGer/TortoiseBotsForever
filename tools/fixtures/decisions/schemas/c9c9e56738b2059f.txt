@@ -256,6 +256,8 @@ struct Facts
   partyAttackers: std::vector<UnitFact>
   leadReaching: bool
   reachAggro: std::uint32_t
+  leadPullRead: bool
+  leadPullActive: bool
   joinerCeiling: std::uint32_t
   aggroWalkRing: bool
   aheadBodies: std::uint32_t
@@ -725,6 +727,8 @@ struct Run
   standHoldReleased: bool
   standHoldWalked: bool
   standHoldWalkMs: std::uint32_t
+  standHoldWalkOrderAwayYd: float
+  standHoldWalkAwayYd: float
   standHoldWalkCount: std::uint32_t
   standHoldMemberHitMs: std::uint32_t
   standHoldYield: bool

@@ -40128,7 +40128,9 @@ static Facts EngagedStandFacts(const Facts& base, float tankDx)
     f.engagedUnits = {u};
     f.members = {StandMember("Tanky", tankDx), StandMember("Prist", -2.0f)};
     f.members[1].healer = true;
-    f.members[1].inCombat = true; // the party has joined (the pullback is over)
+    f.members[1].inCombat = true; // the party has joined
+    f.leadPullRead = true;        // the glue asked the lead's pull strategy
+    f.leadPullActive = false;     // and the pullback is over
     return f;
 }
 
@@ -40364,7 +40366,7 @@ static void TestStandPullTankWalkKeepsTheRestOfTheTick()
     CHECK(order == "rest" && busy.standHoldWalkCount == 0 && CountEvents(busy, "stand-pull-tank-hold") == 0);
 }
 
-// #1016 round 3 (adversarial review), HIGH: the walk back is an ordinary `come`, which resets the bot and ends the pull strategy
+// #1016 rounds 3 and 4 (adversarial review), HIGH: the walk back is an ordinary `come`, which resets the bot and ends the pull strategy
 // without PullEndAction's handoff. While the pullback is still the tank's (the pack is on the tank, no other member is in combat yet)
 // the stand hold sends no walk and keeps no run hold; once a member other than the tank is in combat it walks the tank back as before.
 // Fail-before (851aa8e2b): "walk Tanky ..." on the first engaged tick, with the party not yet joined.
@@ -40379,16 +40381,34 @@ static void TestStandPullTankWalkWaitsForTheParty()
     Facts fight = EngagedStandFacts(calm, 25.0f);
     fight.standPullLeash = true;
     fight.members[1].inCombat = false; // the party still waits for the pull's end
+    fight.leadPullActive = true;
     for (int i = 0; i < 8; ++i)
         CHECK(Tick(r, fight).empty() && !StandTankHoldKeeps(r));
     CHECK(r.standHoldWalkCount == 0 && CountEvents(r, "stand-pull-tank-hold") == 0 && r.phase == Phase::AwaitPull);
     CHECK(r.standHoldFought && CountEvents(r, "stand-pull-open") == 1); // the opening is logged all the same
     auto lifted = [&](const Run& run) { return TortoiseBots::run::RunHoldLiftedInFight(true, true, true, StandTankHoldKeeps(run)); };
     CHECK(lifted(r)); // the host's lift is as before
-    // The party joins: the tank is walked back.
+    // A healer's first heal on the pulling tank puts it in combat mid-pullback: still no walk (the pull strategy runs).
     fight.members[1].inCombat = true;
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, fight).empty() && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldWalkCount == 0 && CountEvents(r, "stand-pull-tank-hold") == 0);
+    // The pull strategy unread (unknown): no walk either.
+    Facts unread = fight;
+    unread.leadPullRead = false;
+    unread.leadPullActive = false;
+    CHECK(Tick(r, unread).empty() && !StandTankHoldKeeps(r));
+    // The pullback is over and the party is in: the tank is walked back.
+    fight.leadPullActive = false;
     CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8");
     CHECK(StandTankHoldKeeps(r) && !lifted(r));
+    // The pull is over but only the tank fights: no join yet, no walk.
+    Run solo = Start(&plan, 1);
+    CHECK(Tick(solo, calm) == "pullback 9");
+    Facts soloFight = EngagedStandFacts(calm, 25.0f);
+    soloFight.standPullLeash = true;
+    soloFight.members[1].inCombat = false;
+    CHECK(Tick(solo, soloFight).empty() && !StandTankHoldKeeps(solo));
     // The tank alone in combat is no join.
     Run alone = Start(&plan, 1);
     CHECK(Tick(alone, calm) == "pullback 9");
@@ -40397,6 +40417,33 @@ static void TestStandPullTankWalkWaitsForTheParty()
     tankOnly.members[0].inCombat = true;
     tankOnly.members[1].inCombat = false;
     CHECK(Tick(alone, tankOnly).empty() && !StandTankHoldKeeps(alone));
+}
+
+// #1016 round 4 (adversarial review), MEDIUM: every walk is an ordinary `come` (a reset of the tank's AI and targets). A tank that is making
+// way back to the stand (nearer by kStandHoldProgressYd since the last walk) is not walked again every kRunWalkStallMs; a stalled one is.
+// Fail-before (834f86f76): a second walk after 5 s whatever the tank's progress.
+static void TestStandPullTankWalkIsNotResentWhileTheTankMakesWay()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts far = EngagedStandFacts(calm, 25.0f);
+    far.standPullLeash = true;
+    CHECK(Tick(r, far) == "walk Tanky -12250.0 -1497.5 132.8");
+    // 5 s on the tank is 17 yd from the stand (8 yd nearer): under way, no second walk, however long the way back takes.
+    Facts closer = EngagedStandFacts(calm, 17.0f);
+    closer.standPullLeash = true;
+    for (int i = 0; i < 4; ++i)
+        CHECK(Tick(r, closer).empty());
+    CHECK(Tick(r, closer).empty()); // kRunWalkStallMs after the first walk: progress seen, clock restarted
+    for (int i = 0; i < 4; ++i)
+        CHECK(Tick(r, closer).empty());
+    // Another 5 s with no further way made: the stalled tank is walked again.
+    CHECK(Tick(r, closer) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(r.standHoldWalkCount == 2);
 }
 
 // #1016 round 3 (adversarial review), MEDIUM: the stand-pull gate picks a unit the TANK sees (losLead, up to kHoldReturnYd from the
@@ -60445,6 +60492,7 @@ int main()
     TestStandPullTankWalkKeepsTheRestOfTheTick();
     TestStandPullTankHoldSurvivesTheHostLift();
     TestStandPullTankWalkWaitsForTheParty();
+    TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();

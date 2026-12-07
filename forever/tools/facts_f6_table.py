@@ -40,7 +40,7 @@ put("standPullPreCc totemFocus auraGatedTargets packFocusSparesTacticUnits", X, 
 put("engagedUnits engagedRead staleCombat anyInCombat leadInCombat", F, "Unit::getAttackers Unit.h:749, GetVictim :743, IsInCombat :1075 of the bots and their pets")
 put("ownFightRead ownFightUnits", F, "one ObjectAccessor::GetUnit per remembered guid handle (Alive/Dead/Gone; a dropped handle stays Unknown)")
 put("killFirst", F, "the engaged units whose entry the plan lists in kill_first (the grid read of a totem key is not ported)")
-put("leadHasAttacker leadAttacker leadHit partyAttackers leadIsTank leadStaying leadStayKnown leadStayX leadStayY leadStayZ leadReaching reachAggro", F, "getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy")
+put("leadHasAttacker leadAttacker leadHit partyAttackers leadIsTank leadStaying leadStayKnown leadStayX leadStayY leadStayZ leadReaching reachAggro leadPullRead leadPullActive", F, "getAttackers of the lead and of the party bots within kGuardYd, Unit::CanReachWithMeleeAutoAttack, PlayerbotAI::IsTank, the 'stay' strategy and 'position' value, PullStrategy")
 put("minHealerManaPct minHealthPct minManaPct rezzer", F, "Unit::GetHealth/GetPower of the living bots; priest, paladin or shaman out of combat")
 put("eating", F, "PlayerbotAI::HasSeatedMeal(food/drink) PlayerbotAI.h:1060")
 put("total alive dead members deadNames maxMemberYd", F, "the lead's group slots: a slot with no player in the world counts dead and 1000 yd away")

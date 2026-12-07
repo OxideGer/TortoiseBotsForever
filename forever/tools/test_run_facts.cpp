@@ -1291,6 +1291,28 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
 // #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the
 // contact distance; no ranged weapon, skill, spell or ammo: 0) and keeps it on an authored stand-pull step only
 // (AuthoredStandStep, the same rule the glue calls); every other row reads 0. A stand request reads as none found.
+// #1016: the lead's pull strategy state reaches Facts with the guard read (and only then).
+void LeadPullChecks(std::vector<std::string>& failures)
+{
+    fx::LeadObs lo;
+    lo.guardRead = true;
+    lo.pullRead = true;
+    lo.pullActive = true;
+    Facts f;
+    fx::ReadLeadFacts(f, lo);
+    bool ok = f.leadPullRead && f.leadPullActive;
+    lo.pullActive = false;
+    Facts g;
+    fx::ReadLeadFacts(g, lo);
+    ok = ok && g.leadPullRead && !g.leadPullActive;
+    fx::LeadObs quiet; // no guard read: the pull strategy was not asked
+    Facts h;
+    fx::ReadLeadFacts(h, quiet);
+    ok = ok && !h.leadPullRead && !h.leadPullActive;
+    if (!ok)
+        failures.push_back("#1016: the lead's pull strategy state must reach Facts::leadPullRead / leadPullActive with the guard read");
+}
+
 void StandShotChecks(std::vector<std::string>& failures)
 {
     std::size_t const before = failures.size();
@@ -1885,6 +1907,7 @@ int main(int argc, char** argv)
     {
         std::vector<std::string> bad;
         DirectChecks(plan, bad);
+        LeadPullChecks(bad);
         StandShotChecks(bad);
         StandPullFillChecks(bad);
         for (std::string const& b : bad)
