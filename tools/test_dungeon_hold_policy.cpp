@@ -2005,6 +2005,30 @@ static void TestHoldSweepClockRestartsWhenAUnitArrives()
     CHECK(first >= 438 && first <= 445); // 240 s of no arrival after tick 200, not 240 s after the hold's start
 }
 
+// A unit that walks in and out of the read (a wave unit on the ramp's edge) restarts the sweep clock only the first time it is seen.
+static void TestHoldSweepClockIgnoresAUnitFlickeringInAndOut()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    int first = -1;
+    for (int i = 0; i < 600 && first < 0; ++i)
+    {
+        f.units = {Unit(7787, 25.0f, 0, true)};
+        if (i >= 100 && (i / 10) % 2 == 0)
+            f.units.push_back(Unit(7788, 26.0f, 0, true)); // in the read at 100-109, 120-129 ... out in between
+        for (UnitFact& u : f.units)
+            u.distLead = u.x;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    CHECK(first >= 338 && first <= 345); // 240 s after its first arrival at tick 100, not after its last return
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2052,6 +2076,7 @@ int main()
     TestHoldWalksBackBeforeRestingAfterAFight();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
+    TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();
     TestEscortHoldRestsBesideTheNpcOffThePoint();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;

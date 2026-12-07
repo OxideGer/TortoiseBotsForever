@@ -850,6 +850,7 @@ constexpr std::uint32_t kHoldSweepMs = 120000;
 // the tank 23 yd off the dais and the party died there). The sweep clock also starts again with every fight (Run::holdSweepMs):
 // a wave still being fought is no straggler.
 constexpr float kHoldSweepReachYd = 8.0f;
+constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold remembers having seen (Run::holdSweepGuids)
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
@@ -4209,7 +4210,7 @@ struct Run
     std::uint32_t eventIdleMs = 0; // out of a fight with an awake event unit standing
     std::uint32_t holdSweepMs = 0; // a data hold with entries: how long its data has stood still (kHoldSweepMs: a unit beyond the radius is then pulled)
     long long holdSweepData = -1;  // ... and the data it stood still at
-    std::vector<std::uint64_t> holdSweepGuids; // ... and the units the read listed on the last tick (a new one starts the clock again)
+    std::vector<std::uint64_t> holdSweepGuids; // ... and every unit the read listed in this hold (kHoldSweepGuidCap; a new one starts the clock again)
     std::uint32_t eventUp = 0, eventDown = 0, eventTotal = 0; // the event's units now: awake, dead, all seen
     // Run-wide counts for the report.
     std::uint32_t wipes = 0;     // the whole party dead, counted once each time
@@ -24414,15 +24415,18 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     {
         // The data hold's units are read out to kHoldReadYd (HoldReadRadius): the idle pull takes only a unit inside the radius.
         // A unit beyond it waits for the sweep: kHoldSweepMs with the data unchanged (it starts again when the data rises).
-        // A unit the last tick's read did not list (a wave group coming up the ramp: the roster grows while the data stays flat,
+        // A unit this hold's read never listed before (a wave group coming up the ramp: the roster grows while the data stays flat,
         // zf-7 1 of 3 to 5 of 19 at data 3) is an arrival, not a straggler: the clock starts again with it.
         bool arrival = false;
         for (const UnitFact& u : f.units)
             if (std::find(r.holdSweepGuids.begin(), r.holdSweepGuids.end(), u.guid) == r.holdSweepGuids.end())
                 arrival = true;
-        r.holdSweepGuids.clear();
+        // The roster is every unit seen in this hold (bounded), not last tick's list: a unit walking in and out of the read starts
+        // the clock only the first time it is seen.
         for (const UnitFact& u : f.units)
-            r.holdSweepGuids.push_back(u.guid);
+            if (r.holdSweepGuids.size() < kHoldSweepGuidCap &&
+                std::find(r.holdSweepGuids.begin(), r.holdSweepGuids.end(), u.guid) == r.holdSweepGuids.end())
+                r.holdSweepGuids.push_back(u.guid);
         if (f.eventData != r.holdSweepData || arrival)
         {
             r.holdSweepData = f.eventData;
