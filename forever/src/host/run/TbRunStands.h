@@ -5,6 +5,7 @@
 
 #include "Define.h"
 
+#include <string>
 #include <vector>
 
 namespace ai { struct PlanStep; }
@@ -15,6 +16,7 @@ namespace DungeonRun
 {
 struct PathPoint;
 struct StandHostile;
+struct UnitFact;
 struct Run;
 }
 namespace run

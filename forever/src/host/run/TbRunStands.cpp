@@ -144,6 +144,7 @@ static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::v
 // path that stops short of it is no way there), dry all the way, with its length and corners. One reading for the search and the re-check.
 static void ReadLosPath(Player* lead, Map* map, DungeonRun::LosCandidate& c, uint32* queries)
 {
+    using namespace DungeonRun;
     PathGenerator path(lead);
     if (queries)
         ++*queries;
