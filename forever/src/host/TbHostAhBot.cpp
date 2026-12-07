@@ -860,8 +860,8 @@ void DisposeJournalItems(TbCharStore::BuyoutRecord const& record, bool dropJourn
 bool StartBid(State& state, AuctionHouseObject* house, std::uint32_t houseId, std::uint32_t auctionId,
     AuctionPosting* posting, ObjectGuid const& buyer, std::uint32_t amount)
 {
-    if (posting->BidAmount != 0 && posting->Bidder.IsEmpty())
-        return true;  // an inconsistent listing is not overbid
+    if (!tbhost::ahbot::BidStateBiddable(posting->BidAmount, posting->MinBid, !posting->Bidder.IsEmpty()))
+        return true;
     // A bidder without a character cache entry can never be paid: the listing waits instead of losing a refund.
     if (!posting->Bidder.IsEmpty() && !sCharacterCache->HasCharacterCacheEntry(posting->Bidder))
         return true;

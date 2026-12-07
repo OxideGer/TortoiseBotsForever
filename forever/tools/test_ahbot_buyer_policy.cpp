@@ -240,6 +240,20 @@ int main()
         CHECK(!BidRefusedByConfig(minimumTooHigh, true));
     }
 
+    // A fresh player listing carries its minimum as the amount with no bidder: the first bid goes on top of it. The
+    // amount is the outbid base, so the rule bids minimum + increment, as the core's own bid handler asks.
+    {
+        CHECK(BidStateBiddable(/*bidAmount*/ 100, /*minBid*/ 100, /*hasBidder*/ false));
+        CHECK(BidStateBiddable(0, 100, false));
+        CHECK(BidStateBiddable(150, 100, true));
+        CHECK(!BidStateBiddable(150, 100, false));
+
+        ai::AhBotBuyEval const firstBid = ai::EvaluateAhBotBuyerCandidate(
+            0, /*currentBid*/ 100, /*startbid*/ 100, /*outbidIncrement*/ 5, 1000, 1, 0, false, true);
+        CHECK(firstBid.action == ai::AhBotBuyDecision::Bid);
+        CHECK(firstBid.amount == 105);
+    }
+
     // The vendor guard: an item the pool's vendor set holds is not bought or bid above its vendor sell price.
     {
         ai::AhBotBuyEval const overVendor = ai::EvaluateAhBotBuyerCandidate(

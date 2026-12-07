@@ -463,6 +463,14 @@ inline bool BidRefusedByConfig(ai::AhBotBuyEval const& eval, bool bidAgainstPlay
     return eval.action == ai::AhBotBuyDecision::Bid && !bidAgainstPlayers;
 }
 
+// Whether a bid may target the listing's current bid state. The core posts a player listing with its amount already
+// set to the minimum bid and no bidder; that is a fresh listing, and the first bid goes on top of it. An amount
+// without a bidder that differs from the minimum has nobody to refund, so it is left alone.
+inline bool BidStateBiddable(std::uint64_t bidAmount, std::uint64_t minBid, bool hasBidder)
+{
+    return hasBidder || bidAmount == 0 || bidAmount == minBid;
+}
+
 // The `BuyCandidatesPerBuyCycle` "a-b" range as one count, from one roll in [0, max-min].
 inline std::uint32_t PickCount(ai::AhBotCycleRange const& range, std::uint32_t roll)
 {
