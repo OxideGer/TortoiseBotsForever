@@ -55,7 +55,13 @@ class PriestDispelPriorityTest(unittest.TestCase):
 
     def test_healer_cure_exempt_from_threat_veto(self):
         text = (ROOT / "ai/playerbot/strategy/generic/ThreatStrategy.cpp").read_text()
-        self.assertRegex(text, r"ThreatCapExempt\(heal, cure, [^)]*IsHeal\(bot\)")
+        self.assertIn("ThreatCapCureExempt(bot, heal, cure)", text)
+        self.assertIn("ThreatCapCureExempt(bot, dynamic_cast<CastHealingSpellAction*>(action) != nullptr, resetCure)", text)
+        # the role is read lazily and cached: no bare IsHeal(bot) in either threat check, only inside the cached helper
+        self.assertNotIn("cure && PlayerbotAI::IsHeal(bot)", text)
+        self.assertNotIn("resetCure && PlayerbotAI::IsHeal(bot)", text)
+        self.assertEqual(text.count("bool const healer = PlayerbotAI::IsHeal(bot);"), 1)
+        self.assertIn("cure && !key && !heal && BotIsHealerCached(bot)", text)
         policy = (ROOT / "ai/playerbot/ThreatCapPolicy.h").read_text()
         self.assertIn("partyCure && (cureIgnoresThreat || healerBot)", policy)
 
