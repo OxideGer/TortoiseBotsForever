@@ -2691,13 +2691,17 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 seen.push_back(o);
             }
             // The other patrol's lap (the hold on it is two laps, #1028) is read for the patrols FillStandPatrols keeps only.
-            fx::FillStandPatrols(f, rec.run, row->z, seen, [&c](std::uint64_t handle) -> std::uint32_t
+            auto const lapOf = [&c](std::uint64_t handle) -> std::uint32_t
             {
                 ObjectGuid guid;
                 if (!handle || !c.state || !c.state->handles.Resolve(handle, guid))
                     return 0;
                 return PatrolLapMs(c.state, ObjectAccessor::GetCreature(*c.lead, guid));
-            });
+            };
+            fx::FillStandPatrols(f, rec.run, row->z, seen, lapOf);
+            // The away formation's known unit (StandPullAwayWait waits for its lap, not the fixed two loops, #1028).
+            if (f.packNearestLeft.guid && f.packNearestLeft.formation)
+                f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);

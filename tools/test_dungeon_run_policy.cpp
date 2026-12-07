@@ -39443,6 +39443,104 @@ static void TestNoWalkRowPausesWhereAPlainRowSkips()
     }
 }
 
+// #1028 (review round): (a) the away formation's wait is its known unit's lap, not the fixed two loops; (b) a blocker's
+// bounded hold that ends on the very tick the gate's ceiling does still sends the stand shot; (c) an unseen row's active
+// straggler try is served across the ceiling a long lap raised, never cut by the approach.
+static void TestLongLapReviewCases()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    // (a) The own formation alive out of sight, its known unit's lap 700 s (wait 850 s): no pull at 180 s, the pull at 850 s.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.standPullPlainFallback = true;
+        f.packClearRepulls = 3;
+        f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        f.packNearestLeft.x = -12236.3f;
+        f.packNearestLeft.y = -1487.0f;
+        f.packNearestLeft.cycleMs = 700000;
+        f.standPullOwnAlive = {100};
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < 2 * kStandPullWaitMs)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 68" && r.state == State::Running);
+        CHECK(ms >= 850000 && ms <= 850000 + 2 * kTickMs); // the lap wait, not 180 s
+        CHECK(StandPullCapMs(r) == 850000);
+        // The same unit with no lap read: the fixed 180 s, as before.
+        Run q = Start(&plan, 1);
+        Facts g = f;
+        g.packNearestLeft.cycleMs = 0;
+        order.clear();
+        ms = 0;
+        while (order.empty() && q.state == State::Running && q.step == 1 && ms < kStandPullWaitMs)
+        {
+            order = Tick(q, g);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 68" && ms == 2 * kPatrolPullCycleMs + kTickMs);
+    }
+    // (b) A blocker whose two laps are 600 s (its lap read 500 s) holds an in-shot unit: the stand shot goes out on the tick the
+    // blocker's wait and the gate's ceiling end together (an unflagged row, and a no-walk row: neither pauses nor falls back).
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan p2 = PatrolPullPlan();
+        if (k)
+            p2.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&p2, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        f.leadShotYd = 30.0f;
+        f.units.front().formation = 0;
+        UnitFact lane = PatrolUnit(30, 10471, 18.0f, 0);
+        lane.y = f.leadY - 18.0f;
+        lane.x = f.leadX;
+        lane.cycleMs = 500000;
+        f.standPatrols = {lane};
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < 2 * kStandPullWaitMs)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 9" && r.state == State::Running);
+        CHECK(ms <= kStandPullWaitMs + kTickMs);
+    }
+    // (c) The long-lap straggler try on an UNSEEN pack point: served across the ceiling, no approach movement.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(40.0f);
+        f.seen = false;
+        f.stragglerPull = true;
+        f.leadIsTank = true;
+        f.units.front().entry = 11368;
+        f.units.front().cycleMs = 900000;
+        f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ},
+            ai::ApproachPoint{-12220.0f, -1480.0f, kPatrolPullFloorZ}};
+        f.standPatrols = {f.units.front()};
+        for (int i = 0; i < 1089; ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Running);
+        Tick(r, f);
+        CHECK(r.stragglerPathWanted == 9 && r.standPullMs == 1090000);
+        StragglerWayClear(f, 9, "Tanky");
+        std::string const order = Tick(r, f);
+        CHECK(order == "move -12240.0 -1490.0 130.9");
+        f.leadX = -12240.0f; // the tank walked off the stand: still the try, no approach hop
+        f.leadY = -1490.0f;
+        CHECK(Tick(r, f).compare(0, 4, "hop ") != 0 && r.state != State::Paused);
+    }
+}
+
 // #943, Forever (StragglerPull=0, StandClearance off): Scholomance's first room. The pack's unit is in shot (22 yd, in sight)
 // while the lane patroller 10471 (another entry, Facts::standPatrols now filled on Forever) walks 18 yd from the lead
 // bot. The pull holds while it is there and goes out from the stand once it walks off. If it never walks off, the row
@@ -60523,6 +60621,7 @@ int main()
     TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
     TestPatrolWaitIsTheLapReadFromThePath();
     TestStandPullPausesInsteadOfAPlainPull();
+    TestLongLapReviewCases();
     TestStragglerPullAfterALongLapWaitIsServed();
     TestNoWalkRowPausesWhereAPlainRowSkips();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();

@@ -67,8 +67,10 @@ class PatrolLapGlue(unittest.TestCase):
         # ... and the other patrols' scan (FillStandPatrols' read)
         scan = block(self.glue, "fx::StandPatrolObs o;", "seen.push_back(o);")
         self.assertNotIn("PatrolLapMs", scan)  # the lap is read for the kept patrols only, not for every creature scanned
-        fill = block(self.glue, "fx::FillStandPatrols(f, rec.run, row->z, seen,", "fx::AnswerShotStandUnread")
+        fill = block(self.glue, "auto const lapOf = [&c]", "fx::AnswerShotStandUnread")
         self.assertIn("PatrolLapMs(c.state, ObjectAccessor::GetCreature(*c.lead, guid))", fill)
+        # the away formation's known unit (StandPullAwayWait's wait) carries the lap too
+        self.assertIn("f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);", fill)
         pure = repo("forever/src/host/run/TbRunFactsPure.h")
         self.assertIn("u.cycleMs = o.cycleMs;", block(pure, "inline std::size_t FillStandPullUnits(", "// ---- the stand pull's other patrols"))
         self.assertIn("u.cycleMs = lapOf ? lapOf(o->handle) : 0;", block(pure, "inline std::size_t FillStandPatrols(", "// ---- a stand-pull pull row's own formations"))

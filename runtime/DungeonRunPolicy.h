@@ -21942,13 +21942,19 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             boss = boss || PlanBossEntry(r, entry);
     boss = boss || (known && PlanBossEntry(r, known->entry));
     bool const bounded = !f.stragglerPull && !boss;
-    std::uint32_t const waitMs = bounded ? std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs) : kStandPullWaitMs;
+    // The wait is the known unit's lap when the host read it (UnitFact::cycleMs: one lap with its margin, as a patroller in the
+    // gate is waited for, #1028), else two loops of the fixed 90 s. Beyond the gate's 600 s it raises the step's ceiling too.
+    std::uint32_t const waitMs = !bounded ? kStandPullWaitMs
+        : known && known->cycleMs        ? PatrolCycleWaitMs(*known, s)
+                                         : std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
+    if (bounded && known && known->cycleMs && waitMs > r.standPullCapMs)
+        r.standPullCapMs = waitMs;
     bool const pullOut = bounded && known && order;
     // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
     // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
     // two loops with straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules
     // decide as before (no second pause).
-    if (r.standPullMs >= kStandPullWaitMs && !pullOut)
+    if (r.standPullMs >= StandPullCapMs(r) && !pullOut)
     {
         if (!knownOther || r.standPullAwayExtraMs >= waitMs)
         {
@@ -21968,10 +21974,10 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     if (!pullOut || r.standPullMs < waitMs)
     {
         r.standPullMs += dt;
-        if (!pullOut && r.standPullMs >= kStandPullWaitMs)
+        if (!pullOut && r.standPullMs >= StandPullCapMs(r))
         {
             Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive but did not come within sight of the stand in " +
-                std::to_string(kStandPullWaitMs / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
+                std::to_string(StandPullCapMs(r) / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             return true;
         }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
@@ -22384,7 +22390,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
         // (the wait is not reset, so a pull that does not start the fight runs into the gate's own 600 s, which turns
         // the gate off: a plain pull, never a pause).
-        if (elapsedMs < waitMs + dt)
+        // A tick that also spends the gate's ceiling (the blocker's two laps are 600 s, the ceiling's floor) has no next tick for the
+        // shot: the head of the gate would treat it as spent. The shot goes out on this very tick then.
+        if (elapsedMs < waitMs + dt && r.standPullMs < StandPullCapMs(r))
         {
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             r.note = "patrol pull: " + what + " is in shot; patrol " + std::to_string(other->entry) + " " +
@@ -23207,10 +23215,16 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
             for (const UnitFact& u : *list)
                 noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
-    if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat &&
-        (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue))
-        if (const PlanStep* st = StandPullStand(r, s))
-            unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
+    if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat)
+    {
+        // An active straggler try goes on (the tank walks off the stand to the patrol's loop point, so the distance says
+        // nothing): it is served by the gate below, never cut by the approach (#1028).
+        if (r.stragglerGuid)
+            unseenAtStand = true;
+        else if (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue)
+            if (const PlanStep* st = StandPullStand(r, s))
+                unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
+    }
     if (!f.seen && !unseenAtStand)
     {
         ApproachHop(r, f, s, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack");
