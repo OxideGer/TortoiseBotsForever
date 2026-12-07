@@ -190,6 +190,121 @@ static void TestDryLandingIsCharged()
     CHECK(s.apexZ == 31.0f);
 }
 
+// ---- #1027: a bot landing in the air over a drop is grounded ----------------------------------------------------------------
+
+static kb::Landing OwnLanding(float z)
+{
+    kb::Landing l;
+    l.ownLanding = true;
+    l.z = z;
+    return l;
+}
+
+static kb::Floors MapOnly(float floorZ)
+{
+    kb::Floors f;
+    f.mapFloorFound = true;
+    f.mapFloorZ = floorZ;
+    return f;
+}
+
+static bool NoHazard(float) { return false; }
+
+// The Dire Maul West case: landed at z 5.03, the floor at -3.4: dropped there.
+static void TestDireMaulHangIsGrounded()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.03f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    CHECK(g.groundZ < -3.3f && g.groundZ > -3.5f);
+}
+
+// The navmesh probe wins over a lower map floor (a deck over terrain), at any depth.
+static void TestProbeFloorWinsOverMapFloor()
+{
+    kb::Floors f = MapOnly(-80.0f);
+    f.probeFound = true;
+    f.probeZ = -3.4f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ > -3.5f);
+}
+
+// A map-only floor deeper than the jump limit is a deck over terrain, not a landing: the bot stays.
+static void TestDeepMapOnlyFloorIsNotALanding()
+{
+    kb::Floors f = MapOnly(-100.0f);
+    kb::Landing l = OwnLanding(5.0f);
+    l.jumpHeightLimit = 60.0f;
+    kb::GroundStep g = kb::DecideGround(l, [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::OnFloor);
+}
+
+// At or under kGroundAboveYd above the floor, and no floor at all: nothing to do.
+static void TestNearFloorOrNoFloorStays()
+{
+    kb::Floors near = MapOnly(2.5f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return near; }, NoHazard).why == kb::Ground::OnFloor);
+    kb::Floors edge = MapOnly(5.0f - kb::kGroundAboveYd);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return edge; }, NoHazard).why == kb::Ground::OnFloor);
+    kb::Floors just = MapOnly(5.0f - kb::kGroundAboveYd - 0.1f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return just; }, NoHazard).why == kb::Ground::Drop);
+    kb::Floors none;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return none; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
+// Every guard refuses without reading a floor.
+static void TestGuardsRefuseBeforeAnyTerrainRead()
+{
+    int reads = 0;
+    auto read = [&] { ++reads; return MapOnly(-3.4f); };
+    kb::Landing l;
+    l = OwnLanding(5.0f); l.ownLanding = false;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::NotThisFlight);
+    l = OwnLanding(5.0f); l.inWater = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Water);
+    l = OwnLanding(5.0f); l.onTransport = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Transport);
+    l = OwnLanding(5.0f); l.onTaxi = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::TaxiFlight);
+    l = OwnLanding(5.0f); l.alive = false;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Dead);
+    l = OwnLanding(5.0f); l.fromGroundFall = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::AlreadyFell);
+    CHECK(reads == 0);
+}
+
+// Never dropped into magma or slime.
+static void TestHazardAtTheFloorRefuses()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    float asked = 0.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, [&](float z) { asked = z; return true; });
+    CHECK(g.why == kb::Ground::Hazard);
+    CHECK(asked < -3.3f && asked > -3.5f);
+}
+
+// A whole knockback: Start, Flying, Land (grounding), then the fall's own flight lands on the floor with the apex carried by
+// the caller and is not grounded again.
+static void TestKnockbackThenFallLandsOnce()
+{
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Observe(state, Air(1, 429, 12.0f, 10.0f, 8.0f, 1300, 400), Dry);
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land && land.chargesFall);
+    kb::Floors f = MapOnly(-3.4f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(land.landZ), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    // The fall: a new flight in the same spot, ending on the floor, charged from the first flight's apex.
+    kb::Step start = kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);
+    CHECK(start.kind == kb::Kind::Start);
+    kb::Step down = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, -3.4f, 2500), Dry);
+    CHECK(down.kind == kb::Kind::Land && down.chargesFall);
+    kb::Landing second = OwnLanding(down.landZ);
+    second.fromGroundFall = true;
+    CHECK(kb::DecideGround(second, [&] { return f; }, NoHazard).why == kb::Ground::AlreadyFell);
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -202,6 +317,13 @@ int main()
     TestTeleportMidFlightIsNotLanded();
     TestWaterLandingIsNotCharged();
     TestDryLandingIsCharged();
+    TestDireMaulHangIsGrounded();
+    TestProbeFloorWinsOverMapFloor();
+    TestDeepMapOnlyFloorIsNotALanding();
+    TestNearFloorOrNoFloorStays();
+    TestGuardsRefuseBeforeAnyTerrainRead();
+    TestHazardAtTheFloorRefuses();
+    TestKnockbackThenFallLandsOnce();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -89,6 +89,54 @@ def check_watcher(thrown, compat):
         raise AssertionError("the apex is set after the fall is calculated")
 
 
+def check_ground(pure, thrown, brain, brain_h):
+    """#1027: a knockback landing in the air over a drop is grounded by a real fall, never chained, bots only."""
+    if "if (l.z - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }" not in pure:
+        raise AssertionError("the drop test is not 'more than kGroundAboveYd above the floor'")
+    if "constexpr float kGroundAboveYd = 3.0f;" not in pure:
+        raise AssertionError("the grounding threshold is not ~3 yd")
+    if "ai::TeleportLandingPolicy::TeleportLandingZ(l.z, f.probeFound, f.probeZ," not in pure:
+        raise AssertionError("the floor is not the teleport landing's rule (probe, map floor, jump limit)")
+    for guard in ("if (l.fromGroundFall)", "if (!l.ownLanding)", "if (l.inWater)", "if (l.onTransport)", "if (l.onTaxi)",
+                  "if (!l.alive)", "if (hazardAt(floorZ))"):
+        if guard not in pure:
+            raise AssertionError("DecideGround misses the guard " + guard)
+    if pure.index("if (!l.alive)") > pure.index("Floors const f = readFloors();"):
+        raise AssertionError("a terrain read is taken before the cheap guards")
+    land = thrown[thrown.index("case Kind::Land:"):thrown.index("case Kind::None:")]
+    if "kb::DecideGround(landing," not in land:
+        raise AssertionError("the land path does not ask DecideGround")
+    if land.index("kb::DecideGround(landing,") > land.index("record.falldmg = step.chargesFall ? ChargeFall("):
+        raise AssertionError("the landing is charged before the grounding decision")
+    for needle in ("landing.ownLanding = step.chargesFall;", "landing.fromGroundFall = record.groundFall;",
+                   "landing.onTransport = bot->GetTransport() != nullptr;", "landing.onTaxi = bot->IsInFlight();",
+                   "GroundBot(bot, ground.groundZ, step.apexZ, snapDamage)", "thrown: grounded {} from z {:.1f} to z {:.1f}",
+                   "record.groundFall = true;", "record.groundFall = false;"):
+        if needle not in land:
+            raise AssertionError("the land path misses " + needle)
+    if "kb::Floors ReadFloors(Player* bot)" not in thrown or "engine::NavFloorUnder(bot, floors.probeZ)" not in thrown:
+        raise AssertionError("the floors are not the map height and the navmesh probe")
+    if "MAX_FALL_DISTANCE" not in thrown:
+        raise AssertionError("the map floor search is not unbounded below the feet")
+    if "MAP_LIQUID" in thrown or "map_liquidHeaderTypeFlags::Magma" not in thrown or "map_liquidHeaderTypeFlags::Slime" not in thrown:
+        raise AssertionError("the hazard check does not read magma and slime")
+    ground = thrown[thrown.index("bool GroundBot("):thrown.index("Player* BotByName(")]
+    for needle in ("LaunchMoveSpline(", "init.SetFall();", "MOTION_PRIORITY_HIGHEST", "bot->UpdatePosition(", "ChargeFall(bot, apexZ)"):
+        if needle not in ground:
+            raise AssertionError("GroundBot misses " + needle)
+    start = thrown[thrown.index("case Kind::Start:"):thrown.index("case Kind::Flying:")]
+    if "if (record.groundFall)" not in start or "std::max(record.flight.apexZ, record.groundApexZ)" not in start:
+        raise AssertionError("the grounding fall does not count from the knockback's apex")
+    if "bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h:
+        raise AssertionError("TbEngineBrain.h does not declare the floor probe")
+    if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain:
+        raise AssertionError("the OFF build has no NavFloorUnder stub")
+    probe = brain[brain.index("bool NavFloorUnder(Player* bot, float& z)\n{"):]
+    probe = probe[:probe.index("\n}\n")]
+    if "kFeetProbeDepth" not in probe or "ClosestCorrectPoint(" not in probe or "std::min(feet.getZ(), bot->GetPositionZ())" not in probe:
+        raise AssertionError("NavFloorUnder is not the jump landing's feet probe")
+
+
 def check_engine(brain, ai_h, brain_h):
     stub = brain[brain.index("#else   // not built with the slice"):]
     if "void NoteThrown(Brain*, uint32, bool) {}" not in stub:
@@ -186,6 +234,20 @@ def mutation_proofs():
         ("watcher charge rule", lambda: check_watcher(
             THROWN.replace("step.chargesFall ? ChargeFall(bot, step.apexZ) : 0",
                            "ChargeFall(bot, step.apexZ)"), KB_COMPAT)),
+        ("ground: threshold", lambda: check_ground(
+            PURE.replace("if (l.z - floorZ <= kGroundAboveYd)", "if (l.z - floorZ <= 0.0f)"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: not asked at the land", lambda: check_ground(
+            PURE, THROWN.replace("kb::DecideGround(landing,", "kb::NotDecideGround(landing,"), BRAIN, BRAIN_H)),
+        ("ground: chain guard", lambda: check_ground(
+            PURE, THROWN.replace("landing.fromGroundFall = record.groundFall;", ""), BRAIN, BRAIN_H)),
+        ("ground: hazard guard", lambda: check_ground(
+            PURE.replace("if (hazardAt(floorZ))", "if (false)"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: transport guard", lambda: check_ground(
+            PURE.replace("if (l.onTransport)", "if (false)"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: no navmesh floor", lambda: check_ground(
+            PURE, THROWN.replace("engine::NavFloorUnder(bot, floors.probeZ)", "false"), BRAIN, BRAIN_H)),
+        ("ground: not a fall", lambda: check_ground(
+            PURE, THROWN.replace("init.SetFall();", ""), BRAIN, BRAIN_H)),
         ("watch before master-away", lambda: check_wiring(moved, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
         ("host stop in flight", lambda: check_wiring(
             MGR.replace("engine::InFlight(bot.brain.get())", "true"), SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
@@ -205,6 +267,12 @@ class KbWiring(unittest.TestCase):
 
     def test_watcher(self):
         check_watcher(THROWN, KB_COMPAT)
+
+    def test_ground(self):
+        check_ground(PURE, THROWN, BRAIN, BRAIN_H)
+        for name in ("TestDireMaulHangIsGrounded", "TestGuardsRefuseBeforeAnyTerrainRead", "TestHazardAtTheFloorRefuses",
+                     "TestKnockbackThenFallLandsOnce"):
+            self.assertIn(name, PURE_TEST)
 
     def test_engine(self):
         check_engine(BRAIN, AI_H, BRAIN_H)

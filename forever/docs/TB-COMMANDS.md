@@ -885,6 +885,12 @@ backwards: the core moves it server-side (a bot has no client to answer `SMSG_MO
 (no engine `StopMoving`, no cast) and applies the core's own fall damage from the flight's highest point. `.tb speed` calls
 `Unit::SetSpeedRate`; it shows in the bot's state as `runrate=`.
 
+A knockback spline ends in the air at the height the bot was thrown from, and a bot has no client to fall to the floor (#1027). When
+the flight ends more than 3 yd above the floor (the higher of the map floor and the navmesh floor under the feet; a map-only floor only
+within `AiPlayerbot.JumpHeightLimit`), the host drops the bot with the core's falling spline and charges the fall from the knockback's
+highest point when it lands; the log says `thrown: grounded <bot> from z A to z B`. A bot in water, on a transport, on a flight path,
+dead, or above magma or slime is left alone, and the fall is never grounded a second time.
+
 Both print one `TortoiseBots:` line. The state record's new keys (appended after the P11 keys):
 `thrown=<flights seen>` `falldmg=<health the last landing cost>` `runrate=<run speed rate, two decimals>`.
 

@@ -10,7 +10,14 @@
 // A flight that ends somewhere else is not a landing (a `.tb tele`, a summon, a host catch-up to another map moves
 // the bot mid-flight): the core would charge the fall from the old apex at the new spot, possibly across maps.
 // A landing in liquid is a swim start on a client, not CMSG_MOVE_FALL_LAND, so it is not charged either.
+//
+// #1027: a knockback spline ends where its horizontal run ends, at the height the bot was thrown from. A player's client
+// then falls to the floor and reports it; a bot has no client, so it stayed in the air over a drop (Dire Maul West: z 5.0
+// over a floor at -3.4). DecideGround answers, from the landing point and the floors read there, whether the bot is to be
+// dropped to the floor and to which z.
 #pragma once
+
+#include "runtime/policy/movement/TeleportLandingPolicy.h"
 
 #include <cstdint>
 
@@ -125,6 +132,77 @@ inline Step Observe(State& state, Sample const& s, InWater&& inWater)
         step.chargesFall = whereTheFlightWas && !inWater();
     }
     return step;
+}
+
+// A bot landing more than this above the floor is grounded (the issue's ~3 yd): a step, a ledge lip or a slope is not a drop.
+constexpr float kGroundAboveYd = 3.0f;
+
+// Why a landing was or was not grounded; the log line and the tests name it.
+enum class Ground : uint8_t
+{
+    Drop,           // more than kGroundAboveYd above the floor: fall to groundZ
+    OnFloor,        // within kGroundAboveYd of the floor, or no floor below it
+    NotThisFlight,  // the flight ended elsewhere (teleport, another map) or in liquid: not a knockback landing
+    Water,          // the bot is in water
+    Transport,      // aboard a transport (its floor is the deck)
+    TaxiFlight,     // on a flight path
+    Dead,           // a corpse hanging is no stalled fight
+    Hazard,         // the floor below is magma or slime: never dropped into it
+    AlreadyFell     // the flight that just ended was this fix's own fall: never chain a second one
+};
+
+// What the host reads below a landing. DecideGround asks for it only after every cheap guard has passed, so a landing
+// that is refused costs no terrain read.
+struct Floors
+{
+    bool probeFound = false;      // a walkable navmesh polygon at or under the feet
+    float probeZ = 0.0f;
+    bool mapFloorFound = false;   // the map's height lookup answered below the feet
+    float mapFloorZ = 0.0f;
+};
+
+struct Landing
+{
+    bool ownLanding = false;     // Step::chargesFall: the flight's own landing, dry
+    bool inWater = false;
+    bool onTransport = false;
+    bool onTaxi = false;
+    bool alive = true;
+    bool fromGroundFall = false;  // this flight was the fix's own fall
+    float z = 0.0f;               // where the flight ended
+    float jumpHeightLimit = 60.0f;
+};
+
+struct GroundStep
+{
+    Ground why = Ground::OnFloor;
+    float groundZ = 0.0f;         // Drop only: the floor to fall to
+};
+
+// `readFloors()` (a Floors) is called once, and `hazardAt(floorZ)` (bool: magma or slime at the chosen floor) once, both only
+// after every cheap guard has passed.
+template <class ReadFloors, class ReadHazard>
+inline GroundStep DecideGround(Landing const& l, ReadFloors&& readFloors, ReadHazard&& hazardAt)
+{
+    GroundStep out;
+    if (l.fromGroundFall) { out.why = Ground::AlreadyFell; return out; }
+    if (!l.ownLanding)   { out.why = Ground::NotThisFlight; return out; }
+    if (l.inWater)        { out.why = Ground::Water; return out; }
+    if (l.onTransport)    { out.why = Ground::Transport; return out; }
+    if (l.onTaxi)         { out.why = Ground::TaxiFlight; return out; }
+    if (!l.alive)         { out.why = Ground::Dead; return out; }
+
+    Floors const f = readFloors();
+    // The teleport landing's own floor rule (the higher of the navmesh probe and the map floor; a map-only floor only
+    // within the jump limit, so a deck over a deeper terrain is never dropped through). It answers the landing z itself
+    // when there is no floor to fall to.
+    float const floorZ = ai::TeleportLandingPolicy::TeleportLandingZ(l.z, f.probeFound, f.probeZ,
+        f.mapFloorFound ? f.mapFloorZ : l.z, l.jumpHeightLimit);
+    if (l.z - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }
+    if (hazardAt(floorZ))  { out.why = Ground::Hazard; return out; }
+    out.why = Ground::Drop;
+    out.groundZ = floorZ;
+    return out;
 }
 }
 }

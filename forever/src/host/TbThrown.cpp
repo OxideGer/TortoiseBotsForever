@@ -7,11 +7,13 @@
 #include "TbBotMgr.h"
 
 #include "CharacterCache.h"
+#include "GridDefines.h"
 #include "Log.h"
 #include "Chat.h"
 #include "Map.h"
 #include "MotionMaster.h"
 #include "MoveSpline.h"
+#include "MoveSplineInit.h"
 #include "Player.h"
 #include "Timer.h"
 #include "Unit.h"
@@ -31,6 +33,10 @@ struct Record
     State flight;
     uint32 thrown = 0;
     uint32 falldmg = 0;
+    // #1027: the bot is falling from a knockback's landing to the floor. The fall is a flight of its own: it is not counted as
+    // a thrown, it charges the fall from the knockback's apex, and its landing is never grounded again (no chain).
+    bool groundFall = false;
+    float groundApexZ = 0.0f;
 };
 
 std::map<ObjectGuid, Record>& Records()
@@ -65,6 +71,54 @@ bool InWaterAt(Player* bot)
         return false;
     ZLiquidStatus const status = map->GetLiquidStatus(bot->GetPhaseShift(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
     return (status & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER)) != 0;
+}
+
+// Magma or slime at the floor point: a bot is never dropped into damaging liquid. Asked only for a landing that would be grounded.
+bool DamagingLiquidAt(Player* bot, float x, float y, float z)
+{
+    Map* map = bot->FindMap();
+    if (!map)
+        return false;
+    LiquidData data;
+    ZLiquidStatus const status = map->GetLiquidStatus(bot->GetPhaseShift(), x, y, z, {}, &data);
+    if ((status & (LIQUID_MAP_IN_WATER | LIQUID_MAP_UNDER_WATER | LIQUID_MAP_WATER_WALK)) == 0)
+        return false;
+    return data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) || data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Slime);
+}
+
+// The floors below the landing point: the map's height lookup (static terrain, WMO and objects, searching down from the feet) and
+// the engine's navmesh probe (a walkable polygon at or under the feet; false without the engine).
+kb::Floors ReadFloors(Player* bot)
+{
+    kb::Floors floors;
+    float const mapZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), true, MAX_FALL_DISTANCE);
+    if (mapZ > INVALID_HEIGHT)
+    {
+        floors.mapFloorFound = true;
+        floors.mapFloorZ = mapZ;
+    }
+    floors.probeFound = engine::NavFloorUnder(bot, floors.probeZ);
+    return floors;
+}
+
+// Drop the bot from where its knockback ended to `floorZ`: a real fall (the core's falling spline, the same one MoveFall launches
+// for a creature) so a bystander sees it fall and the landing charges the fall damage from the apex. When no spline starts, the bot
+// is put on the floor at once and charged there. True when it was a spline.
+bool GroundBot(Player* bot, float floorZ, float apexZ, uint32& snapDamage)
+{
+    float const x = bot->GetPositionX();
+    float const y = bot->GetPositionY();
+    float const hover = bot->GetHoverOffset();
+    bot->GetMotionMaster()->LaunchMoveSpline([x, y, floorZ, hover](Movement::MoveSplineInit& init)
+    {
+        init.MoveTo(x, y, floorZ + hover, false);
+        init.SetFall();
+    }, 0, MOTION_PRIORITY_HIGHEST, EFFECT_MOTION_TYPE);
+    if (bot->movespline && !bot->movespline->Finalized())
+        return true;
+    bot->UpdatePosition(x, y, floorZ + hover, bot->GetOrientation(), false);
+    snapDamage = ChargeFall(bot, apexZ);
+    return false;
 }
 
 Player* BotByName(ChatHandler* handler, std::string const& name)
@@ -106,7 +160,10 @@ void Update(Player* bot, engine::Brain* brain)
     switch (step.kind)
     {
         case Kind::Start:
-            ++record.thrown;
+            if (record.groundFall)
+                record.flight.apexZ = std::max(record.flight.apexZ, record.groundApexZ);   // the fall counts from the knockback's apex
+            else
+                ++record.thrown;
             if (brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, true);
             break;
@@ -116,12 +173,44 @@ void Update(Player* bot, engine::Brain* brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, false);
             break;
         case Kind::Land:
+        {
             // Not charged when the flight ended somewhere else (a teleport mid-flight) or in liquid: what the core would
             // charge there is a fall the bot did not take.
+            kb::Landing landing;
+            landing.ownLanding = step.chargesFall;
+            landing.inWater = InWaterAt(bot);
+            landing.onTransport = bot->GetTransport() != nullptr;
+            landing.onTaxi = bot->IsInFlight();
+            landing.alive = bot->IsAlive();
+            landing.fromGroundFall = record.groundFall;
+            landing.z = step.landZ;
+            landing.jumpHeightLimit = engine::JumpHeightLimit();
+            float const x = bot->GetPositionX();
+            float const y = bot->GetPositionY();
+            kb::GroundStep const ground = kb::DecideGround(landing, [bot] { return ReadFloors(bot); },
+                [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
+            if (ground.why == kb::Ground::Drop)
+            {
+                // A knockback spline ends in the air over a drop and a bot has no client to fall: fall it to the floor now.
+                record.groundFall = true;
+                record.groundApexZ = step.apexZ;
+                uint32 snapDamage = 0;
+                bool const spline = GroundBot(bot, ground.groundZ, step.apexZ, snapDamage);
+                if (!spline)
+                {
+                    record.groundFall = false;
+                    record.falldmg = snapDamage;
+                }
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}{}", bot->GetName(), step.landZ, ground.groundZ,
+                    spline ? "" : " (snapped)");
+                break;
+            }
+            record.groundFall = false;
             record.falldmg = step.chargesFall ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
             break;
+        }
         case Kind::None:
             break;
     }

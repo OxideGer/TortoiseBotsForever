@@ -31,6 +31,7 @@
 // build may already have pre-included it). It also defines the legacy `sLog`, which replaces the core's: TC_LOG_* does
 // not compile after it, so this file logs with sLog.outString/outError, as the legacy code does.
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -51,6 +52,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
+#include "runtime/policy/movement/TeleportLandingPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "playerbot/strategy/AiObjectContext.h"
@@ -708,6 +710,25 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
         pai->SetJumpTime(jumpUntilMs);
 }
 
+bool NavFloorUnder(Player* bot, float& z)
+{
+    if (!bot)
+        return false;
+    // PlayerbotAI's jump landing probe: the box spans kFeetProbeDepth either side of a point kFeetProbeDepth below the feet, so only
+    // floor at or under the bot is found; a deck over its head never counts.
+    ai::WorldPosition feet(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() - ai::TeleportLandingPolicy::kFeetProbeDepth);
+    if (!feet.isMmapLoaded(bot->GetInstanceId()) ||
+        !feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
+        return false;
+    z = std::min(feet.getZ(), bot->GetPositionZ());
+    return true;
+}
+
+float JumpHeightLimit()
+{
+    return sPlayerbotAIConfig.jumpHeightLimit;
+}
+
 bool InFlight(Brain* brain)
 {
     return Usable(brain) && brain->ai->IsJumping();
@@ -1052,6 +1073,8 @@ void Tick(Brain*, uint32) {}
 void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
+bool NavFloorUnder(Player*, float&) { return false; }
+float JumpHeightLimit() { return 60.0f; }
 bool InFlight(Brain*) { return false; }
 uint32 NextThinkMs(Brain const*) { return 0; }
 bool InCombatEngine(Brain const*) { return false; }
