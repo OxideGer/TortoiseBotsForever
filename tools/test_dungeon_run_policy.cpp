@@ -30086,6 +30086,11 @@ static void TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid()
     CHECK(q.farBringDue.empty());
     OrderRefused(q, "summon Rdmag", "unreachable: no path");
     CHECK(q.farBringDue.empty());
+    // The lead bot revived in another part of the instance (SummonToOtherPartLead's summon): that recovery owns it.
+    q.leadOtherPart = true;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(q.farBringDue.empty());
+    q.leadOtherPart = false;
     OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
     CHECK(q.farBringDue.count("Rdmag") == 1);
 }

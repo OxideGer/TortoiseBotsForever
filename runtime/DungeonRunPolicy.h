@@ -11294,9 +11294,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
         // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
         // disconnected floor): the lead bot's walk to the party comes first, and a teleport of the party onto a stranded lead
-        // bot is no recovery. Without the facts at hand nothing is handed over.
+        // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
+        // recovery owns that summon). Without the facts at hand nothing is handed over.
         if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && !facts->raid.on &&
-            !ReadFarBot(*facts).leadStray)
+            !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
         {
             r.farBringDue.insert(name);
             r.farBringUnreachable.insert(name);
