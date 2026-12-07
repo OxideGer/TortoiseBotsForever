@@ -1611,6 +1611,16 @@ MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.
 MARAUDON_LARVA_FIRST = '2026_12_07_01_tortoisebots_plan_maraudon_orange_larva_first.sql'
 MARAUDON_LEG2_LIVE11 = '2026_12_07_02_tortoisebots_plan_maraudon_orange_leg2_live11.sql'
 MARAUDON_LEG2_LIVE13 = '2026_12_08_01_tortoisebots_plan_maraudon_orange_leg2_live13.sql'
+MARAUDON_LEG2_LIVE14 = '2026_12_08_02_tortoisebots_plan_maraudon_orange_leg2_live14.sql'
+# Live run 14: the slimes ramp (five slimes, one formation) as a stand pull from the upper floor, the stand within a tank's shot
+# of the nearest slime and clear of the Cavern Shambler below the ramp.
+SLIMES_RAMP_SHOT = 30.0
+SLIMES_RAMP_MIN = 22.0
+SLIMES_RAMP_SHAMBLER = (804.2, -200.6, -77.1)
+SLIMES_RAMP_SHAMBLER_CLEAR = 35.0
+# Live run 14 started at leg 2 and its arrival woke leg 1's groups 8 and 9: every live pack within this of leg 2's first point is a
+# pack of a leg 0/1 pull row (a run from step 0 has killed it by then; a start at leg 2 has not).
+LEG2_START_CLEAR_YD = 30.0
 # Live run 13: the south vines wiped the party when the tank walked round them into the south-west vines' ring. Their pull is a
 # stand pull from a stand out of the vines' ring (SOUTH_VINES_RING) and in a hunter's reach of all three (SOUTH_VINES_SHOT), with
 # the rest on it, and the stand stays SOUTH_VINES_SW_CLEAR from the south-west vines.
@@ -2202,6 +2212,51 @@ def _maraudon_south_vines_errors(steps, units):
     return errors
 
 
+def _maraudon_slimes_ramp_errors(steps, units):
+    """Live run 14: the slimes ramp is a stand pull; the stand (the move row right before it, the rest before that on the same
+    spot) is within SLIMES_RAMP_SHOT of the nearest slime and SLIMES_RAMP_MIN or more from every slime, and
+    SLIMES_RAMP_SHAMBLER_CLEAR from the Cavern Shambler below the ramp."""
+    errors = []
+    leg2 = {k[1]: s for k, s in steps.items() if k[0] == 2}
+    q = [seq for seq, s in leg2.items() if str(s['comment']) == 'pull slimes ramp']
+    if len(q) != 1:
+        return ['no single slimes ramp pull in leg 2']
+    q = q[0]
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    if not int(leg2[q]['flags']) & STAND_PULL_FLAG:
+        errors.append('pull slimes ramp is no stand pull (live run 14: the walk in fought on the ramp, a member fell to the shambler)')
+    st, rest = leg2.get(q - 1), leg2.get(q - 2)
+    if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand':
+        return errors + ['pull slimes ramp has no pull stand right before it']
+    if not rest or rest['kind'] != 'rest' or math.dist(pos(rest), pos(st)) > 1.0:
+        errors.append('pull slimes ramp has no rest on its stand right before the stand')
+    own = [(float(u['x']), float(u['y']), float(u['z'])) for u in units if (int(u['leg']), int(u['seq'])) == (2, q)]
+    d = [math.dist(pos(st), o) for o in own]
+    if min(d) > SLIMES_RAMP_SHOT or min(d) < SLIMES_RAMP_MIN:
+        errors.append(f'the slimes ramp stand is {min(d):.1f} yd from the nearest slime (want {SLIMES_RAMP_MIN}-{SLIMES_RAMP_SHOT})')
+    if math.dist(pos(st), SLIMES_RAMP_SHAMBLER) < SLIMES_RAMP_SHAMBLER_CLEAR:
+        errors.append('the slimes ramp stand is too close to the Cavern Shambler below the ramp')
+    return errors
+
+
+def _maraudon_leg2_start_errors(steps, units):
+    """Every live pack within LEG2_START_CLEAR_YD of leg 2's first point (same storey) is a pack row of a leg 0/1 pull: a run from
+    step 0 has killed it before leg 2 (live run 14's start at leg 2 met groups 8 and 9 of leg 1 alive there)."""
+    errors = []
+    spawns, _ = P.read_spawns(349)
+    p0 = steps[(2, 0)]
+    here = (float(p0['x']), float(p0['y']), float(p0['z']))
+    earlier = {(int(u['entry']), round(float(u['x']), 1), round(float(u['y']), 1)) for u in units
+               if int(u['leg']) < 2 and u['role'] != 'patrol'}
+    for sp in spawns:
+        if sp['entry'] in MARAUDON_NOT_HOSTILE or sp['path'] or abs(sp['z'] - here[2]) > 12.0:
+            continue
+        if math.dist(here, (sp['x'], sp['y'], sp['z'])) <= LEG2_START_CLEAR_YD and \
+                (sp['entry'], round(sp['x'], 1), round(sp['y'], 1)) not in earlier:
+            errors.append(f'the {sp["entry"]} spawn {sp["guid"]} by leg 2\'s first point is in no leg 0/1 pull row')
+    return errors
+
+
 def test_maraudon_orange_vines_fix():
     """Issue #946: Maraudon (orange) legs 1 and 2 and the rooted Constrictor Vines 12220.
 
@@ -2234,7 +2289,10 @@ def test_maraudon_orange_vines_fix():
     live13 = os.path.join(world, MARAUDON_LEG2_LIVE13)
     if not os.path.exists(live13):
         errors.append(f'{MARAUDON_LEG2_LIVE13} is gone')
-    extra = [f for f in (larva, leg0fix, first, live11, live13) if os.path.exists(f)]
+    live14 = os.path.join(world, MARAUDON_LEG2_LIVE14)
+    if not os.path.exists(live14):
+        errors.append(f'{MARAUDON_LEG2_LIVE14} is gone')
+    extra = [f for f in (larva, leg0fix, first, live11, live13, live14) if os.path.exists(f)]
     steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
@@ -2242,6 +2300,8 @@ def test_maraudon_orange_vines_fix():
     errors.extend(_maraudon_larva_gate_errors(steps, units))
     errors.extend(_maraudon_own_stand_errors(steps, units))
     errors.extend(_maraudon_south_vines_errors(steps, units))
+    errors.extend(_maraudon_slimes_ramp_errors(steps, units))
+    errors.extend(_maraudon_leg2_start_errors(steps, units))
     # Round 10 review: the north sisters' stand pull gets the same gate check (leg 2, path 800545660).
     errors.extend(_maraudon_larva_gate_errors(steps, units, leg=2, comment='pull sisters north', own=(20054566, 20054567),
                                               path=800545660, who='north sisters'))
@@ -2359,7 +2419,7 @@ def test_maraudon_orange_vines_fix():
             errors.append('the larva migration changed a row of another leg')
     # The leg 0 live-run-9 migration (2026_12_06_05) and the larva-first one (2026_12_07_01): leg 0 rows only, idempotent, each count
     # header the plan replayed through it, the other legs as before.
-    chain = [larva, leg0fix, first, live11, live13]
+    chain = [larva, leg0fix, first, live11, live13, live14]
     if all(os.path.exists(f) for f in chain):
         prev_steps = steps4
         for i, mig in enumerate(chain[1:], start=1):
@@ -2367,7 +2427,7 @@ def test_maraudon_orange_vines_fix():
             st_i, un_i, lg_i = _replay_maraudon_orange(upto)
             code_i = re.sub(r'^--.*$', '', open(mig, encoding='utf-8').read(), flags=re.M)
             name_i = os.path.basename(mig)
-            leg_i = '2' if mig in (live11, live13) else '0'
+            leg_i = '2' if mig in (live11, live13, live14) else '0'
             if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', leg_i)} or \
                     re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code_i):
                 errors.append(f'{name_i} writes other rows than maraudon_orange leg {leg_i}')
