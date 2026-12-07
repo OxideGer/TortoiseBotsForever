@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 | 7 | 894 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first | 7 | 896 | 374 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -255,6 +255,13 @@ there. Fight forward's reach is judged with 25 yd of fight drift (55 yd): leg 0 
 12 (before, so a stand pull's stand stays right before its pull), legs 1 and 2 three more after theirs (the lower slimes' stand, 58.7 yd
 from the sisters-west pull, stays outside that reach). The larva's wait times out after 750 s, three laps: with the
 larva alive at its timeout the run pauses. Plan: 894 steps, 131 pull groups, 374 unit rows.
+
+Live run 10 (`2026_12_07_01`, leg 0 only): the larva patroller joined the fight at step 28, before its own pull at step 35, and the
+tank chased it into the pool by group 12 (a move refused as crossing liquid, four members killed by the environment). Its lap crosses
+group 14's vines (its second node is 2-6 yd from them), so the larva is now pulled right after them: a full rest, a pull stand at the
+vines' spot (7.1 yd from the lap), a stand pull (flag 8192: the tank waits there while the patroller is out of shot) and the wait_clear
+(750 s). Every leg 0 pull before it but group 14 keeps its stand and pack more than 20 yd from the lap (`_maraudon_larva_first_errors`).
+Plan: 896 steps, 131 pull groups, 374 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
