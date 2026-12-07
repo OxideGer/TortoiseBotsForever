@@ -169,7 +169,6 @@ constexpr float kHopPullYd = 15.0f;               // units this close to the nex
 constexpr std::uint32_t kGatherCapMs = 30000;
 constexpr std::uint32_t kGatherComingMaxMs = 90000; // a straggler that keeps coming is waited for this long in all
 constexpr float kLeadStrayClusterYd = 10.0f;          // the party stands "together" when every far member is this close to their centre (#1031)
-constexpr std::uint32_t kLeadToPartyTries = 2; // the gather's ceiling walks a stray lead bot to the party this often a step (#1031)
 constexpr float kSummonYd = 40.0f;                // at a gather's ceiling a bot this far that ...
 constexpr float kStragglerDzYd = 8.0f;            // ... or this far up or down (another floor) ...
 constexpr float kStragglerGainYd = 5.0f;          // ... came less than this closer since the last sample is summoned
@@ -3526,11 +3525,6 @@ struct Run
     bool gatherWaived = false;
     std::unordered_set<std::string> summoned; // stragglers this step summoned already (once each)
     std::uint32_t gatherComingMs = 0; // the gather ceilings this step let a straggler that keeps coming pass (GatherCeiling)
-    // #1031: the lead bot is the far bot (the party stands together out of its reach): the gather's ceiling walks the lead bot to
-    // the party (LeadToPartyWalk), at most kLeadToPartyTries times a step; the order is kept so a refusal of it is known.
-    std::string leadToPartyOrder;
-    std::size_t leadToPartyStep = static_cast<std::size_t>(-1);
-    std::uint32_t leadToPartyTries = 0;
     // The straggler ladder (StragglerLadderTick), per bot out of the gather while the run waits for the party:
     // how long it has been out (out of combat), the rung reached (0 none, 1 walked to the lead bot by path,
     // 2 summoned) and how long since that rung went out.
@@ -7448,7 +7442,7 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
 // stands ("Rdmag is 50.4 yd from the lead bot, at x y z"), or, when most of the party stands together out of the lead bot's
 // reach (out of the gather by distance or floor, OutOfGather: the largest cluster of them, each within kLeadStrayClusterYd of its
 // seed, is two or more and most of the eligible party), the LEAD bot is the far one:
-// "the lead bot is 50.4 yd from the party (Rdpri, Rdrog at x y z)" and the point to walk it to (the party's centre).
+// "the lead bot is 50.4 yd from the party (Rdpri, Rdrog at x y z)". The pause says so; no walk of the lead bot is automatic.
 struct FarBotRead
 {
     bool leadStray = false;
@@ -7511,8 +7505,8 @@ inline FarBotRead ReadFarBot(const Facts& f)
         cx /= n;
         cy /= n;
         cz /= n;
-        // The point the lead bot walks to is where a member of the cluster stands (the one nearest its centre), never an
-        // average that no bot occupies (between two floors, say).
+        // The point named is where a member of the cluster stands (the one nearest its centre), never an average that no
+        // bot occupies (between two floors, say).
         const MemberFact* centre = best.front();
         for (const MemberFact* m : best)
             if (ai::PlanDistance(m->x, m->y, m->z, cx, cy, cz) < ai::PlanDistance(centre->x, centre->y, centre->z, cx, cy, cz))
@@ -7553,36 +7547,9 @@ inline std::string FarBotText(const Facts& f)
     return ReadFarBot(f).text;
 }
 
-// The lead bot is the far one (ReadFarBot): at the gather's ceiling it walks to the party instead of the party being waited for
-// or summoned to it (the party stands together; the lead bot is the one that is off). kLeadToPartyTries a step, then the usual
-// ladder and the pause (which names the lead bot). Out of a fight only, with the lead bot alive. True when the order is set.
-inline bool LeadToPartyWalk(Run& r, const Facts& f, std::string& order)
-{
-    if (!f.leadAlive || f.leadInCombat || f.members.empty())
-        return false;
-    FarBotRead const far = ReadFarBot(f);
-    if (!far.leadStray)
-        return false;
-    for (const MemberFact& m : f.members)
-        if (m.inCombat || m.attackers > 0)
-            return false;
-    if (r.leadToPartyStep != r.step)
-    {
-        r.leadToPartyStep = r.step;
-        r.leadToPartyTries = 0;
-    }
-    if (r.leadToPartyTries >= kLeadToPartyTries)
-        return false;
-    ++r.leadToPartyTries;
-    order = MoveOrder(far.px, far.py, far.pz, false);
-    r.leadToPartyOrder = order;
-    r.note = "gather: " + far.text + ": the lead bot walks to the party";
-    return true;
-}
-
 // A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
 // player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
-// bot is the far one (ReadFarBot): the lead bot's walk to the party comes first, and a teleport onto
+// bot is the far one (ReadFarBot): the pause names the lead bot for a person to decide, and a teleport onto
 // a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
@@ -7608,12 +7575,6 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
     bool direct = false)
 {
     std::unordered_map<std::string, float> const sampled = r.memberYd; // SummonStraggler takes a new sample
-    // The lead bot is the one that is off (the party stands together out of its reach): it walks to the party (#1031).
-    if (LeadToPartyWalk(r, f, order))
-    {
-        EnterPhase(r, Phase::Gather);
-        return;
-    }
     if (SummonStraggler(r, f, order))
     {
         EnterPhase(r, Phase::Gather);
@@ -11295,7 +11256,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // step caps) owns it from here, as for a summon refused beyond ReactDistance.
         // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
         // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
-        // disconnected floor): the lead bot's walk to the party comes first, and a teleport of the party onto a stranded lead
+        // disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded lead
         // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
         // recovery owns that summon). Without the facts at hand nothing is handed over.
         if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && !facts->raid.on &&
@@ -11445,14 +11406,6 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         }
         else
             r.note = "regroup: the walk to the body was refused (" + answer + ")";
-        return;
-    }
-    // The lead bot's walk to the party (LeadToPartyWalk) the host refused: only noted; the next ceiling tries it again, up to
-    // kLeadToPartyTries, then the ladder and the pause that names the lead bot.
-    if (!r.leadToPartyOrder.empty() && order == r.leadToPartyOrder)
-    {
-        r.leadToPartyOrder.clear();
-        r.note = "gather: the lead bot's walk to the party was refused (" + answer + ")";
         return;
     }
     if (!r.gatherOrder.empty() && order == r.gatherOrder)
@@ -33661,7 +33614,6 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.eventOn)
         r.eventMs += dt; // an event's clock runs in its fights too
     r.gatherOrder.clear(); // only this tick's gather can be refused next
-    r.leadToPartyOrder.clear(); // ... and only this tick's walk of the lead bot to the party (#1031)
     if (f.anchorPathRead)
         r.anchorPathWanted = false;
     UpdateStill(r, f, dt);
@@ -34085,14 +34037,6 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // A bot being summoned does not count against the ceiling.
             else if (r.reviveSummons.empty())
             {
-                // The lead bot is the one that is off (the party stands together out of its reach): at the ceiling it
-                // walks to the party (#1031).
-                if (r.regroupMs > r.regroupGatherCapMs && LeadToPartyWalk(r, f, order))
-                {
-                    r.note = "regroup: " + r.note;
-                    r.RestartRegroupClock();
-                    return order;
-                }
                 // A far bot that has not moved at all is stuck (a navmesh
                 // pocket), not walking: it is summoned at once, before the
                 // ceiling is waited out for it (SummonStuckInRegroup).

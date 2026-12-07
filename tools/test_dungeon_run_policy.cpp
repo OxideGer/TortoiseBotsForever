@@ -29962,92 +29962,6 @@ static void TestGatherPauseNamesTheFarBotAndWhere()
     CHECK(g.note.find("regroup: the party did not gather within 60 s (Rdmag is 50.4 yd from the lead bot, at 40.0 30.6 1.5)") == 0);
 }
 
-// Issue #1031: the far bot is the LEAD itself. The whole party stands together 50 yd away and the lead bot is the one that
-// went off (it stood at the entrance corridor while the party was at the pack): the gather's ceiling says so and walks the lead
-// bot to the party (a `move` to where they stand) instead of waiting or pausing; it lands, the gather completes. A walk the host
-// refuses is tried again once, then the pause names the lead bot.
-static void TestFarLeadWalksToTheParty()
-{
-    DungeonPlan p;
-    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
-    auto spot = [](char const* name, float x, float y)
-    {
-        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
-        m.x = x;
-        m.y = y;
-        return m;
-    };
-    Facts f = Party(0);
-    f.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f), spot("Rdmag", 53.0f, 9.0f)};
-    f.maxMemberYd = 54.0f;
-    f.units = {Unit(7, 7347, 50)};
-    Run r = Start(&p);
-    r.step = 1;
-    std::string moved;
-    for (int i = 0; i < 400 && moved.empty() && r.state == State::Running; ++i)
-    {
-        std::string const order = Tick(r, f);
-        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
-            moved = order;
-        CHECK(order.compare(0, 7, "summon ") != 0); // nobody is summoned to a lead bot that is the stray one
-    }
-    CHECK(!moved.empty() && r.state == State::Running);
-    CHECK(r.note.find("the lead bot is ") != std::string::npos && r.note.find("from the party") != std::string::npos);
-    CHECK(r.note.find("Rdpri") != std::string::npos);
-    // The host refuses the walk: tried once more, then the pause says it is the lead bot.
-    OrderRefused(r, moved, "unreachable: no path", &f);
-    CHECK(r.state == State::Running);
-    std::string second;
-    for (int i = 0; i < 400 && r.state == State::Running; ++i)
-    {
-        std::string const order = Tick(r, f);
-        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
-        {
-            second = order;
-            OrderRefused(r, order, "unreachable: no path", &f);
-        }
-    }
-    CHECK(!second.empty());
-    CHECK(r.state == State::Paused);
-    CHECK(r.note.find("the lead bot is ") != std::string::npos && r.note.find("from the party") != std::string::npos);
-    // A walk that lands: the lead bot stands with the party, nothing pauses.
-    Run g = Start(&p);
-    g.step = 1;
-    Facts h = f;
-    std::string walk;
-    for (int i = 0; i < 400 && walk.empty(); ++i)
-    {
-        std::string const order = Tick(g, h);
-        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
-            walk = order;
-    }
-    CHECK(!walk.empty());
-    h.leadX = 50.0f;
-    h.leadY = 9.0f;
-    for (MemberFact& m : h.members)
-    {
-        m.yd = 4.0f;
-        m.dz = 0.0f;
-    }
-    h.maxMemberYd = 4.0f;
-    (void)Tick(g, h);
-    CHECK(g.state != State::Paused);
-    // A later refusal of the same text is no refusal of the walk (only the tick's own order is): it reaches the move's own handler.
-    Run stale = Start(&p);
-    stale.step = 1;
-    std::string again;
-    for (int i = 0; i < 400 && again.empty(); ++i)
-    {
-        std::string const order = Tick(stale, f);
-        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
-            again = order;
-    }
-    CHECK(!again.empty());
-    (void)Tick(stale, f);
-    OrderRefused(stale, again, "unreachable: no path", &f);
-    CHECK(stale.note.find("the lead bot's walk to the party was refused") == std::string::npos);
-}
-
 // Issue #1031 (review): a summon refused `unreachable` is no far bring when the lead bot is the far one (the party stands together:
 // the lead bot may be the one on a disconnected floor, and a teleport of the party onto it recovers nothing), nor in a raid, nor
 // with the facts not at hand.
@@ -30198,7 +30112,7 @@ static void TestStrayLeadWithAnOutlierHoldsTheBring()
 }
 
 // ... but three bots stacked on two floors 9 yd apart (the same spot seen from above) are no majority on either floor: the lead bot is
-// not read as the stray one (the gather's own floor rule), and when they do stand on one floor the lead bot walks to where one of
+// not read as the stray one (the gather's own floor rule), and when they do stand on one floor the named point is where one of
 // them stands.
 static void TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint()
 {
@@ -30228,24 +30142,6 @@ static void TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint()
     for (MemberFact const& m : one.members)
         occupied = occupied || (m.x == read.px && m.y == read.py && m.z == read.pz);
     CHECK(occupied);
-}
-
-// ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
-static void TestOneFarBotIsNotTheFarLead()
-{
-    DungeonPlan p;
-    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
-    Facts f = Party(0);
-    f.members = {Mem("Rdwar", 0), Mem("Rdpri", 3.0f), Mem("Rdrog", 4.0f), Mem("Rdmag", 50.4f)};
-    f.maxMemberYd = 50.4f;
-    f.units = {Unit(7, 7347, 50)};
-    Run r = Start(&p);
-    r.step = 1;
-    for (int i = 0; i < 600 && r.state == State::Running; ++i)
-    {
-        std::string const order = Tick(r, f);
-        CHECK(order.compare(0, 5, "move ") != 0 || order == "move 0.0 0.0 0.0");
-    }
 }
 
 // #898 SFK: a party death at the Fenrus approach revives the party at the entrance graveyard. The revived priest drinks
@@ -60247,13 +60143,11 @@ int main()
     TestSummonRefusedUnreachableIsBrought();
     TestRegroupSummonRefusedUnreachableIsBrought();
     TestGatherPauseNamesTheFarBotAndWhere();
-    TestFarLeadWalksToTheParty();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestStrayLeadWithAnOutlierHoldsTheBring();
     TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint();
-    TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
     TestReviveBringWaitsOutTheLeadBotsFight();
