@@ -39306,6 +39306,92 @@ static void TestStandPullPausesInsteadOfAPlainPull()
     }
 }
 
+// #1028: a kPlanFlagStandPullNoWalk row that stalls PAUSES (like a boss row), never ends "skipped, not cleared" or deferred:
+// a skipped outer pack leaves the next stand in its reach. The same stall on a row without the flag skips as before.
+static void TestNoWalkRowPausesWhereAPlainRowSkips()
+{
+    DungeonPlan plain = PatrolPullPlan();
+    DungeonPlan noWalk = PatrolPullPlan();
+    noWalk.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+    std::string const unit = "14750 0x0000000000000009";
+    // 1. The pull round stalled (StalledPullRoundTick, the second stall).
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan& plan = k ? noWalk : plain;
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        r.stallFightEnds = kPullStallFightEnds;
+        r.stallRepulled = true;
+        CHECK(StalledPullRoundTick(r, f, plan.steps[1]));
+        if (k)
+        {
+            CHECK(r.state == State::Paused && r.step == 1 && r.notCleared.count(1) == 0 && r.unreachable.count(9) == 0);
+            CHECK(r.note.find("stand pull: " + unit + " the pull round stalled") != std::string::npos);
+            CHECK(r.note.find(".bot run resume, or .bot run skip") != std::string::npos);
+        }
+        else
+            CHECK(r.state == State::Running && r.step == 2 && r.notCleared.count(1) == 1);
+    }
+    // 2. A pack out of reach (FightStep's OutOfReach end): the unit is out of reach and nothing else is left.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan& plan = k ? noWalk : plain;
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.standPatrols.clear();
+        f.standPullOwnAlive = {100};
+        r.unreachable.insert(9);
+        Tick(r, f);
+        if (k)
+        {
+            CHECK(r.state == State::Paused && r.step == 1 && r.notCleared.count(1) == 0);
+            CHECK(r.note == "stand pull: " + unit + " is out of reach: 1 units: pull it where the party can, then .bot run "
+                "resume, or .bot run skip");
+        }
+        else
+            CHECK(r.state == State::Running && r.step == 2 && r.note == "pack skipped, not cleared: 1 units out of reach");
+    }
+    // 2b. Pulls that killed nothing (FightStep's fruitless count): the same, three pulls of the in-shot unit.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan& plan = k ? noWalk : plain;
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.standPatrols.clear();
+        int pulls = 0;
+        for (int i = 0; i < 3000 && r.state == State::Running && r.step == 1; ++i)
+        {
+            f.anyInCombat = false;
+            if (Tick(r, f).compare(0, 9, "pullback ") == 0)
+            {
+                ++pulls;
+                f.anyInCombat = true;
+                for (int j = 0; j < 5; ++j)
+                    Tick(r, f);
+            }
+        }
+        CHECK(pulls >= 1);
+        if (k)
+        {
+            CHECK(r.state == State::Paused && r.step == 1 && r.notCleared.count(1) == 0);
+            CHECK(r.note.find("stand pull: ") == 0 && r.note.find(".bot run resume, or .bot run skip") != std::string::npos);
+        }
+        else
+            CHECK(r.step == 2 && r.notCleared.count(1) == 1 && r.note.find("skipped, not cleared") != std::string::npos);
+    }
+    // 3. Never deferred as unreachable from this floor: the old pause.
+    {
+        DungeonPlan a = PatrolPullPlan();
+        a.killFirst.clear(); // nothing kill-first: the row may be deferred
+        DungeonPlan b = a;
+        b.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&a, 1);
+        Run n = Start(&b, 1);
+        CHECK(PullMayBeDeferred(r)); // the same row without the flag may be deferred
+        CHECK(!PullMayBeDeferred(n));
+    }
+}
+
 // #943, Forever (StragglerPull=0, StandClearance off): Scholomance's first room. The pack's unit is in shot (22 yd, in sight)
 // while the lane patroller 10471 (another entry, Facts::standPatrols now filled on Forever) walks 18 yd from the lead
 // bot. The pull holds while it is there and goes out from the stand once it walks off. If it never walks off, the row
@@ -60353,6 +60439,7 @@ int main()
     TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
     TestPatrolWaitIsTheLapReadFromThePath();
     TestStandPullPausesInsteadOfAPlainPull();
+    TestNoWalkRowPausesWhereAPlainRowSkips();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();

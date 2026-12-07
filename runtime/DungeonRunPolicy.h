@@ -8954,6 +8954,24 @@ inline bool NeverSkipMove(const Run& r)
     return false;
 }
 
+// A stand-pull pull row with kPlanFlagStandPullNoWalk (#1028): it never falls back to a plain pull by itself (the stand
+// pull's gate pauses once at every fallback), and it never ends "skipped, not cleared" or deferred when it stalls: a pull
+// round that stalled, pulls that killed nothing or a pack out of reach pause the run like a boss row does (a skipped outer
+// pack leaves the next stand in its reach). `.bot run resume` goes on, `.bot run skip` skips it.
+inline bool StandPullNoWalk(const PlanStep& s)
+{
+    return s.kind == PlanStepKind::Pull && (s.flags & ai::kPlanFlagStandPull) && (s.flags & ai::kPlanFlagStandPullNoWalk);
+}
+// The unit a stalled stand-pull row's pause names: the first hostile unit of its read not passed, else its first entry.
+inline std::string StandPullRowUnit(const Run& r, const Facts& f, const PlanStep& s)
+{
+    for (const UnitFact& u : f.units)
+        if (u.hostile && !r.passed.count(u.guid))
+            return std::to_string(u.entry) + " " + GuidArg(u.guid);
+    std::uint32_t const entry = s.entry ? s.entry : (s.entries.empty() ? 0u : s.entries.front());
+    return entry ? std::to_string(entry) : std::string("the pack");
+}
+
 // Whether the current step is a pull the run may defer when its pack is not reachable
 // from this floor (DeferUnreachablePack). All of: a pull (never a boss); no no_defer flag
 // on the step (kPlanFlagNoDefer); none of its entries killed first plan-wide or named by a
@@ -8966,7 +8984,7 @@ inline bool NeverSkipMove(const Run& r)
 inline bool PullMayBeDeferred(const Run& r)
 {
     const PlanStep* s = Current(r);
-    if (!s || s->kind != PlanStepKind::Pull || (s->flags & ai::kPlanFlagNoDefer))
+    if (!s || s->kind != PlanStepKind::Pull || (s->flags & ai::kPlanFlagNoDefer) || StandPullNoWalk(*s))
         return false;
     std::vector<std::uint32_t> mine = s->entries;
     if (s->entry)
@@ -16352,6 +16370,12 @@ inline bool StalledPullRoundTick(Run& r, const Facts& f, const PlanStep& s)
             ": bring the party where it can reach him, then .bot run resume, or .bot run skip");
         return true;
     }
+    if (StandPullNoWalk(s))
+    {
+        Pause(r, "stand pull: " + StandPullRowUnit(r, f, s) + " " + why +
+            ": pull it where the party can, then .bot run resume, or .bot run skip");
+        return true;
+    }
     for (const UnitFact& u : f.units)
         if (u.hostile && !r.passed.count(u.guid))
             r.unreachable.insert(u.guid);
@@ -21807,12 +21831,8 @@ inline void MarkStandPullSpent(Run& r)
     r.standPullNoWalkAsked = true;
 }
 
-// A stand-pull pull row with kPlanFlagStandPullNoWalk: it never falls back to a plain pull by itself. Every fallback pauses
-// once instead, naming the unit and why (PauseStandPullNoWalk); `.bot run resume` then pulls it as a plain pull.
-inline bool StandPullNoWalk(const PlanStep& s)
-{
-    return s.kind == PlanStepKind::Pull && (s.flags & ai::kPlanFlagStandPull) && (s.flags & ai::kPlanFlagStandPullNoWalk);
-}
+// A stand-pull pull row with kPlanFlagStandPullNoWalk (StandPullNoWalk, above): every fallback pauses once, naming the unit
+// and why (StandPullCannotShootLine); `.bot run resume` then pulls it as a plain pull.
 inline std::string StandPullCannotShootLine(const std::string& unit, const std::string& why)
 {
     return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume pulls it as a plain pull";
@@ -23334,6 +23354,13 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     " pulls that killed nothing: bring the party where it can reach him, then .bot run resume, or .bot run skip");
                 return;
             }
+            if (StandPullNoWalk(s))
+            {
+                Pause(r, "stand pull: " + StandPullRowUnit(r, f, s) + " out of reach: " + std::to_string(open) +
+                    " units after " + std::to_string(kFruitlessPulls) +
+                    " pulls that killed nothing: pull it where the party can, then .bot run resume, or .bot run skip");
+                return;
+            }
             for (const UnitFact& u : f.units)
                 if (u.hostile && !r.passed.count(u.guid))
                     r.unreachable.insert(u.guid);
@@ -23435,6 +23462,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         {
             Pause(r, "boss " + std::to_string(s.entry) +
                 " is out of reach: bring the party where it can reach him, then .bot run resume, or .bot run skip");
+            return;
+        }
+        if (StandPullNoWalk(s))
+        {
+            Pause(r, "stand pull: " + StandPullRowUnit(r, f, s) + " is out of reach: " + std::to_string(UnitsOutOfReach(r, f)) +
+                " units: pull it where the party can, then .bot run resume, or .bot run skip");
             return;
         }
         r.notCleared.insert(r.step);

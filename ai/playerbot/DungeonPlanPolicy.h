@@ -169,7 +169,8 @@ namespace ai
     // pull only, together with kPlanFlagStandPull (#1028): the row never falls back to a plain pull by itself. Where the stand
     // pull cannot shoot the unit from the stand (the tank has no ranged opener, a patroller never came into shot, a unit
     // stands out of the shot or out of sight, another patrol never left) the run pauses once naming the unit and why, and
-    // `.bot run resume` pulls it as a plain pull. Any other kind with this flag, and a pull without kPlanFlagStandPull, is
+    // `.bot run resume` pulls it as a plain pull; a stall that would end the row "skipped, not cleared" or deferred pauses
+    // too. Any other kind with this flag, and a pull without kPlanFlagStandPull, is
     // refused (BadParam).
     constexpr std::uint32_t kPlanFlagStandPullNoWalk = 4194304;
     // hold only, a units hold (no done flag): the script can reset the event, and the hold then goes back to the
