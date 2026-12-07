@@ -34,6 +34,18 @@ class FarGhostWiring(unittest.TestCase):
         self.assertIn("bot->ResurrectPlayer(1.0f, false);", body)
         self.assertIn("h4::TeleportBotNextTo(bot, lead, false, line, nullptr, false, false, true)", body)
         self.assertIn("BotMgr::Instance().IsBot(bot->GetGUID())", body)
+        # the far ghost is raised BY the teleport (a refused teleport leaves ghost and corpse), not marked as a practice revive
+        far = body[body.index("bool const far ="):body.index("bot->ResurrectPlayer(1.0f, false);")]
+        self.assertIn("!rec.run.wipeReturnOwed && !rec.run.wipeReturnDue", far)
+        self.assertIn("h4::TeleportBotNextTo(bot, lead, true, line, nullptr, false, false, true, false, false)", far)
+        self.assertNotIn("ResurrectPlayer", far)
+        # another copy of the lead bot's dungeon is skipped before any raise
+        self.assertLess(body.index("bot->GetInstanceId() != lead->GetInstanceId()"), body.index("bot->ResurrectPlayer(1.0f, false);"))
+
+    def test_the_teleport_marks_a_practice_revive_only_when_asked(self):
+        h4 = text("forever/src/host/TbH4.cpp")
+        self.assertIn("if (revive && markPractice)", h4)
+        self.assertIn("bool joinDestParty = false, bool markPractice = true);", text("forever/src/host/TbH4.h"))
 
 
 if __name__ == "__main__":

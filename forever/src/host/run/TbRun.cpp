@@ -572,6 +572,21 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         // would leave it alive there with its corpse gone. It keeps its corpse run.
         if (lead && bot != lead && bot->GetMapId() == lead->GetMapId() && bot->GetInstanceId() != lead->GetInstanceId())
             continue;
+        // #1045: a released member whose corpse lies far from the living lead bot (the policy's FarGhostRaise; a full wipe's
+        // return owns its own ghosts) is raised BY the teleport (the core's revive at the teleport), so a teleport the host
+        // refuses (a fight, an entry refusal) leaves the ghost and its corpse as they were and the policy tries again later:
+        // a bot raised first and then refused would stand alive where its ghost was, with its corpse gone.
+        bool const far = lead && bot != lead && lead->IsAlive() && !rec.run.wipeReturnOwed && !rec.run.wipeReturnDue;
+        if (far)
+        {
+            h3::Rec line("teleport");
+            h4::TeleportResult const moved = h4::TeleportBotNextTo(bot, lead, true, line, nullptr, false, false, true, false, false);
+            Note(rec, nowMs, "revive", int32(at), moved
+                ? name + ": raised by the teleport to the lead bot (its corpse lay far from the lead bot)"
+                : name + ": still a ghost, its corpse kept (the teleport to the lead bot was refused: " +
+                    (moved.code.empty() ? std::string("no answer") : moved.code) + ")");
+            continue;
+        }
         bot->ResurrectPlayer(1.0f, false);
         bot->SpawnCorpseBones();
         if (!bot->IsAlive())
@@ -581,7 +596,7 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         }
         if (bot == lead || !lead || !lead->IsAlive())
         {
-            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (its corpse lay far from the lead bot, or the full wipe's return)");
+            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (the full wipe's return)");
             continue;
         }
         h3::Rec line("teleport");
@@ -594,7 +609,7 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
                 (moved.code.empty() ? std::string("no answer") : moved.code) + ")");
             continue;
         }
-        Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (its corpse lay far from the lead bot, or the full wipe's return)");
+        Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (the full wipe's return)");
     }
 }
 

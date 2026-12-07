@@ -911,7 +911,7 @@ SummonPartyFacts SummonPartyFactsOf(Player* bot, Player* caller)
 // One teleport of `source` next to `dest` (the destination's map; into an instance: the destination's instance). Fills the record and the
 // caller's answer. Exported (TbH4.h): `.bot summon` and the summon service call the same function, so no second copy of these rules exists.
 TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec& rec,
-    WorldLocation const* landing, bool allowCombat, bool allowDeadDestination, bool movePet, bool joinDestParty)
+    WorldLocation const* landing, bool allowCombat, bool allowDeadDestination, bool movePet, bool joinDestParty, bool markPractice)
 {
     TeleportResult result;
     auto const refuse = [&](char const* code, std::string const& text)
@@ -1024,10 +1024,10 @@ TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec&
     if (IsHostBot(source))
     {
         BotMgr::Instance().NoteTeleportStarted(source->GetGUID(), "setup", destMapId);
-        if (revive)
+        if (revive && markPractice)
             BotMgr::Instance().MarkPractice(source->GetGUID());
     }
-    rec.S("status", "started").N("map", destMapId).N("inst", instanceId).S("tag", revive ? "PRACTICE" : "SETUP");
+    rec.S("status", "started").N("map", destMapId).N("inst", instanceId).S("tag", revive && markPractice ? "PRACTICE" : "SETUP");
     result.started = true;
     return result;
 }
