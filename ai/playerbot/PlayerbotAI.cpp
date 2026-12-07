@@ -1166,7 +1166,8 @@ void PlayerbotAI::UpdateOwnerSteps()
     // The modes: the steps need the follow mode, the catch-up only that the player has not parked or freed the bot (stay, guard, free).
     stepsOn = stepsOn && OwnerStepsModeOk(HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT));
     catchUpOn = catchUpOn && OwnerCatchUpModeOk(HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT),
-        HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT), HasStrategy("free", BotState::BOT_STATE_NON_COMBAT));
+        HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT), HasStrategy("free", BotState::BOT_STATE_NON_COMBAT),
+        HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT));
     if (!stepsOn && !catchUpOn)
     {
         ownerSteps.Reset();

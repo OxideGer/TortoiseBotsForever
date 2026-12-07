@@ -80,7 +80,7 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("OwnerCatchUpModeOk(HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT)", step)
         self.assertNotIn("HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT) ||", step)
         self.assertIn("OwnerStepsModeOk(HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT))", step)
-        self.assertIn('HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT), HasStrategy("free", BotState::BOT_STATE_NON_COMBAT));', step)
+        self.assertIn('HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT), HasStrategy("free", BotState::BOT_STATE_NON_COMBAT),\n        HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT));', step)
         # the core's near-point result is only ever used inside the sanity check
         self.assertEqual(step.count("x = nx, y = ny, z = nz;"), 1)
         self.assertRegex(step, r"if \(OwnerBesideSpotSane\([^\n]*\)\)\s*x = nx, y = ny, z = nz;")
