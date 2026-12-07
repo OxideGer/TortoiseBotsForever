@@ -117,9 +117,9 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("e.victimBot = victim->GetName();", facts)
         self.assertIn("u.victimBot = e.victimBot;", FACTS_PURE)
         self.assertIn("u.immobile = e.immobile;", FACTS_PURE)
-        self.assertIn("e.reachesVictim = other->IsWithinMeleeRange(victim) ||", facts)
+        self.assertIn("e.reachesTarget = fx::UnitReachesTarget(inMeleeReach, castsAtParty,", facts)
         self.assertIn("CURRENT_AUTOREPEAT_SPELL", facts)
-        self.assertIn("u.reachesVictim = e.reachesVictim;", FACTS_PURE)
+        self.assertIn("u.reachesTarget = e.reachesTarget;", FACTS_PURE)
 
     def test_the_search_reads_packs_beside_the_ways_too(self):
         fn = body(STANDS, "static void ReadLosIdleHostiles(")

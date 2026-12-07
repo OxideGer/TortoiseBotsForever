@@ -516,6 +516,7 @@ struct Run
   hopZ: float
   swimWalkStep: std::size_t
   swimDirectTried: bool
+  swimSpentStep: std::size_t
   approachHops: std::uint32_t
   approachBestYd: float
   approachSkips: std::uint32_t
@@ -607,6 +608,7 @@ struct Run
   stallStandInWanted: bool
   walkBestYd: float
   legOn: bool
+  legSwim: bool
   legX: float
   legY: float
   legZ: float
@@ -1539,6 +1541,7 @@ struct UnitFact
   respawnSec: std::uint32_t
   homeYd: float
   hitsParty: bool
+  reachesTarget: bool
   engaged: bool
   owner: std::uint64_t
   ownerEngaged: bool
@@ -1555,7 +1558,6 @@ struct UnitFact
   victimBot: std::string
   victimPet: bool
   immobile: bool
-  reachesVictim: bool
   castingAtRange: bool
   campIdle: std::uint32_t
   distSpot: float
