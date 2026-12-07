@@ -30127,6 +30127,36 @@ static void TestQueuedUnreachableBringIsHeldForAStrayLead()
     CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
 }
 
+// ... the same when the party is on another floor of the lead bot (a tight cluster 12 yd below it): out of the gather by height, so the
+// lead bot is the far one, a refused summon queues no bring and a queued one is held.
+static void TestStrayLeadOnAnotherFloorHoldsTheBring()
+{
+    auto below = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, 12.2f, -12.0f);
+        m.x = x;
+        m.y = y;
+        m.z = -12.0f;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {below("Rdpri", 2.0f, 1.0f), below("Rdrog", 3.0f, 0.0f), below("Rdmag", 1.0f, 2.0f)};
+    f.maxMemberYd = 12.2f;
+    FarBotRead const read = ReadFarBot(f);
+    CHECK(read.leadStray);
+    CHECK(read.text.find("the lead bot is ") == 0);
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &f);
+    CHECK(r.farBringDue.empty());
+    r.farBringDue.insert("Rdmag");
+    r.farBringUnreachable.insert("Rdmag");
+    CHECK(UnreachableBringHeld(r, f, "Rdmag"));
+}
+
 // ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
 static void TestOneFarBotIsNotTheFarLead()
 {
@@ -60147,6 +60177,7 @@ int main()
     TestFarLeadWalksToTheParty();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
+    TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();

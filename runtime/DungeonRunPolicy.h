@@ -7446,7 +7446,8 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
 // #1031 (live Razorfen Downs step 94): "a bot is 50.4 yd from the lead bot" named nobody and no place, so the log could not tell a
 // mage stuck in a navmesh pocket from a lead bot that went off alone. The far bot read: the farthest member by name and where it
 // stands ("Rdmag is 50.4 yd from the lead bot, at x y z"), or, when most of the party stands together out of the lead bot's
-// reach (two or more members, more of them than stand with it, all within kLeadStrayClusterYd of their centre), the LEAD bot is the far one:
+// reach (out of the gather by distance or floor, OutOfGather: two or more members, more of them than stand with it, all within
+// kLeadStrayClusterYd of their centre), the LEAD bot is the far one:
 // "the lead bot is 50.4 yd from the party (Rdpri, Rdrog at x y z)" and the point to walk it to (the party's centre).
 struct FarBotRead
 {
@@ -7469,7 +7470,7 @@ inline FarBotRead ReadFarBot(const Facts& f)
             farthest = &m;
         if (m.offPlanMap || m.otherCopy)
             continue;
-        if (m.yd > kGatherYd)
+        if (OutOfGather(m)) // past kGatherYd, or on another floor (kStragglerDzYd): the ladder's own rule
             farOnes.push_back(&m);
         else
             ++nearCount;
@@ -7492,7 +7493,7 @@ inline FarBotRead ReadFarBot(const Facts& f)
             if (ai::PlanDistance(m->x, m->y, m->z, cx, cy, cz) > kLeadStrayClusterYd)
                 together = false;
         float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cx, cy, cz);
-        if (together && away > kGatherYd)
+        if (together && (away > kGatherYd || std::fabs(cz - f.leadZ) > kStragglerDzYd))
         {
             std::string names;
             for (const MemberFact* m : farOnes)
