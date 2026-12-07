@@ -18,6 +18,11 @@
 
 class Player;
 
+namespace ai
+{
+struct DungeonPlan;
+}
+
 namespace TortoiseBots
 {
 namespace DungeonRun
@@ -107,6 +112,6 @@ struct PointHostileFact
     float distanceYd = 0.0f;
     float reachYd = 0.0f;
 };
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr);
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read = nullptr, ai::DungeonPlan const* plan = nullptr);
 }
 }

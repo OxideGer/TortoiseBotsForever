@@ -356,6 +356,99 @@ static void TestTheGlueReadRule()
     CHECK(!LiveHostileHoldsPoint(u, 200.0f, 0.0f, 0.0f));
 }
 
+// Live Stratholme (strat-live-3): a lone Plagued Insect (normal rank, no plan row lists it) 9.9 yd from the point held every resume. The glue
+// leaves out the units that cannot threaten the party (fx::RescueUnitIgnored) and builds the read from the rest; a real pack still holds.
+struct Seen
+{
+    float yd;
+    fx::RescueUnitObs obs;
+};
+static void ReadFromGlue(Facts& f, const PlanStep& p, std::vector<Seen> const& seen, std::uint32_t partyLevel)
+{
+    f.rescueRead = true;
+    f.rescueReadX = p.x;
+    f.rescueReadY = p.y;
+    f.rescueReadZ = p.z;
+    f.rescueReach.clear();
+    std::uint32_t guid = 500;
+    for (Seen const& u : seen)
+    {
+        if (fx::RescueUnitIgnored(u.obs, partyLevel))
+            continue;
+        StandPackReach r;
+        r.guid = guid++;
+        r.entry = 10461;
+        r.x = p.x + u.yd;
+        r.y = p.y;
+        r.z = p.z;
+        r.reachYd = 20.0f;
+        f.rescueReach.push_back(r);
+    }
+}
+
+static fx::RescueUnitObs Insect()
+{
+    fx::RescueUnitObs o;
+    o.normalRank = true;
+    o.level = 55;
+    return o;
+}
+
+static fx::RescueUnitObs Elite60()
+{
+    fx::RescueUnitObs o;
+    o.level = 60;
+    return o;
+}
+
+static void TestUnitsThatCannotThreatenAreLeftOutOfTheRead()
+{
+    CHECK(fx::GreyLevel(60) == 47 && fx::GreyLevel(30) == 22 && fx::GreyLevel(5) == 0);
+    CHECK(fx::RescueUnitIgnored(Insect(), 60)); // normal rank, no plan row lists it
+    fx::RescueUnitObs listed = Insect();
+    listed.planListed = true;
+    CHECK(!fx::RescueUnitIgnored(listed, 60)); // a plan row lists it: part of the run
+    CHECK(!fx::RescueUnitIgnored(Elite60(), 60));
+    fx::RescueUnitObs grey = Elite60();
+    grey.level = 47;
+    CHECK(fx::RescueUnitIgnored(grey, 60)); // grey to the party
+    grey.level = 48;
+    CHECK(!fx::RescueUnitIgnored(grey, 60));
+    for (int i = 0; i < 5; ++i)
+    {
+        fx::RescueUnitObs o = Elite60();
+        (i == 0 ? o.ambient : i == 1 ? o.passive : i == 2 ? o.unattackable : i == 3 ? o.civilian : o.trigger) = true;
+        CHECK(fx::RescueUnitIgnored(o, 60));
+    }
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), PullAt(100.0f, 10419)};
+    CHECK(PlanListsEntry(&plan, 10419) && !PlanListsEntry(&plan, 10461) && !PlanListsEntry(nullptr, 10419) && !PlanListsEntry(&plan, 0));
+}
+
+static void TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses()
+{
+    DungeonPlan plan;
+    // The insect alone at 9.9 yd: the read is empty, the move walks.
+    Run a = PausedAtMove(plan);
+    CHECK(Resume(a));
+    Facts f = Far();
+    CHECK(AsksForRead(a, f));
+    ReadFromGlue(f, plan.steps[1], {{9.9f, Insect()}}, 60);
+    CHECK(f.rescueReach.empty());
+    TicksToPause(a, f, 12);
+    CHECK(!GatePause(a));
+    CHECK(!a.resumeGateOn);
+    // The insect beside a real pack (a level-60 elite 12 yd off): the gate still pauses.
+    Run b = PausedAtMove(plan);
+    CHECK(Resume(b));
+    Facts g = Far();
+    CHECK(AsksForRead(b, g));
+    ReadFromGlue(g, plan.steps[1], {{9.9f, Insect()}, {12.0f, Elite60()}}, 60);
+    CHECK(g.rescueReach.size() == 1);
+    TicksToPause(b, g);
+    CHECK(GatePause(b) && b.note.find("live pack") != std::string::npos);
+}
+
 static void TestTheReadAroundThePointSeesPacksFarFromTheLead()
 {
     DungeonPlan plan;
@@ -384,6 +477,8 @@ int main()
     TestPacksOfThePlansOwnNextPullAreNoRefusal();
     TestAWipeReturnLandingArmsTheGate();
     TestTheGlueReadRule();
+    TestUnitsThatCannotThreatenAreLeftOutOfTheRead();
+    TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;

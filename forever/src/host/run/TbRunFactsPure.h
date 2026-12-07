@@ -75,6 +75,38 @@ inline HoldSpot RescueHoldSpot(bool evading, HoldSpot const& now, HoldSpot const
     return evading ? home : now;
 }
 
+// #1013 (live Stratholme: a lone Plagued Insect stalled every resume): a creature the rescue read leaves out because it cannot threaten the
+// party. A critter or one-hp ambient creature, a passive or unattackable one, a civilian or trigger creature never wakes on a point; a unit
+// grey to the party's lowest level (vanilla's gray level) is no threat to a party of that level; a non-elite unit the plan lists in no row is
+// trash the run was never going to pull. A real pack (elite, or listed by a plan row, at the party's level) is never left out.
+struct RescueUnitObs
+{
+    bool ambient = false;
+    bool passive = false;
+    bool unattackable = false;
+    bool civilian = false;
+    bool trigger = false;
+    bool normalRank = false;   // creature_template rank is not elite
+    bool planListed = false;   // some plan row lists its entry
+    std::uint32_t level = 0;
+};
+inline std::uint32_t GreyLevel(std::uint32_t partyLevel) // vanilla: 5 and below none, L - 5 - L / 10 up to 39, then L - 1 - L / 5
+{
+    if (partyLevel <= 5)
+        return 0;
+    if (partyLevel <= 39)
+        return partyLevel - 5 - partyLevel / 10;
+    return partyLevel - 1 - partyLevel / 5;
+}
+inline bool RescueUnitIgnored(RescueUnitObs const& o, std::uint32_t partyLowestLevel)
+{
+    if (o.ambient || o.passive || o.unattackable || o.civilian || o.trigger)
+        return true;
+    if (o.level <= GreyLevel(partyLowestLevel))
+        return true;
+    return o.normalRank && !o.planListed;
+}
+
 // One fight read's visit budget: `Take` once per candidate the glue is about to look at; false = the budget is spent, and the read is incomplete this
 // tick (`cut` counts the candidates it did not reach). A candidate never visited may be an engaged unit, so an incomplete read never claims nothing
 // is engaged.

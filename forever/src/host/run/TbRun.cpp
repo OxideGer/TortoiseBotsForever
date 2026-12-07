@@ -1606,7 +1606,7 @@ std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::
         {
             PointHostileFact unit;
             bool read = false;
-            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read);
+            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan);
             c.liveRead = read;
             c.readRangeYd = DungeonRun::kRescueScanYd;
             if (found)

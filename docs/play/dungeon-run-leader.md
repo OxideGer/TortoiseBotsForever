@@ -408,7 +408,7 @@ The run protects itself with these rules:
   default `1`, a safety fix; `0` is the old walk). The run reads the live hostiles around that move's point, and when a creature stands within its own aggro
   reach plus 8 yd of it, pauses with `resume would walk into a live pack at <point>` naming the creature: pull the pack, `.tb run skip` the step, or `.tb run stop`.
   The move walks only on two consecutive clear reads, and a held point is read again for about 6 s before the pause, so a patrol crossing it does not stop the run. A resume that finds the point held again pauses again.
-  Packs of the plan's own next target (a pull, a boss, an escort or event row) are no refusal, and only the first move is checked.
+  Packs of the plan's own next target (a pull, a boss, an escort or event row) are no refusal, units that cannot threaten the party (critters, passive or unattackable units, grey units, a lone non-elite unit the plan does not list) are not read as a pack, and only the first move is checked.
 - With `AiPlayerbot.DungeonRunStallGuards = 1` (default `0`) it also names a walk it can never move on. The no-motion guard watches the lead bot's own
   position while the walk to the next point is re-sent: four 8-second windows without moving 3 yards. It does not pause the walk by itself: the walk's own
   recovery (the direct move, the search for a dry stand-in, its three tries, the walk-back rescue and the approach) runs first, and only when that chain is

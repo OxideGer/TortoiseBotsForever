@@ -45,6 +45,15 @@ class RescueReadWiring(unittest.TestCase):
         self.assertIn("reach.x = at.x;", read)
         self.assertIn("CreatureHoldSpot(creature)", body("NearestPointHostile"))
 
+    def test_units_that_cannot_threaten_are_left_out(self):
+        flt = SRC[SRC.index("struct RescueHostileNear"):SRC.index("void ReadRescueFacts")]
+        self.assertIn("RescueCreatureIgnored(static_cast<Creature*>(unit), partyLowest, plan)", flt)
+        self.assertIn("fx::RescueUnitIgnored(o, partyLowest)", body("RescueCreatureIgnored"))
+        self.assertIn("lowest, c.rec ? c.rec->run.plan : nullptr}", body("ReadRescueFacts"))
+        self.assertIn("lowest, plan}", body("NearestPointHostile"))
+        run = open(os.path.join(ROOT, "forever/src/host/run/TbRun.cpp"), encoding="utf-8").read()
+        self.assertIn("NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan)", run)
+
     def test_scan_is_wider_than_the_filter(self):
         self.assertEqual(SRC.count("Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd)"), 2)
 

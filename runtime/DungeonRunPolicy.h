@@ -16530,6 +16530,17 @@ inline bool IsStepTarget(const PlanStep& s, std::uint32_t entry)
     return entry && (entry == s.entry || std::find(s.entries.begin(), s.entries.end(), entry) != s.entries.end());
 }
 
+// Whether any row of the plan lists `entry` (a pull's or boss's units, an event row's): the plan knows the unit (#1013's rescue read).
+inline bool PlanListsEntry(const ai::DungeonPlan* plan, std::uint32_t entry)
+{
+    if (!plan || !entry)
+        return false;
+    for (const PlanStep& s : plan->steps)
+        if (IsStepTarget(s, entry))
+            return true;
+    return false;
+}
+
 // A pause of the approach (the hops, the stand): where the lead bot stood is kept, so a
 // resume that finds it still there skips the walk back (ApproachResumeInPlace).
 inline void PauseApproach(Run& r, const Facts& f, const std::string& why)

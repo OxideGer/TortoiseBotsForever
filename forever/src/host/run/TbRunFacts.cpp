@@ -224,13 +224,33 @@ fx::HoldSpot CreatureHoldSpot(Creature const* creature)
 // hostile to the lead bot within kRescueScanYd of the point (a creature running home in evade mode counts at its home, #1013), with their
 // aggro reach at the party's lowest level. A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport
 // while rescueRead is false, and so does a scan that spans an unloaded grid (ReadRescueFacts: no read, never an empty one).
+// A creature the read leaves out because it cannot threaten the party (#1013, fx::RescueUnitIgnored): the lead's live Stratholme run stalled
+// on a lone Plagued Insect that held every resume's point.
+bool RescueCreatureIgnored(Creature const* creature, uint32 partyLowest, ai::DungeonPlan const* plan)
+{
+    fx::RescueUnitObs o;
+    o.ambient = IsAmbientCritter(creature);
+    o.passive = creature->GetReactState() == REACT_PASSIVE;
+    o.unattackable = creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
+        creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
+    o.civilian = creature->IsCivilian();
+    o.trigger = creature->IsTrigger();
+    o.normalRank = CreatureRankCompat(creature) == 0;
+    o.planListed = DungeonRun::PlanListsEntry(plan, creature->GetEntry());
+    o.level = creature->GetLevel();
+    return fx::RescueUnitIgnored(o, partyLowest);
+}
+
 struct RescueHostileNear
 {
     Unit const* lead = nullptr;
     float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
+    uint32 partyLowest = 0;
+    ai::DungeonPlan const* plan = nullptr;
     bool operator()(Unit* unit) const
     {
-        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !lead->IsHostileTo(unit))
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !lead->IsHostileTo(unit) ||
+            RescueCreatureIgnored(static_cast<Creature*>(unit), partyLowest, plan))
             return false;
         fx::HoldSpot const at = CreatureHoldSpot(static_cast<Creature*>(unit));
         float const dx = at.x - x;
@@ -257,7 +277,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
             lowest = bot->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
     std::list<Creature*> found;
-    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, c.rec ? c.rec->run.plan : nullptr};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
     for (Creature* creature : found)
@@ -2394,7 +2414,7 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
     return true;
 }
 
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read)
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read, ai::DungeonPlan const* plan)
 {
     out = PointHostileFact();
     if (read)
@@ -2416,7 +2436,7 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
                     lowest = member->GetLevel();
     float const rate = sWorld->getRate(RATE_CREATURE_AGGRO);
     std::list<Creature*> found;
-    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, plan};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd);
     if (read)
