@@ -2384,7 +2384,16 @@ void TickRun(RunRec& rec, uint32 nowMs)
         run.focusIconClear = 0;
     }
 
-    if (!order.empty())
+    // The sight pull's move, checked once more as it goes out: a patrol that came within the ring, or a path that no longer ends on the point,
+    // cancels it (the pull goes on as before).
+    bool losVetoed = false;
+    if (!order.empty() && run.losPhase == DungeonRun::LosPullPhase::Go && order == run.losOrder && !LosPointStillClear(rec, run))
+    {
+        DungeonRun::LosPullEnd(run, "line-of-sight pull: the point is no longer clear (a pack came within " +
+            DungeonRun::Num(DungeonRun::kLosPullIdleYd) + " yd, or the way to it changed): fighting as before");
+        losVetoed = true;
+    }
+    if (!order.empty() && !losVetoed)
     {
         OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));
         // G8: a refused automatic cc order assigned nothing: the unit, bot, mark and budget go back for the next pick (the Turtle glue calls it after every order).

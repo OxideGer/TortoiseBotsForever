@@ -1281,7 +1281,9 @@ struct UnitFact
     std::string victimName;
     // Facts::partyAttackers only:
     bool hitting = false;      // it hits its victim now: in melee reach of it, or standing and casting (not running in)
-    bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false)
+    bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false); the engaged read too
+    // Rooted or stunned (the engaged read): it stands still because it cannot move, not because it shoots from where it is.
+    bool immobile = false;
     // ... `hitting` only by a spell cast from where it stands, not in melee reach of its victim (Facts::partyAttackers),
     bool castingAtRange = false;
     // ... and for such a caster farther than kGuardNoWalkYd from the lead bot: how many living hostile creatures out of
@@ -4053,6 +4055,11 @@ struct Run
     std::vector<LosShooter> losShooters;
     float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
     float losX = 0.0f, losY = 0.0f, losZ = 0.0f;
+    // The point of the last sight-pull move and its step: kept past the fight's end (the host drops the hold that move placed
+    // instead of putting it back, LosPullMoveIs).
+    bool losMoveSet = false;
+    std::size_t losMoveStep = static_cast<std::size_t>(-1);
+    float losMoveX = 0.0f, losMoveY = 0.0f, losMoveZ = 0.0f;
     std::uint32_t losMs = 0;     // the phase's clock
     std::uint32_t losOrders = 0; // `move` orders sent this fight
     std::string losOrder;        // the last `move` (OrderRefused tells it from the walk's)
@@ -32922,6 +32929,19 @@ inline void EndLosPull(Run& r)
     r.losOrder.clear();
 }
 
+// While the party moves to the point and holds there the lead bot's run hold is kept: the host's fight lift (a mob on a party
+// member, which the trigger guarantees) would let the tank walk back into their sight.
+inline bool LosPullKeepsHold(const Run& r)
+{
+    return r.losPhase == LosPullPhase::Go || r.losPhase == LosPullPhase::Hold;
+}
+
+// The hold at (x, y, z) on `step` is the one the last sight-pull move placed: after the fight it is not put back.
+inline bool LosPullMoveIs(const Run& r, std::size_t step, float x, float y, float z)
+{
+    return r.losMoveSet && r.losMoveStep == step && ai::PlanDistance(x, y, z, r.losMoveX, r.losMoveY, r.losMoveZ) <= 0.5f;
+}
+
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
 inline void LosPullEnd(Run& r, const std::string& why)
 {
@@ -32953,6 +32973,11 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losX = c.x;
     r.losY = c.y;
     r.losZ = c.z;
+    r.losMoveSet = true;
+    r.losMoveStep = r.step;
+    r.losMoveX = c.x;
+    r.losMoveY = c.y;
+    r.losMoveZ = c.z;
     r.losPhase = LosPullPhase::Go;
     r.losOrders = 0;
 }
@@ -32966,7 +32991,10 @@ inline std::vector<LosShooter> LosPullShooters(Run& r, const Facts& f, std::uint
     stillEnough = false;
     for (const UnitFact& u : f.engagedUnits)
     {
-        if (!u.guid || !u.hostile || !u.hitsParty || u.evading || u.fleeing || u.polymorphed || !u.attackable)
+        // A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned one stands still
+        // because it cannot move: neither is a shooter.
+        if (!u.guid || !u.hostile || !u.hitsParty || u.victimPet || u.immobile || u.evading || u.fleeing || u.polymorphed ||
+            !u.attackable)
             continue;
         float nearest = f.leadAlive ? ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ) : 1000.0f;
         for (const MemberFact& m : f.members)

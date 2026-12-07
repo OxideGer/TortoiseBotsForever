@@ -43668,6 +43668,78 @@ static void TestLosPullYieldsToATankInTrouble()
     CHECK(r.losPhase == LosPullPhase::Hold);
 }
 
+// A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned unit stands still because it
+// cannot move: neither is a shooter, however long it stands.
+static void TestLosPullIgnoresUnitsOnPetsAndRootedOnes()
+{
+    DungeonPlan plan;
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        Run r = LosFightRun(plan);
+        Facts f = LosFightFacts(30);
+        f.engagedUnits[0].victimPet = kind == 1;
+        f.engagedUnits[0].immobile = kind == 2;
+        for (int i = 0; i < 12; ++i)
+            Tick(r, f);
+        if (kind == 0) // control: the same unit on a bot is a shooter
+            CHECK(r.losPullWanted || r.losPhase != LosPullPhase::Watch);
+        else
+            CHECK(!r.losPullWanted && r.losPhase == LosPullPhase::Watch && r.losShooters.empty());
+    }
+    // A rooted unit among shooters is left out of the list the glue hides from.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    UnitFact second = g.engagedUnits[0];
+    second.guid = 78;
+    second.x = 35;
+    second.immobile = true;
+    g.engagedUnits.push_back(second);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    CHECK(q.losShooters.size() == 1 && q.losShooters[0].guid == 77);
+}
+
+// The tank's run hold is kept while the party moves to the point and holds (the host's fight lift would let it walk back into
+// sight), and the hold the move placed is dropped after the fight, not put back.
+static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(!LosPullKeepsHold(r));
+    CHECK(LosTicksToSearch(r, f) > 0);
+    CHECK(!LosPullKeepsHold(r)); // searching
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(LosPullKeepsHold(r)); // the move's phase
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    Tick(r, f);
+    CHECK(r.losPhase == LosPullPhase::Hold && LosPullKeepsHold(r));
+    f.engagedUnits[0].x = 0; // the shooter comes in: released
+    CHECK(Tick(r, f) == "attack 77" && !LosPullKeepsHold(r));
+    // The move's hold: after the fight it is not put back, wherever the fight's own reset left the pull's state.
+    std::size_t const step = r.step;
+    Facts calm = Party(0);
+    Tick(r, calm);
+    CHECK(r.losPhase == LosPullPhase::Watch);
+    CHECK(LosPullMoveIs(r, step, -6.0f, 3.0f, 0.0f));
+    CHECK(LosPullMoveIs(r, step, -5.8f, 3.2f, 0.0f));
+    CHECK(!LosPullMoveIs(r, step, -6.0f, 9.0f, 0.0f)); // another hold of the step is the run's
+    CHECK(!LosPullMoveIs(r, step + 1, -6.0f, 3.0f, 0.0f)); // ... and so is the same point on another step
+    Run none = LosFightRun(plan);
+    CHECK(!LosPullMoveIs(none, none.step, -6.0f, 3.0f, 0.0f) && !LosPullKeepsHold(none));
+    // A move the glue vetoes as it goes out (a patrol came within the ring): ended, no order, nothing kept.
+    Run v = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(v, g) > 0);
+    LosPullPicked(v, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(v, g) == "move -6.0 3.0 0.0");
+    LosPullEnd(v, "line-of-sight pull: the point is no longer clear");
+    CHECK(!LosPullKeepsHold(v));
+    for (int i = 0; i < 12; ++i)
+        CHECK(Tick(v, g).compare(0, 5, "move ") != 0);
+}
+
 // The fallback: no point passes (all in sight, or all beside a pack): the pull goes on as before, nothing is ordered, held or
 // retried in the fight.
 static void TestLosPullFallsBackWhenNoPointIsFound()
@@ -59306,6 +59378,8 @@ int main()
     TestLosPullPicksTheNearestHiddenPoint();
     TestLosPullHoldEndsWhenTheShooterComesIn();
     TestLosPullYieldsToATankInTrouble();
+    TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
+    TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
     TestLosPullFallsBackWhenNoPointIsFound();
     TestLosPullNeverStandsBesideAnotherPack();
     TestLosPullKeyOffChangesNothing();

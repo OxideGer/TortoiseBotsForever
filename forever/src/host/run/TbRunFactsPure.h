@@ -1401,6 +1401,8 @@ struct EngagedObs
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
+    bool victimPet = false;         // ... and that victim is a pet (UnitFact::victimPet)
+    bool immobile = false;          // rooted or stunned (UnitFact::immobile)
     bool caster = false;
     bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
@@ -1429,6 +1431,8 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
     u.hitsParty = e.hitsParty;
+    u.victimPet = e.victimPet;
+    u.immobile = e.immobile;
     u.caster = e.caster;
     u.creatureType = e.creatureType;
     u.normalRank = e.normalRank;

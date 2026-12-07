@@ -12,6 +12,7 @@ FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
 FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 STANDS = (ROOT / "forever/src/host/run/TbRunStands.cpp").read_text()
+ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -51,6 +52,42 @@ class LosPullWiringTest(unittest.TestCase):
         # no sight read for a wet point, a path only for a point that no shooter sees
         self.assertLess(fn.index("c.wet = true;"), fn.index("IsInLineOfSightCompat("))
         self.assertLess(fn.index("IsInLineOfSightCompat("), fn.index("PathGenerator path(lead);"))
+
+    def test_the_move_hold_is_kept_in_the_fight_and_dropped_after_it(self):
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        # the sight pull's hold is skipped before any lift decision, and only the lead bot's
+        self.assertIn("DungeonRun::LosPullKeepsHold(losRec->run)", lift)
+        self.assertIn("losRec->leader == bot->GetGUID()", lift)
+        self.assertLess(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
+        resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
+        drop = resume.index("DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z)")
+        self.assertLess(drop, resume.index("h3::QueueOrder("))      # dropped before it can be queued again
+        self.assertLess(drop, resume.index("RunHoldFate("))
+
+    def test_the_move_is_checked_again_as_it_goes_out(self):
+        i = RUN.index("!LosPointStillClear(rec, run)")
+        self.assertIn("if (!order.empty() && !losVetoed)", RUN[i:i + 700])
+        self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));"))
+        self.assertIn("order == run.losOrder", RUN[i - 200:i])
+        fn = body(STANDS, "bool LosPointStillClear(")
+        self.assertIn("!unit->IsInCombat()", fn)                        # a pack that came by, out of combat
+        self.assertIn("kLosPullIdleYd", fn)
+        self.assertIn("(type & PATHFIND_NORMAL)", fn)                   # the path is read again
+        self.assertIn("PathInLiquid(", fn)
+
+    def test_the_search_stops_at_the_first_ring_with_a_point(self):
+        fn = body(STANDS, "void SearchLosPoint(")
+        ring = fn.index("for (float ring = 3.0f")
+        pick = fn.index("PickLosPoint(run, candidates, idle, team) >= 0", ring)
+        self.assertLess(pick, fn.index("for (int i = 0; i < 16; ++i)", ring))
+        self.assertIn("break;", fn[pick:pick + 120])
+
+    def test_the_engaged_read_carries_the_pet_victim_and_the_stun_or_root(self):
+        facts = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
+        self.assertIn("e.victimPet = e.hitsParty && !victim->IsPlayer();", facts)
+        self.assertIn("e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);", facts)
+        self.assertIn("u.victimPet = e.victimPet;", FACTS_PURE)
+        self.assertIn("u.immobile = e.immobile;", FACTS_PURE)
 
 
 if __name__ == "__main__":

@@ -212,6 +212,10 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
         if (!unit->IsInCombat() && Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), refX, refY, refZ) <= reach)
             idle.push_back(StandHostile{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetEntry()});
     for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
+    {
+        // Closest first: a ring with a point the run takes ends the search (the farther rings cost rays and paths for nothing).
+        if (PickLosPoint(run, candidates, idle, team) >= 0)
+            break;
         for (int i = 0; i < 16; ++i)
         {
             float const angle = static_cast<float>(i) * 3.14159265f / 8.0f;
@@ -264,7 +268,32 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
             }
             candidates.push_back(std::move(c));
         }
+    }
     LosPullPicked(run, candidates, idle, team);
+}
+
+bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run)
+{
+    using namespace DungeonRun;
+    Player* const lead = LeadOf(rec);
+    if (!lead)
+        return false;
+    // A pack (a patrol walking in, a unit that left its spot) within the ring of the point now: out of combat, as the search read them.
+    std::list<Unit*> around;
+    HostileCreaturesAround(lead, DistLead(lead, run.losX, run.losY, run.losZ) + kLosPullIdleYd, around);
+    for (Unit* unit : around)
+        if (!unit->IsInCombat() && Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), run.losX, run.losY, run.losZ) < kLosPullIdleYd)
+            return false;
+    // ... and the lead bot's path to it is still a complete one that ends on it, dry.
+    PathGenerator path(lead);
+    PathCalculateCompat(path, run.losX, run.losY, run.losZ, false);
+    uint32 const type = static_cast<uint32>(PathTypeCompat(path));
+    G3D::Vector3 const end = PathActualEndCompat(path);
+    if (!(type & PATHFIND_NORMAL) || (type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT)) ||
+        Dist(end.x, end.y, end.z, run.losX, run.losY, run.losZ) > kArriveYd)
+        return false;
+    Movement::PointsArray const& way = PathPointsCompat(path);
+    return way.empty() || !PathInLiquid(lead->GetMap(), way);
 }
 
 bool SearchStallStand(RunRec const& rec, float& ox, float& oy, float& oz, StandCost* costOut)

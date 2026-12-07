@@ -1054,7 +1054,11 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.maxHealth = other->GetMaxHealth();
     e.partyHits = victims.count(other->GetGUID()) != 0;
     if (Unit* victim = other->GetVictim())
+    {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        e.victimPet = e.hitsParty && !victim->IsPlayer();
+    }
+    e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);
     e.caster = other->GetMaxPower(POWER_MANA) > 0;
     e.creature = other->IsCreature();
     e.creatureType = other->GetCreatureType();
