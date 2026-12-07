@@ -195,7 +195,7 @@ class TestGuildOrderAccessWiring(unittest.TestCase):
         if MUTATE:
             reassign = reassign.replace("if (!MoveOrderRow(", "if (false)")
         self.assertIn("guild_order_access::CheckReassign", reassign)
-        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, children)", reassign)
+        self.assertIn("MoveOrderRow(moved, sourceStub, fromBotGuidLow, original.createdAt, children)", reassign)
         self.assertIn("child.parentBotGuidLow = toBotGuidLow", reassign)
         # The child links land in the move's own write, not a later one.
         self.assertLess(reassign.index("child.parentBotGuidLow = toBotGuidLow"),

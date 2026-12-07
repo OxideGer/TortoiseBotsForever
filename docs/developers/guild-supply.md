@@ -16,9 +16,9 @@ The Forever build runs guild orders in the host, not in the legacy order actions
 
 ## Store and contract
 
-- `forever/src/host/TbHostGuildOrders.cpp` owns the order store. Rows live in the characters table `tortoise_bots_guild_order` (`forever/sql/characters/2026_11_20_01_tb_guild_orders.sql`). Every characters read is guarded by `information_schema` first, because the core aborts the world on a missing table or column; a missing table disables orders with one log line naming the migration.
+- `forever/src/host/TbHostGuildOrders.cpp` owns the order store. Rows live in the characters table `tortoise_bots_guild_order` (`forever/sql/characters/2026_11_20_01_tb_guild_orders.sql`), keyed by `(bot_guid, created_at)` so a bot keeps its live row and finished rows from the last day (`forever/sql/characters/2026_12_07_00_tb_guild_order_history.sql`; the pure split is `runtime/GuildOrderHistoryPolicy.h`). Every characters read is guarded by `information_schema` first, because the core aborts the world on a missing table or column; a missing table disables orders with one log line naming the migration.
 - `runtime/GuildOrderContract.h` is the shared record (`OrderRecord`), the state and reason enums, and the token formatters both the `.tb` verbs and the addon use. `parentBotGuidLow` and `rootGiverGuidLow` carry a sub-order's parent and the player who gave the top order; the characters table stores both.
-- `LoadOrders` reads the rows once at world start. `GiveOrder` writes a row and feeds the step history (below). `SetOrderWorking` starts and stops the per-bot tick.
+- `LoadOrders` reads the rows once at world start: each bot's newest row is live, older terminal rows stay as finished history, and older non-terminal rows are stale and deleted by their exact key. `GiveOrder` writes a row and feeds the step history (below); a give that replaces a finished row moves it to history instead of overwriting it, a fresh row gets a `created_at` above every row the bot still has so the next load keeps it live, and an hourly retention pass deletes terminal rows older than a day. `SetOrderWorking` starts and stops the per-bot tick.
 
 ## Per-tick step choice
 
