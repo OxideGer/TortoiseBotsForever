@@ -2152,6 +2152,7 @@ DMN_CLEAR_YD = 25.0           # the opening's walk stays this far (3D) from ever
 DMN_REST_WALK_YD = 12.0       # a patrol whose loop passes this close (flat, one floor) to a rest row must be pulled before it
 DMN_LANE_PATH = 801972290     # the long-loop Brute 20197229's loop: the whole entrance corridor
 DMN_BRUTE_C = (300.498, 10.813)  # its node 16, where the corridor Brute's pull row sits
+DMN_RAMP_STAND = (326.5, 9.5, -13.1)  # the north ramp stand both Mastiff patrol packs are shot from
 DMN_P1_PATH = 801348020       # the entrance corridor's patrolling Brute (pull group 6, "step 20" of the run's 1-based count)
 DMN_STAND_MIN_YD = 22.0       # a stand is no closer than this to the pack's spawns (aggro ring; the Dire Maul East bar)
 DMN_PATROL_STAND_MIN_YD = 25.0  # ... and to any segment of a patrolling pack's loop (the pack spreads about 5 yd off its lane)
@@ -2361,6 +2362,8 @@ def dmn_opening_problems(rows, units):
         elif math.dist(dmn_xyz(stand)[:2], (float(r['x']), float(r['y']))) > 55.0:
             errors.append(f'the centre of {name} is over 55 yd from its stand (the run reads a stand pull row within 60)')
         if 'Mastiff' in name:
+            if not stand or dmn_xyz(stand) != DMN_RAMP_STAND or int(r['flags']) & DMN_STAND_PULL == 0:
+                errors.append(f'{name} is not a stand pull (8192) from the ramp stand {DMN_RAMP_STAND} (no walk into the hall)')
             _, ids = dmn_pack_points(units, spawns, paths, 0, seq)
             loop = paths[ids[0]] if ids else []
             if not loop or min(math.dist((float(r['x']), float(r['y'])), n[:2]) for n in loop) > 0.5:
