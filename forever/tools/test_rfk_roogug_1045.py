@@ -45,10 +45,11 @@ class RoogugJoiners(unittest.TestCase):
     def test_the_changed_rows_are_clearance_clean_with_their_pins(self):
         steps, units = merged()
         pins = PC.load_pins(PINS)
-        errors, _ = PC.clearance(steps, units, 47, scope=SCOPE, waive=pins)
+        errors, _ = PC.clearance(steps, units, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
         self.assertEqual(errors, [])
+        # a patrol lane no row pulls is an error here too (unpulled_lanes): the stretch's patrollers are owned by its rows or pinned
         # no pin outlives its finding (a deleted finding leaves its pin to be deleted too)
-        self.assertEqual(PC.unused_pins(pins, steps, units, 47, scope=SCOPE), [])
+        self.assertEqual(PC.unused_pins(pins, steps, units, 47, scope=SCOPE, unpulled_lanes=True), [])
 
     def test_the_plan_files_own_rows_fail_the_same_check(self):
         """BEFORE: the rows this migration replaces carry the joiner findings (mutation proof of the check above)."""
@@ -65,8 +66,8 @@ class RoogugJoiners(unittest.TestCase):
             own.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
         pulls = [(k, r) for k, r in sorted(steps.items()) if k[0] == 0 and k[1] >= FIRST and r['kind'] == 'pull']
         self.assertEqual([k[1] for k, _ in pulls], [29, 30, 32, 33, 34, 35, 36])
-        expect = {29: [4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440, 4525], 33: [4623, 4623],
-                  34: [4442, 4523, 4523], 35: [4442, 4442], 36: [4442]}
+        expect = {29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440, 4525], 33: [4623, 4623],
+                  34: [4442, 4523, 4523], 35: [4442, 4442, 4515], 36: [4442]}
         for (leg, seq), row in pulls:
             got = sorted(int(u['entry']) for u in own[(leg, seq)])
             self.assertEqual(got, expect[seq], (seq, got))
