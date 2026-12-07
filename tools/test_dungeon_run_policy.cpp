@@ -39549,6 +39549,37 @@ static void TestLongLapReviewCases()
         else
             CHECK(order == "pullback 68" && r.state == State::Running);
     }
+    // (e) A no-walk row at the gate's ceiling, its point out of sight and nothing pullable or known (a lone patroller beyond the
+    // read): it pauses once naming the unit, never the approach walk; a resume then approaches as before. A row without the flag
+    // approaches at the ceiling as before.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan p2 = PatrolPullPlan();
+        if (k)
+            p2.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&p2, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.packResidue.clear();
+        f.patrollers.clear();
+        f.seen = false;
+        f.standPullPlainFallback = true;
+        r.standPullStep = r.step;
+        r.standPullMs = kStandPullWaitMs;
+        std::string order = Tick(r, f);
+        if (k)
+        {
+            CHECK(order.empty() && r.state == State::Paused && r.step == 1);
+            CHECK(r.note.find("stand pull: ") == 0 && r.note.find("cannot be shot from the stand (its point is out of sight of the stand "
+                "and nothing of it came into shot in 600 s); .bot run resume pulls it as a plain pull") != std::string::npos);
+            CHECK(Resume(r));
+            Tick(r, f);
+            CHECK(r.state != State::Paused); // once only: the approach as before
+        }
+        else
+            CHECK(r.state != State::Paused);
+    }
     // (c) The long-lap straggler try on an UNSEEN pack point: served across the ceiling, no approach movement.
     {
         Run r = Start(&plan, 1);

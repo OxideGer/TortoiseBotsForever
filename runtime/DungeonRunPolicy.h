@@ -23237,6 +23237,17 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     }
     if (!f.seen && !unseenAtStand)
     {
+        // A kPlanFlagStandPullNoWalk row whose gate wait is spent with the point still out of sight and nothing it could
+        // pull or wait for (a lone patroller beyond the read, outside any formation): the approach walk is the very walk the
+        // flag forbids, so the run pauses once first, naming the unit (#1028). A resume then approaches as before.
+        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && !f.anyInCombat && f.leadAlive &&
+            r.standPullMs >= StandPullCapMs(r))
+        {
+            r.standPullNoWalkAsked = true;
+            Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "its point is out of sight of the stand and nothing of it came into shot in " +
+                std::to_string(StandPullCapMs(r) / 1000) + " s"));
+            return;
+        }
         ApproachHop(r, f, s, dt, order, s.kind == PlanStepKind::Boss ? "boss" : "pack");
         return;
     }

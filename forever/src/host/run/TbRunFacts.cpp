@@ -1643,7 +1643,7 @@ std::vector<DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 // to the first node unless it walks back along itself, at the path's speed (its Velocity, else the living unit's speed,
 // else its template's), plus the nodes' delays and the scripts' pauses at them. False: no path of two nodes or no speed
 // (`cycleMs` 0). `creature`: the living unit (null: the template's speed). The boss step's patrol read and the stand
-// pull's lap read (#1028) both use it. A map thread, no database query (the waypoint and script managers are in memory).
+// pull's lap read (#1028) both use it. The world thread, no database query (the waypoint and script managers are in memory).
 bool PathCycleMs(std::uint32_t spawnId, std::uint32_t entry, Creature* creature, std::uint32_t& cycleMs)
 {
     CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
@@ -1721,7 +1721,7 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
             return 0;
         walker = leader;
     }
-    // Once per spawn per run (a map thread, every tick of the wait): the path, its delays and its pauses are static.
+    // Once per spawn per run (the world thread, every tick of the wait): the path, its delays and its pauses are static.
     constexpr size_t kMaxLaps = 256;
     if (state)
     {
