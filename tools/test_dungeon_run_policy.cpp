@@ -39284,6 +39284,33 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Tick(r, f);
         CHECK(r.state == State::Running && r.step == 1 && r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
     }
+    // 6a. A row without the flag, the key off: another patrol that never left pauses too (a plain pull with a patrol in the
+    // way is no safer); with the key on it pulls plain, as before (TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever).
+    {
+        DungeonPlan plan = PatrolPullPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(false);
+        f.standClearance = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        for (std::uint32_t i = 0; i < 180 && r.state == State::Running; ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "stand pull: patroller " + unit + " never came into shot after 180 s: patrol 11368 0x0000000000000014 "
+            "never left; .bot run resume pulls it as a plain pull, or .bot run skip");
+    }
+    // 6a'. A NoWalk row with an unseen pack point whose counter reached the ceiling: the gate pauses once before the row
+    // approaches the point.
+    {
+        DungeonPlan plan = noWalkPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        f.seen = false;
+        r.standPullStep = r.step;
+        r.standPullMs = kStandPullWaitMs;
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("cannot be shot from the stand (the gate's wait of 600 s ended with it not shot)") != std::string::npos);
+    }
     // 6b. A NoWalk row whose counter reaches the gate's ceiling without a fallback of the gate's own (a blocker's hold that
     // ends with the ceiling): one pause before the plain pull; a row without the flag goes on as before.
     {

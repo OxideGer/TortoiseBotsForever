@@ -22406,6 +22406,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                 GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s" + waitTail));
             return nullptr;
         }
+        if (!f.standPullPlainFallback)
+        {
+            // The same rule as for a patroller that never came into shot (the key off): pulling plain while another patrol
+            // stands in the way is no safer.
+            Pause(r, "stand pull: patroller " + what + " never came into shot after " + std::to_string(waitMs / 1000) +
+                " s: patrol " + std::to_string(other->entry) + " " + GuidArg(other->guid) + " never left" + waitTail +
+                "; .bot run resume pulls it as a plain pull, or .bot run skip");
+            return nullptr;
+        }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
         r.note = "patrol pull: " + what + " is out of shot; patrol " + std::to_string(other->entry) + " " +
             GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
@@ -23191,8 +23200,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // loops (180 s, straggler pull off, no plan boss), else pauses at 600 s ("did not come within sight of the stand");
     // after a resume the row approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
     bool unseenAtStand = false;
+    // A kPlanFlagStandPullNoWalk row at the ceiling with a unit it could pull still goes through the gate first, which pauses
+    // once (PatrolStandPullGate) before anything walks off the stand.
+    bool noWalkCeilingDue = false;
+    if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && r.standPullMs >= StandPullCapMs(r))
+        for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+            for (const UnitFact& u : *list)
+                noWalkCeilingDue = noWalkCeilingDue || Pullable(r, u);
     if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat &&
-        r.standPullMs < StandPullCapMs(r))
+        (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue))
         if (const PlanStep* st = StandPullStand(r, s))
             unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
     if (!f.seen && !unseenAtStand)
