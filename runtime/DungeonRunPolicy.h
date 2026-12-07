@@ -25025,7 +25025,7 @@ inline bool HoldSweepNearDue(const Run& r)
 {
     return HoldSweepStep(r) && r.holdSweepMs + 5 * kTickMs >= kHoldSweepMs;
 }
-// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and HoldGuardTarget bounds its pick to.
+// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd). HoldGuardTarget bounds its pick tighter: radius + kHoldLeashOverYd - kHoldGuardInsideYd.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
     return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
