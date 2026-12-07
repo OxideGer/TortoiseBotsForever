@@ -215,6 +215,15 @@ GEAR_PROGRESSION_KEYS = {
     "trigger": "",
     "value": "",
 }
+# Level-up money top-up (AiPlayerbot.PoolMoneyTopUp): the `levelup` packet asks for it next to the gear top-up in
+# WorldPacketHandlerStrategy.cpp. The action only touches a masterless pool bot and only once per level; the pure
+# floor/cap rule is runtime/PoolMoneyTopUpPolicy.h.
+MONEY_TOPUP_KEYS = {
+    "strategy": "",
+    "action": "pool money top up",
+    "trigger": "",
+    "value": "",
+}
 # Two more keys the compiled strategies fire stay out for a proved reason, not by oversight.
 # `auto complete quest` (AutoCompleteQuestAction.cpp): its completing list holds only the placeholder quest 0, so it can act only
 # through the `quest` cheat. The slice never registers the action (its key is not in SliceActionContext), and the quest objective
@@ -230,12 +239,13 @@ GEAR_PROGRESSION_KEYS = {
 W2_KEYS = {
     "strategy": "",
     "action": "sell, buy, repair, trainer, mail",
-    "trigger": "",
+    "trigger": "vendor between runs",
     "value": "free money for, total money needed for, money needed for, repair cost, max repair cost, min repair cost, has all money for",
 }
-# W3 (package E): quests (accept, turn-in with reward choice, drop, share; quest strategies and actions).
+# W3 (package E): quests (accept, turn-in with reward choice, drop, share; quest strategies and actions). `answer quest share`
+# is the share-answer row alone, which every bot a player commands carries (policy/quest/QuestSharePolicy.h).
 W3_KEYS = {
-    "strategy": "quest, accept all quests",
+    "strategy": "quest, accept all quests, answer quest share",
     "action": "talk to quest giver, accept quest, accept all quests, accept quest share, drop, clean quest log, share, auto share quest, quest reward",
     "trigger": "quest share",
     "value": "quest reward",
@@ -290,6 +300,17 @@ W8_KEYS = {
     "strategy": "",
     "action": "ah, ah bid, ah cancel",
     "trigger": "",
+    "value": "",
+}
+# W9 (the round-9 no-answer fix): the damage hook's own order to fight back. `defend self` attacks the unit
+# PlayerbotAI::SelfDefenceTarget() remembers (it holds the bot as victim or hit it inside the answer window), and
+# `self defence needed` fires only while that unit is unanswered and no other live fight is held. Registered on
+# every class kit in both combat and non-combat (ClassStrategy), so a hit bot answers its attacker without a new
+# fight even where the possible-attack-targets filters or the travel relevance race dropped it.
+W9_KEYS = {
+    "strategy": "",
+    "action": "defend self",
+    "trigger": "self defence needed",
     "value": "",
 }
 # Reactions: flee, kite, runaway, avoid aoe, racials, mark rti, focus, spread distance, fear/stun/threat triggers, target values.
@@ -474,7 +495,8 @@ MOUNT_KEYS = {
 TRAVEL_KEYS = {
     "strategy": "travel, travel once, explore",
     "action": "travel, choose travel target, choose group travel target, refresh travel target, request travel target, "
-              "request named travel target, request quest travel target, reset travel target, move to travel target",
+              "request named travel target, request quest travel target, reset travel target, move to travel target, "
+              "use exit portal",
     "trigger": "",
     "value": "travel target active, travel target ready, no active travel destinations, need travel purpose, "
              "should travel named, should leave outgrown zone, vendor trip needed, not",
@@ -662,6 +684,7 @@ BOSS5_KEYS = {
     "strategy": "dungeon, boss tactics, raid boss fight, onyxia's lair, molten core, blackwing lair, naxxramas, "
                 "zul'gurub, ruins of ahn'qiraj, ahn'qiraj temple",
     "action": "enable raid dungeon strategy, disable raid dungeon strategy, "
+              "surface for breath, "
               "enable raid boss fight strategy, disable raid boss fight strategy, "
               "enable boss tactics strategy, disable boss tactics strategy, boss tactics interrupt, boss tactics dispel sweep, "
               "boss tactics kill first, boss tactics carrier strike, boss tactics hold kill, boss tactics dps hold, "
@@ -670,7 +693,7 @@ BOSS5_KEYS = {
               "boss tactics tank post, boss tactics tank post healer, boss tactics burn mana, boss tactics ranged only, "
               "boss tactics seek, boss tactics spread slot, boss tactics step behind, boss tactics avoid cast, "
               "boss tactics stand, boss protection potion, immune boss victim escape, bop immune boss victim",
-    "trigger": "enter raid dungeon, leave raid dungeon, raid boss fight start, raid boss fight end, "
+    "trigger": "enter raid dungeon, breath low, leave raid dungeon, raid boss fight start, raid boss fight end, "
                "enter boss tactics, leave boss tactics, boss tactics interrupt, boss tactics dispel sweep, "
                "boss tactics kill first, boss tactics carrier strike, boss tactics hold kill, boss tactics dps hold, "
                "boss tactics linked death, boss tactics freeze, boss tactics flee, boss tactics use object, "
@@ -710,12 +733,25 @@ RESIST_KEYS = {
 # own response handler and reports readiness with TB's checkers and thresholds (host/TbReadyCheckPure.h). The trigger
 # comes from the default strategy's pass-through list (WorldPacketHandlerStrategy.cpp `supported`), so no strategy key is
 # new. Left out on purpose: TB's `ready check` strategy and its `timer` row (TB's chat handler used them to run the
-# action once; the host runs it directly), `finish ready check` (`ready check finished` is not read) and `ready reply` +
-# `force rebuff` (the deferred force-rebuff confirm, AiPlayerbot.ForceRebuffOnReadyCheck, is not part of this port).
+# action once; the host runs it directly), `finish ready check` (`ready check finished` is not read) and `force rebuff`
+# (the manual order opens the window through the host; no strategy gate is compiled). `ready reply` and its
+# `force rebuff pending` trigger carry the deferred confirm: with AiPlayerbot.ForceRebuffOnReadyCheck on, the incoming
+# check is held while the bot tops up and the reply answers it by serial, inside the core's 35-second check.
 READY_KEYS = {
     "strategy": "",
-    "action": "ready check",
-    "trigger": "ready check",
+    "action": "ready check, ready reply",
+    "trigger": "ready check, force rebuff pending",
+    "value": "",
+}
+# The `say it` chat command (Audrey's joke feature): a party-chat or whisper `say it` makes the bot say the old TB line
+# (catalog key tb_say_it) in /say, so every bot of the party says it at once. The trigger is a ChatCommandTrigger from
+# ChatTriggerContext and the chat handler's pass-through list (ChatCommandHandlerStrategy `supported`), the action is
+# SayItAction beside SayAction (actions/SayAction.cpp, on the slice through SAY_KEYS' file). It honours
+# TortoiseBots.Chat.Say (default 0: the command says nothing).
+SAYIT_KEYS = {
+    "strategy": "",
+    "action": "say it",
+    "trigger": "say it",
     "value": "",
 }
 # Chat conjure/portal: the `cast` action the two `.bot service` branches run and the `cast` whisper word's
@@ -752,6 +788,15 @@ REAGENT_KEYS = {
     "action": "",
     "trigger": "",
     "value": "has reagents for",
+}
+# The guild order trip conditions: the host's farm leg names "has guild travel order" on the travel target it sets,
+# and the travel layer keeps a trip with an order condition alive. Implemented in forever/src/slice/SliceGuildOrderValues.cpp
+# on the host's order row (the rest of GuildValues.cpp is the full build's planner and is not on the slice list).
+ORDER_TRAVEL_KEYS = {
+    "strategy": "",
+    "action": "",
+    "trigger": "",
+    "value": "has guild travel order, has guild order delivery",
 }
 # Server-configured world buffs: the strategy, its trigger and the self-apply action the AiPlayerbot.WorldBuff
 # lines feed. The action (WorldBuffAction.cpp) is a slice file; the strategy and trigger were already compiled.
@@ -874,7 +919,7 @@ WHISPER_KEYS = {
 }
 # Every key block above, in one list: a block left out here is never registered, so its strategies, actions,
 # triggers and values read the missing-key stand-ins. _join keeps one entry per key and kind.
-KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, W1_KEYS, WL0_KEYS, SLICE9_KEYS, W6_KEYS, GEAR_PROGRESSION_KEYS, W2_KEYS, W3_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, W8_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, NAMED_COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, RPG_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, CAST_KEYS, GATHER_KEYS, REAGENT_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, TALENTS_KEYS, LINE_KEYS, FREE_SOCIAL_KEYS, TOGGLE_KEYS, FEEDBACK_KEYS, WHISPER_KEYS)
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, W1_KEYS, WL0_KEYS, SLICE9_KEYS, W6_KEYS, GEAR_PROGRESSION_KEYS, MONEY_TOPUP_KEYS, W2_KEYS, W3_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, W8_KEYS, W9_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, NAMED_COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, RPG_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, SAYIT_KEYS, CAST_KEYS, GATHER_KEYS, REAGENT_KEYS, ORDER_TRAVEL_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, TALENTS_KEYS, LINE_KEYS, FREE_SOCIAL_KEYS, TOGGLE_KEYS, FEEDBACK_KEYS, WHISPER_KEYS)
 # Local context class names and the full-build context class each one copies the shape of (order = registration order).
 KIND_ORDER = ("strategy", "action", "trigger", "value")
 BASE_T = {"strategy": "Strategy", "action": "Action", "trigger": "Trigger", "value": "UntypedValue"}

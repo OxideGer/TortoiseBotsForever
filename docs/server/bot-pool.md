@@ -33,24 +33,29 @@ Three character-database tables hold the pool:
 
 ## Enabling and creating
 
+The pool ships on, so a fresh install needs no keys:
+
 ```ini
-# worldserver.conf.d/tortoisebots.conf
+# worldserver.conf.d/tortoisebots.conf (the shipped values)
 TortoiseBots.Enable = 1
 TortoiseBots.Pool.Enable = 1
+TortoiseBots.Pool.TargetOnline = 20
 TortoiseBots.Pool.CreatePerMinute = 30
 TortoiseBots.Pool.MaxCharacters = 50
 TortoiseBots.Pool.GearOnCreate = 1
 ```
 
-1. Set the keys.
-2. Create characters with [`.tb pool create <n>`](admin-commands.md#the-bot-pool). Creation is paced: one character per world tick at most, at most `CreatePerMinute` per minute, never past `MaxCharacters`.
-3. Set `TortoiseBots.Pool.TargetOnline` above `0`. The schedule starts automatically when the world is up (and after an active startup reset finishes); use [`.tb pool stop`](admin-commands.md#the-bot-pool) to drain and pause it, and [`.tb pool start`](admin-commands.md#the-bot-pool) to start or restart it manually.
+1. The first start creates characters toward `TargetOnline`; [`.tb pool create <n>`](admin-commands.md#the-bot-pool) makes more by hand. Creation is paced: one character per world tick at most, at most `CreatePerMinute` per minute, never past `MaxCharacters`.
+2. The schedule starts automatically when the world is up (and after an active startup reset finishes); use [`.tb pool stop`](admin-commands.md#the-bot-pool) to drain and pause it, and [`.tb pool start`](admin-commands.md#the-bot-pool) to start or restart it manually.
+3. Turn the pool off with `TortoiseBots.Pool.Enable = 0`. `TargetOnline = 0` keeps the schedule idle while the pool stays enabled.
 
 `CreatePerMinute = 0` means nothing may be created; `MaxCharacters = 0` means the pool cannot grow. `.tb pool create` creates only what still fits under the cap and refuses a full pool. If the core refuses one character (a race the realm's client data cannot create), that composition is skipped, the race is not rolled again for the rest of the job, the refusal is logged once, and creation continues; the job stops only when nothing it rolls can be created.
 
 ### What a new character looks like
 
 By default (`TortoiseBots.Pool.CensusComposition = 1`) the pool rolls each new character the way the live game looks (aotc.gg, read 2026-11-24): class by its share of the faction, race within the faction among the pairs ForeverCore can create, gender by the class's female share. The faction alternates, so the pool stays half Alliance and half Horde, and both Skyborne races are part of the mix. `0` keeps the old balanced sequence: the vanilla races in turn and a random class of the race.
+
+The face is rolled too: skin, face, hair style, hair colour, facial hair and every other feature the character's race and gender offers gets one random valid option at creation, so two bots of a race and gender rarely look alike. The choice is saved with the character and never rolled again, so a relog, a respec or a reseed keeps the look. A character whose options the server's client data cannot satisfy keeps the default look instead of failing creation. The same roll covers pool characters, hired companions and auction-house sellers, since all three are made by the same creation path.
 
 A pool bot's spec tree follows the live spec shares of its class (`TortoiseBots.Pool.CensusSpec = 1`); `0` keeps the pool's own roll. A commanded bot always gets the spec its role needs.
 
@@ -64,6 +69,7 @@ Characters are made at level 1. On a bot's **first login** the module spawns it 
 - The same spawn seeds a one-time starting purse of 1-300 gold scaled by the level: one gold per rolled unit, from 1 up to five per level. It is granted only while the bot's purse is empty, so a re-login, a re-gear, a repair bill or a purchase never refills it.
 - With `TortoiseBots.Pool.GearOnCreate = 1` (the default), a bot of level 5 or above gets a one-time gear kit: level- and spec-fitting white, green and blue items, from the classic table and Forever's own items. The quality follows the level band (white below 20, green from 20), with a rolled number of slots one quality up (0-1 green at 5-9, 1-2 at 10-14, 2-3 at 15-19, 0-2 blue at 20-29, 3-5 at 30-49, 6-9 at 50-60) spread over the slots that really have such a piece; within a slot the kit picks among the best-fitting pieces, so two bots of one level do not look the same. Every piece passes the source check (no raid, PvP, reputation or unobtainable gear), and no piece sits above the bot's own level plus `AiPlayerbot.RandomGearMaxItemLevelAboveLevel`. The source check classifies the item, not the quest that rewards it, so a quest reward's own level is not enforced.
 - A bot that spawns at level 1-4 keeps the core's starter outfit for good, and no bot is seeded a second time. Existing bots (played time above zero) are never touched. The record that a spawn happened is a `pool-spawn` row in the characters table `tortoise_bots_player_flag`.
+- A spawn of level 10 or above is also moved once to a zone that fits its level: never a capital, a custom start island, the enemy faction's home or a guarded hostile town. If no such point is found on that login, a later tick retries. A pool bot that still stands in a zone ten or more levels below its own (or on an island start) is moved there once too, unless it has a master, is pinned, is a lineage alt or a guild bot, is grouped, fighting, on a trip or on an unfinished guild order. `AiPlayerbot.EnableRandomTeleports = 0` turns both moves off.
 
 After the spawn a bot upgrades only from what it finds, buys or is given.
 
@@ -73,11 +79,12 @@ Once a second, the scheduler keeps `TortoiseBots.Pool.TargetOnline` pool bots of
 
 | Key | Default | Meaning |
 | :--- | :---: | :--- |
-| `TortoiseBots.Pool.TargetOnline` | 0 | Bots to keep online. 0 runs the schedule but logs nobody in. Up to 5000. |
+| `TortoiseBots.Pool.TargetOnline` | 20 | Bots to keep online. 0 runs the schedule but logs nobody in. Up to 5000. |
 | `TortoiseBots.Pool.LoginsPerMinute` | 1800 | At most this many logins in any 60 seconds, and at most 30 per second. 0 = no logins. |
 | `TortoiseBots.Pool.SessionMinutes.Min` / `.Max` | 30 / 90 | A session's rolled length in minutes. A living bot in combat keeps its session until the fight ends. |
 | `TortoiseBots.Pool.OfflineMinutes.Min` / `.Max` | 5 / 20 | How long a bot stays away after its session. |
 | `TortoiseBots.Pool.PopulationLow` / `.PopulationHigh` | 10 / 50 | The presets behind `.tb pool population low\|high`. |
+| `AiPlayerbot.RandomBotLoginWithPlayer` | 0 | `aiplayerbot.conf`: with 1, no login is planned while no real player is online, and the bots in the world drain when the last one leaves. |
 | `AiPlayerbot.LevelLadder` | 1 | `aiplayerbot.conf`: pick logins by level band instead of longest offline. 0 restores the old order. |
 | `AiPlayerbot.LevelLadderBandSize` | 5 | `aiplayerbot.conf`: levels per band, 1-5, 6-10, ... 56-59, and the level cap alone. Clamped to 1..(`MaxPlayerLevel` - 1). |
 | `AiPlayerbot.LevelLadderMaxLevelShare` | 10 | `aiplayerbot.conf`: percent of `TargetOnline` the level cap's band may hold, 0 to 100. A hard cap: the rest stay offline as a reserve. |
@@ -86,8 +93,10 @@ Once a second, the scheduler keeps `TortoiseBots.Pool.TargetOnline` pool bots of
 - Logins alternate factions and take the bot that has been offline longest first, and only on an account without a session.
 - A bot that gets a master is **bound**: it leaves the online count and the pool never logs it out. Its account is out of reach until the binding ends, so the pool may need more characters than its target to refill that slot. `.tb pool status` says `capped by accounts: N` when the target is above the accounts left.
 - A lowered target logs out the newest sessions first, never a dead or fighting bot.
+- A bot working or watching an unfinished guild order — working, waiting, delivering, or a stocked keep order still watching the bank — keeps its session: its end leaves it alone, and a lowered target takes another bot instead. It logs out on the first pass after the order finishes or its own hours or timeout end it. `.tb pool stop`, a server shutdown and the empty-realm drain still log it out.
 - `.tb pool stop` drains every pool bot at five logouts per second. A bot held in a running battleground is released when the match ends or after `TortoiseBots.Bg.MaxMinutes`.
 - No login is planned while the core's shutdown countdown runs. In the countdown's last seconds — as many as the bots in the world need at five logouts per second, plus a small margin — the pool drains at that rate, so a long restart warning keeps the population playing until then and the final teardown normally has only the bots a player holds or a battleground match keeps. A countdown too short (or none at all, as with a signal) hands whatever remains to the teardown.
+- With `AiPlayerbot.RandomBotLoginWithPlayer = 1`, no login is planned while no real (non-bot) player is online, and the random pool bots in the world drain at that same five per second when the last one logs out. A claimed guild bot keeps its own login path. The first real login puts the ordinary schedule back; the shipped `0` ignores the player population.
 
 ### Pool health
 

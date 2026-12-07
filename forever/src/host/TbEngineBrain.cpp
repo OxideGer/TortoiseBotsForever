@@ -360,6 +360,17 @@ float BotXpRate()
     return g_configReady ? sPlayerbotAIConfig.playerbotsXPrate : 1.0f;
 }
 
+LootBoostRates BotLootBoostRates()
+{
+    LootBoostRates rates;
+    if (g_configReady)
+    {
+        rates.uncommon = sPlayerbotAIConfig.botLootRateUncommon;
+        rates.rare = sPlayerbotAIConfig.botLootRateRare;
+    }
+    return rates;
+}
+
 void NoteBotSelfKill(Player* bot)
 {
     PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
@@ -383,6 +394,23 @@ void ApplyBotXpRate(Player* bot, uint32& amount)
     float const rate = BotXpRate();
     if (PoolXpMultiplierApplies(flags, rate))
         amount = BoostedKillXp(amount, rate);
+}
+
+bool HasActiveTravelTarget(Player* bot)
+{
+    if (!bot)
+        return false;
+    PlayerbotAI* pai = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!pai || !pai->GetAiObjectContext())
+        return false;
+    ai::Value<ai::TravelTarget*>* value = pai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target");
+    ai::TravelTarget* target = value ? value->Get() : nullptr;
+    if (!target)
+        return false;
+    ai::TravelStatus const status = target->GetStatus();
+    return status != ai::TravelStatus::TRAVEL_STATUS_NONE &&
+        status != ai::TravelStatus::TRAVEL_STATUS_EXPIRED &&
+        status != ai::TravelStatus::TRAVEL_STATUS_COOLDOWN;
 }
 
 void NoteBotLevelChanged(Player* bot)
@@ -532,6 +560,7 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     PlayerbotAI* pai = nullptr;
     try
     {
+        TortoiseBots::perfguard::ScopedStep perfBuild("brain-build");
         auto const started = std::chrono::steady_clock::now();
         auto const lap = [&started]() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); };
         pai = new PlayerbotAI(bot);
@@ -682,6 +711,16 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
 bool InFlight(Brain* brain)
 {
     return Usable(brain) && brain->ai->IsJumping();
+}
+
+uint32 NextThinkMs(Brain const* brain)
+{
+    return Usable(brain) ? brain->ai->GetAIInternalUpdateDelay() : 0;
+}
+
+bool InCombatEngine(Brain const* brain)
+{
+    return Usable(brain) && brain->ai->GetState() == BotState::BOT_STATE_COMBAT;
 }
 
 void ReapplyStrategies(Brain* brain, bool free)
@@ -1014,6 +1053,8 @@ void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
 bool InFlight(Brain*) { return false; }
+uint32 NextThinkMs(Brain const*) { return 0; }
+bool InCombatEngine(Brain const*) { return false; }
 std::string InjectCastResult(Player*, uint32, uint32, bool) { return "this build has no engine (TORTOISEBOTS_SLICE1 is off)"; }
 std::string InjectSpellDelay(Player*, uint32) { return "this build has no engine (TORTOISEBOTS_SLICE1 is off)"; }
 std::vector<std::string> Describe(Brain const*) { return { "engine: not built with the slice" }; }
@@ -1022,9 +1063,11 @@ bool ConfigReady() { return false; }
 std::string ServerBotsJson() { return {}; }
 std::string ServerDiagnosticsJson() { return {}; }
 float BotXpRate() { return 1.0f; }
+LootBoostRates BotLootBoostRates() { return LootBoostRates(); }
 void NoteBotSelfKill(Player*) {}
 void ApplyBotXpRate(Player*, uint32&) {}
 void NoteBotLevelChanged(Player*) {}
+bool HasActiveTravelTarget(Player*) { return false; }
 AuctionHouseTrip ReadAuctionHouseTrip(Player*) { return {}; }
 uint32 DuelMinimumLevel() { return 10; }
 bool TryGetValidatedAreaLevel(uint32, int32&) { return false; }

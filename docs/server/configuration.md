@@ -38,9 +38,21 @@ Most settings load once at startup and need a full server restart. `.reload conf
 
 `.reload config` never starts a pool reset; `TortoiseBots.Pool.Reset` is read at startup only.
 
-## Starting preset
+`AiPlayerbot.TankFaceAway = 1` enables the generic tank-facing sidestep. Set it to `0` and restart to disable it without removing tank strategies. Dungeon-run holds/stands always suppress the sidestep.
 
-The Forever build is off until `TortoiseBots.Enable` is on.
+## First start
+
+A fresh install of the engine build (`TORTOISEBOTS_SLICE1=ON`) is populated: the module, the pool and the battleground fill ship on, so pool bots are created and logged in on the first start and the dungeon finder can fill. The three population services stay behind their switches, so an admin can turn any of them off; the engine's `aiplayerbot.conf` keys need a restart.
+
+| Switch | File | Default | What it turns on |
+| :--- | :--- | :---: | :--- |
+| `TortoiseBots.Enable` | `tortoisebots.conf` | `1` | The module itself. With it off nothing below runs and `.tb` commands refuse. |
+| `TortoiseBots.Pool.Enable` | `tortoisebots.conf` | `1` | The bot pool: it creates its own characters and logs them in and out. |
+| `TortoiseBots.Pool.TargetOnline` | `tortoisebots.conf` | `20` | How many pool bots stay online; `0` keeps the schedule idle even with the pool on. |
+| `TortoiseBots.Bg.Enable` | `tortoisebots.conf` | `1` | Battleground fill and bot matches. |
+| `AiPlayerbot.RandomBotLftEnabled` | `aiplayerbot.conf` | `1` | Dungeon-finder fill. It fills with free bots, so it needs the pool. |
+
+The first start creates the pool's characters: the module makes the tables, the account and the character, at `TortoiseBots.Pool.CreatePerMinute` (30) and up to `TortoiseBots.Pool.MaxCharacters` (50), then logs them in toward `TargetOnline`. The startup reset keys stay off.
 
 ```ini
 # worldserver.conf.d/tortoisebots.conf
@@ -56,7 +68,7 @@ AiPlayerbot.AhMarketEnabled = 1
 AiPlayerbot.AhMarketBuyer = 1
 ```
 
-A small pool is the lightest way to a living world: create the characters once with `.tb pool create 50`, then `.tb pool start` keeps the online target. Bots level from play.
+The shipped defaults already give this preset: the first start creates the characters toward `TargetOnline = 20` and `.tb pool start` (or the automatic start) keeps them online. Bots level from play; raise `TargetOnline` or use `.tb pool population high` for a busier world.
 
 ## Settings index
 
@@ -65,7 +77,7 @@ Every setting is documented in a settings page:
 | Settings Category | Configuration File | What It Covers |
 | :--- | :--- | :--- |
 | [Party & quality-of-life](settings/party.md) | `aiplayerbot.conf` | Owned bot management, follow catching up, pack holds, and party loot. |
-| [Mercenary hiring & recruiters](settings/hiring.md) | `aiplayerbot.conf` | Not on ForeverCore yet: no bot can be hired, so these settings change nothing. |
+| [Mercenary hiring & recruiters](settings/hiring.md) | `aiplayerbot.conf` | Recruiters, hiring fees, level and gear tiers, single and raid hiring, and world-buff purchases. |
 | [Class behaviour](settings/class-behaviour.md) | `aiplayerbot.conf` | Class-specific AI rules for hunters, paladins, rogues, warlocks, and warriors. |
 | [Dungeons & raids](settings/dungeons-raids.md) | `aiplayerbot.conf` | Creature aura hazards, crowd control, bomb runout, raid reactions, and the fight monitor. |
 | [Combat & reaction thresholds](settings/combat.md) | `aiplayerbot.conf` | Health and mana lines, follow distances, casting pacing, and commanded pulls. |
@@ -134,7 +146,7 @@ Raid diagnostics stay opt-in through
 | `TortoiseBots.Enable` | `0` | Master switch. With it off the module loads and answers nothing; free bots and host services stay dormant. |
 | `TortoiseBots.AutoLearnOnLevel` | `1` | Bots learn class trainer and skill-line spells for free on login and level-up. |
 | `TortoiseBots.AutoTalentsOnLevel` | `1` | Bots spend free talent points on login and level-up along a spec build (`.tb spec` wins); an automatic pass never resets spent points. `.tb talents <bot>` shows and applies, and `.bot talents <bot> reset` is the explicit respec. The builds (`forever/data/waterys/talent-builds.csv`, 51 points per spec) follow the class trait trees the server validates and the level-60 picks of Forever players; `python3 forever/tools/talent_builds.py --check` checks them. |
-| `TortoiseBots.AutoProfessions` | `1` | Pool bots reaching level 5 learn two primary professions that fit together, plus First Aid and Cooking, for free. |
+| `TortoiseBots.AutoProfessions` | `1` | Pool bots reaching level 5 learn two primary professions that fit together, plus First Aid and Cooking, for free. A trainer such a bot passes starts only one of that pair, never a third primary or another one; a free bot may learn whatever the trainer offers. |
 | `AiPlayerbot.BotProfessionSpecializations` | `2` | Pool bots whose profession skill reaches the specialization gate learn the branch spells for free and the recipes those branches gate: Engineering Goblin/Gnomish at 200, Blacksmithing Armorsmith/Weaponsmith and the weapon masters at 200, Leatherworking Dragonscale/Elemental/Tribal at 225. `0` off, `1` one branch per bot (even/odd guid, never flips), `2` every branch. The key keeps its `AiPlayerbot.` name although it lives in `tortoisebots.conf` with the other host-run keys. |
 | `TortoiseBots.AutoTools` | `1` | Pool and free bots get the missing tool of a profession they know (pick, knife, hammer, rod, spanner, fishing pole) into their bags. |
 | `TortoiseBots.AutoHunterPet` | `1` | Hunter bots at level 10 without a pet get their race's starter pet and the pet-control spells; an existing pet is never replaced. |
@@ -153,6 +165,7 @@ Raid diagnostics stay opt-in through
 | `TortoiseBots.RitualFill.HoldSeconds` | `120` | The longest any hold lasts, the fill's and the chat words' alike, in seconds (1-600). Read for a word's hold even with the fill off. |
 | `TortoiseBots.ObjectUse.Commands` | `0` | The chat words `use <object>`, `ritual <name>` and `soulstone [name]` to a bot (whisper or party/raid addressed to it), from its master or its commander only. Off by default; `1` answers them, `0` leaves them to the bot's own command list. Works with `TortoiseBots.RitualFill.Enable = 0`: `use` and `ritual` then hold the bots the word names or picks. All three answer `in-run` while a dungeon run drives the bot, and the owner's `follow`/`stay`/`attack` frees a held bot under either setting. |
 | `TortoiseBots.RaidConsumables.FreeForOwned` | `0` | Free mode also applies to a player's own bots. Off (default), a player's bot in free mode counts as items mode, so a server that leaves free mode on for everyone still makes the owner's bags pay; pool bots and server-run free bots follow the key as set. |
+| `TortoiseBots.World.IsolatedMapPortalExit` | `1` | A free bot that has outgrown its zone, or found nothing to do, on a map with no walk, taxi or portal link off it walks to a teleport portal standing on that map and uses it, the way a player does. It prefers a landing that is not a town hostile to its team, then a capital. The real exit is a quest-gated teleport the bots do not do yet, so when the object refuses the bot it is moved to the portal's own destination. A guild order's mail leg that holds deliverable mail on such a map with no mailbox on it also takes this exit: the order holds the ordinary leave rule, but its own travel has no route to a mailbox there. Never an owned, hired or grouped bot, and never in a dungeon, raid or battleground. |
 | `TortoiseBots.World.Downtime` | `0` | `.bot downtime`: an owned alt that follows its player walks to its class trainer (learning every rank it can pay for), sells its grey junk at a vendor, repairs its gear and comes back. Only the owner's own alt may go, and only where the two of them stand together, never a pool bot, a hire or an alt playing on its own; any accepted order, the bot's death, a battleground, the owner leaving its map or entering a dungeon ends the window, and a give-up puts the bot back where it started or with its owner. An owner still loading into a dungeon is waited for, the hand-back counts only once the bot has landed, and a dungeon that refuses it on arrival sends the bot home and tells the owner. A teleport that combat or a running teleport blocks is retried for up to five minutes, and a hand-back that still cannot land tells the owner and leaves the bot where it stopped. Off by default. |
 | `TortoiseBots.World.Downtime.MaxDistance` | `300` | How far the bot looks for a class trainer, vendor or repair NPC, in yards (50-1000). |
 | `TortoiseBots.World.Downtime.MaxMinutes` | `15` | How long one errand may run before the bot gives up and comes back, in minutes (1-60). |
@@ -187,7 +200,7 @@ Raid diagnostics stay opt-in through
 | `TortoiseBots.RaidChat.BotCooldownSeconds` | `8` | How long one bot waits between two lines of any kind, in seconds (2-120, clamped). |
 | `TortoiseBots.RaidChat.GroupGapSeconds` | `3` | The shortest gap between two lines in one group, in seconds (1-30, clamped); bomb and charmed calls skip it. |
 | `TortoiseBots.RaidChat.GroupPerMinute` | `6` | The most lines one group hears in any 60 seconds (1-30, clamped). |
-| `TortoiseBots.Chat.Say` | `0` | Bots call out a combat condition in `/say` to the players around them: critically low health, low health, low mana, three or more attackers on them, and a hunter's carried ammo under 100 rounds. One line per bot per 30 s, one of three English lines per row; the line is a normal `/say`, so it reaches the players around the bot. Off by default: with it at `0` a bot gets neither the rows nor the lines, and an order that adds the rows by hand still says nothing. See [Social interaction](../world/social.md#battle-calls). |
+| `TortoiseBots.Chat.Say` | `0` | Bots call out a combat condition in `/say` to the players around them: critically low health, low health, low mana, three or more attackers on them, and a hunter's carried ammo under 100 rounds. The `say it` chat command uses the same switch (at most one line per bot every 10 s, outside the 30 s window; a dead bot stays silent). One line per bot per 30 s, one of three English lines per row; the line is a normal `/say`, so it reaches the players around the bot. Off by default: with it at `0` a bot gets neither the rows nor the lines, and an order that adds the rows by hand still says nothing. See [Social interaction](../world/social.md#battle-calls). |
 | `TortoiseBots.Chat.Suggest` | `0` | Free pool bots that are not grouped and not inside an instance say a suggestion in `/say` when a real player is within say range: a level-appropriate dungeon, an unfinished quest, a general offer of help, or a trade-goods stack with a price. One line per bot per 5 minutes across both suggestion rows. Off by default: with it at `0` a bot gets neither row and an order that adds them by hand still says nothing. Read at load and on `.reload config`. See [Social interaction](../world/social.md#idle-suggestions). |
 | `TortoiseBots.Chat.Rpg` | `0` | A free bot standing at its rpg target says one short role-play line in `/say` when a real player is within say range, at most once per 5 minutes. The Turtle build held a language-model conversation; this build uses checked-in English lines and makes no network call. Off by default: with it at `0` the row and the lines refuse. Read at load and on `.reload config`. See [Social interaction](../world/social.md#role-play-chatter). |
 | `TortoiseBots.RaidResistGear.Enable` | `0` | The resistance-gear swap for a bot grouped with a real player on a raid map: the bag pieces carrying the nearest listed boss's damage school go on in place, stay on through the fight, and the bot's own pieces come back when a release is asked for. Each hold is stored in the characters table `tortoise_bots_resist_hold` (the state and the boss entry included), so a crash or a restart puts the bot's pieces back; the swap is refused when that row cannot be written, and it waits while the bot casts or channels. Off: nothing swaps. Turning it off while a set is held releases the set (a bot that cannot take its pieces back yet keeps them on and the world tick finishes the release). See [Resist gear](../play/resist-gear.md). |

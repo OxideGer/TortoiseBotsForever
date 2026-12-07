@@ -3,6 +3,7 @@
 #include "TravelStrategy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelRepickPolicy.h"
+#include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 
@@ -143,11 +144,24 @@ void TravelStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
             NextAction::array(0, new NextAction("request travel target::" + std::to_string((uint32)purpose), relevance), NULL)));
     }
 
+    // An isolated map (nothing but vehicle links off it) is left through one of its portals. The leave-outgrown Grind
+    // request below searches destinations within a radius this map's world sits beyond, so on such a map it can only
+    // come back empty; the portal trip stands above it whenever it applies. A guild order's mail leg that cannot reach
+    // a mailbox sets the second trigger: its own travel has nowhere to go on this map, and the order holds the leave
+    // rule, so without it no route would ever start. Two nodes rather than one "or": the slice registers "and" and
+    // "not", not "or".
+    triggers.push_back(new TriggerNode(
+        "val::should leave outgrown zone",
+        NextAction::array(0, new NextAction("use exit portal", 6.97f), NULL)));
+    triggers.push_back(new TriggerNode(
+        std::string("val::manual bool::") + ai::isolated_portal::kOrderMailBlockedValue,
+        NextAction::array(0, new NextAction("use exit portal", 6.97f), NULL)));
+
     //Specific named exceptions
     const std::vector<std::tuple<std::string, std::string, float>> StringActions =
     {
         {"val::should travel named::trainer class","request named travel target::trainer class", 6.89f},      // See isAllowed   25%
-        //{"val::should travel named::trainer pet","request named travel target::trainer pet", 6.88f},        // 25%
+        {"val::should travel named::trainer pet","request named travel target::trainer pet", 6.88f},          // 25%
         {"val::should travel named::trainer mount","request named travel target::trainer mount", 6.87f},      // 25%
         {"val::should travel named::mount","request named travel target::mount", 6.86f},                      // 25%
         {"val::should travel named::city","request named travel target::city", 6.85f},                        // 10%

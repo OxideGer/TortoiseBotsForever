@@ -46,11 +46,34 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
   position is typed in: the only float constants live in `policy/bg/BgLimits.h`.
 - **Status and events**: `.tb bg status`, `.tb bg events [since=N]` (TB-COMMANDS section 22).
 
+## R3: the random battleground queue (list 32)
+
+`TortoiseBots.Bg.Maps` accepts `random`, the core's random battleground queue (SharedDefines `BATTLEGROUND_RB = 32`). The module
+never picks the map: `CreateNewBattleground` builds the instance from a weighted pick of the core's list and keeps the queue id 32
+(`Battleground::GetQueueID().BattlemasterListId`), while `Battleground::GetTypeID()` is the picked map's list id. So:
+
+- `host/bg/TbBgMapData` grows a fourth entry, `BgMapKind::Random`, whose `mapId` is the list's first map (the core reads a random
+  queue's bracket from it). Its `randomMaps` are the maps the core can pick (template present, game data present, as `GetRandomBG`
+  filters). Random is off, with the first reason in its one log line, unless the template exists, has maps, is not `InternalOnly`,
+  is not disabled, and every playable map is a map this round manages and has enabled; a list whose largest minimum does not fit
+  its smallest side is off too, since one side target serves every pick. `BgMapByMapId` skips the entry, so a WSG match on map
+  489 never reads as random.
+- `Bg.Maps` membership is config, not data: random is played only when `random` **and** every map of `randomMaps` is listed too,
+  because one unlisted map would hand a random pick to a map the fill never queued for. `.tb bg status` names the missing one.
+  Taking that map back out (while `random` stays listed) drains list 32 the same way, and a queued or invited bot whose map is no
+  longer played leaves instead of accepting.
+- `TbBgQueue.cpp` asks `MatchListId(bg)` (`GetQueueID().BattlemasterListId`) everywhere it used `GetTypeID()`: tracks, caps,
+  `DemandInInstance`, the drain and the status line. A random track therefore keys on 32 and the picked map is read through
+  `BgMapByMapId(bg->GetMapId())` for objectives and scores. The core's invite hook names the picked map, not the queue, so the
+  hook resolves the bot's own queue record (`InvitedQueueType`) before it reads `PlayedMap`.
+- The random bucket's target is the largest of its maps' effective minimums (`BgSideMin` per map), capped at the smallest full
+  side, then passed through `HumanBgSideTarget`. Single-map queues keep their old path.
+
 ## Pure half (core-free, tested)
 
 `ai/playerbot/policy/bg/`:
 
-- `BgIds.h` — the maps (489/529), list ids (2/3), GO entries, world states; `forever/tools/test_bg1_wiring.py` greps the pinned core.
+- `BgIds.h` — the maps (489/529), list ids (2/3/32), GO entries, world states; `forever/tools/test_bg1_wiring.py` greps the pinned core.
 - `BgQueuePolicy.h` — D4 eligibility in the spec's order, D5's queue cleanup and follow rule, and the bucket rules the host reads
   every pass: `BgSideNeed` (queued and invited count), `BgVetoCreate` (the creation veto), `BgAcceptEligible` (the refusals that
   still matter at accept), `BgAcceptCapsOver` (an invitation enters an instance that already exists: only Bg.MaxBots is re-read,
@@ -59,7 +82,8 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
   humans are already inside reserves nothing, and only the fill's own bucket is exempt), `BgBoundQueueHeld` with
   `BgHumanInTrackMatch` (only the human's entry into this track's own battleground and instance holds the queue), `BgQueuedDrop`
   (orphan grace and hard timeout), `kBgDeficitMs`, `BgDrainKeepsActiveMatch` (only the match a bot is inside keeps its slot when
-  its map is dropped), and `BgSideMin` with `BgBucketCanMatch`, `BgPlanFill` and `BgChargeBucket` (the floor the core starts at,
+  its map is dropped), `BgRandomSideMin` (a random queue's target: largest minimum, smallest full side), and `BgSideMin` with
+  `BgBucketCanMatch`, `BgPlanFill` and `BgChargeBucket` (the floor the core starts at,
   what the shared bot cap can pay for, and what a cap lowered under reservations already made hands back).
 - `BgJoinLeavePolicy.h` — the accept and leave rolls, `BgHumanEntryInviteAnswer` (a free bot needs a human inside its instance, a
   bound bot its own human; no "invited" input), `BgInviteDeadlinePassed` and `BgMasterLeave` with `kBoundMasterGraceMs`.
@@ -68,13 +92,13 @@ call is a public `WorldSession`/`Player`/`BattlegroundMgr`/`ScriptMgr` member th
 ## Tests
 
 ```
-g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_queue_policy.cpp       # 59 checks
-g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_bucket_policy.cpp      # 116 checks: need/veto/drop/accept/caps/leftovers/follow/AV target/capacity/bot budget/charge/drain
+g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_queue_policy.cpp       # 60 checks
+g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_bucket_policy.cpp      # 119 checks: need/veto/drop/accept/caps/leftovers/follow/AV target/random target/capacity/bot budget/charge/drain
 g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_bg_join_leave_policy.cpp  # 8234 checks: rolls, invites, MaxMinutes, master grace
 g++ -std=c++17 -O1 -Wall -Wextra -I. forever/tools/test_pool_schedule_policy.cpp  # the BG hold and the stop skip
 g++ -std=c++17 -O1 -Wall -Wextra tools/test_human_bg_demand_policy.cpp              # the min-5 case (reuses the shared policy)
-python3 -m unittest forever.tools.test_bg1_wiring                                   # the wiring pins (30 tests; the core-text pins skip without a checkout)
-BG_MUTATE=1 python3 -m unittest forever.tools.test_bg1_wiring                       # each pin fails on its own mutation (67)
+python3 -m unittest forever.tools.test_bg1_wiring                                   # the wiring pins (32 tests; the core-text pins skip without a checkout)
+BG_MUTATE=1 python3 -m unittest forever.tools.test_bg1_wiring                       # each pin fails on its own mutation (77)
 python3 forever/tools/slice_gen_context.py --check                                  # clean
 ```
 
@@ -192,6 +216,47 @@ be taken back, the drain rule), and `test_bg1_wiring.py` test 30 plus `test_fill
 `test_fill_waiting_mutation`, `test_fill_plan_waiting_mutation`, `test_fill_charge_mutation`, `test_fill_charge_rule_mutation`,
 `test_fill_charge_held_mutation`, `test_fill_release_margin_mutation`, `test_map_drain_inside_mutation` and
 `test_map_drain_rule_mutation`.
+
+There was no live run in this round.
+
+## R4: autonomous bot-only matches (issue #597, round 4)
+
+`TortoiseBots.Bg.Autonomous` now seeds as well as permits. With it on and no real player waiting in a queue, the host runs a
+seeder after the human fill (`SeedAutonomousQueues`, one bracket per map in `Bg.Maps`):
+
+- **Bracket:** the bucket the module already holds bots in is kept fed first (a running match is topped up); otherwise the bracket
+  with the most free, ungrouped bots wins, provided both sides can reach the module's per-side floor (`BgSideMin`). A bracket that
+  cannot form that pair is left to the pool.
+- **Target and pace:** free, ungrouped pool bots are queued through `WorldSession::JoinBattlegroundQueue` on both teams up to the
+  same per-side target the human fill uses (`HumanBgSideTarget`, module minimum plus one), five a side per 5 s pass, under
+  `Bg.AutonomousMaxInstances` (default 1, always clamped below `Bg.MaxInstancesWithBots` so the last slot stays with a human's
+  fill) and `Bg.MaxBots`. The held count is queued + invited + inside, so a running match is not over-queued. A bucket with no
+  running match must fit both teams' floor under what `Bg.MaxBots` leaves before one bot is queued, and pays that floor before
+  the margin; waiting seeds are released when it no longer fits. A running match is topped up only into the physical room its own
+  instance has per faction (`SeedRoomOf`: everyone inside and every invitation, humans included), never behind a full side. At
+  the core's creation hook (`CanCreateBattleground` → `SeedCreateAllowed`) a queued seed opens a new bot-only match only while
+  `Bg.AutonomousMaxInstances` still has room for one, so a budget lowered after the entries were queued does not start a second.
+- **Predicate:** every candidate goes through `BgQueueRefusalOf`, so a commanded, grouped, already queued, inside, run-bound, in-LFG,
+  deserter, out-of-bracket or capped bot is never picked. `BgQueueCaps.ownBucketRunning` lets a top-up of the bucket's own running
+  match pass the instance cap: the core's free-slot fill takes the bot, so no new instance is created.
+- **No-human accept and no orphan:** a track the seeder queued carries `autonomous`; while the switch is on,
+  `BgHumanEntryInviteAnswer`'s `botOnlySeeded` argument lets it accept on its rolled delay without a human, and `TickBots` passes
+  that flag as the bucket's demand so the orphan grace does not drop it. A bot that got a master meanwhile does not get the
+  exception (`track.autonomous && S().autonomous && free`). A seeded entry with no invitation yet leaves the queue as soon as a
+  real player waits anywhere (`BgSeededQueueYields`), so it cannot hold an instance slot for the queue timeout; an invited or
+  inside bot stays.
+- **Default stays off:** `TortoiseBots.Bg.Autonomous = 0`; the switch costs pool bots (a WSG match is twelve at the default minimum,
+  AB another twelve, AV twenty-two) and is documented as such on the queue settings page. `FillHumanQueues` is independent: with
+  the seeder on and a human waiting, the human fill still owns queueing.
+
+Tests: `tools/test_autonomous_bg_seed_policy.cpp` (switch off/on, empty bracket to the per-side target, floor, top-up, a
+single leaver replaced on its own side, caps and their exemptions, the seeder's own instance budget and the human slot it leaves,
+the uninvited-entry yield, the combined floor against `Bg.MaxBots` with the floor paid before the margin, the live room a top-up is
+bounded by, the creation budget, every candidate refusal — commanded, hired, queued, inside, run-bound, out-of-bracket, deserter —
+and no-human accept); `forever/tools/test_bg_seeder_wiring.py` builds and runs it and pins the gate, both teams, the shared
+candidate predicate, track flag and resets, default, the instance budget, the yield, the room read and the creation budget; the
+`botOnlySeeded` cases live in `test_bg_join_leave_policy.cpp`. `test_bg1_wiring.py` pins the cap condition, the invite argument,
+the release filter and the creation hook's seed check.
 
 There was no live run in this round.
 

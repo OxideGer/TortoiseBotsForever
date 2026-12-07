@@ -155,12 +155,16 @@ class Hooks(unittest.TestCase):
         The companion route requires an active player master, so it is not a counted bot and records none."""
         for name in ("MoveToTravelTargetAction.cpp", "RpgSubActions.cpp"):
             text = read(ENGINE[name])
-            activations = text.count("ActivateTaxiPathTo(")
+            # The travel-target trip boards through the host's core-handler
+            # seam (tbhost::taxi::Fly, which flies the complete route); the
+            # RPG route still calls the core activation directly.
+            anchor = "tbhost::taxi::Fly(" if name == "MoveToTravelTargetAction.cpp" else "ActivateTaxiPathTo("
+            activations = text.count(anchor)
             flights = text.count("tbhost::behaviour::NoteTrip(counted, tbhost::behaviour::TFlight)")
             self.assertGreater(activations, 0, f"{name}: the anchor moved")
             self.assertEqual(flights, activations, f"{name}: one flight recorded per taxi activation")
             self.assertGreater(text.index("tbhost::behaviour::NoteTrip(counted, tbhost::behaviour::TFlight)"),
-                               text.index("ActivateTaxiPathTo("))
+                               text.index(anchor))
 
         companion = read(ENGINE["PlayerbotAI.cpp"])
         self.assertEqual(companion.count("ActivateTaxiPathTo("), 1)
@@ -332,6 +336,13 @@ struct Unit {{
     bool IsCreature() const {{ return creature; }}
     uint32_t GetEntry() const {{ return entry; }}
     float GetHealthPct() const {{ return hpPct; }}
+    uint32_t GetGUID() const {{ return entry; }}
+}};
+// The self-defence ring NoteDamager feeds (ai/playerbot/PlayerbotAI.h): the harness
+// only exercises the death-attribution path, so the guid is the entry.
+struct RecentDamager {{
+    uint32_t guid = 0;
+    uint32_t ms = 0;
 }};
 struct LastKillerInfo {{
     std::string name;
@@ -346,6 +357,9 @@ public:
     Unit* bot = nullptr;
     LastKillerInfo lastKiller_;
     LastKillerInfo lastDamager_;
+    static constexpr uint8_t kRecentDamagerSlots = 4;
+    RecentDamager recentDamagers_[kRecentDamagerSlots];
+    uint8_t recentDamagerNext_ = 0;
     void NoteDamager(Unit* damager);
     void SetLastKiller(Unit* killer);
 }};
@@ -452,7 +466,8 @@ static void NoteCheatMeal(bool counted, ItemKind kind) {{
 }}
 }}
 namespace BotCheatMask {{ enum {{ item = 1 }}; }}
-enum UnitState {{ UNIT_STATE_CHASE = 1, UNIT_STATE_FOLLOW = 2, UNIT_STAND_STATE_SIT = 4 }};
+enum UnitState {{ UNIT_STATE_CHASE = 1, UNIT_STATE_FOLLOW = 2 }};
+enum UnitStandStateType {{ UNIT_STAND_STATE_SIT = 1 }};
 enum MotionType {{ FOLLOW_MOTION_TYPE = 1 }};
 enum Difficulty {{ DIFFICULTY_NONE = 0 }};
 struct SpellInfo {{ uint32_t Id = 0; }};
@@ -466,7 +481,7 @@ struct Unit {{
     bool IsNonMeleeSpellCast(bool) const {{ return false; }}
     bool IsSitState() const {{ return sitState; }}
     void ClearUnitState(int) {{}}
-    void AddUnitState(int) {{}}
+    void SetStandState(UnitStandStateType) {{}}
     MotionMaster* GetMotionMaster() {{ return &motion; }}
     SpellHistory* GetSpellHistory() {{ return &history; }}
 }};
@@ -600,6 +615,21 @@ int main() {{
         run = subprocess.run([node, str(check), str(app)], capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("behaviour refresh ok", run.stdout)
+
+    def test_no_stand_state_passed_to_unit_state(self):
+        """UNIT_STAND_STATE_* values must never be passed to UnitState helpers (UNIT_STAND_STATE_SIT == UNIT_STATE_DIED)."""
+        pat = re.compile(r"\b(?:Add|Clear|Has)UnitState\s*\([^)]*UNIT_STAND_STATE_")
+        hits = []
+        for root_name in ("ai", "forever"):
+            base = ROOT / root_name
+            for path in base.rglob("*"):
+                if path.suffix not in (".h", ".hpp", ".cpp", ".cc"):
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for m in pat.finditer(text):
+                    line = text.count("\n", 0, m.start()) + 1
+                    hits.append(f"{path.relative_to(ROOT)}:{line}: {m.group(0)}")
+        self.assertEqual(hits, [], "UNIT_STAND_STATE_* passed to UnitState API:\n" + "\n".join(hits))
 
 
 if __name__ == "__main__":

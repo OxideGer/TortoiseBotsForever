@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include "host/TbCoreGlue.h"
 #include "host/TbLegacyConfig.h"
 #include "Talentspec.h"
@@ -11,6 +12,7 @@
 #include "WorldBuffPolicy.h"
 #include "SharedDefines.h"
 #include "GitRevision.h"
+#include "policy/travel/TravelZonePolicy.h"
 
 class Player;
 class ChatHandler;
@@ -812,6 +814,12 @@ public:
     // Inside an instance, a group follows in a 150 degree wedge behind the leader
     // (RaidFollowWedgePolicy.h), with far stragglers walking the leader's trail.
     bool raidFollowWedge;
+    // A follower of a real player repeats his jumps where the navmesh has no route to him (the chains up to Upper Blackrock Spire, ledges):
+    // OwnerTrailPolicy.h, PlayerbotAI::UpdateOwnerSteps, FollowAction::FollowOwnerSteps.
+    bool followOwnerSteps;
+    // A follower that has had no way closer to its player for 15 s while he is well away or on another level is set down beside him
+    // (OwnerCatchUpPolicy.h, PlayerbotAI::UpdateOwnerSteps).
+    bool catchUpToOwner;
     // Dungeon follow holds short of unpulled packs when the leader is far ahead (audit fix 127).
     bool dungeonFollowHoldBeforePacks;
     // Warlock summons the demon that fits its spec in PvE instead of the Voidwalker (opt-in).
@@ -848,6 +856,7 @@ public:
     bool raidHealerSeatsByClass = false;
     // A layout tank healer's second seat on its tank helps the raid while the tank is quiet (default off).
     bool raidTankHealerAssist = false;
+    bool tankFaceAway = true; // Generic tank facing; never moves a run-held tank.
     bool substituteTank = true;
     // The reaction engine's universal raid rows (environmental hazard step-away, raid bomb runout, Four Horsemen
     // mark rotation, dragon flank, ranged raid spread): on, the `react` strategy carries them (ReactionRowsPolicy.h)
@@ -868,6 +877,14 @@ public:
     // interrupt-cast effect and the victim's cast is not silence-prevented. Off = as before (only silence / interrupt
     // effects count, and the tank stun rows never fire).
     bool interruptAllowStun = false;
+    // The run-level interrupt rotation (InterruptRotationPolicy.h): the party's
+    // kickers are ranked once per fight and the first member of that order whose
+    // kick is ready takes a spell the run plan lists
+    // (`ai_dungeon_plan`.`interrupt_spells`) or a hand-authored ai_boss_tactic
+    // interrupt row names at once; a dead or cooling-down kicker passes the cast
+    // to the next ready one. Off, every interrupt row keeps the single-target
+    // pick and the claim rule, as before (default off).
+    bool dungeonRunInterruptOrder = false;
     // PlayerbotAI::CanCastSpell refuses a unit-target cast the target's facing makes impossible (Gouge from behind,
     // Backstab from the front) before it probes the core's CheckCast, which broadcasts a spell failure on every probe.
     // Off = as before (the probe runs, and a Gouge from behind reads as castable and fails in the real cast).
@@ -1251,9 +1268,16 @@ public:
     bool dungeonRunWalkBackAfterWonFight;
     bool dungeonRunRetreatAt2Dead;
     bool dungeonRunWalkBackRescue;
+    // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
+    // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
+    bool dungeonRunStallGuards;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
+    // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
+    // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
+    // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, dark water or a damaging liquid still refuse.
+    bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;
     // A run's bot revived farther than this from the lead bot, and any bot the run brings back, stands still
@@ -1264,13 +1288,33 @@ public:
     // A run's own pull keeps each healer where it stands (TbOrders.cpp HoldRunPullHealers: on "stay" under the pull window,
     // heals only) while the tank is within the pull healer's reach and in its sight; 0: the healer follows as before.
     bool dungeonRunPullHoldHealer;
-    // A member revived away from the party walks the plan's cleared points back instead of following the lead through the
+    // A pull waits while the party's lowest living healer is under this mana percent, and the party rests to the line
+    // (DungeonRunPolicy.h HealerManaShort). After a tick with a dead party member the after-death line holds the next pull.
+    uint32 dungeonRunPullHealerMana;
+    uint32 dungeonRunPullHealerManaAfterDeath;
+    // ... for at most this long; then the pull goes out with a note when the healer is at or above the floor, and the
+    // run pauses naming the healer when it is below.
+    uint32 dungeonRunPullHealerWaitSec;
+    uint32 dungeonRunPullHealerFloor;
+    // The fight ceiling does not count the time a returning member is still walking back from the graveyard, at most this long a
+    // fight (DungeonRunPolicy.h FightWalkersAway, #921); 0: it counts it as before.
+    uint32 dungeonRunFightWalkerWaitSec;
+    // After a member died at a step, a party that stands more than ReturnWalkBackYd from the last reached point with every fight
+    // over and nobody moving for ReturnWalkBackIdleSec is walked back to it, ReturnWalkBackTries times a step, then the run pauses
+    // "walk-back failed" (DungeonRunPolicy.h DriftWalkBackTick, #930, #921); Tries 0: off.
+    float dungeonRunReturnWalkBackYd;
+    uint32 dungeonRunReturnWalkBackIdleSec;
+    uint32 dungeonRunReturnWalkBackTries;
+    // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
     // packs the party never cleared (DungeonRunPolicy.h RouteReturnTick); 0: the old follow.
     bool dungeonRunReviveRouteReturn;
-    // ... and no progress to its next point for this long stops the member where it stands and pauses the run naming it.
+    // ... and no progress toward the lead bot for this long brings it there by teleport (bots only).
     uint32 dungeonRunRouteReturnStallSec;
     // ... and starts only for a member this far from the lead bot (or at the instance entrance): a resurrection near the party just follows.
     float dungeonRunRouteReturnFarYd;
+    // A route-returning member that is in a fight of its own (the party not in it) is helped by the tank instead of pausing the run;
+    // a pause waits until the member has been in that fight this long and its enemy lost no health.
+    uint32 dungeonRunRouteReturnFightCeilingSec;
     // A run leader loot step whose item is another member's under the group's loot rules sets free-for-all for the
     // carrier's loot and puts the method back (DungeonRunPolicy.h LootFfaStep; default off).
     bool dungeonRunLootFfa;
@@ -1310,6 +1354,34 @@ public:
     bool shareTargets;
 	std::list<uint32> pvpProhibitedZoneIds;
 	std::list<uint32> extraTownGuardEntries;
+    // Zones and areas no destination, farm plan, delivery or travel route may
+    // pick. One list: Zephras Isle (16593) by default, and an operator can
+    // drop another custom zone in without a code change. A bot already inside
+    // an excluded zone may still route out of it.
+    std::vector<uint32> excludedZoneIds;
+    // Custom transports (gameobject entry >= 900000) a route may board.
+    // Vanilla transports are always allowed. Default: the Tanaris -
+    // Riverglades boat; the Zephras airships (900000/900001) stay out.
+    std::vector<uint32> allowedCustomTransportEntries;
+    // Zones whose land nodes must be joined to the walk graph at startup even
+    // when first-boot generation could not reach them (a custom zone added
+    // after the graph was saved). Default: Riverglades (16591), the zone the
+    // owner reaches on foot through Redridge Mountains.
+    std::vector<uint32> travelWalkBridgeZones;
+    // The mainland side of that bridge. Riverglades' graph nodes carry only
+    // flight links, and the walk graph is a set of small local components, so
+    // "the biggest component" is not the continent. Redridge Mountains (44)
+    // holds the flight master, innkeeper and spirithealer the owner walks
+    // through. Empty restores the old biggest-component choice.
+    std::vector<uint32> travelWalkBridgeAnchorZones;
+    bool IsExcludedZone(uint32 zoneOrAreaId) const
+    {
+        return ai::travel_zone::IsExcluded(zoneOrAreaId, excludedZoneIds);
+    }
+    bool IsTransportEntryAllowed(uint64 entry) const
+    {
+        return ai::travel_zone::TransportAllowed(entry, allowedCustomTransportEntries);
+    }
     bool randomBotForcePvp;
     uint32 randomBotForcePvpPercent;
     uint32 worldPvpSeek;
@@ -1344,12 +1416,9 @@ public:
     bool craftToolsAlways;
     bool guildOrderBankGold;
     bool guildOrderPlayerBuy;
+    uint32_t guildOrderPlayerFarm;
     bool guildOrderSubOrders;
     uint32_t guildOrderSubOrderDepth;
-    // Guild bank access for guild bots: every bot in a guild with a real
-    // player member holds one shared rank (`.bot order rank` picks it,
-    // defaulting to the guild's lowest rank).
-    bool guildOrderBotRank;
     uint32 botActiveAlone;
     uint32 minEnchantingBotLevel;
     // Ordered pull: DPS hold after the tank's pull lands (pull) or after the
@@ -1453,6 +1522,8 @@ public:
     // item-level-derived required level is above the bot. Restores what the
     // Turtle item data does through the core's own required-level check.
     bool autoEquipUpgradeRespectsRequiredLevel = true;
+    // Between-runs automatic vendor of a dungeon run: off by default (a known quest-item gap, see the issue).
+    bool dungeonRunBetweenRunsVendor = false;
     bool claimedBotSelfEquip = true;
     // Equip-upgrade score threshold (AG-1): a new item must beat the old
     // stat weight by this factor to count as an upgrade. Stops epsilon

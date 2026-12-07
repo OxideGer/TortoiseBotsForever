@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include "playerbot/playerbot.h"
 #include "FollowActions.h"
@@ -5,6 +6,8 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/Formations.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/FormationStationPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/JumpPolicy.h"
@@ -17,6 +20,9 @@ using namespace ai;
 
 namespace
 {
+    // The walk on the player's way is looked at this often: a jump is a second of air, a step a few yards.
+    constexpr uint32 kOwnerStepsTickMs = 100;
+
     // The map's own height with the retry of a vmap miss at the full search distance.
     float FollowGroundHeight(Map* map, float x, float y, float z)
     {
@@ -56,6 +62,10 @@ bool FollowAction::Execute(Event& event)
         sServerFacade.IsDistanceGreaterThan(sServerFacade.GetDistance2d(bot, followTarget), sPlayerbotAIConfig.reactDistance))
         ai->DoSpecificAction("check mount state", Event(), true);
 
+    // The player's own way, his jumps included, where the navmesh has no route to him: a walk the bot's own update started.
+    if (FollowOwnerSteps(followTarget, moved))
+        return moved;
+
     if (FollowHoldingBeforePacks(followTarget, moved))
         return moved;
 
@@ -84,12 +94,91 @@ bool FollowAction::Execute(Event& event)
     else
         moved = Follow(followTarget, 0, 0);
 
+    // An idle follower in deep water settles onto its swim z before it drowns (SettleSwimZ, BotSwimPolicy.h ShouldSettle): the
+    // navmesh holds deep water on its surface and a plan point finds the pool floor.
+    if (!moved && followTarget)
+        moved = SettleSwimZ(ai, bot, followTarget, ai->GetRange("follow"));
+
     // Beyond sight range in a dungeon Follow's MoveTo can fail without a
     // word; arm the stall rescue then (DungeonFollowStallWatch::ArmFar).
     if (!moved && ArmFarDungeonFollowRescue(followTarget))
         RescueStalledDungeonFollow(followTarget, moved);
 
     return moved;
+}
+
+// One step of the walk on the player's own way (the bot's own update joined it: PlayerbotAI::UpdateOwnerSteps). A step is walked as a
+// straight move (the navmesh has no link there), a jump is made from where he took off to where he came down in as long as he was in the air
+// (his landing is the move's target, fall damage is the core's), and the walk ends at his latest step, when the bot does not get to a step in
+// time or comes down short of his landing. Returns true while the walk holds the bot, so the normal follow does not pull it off the way.
+// A walk that ends gives the bot back to the follow (and, if it is still apart from him, to the catch-up's 15 s count).
+bool FollowAction::FollowOwnerSteps(Unit* followTarget, bool& moved)
+{
+    moved = false;
+    ai::OwnerStepsState& st = ai->GetOwnerSteps();
+    if (!st.walk.active)
+        return false;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!ai::OwnerStepsWanted(sPlayerbotAIConfig.followOwnerSteps, sPlayerbotAIConfig.dungeonFollowHoldBeforePacks,
+            bot->GetMap() && bot->GetMap()->IsDungeon()) || !followTarget || !followTarget->IsPlayer() || !bot->IsAlive() ||
+        bot->IsInCombat() || bot->IsInFlight() || bot->GetTransport())
+    {
+        st.ResetWalk();
+        return false;
+    }
+
+    ai::TrailReindex(st.trail, st.walk, st.nextStepMs);
+    ai::TrailStep target;
+    ai::TrailAction const action = st.walk.active
+        ? ai::TrailStepFor(st.trail, st.walk, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), nowMs, target)
+        : ai::TrailAction::Lost;
+    if (action == ai::TrailAction::Done)
+    {
+        sLog.outString("TortoiseBots: owner steps: %s finished %s's way at %.0f %.0f %.0f, ordinary follow resumes",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        st.ResetWalk();
+        return false;
+    }
+    if (action != ai::TrailAction::Walk && action != ai::TrailAction::Jump && action != ai::TrailAction::Wait)
+    {
+        sLog.outString("TortoiseBots: owner steps: %s dropped %s's way at %.0f %.0f %.0f; the catch-up applies if it stays far off",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        bot->StopMoving();
+        st.ResetWalk();
+        st.probeMs = nowMs + ai::kOwnerStepsLostPauseMs;   // leave the way alone for a moment before the next probe can join it again
+        return false;
+    }
+    moved = true;
+    if (action == ai::TrailAction::Wait)
+    {
+        // Still in the air from the last jump.
+    }
+    else if (action == ai::TrailAction::Jump)
+    {
+        // The landing he used, flown in the time he spent in the air (the same flight time gives the same arc).
+        uint32 const airMs = target.air_ms ? target.air_ms : 600u;
+        float const dx = target.x - bot->GetPositionX();
+        float const dy = target.y - bot->GetPositionY();
+        float const speed = std::max(4.0f, std::min(30.0f, std::sqrt(dx * dx + dy * dy) / (float(airMs) / 1000.0f)));
+        ai->InterruptSpell(false, "jump");
+        ai->StopMoving();
+        bot->SetFacingTo(std::atan2(dy, dx));
+        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, Position(target.x, target.y, target.z), speed, {}, {}, {}, false, true);
+        st.issuedStepMs = target.ms;
+        sLog.outString("TortoiseBots: owner steps: %s repeats %s's jump, %.1f %.1f %.1f to %.1f %.1f %.1f, %u ms of air",
+            bot->GetName().c_str(), followTarget->GetName().c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            target.x, target.y, target.z, airMs);
+    }
+    else if (st.issuedStepMs != target.ms || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+    {
+        // The first step is where the navmesh route the probe checked ends, so it is walked on that route. The steps after it are where he
+        // ran, with no link on the mesh: straight moves.
+        bot->GetMotionMaster()->MovePoint(0, target.x, target.y, target.z, target.ms == st.joinStepMs);
+        st.issuedStepMs = target.ms;
+    }
+    st.nextStepMs = st.walk.active && st.walk.next < st.trail.steps.size() ? st.trail.steps[st.walk.next].ms : 0u;
+    SetDuration(kOwnerStepsTickMs);
+    return true;
 }
 
 // Records the leader's positions and, when the follower is far behind with
@@ -159,9 +248,20 @@ bool FollowAction::isUseful()
         return false;
     if (ai->PartyFlightActive())
         return false;
+    // The walk on the player's own way holds the bot: the follow below would pull it off the way, and the core follow that is "trusted"
+    // while it runs does not exist for a bot with no route.
+    if (ai->OwnerStepsWalking())
+        return true;
     float distance = 0;
     Unit* followTarget = AI_VALUE(Unit*, "follow target");
     Formation* formation = AI_VALUE(Formation*, "formation");
+
+    // The formation station owns a bot that stands off its slot: it walks to
+    // the slot itself, while this follow generator's dead zone (the combat
+    // reaches plus the asked range) would park the bot out of formation.
+    if (formation && followTarget && !ai->IsStateActive(BotState::BOT_STATE_COMBAT) &&
+        FormationStationOwns(AI_VALUE(LastMovement&, "last movement").formationStation, formation->GetSerial()))
+        return false;
 
     if (followTarget && followTarget->IsPlayer())
     {
@@ -654,17 +754,33 @@ bool FormationStationAction::Execute(Event& event)
     Formation* formation = AI_VALUE(Formation*, "formation");
     if (!formation)
         return false;
-    WorldPosition loc = formation->GetLocation();
-    if (Formation::IsNullLocation(loc) || bot->GetMapId() != loc.mapId)
+
+    // The trigger stamped this tick's slot and the walk verdict; the action
+    // only sends it (one formation location per tick).
+    FormationStationMemory& memory = AI_VALUE(LastMovement&, "last movement").formationStation;
+    if (memory.formation != formation->GetSerial() || !memory.slotFresh || !memory.wantWalk)
         return false;
-    return MoveTo(loc.mapId, loc.x, loc.y, loc.z, true, false, false, false, "move_follow");
+
+    bool const moved = MoveTo(memory.slotMap, memory.slotX, memory.slotY, memory.slotZ,
+        true, false, false, false, "move_follow");
+    FormationStationAimed(memory, bot->GetPositionX(), bot->GetPositionY(), WorldTimer::getMSTime(), moved);
+    memory.wantWalk = false;
+    return moved;
 }
 
 bool FormationStationAction::isUseful()
 {
     if (ai::FollowBlockedByCast(bot->IsNonMeleeSpellCast(false, true, true)))
         return false;
-    return ai->CanMove();
+    if (!ai->CanMove())
+        return false;
+
+    Formation* formation = AI_VALUE(Formation*, "formation");
+    if (!formation)
+        return false;
+
+    FormationStationMemory const& memory = AI_VALUE(LastMovement&, "last movement").formationStation;
+    return memory.formation == formation->GetSerial() && memory.slotFresh && memory.wantWalk;
 }
 
 bool FleeToMasterAction::isUseful()

@@ -118,8 +118,9 @@ public:
     bool CastResultSink() const { return _castResultSink.load(std::memory_order_relaxed); }
 
     // Guild invites and petition offers are copied into the host's slot while this is on (an owned alt with
-    // TortoiseBots.World.AltGuildAccept on). Any thread; no game action is taken on the sending thread.
-    void SetGuildOfferSink(bool on) { _guildOfferSink.store(on, std::memory_order_relaxed); }
+    // TortoiseBots.World.AltGuildAccept on). Any thread; no game action is taken on the sending thread. Turning it
+    // off drops the bot's captured invite sender, so no tick reads a sender captured before the switch went off.
+    void SetGuildOfferSink(bool on);
     bool GuildOfferSink() const { return _guildOfferSink.load(std::memory_order_relaxed); }
     // Petition offers for a bot that is not an owned alt (pool bots, free bots, hired companions): its charter answer
     // runs on the world tick. Any thread; no game action is taken on the sending thread.
@@ -153,6 +154,12 @@ public:
     std::size_t DrainCastResults(std::vector<CastResult>& out);     // appends the queued results in arrival order; counts them delivered
     std::size_t PeekCastResults(std::vector<CastResult>& out) const;  // appends a COPY of the queued results; the queue and the counts are untouched (`.tb castlog`)
     CastResultCounts GetCastResultCounts() const;                   // any thread
+    // A failed cast of the bot's own spell (SMSG_SPELL_FAILURE or an asynchronous SMSG_CAST_FAILED) is also kept
+    // beside the queue, which the engine's drain does not remove: a run task reads it to tell a cast the core broke
+    // from one that completed. serials order the entries, so a reader ignores a failure from before its own cast.
+    // Bounded like the queue (the oldest failed cast dropped); thread-safe.
+    uint64_t CastFailureSerial() const;
+    bool TakeSpellFailure(uint32_t spellId, uint64_t afterSerial, CastResult& out);
     // The latest SMSG_CAST_FAILED the core sent during this bot's own engine tick (see EngineTickScope): the answer to a core call
     // that returns nothing, such as Player::CastItemUseSpell. Returns false when there is none since the last take. World thread.
     bool TakeInTickRefusal(CastResult& out);
@@ -187,11 +194,17 @@ public:
         BotSession const* _previous;
     };
 
-    // The oldest ready check the core sent to this session, left in place; one per group category is kept, so a home
-    // and an instance check both waiting for the bot's turn are both answered. `serial` names this particular check.
-    // False when there is none. The packet arrives on whatever thread the core broadcast it from; the peek runs on the
-    // world thread.
+    // The oldest ready check the core sent to this session that the engine has not taken yet, left in place; one per
+    // group category is kept, so a home and an instance check both waiting for the bot's turn are both answered.
+    // `serial` names this particular check. False when there is none. The packet arrives on whatever thread the core
+    // broadcast it from; the peek runs on the world thread.
     bool PeekReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) const;
+    // The oldest start the engine holds for its deferred ready reply (the top-off is running), left in place. False
+    // when there is none.
+    bool PeekDeferredReadyCheckStart(ReadyCheckStart& out, uint64_t& serial) const;
+    // Holds the start for the deferred reply: the poll stops raising it, and the reply answers it by serial. False when
+    // the start is no longer held (answered, replaced by a newer check in the same category, or dropped with its party).
+    bool DeferReadyCheckStart(uint64_t serial);
     // Removes the start with this serial once its answer has run; false when it is no longer held (answered, or a newer
     // check in the same category replaced it).
     bool ConsumeReadyCheckStart(uint64_t serial);
@@ -230,9 +243,17 @@ private:
     std::atomic<bool> _hasReadyCheckStart{ false };
 
     std::atomic<bool> _castResultSink{ false };
-    mutable std::mutex _castResultLock;                 // guards _castResults and the counters below
+    mutable std::mutex _castResultLock;                 // guards _castResults, _spellFailures and the counters below
     std::deque<CastResult> _castResults;
     CastResultCounts _castResultCounts;
+    // The failed casts of the bot's own spells, in arrival order beside the queue (see TakeSpellFailure).
+    struct SpellFailure
+    {
+        CastResult result;
+        uint64_t serial = 0;
+    };
+    std::deque<SpellFailure> _spellFailures;
+    uint64_t _spellFailureSerial = 0;
     CastResult _inTickRefusal;
     bool _hasInTickRefusal = false;
 

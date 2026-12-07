@@ -10,9 +10,12 @@
 #include "playerbot/policy/loot/GameObjectPickupPolicy.h"
 #include "../../runtime/policy/provision/GatherToolPolicy.h"
 #include "../../runtime/CommandedGroupQuery.h"
+#include "Map.h"
+#include "MapReference.h"
 #include "../../runtime/HireLifecycle.h"
 #include "../../runtime/policy/hire/HireLootPolicy.h"
 #include "../../runtime/RemoteCommanderTasks.h"
+#include "../../runtime/GuildOrderStore.h"
 #include "playerbot/GuildOrderSources.h"
 #include "host/TbBackpackSlots.h"
 
@@ -195,6 +198,48 @@ bool LootObject::HoldsWonLoot(Player* bot, GameObject* go)
     return loot && ai::HasWonLootFor(*loot, bot);
 }
 
+bool LootObject::ReopenableByOrder(Player* bot, GameObject* go, bool playerOrder)
+{
+    if (!playerOrder || !go || !bot || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || go->getLootState() != GO_ACTIVATED)
+        return false;
+    Loot const* loot = go->GetLootForPlayer(bot);
+    static_assert(int(LOOT_SLOT_TYPE_ALLOW_LOOT) == ai::kLootSlotAllowLoot && int(LOOT_SLOT_TYPE_OWNER) == ai::kLootSlotOwner,
+        "LootSlotTakeable reads the core's LootSlotType numbers");
+    bool normalItemTakeable = false;
+    if (loot)
+        for (LootItem const& item : loot->items)
+        {
+            Optional<LootSlotType> const ui = item.GetUiTypeForPlayer(bot, *loot);
+            if (ai::LootSlotTakeable(ui.has_value(), ui ? int(*ui) : -1))
+            {
+                normalItemTakeable = true;
+                break;
+            }
+        }
+    bool const lootLeftForBot = loot && ai::OrderedChestLootLeft(loot->isLooted(), loot->hasItemFor(bot), loot->gold > 0,
+        normalItemTakeable);
+    bool anotherLooter = false;
+    if (Map* map = go->GetMap())
+        for (MapReference const& ref : map->GetPlayers())
+            if (Player* player = ref.GetSource(); player && player != bot && player->GetLootByWorldObjectGUID(go->GetGUID()))
+                anotherLooter = true;
+    return ai::AllowReopenOrderedChest(true, true, playerOrder, lootLeftForBot, anotherLooter);
+}
+
+// A working farm order owns the bot's skinning: only a corpse whose skin can
+// yield the ordered item is queued. The free sweep otherwise emptied every
+// skinnable kill around the farm spot, so a Thick Leather order filled its
+// bags with Heavy Leather from whatever the grind happened to kill there.
+static bool FarmOrderSkipsCorpse(Player* bot, uint32_t creatureEntry)
+{
+    std::optional<TortoiseBots::GuildOrders::OrderRecord> const order =
+        TortoiseBots::GuildOrders::Find(bot->GetGUID().GetCounter());
+    if (!order || order->cancelled || order->state != TortoiseBots::GuildOrders::OrderState::Working ||
+        order->type != TortoiseBots::GuildOrders::OrderType::Farm || !order->itemId)
+        return false;
+    return !ai::GuildOrderSkinMobFor(bot, creatureEntry);
+}
+
 void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
 {
     skillId = SKILL_NONE;
@@ -254,6 +299,8 @@ void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
             {
                 if (debug)
                     ai->TellDebug(ai->GetMaster(), "Creature flag skinnable and has skill.", "debug loot");
+                if (FarmOrderSkipsCorpse(bot, creature->GetEntry()))
+                    return;
                 this->guid = guid;
             }
             else if (debug)
@@ -280,7 +327,8 @@ void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
     GameObject* go = ai->GetGameObject(guid);
     if (go && sServerFacade.isSpawned(go) && go->GetGoType() == GAMEOBJECT_TYPE_CHEST &&
         (go->getLootState() == GO_READY ||
-         ai::AllowActivatedChestLoot(true, go->getLootState() == GO_ACTIVATED, HoldsWonLoot(bot, go))))
+         ai::AllowActivatedChestLoot(true, go->getLootState() == GO_ACTIVATED, HoldsWonLoot(bot, go)) ||
+         ReopenableByOrder(bot, go, playerOrder)))
     {
         bool isQuestItemOnly = false;
 
@@ -448,15 +496,23 @@ static bool HasBagRoomForLoot(PlayerbotAI* ai, Player* bot)
     return false;
 }
 
-bool LootObject::IsLootPossible(Player* bot)
+// Each refusal of IsLootPossible names its condition (an ordered open reports it: #874).
+static bool LootRefused(char const** why, char const* reason)
+{
+    if (why)
+        *why = reason;
+    return false;
+}
+
+bool LootObject::IsLootPossible(Player* bot, char const** why)
 {
     if (IsEmpty() || !GetWorldObject(bot))
-        return false;
+        return LootRefused(why, "no-object");
 
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
 
     if (reqItem && !bot->HasItemCount(reqItem, 1))
-        return false;
+        return LootRefused(why, "key-missing");
 
     if (guid.IsCreature())
     {
@@ -500,8 +556,9 @@ bool LootObject::IsLootPossible(Player* bot)
         bool const shouldLoot = (holdsWonLoot || playerOrder)
             ? AI_VALUE2(bool, "should loot object", qualifier())
             : AI_VALUE2_LAZY(bool, "should loot object", qualifier());
-        if (!shouldLoot && !GuildOrderSkinMobFor(bot, guid.GetEntry()))
-            return false;
+        if (!shouldLoot && !GuildOrderSkinMobFor(bot, guid.GetEntry()) &&
+            !GuildOrderDropMobFor(bot, guid.GetEntry()))
+            return LootRefused(why, "not-wanted");
     }
 
     GameObject* goForWon = guid.IsGameObject() ? ai->GetGameObject(guid) : nullptr;
@@ -511,7 +568,7 @@ bool LootObject::IsLootPossible(Player* bot)
     {
         auto const qualifier = [&]() { return std::to_string(guid.GetRawValue(1)) + "/" + std::to_string(guid.GetRawValue(0)); };
         if (!AI_VALUE2(bool, "should loot object", qualifier()))
-            return false;
+            return LootRefused(why, "won-roll-not-wanted");
     }
 
     // Skill objects and game objects are the two payloads "should loot object" cannot answer for,
@@ -524,13 +581,13 @@ bool LootObject::IsLootPossible(Player* bot)
         // enough of its order's item: hand that in instead of walking past
         // sources until the order gives up.
         NoteGuildOrderBagsFull(bot);
-        return false;
+        return LootRefused(why, "bags-full");
     }
     // Bone Chew Toy piles never queue even if ActivateToQuest says yes:
     // Refresh (the open path) already refuses them, and this Add path would
     // otherwise re-queue the same junk pile every sweep.
     if (guid.IsGameObject() && guid.GetEntry() == ai::kBoneChewToyGoEntry)
-        return false;
+        return LootRefused(why, "bone-chew-toy");
 
     // Check if the game object has quest loot and bot has the quest for it
     if (guid.IsGameObject())
@@ -545,7 +602,7 @@ bool LootObject::IsLootPossible(Player* bot)
                 {
                     if (!go->ActivateToQuest(bot))
                     {
-                        return false;
+                        return LootRefused(why, "not-for-quest");
                     }
                 }
             }
@@ -565,7 +622,7 @@ bool LootObject::IsLootPossible(Player* bot)
                                 hasQuestItems = true;
                             }
                         }
-                        return hasQuestItems || go->getLootState() != GO_READY;
+                        return (hasQuestItems || go->getLootState() != GO_READY) || LootRefused(why, "no-quest-items");
                     }
                 }
             }
@@ -575,9 +632,10 @@ bool LootObject::IsLootPossible(Player* bot)
             // activated object this bot may still open (Refresh and DoLoot agree).
             if ((go->getLootState() != GO_READY &&
                  !ai::AllowActivatedChestLoot(go->GetGoType() == GAMEOBJECT_TYPE_CHEST,
-                     go->getLootState() == GO_ACTIVATED, holdsGoWonLoot)) ||
+                     go->getLootState() == GO_ACTIVATED, holdsGoWonLoot) &&
+                 !ReopenableByOrder(bot, go, playerOrder)) ||
                 go->GetGoState() == GO_STATE_ACTIVE)
-                return false;
+                return LootRefused(why, "in-use");
         }
     }
 
@@ -585,17 +643,17 @@ bool LootObject::IsLootPossible(Player* bot)
         return true;
 
     if (skillId == SKILL_FISHING)
-        return false;
+        return LootRefused(why, "fishing");
 
     if (!ai->HasSkill((SkillType)skillId))
-        return false;
+        return LootRefused(why, "no-skill");
 
     if (!reqSkillValue)
         return true;
 
     uint32 skillValue = uint32(bot->GetSkillValue(skillId));
     if (reqSkillValue > skillValue)
-        return false;
+        return LootRefused(why, "skill-too-low");
 
     // E02: donor allowlist (mod-playerbots LootObjectStack.cpp:337-343), minus the
     // WotLK-only ids with no 1.12 rows (40772/40892/40893). Every id here was
@@ -604,12 +662,12 @@ bool LootObject::IsLootPossible(Player* bot)
     if (skillId == SKILL_MINING &&
         !TortoiseBots::HasAnyTool([bot](uint32 item) { return bot->HasItemCount(item, 1); },
                                   TortoiseBots::kMiningPickIds))
-        return false;
+        return LootRefused(why, "no-mining-pick");
 
     if (skillId == SKILL_SKINNING &&
         !TortoiseBots::HasAnyTool([bot](uint32 item) { return bot->HasItemCount(item, 1); },
                                   TortoiseBots::kSkinningKnifeIds))
-        return false;
+        return LootRefused(why, "no-skinning-knife");
 
     return true;
 }

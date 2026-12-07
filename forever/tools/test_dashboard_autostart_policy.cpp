@@ -158,6 +158,31 @@ void TestLocateBinary()
     CHECK(dash::LocateBinary("/opt/wow/bin", "", false, exists) == "/opt/wow/bin/tortoise-observability");
     CHECK(dash::LocateBinary("/opt/empty", "", false, exists).empty());
     CHECK(dash::LocateBinary("C:\\Forever", "dash.exe", true, exists) == "C:\\Forever\\dash.exe");
+
+    // A server started from the build folder is not next to the download: the build path is the last thing checked.
+    auto existsWithBuild = [](std::string const& path) {
+        return path == "/opt/wow/bin/tortoise-observability" || path == "/build/tortoise-observability/tortoise-observability-linux-amd64";
+    };
+    CHECK(dash::LocateBinary("/opt/empty", "", false, existsWithBuild, "/build/tortoise-observability/tortoise-observability-linux-amd64")
+          == "/build/tortoise-observability/tortoise-observability-linux-amd64");
+    CHECK(dash::LocateBinary("/opt/wow/bin", "", false, existsWithBuild, "/build/tortoise-observability/tortoise-observability-linux-amd64")
+          == "/opt/wow/bin/tortoise-observability");
+    // A configured path that is missing is a mistake the owner can fix; it does not fall back to the build copy.
+    CHECK(dash::LocateBinary("/opt/empty", "missing", false, existsWithBuild, "/build/tortoise-observability/tortoise-observability-linux-amd64").empty());
+    // A stale build path (the build folder moved) is ignored, not started.
+    CHECK(dash::LocateBinary("/opt/empty", "", false, existsWithBuild, "/gone/tortoise-observability-linux-amd64").empty());
+}
+
+void TestResolveArtDir()
+{
+    auto isDir = [](std::string const& path) { return path == "/opt/wow/bin/forever-art"; };
+
+    // The setting always wins, even when the installed set is there.
+    CHECK(dash::ResolveArtDir("/srv/art", "/opt/wow/bin", false, isDir) == "/srv/art");
+    // Empty setting: the build's installed set beside the server, else no art at all.
+    CHECK(dash::ResolveArtDir("", "/opt/wow/bin", false, isDir) == "/opt/wow/bin/forever-art");
+    CHECK(dash::ResolveArtDir("", "/opt/elsewhere", false, isDir).empty());
+    CHECK(dash::ResolveArtDir("", "C:\\Forever", true, [](std::string const&) { return false; }).empty());
 }
 
 void TestEffectiveHttpHost()
@@ -410,12 +435,18 @@ void TestLaunchPlan()
         CHECK(FindEnv(barePlan, "DB_PASSWORD") == "secret");
     }
     {
-        // Windows keeps the platform separator in the counter folder.
+        // Windows keeps the platform separator in the counter folder, and asks the daemon to read stdin for its stop
+        // request (Stop() closes that pipe); Linux stops it with SIGTERM and passes the request off.
         dash::LaunchInputs win = in;
         win.dataDir = "C:\\Forever\\logs";
         win.windows = true;
         dash::LaunchPlan winPlan = dash::BuildLaunchPlan(win);
         CHECK(FindEnv(winPlan, "ICON_CACHE_DIR") == "C:\\Forever\\logs\\.icon-cache");
+        CHECK(FindEnv(winPlan, "TBDASH_STOP_ON_STDIN_EOF") == "1");
+        CHECK(FindEnv(plan, "TBDASH_STOP_ON_STDIN_EOF") == "0");
+        // The handshake handle is always explicit; the Windows worker replaces 0 with the pipe it passes.
+        CHECK(FindEnv(winPlan, "TBDASH_READY_HANDLE") == "0");
+        CHECK(FindEnv(plan, "TBDASH_READY_HANDLE") == "0");
     }
     {
         // The bind host reaches the daemon in the form net.Listen needs.
@@ -516,6 +547,7 @@ int main()
     TestParseDbInfo();
     TestPaths();
     TestLocateBinary();
+    TestResolveArtDir();
     TestEffectiveHttpHost();
     TestNormalizeBindHost();
     TestProbeHost();

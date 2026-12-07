@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <string_view>
+#include <vector>
 
 namespace TortoiseBots
 {
@@ -133,6 +134,15 @@ constexpr std::uint8_t kBagZero = 255;            // INVENTORY_SLOT_BAG_0: the p
 constexpr std::uint8_t kBagStart = 30;            // INVENTORY_SLOT_BAG_START: the four worn bags
 constexpr std::uint8_t kReagentBagEnd = 35;       // REAGENT_BAG_SLOT_END: the reagent bag is slot 34
 constexpr std::uint8_t kBackpackStart = 35;       // INVENTORY_SLOT_ITEM_START
+constexpr std::uint8_t kEquipmentSlotEnd = 19;    // EQUIPMENT_SLOT_END: the worn slots are 0..18
+
+// Is this position a piece the character WEARS? That is the other place `.tb removeitem ... guid <guid>` may destroy an instance,
+// besides a bag stack. NO for the worn bags and the profession slots (the core's IsEquipmentPos counts them, but they are not worn
+// gear), child equipment, the bank, the keyring and every other slot.
+inline bool IsWornSlot(std::uint8_t bagSlot, std::uint8_t slot)
+{
+    return bagSlot == kBagZero && slot < kEquipmentSlotEnd;
+}
 
 // Is an item with this position one of the "bags" stacks `.tb removeitem` may destroy? YES: a stack in the backpack (the player's own slots from
 // kBackpackStart for `backpackSlots` slots), or in the contents of a worn bag or the reagent bag (the item's bag slot 30..34). NO: anything equipped, the
@@ -145,6 +155,44 @@ inline bool IsBagStack(std::uint8_t bagSlot, std::uint8_t slot, std::uint8_t bac
     if (bagSlot == kBagZero)
         return slot >= kBackpackStart && unsigned(slot) < unsigned(kBackpackStart) + backpackSlots;
     return bagSlot >= kBagStart && bagSlot < kReagentBagEnd;
+}
+
+// One instance `.tb equip <item id>` may find the character already owns, as the choice sees it.
+struct HeldItem
+{
+    std::uint32_t entry = 0;
+    std::uint8_t bag = 0;
+    std::uint8_t slot = 0;
+    bool inTrade = false;
+};
+
+// The bag copy `.tb equip <item id>` wears: the first bag stack of that entry (the same bags as `.tb removeitem`: the backpack, a worn bag,
+// the reagent bag), never an equipped, banked, keyring or child-equipment piece. -1 means the bags hold none. Creating a second copy while
+// the bags held the added one is what left a duplicate of every equipped item (#788).
+inline int FindBagCopy(std::vector<HeldItem> const& held, std::uint32_t entry, std::uint8_t backpackSlots)
+{
+    for (std::size_t i = 0; i < held.size(); ++i)
+        if (held[i].entry == entry && IsBagStack(held[i].bag, held[i].slot, backpackSlots, held[i].inTrade))
+            return int(i);
+    return -1;
+}
+
+// What `.tb equip <item id>` does with an item the character may already own: leave the worn copy alone, wear the bag copy, or create one
+// only when it owns neither. The worn copy wins, so a repeated additem+equip never makes a second copy. A ring or a trinket is worn in one
+// of two slots of its type: `secondSlotFree` (the core's own answer that another copy still fits, so a unique item's does not) lets the
+// second copy go to the empty pair instead of ending the command at "already worn".
+enum class EquipSource
+{
+    AlreadyWorn,
+    BagCopy,
+    CreateNew
+};
+
+inline EquipSource ChooseEquipSource(bool alreadyWorn, int bagCopyIndex, bool secondSlotFree)
+{
+    if (alreadyWorn && !secondSlotFree)
+        return EquipSource::AlreadyWorn;
+    return bagCopyIndex >= 0 ? EquipSource::BagCopy : EquipSource::CreateNew;
 }
 }
 }

@@ -83,6 +83,7 @@ static Facts Party()
     f.alive = 5;
     f.carrier = "Tanky";
     f.seen = true;
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     const char* names[] = {"Tanky", "Rogue", "Heals", "Mage", "Lock"};
     const float yds[] = {0.0f, 12.0f, 5.0f, 3.0f, 30.0f};
     for (int i = 0; i < 5; ++i)
@@ -381,6 +382,73 @@ static void TestFarHoldIsApproached()
     CHECK(Tick(r, f) == "move 40.0 0.0 0.0");
     // The event's clock starts only at the spot.
     CHECK(!r.eventOn && r.eventMs == 0);
+}
+
+// A ritual step whose altar is out of sight (a party revived at the entrance
+// after a wipe at a placed run's own start step: no walk back, no rescue)
+// approaches it first; the module's task refuses `too-far` from there and only
+// gathers from near the altar. The order goes out once the lead bot is near.
+// PR #893 live check (Dec 5 2026): the Stone Keepers' event failed and the script keeps data 1 at FAIL (2) for good.
+// The run goes back to the altar; after resume the ritual waits a bounded time for a reset that never comes and then
+// sends the order (the module now accepts FAIL as at rest, TbRunRitualPure.h EventAtRest), instead of pausing at it.
+static void TestKeepersFailRetrySendsTheRitual()
+{
+    DungeonPlan plan;
+    plan.name = "uldaman";
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.eventData = 1;
+    f.units = {Keeper(1, true)};
+    Tick(r, f);
+    f.eventData = 2;
+    f.units = {Keeper(1, false)};
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.step == 0 && Has(r.note, "reads 2, fail"));
+    CHECK(Resume(r));
+    std::string order;
+    int ticks = 0;
+    while (order.empty() && r.state == State::Running && ticks < 2000)
+    {
+        order = Tick(r, f);
+        ++ticks;
+    }
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(order.compare(0, 23, "ritual entry:130511@104") == 0);
+    CHECK(static_cast<std::uint32_t>(ticks) * kTickMs >= kEventResetWaitMs);
+    // The retry starts the event: the hold comes next and fights it.
+    f.taskReply = 1;
+    f.eventData = 1;
+    Tick(r, f);
+    CHECK(r.step == 1 && r.state == State::Running);
+}
+
+static void TestFarRitualIsApproached()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.seen = false;
+    f.approachKnown = true;
+    f.approachX = 40;
+    CHECK(Tick(r, f) == "move 40.0 0.0 0.0");
+    CHECK(!r.orderSent && r.state == State::Running && Has(r.note, "ritual altar"));
+    // Walking: still no ritual order while the altar is out of sight.
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, f).compare(0, 7, "ritual ") != 0);
+    // At the hop's end, with the altar in sight: the order goes out.
+    f.leadX = 40;
+    f.seen = true;
+    std::string sent;
+    for (int i = 0; i < 4 && sent.empty(); ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            sent = o;
+    }
+    CHECK(sent == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+    CHECK(r.phase == Phase::AwaitTask);
 }
 
 static void TestFightAtTheRitualIsTheHolds()
@@ -864,6 +932,157 @@ static Facts WipedParty()
     return f;
 }
 
+// The guard's wait does not hold the hold's engage back (the #979 review, LOW 2): while a dps pick-up waits out its
+// kGuardWaitMs, an awake event unit inside the hold is taken at once; the pick-up follows once its wait is spent, and the
+// engage's own order does not restart that wait.
+static void TestGuardWaitDoesNotHoldTheEngage()
+{
+    auto holdRun = [](DungeonPlan& plan)
+    {
+        plan.steps = {KeepersRitual(), KeepersHold()};
+        Run r = Start(&plan);
+        Facts f = Party();
+        f.eventData = 0;
+        Tick(r, f); // the ritual
+        f.eventData = 1;
+        f.taskReply = 1;
+        f.anyInCombat = true;
+        Tick(r, f); // ACK: the hold's fight
+        CHECK(r.step == 1 && r.eventOn);
+        return r;
+    };
+    DungeonPlan plan;
+    Run r = holdRun(plan);
+    Facts f = Party();
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    // The awake event unit the tank can take (nearest), and a dps of the party it is hitting inside the hold's radius.
+    UnitFact awake = Keeper(1, true);
+    awake.engaged = true;
+    awake.distLead = 5.0f;
+    UnitFact dps = Keeper(2, true);
+    dps.engaged = true;
+    dps.distLead = 12.0f;
+    dps.hitting = true;
+    dps.distSpot = 17.0f;
+    // The dps is a party attacker only: the engage's one candidate is the awake unit, so the pick-up's own wait is what
+    // the quiet ticks below measure.
+    f.units = {awake};
+    f.partyAttackers = {dps};
+    // The engage goes out at once, not after the pick-up's 4 s wait.
+    CHECK(Tick(r, f) == "attack 1 Tanky");
+    f.leadStaying = false; // the attack ends the tank's stay, as live
+    // Then the pick-up, once its own kGuardWaitMs is spent (the engage's order does not restart it): three quiet ticks.
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f).empty());
+    CHECK(Tick(r, f) == "attack 2 Tanky");
+}
+
+// A pick-up's wait starts over when the pick-up is gone (the final #979 review, LOW): a tick with no pick-up and a spaced
+// engage returns without an order, and its clock must not carry into the next pick-up's own 4 s wait. The tank stays on
+// its stay here, so the one awake unit is re-sent each kGuardRepeatMs and the engage stays spaced meanwhile.
+static void TestGuardClockRestartsWhenThePickUpIsGone()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.eventData = 0;
+    Tick(r, f); // the ritual
+    f.eventData = 1;
+    f.taskReply = 1;
+    f.anyInCombat = true;
+    Tick(r, f); // ACK: the hold's fight
+    CHECK(r.step == 1 && r.eventOn);
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    UnitFact awake = Keeper(1, true);
+    awake.engaged = true;
+    awake.distLead = 5.0f;
+    UnitFact dps = Keeper(2, true);
+    dps.engaged = true;
+    dps.distLead = 12.0f;
+    dps.hitting = true;
+    dps.distSpot = 17.0f;
+    f.units = {awake};
+    f.partyAttackers = {dps};
+    CHECK(Tick(r, f) == "attack 1 Tanky"); // t1: the engage, the pick-up's clock at 1 s
+    CHECK(r.guardMs == 1000);
+    f.partyAttackers.clear();
+    CHECK(Tick(r, f).empty()); // t2: no pick-up, the engage is spaced: nothing goes out ...
+    CHECK(r.guardMs == 0); // ... and the clock of the pick-up that is gone starts over
+    f.partyAttackers = {dps};
+    CHECK(Tick(r, f) == "attack 1 Tanky"); // t3: the pick-up is back, its clock at 1 s from here
+    CHECK(r.guardMs == 1000);
+}
+
+// A hold's pick-ups have their own budget (guardPicks, kGuardPicksPerFight), apart from the engage budget (guardOrders):
+// a long event fight with two awake units (an engage about every 2 s) must not stop a healer's pick-up that comes after
+// 10 s of engages; the picks stop at kGuardPicksPerFight per fight while the engages go on, and an event unit's death
+// does not refill the picks.
+static void TestHoldPicksHaveTheirOwnBudget()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.eventData = 0;
+    Tick(r, f); // the ritual
+    f.eventData = 1;
+    f.taskReply = 1;
+    f.anyInCombat = true;
+    Tick(r, f); // ACK: the hold's fight
+    CHECK(r.step == 1 && r.eventOn);
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true; // on its stay until the first engage takes it off (the attack ends the stay, as live)
+    UnitFact a1 = Keeper(1, true);
+    a1.engaged = true;
+    a1.distLead = 5.0f;
+    UnitFact a3 = Keeper(3, true);
+    a3.engaged = true;
+    a3.distLead = 6.0f;
+    f.units = {a1, a3};
+    UnitFact healer = Keeper(9, true);
+    healer.engaged = true;
+    healer.distLead = 9.0f;
+    healer.hitting = true;
+    healer.victimHealer = true;
+    healer.distSpot = 17.0f;
+    int picks = 0;
+    int firstPick = 0;
+    int engages = 0;
+    for (int t = 1; t <= 40; ++t)
+    {
+        if (t == 2)
+            f.leadStaying = false; // off its stay after the first engage: each engage excludes the unit it was last sent at
+        if (t == 11)
+            f.partyAttackers = {healer}; // ten seconds of engages in, a healer's attacker
+        std::string const o = Tick(r, f);
+        if (o == "attack 9 Tanky")
+        {
+            ++picks;
+            if (firstPick == 0)
+                firstPick = t;
+        }
+        else if (o == "attack 1 Tanky" || o == "attack 3 Tanky")
+            ++engages;
+    }
+    CHECK(firstPick == 11);
+    CHECK(picks == 3); // kGuardPicksPerFight: the engages do not spend the picks' budget
+    CHECK(engages == 3); // kGuardOrdersPerFight: the engages keep their own budget (until an event unit dies)
+    f.eventDown = 1; // an event unit died: the engage budget refills, the picks' does not
+    bool picked = false;
+    for (int t = 0; t < 4; ++t)
+        picked = picked || Tick(r, f) == "attack 9 Tanky";
+    CHECK(!picked);
+}
+
 // Live (events-5, wipe 01:38:23 -> pause 01:45:12): after a wipe inside the
 // keepers hold the run regrouped, walked back to the HOLD step (never to the
 // ritual) and held 30 s for data 2 to leave 0, then paused "event failed (data
@@ -1044,6 +1263,8 @@ int main()
     TestHoldByUnitsAndItsCeiling();
     TestHoldDoneByObject();
     TestFarHoldIsApproached();
+    TestFarRitualIsApproached();
+    TestKeepersFailRetrySendsTheRitual();
     TestFightAtTheRitualIsTheHolds();
     TestInterruptedReplyWhileEventRunsStillReachesTheHold();
     TestRetryWaitsForTheEncounterToReset();
@@ -1051,6 +1272,9 @@ int main()
     TestTankGuardsTheHold();
     TestHoldGuardLimits();
     TestHoldEngageKeepsItsTarget();
+    TestGuardWaitDoesNotHoldTheEngage();
+    TestGuardClockRestartsWhenThePickUpIsGone();
+    TestHoldPicksHaveTheirOwnBudget();
     TestWipeInTheHoldStartsTheEventAgain();
     TestWipeInTheHoldOnlyRearmsAResetEvent();
     TestFinalWaitObjectIsWaitedOut();

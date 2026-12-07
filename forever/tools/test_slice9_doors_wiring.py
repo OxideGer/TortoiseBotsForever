@@ -103,8 +103,16 @@ class TaskModule(unittest.TestCase):
         self.assertIn('spec.verb = "come"', body)
         self.assertIn("++rt.queuedOrders", body)
 
-    def test_the_use_of_an_item_is_refused_not_carried_out(self):
-        self.assertIn('Refuse("unsupported", tasks::UseUnsupportedText())', ORDERS)
+    def test_a_runs_use_item_step_is_carried_out_as_a_task(self):
+        # The run's own `use <item> <bot>` step (no target) goes to the task module, which casts the item from the bags;
+        # `.tb cmd use <itemId>` stays refused in the console handler.
+        body = func(ORDERS, "OrderAnswer IssueOrder(")
+        self.assertIn("case od::Verb::Use:", body)
+        self.assertNotIn("tasks::UseUnsupportedText()", body)
+        begin = func(TASKS, "OrderAnswer BeginTask(")
+        self.assertIn("Kind::Use", begin)
+        self.assertIn("GetItemByEntry(order.itemId", begin)
+        self.assertIn("BeginItemUseAct(task, bot, ai)", func(TASKS, "bool Look("))
 
     def test_the_loot_method_is_read_back_from_the_group(self):
         body = func(TASKS, "OrderAnswer SetLootMethodForParty(")
@@ -141,7 +149,7 @@ class Hooks(unittest.TestCase):
 
     def test_a_runs_end_pause_and_restart_drop_its_tasks(self):
         self.assertIn("tasks::Cancel(rec.leader)", func(RUNCPP, "void CancelRunWork("))
-        self.assertIn("tasks::Forget(rec.leader)", func(RUNCPP, "uint32 Finish("))
+        self.assertIn("tasks::Forget(rec.leader)", func(RUNCPP, "uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)\n{"))
         self.assertIn("tasks::Forget(leader->GetGUID())", func(RUNCPP, "StartOutcome StartRun("))
 
     def test_the_tasks_tick_before_the_run_tick_and_their_orders_are_baselined(self):
@@ -204,11 +212,15 @@ class Facts(unittest.TestCase):
         self.assertIn("tasks::Cancel(_c.rec->leader)", body)
 
     def test_a_not_found_object_is_gone_only_when_the_search_could_have_found_it(self):
-        body = func(FACTS, "fx::ObjectObs ObjectAt(")
+        # A row's own object (ObjectAt, 5 yd) and a gossip's door (ObjectNear) share ReadObject, where the readable
+        # rules live.
+        body = func(FACTS, "fx::ObjectObs ReadObject(")
         for token in ("IsAlive()", "IsBeingTeleported()", "plan->map", "EntryPointInReach", "IsGridLoaded"):
             self.assertIn(token, body)
         # a dead lead is a ghost on the graveyard's map: the grid search never runs on a map other than the plan's
         self.assertLess(body.index("lead->GetMapId() != plan->map"), body.index("GetGameObjectListWithEntryInGrid("))
+        self.assertIn("ReadObject(step.entry", func(FACTS, "fx::ObjectObs ObjectAt("))
+        self.assertIn("ReadObject(entry", func(FACTS, "fx::ObjectObs ObjectNear("))
 
 
 if __name__ == "__main__":

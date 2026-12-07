@@ -152,10 +152,10 @@ class Creation(unittest.TestCase):
         self.assertEqual(body.count("MakeOne(s)"), 1)
 
     def test_the_rate_and_the_total_cap_reach_the_creation_from_the_config(self):
-        self.assertIn('GetBoolDefault("TortoiseBots.Pool.Enable", false)', REG)
+        self.assertIn('GetBoolDefault("TortoiseBots.Pool.Enable", true)', REG)
         self.assertIn('GetIntDefault("TortoiseBots.Pool.CreatePerMinute", 30)', REG)
         self.assertIn('GetIntDefault("TortoiseBots.Pool.MaxCharacters", int32(world::DefaultMaxPoolCharacters))', REG)
-        self.assertIn("TortoiseBots.Pool.Enable = 0", CONF)
+        self.assertIn("TortoiseBots.Pool.Enable = 1", CONF)
         self.assertIn("TortoiseBots.Pool.CreatePerMinute = 30", CONF)
         self.assertIn("TortoiseBots.Pool.MaxCharacters = 50", CONF)
         self.assertIn("return s.enabled ? s.createPerMinute : 0;", REG)
@@ -610,7 +610,7 @@ class Scheduler(unittest.TestCase):
             self.assertIn(text, SCHED_POLICY)
 
     def test_the_config_keys_are_the_shipped_ones(self):
-        for key, value in (("TortoiseBots.Pool.TargetOnline", 0), ("TortoiseBots.Pool.LoginsPerMinute", 1800),
+        for key, value in (("TortoiseBots.Pool.TargetOnline", 20), ("TortoiseBots.Pool.LoginsPerMinute", 1800),
                            ("TortoiseBots.Pool.SessionMinutes.Min", 30), ("TortoiseBots.Pool.SessionMinutes.Max", 90),
                            ("TortoiseBots.Pool.OfflineMinutes.Min", 5), ("TortoiseBots.Pool.OfflineMinutes.Max", 20)):
             self.assertIn(f'GetIntDefault("{key}", {value})', SCHED)
@@ -709,6 +709,21 @@ class Scheduler(unittest.TestCase):
                            ("TortoiseBots.Free.MaxPerMap.Raid20", 20), ("TortoiseBots.Free.MaxPerMap.Raid40", 40)):
             self.assertIn(f'GetIntDefault("{key}", {value})', MGR_CPP)
             self.assertIn(f"{key} = {value}", CONF)
+
+    def test_a_bot_working_a_guild_order_is_not_logged_out(self):
+        # The fact the policy holds on (`guildOrder`) is gathered in the pass's state copy, from the order store.
+        states = func(SCHED, "std::vector<world::PoolBotState> StatesOf(")
+        self.assertIn("state.guildOrder", states)
+        self.assertIn("tbhost::guild_orders::OrderKeepsBotOnline(std::uint32_t(state.guid))", states)
+        orders_h = (ROOT / "forever/src/host/TbHostGuildOrders.h").read_text()
+        orders = (ROOT / "forever/src/host/TbHostGuildOrders.cpp").read_text()
+        self.assertIn("bool OrderKeepsBotOnline(uint32_t botGuidLow);", orders_h)
+        fn = func(orders, "bool OrderKeepsBotOnline(uint32_t botGuidLow)")
+        # A stocked keep order still watching the bank counts as working it: `OrderBotBusy` is the store's own rule.
+        self.assertIn("OrderBotBusy(true, it->second.cancelled, it->second.state)", fn)
+        # The plan skips such a bot at its session's end and in a lowered-target cut; the policy test pins both.
+        self.assertEqual(SCHED_POLICY.count("if (bot.guildOrder)"), 2)
+        self.assertIn("(2b) a bot working an open guild order keeps its session", SCHED_TEST)
 
 
 class ScheduleBehaviour(unittest.TestCase):

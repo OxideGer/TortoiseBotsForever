@@ -9,6 +9,8 @@
 #include "playerbot/CastCancelLog.h"
 #include "FankrissFocusActions.h"
 #include "playerbot/BossTacticsMgr.h"
+#include "playerbot/policy/combat/InterruptRotationPolicy.h"
+#include "host/run/TbRunPlan.h"
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
@@ -71,6 +73,23 @@ bool BreaksCcInArea(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* s
         return true;
     return ccGuard.BreakableCcInArea(info, spellTarget) ||
         ccGuard.ProtectedEnemyNear(center, radius, true);
+}
+
+// The spell on a live cast bar (preparing or channeling), 0 when none. A
+// finished spell left in the slot is not a cast, and a kick that stopped the
+// bar is confirmed by this value changing or going to 0.
+uint32 CastingSpellOf(Unit* unit)
+{
+    if (!unit)
+        return 0;
+    Spell* cast = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    if (!cast || !cast->m_spellInfo ||
+        (cast->getState() != SPELL_STATE_PREPARING && cast->getState() != SPELL_STATE_CHANNELING))
+        cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    if (!cast || !cast->m_spellInfo ||
+        (cast->getState() != SPELL_STATE_PREPARING && cast->getState() != SPELL_STATE_CHANNELING))
+        return 0;
+    return cast->m_spellInfo->Id;
 }
 
 bool CanInterruptCurrentSpell(Spell const* spell)
@@ -319,6 +338,43 @@ bool CastSpellAction::Execute(Event& event)
     return executed;
 }
 
+bool CastInterruptSpellAction::Execute(Event& event)
+{
+    Unit* target = GetTarget();
+    // The victim's live cast before the kick: the rotation keys its cast by
+    // this spell, and the bar changing is the landing check below.
+    uint32 const targetCast = CastingSpellOf(target);
+
+    bool const executed = CastSpellAction::Execute(event);
+    if (!executed || !target || !targetCast)
+        return executed;
+
+    Group* group = bot->GetGroup();
+    if (!group)
+        return true;
+    std::uint64_t const groupKey = tbhost::GuidKey(group->GetGUID());
+    std::uint64_t const selfKey = tbhost::GuidKey(bot->GetGUID());
+    std::uint64_t const targetKey = tbhost::GuidKey(target->GetGUID());
+    uint32 const nowMs = WorldTimer::getMSTime();
+
+    // The core accepted the cast: the cast is spent for this instance even
+    // when the landing check cannot confirm it, so no teammate kicks it again.
+    if (!InterruptRotationRegistry::MarkKicked(groupKey, selfKey, targetKey, targetCast, nowMs))
+        return true;
+    // Prepare OK is the cast result, not the effect landing. A cast bar that is
+    // gone or now casts another spell confirms the interrupt; a cast-time
+    // interrupt still on the bar writes no event (the cast stays spent).
+    if (CastingSpellOf(target) == targetCast)
+        return true;
+
+    // One event per kicked cast: the registry rate-limits a second note, so a
+    // pick that is recalculated many times writes nothing.
+    int const rank = InterruptRotationRegistry::NoteKick(groupKey, selfKey, targetKey, targetCast, nowMs);
+    if (rank != kInterruptNoRank)
+        TortoiseBots::run::NoteInterrupt(bot, GetSpellID(), target->GetEntry(), rank);
+    return true;
+}
+
 bool CastSpellAction::isPossible()
 {
     if (!RefreshSchoolSwitch())
@@ -349,33 +405,22 @@ bool CastSpellAction::isPossible()
     {
         canReach = true;
     }
+    else if (range == ATTACK_DISTANCE)
+    {
+        canReach = bot->IsWithinMeleeRange(spellTarget);
+    }
     else
     {
-        float dist = tbhost::Distance(bot, spellTarget, ai->IsRanged(bot) ? SizeFactor::CombatReach : SizeFactor::CombatReachWithMelee);
-        if (range == ATTACK_DISTANCE)
-        {
-            canReach = bot->IsWithinMeleeRange(spellTarget);
-        }
-        else
-        {
-            canReach = dist <= (range + sPlayerbotAIConfig.contactDistance);
-            if (!spellId)
-                return false;
+        if (!spellId)
+            return false;
 
-            SpellInfo const* pSpellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
-            if (!pSpellInfo)
-                return false;
+        SpellInfo const* pSpellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+        if (!pSpellInfo)
+            return false;
 
-            uint32 const rangeIdx = pSpellInfo->RangeEntry ? pSpellInfo->RangeEntry->ID : 1;
-            if (range != ATTACK_DISTANCE && rangeIdx != SPELL_RANGE_IDX_COMBAT && rangeIdx != SPELL_RANGE_IDX_SELF_ONLY && rangeIdx != SPELL_RANGE_IDX_ANYWHERE)
-            {
-                float max_range, min_range;
-                if (ai->GetSpellRange(GetSpellName(), &max_range, &min_range))
-                {
-                    canReach = dist < max_range && dist >= min_range;
-                }
-            }
-        }
+        // The same test the reach prerequisite asks (SpellInCastReach): when the two disagree, the prerequisite is
+        // pushed above its own cast, so it wins the tick and the cast never runs.
+        canReach = ai::SpellInCastReach(ai, bot, spellTarget, spellName, range, pSpellInfo);
     }
 
     if(!canReach)

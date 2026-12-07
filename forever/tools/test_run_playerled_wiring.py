@@ -41,7 +41,7 @@ class BotLedUntouched(unittest.TestCase):
 
     def test_default_start_word_changes_nothing(self):
         self.assertIn("leadWord == playerled::LeadWord::Player ? StartPlayerLedRun(", CMDS)
-        self.assertIn(": StartRun(leader, check.plan, nowMs, check.fromStep)", CMDS)
+        self.assertIn(": StartRun(leader, check.plan, nowMs, check.fromStep,", CMDS)
 
 
 class PlayerLedTick(unittest.TestCase):
@@ -49,7 +49,7 @@ class PlayerLedTick(unittest.TestCase):
         self.tick = func(RUN_CPP, "void TickRun(RunRec& rec, uint32 nowMs)")
 
     def test_the_player_leads_the_group(self):
-        self.assertIn("group->GetLeaderGUID() != (playerLed ? rec.commander : rec.leader)", self.tick)
+        self.assertIn("playerLed ? (!group || group->GetLeaderGUID() != rec.commander) : !LeadsRunParty(group, rec.leader)", self.tick)
 
     def test_roster_and_tank_are_watched(self):
         self.assertIn("SyncPlayerLedRoster(rec, group, nowMs);", self.tick)

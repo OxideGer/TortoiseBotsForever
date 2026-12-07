@@ -18,6 +18,8 @@ the source text:
  11 the user-facing docs name the switch and the alt behaviour
  12 the offer the player sends is read at the queued client packet's read position (the live packet order), and the
     offered charter's two guids come out of that packet
+ 13 charter offers are kept per charter item, each with its own sender proof, so an unrelated offer cannot discard a
+    pending one; the pending set is bounded and an offer goes with its expired or evicted proof
 
 Run:
   python3 -m unittest forever/tools/test_alt_guild_wiring.py
@@ -172,9 +174,15 @@ def check(src):
     if len(load) != 2:
         raise AssertionError("the host must load its switch")
     load_body = load[1].split("\n}", 1)[0]
-    for key in ("slots.invites.clear();", "slots.petitions.clear();", "slots.proofs.clear();"):
-        if key not in load_body:
-            raise AssertionError("turning the switch off must drop any pending offer (%s)" % key)
+    if "slots.charters.clear();" not in load_body:
+        raise AssertionError("turning the switch off must drop any pending offer (slots.charters.clear();)")
+    # The invite slots are shared with pool bots and hires: the switch must not drop their party invites. An owned
+    # alt's invite goes when BotMgr turns its sink off (SetGuildOfferSink(false) forgets the bot's captured sender).
+    if "slots.invites.clear();" in load_body:
+        raise AssertionError("the alt switch must not clear every bot's invite slot (pool bots and hires share it)")
+    sink = code_session_cpp.split("void BotSession::SetGuildOfferSink(bool on)", 1)
+    if len(sink) != 2 or "tbhost::altguild::ForgetGuildInvite(_characterGuid);" not in sink[1].split("\nvoid ", 1)[0]:
+        raise AssertionError("turning a bot's guild sink off must drop its captured invite sender")
     if "bool Enabled();" not in code_host_h or "void LoadConfig();" not in code_host_h:
         raise AssertionError("the host header must declare LoadConfig() and Enabled()")
 
@@ -205,8 +213,8 @@ def check(src):
     # ---- 4: owned bots only, at login and on a config reload ----
     if "bot.session->SetGuildOfferSink(tbhost::altguild::Enabled());" not in code_botmgr:
         raise AssertionError("a login must turn the sink on for an owned bot when the key is on")
-    if "SetGuildOfferSink(entry.second.owned && tbhost::altguild::Enabled())" not in code_botmgr:
-        raise AssertionError("a config reload must re-apply the sink from the owned flag")
+    if "SetGuildOfferSink(entry.second.owned ? tbhost::altguild::Enabled() : _guildsEnabled)" not in code_botmgr:
+        raise AssertionError("a config reload must re-apply the sink from the owned flag (a pool bot's or hire's behind the guild key)")
     if "if (bot.owned)\n            tbhost::altguild::Tick(me);" not in code_botmgr:
         raise AssertionError("the update must tick the alt guild service for owned bots only")
     update = code_botmgr.split("void BotMgr::Update(uint32 diff)", 1)
@@ -297,10 +305,32 @@ def check(src):
         raise AssertionError("an old offer proof must not sign a later signature list")
     if "facts.offered" not in code_host_cpp:
         raise AssertionError("the charter decision must receive the offer proof")
-    if "ReplacesProof(authorized, storedAuthorized)" not in code_host_cpp:
+    if "ReplacesProof(authorized, storedAuthorized)" not in code_host_h:
         raise AssertionError("a request that cannot authorise must leave the owner's stored proof alone")
-    if len(re.findall(r"slots\.proofs\.erase\(key\);", code_host_cpp)) != 1:
-        raise AssertionError("a logout must forget the alt's offer proof too")
+    if len(re.findall(r"slots\.charters\.erase\(key\);", code_host_cpp)) != 1:
+        raise AssertionError("a logout must forget the alt's offer proofs too")
+
+    # ---- 7b-2: charter offers are kept per charter, never in one slot ----
+    # An unrelated offer arriving before the owner's is answered must not discard it: the offer and its proof are
+    # keyed by the charter item, the list is only kept when its proof exists, and the burst is bounded.
+    note = code_host_h.split("inline void NotePetitionOffer", 1)
+    if len(note) != 2:
+        raise AssertionError("the host must keep the petition offer slot")
+    note_body = note[1].split("inline bool TakeGuildInvite", 1)[0]
+    if "std::uint64_t const key = offer.item.GetRawValue(0);" not in note_body:
+        raise AssertionError("the charter offer must be keyed by its charter item")
+    if "pending->second.offers[key] = offer;" not in note_body:
+        raise AssertionError("the charter offer must replace only its own charter's record")
+    take = code_host_h.split("inline bool TakePetitionOffer", 1)
+    if len(take) != 2:
+        raise AssertionError("the host must take a charter offer slot")
+    take_body = take[1].split("} // namespace altguild", 1)[0]
+    if "proof = p->second;" not in take_body or "pending->second.proofs.erase(p);" not in take_body:
+        raise AssertionError("each offer must pair with the proof of its own charter")
+    if "kMaxPendingCharterOffers" not in code_host_h:
+        raise AssertionError("a burst of charter offers must stay bounded")
+    if "pending.offers.erase(it->first);" not in code_host_h or "pending.offers.erase(victim->first);" not in code_host_h:
+        raise AssertionError("an offer must go with its proof when the proof expires or is dropped")
 
     # ---- 7c: the offer is read where the core's own Read() reads it ----
     # CMSG_OFFER_PETITION is a queued client packet: the four opcode bytes are still the buffer's first bytes and
@@ -404,10 +434,11 @@ class AltGuildWiring(unittest.TestCase):
                                                    "if (bot.free)\n            tbhost::altguild::Tick(me);")),
             ("botmgr", self.src["botmgr"].replace("bot.session->SetGuildOfferSink(tbhost::altguild::Enabled());",
                                                    "bot.session->SetGuildOfferSink(true);")),
-            ("botmgr", self.src["botmgr"].replace("SetGuildOfferSink(entry.second.owned && tbhost::altguild::Enabled())",
+            ("botmgr", self.src["botmgr"].replace("SetGuildOfferSink(entry.second.owned ? tbhost::altguild::Enabled() : _guildsEnabled)",
                                                    "SetGuildOfferSink(tbhost::altguild::Enabled())")),
-            ("host_cpp", self.src["host_cpp"].replace("slots.invites.clear();", "")),
-            ("host_cpp", self.src["host_cpp"].replace("slots.proofs.clear();", "")),
+            ("host_cpp", self.src["host_cpp"].replace("slots.charters.clear();", "slots.charters.clear();\n        slots.invites.clear();")),
+            ("session_cpp", self.src["session_cpp"].replace("tbhost::altguild::ForgetGuildInvite(_characterGuid);", "")),
+            ("host_cpp", self.src["host_cpp"].replace("slots.charters.clear();", "")),
             ("host_cpp", self.src["host_cpp"].replace("guild::DeclineInvite(", "guild::LeaveGuild(")),
             ("host_cpp", self.src["host_cpp"].replace("DecideCharter(", "DecideInvite(")),
             ("host_cpp", self.src["host_cpp"].replace("BotMgr::Instance().OwnerBnetOf(bot->GetGUID())",
@@ -416,7 +447,9 @@ class AltGuildWiring(unittest.TestCase):
             ("host_cpp", self.src["host_cpp"].replace("packet.GetOpcode() != CMSG_OFFER_PETITION", "false")),
             ("host_cpp", self.src["host_cpp"].replace("proof.sender == offer.owner &&", "")),
             ("host_cpp", self.src["host_cpp"].replace("CharterProofFresh(nowMs, proof.atMs)", "true")),
-            ("host_cpp", self.src["host_cpp"].replace("if (ReplacesProof(authorized, storedAuthorized))", "if (true)")),
+            ("host_h", self.src["host_h"].replace("if (!ReplacesProof(authorized, storedAuthorized))", "if (false)")),
+            ("host_h", self.src["host_h"].replace("pending->second.offers[key] = offer;", "pending->second.offers[0] = offer;")),
+            ("host_h", self.src["host_h"].replace("pending.offers.erase(it->first);", "")),
             ("host_cpp", self.src["host_cpp"].replace("\n    ClearStrandedInvite(bot, haveInvite);", "")),
             ("host_h", self.src["host_h"].replace("in >> item >> target;", "in.rpos(0);\n        in >> item >> target;")),
             ("host_h", self.src["host_h"].replace("in.rpos() == 0 || in.rpos() >= in.size()", "false")),

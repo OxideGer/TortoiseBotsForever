@@ -12,7 +12,7 @@ relates_to:
 
 # Economy & Auction House Settings
 
-These settings configure the bot-run Auction House market, vendor selling thresholds, travel mount rules, and level-up gear upkeep. They go in `aiplayerbot.conf`; see [How configuration works](../configuration.md).
+These settings configure the bot-run Auction House market, vendor selling thresholds, travel mount rules, and level-up gear and money upkeep. They go in `aiplayerbot.conf`; see [How configuration works](../configuration.md).
 
 Administrative auction house commands are documented in [Admin commands](../admin-commands.md).
 
@@ -35,6 +35,8 @@ Administrative auction house commands are documented in [Admin commands](../admi
 | [`AiPlayerbot.LowLevelVendorMaxDistance`](#aiplayerbotlowlevelvendormaxdistance) | `600` | Maximum yard radius below level 5 bots travel to a vendor. |
 | [`AiPlayerbot.MountBreakEvenFactor`](#aiplayerbotmountbreakevenfactor) | `1.5` | Safety factor on the distance before a bot mounts up. |
 | [`AiPlayerbot.PoolGearTopUpOnLevel`](#aiplayerbotpoolgeartopuponlevel) | `0` | Opt-in: fill a pool bot's empty or outdated gear slots when it levels up. |
+| [`AiPlayerbot.PoolMoneyTopUp`](#aiplayerbotpoolmoneytopup) | `0` | Opt-in: lift a broke pool bot to what its next class-trainer visit costs when it levels up. |
+| [`AiPlayerbot.BotLootRateUncommon` / `BotLootRateRare`](#aiplayerbotbotlootrateuncommon--botlootraterare) | `1.0` / `1.0` | Extra green and blue drop rolls on a masterless pool bot's own kills. |
 | [`AiPlayerbot.AhBot.Enabled`](#aiplayerbotahbotenabled) | `1` | The standalone offline auction-house seller stocks the houses on its own. |
 | [`AiPlayerbot.AhBot.Buyer.Enabled`](#aiplayerbotahbotbuyerenabled) | `0` | The seller buys players' listings out at TB's fair price. |
 | [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) | `1` | Minutes between buyer scans (TB "a-b" range). |
@@ -209,6 +211,32 @@ A pool bot at level 5 or higher gets its empty slots, and grey or white items si
 
 </details>
 
+### `AiPlayerbot.PoolMoneyTopUp`
+Tops up a broke masterless pool bot on level-up so it can afford its next class-trainer visit.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The fresh-bot seed leaves a pool bot with 1 gold times a random 1–5 per level in its purse, and each class rank costs gold at a trainer. A bot that spends that seed early then stays broke and cannot buy its next rank. With this on, the level-up packet checks the bot once per level: the floor is what the next trainer visit needs with the trip gate's reserves kept aside first (repair, ammo, auction deposit, guild, then every trainable class rank), capped at **1 gold per bot level** (level 20 ⇒ at most 20 gold). The bot is given the difference up to that floor, never more, and nothing when its purse already covers it. A bot that skipped several trainer visits is lifted only to the per-level cap, not the whole backlog; a restart gives every bot one check at its current level.
+
+Only a masterless pool bot is touched. Hired companions, guild-claimed bots and any bot with a live player master keep the purse their player manages, and gold-cheat bots are skipped because they never run short. The last level handled is kept in memory, not in the database.
+
+</details>
+
+### `AiPlayerbot.BotLootRateUncommon` / `BotLootRateRare`
+Multipliers on a masterless pool bot's own green (uncommon) and blue (rare) drop chances.
+**Default:** `1.0` / `1.0` · **Values:** float, `1.0` or below = the server's rates, above `1.0` adds `(value - 1)` times the server's chance · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The extra roll runs on the host loot path when a pool bot's own kill awards experience, after the core has rolled the corpse and before the loot window can be opened. Only a masterless pool bot's personal loot is touched: a real player's kill, a hired companion, an owned alt and a pool bot that has a player master keep the server rates, and a corpse the core rolled for a group is never changed.
+
+For each quality, the bot rolls the creature's own loot table `value - 1` more times and keeps only that quality's items, so with `2.0` a pool bot's expected green or blue drops are about twice the ordinary chance. The roll uses the core's own table, conditions and reference expansion, so it stacks on `Rate.Drop.Item.Uncommon` / `Rate.Drop.Item.Rare`: the setting means the same thing whatever those server rates are. Quest-only drops, quest starters, quest-class items and an item the bot already holds at its unique limit are skipped. Up to ten whole extra rolls per quality are applied; a fractional part is one roll whose items are kept at that probability. The shipped `1.0` / `1.0` leaves every drop at the server rate.
+
+</details>
+
 ### `AiPlayerbot.AhBot.Enabled`
 The offline auction-house seller stocks the neutral, alliance and horde houses on its own.
 **Default:** `1` on ForeverCore (the Turtle build keeps `0`) · **Values:** `0` off, `1` on · **Restart:** no (`.tb ahbot reload`)
@@ -224,32 +252,36 @@ Keeping the seller on by default with a few hundred listings per house is a deli
 
 The organic bot market (`AiPlayerbot.AhMarketEnabled`) keeps running beside it. The seller adds at most three copies of one item per house, and only one when another listing of that item already stands there; its unit price is capped at five times the cheapest foreign unit price and never goes below the item's vendor sell price, so it fills gaps instead of flooding a page. The neutral (1), alliance (2) and horde (6) houses are stocked, the same houses the core's own AHBot fills; with `AllowTwoSide.Interaction.Auction = 1` only the neutral house is used. The goblin houses (7) are not stocked.
 
-The core's own AuctionHouseBot is refused: while `AuctionHouseBot.Seller.Enabled` or `AuctionHouseBot.Buyer.Enabled` is on, the module's seller logs one error and does nothing. `.tb ahbot status|reload|empty|update` reads, reloads, empties or forces it.
+**Beside the core's own AuctionHouseBot.** ForeverCore has its own auction-house bot in the core (`AuctionHouseBot.*` keys), with its own seller and buyer. The WoW Forever realm settings that ship with every release (`worldserver.conf.d/zz-1-wow-forever-realm.conf`) turn it on. The two never run together: while `AuctionHouseBot.Seller.Enabled` or `AuctionHouseBot.Buyer.Enabled` is on, this whole service (the seller, the buyer below and its bids) logs one error and does nothing, and `.tb ahbot status` shows `core-ahbot=on`. So on a stock WoW Forever server the core's bot fills and buys at the houses, and this service is idle. The bots' own market ([`AiPlayerbot.AhMarketEnabled`](#aiplayerbotahmarketenabled), [`AiPlayerbot.AhMarketBuyer`](#aiplayerbotahmarketbuyer)) is not affected and keeps running beside either one.
+
+To use this service instead, set `AuctionHouseBot.Seller.Enabled = 0` and `AuctionHouseBot.Buyer.Enabled = 0` in `worldserver.conf.d/zz-9-local.conf` (read last and never replaced by an update; do not edit the zz-1 file) and restart the world server. The two buyers pick listings differently: the core's buyer skips an item listing nobody has bid on yet (it joins only after a player bid), while this service, with [`Buyer.BidAgainstPlayers`](#aiplayerbotahbotbuyerbidagainstplayers) on, may place the first bid itself.
+
+`.tb ahbot status|reload|empty|update` reads, reloads, empties or forces it. The status line ends with the buyer's cycle: `buy-cycle=[... houseN:ids=,examined=,candidates= passed-over: <rule>=<count> ...]`, how many listings the scan has passed over and the first rule each one failed (`owner-unknown` for the core AuctionHouseBot's own listings, `pool-owner`, `too-young`, `owner-online`, `seller`, `expired`), so a buyer that never bids shows why.
 
 The buyer below (`AiPlayerbot.AhBot.Buyer.Enabled`) is part of the same service and uses the same seller characters.
 
 </details>
 
 ### `AiPlayerbot.AhBot.Buyer.Enabled`
-The seller's characters buy players' auction listings out at TB's fair price.
+The seller's characters buy players' auction listings out at TB's fair price, or bid on them when bidding is on.
 **Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no (`.tb ahbot reload`)
 
 <details>
 <summary>How it works in detail</summary>
 
-Every [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) each house is scanned for listings it may take, and up to [`Buyer.BuyCandidatesPerBuyCycle`](#aiplayerbotahbotbuyerbuycandidatesperbuycycle) of them are looked at under the same per-tick op cap and time budget as the seller (`.tb ahbot status` shows `Bought=`, `SkippedBid=`, `SkippedPrice=` and `Spent=`). The scan is a step of that budget, not a pass over the house: it checks the tick budget before every unit of work and resumes where it stopped on the next tick, so a large house cannot hold the world thread. A house's id index is rebuilt the same way, a chunk of ids per tick, and resumes from the last id it copied instead of copying the whole house at once. It stops on the first listing it did not examine, so a listing after an overpriced one is reached by the next cycle, and each sweep starts at a different position, so the listings after the start are reached first.
+Every [`AiPlayerbot.AhBot.MinutesBetweenBuyCycle`](#aiplayerbotahbotminutesbetweenbuycycle) each house is scanned for listings it may take, and up to [`Buyer.BuyCandidatesPerBuyCycle`](#aiplayerbotahbotbuyerbuycandidatesperbuycycle) of them are looked at under the same per-tick op cap and time budget as the seller (`.tb ahbot status` shows `Bought=`, `Bids=`, `SkippedBid=`, `SkippedPrice=` and `Spent=`). The scan is a step of that budget, not a pass over the house: it checks the tick budget before every unit of work and resumes where it stopped on the next tick, so a large house cannot hold the world thread. A house's id index is rebuilt the same way, a chunk of ids per tick, and resumes from the last id it copied instead of copying the whole house at once. It stops on the first listing it did not examine, so a listing after an overpriced one is reached by the next cycle, and each sweep starts at a different position, so the listings after the start are reached first.
 
-A listing qualifies when a player owns it, it is older than [`Buyer.MinListingAgeSeconds`](#aiplayerbotahbotbuyerminlistingageseconds), it has a buyout, it is still running, and no seller character owns or bid on it. The owner's account has to be verified as a player (or as a pool account when [`Buyer.IncludeBotListings`](#aiplayerbotahbotbuyerincludebotlistings) is on); an owner whose account cannot be looked up is skipped, so extra gold cannot circulate back into the pool. The poster and, if there is one, the current bidder must be offline: their mail (the sale's gold, the refund of an outbid bid) is handed to an online player's mailbox the moment it is written, before the database has the sale, so their listing waits until they log off. One owner classification is made per account per scan, a few a tick at most, and an account whose lookup failed is not asked again for a minute.
+A listing qualifies when a player owns it, it is older than [`Buyer.MinListingAgeSeconds`](#aiplayerbotahbotbuyerminlistingageseconds), it has a buyout (or, with [`Buyer.BidAgainstPlayers`](#aiplayerbotahbotbuyerbidagainstplayers) on, a minimum bid alone is enough), it is still running, and no seller character owns or bid on it. The owner's account has to be verified as a player (or as a pool account when [`Buyer.IncludeBotListings`](#aiplayerbotahbotbuyerincludebotlistings) is on); an owner whose account cannot be looked up is skipped, so extra gold cannot circulate back into the pool. The current bidder must be offline: the refund of an outbid bid is handed to an online player's mailbox the moment it is written, before the database has the sale, so his listing waits until he logs off. A buyout also waits for the poster, whose sold mail is written the same way; a bid writes the poster nothing, so a poster who is still online may be bid on and is notified at once (the core's own owner-bid message). One owner classification is made per account per scan, a few a tick at most, and an account whose lookup failed is not asked again for a minute.
 
 The price is TB's fair value for the item, [`Buyer.AcceptablePriceModifier`](#aiplayerbotahbotbuyeracceptablepricemodifier) applied; a posting whose whole price is above it is left alone. A commodity's whole price is its unit price times every item in the posting. With [`Buyer.PreventOverpayingForVendorItems`](#aiplayerbotahbotbuyerpreventoverpayingforvendoritems) on (the default), an item any vendor stocks is never bought above what a vendor pays for the whole posting (the item's sell price times every item in it); trade goods are exempt because their vendor price is meaningless as a market value.
 
-**Buyouts only, for now:** a listing the rule would bid on instead is counted in `SkippedBid=` and left untouched, so no player is outbid by the seller. `Buyer.AlwaysBidMaxCalculatedPrice` keeps its TB place in the rule but changes nothing while bids are not placed; `Buyer.BidAgainstPlayers` is not read at all yet.
+**Buying out or bidding:** when the rule answers buyout, the buyer takes the listing as the core's own auction-house bot does. When it answers bid and [`Buyer.BidAgainstPlayers`](#aiplayerbotahbotbuyerbidagainstplayers) is on, the buyer outbids the player: the outbid bidder is mailed his money back, the seller character becomes the bidder at the calculated amount (the listing's minimum bid, the next increment, or the whole fair value with [`Buyer.AlwaysBidMaxCalculatedPrice`](#aiplayerbotahbotbuyeralwaysbidmaxcalculatedprice)), the owner is notified at once when online and the bid is visible to everyone browsing the house. When the switch is off (the default), a bid verdict is counted in `SkippedBid=` and the listing is left untouched, so no player is outbid by the seller; `SkippedBid=` therefore counts only listings the configuration excludes, never ones the price refused.
 
-A buyout follows the core's own auction-house bot: the previous bidder (if any) is mailed his money back, the poster gets the sold mail with the gold minus the house cut, and the auction delete is the transaction's last statement. Before any money moves, the listing is written to a small buyout journal in the characters database (the module creates it, like the seller registry); while that table cannot be read the buyer takes no listing at all.
+A buyout follows the core's own auction-house bot: the previous bidder (if any) is mailed his money back, the poster gets the sold mail with the gold minus the house cut, and the auction delete is the transaction's last statement. A bid writes the outbid bidder's refund and the auctionhouse row (with the bidder-history row) in one transaction. Before any money moves, either settlement is written to a small journal in the characters database (the module creates it, like the seller registry) whose kind column says buyout or bid; while that table cannot be read the buyer takes no listing at all.
 
-A lost database connection makes the core retry one statement on a new connection, which can commit a single statement of a transaction on its own, so a payout mail can land while the delete of its auction rolls back. The journal makes that recoverable: the buyer reads back the auction row and both payout mails, and the listing is counted as bought only when the row is gone and both mails are there. A missing mail is sent again (the mail carries the auction id in its subject, so it can never be confused with another sale) and checked on the next tick. A row still there is put back unchanged only when neither mail exists, because then nobody was paid; once a mail landed the sale is finished instead - the row is deleted and the missing mail sent - because undoing it would pay the same sale twice. Both payout mails are written with the configured mail delivery delay, so a player cannot claim one before the buyer has read the proof and sent the other. The bought item leaves the world through the core's item deletion only once the sale is confirmed, and a restart finishes the journal rows a previous run left behind before any new buyout, a window of rows per pass and resuming where the last pass stopped; a payout whose character was deleted can never be mailed, so that sale is finished without it and the log says so. The gold paid is conjured, exactly as the core's own buyer does it; it is not taken from any character's purse. If a read cannot answer, the buyer starts no new buyout, logs why, holds the settlement and retries every 30 s until the database answers; a settlement is never given up. The checks, the repaired mails and the item cleanup run inside the same per-tick time budget as the scan (at most four checks a tick), so a slow characters database cannot hold the world thread past it.
+A lost database connection makes the core retry one statement on a new connection, which can commit a single statement of a transaction on its own, so a payout mail can land while the rest of the transaction rolls back. The journal makes that recoverable. A buyout reads back the auction row and both payout mails, and the listing is counted as bought only when the row is gone and both mails are there; a row still there is put back unchanged only when neither mail exists, because then nobody was paid, and once a mail landed the sale is finished instead - the row is deleted and the missing mail sent - because undoing it would pay the same sale twice. A bid reads back the auctionhouse row's bidder and amount and the outbid bidder's refund mail: the bid is counted only when the row names the seller character and the refund is there; a row still on the previous bidder with no refund mail is put back untouched, and once the refund landed the row is written to match it instead - never a second refund to the same bidder. A missing mail is sent again (it carries the auction id in its subject, so it can never be confused with another sale) and checked on the next tick. Both payout mails are written with the configured mail delivery delay, so a player cannot claim one before the buyer has read the proof and sent the other. The bought item leaves the world through the core's item deletion only once the sale is confirmed, and a restart finishes the journal rows a previous run left behind before any new buyout, a window of rows per pass and resuming where the last pass stopped; a payout whose character was deleted can never be mailed, so that sale is finished without it and the log says so. The gold paid is conjured, exactly as the core's own buyer does it; it is not taken from any character's purse. If a read cannot answer, the buyer starts no new buyout, logs why, holds the settlement and retries every 30 s until the database answers; a settlement is never given up. The checks, the repaired mails and the item cleanup run inside the same per-tick time budget as the scan (at most four checks a tick), so a slow characters database cannot hold the world thread past it.
 
-`.tb ahbot reload` re-reads the keys; `Buyer.Enabled = 0` stops new purchases and leaves the queue empty.
+`.tb ahbot reload` re-reads the keys; `Buyer.Enabled = 0` stops new purchases and bids and leaves the queue empty.
 
 </details>
 
@@ -273,22 +305,26 @@ Also buy the free pool bots' listings, TB parity.
 Never buy a vendored item above its vendor sell price.
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** no
 
+### `AiPlayerbot.AhBot.Buyer.BidAgainstPlayers`
+Let the offline buyer outbid players instead of only buying listings out.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** no (`.tb ahbot reload`)
+
+With it on, a listing the fair-value rule answers bid on gets a bid from a seller character: the previous bidder is mailed his money back and the seller character becomes the bidder. With it off, such a listing is counted in `SkippedBid=` and left alone. Both this and the buyer are off by default, so a fresh server never outbids a player.
+
+### `AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice`
+Bid the whole fair value instead of the listing's minimum bid or next increment.
+**Default:** `0` · **Values:** `0` the minimum/next increment, `1` the fair value · **Restart:** no (`.tb ahbot reload`)
+
+Only affects a bid, so it needs `Buyer.BidAgainstPlayers` on. The amount never exceeds the fair value or the vendor guard above.
+
 ### `AiPlayerbot.AhBot.Buyer.AcceptablePriceModifier`
 Multiplier on the buyer's fair value.
 **Default:** `1.0` · **Values:** float, `0` = buy nothing · **Restart:** no (`.tb ahbot reload`)
 
 ## Features and keys the Forever build does not use
 
-### `AiPlayerbot.PoolMoneyTopUp`
-**Not on ForeverCore yet.** The level-up money top-up for pool bots is not built.
-
-### `AiPlayerbot.BotLootRateUncommon` / `AiPlayerbot.BotLootRateRare`
-**Not on ForeverCore yet.** These keys are not in the Forever template. The extra green and blue roll only ever runs for a "random bot", and no bot is one in the Forever build, so both multipliers do nothing.
-
 ### Unused economy keys
 
 `AiPlayerbot.AhMarketBuyValue` and `AiPlayerbot.AhMarketVariance` are read into the settings object and appear in the shipped template, but no code the Forever build compiles uses them: the organic buyer prices with the fixed three-times-unit-value ceiling above. Setting either changes nothing.
-
-`AiPlayerbot.AhBot.Buyer.BidAgainstPlayers` is not read by the Forever build while the buyer only buys out, and `AiPlayerbot.AhBot.Buyer.AlwaysBidMaxCalculatedPrice` only affects a bid, so neither changes anything yet.
 
 Legacy synthetic-supply keys (`AiPlayerbot.AhMarketSyntheticSupply`, `AhMarketChanceSell`, `AhMarketMaxQuality`, `AhMarketMaxLevel`, `AhMarketDynamicLevel`, `AhMarketLevelRefresh`, `AhMarketBidMin`, `AhMarketBidMax`, `AhMarketTimeMin`, `AhMarketTimeMax`) are not read by any build here; the config reader ignores unknown keys, so old lines load cleanly and do nothing.

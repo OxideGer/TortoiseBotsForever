@@ -232,5 +232,19 @@ inline AutoProfPlan PlanAutoProfessions(AutoProfInputs const& in)
     return plan;
 }
 
+// A trainer row that would give a pool bot a new primary profession: with AutoProfessions on, only one of the
+// bot's own pair. The core already refuses a third primary (no free points, Trainer::CanTeachSpell); this keeps a passing
+// trainer (the nearby-service routine, a trainer trip) from spending a point the level-5 grant meant for the pair, for
+// example when one of the pair failed to learn. Higher ranks, secondaries and non-profession rows are not touched, and
+// a bot outside the pool (or with the key off) learns what any trainer offers.
+inline bool TrainerPrimaryFitsPlan(bool autoProfsOn, bool poolBot, std::uint8_t classId, std::uint64_t guidCounter,
+    std::uint32_t newPrimarySkill)
+{
+    if (!autoProfsOn || !poolBot || newPrimarySkill == 0)
+        return true;
+    auto const pair = PickAutoProfessionPair(classId, guidCounter);
+    return newPrimarySkill == pair.first || newPrimarySkill == pair.second;
+}
+
 } // namespace autoprofs
 } // namespace TortoiseBots

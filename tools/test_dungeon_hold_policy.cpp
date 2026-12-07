@@ -75,6 +75,7 @@ static Facts Party()
     f.alive = 5;
     f.carrier = "Trian";
     f.seen = true;
+    f.holdUnitsRead = true; // a test's unit list is a full read (the glue's own read)
     f.eventData = 1; // IN_PROGRESS
     const char* names[] = {"Trian", "Cogtastic", "Quelinator", "Tobbert", "Rundar"};
     const bool ranged[] = {false, false, true, true, true};
@@ -901,8 +902,10 @@ static void TestBlyHoldFoughtOnItsFirstTickEnds()
     g.leadStaying = true;
     g.anyInCombat = true;
     g.units = {Engaged(7789, 5, 0, 5.0f)};
-    Tick(z, g);
-    CHECK(z.step == 1 && !z.eventOn && !z.eventStarted);
+    // A data-completed hold can guard its awake unit before its first idle tick;
+    // the creature read still cannot mark the instance event started or done.
+    CHECK(Tick(z, g) == "attack " + std::to_string(g.units[0].guid) + " Trian");
+    CHECK(z.step == 1 && z.eventOn && !z.eventStarted && z.holdUnstayed);
 }
 
 // Zul'Farrak's Farraki Arena (Champion Razjal the Quick 62498): the run
@@ -1076,6 +1079,48 @@ static Facts UpAtTheHold()
     return f;
 }
 
+// The party up again after a wipe: the full wipe's return lands it on the plan point it stands on only on the glue's
+// own read of that point (7b06998a9), and the run goes on from that step (step 0 here, the plan's last move before the
+// gossip), not at the hold. So the helper plays the run the way it goes on: the landing, the walk to the gossip NPC and
+// the gossip order, the module's answer (the event starts again), the crew turning hostile in the fight at the hold
+// (eventStarted, the latch), and the arena reset as `f` carries it. What the tests below assert, the reset read inside
+// the hold within its 5 s window, then runs at the hold with `f` as the last tick's facts.
+static void BackAtTheHoldAfterTheReturn(Run& r, Facts& f)
+{
+    for (int i = 0; i < 6 && r.step == 2; ++i)
+    {
+        if (r.rescueScanWanted)
+        {
+            f.rescueRead = true;
+            f.rescueReadX = r.rescueScanX;
+            f.rescueReadY = r.rescueScanY;
+            f.rescueReadZ = r.rescueScanZ;
+            f.rescueReach.clear();
+        }
+        Tick(r, f);
+    }
+    CHECK(r.step == 0 && Has(r.note, "already stands at the point of step 1"));
+    Tick(r, f); // step 0 done: on to the gossip row
+    CHECK(r.step == 1);
+    // The lead bot at the NPC: the gossip order goes out, the module answers "done" (taskReply 1).
+    Facts g = f;
+    g.leadX = 4.0f;
+    g.units.clear();
+    std::string const order = Tick(r, g);
+    CHECK(order.compare(0, 11, "gossip 6249") == 0);
+    g.taskReply = 1;
+    Tick(r, g);
+    CHECK(r.step == 2 && !r.resetHoldStarted);
+    // The event starts again: the crew turns hostile in the fight at the hold.
+    g.taskReply = 0;
+    g.leadX = -30.0f;
+    g.anyInCombat = true;
+    g.units = {Engaged(62496, 10, 0, 10.0f)};
+    Tick(r, g);
+    CHECK(r.step == 2 && r.eventStarted && r.resetHoldStarted);
+    // The reset (the caller's `f`): its 5 ticks follow.
+}
+
 static void TestArenaSecondWipeGoesBackToTheGossip()
 {
     // The first wipe re-arms to the gossip (once). The event's second attempt starts and is wiped too: no second
@@ -1113,6 +1158,7 @@ static void TestArenaSecondWipeGoesBackToTheGossip()
     CHECK(r.eventRearmed.size() == 1);
     // Up at the spot, the whole crew friendly: the reset comes within the 5 s window.
     f = UpAtTheHold();
+    BackAtTheHoldAfterTheReturn(r, f);
     for (int i = 0; i < 5; ++i)
         Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Paused);
@@ -1143,6 +1189,7 @@ static void TestArenaResetReadAfterAnOutOfSightRegroupTick()
     CHECK(r.step == 2 && !r.eventStarted && r.resetHoldStarted);
     CHECK(r.eventRearmed.empty());
     f = UpAtTheHold();
+    BackAtTheHoldAfterTheReturn(r, f);
     for (int i = 0; i < 5; ++i)
         Tick(r, f);
     CHECK(r.step == 1 && r.state == State::Paused);
@@ -1428,6 +1475,76 @@ static void TestDeadGossipHoldWithoutAStartStepDoesNotEnd()
     CHECK(!Has(r.note, "the NPC that starts it was dead"));
 }
 
+// Zul'Farrak's pyramid event (TBF #953, live run zf-3): the hold at the stairs top waits for instance data 1 to read 3 (wave 1).
+// The script only raises that value, and a wipe in wave 3 (data 7) sent the run back to this hold, which then waited the 90 s
+// for a 3 that never came again ("event not done after 90 s (18 of 18 down)"). With kPlanFlagDoneDataAtLeast the hold is done
+// at 3 or more; without it the exact read is unchanged.
+static PlanStep ZfPyramidWaveHold(bool atLeast)
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Hold;
+    s.entry = 1;
+    s.param = 3;
+    s.flags = ai::kPlanFlagDoneData | (atLeast ? ai::kPlanFlagDoneDataAtLeast : 0u);
+    s.timeoutS = 90;
+    s.radius = 30.0f;
+    s.entries = {7787, 7788, 7789, 8876, 8877};
+    CHECK(ai::NormalizePlanStep(s) == PlanStepRefusal::None);
+    return s;
+}
+
+static void TestDataAtLeastHoldIsDonePastItsValue()
+{
+    CHECK(ai::kPlanFlagDoneDataAtLeast == 2097152);
+    PlanStep const exact = ZfPyramidWaveHold(false);
+    PlanStep const atLeast = ZfPyramidWaveHold(true);
+    Facts k;
+    k.eventData = 2;
+    CHECK(HoldDoneNote(atLeast, k).empty() && HoldDoneNote(exact, k).empty());
+    k.eventData = 3;
+    CHECK(HoldDoneNote(atLeast, k) == "event done: data 1 reads 3");
+    CHECK(HoldDoneNote(exact, k) == "event done: data 1 reads 3");
+    k.eventData = 7;
+    CHECK(HoldDoneNote(atLeast, k) == "event done: data 1 reads 7 (past 3)");
+    CHECK(HoldDoneNote(exact, k).empty());
+    k.eventData = -1; // the map has no instance data: never done
+    CHECK(HoldDoneNote(atLeast, k).empty());
+    // The run, back at the hold after a wipe in wave 3: the exact row waits out its 90 s and pauses (the live pause), the
+    // at-least row ends on the first tick.
+    for (bool const flag : {false, true})
+    {
+        DungeonPlan plan;
+        plan.steps = {Move(-30), ZfPyramidWaveHold(flag), DoorWait()};
+        Run r = Start(&plan, 1);
+        Facts f = Party();
+        f.units = {};
+        f.eventData = 7;
+        for (int i = 0; i < 100 && r.state == State::Running && r.step == 1; ++i)
+            Tick(r, f);
+        if (flag)
+            CHECK(r.state == State::Running && r.step == 2); // the door wait's note follows on the same tick
+        else
+            CHECK(r.state == State::Paused && r.step == 1 && Has(r.note, "event not done after 90 s"));
+    }
+}
+
+// The flag is for a data hold with a phase value: any other row, and an encounter hold, refuse it (BadParam).
+static void TestDataAtLeastFlagIsRefusedElsewhere()
+{
+    PlanStep unitsHold = ZfPyramidWaveHold(false);
+    unitsHold.flags = ai::kPlanFlagDoneDataAtLeast;
+    CHECK(ai::NormalizePlanStep(unitsHold) == PlanStepRefusal::BadParam);
+    PlanStep objectHold = ZfPyramidWaveHold(false);
+    objectHold.flags = ai::kPlanFlagDoneObject | ai::kPlanFlagDoneDataAtLeast;
+    CHECK(ai::NormalizePlanStep(objectHold) == PlanStepRefusal::BadParam);
+    PlanStep encounterHold = ZfPyramidWaveHold(false);
+    encounterHold.flags = ai::kPlanFlagDoneData | ai::kPlanFlagEncounter | ai::kPlanFlagDoneDataAtLeast;
+    CHECK(ai::NormalizePlanStep(encounterHold) == PlanStepRefusal::BadParam);
+    PlanStep move = Move(5.0f);
+    move.flags = ai::kPlanFlagDoneDataAtLeast;
+    CHECK(ai::NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+}
+
 static void TestMograineWhitemaneHoldWaitsForValueFour()
 {
     DungeonPlan plan;
@@ -1606,6 +1723,505 @@ static void TestPausedHoldDoneLeavesADoorHold()
     CHECK(r.state == State::Paused && r.doorPaused && r.step == 1);
 }
 
+// TBF #977: Zul'Farrak's pyramid hold stands on the dais with radius 14 (data 1 reads 7 or more, the five wave entries). The
+// hold reads out to 30 yd (HoldReadRadius): a unit inside the radius is idle-pulled after 10 s as before, a unit beyond it
+// (a straggler, a unit gone home, units fighting the freed crew) only after the data stood still for 120 s.
+static PlanStep ZfDaisHold()
+{
+    PlanStep s = ZfPyramidWaveHold(true);
+    s.param = 7;
+    s.timeoutS = 600;
+    s.radius = 14.0f;
+    CHECK(ai::NormalizePlanStep(s) == PlanStepRefusal::None);
+    return s;
+}
+
+// A hold run on its spot with one awake wave unit `yd` east of it; returns the tick of the first order (-1: none in `ticks`).
+static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1, float shotYd = 0.0f, bool los = false,
+    std::string* orderOut = nullptr)
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, yd, 0, true)};
+    for (int i = 0; i < ticks; ++i)
+    {
+        if (dataAtTick60 >= 0 && i == 60)
+            f.eventData = dataAtTick60;
+        f.units[0].distLead = yd;
+        f.units[0].losLead = los;
+        f.leadShotYd = shotYd;
+        std::string const order = Tick(r, f);
+        if (!order.empty())
+        {
+            if (orderOut)
+                *orderOut = order;
+            return i;
+        }
+        if (r.state != State::Running || r.step != 1)
+            return -2;
+    }
+    return -1;
+}
+
+static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
+{
+    CHECK(HoldReadRadius(ZfDaisHold()) == 50.0f && HoldSweeps(ZfDaisHold()));
+    CHECK(HoldReadRadius(ArchaedasHold(14.0f)) == 14.0f && !HoldSweeps(ArchaedasHold(14.0f)));
+    CHECK(!HoldSweeps(ZfPyramidWaveHold(false)) && HoldReadRadius(ZfPyramidWaveHold(false)) == 30.0f); // radius 30 and no sweep: its own radius
+    PlanStep narrowExact = ZfPyramidWaveHold(false);
+    narrowExact.radius = 14.0f;
+    CHECK(HoldReadRadius(narrowExact) == 14.0f);
+    // A unit inside the radius: pulled after the idle 10 s.
+    int const near = FirstOrderTick(10.0f, 40);
+    CHECK(near >= 8 && near <= 14);
+    // A straggler 20 yd off (the landing, inside the sweep reach of radius + 8) with the data flat: nothing for 119 s, the pull at 120 s.
+    CHECK(FirstOrderTick(20.0f, 119) == -1);
+    int const far = FirstOrderTick(20.0f, 200);
+    CHECK(far >= 118 && far <= 123);
+    // One 25 yd off (the ramp, beyond the reach) is not swept at 120 s when the tank cannot shoot it (zf-6: the tank was sent down the
+    // ramp into the wave); it is the last resort at a second 120 s of calm (zf-7: such units held the event for 400 s).
+    CHECK(FirstOrderTick(25.0f, 239) == -1);
+    int const last = FirstOrderTick(25.0f, 400);
+    CHECK(last >= 238 && last <= 243);
+    // The read now reaches 50 yd (zf-10): a unit 45 yd off, on the ramp, is the same last resort.
+    int const ramp = FirstOrderTick(45.0f, 400);
+    CHECK(ramp >= 238 && ramp <= 243);
+    // The same unit in the tank's shot from the spot (in sight, within the shot less the margin): a ranged `pullback` at 120 s,
+    // the tank stays on the dais (the order is the pull, never a move). Out of sight, or beyond the shot: the last resort.
+    std::string pullOrder;
+    int const ranged = FirstOrderTick(25.0f, 200, -1, 32.0f, true, &pullOrder);
+    CHECK(ranged >= 118 && ranged <= 123 && pullOrder.compare(0, 9, "pullback ") == 0);
+    CHECK(FirstOrderTick(25.0f, 200, -1, 32.0f, false) == -1);
+    CHECK(FirstOrderTick(25.0f, 200, -1, 28.0f, true) == -1);
+    // The same unit while the data rises every minute: the sweep clock starts again, nothing is pulled in 179 s.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    f.units[0].distLead = 20.0f;
+    for (int i = 0; i < 179; ++i)
+    {
+        f.eventData = 4 + (i / 60); // 4, 5, 6 (7 would end the hold)
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+}
+
+// The hold's guard reads out to 30 yd too (HoldGuardTarget): a mob on a party bot 20 yd from a radius-14 spot (the wave at
+// the landing, the freed crew beside it) is picked up; one 35 yd off stays out of the hold; a hold without entries keeps its radius.
+static void TestHoldGuardsAUnitOnTheCrewBeyondTheRadius()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    Tick(r, f);
+    CHECK(r.phase == Phase::Hold && r.eventOn);
+    UnitFact hitter = Unit(7787, 20.0f, 0, true);
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.distLead = 12.0f;
+    hitter.distSpot = 17.0f; // radius 14 + 6 - 2
+    f.partyAttackers = {hitter};
+    CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
+    f.partyAttackers[0].distSpot = 19.0f;
+    CHECK(HoldGuardTarget(r, f) == nullptr);
+    // A units hold of radius 14 (no data flag, no sweep) keeps the guard in its radius.
+    DungeonPlan keepers;
+    PlanStep keeperHold = ArchaedasHold(14.0f);
+    keepers.steps = {Move(-30), keeperHold, DoorWait()};
+    Run k = Start(&keepers, 1);
+    Facts g = Party();
+    g.leadIsTank = true;
+    g.leadStaying = true;
+    g.units = {Unit(2748, 20.0f, 0, true)};
+    Tick(k, g);
+    UnitFact h2 = hitter;
+    h2.distSpot = 20.0f;
+    g.partyAttackers = {h2};
+    CHECK(k.phase == Phase::Hold && HoldGuardTarget(k, g) == nullptr);
+}
+
+// zf-6 (e066e29bf): the sweep fired in the middle of a wave, the tank chased the unit to the ramp head 23 yd off the dais,
+// and the post-fight rest was taken there: the next wave found the party off the dais and wiped it. Now (a) a fight starts
+// the sweep clock again, (b) after a fight that left the lead off the spot the hold walks back first and the rest is taken
+// on the spot.
+static void TestHoldSweepWaitsForCalmAfterAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    int first = -1;
+    for (int i = 0; i < 400 && first < 0; ++i)
+    {
+        f.anyInCombat = i >= 100 && i < 110; // a fight at 100-109
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    // 120 s of calm after the fight, not after the hold's start (which would be tick ~120).
+    CHECK(first >= 228 && first <= 235);
+}
+
+static void TestHoldWalksBackBeforeRestingAfterAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    // The fight took the lead 23 yd off the spot; the party is hurt (the rest is wanted).
+    f.anyInCombat = true;
+    f.leadX = 23.0f;
+    f.units[0].engaged = true;
+    f.units[0].distLead = 3.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.units.clear();
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    std::string const back = Tick(r, f);
+    CHECK(back.compare(0, 5, "move ") == 0); // the walk to the spot, not "rest" at 23 yd
+    CHECK(r.phase != Phase::Rest && Has(r.note, "back to the hold spot"));
+    for (int i = 0; i < 10; ++i)
+        CHECK(Tick(r, f) != "rest");
+    // Back on the spot: the owed rest starts there.
+    f.leadX = 0.0f;
+    bool rested = false;
+    for (int i = 0; i < 6 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
+// An escort hold whose NPC stands 14 yd off the point (HoldStep anchors on him, not on the point): the post-fight rest keeps
+// EscortRestHolds' own rule and starts once the NPC stands still, instead of being held for the walk back to the point.
+static void TestEscortHoldRestsBesideTheNpcOffThePoint()
+{
+    PlanStep hold;
+    hold.kind = PlanStepKind::Hold;
+    hold.flags = ai::kPlanFlagEscortNpc;
+    hold.timeoutS = 600;
+    hold.radius = 30.0f;
+    hold.entries = {7787};
+    CHECK(ai::NormalizePlanStep(hold) == PlanStepRefusal::None);
+    DungeonPlan plan;
+    plan.steps = {ArenaGossip(), hold, DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventNpcRead = true;
+    f.eventNpcAlive = true;
+    f.eventNpcX = 14.0f;
+    f.leadX = 14.0f;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 6; ++i)
+        Tick(r, f);
+    // A fight, then the party hurt beside the standing NPC.
+    f.anyInCombat = true;
+    f.units.clear(); // no guard order: the tank stays on its stay (holdUnstayed false)
+    for (int i = 0; i < 4; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.units.clear();
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    bool rested = false;
+    for (int i = 0; i < 12 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
+// The hold's status line names the awake units off the circle and where they stand, and the sweep's wait (zf-7: the four awake
+// units of an idle hold were never logged).
+static void TestHoldNoteNamesTheUnitsOffTheCircle()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 25.0f, 0.0f, true)};
+    f.units[0].z = -4.0f;
+    for (int i = 0; i < 12; ++i)
+        Tick(r, f);
+    CHECK(Has(r.note, "off the circle: 7787 at 25 0 -4 (25 yd from the spot)"));
+    CHECK(Has(r.note, "sweep waits 10 s") && Has(r.note, "; data 5"));
+    f.units.push_back(Unit(7788, 10.0f, 0, true)); // inside the circle: not listed
+    Tick(r, f);
+    CHECK(!Has(r.note, "7788 at"));
+}
+
+// zf-7 (data 3 for 400 s, the roster 1 of 3 up to 5 of 19): a wave group coming up the ramp is an arrival, not a straggler. A unit the
+// read did not list on the last tick starts the sweep clock again, so the last-resort walk (a second 120 s) never fires while a group
+// is still coming.
+static void TestHoldSweepClockRestartsWhenAUnitArrives()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    int first = -1;
+    for (int i = 0; i < 600 && first < 0; ++i)
+    {
+        f.units = {Unit(7787, 25.0f, 0, true)};
+        if (i >= 200)
+            f.units.push_back(Unit(7788, 26.0f, 0, true)); // a second unit comes into the read at 200 s
+        for (UnitFact& u : f.units)
+            u.distLead = u.x;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    CHECK(first >= 438 && first <= 445); // 240 s of no arrival after tick 200, not 240 s after the hold's start
+}
+
+// A unit that walks in and out of the read (a wave unit on the ramp's edge) restarts the sweep clock only the first time it is seen.
+static void TestHoldSweepClockIgnoresAUnitFlickeringInAndOut()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    int first = -1;
+    for (int i = 0; i < 600 && first < 0; ++i)
+    {
+        f.units = {Unit(7787, 25.0f, 0, true)};
+        if (i >= 100 && (i / 10) % 2 == 0)
+            f.units.push_back(Unit(7788, 26.0f, 0, true)); // in the read at 100-109, 120-129 ... out in between
+        for (UnitFact& u : f.units)
+            u.distLead = u.x;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    CHECK(first >= 338 && first <= 345); // 240 s after its first arrival at tick 100, not after its last return
+}
+
+// zf-8b: the sweep's walk took the tank 30 yd off the dais, past the point's window (Facts::seen false), and the post-fight rest was
+// taken there for ~35 s; the next wave found the party out of place. The rest waits for the walk back whether or not the spot is in
+// sight.
+static void TestHoldWalksBackBeforeRestingFromOutOfSight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    f.anyInCombat = true;
+    f.leadX = 30.0f;
+    f.units.clear();
+    for (int i = 0; i < 4; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.seen = false; // 30 yd off: the spot is out of the point's window
+    f.approachKnown = true; // the navmesh read answered: a hop toward the spot
+    f.approachRead = true;
+    f.approachX = 20.0f;
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    CHECK(Tick(r, f) == "move 20.0 0.0 0.0"); // the walk back, not the rest
+    for (int i = 0; i < 10; ++i)
+    {
+        CHECK(Tick(r, f) != "rest");
+        CHECK(r.phase != Phase::Rest);
+    }
+    // Back in sight on the spot: the owed rest starts there.
+    f.seen = true;
+    f.leadX = 0.0f;
+    bool rested = false;
+    for (int i = 0; i < 6 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
+// zf-9: the wave's stream kept the party in a fight, HoldStep's walk back never ran, and the tank (sent by pick-ups out to 30 yd, then
+// chasing) ended at the ramp head with the party behind it: five deaths. A sweeping hold now sends the tank back to the spot when
+// a fight has it more than radius + 6 yd off (every 4 s), except for the 60 s after the sweep's own pull.
+static std::string LeashOrder(Run& r, Facts& f, int ticks)
+{
+    for (int i = 0; i < ticks; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 5, "move ") == 0)
+            return o;
+    }
+    return "";
+}
+
+static void TestHoldLeashSendsTheTankBackInAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    f.leadX = 19.0f; // radius 14 + 6: inside the leash
+    CHECK(LeashOrder(r, f, 12).empty());
+    f.leadX = 25.0f;
+    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+    CHECK(Has(r.note, "back to the hold spot"));
+    // Not again within 4 s, again after.
+    CHECK(LeashOrder(r, f, 3).empty());
+    CHECK(LeashOrder(r, f, 3) == "move 0.0 0.0 0.0");
+    // The guard's pick-ups stop at the same bound: a mob on a bot 25 yd off is not the tank's.
+    UnitFact hitter = Unit(7787, 25.0f, 0, true);
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.distLead = 12.0f;
+    hitter.distSpot = 25.0f;
+    f.partyAttackers = {hitter};
+    f.leadX = 0.0f;
+    CHECK(HoldGuardTarget(r, f) == nullptr);
+    f.partyAttackers[0].distSpot = 17.0f;
+    CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
+    f.partyAttackers[0].distSpot = 19.0f; // inside the leash's edge (20) but past the guard's bound: no ping-pong
+    CHECK(HoldGuardTarget(r, f) == nullptr);
+}
+
+static void TestHoldLeashWaitsAfterTheSweepsOwnPull()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    // The sweep's fight takes the tank 25 yd off: nothing sends it back for 60 s.
+    f.anyInCombat = true;
+    f.leadX = 25.0f;
+    f.units.clear();
+    CHECK(LeashOrder(r, f, 58).empty());
+    CHECK(LeashOrder(r, f, 12) == "move 0.0 0.0 0.0");
+}
+
+// The sweep's exemption ends with its fight: a short sweep fight, calm, then a new fight 25 yd off: the leash applies at once.
+static void TestHoldLeashExemptionEndsWithTheSweepsFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    f.units.clear();
+    f.anyInCombat = true; // a short sweep fight
+    f.leadX = 25.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    f.anyInCombat = false; // calm
+    f.leadX = 0.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    CHECK(r.holdSweepFightMs == 0);
+    f.anyInCombat = true; // a new fight, the tank 25 yd off
+    f.leadX = 25.0f;
+    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+}
+
+// The leash is for the event's own fight: not before the hold was reached (a trash fight on the walk to the spot), not with the
+// lead 100 yd off (after a wipe), not with a lead that is no tank.
+static void TestHoldLeashIsOnlyForTheEventsFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.anyInCombat = true;
+    f.leadX = 25.0f;
+    f.seen = false; // on the walk to the spot: the hold was never reached
+    CHECK(LeashOrder(r, f, 12).empty());
+    // Reached the hold: a lead 100 yd off (a wipe's walk back) and a lead that is no tank are left alone too.
+    Run a = Start(&plan, 1);
+    Facts g = Party();
+    g.leadIsTank = true;
+    g.leadStaying = true;
+    g.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(a, g);
+    g.anyInCombat = true;
+    g.leadX = 100.0f;
+    CHECK(LeashOrder(a, g, 12).empty());
+    g.leadX = 25.0f;
+    g.leadIsTank = false;
+    CHECK(LeashOrder(a, g, 12).empty());
+    g.leadIsTank = true;
+    // The spot in sight and the event on, but the hold not reached (holdArrived false): left alone.
+    CHECK(a.eventOn && g.seen);
+    a.holdArrived = false;
+    CHECK(LeashOrder(a, g, 12).empty());
+    a.holdArrived = true;
+    CHECK(LeashOrder(a, g, 6) == "move 0.0 0.0 0.0");
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -1639,12 +2255,27 @@ int main()
     TestDeadGossipHoldEndsWithFriendlySurvivors();
     TestDeadGossipHoldWithoutTheDeadNoteWaits();
     TestDeadGossipHoldWithoutAStartStepDoesNotEnd();
+    TestDataAtLeastHoldIsDonePastItsValue();
+    TestDataAtLeastFlagIsRefusedElsewhere();
     TestMograineWhitemaneHoldWaitsForValueFour();
     TestCrystalHoldWaitsForActive();
     TestCrystalHoldMissingObject();
     TestCrystalHoldDoneWhenActive();
     TestUnitsHoldNotesCarryNoObjectRead();
     TestPausedHoldDoneLeavesADoorHold();
+    TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill();
+    TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
+    TestHoldSweepWaitsForCalmAfterAFight();
+    TestHoldWalksBackBeforeRestingAfterAFight();
+    TestHoldWalksBackBeforeRestingFromOutOfSight();
+    TestHoldLeashSendsTheTankBackInAFight();
+    TestHoldLeashWaitsAfterTheSweepsOwnPull();
+    TestHoldLeashExemptionEndsWithTheSweepsFight();
+    TestHoldLeashIsOnlyForTheEventsFight();
+    TestHoldNoteNamesTheUnitsOffTheCircle();
+    TestHoldSweepClockRestartsWhenAUnitArrives();
+    TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();
+    TestEscortHoldRestsBesideTheNpcOffThePoint();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;
 }

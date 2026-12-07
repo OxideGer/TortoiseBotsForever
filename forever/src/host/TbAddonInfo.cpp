@@ -45,8 +45,8 @@ struct Feature
 
 Feature const kFeatures[] = {
     { "engine-default", "TortoiseBots.Slice.EngineByDefault", true, 0, "Bot engine by default" },
-    { "pool", "TortoiseBots.Pool.Enable", true, 0, "Bot pool" },
-    { "bg", "TortoiseBots.Bg.Enable", true, 0, "Battlegrounds" },
+    { "pool", "TortoiseBots.Pool.Enable", true, 1, "Bot pool" },
+    { "bg", "TortoiseBots.Bg.Enable", true, 1, "Battlegrounds" },
     { "tactical-orders", "TortoiseBots.Orders.Tactical", true, 1, "Tactical orders" },
     { "player-commands", "TortoiseBots.Player.Commands", true, 1, "Player .bot commands" },
     { "addon-hint", "TortoiseBots.Player.AddonHint", true, 0, "Add-on hint for new players" },
@@ -68,6 +68,7 @@ Feature const kFeatures[] = {
     { "auto-food", "TortoiseBots.AutoFood", true, 1, "Auto food" },
     { "class-quests", "TortoiseBots.ClassQuestSpells", true, 0, "Class quest spells" },
     { "world-gather", "TortoiseBots.World.Professions", true, 1, "Gathering" },
+    { "world-all-flight-paths", "TortoiseBots.World.AllFlightPaths", true, 1, "All flight paths known" },
     { "world-fishing", "TortoiseBots.World.Fishing", true, 1, "Free-bot fishing" },
     { "world-disenchant", "TortoiseBots.World.Disenchant", true, 1, "Free-bot disenchanting" },
     { "world-enchant-gear", "TortoiseBots.World.EnchantGear", true, 1, "Free-bot gear enchanting" },

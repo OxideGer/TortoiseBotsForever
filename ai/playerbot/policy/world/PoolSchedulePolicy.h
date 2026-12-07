@@ -23,9 +23,14 @@
 //    [OfflineMinutes.Min, .Max]; both are decided when they start and never invented later;
 //  - a bot whose session has ended logs out once; a living bot in combat waits until the fight ends, and one that is dead waits
 //    until it is alive again or ten minutes have passed (W1's corpse run);
+//  - a bot working or watching an unfinished guild order (`guildOrder`) is not logged out by its session's end or a lowered
+//    target; the order's own hours/timeout ends it, and the bot leaves on the first pass after that. A stop, a shutdown drain
+//    and the empty-realm drain still take it: those are the operator's, not the schedule's;
 //  - a lowered target logs out the newest sessions first, and never a dead or fighting bot; `.tb pool stop` drains everything,
 //    both at 5 logouts per second: a burst would put every session's teardown in one world tick;
-//  - a pending server shutdown plans no logins (the logouts a session or a stop already asked for still run).
+//  - a pending server shutdown plans no logins (the logouts a session or a stop already asked for still run);
+//  - with AiPlayerbot.RandomBotLoginWithPlayer on, an empty server plans no login and drains the random pool bots the same way,
+//    so the first real session is what starts the population and the last one is what ends it.
 //
 // Core-free (the test forever/tools/test_pool_schedule_policy.cpp compiles it on its own). The pass sorts candidate pointers; it
 // allocates nothing per bot beyond those lists.
@@ -107,6 +112,7 @@ struct PoolBotState
     bool alive = true;
     bool inCombat = false;             // a living bot in a fight is not logged out (stop is the exception)
     bool inBg = false;                 // BG: inside a match; its session is held (nothing logs it out)
+    bool guildOrder = false;           // working or watching an unfinished guild order: its session's end and a target cut wait
     bool busy = false;                 // day rhythm: grouped, trading, in an instance, queueing, on a flight, an errand
     std::int64_t departingSinceMs = 0; // day rhythm: walking out of sight before the logout (0 = not departing)
     std::int64_t sessionStartMs = 0;
@@ -143,6 +149,10 @@ struct PoolPassInput
     std::int64_t nowMs = 0;
     bool stopping = false;             // `.tb pool stop`: everything goes, 5 per second
     bool shuttingDown = false;         // the core's shutdown countdown is running: no new login
+    // AiPlayerbot.RandomBotLoginWithPlayer: while no real session is online, no login is planned and the random pool bots
+    // in the world drain like a stop. Off, both fields are not read and the pass plans exactly what it always did.
+    bool loginWhenPlayers = false;
+    std::uint32_t humanSessions = 0;
     PoolFaction nextFaction = PoolFaction::Alliance;
     std::vector<std::int64_t> const* recentLoginsMs = nullptr;    // the logins this scheduler started
     std::vector<std::int64_t> const* recentLogoutsMs = nullptr;   // the logouts it asked for
@@ -626,6 +636,7 @@ inline PoolPass PlanPoolPass(PoolPassInput const& in)
     std::vector<std::int64_t> const& recentLogouts = in.recentLogoutsMs ? *in.recentLogoutsMs : kNoTimes;
     PoolScheduleSettings const& settings = in.settings;
     std::vector<std::uint32_t> const occupiedAccounts = PoolOccupiedAccounts(bots);
+    bool const waitingForPlayers = in.loginWhenPlayers && !in.humanSessions;
 
     for (PoolBotState const& bot : bots)
     {
@@ -661,6 +672,22 @@ inline PoolPass PlanPoolPass(PoolPassInput const& in)
         }
         return out;
     }
+    if (waitingForPlayers)
+    {
+        // The login-when-players gate owns only the random pool: a claimed guild bot keeps its own login path, as it does in
+        // the stop's drain above (which is the operator's decision over the whole pool).
+        for (PoolBotState const& bot : bots)
+            if (!bot.bound && !bot.guild && !bot.inBg && (bot.phase == PoolPhase::Online || bot.phase == PoolPhase::Loading))
+                candidates.push_back(&bot);
+        std::sort(candidates.begin(), candidates.end(), PoolNewestSessionFirstPtr);
+        for (PoolBotState const* bot : candidates)
+        {
+            if (out.logouts.size() >= allowancePerSecond)
+                break;
+            out.logouts.push_back(bot->guid);
+        }
+        return out;
+    }
 
     for (PoolBotState const& bot : bots)
     {
@@ -669,6 +696,8 @@ inline PoolPass PlanPoolPass(PoolPassInput const& in)
             continue;
         if (settings.dayRhythm && bot.busy)
             continue;                     // a grouped, trading or errand bot is not taken away: its end waits
+        if (bot.guildOrder)
+            continue;                     // the order is resumed from the store, but its progress at the spot is not: it finishes first
         // A corpse still gets its ten minutes (W1's corpse run) unless it is alive again; a living bot keeps its session until
         // the fight it is in has ended.
         if (!bot.alive)
@@ -697,6 +726,8 @@ inline PoolPass PlanPoolPass(PoolPassInput const& in)
                 continue;
             if (!bot.alive || bot.inCombat || bot.inBg)
                 continue;                     // a corpse, a fight and a match are left alone; a later pass takes them
+            if (bot.guildOrder)
+                continue;                     // the order owns this bot until its own hours/timeout finish it
             if (settings.dayRhythm && bot.busy)
                 continue;
             if (std::find(out.logouts.begin(), out.logouts.end(), bot.guid) != out.logouts.end())

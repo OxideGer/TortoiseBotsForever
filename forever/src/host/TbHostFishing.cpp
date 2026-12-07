@@ -9,6 +9,7 @@
 #include "host/TbHostGuildOrderEnchant.h"
 #include "host/TbHostGuildOrderFish.h"
 #include "host/TbFishingStore.h"
+#include "host/TbLootViewCompat.h"
 #include "runtime/GuildOrderFishingPolicy.h"
 
 #include "Bag.h"
@@ -618,6 +619,7 @@ Loot* FindFishingLoot(Player* bot)
 {
     if (!bot)
         return nullptr;
+    lootview::PruneDeadViews(bot);
     for (auto const& entry : bot->GetAELootView())
     {
         Loot* loot = entry.second;
@@ -850,8 +852,14 @@ bool StartOrderErrand(Player* bot, std::uint32_t itemId, std::string& outReason)
         TortoiseBots::GuildOrders::BestFishingPoleBonus() + TortoiseBots::GuildOrders::kBestFishingLureBonus;
 
     tbcompat::FishingSpot spot;
+    // Only water whose area table really yields the item: the nearest spot in
+    // a zone the order cannot fish would leave the bot casting at nothing.
+    auto const zoneAllowed = [itemId](std::uint32_t zone)
+    {
+        return guild_order_fish::OpenWaterSourceArea(itemId, zone);
+    };
     if (!tbcompat::NearestFishingSpot(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-            kWalkSpotRangeYd, maxZoneSkill, spot))
+            kWalkSpotRangeYd, maxZoneSkill, spot, zoneAllowed))
     {
         outReason = "no-water";
         return false;

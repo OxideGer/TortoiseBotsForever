@@ -53,4 +53,11 @@ private:
 // it under the rule above. The caller must not touch the item afterwards.
 ReplacedGearOutcome ReleaseReplacedItem(Player* bot, Item* item);
 
+// The keep-only half of the same move: the bags, else the bot's own mailbox,
+// never a destroy. `.tb equip` uses it for an off hand its two-hander
+// displaces, because that command keeps what it moves and only an explicit
+// `replace`, after the swap, may destroy a displaced piece. The caller must
+// not touch the item afterwards.
+ReplacedGearOutcome KeepReplacedItem(Player* bot, Item* item);
+
 } // namespace TortoiseBots

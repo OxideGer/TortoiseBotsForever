@@ -2,7 +2,9 @@
 #include "playerbot/playerbot.h"
 #include "TankTargetValue.h"
 #include "playerbot/strategy/actions/FankrissTankActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/actions/PatchwerkSoakerActions.h"
+#include "playerbot/policy/combat/AttackerOfNonTankPolicy.h"
 #include "PossibleAttackTargetsValue.h"
 #include "AttackersValue.h"
 #include "playerbot/ServerFacade.h"
@@ -110,6 +112,19 @@ namespace
         return victimPlayer && !ai->IsTank(victimPlayer);
     }
 
+    // #846: a loose add whose victim is a live group member other than the tank (the tank's own mobs are not loose): the
+    // mob landed on somebody the tank has to protect. The healer's mob ranks first (TankLooseAddVictimRank).
+    int LooseAddVictimRank(PlayerbotAI* ai, Player* bot, Unit* unit)
+    {
+        Player* victim = unit ? dynamic_cast<Player*>(unit->GetVictim()) : nullptr;
+        if (!victim || victim == bot || !victim->IsAlive() || !victim->IsInWorld() ||
+            victim->GetMapId() != bot->GetMapId() || victim->GetGroup() != bot->GetGroup())
+            return 0;
+        if (ai->IsTank(victim))
+            return 0;
+        return ai::TankLooseAddVictimRank(true, PlayerbotAI::IsHeal(victim, true));
+    }
+
     // Whether the mark's own entry is listed by a tank_hold row: it is then the loose caster the row covers.
     bool MarkHasTankHoldRow(Unit* mark)
     {
@@ -170,6 +185,10 @@ public:
             return;
 
         if (IsCcTarget(attacker)) return;
+
+        // #947 (liquid r3): a runner the reach action would stop at a damaging liquid's edge is no pick (ai::RunnerNotPicked): the tank
+        // would attack, stop, drop and pick it again every tick, and build no threat on its other mobs meanwhile.
+        if (::ai::RunnerNotPicked(ai, bot, attacker)) return;
 
         // The tank's pick skips a subject a ranged_only row holds above it (the adds are its fight until it lands).
         if (IsRangedOnlyHeld(ai, ai->GetBot(), attacker)) return;
@@ -233,10 +252,13 @@ public:
         if (GetIntervalLevel(newUnit) != GetIntervalLevel(oldUnit))
             return GetIntervalLevel(newUnit) > GetIntervalLevel(oldUnit);
 
-        // Loose adds: nearest first, so the pickup is quick (a tank_hold pickup was already decided above).
+        // Loose adds: a mob on a non-tank party member first (the healer's before a damage bot's), nearest within a
+        // rank, so the tank picks up the add that is hurting the party before the next idle mob (a tank_hold pickup
+        // was already decided above).
         if (GetIntervalLevel(newUnit) == 2)
         {
-            return bot->GetDistance(newUnit) < bot->GetDistance(oldUnit);
+            return ai::TankLooseAddBetter(LooseAddVictimRank(ai, bot, newUnit), bot->GetDistance(newUnit),
+                LooseAddVictimRank(ai, bot, oldUnit), bot->GetDistance(oldUnit));
         }
 
         // Among mobs the tank already holds, stay on the current one; lowest
@@ -354,6 +376,10 @@ Unit* TankTargetValue::Calculate()
         if (MarkYieldsToNearerPickup(ai, bot, rti))
             rti = nullptr;
     }
+    // #947 (liquid r3): a marked runner the reach action would stop at a damaging liquid's edge is no pick either (the same read as the
+    // tournament below): the mark stays, the tank takes its next normal target. An explicit attack order is read above and is kept.
+    if (rti && ::ai::RunnerNotPicked(ai, bot, rti))
+        rti = nullptr;
     if (rti)
     {
         Unit* victim = rti->GetVictim();

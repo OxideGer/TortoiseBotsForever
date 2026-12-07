@@ -1,38 +1,103 @@
 #pragma once
 
-// Idle formation station-keeping: a follow slot is usually closer to the
-// master than the follow trigger's 5 yd dead zone, so a bot standing next
-// to its master never re-fires "update follow" and never walks to its
-// formation slot. Changing the formation (queue, circle, shield, ...) then
-// visibly does nothing until the party moves far enough to break the dead
-// zone. This header owns the pure decision (should this idle bot walk to
-// its formation slot now), the trigger owns the game state, so the rule
-// stays testable in tools/test_formation_station_policy.cpp. No core
-// includes.
+// Formation slot-keeping, moving or idle. A follow slot is usually closer to
+// the leader than the follow generator's own dead zone (the two combat
+// reaches plus the asked range, about 4.5 yd), so a bot left to the core
+// follow stands several yards off its slot and the shape is gone. This header
+// owns the pure decision (walk to the slot now, keep the walk aimed at a
+// moving slot, or leave the bot alone) and the trigger and action own the
+// game state, so the rule stays testable in
+// tools/test_formation_station_policy.cpp. No core includes.
 
 #include <cmath>
+#include <cstdint>
 
 namespace ai
 {
-    // How far (2D, yards) a bot may stand from its formation slot before it
-    // counts as out of place. Below this the core follow's own dead zone
-    // absorbs the error; walking for less would jitter the bot every tick.
-    // Well under the follow trigger's 5 yd dead zone, so an idle bot inside
-    // that zone still corrects to its slot.
-    constexpr float kFormationStationToleranceYd = 1.0f;
+    // Hysteresis band (2D yards). The station re-arms when the bot stands
+    // more than kEnter off its slot and keeps aiming until it is inside
+    // kExit. Walking for less than the band would jitter the bot every tick;
+    // kEnter sits well inside the follow trigger's 5 yd dead zone, so a bot
+    // the core follow parked out of formation still corrects.
+    constexpr float kFormationStationEnterYd = 1.5f;
+    constexpr float kFormationStationExitYd = 1.0f;
 
-    // Pure decision: out of place when beyond the tolerance. The caller
-    // passes the bot's current 2D distance to its own formation slot.
-    inline bool FormationStationWanted(float slotDistance2d)
+    // A moving leader carries the slot with it. The walk is re-aimed at most
+    // once per kReaimMs, and only after the slot moved kReaimYd from the aim,
+    // so a walk in flight is not re-planned every tick.
+    constexpr std::uint32_t kFormationStationReaimMs = 500;
+    constexpr float kFormationStationReaimYd = 0.5f;
+
+    // No headway: a walk the navmesh refuses, or one it accepts and the bot
+    // never lands, is retried a few times; then the bot gives the station walk
+    // up until the leader has moved on (the follow action then takes the bot
+    // back; a walk that never lands cannot repeat forever).
+    constexpr int kFormationStationAims = 3;
+    constexpr float kFormationStationHeadwayYd = 0.5f;
+
+    // A leader that has not moved this far since the bot last settled does
+    // not re-arm a walk. The chaos formation re-rolls its random slot every
+    // 3 s; chasing each roll would fidget the bot in place.
+    constexpr float kFormationStationLeaderStillYd = 0.5f;
+
+    // The station owns the bot only near its slot. The slot can stand well out
+    // from the leader (the outer column of a five-wide line at the dungeon
+    // follow range is 8 yd out), so the reach follows the slot, not the
+    // leader: past the slot's own leader distance plus this margin the follow
+    // action's walk is the cheaper route, and a slot aimed at from there is
+    // stale by the time the bot gets there.
+    constexpr float kFormationStationOwnYd = 6.0f;
+
+    // The trigger's reach test, kept here so the dungeon line case has a
+    // standalone check: the bot may stand farther from the leader than the
+    // slot does, but not farther than the margin allows.
+    inline bool FormationStationInReach(float botLeaderYd, float slotLeaderYd)
     {
-        if (slotDistance2d != slotDistance2d)
-            return false;
-        if (slotDistance2d < 0.0f)
-            return false;
-        return slotDistance2d > kFormationStationToleranceYd;
+        return botLeaderYd <= slotLeaderYd + kFormationStationOwnYd;
     }
 
-    // 2D distance between two points. The caller passes bot and slot
+    // How long the leader has to stand still before its stop re-arms one walk
+    // down to the exit tolerance (the moving band alone leaves a bot 1-1.5 yd
+    // off after every walk).
+    constexpr std::uint32_t kFormationStationStopMs = 250;
+
+    // Per-bot station memory for the formation the bot is set to. Shared by
+    // the trigger and both movement actions through the bot's last movement
+    // value, so the yield decision and the walk read one state.
+    struct FormationStationMemory
+    {
+        unsigned int formation = 0; // serial of the formation this memory is for
+        bool walking = false;       // the station walks this bot to its slot
+        bool settled = false;       // leave the bot alone until the leader moves
+        bool gaveUp = false;        // the slot failed: only the leader re-arms it
+        float settleLeaderX = 0.0f; // leader when the bot last settled
+        float settleLeaderY = 0.0f;
+        float settleBotX = 0.0f;    // bot when it last settled
+        float settleBotY = 0.0f;
+        float leaderX = 0.0f;       // leader at this tick
+        float leaderY = 0.0f;
+        float prevLeaderX = 0.0f;   // leader at the previous tick
+        float prevLeaderY = 0.0f;
+        std::uint32_t stillSinceMs = 0; // when the leader last moved
+        bool stillConfirmed = false;    // the current stop was already detected
+        bool stopWalkDue = false;       // the stop re-arms one walk down to kExit
+        float aimX = 0.0f;          // slot the last walk was sent to
+        float aimY = 0.0f;
+        std::uint32_t aimMs = 0;    // when that walk was sent
+        float aimDistanceYd = 0.0f; // slot distance when it was sent
+        bool aimAccepted = false;   // the last walk was accepted, not refused
+        int aims = 0;               // walks that failed: refused or stopped short
+        // The slot of this tick, stamped by the trigger and read by the
+        // action: one formation location per tick.
+        float slotX = 0.0f;
+        float slotY = 0.0f;
+        float slotZ = 0.0f;
+        unsigned int slotMap = 0;
+        bool slotFresh = false;
+        bool wantWalk = false;      // issue a walk to the slot this tick
+    };
+
+    // 2D distance between two points. The caller passes the bot and slot
     // coordinates; kept here so the test exercises the same math.
     inline float FormationStationDistance(float botX, float botY, float slotX, float slotY)
     {
@@ -41,58 +106,184 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy);
     }
 
-    // Walks allowed per formation change: the first walk, plus one retry when
-    // the bot did not reach the slot it aimed at (a cast, a stop, a path that
-    // fell short). Then the bot stops until the formation changes, so a walk
-    // that never lands cannot repeat forever.
-    constexpr int kFormationStationWalksPerChange = 2;
-
-    // Per-bot station memory for the formation the bot was last set to.
-    // Chaos re-rolls its slot every 3 s, so the memory keeps the slot the last
-    // walk aimed at: the next check asks whether the bot reached that slot,
-    // not whether it sits on today's re-rolled one.
-    struct FormationStationMemory
+    // Gives this slot up: the station stands aside until the leader moves on,
+    // and the follow action owns the bot again.
+    inline void FormationStationGiveUp(FormationStationMemory& memory, float botX, float botY)
     {
-        unsigned int formation = 0; // serial of the formation this memory is for
-        int walks = 0;              // walks issued for that formation
-        bool settled = false;       // no more walks until the formation changes
-        float walkX = 0.0f;
-        float walkY = 0.0f;
-    };
+        memory.walking = false;
+        memory.settled = true;
+        memory.gaveUp = true;
+        memory.stopWalkDue = false;
+        memory.settleLeaderX = memory.leaderX;
+        memory.settleLeaderY = memory.leaderY;
+        memory.settleBotX = botX;
+        memory.settleBotY = botY;
+    }
 
-    // One check tick. Returns true when the bot should walk to the slot now.
-    // A new formation serial starts the memory over. A bot already on its slot
-    // settles without walking; a bot whose last walk reached its slot settles too.
-    inline bool FormationStationStep(FormationStationMemory& memory, unsigned int formation,
-        float botX, float botY, float slotX, float slotY)
+    // The trigger owns the "where and when" half: it stamps this tick's slot
+    // and decides whether a walk should be issued now. A new formation serial
+    // starts the memory over. The bot settles inside kExit; a bot inside the
+    // band but past kEnter keeps its old walk (hysteresis); a slot that moves
+    // is re-aimed on the throttle above, and a walk that stopped short of the
+    // slot is re-sent once the bot has stopped moving.
+    inline void FormationStationTick(FormationStationMemory& memory, unsigned int formation,
+        float botX, float botY, float leaderX, float leaderY,
+        float slotX, float slotY, float slotZ, unsigned int slotMap,
+        bool botMoving, std::uint32_t nowMs)
     {
         if (memory.formation != formation)
         {
             memory = FormationStationMemory();
             memory.formation = formation;
         }
-        if (memory.settled)
-            return false;
 
-        if (memory.walks == 0)
+        memory.leaderX = leaderX;
+        memory.leaderY = leaderY;
+        memory.slotX = slotX;
+        memory.slotY = slotY;
+        memory.slotZ = slotZ;
+        memory.slotMap = slotMap;
+        memory.slotFresh = true;
+        memory.wantWalk = false;
+
+        float const distance = FormationStationDistance(botX, botY, slotX, slotY);
+        if (distance != distance) // NaN: no slot this tick
         {
-            if (!FormationStationWanted(FormationStationDistance(botX, botY, slotX, slotY)))
+            memory.walking = false;
+            return;
+        }
+
+        // The leader's own stop re-arms one walk, down to the exit tolerance:
+        // after walking, the followers re-take their exact slots, not just the
+        // moving band. Detected from the leader's movement, so a client whose
+        // movement flag never reaches the server still re-arms.
+        bool const leaderMovedThisTick =
+            FormationStationDistance(leaderX, leaderY, memory.prevLeaderX, memory.prevLeaderY) > 0.02f;
+        memory.prevLeaderX = leaderX;
+        memory.prevLeaderY = leaderY;
+        bool const firstTick = memory.stillSinceMs == 0;
+        if (firstTick || leaderMovedThisTick)
+            memory.stillSinceMs = nowMs;
+        // The first tick only starts the clock: a bot already standing beside
+        // a standing leader is not a stop.
+        if (firstTick)
+            memory.stillConfirmed = true;
+        else
+        {
+            bool const still = nowMs - memory.stillSinceMs >= kFormationStationStopMs;
+            if (still && !memory.stillConfirmed)
             {
-                memory.settled = true;
-                return false;
+                memory.stillConfirmed = true;
+                memory.stopWalkDue = true;
             }
-        }
-        else if (!FormationStationWanted(FormationStationDistance(botX, botY, memory.walkX, memory.walkY)) ||
-            memory.walks >= kFormationStationWalksPerChange)
-        {
-            // The last walk reached its slot, or the retry is already spent.
-            memory.settled = true;
-            return false;
+            else if (!still)
+                memory.stillConfirmed = false;
         }
 
-        ++memory.walks;
-        memory.walkX = slotX;
-        memory.walkY = slotY;
-        return true;
+        if (distance <= kFormationStationExitYd)
+        {
+            memory.walking = false;
+            memory.aims = 0;
+            memory.settled = true;
+            memory.settleLeaderX = leaderX;
+            memory.settleLeaderY = leaderY;
+            memory.settleBotX = botX;
+            memory.settleBotY = botY;
+            return;
+        }
+
+        // The leader moving on, or the bot itself leaving the slot it settled
+        // on (a formation change, a knockback), arms the walk again. A slot
+        // that only moved under the bot is the chaos re-roll and stays quiet.
+        // A slot the station gave up on waits for the leader: the follow
+        // action moving the bot must not re-arm it (that would oscillate).
+        bool const leaderMovedSinceSettle =
+            FormationStationDistance(leaderX, leaderY, memory.settleLeaderX, memory.settleLeaderY) >
+                kFormationStationLeaderStillYd;
+        bool const botMovedSinceSettle =
+            FormationStationDistance(botX, botY, memory.settleBotX, memory.settleBotY) > kFormationStationExitYd;
+        if (memory.gaveUp && leaderMovedSinceSettle)
+            memory.gaveUp = false;
+        bool const armed = !memory.settled || leaderMovedSinceSettle ||
+            (!memory.gaveUp && botMovedSinceSettle);
+
+        if (!memory.walking)
+        {
+            bool const stopWalk = memory.stopWalkDue && !memory.gaveUp;
+            // Walking needs the enter band; the leader's own stop re-arms a
+            // walk down to the exit tolerance so the followers re-take their
+            // slots. Otherwise the still-leader gate keeps a re-rolled slot
+            // (chaos) from walking the bot to a new random spot every few
+            // seconds.
+            if (!(distance > kFormationStationEnterYd || (stopWalk && distance > kFormationStationExitYd)))
+                return;
+            if (!armed && !stopWalk)
+                return;
+
+            memory.stopWalkDue = false;
+            memory.walking = true;
+            memory.aims = 0;
+            memory.aimMs = 0;
+            memory.wantWalk = true;
+            return;
+        }
+        memory.stopWalkDue = false;
+
+        if (memory.aimMs == 0)
+        {
+            memory.wantWalk = true;
+            return;
+        }
+
+        bool const slotMoved =
+            FormationStationDistance(slotX, slotY, memory.aimX, memory.aimY) > kFormationStationReaimYd;
+        bool const stoppedShort = !botMoving && distance > kFormationStationEnterYd;
+        // A walk MoveTo accepted but the bot never landed: the same failure as
+        // a refusal, and it spends the same budget. A re-aim at a moving slot
+        // is normal travel and is never counted.
+        bool const landedShort = stoppedShort && memory.aimAccepted;
+        if ((slotMoved || stoppedShort) && nowMs - memory.aimMs >= kFormationStationReaimMs)
+        {
+            if (landedShort && !slotMoved && ++memory.aims >= kFormationStationAims)
+            {
+                FormationStationGiveUp(memory, botX, botY);
+                return;
+            }
+            memory.wantWalk = true;
+        }
+    }
+
+    // The action reports the walk it just sent. A walk that closes the gap
+    // resets the retry budget; a refusal spends it, and after
+    // kFormationStationAims failures (refused, or accepted and stopped short,
+    // see FormationStationTick) the station gives the bot up until the leader
+    // moves (the follow action then owns it again).
+    inline void FormationStationAimed(FormationStationMemory& memory, float botX, float botY,
+        std::uint32_t nowMs, bool moved)
+    {
+        float const distance = FormationStationDistance(botX, botY, memory.slotX, memory.slotY);
+        if (memory.aims > 0 && distance <= memory.aimDistanceYd - kFormationStationHeadwayYd)
+            memory.aims = 0;
+
+        memory.aimMs = nowMs;
+        memory.aimDistanceYd = distance;
+        memory.aimAccepted = moved;
+        if (moved)
+        {
+            memory.aimX = memory.slotX;
+            memory.aimY = memory.slotY;
+            return;
+        }
+
+        if (++memory.aims >= kFormationStationAims)
+            FormationStationGiveUp(memory, botX, botY);
+    }
+
+    // The station owns the bot while a slot walk is in flight; the follow
+    // action yields to it, because the follow generator's dead zone would park
+    // the bot out of formation.
+    inline bool FormationStationOwns(FormationStationMemory const& memory, unsigned int formation)
+    {
+        return memory.walking && memory.formation == formation && memory.slotFresh;
     }
 }

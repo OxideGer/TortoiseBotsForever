@@ -1,11 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <set>
+#include <vector>
 
 #include "DatabaseEnv.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/strategy/values/QuestValues.h"
 #include "playerbot/strategy/values/TravelValues.h"
+#include "runtime/GuildOrderAuctionTravelPolicy.h"
 
 // The travel destination data ForeverCore builds for itself from the core's stores and the module's own SQL, the module's
 // fishing rows, and the travel-graph load. The engine reads them from here; the compat pair of the port days forwards to it.
@@ -21,8 +24,19 @@ ai::EntryQuestRelationMap const& QuestRelations();
 ai::EntryGuidps const& SpawnIndex();
 void ReleaseSpawnIndex();
 
-// entry -> the purposes the template can serve: grind, town, vendor and repair.
+// entry -> the purposes the template can serve: grind, town, vendor, repair, trainer, auction house, mail, boss, gather,
+// spell focus.
 ai::EntryTravelPurposeMap const& PurposeMap();
+
+// The maps that hold an auctioneer spawn, built with the purpose map (the AH buyer need reads it instead of rebuilding
+// the spawn index after the boot build released it).
+std::set<uint32> const& AuctionHouseMaps();
+
+// The auctioneer spawns a guild order's auction leg can travel to, tagged with
+// the house each sells in. Built in the same pass as the purpose map, before
+// the spawn index is released: a bot with an order and no counter in reach
+// flies to the nearest one of its house.
+std::vector<TortoiseBots::GuildOrders::AuctioneerSpawn> const& AuctionHouseSpawns();
 
 // The spawn's top level from the classic level table (an entry without a row is unknown, above every level window).
 int32 CreatureMaxLevel(uint32 entry);

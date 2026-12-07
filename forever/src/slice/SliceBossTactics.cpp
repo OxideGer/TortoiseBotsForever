@@ -1,9 +1,15 @@
+#include "playerbot/TankPostLifetime.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/BossStandReaderPolicy.h"
 #include "playerbot/BossTacticsFiveManPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
+#include "playerbot/strategy/values/LastMovementValue.h"
+#include "playerbot/policy/move/BotSwimPolicy.h"
+#include <cstdio>
+#include "SpellAuraDefines.h"
 #include "playerbot/RaidStrategyPolicy.h"
 #include "playerbot/strategy/generic/BossTacticsStrategy.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
@@ -25,6 +31,9 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/ProtectionPotionPolicy.h"
 #include "playerbot/HealReservePolicy.h"
+#include "playerbot/BossMovementOwnerPolicy.h"
+#include "playerbot/AvoidAoePolicy.h"
+#include "playerbot/strategy/values/NearestGameObjects.h"
 #include "runtime/CommandedGroupQuery.h"
 #include "runtime/PlayerbotAIStorage.h"
 #include "Pet.h"
@@ -51,6 +60,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 #include <atomic>
@@ -137,11 +147,16 @@ class CheckedMove : public MovementAction
 {
 public:
     explicit CheckedMove(PlayerbotAI* ai):MovementAction(ai,"five-man checked move") { }
+    // The refusals that say "not now" (a cast, a spline still running, a hold), not "no path there".
+    bool Busy() const
+    {
+        if (!ai->CanMove() || bot->IsNonMeleeSpellCast(false) || !bot->movespline->Finalized()) return true;
+        if (ai->HasStrategy("stay",BotState::BOT_STATE_COMBAT) && !ai->HasPullWindow()) return true;
+        return ai->HasStrategy("passive",BotState::BOT_STATE_COMBAT);
+    }
     bool Run(float x,float y,float z,Unit* facing=nullptr)
     {
-        if (!ai->CanMove() || bot->IsNonMeleeSpellCast(false) || !bot->movespline->Finalized()) return false;
-        if (ai->HasStrategy("stay",BotState::BOT_STATE_COMBAT) && !ai->HasPullWindow()) return false;
-        if (ai->HasStrategy("passive",BotState::BOT_STATE_COMBAT)) return false;
+        if (Busy()) return false;
         float height=bot->GetMap()->GetHeight(bot->GetPhaseShift(),x,y,z+3);
         if (!std::isfinite(height) || std::abs(height-z)>4 || !IsMovingAllowed(bot->GetMapId(),x,y,height)) return false;
         PathGenerator path(bot);
@@ -242,8 +257,41 @@ bool RowKindKeyOff(BossTacticKind kind)
     }
 }
 }
-BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+// The memos of the owner rule (TickMemo) key on this epoch and are read only inside an open scope: a new scope is a
+// new epoch, so nothing they hold (a post task's Unit*) is reused after the update that read it.
+static thread_local uint32 scanScopeEpoch=0;
+BossTacticsScanScope::BossTacticsScanScope() { if (!cache.depth++) { ++scanScopeEpoch;cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+static bool ScanScopeOpen() { return cache.depth>0; }
 BossTacticsScanScope::~BossTacticsScanScope() { if (cache.depth && !--cache.depth) { cache.ai=nullptr;cache.bot=nullptr;cache.fight={}; } }
+// The one explicitly supported passive add: Viscidus' glob while its encounter is in progress. The glob's empty
+// AttackStart never starts combat, but the instance data still names the live encounter when the invisible boss is
+// missing from the target lists.
+constexpr uint32 kAq40MapId = 531;
+constexpr uint32 kViscidusEntry = 15299;
+constexpr uint32 kViscidusGlobEntry = 15667;
+constexpr uint32 kViscidusEncounterType = 7;   // pinned classic_temple_of_ahnqiraj.h:48 TYPE_VISCIDUS=7; TYPE_OURO=8 (not the Wrath enum)
+
+bool PassiveKillFirstAdd(uint32 map,uint32 bossEntry,uint32 targetEntry)
+{
+    return map==kAq40MapId && bossEntry==kViscidusEntry && targetEntry==kViscidusGlobEntry;
+}
+
+bool ViscidusEncounterActive(Player* bot)
+{
+    InstanceScript* script=bot?bot->GetInstanceScript():nullptr;
+    return script && script->GetData(kViscidusEncounterType)==IN_PROGRESS;
+}
+
+bool PassiveKillFirstTarget(PlayerbotAI* ai,Player* bot,Unit* unit)
+{
+    if (!ai || !bot || !unit || !bot->IsInCombat() || !unit->IsAlive() || unit->GetMap()!=bot->GetMap() ||
+        !bot->IsValidAttackTarget(unit) || !ViscidusEncounterActive(bot)) return false;
+    for (BossTacticRow const& row:GetBossTactics().RowsOnMap(bot->GetMapId()))
+        if (row.kind==BossTacticKind::KillFirst && PassiveKillFirstAdd(row.map,row.bossEntry,row.targetEntry) &&
+            row.targetEntry==unit->GetEntry()) return true;
+    return false;
+}
+
 BossTacticsFight ScanBossTactics(PlayerbotAI* ai,Player* bot)
 {
     BossTacticsFight fight;
@@ -258,12 +306,39 @@ BossTacticsFight ScanBossTactics(PlayerbotAI* ai,Player* bot)
         for (ObjectGuid guid:ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>(key)->Get())
         {
             Unit* unit=ai->GetUnit(guid);
-            if (!unit || !seen.insert(guid).second || !Engaged(bot,unit)) continue;
+            if (!unit || seen.count(guid) || !Engaged(bot,unit)) continue;
+            seen.insert(guid);
             fight.units.push_back(unit);
             auto it=std::find(entries.begin(),entries.end(),unit->GetEntry());
             if (it==entries.end()) { entries.push_back(unit->GetEntry());entryUnits.push_back({unit}); }
             else entryUnits[it-entries.begin()].push_back(unit);
         }
+    // Viscidus' globs are passive and the invisible boss may be missing from both target lists. Only the explicit
+    // Viscidus glob row gets this fallback, and only while its instance encounter is in progress. It applies whether
+    // the glob is untouched or already in combat: either way the boss row supplies the encounter context.
+    if (bot->IsInCombat() && ViscidusEncounterActive(bot))
+    {
+        auto const rowsOnMap=table.RowsOnMap(bot->GetMapId());
+        std::set<ObjectGuid> passiveSeen;
+        for (char const* key:{"attackers","possible targets no los"})
+            for (ObjectGuid guid:ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>(key)->Get())
+            {
+                if (!passiveSeen.insert(guid).second) continue;
+                Unit* unit=ai->GetUnit(guid);
+                if (!unit || unit->GetMap()!=bot->GetMap()) continue;
+                uint32 bossEntry=0;
+                for (BossTacticRow const& row:rowsOnMap)
+                    if (row.kind==BossTacticKind::KillFirst && PassiveKillFirstAdd(row.map,row.bossEntry,row.targetEntry) &&
+                        row.targetEntry==unit->GetEntry())
+                    { bossEntry=row.bossEntry;break; }
+                if (!PassiveKillFirstCandidate(bot->IsInCombat(),bot->IsValidAttackTarget(unit),unit->IsAlive(),
+                        bossEntry!=0) || !PassiveKillFirstTarget(ai,bot,unit)) continue;
+                if (std::find(fight.units.begin(),fight.units.end(),unit)==fight.units.end())
+                    fight.units.push_back(unit);
+                if (std::find(entries.begin(),entries.end(),bossEntry)==entries.end())
+                { entries.push_back(bossEntry);entryUnits.push_back({}); }
+            }
+    }
     uint32 const map=bot->GetMapId();
     for (size_t i=0;i<entries.size();++i)
     {
@@ -367,6 +442,13 @@ BossCastDanger FindBossCastDanger(PlayerbotAI* ai,Player* bot,BossTacticsFight c
     }
     return {};
 }
+// The one movement owner of this bot this tick (BossMovementOwnerPolicy.h); defined after the movers' finders.
+BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot);
+bool MoverYields(PlayerbotAI* ai,Player* bot,BossMover self)
+{
+    return BossMoverYields(BossMovementOwnerOf(ai,bot),self);
+}
+
 BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
 {
     if (!Ready(ai,bot)) { ForgetStandMemory(GuidKeyCompat(bot->GetGUID()));return {}; }
@@ -443,6 +525,8 @@ BossStandTarget FindBossStand(PlayerbotAI* ai,Player* bot)
     // A seat the mover refused three times in a row is given up on (the reach and the dodge take over) until the
     // window re-seats the bot.
     if (seat.valid && StandSeatGivenUp(memory.failure,seat.x,seat.y)) seat.valid=false;
+    // A melee seat out of the boss's melee range is no seat (the reach and the stand would trade the bot forever).
+    if (seat.valid && !StandSeatHolds(role,bot->IsWithinMeleeRangeAt(Position(seat.x,seat.y,seat.z),boss))) seat.valid=false;
     if (memory.hold.armed || memory.failure.count) WriteStandMemory(self,&memory.hold,&memory.failure);
     else ForgetStandMemory(self);
     if (!seat.valid) return {};
@@ -1314,8 +1398,14 @@ bool BossTacticsInterruptAction::Execute(Event&)
 bool BossTacticsKillFirstAction::Execute(Event&)
 {
     Unit* pick=FindBossKillFirst(ai,bot,ScanBossTactics(ai,bot));
-    if (!pick || !Engaged(bot,pick) || !Attack(ai->GetMaster()?ai->GetMaster():bot,pick,100,true)) return false;
+    if (!pick || (!Engaged(bot,pick) && !PassiveKillFirstTarget(ai,bot,pick))) return false;
+    if (!Attack(ai->GetMaster()?ai->GetMaster():bot,pick,100,true)) return false;
     Note(bot,"kill-first",pick);return true;
+}
+namespace
+{
+char const* const kFrontStepFailedPark="boss front step failed";
+char const* const kAvoidCastFailedPark="boss avoid cast failed";
 }
 bool BossTacticsStepBehindAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
 bool BossTacticsStepBehindAction::Execute(Event&)
@@ -1323,6 +1413,8 @@ bool BossTacticsStepBehindAction::Execute(Event&)
     Unit* boss=FindBossFrontDanger(ai,bot,ScanBossTactics(ai,bot));
     if (!boss) return false;
     float radius=std::max(3.f,bot->GetExactDist2d(boss));
+    // A cast or an escape spline still running is not a refused flank: try again next update, the claim stays.
+    if (CheckedMove(ai).Busy()) return false;
     for (float side:{1.f,-1.f})
     {
         float angle=boss->GetOrientation()+side*1.9f;
@@ -1330,6 +1422,9 @@ bool BossTacticsStepBehindAction::Execute(Event&)
         if (move.Run(boss->GetPositionX()+radius*std::cos(angle),boss->GetPositionY()+radius*std::sin(angle),bot->GetPositionZ()))
         { Note(bot,"behind",boss);return true; }
     }
+    // Both flanks refused: the frontal claim on the movement owner rests a few seconds, so a seat (or the reach) can
+    // move the bot out instead of the owner holding it in the cone (BossMovementOwnerPolicy.h EscapeClaims).
+    ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Set(time(nullptr)+kEscapeRestSec);
     return false;
 }
 bool BossTacticsAvoidCastAction::isUseful() { return FindBossCastDanger(ai,bot,ScanBossTactics(ai,bot)).caster!=nullptr; }
@@ -1340,12 +1435,52 @@ bool BossTacticsAvoidCastAction::Execute(Event&)
     if (!danger.caster) return false;
     float angle=std::atan2(bot->GetPositionY()-danger.caster->GetPositionY(),bot->GetPositionX()-danger.caster->GetPositionX());
     CheckedMove move(ai);
-    if (!move.Run(danger.caster->GetPositionX()+(danger.radius+3)*std::cos(angle),danger.caster->GetPositionY()+(danger.radius+3)*std::sin(angle),bot->GetPositionZ())) return false;
+    // A cast or a running spline is "not now", not a refused route: the claim stays and the next update retries.
+    if (move.Busy()) return false;
+    if (!move.Run(danger.caster->GetPositionX()+(danger.radius+3)*std::cos(angle),danger.caster->GetPositionY()+(danger.radius+3)*std::sin(angle),bot->GetPositionZ()))
+    {
+        // The one radial route is refused (a wall, a ledge): the cast-danger claim rests, so the seat or the reach,
+        // held below it, can take the bot out instead (BossMovementOwnerPolicy.h EscapeClaims).
+        ai->GetAiObjectContext()->GetValue<time_t>("manual time",kAvoidCastFailedPark)->Set(time(nullptr)+kEscapeRestSec);
+        return false;
+    }
     Note(bot,"avoid-cast",danger.caster);return true;
 }
 bool BossTacticsStandAction::isPossible() { return Ready(ai,bot) && ai->CanMove(); }
+// The row's cloud wherever it stands, not just on the bot: DynamicObject::BindToCaster registers the cloud on its
+// caster (the spore), so bot->GetDynObject can never see a spore-created cloud. The seek read and the gather
+// ownership read share this bounded grid search around the bot.
+static DynamicObject* BossSeekCloud(PlayerbotAI* ai,Player* bot,std::uint32_t spellId,float rangeYd)
+{
+    if (!ai || !bot || spellId==0 || rangeYd<=0.0f) return nullptr;
+    std::list<WorldObject*> found;
+    struct SpellCloudCheck
+    {
+        std::uint32_t spell=0;
+        bool operator()(WorldObject* obj) const
+        {
+            DynamicObject* cloud=obj?obj->ToDynObject():nullptr;
+            return cloud && cloud->IsInWorld() && cloud->GetSpellId()==spell;
+        }
+    };
+    SpellCloudCheck check;
+    check.spell=spellId;
+    Trinity::WorldObjectListSearcher<SpellCloudCheck> searcher(bot,found,check);
+    Cell::VisitGridObjects(bot,searcher,rangeYd);
+    DynamicObject* best=nullptr;
+    float bestDist=0.0f;
+    for (WorldObject* obj:found)
+    {
+        DynamicObject* cloud=obj?obj->ToDynObject():nullptr;
+        if (!cloud) continue;
+        float const dist=bot->GetDistance2d(cloud);
+        if (!best || dist<bestDist) { best=cloud;bestDist=dist; }
+    }
+    return best;
+}
 bool BossTacticsStandAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
     if (!seat.valid || bot->GetExactDist(seat.x,seat.y,seat.z)<1.5f) return false;
     Unit* boss=nullptr;
@@ -1945,7 +2080,9 @@ bool BossTacticsObjectAnchorTrigger::IsActive()
     return FindBossUseObjectAnchor(ai,bot).valid;
 }
 
-SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
+// claimOnly: the gather claim (BossMover::Gather) holds from the order until the buff lands or the source is gone,
+// standing in place included, so the distance tests that end the walk do not end the claim.
+SeekTask FindBossSeekRead(PlayerbotAI* ai,Player* bot,bool claimOnly)
 {
     SeekTask task;
     if (!ai || !bot || !sPlayerbotAIConfig.dungeonRunSeekAura || !bot->IsAlive()) return task;
@@ -1968,7 +2105,7 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
         if (source)
         {
             float const dist=bot->GetDistance2d(source);
-            if (dist<=row->param) continue;
+            if (!claimOnly && dist<=row->param) continue;
             task.valid=true;
             task.phase=SeekTask::Phase::Gather;
             task.row=row;
@@ -1980,11 +2117,11 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
             task.dist=dist;
             return task;
         }
-        DynamicObject* cloud=bot->GetDynObject(row->spellId);
+        DynamicObject* cloud=BossSeekCloud(ai,bot,row->spellId,std::max(60.0f,row->param));
         if (!cloud || !cloud->IsInWorld()) continue;
         float const dist=bot->GetDistance2d(cloud);
         float const radius=std::max(1.0f,cloud->GetRadius());
-        if (dist<=radius) continue;
+        if (!claimOnly && dist<=radius) continue;
         task.valid=true;
         task.phase=SeekTask::Phase::Cloud;
         task.row=row;
@@ -1997,6 +2134,11 @@ SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
         return task;
     }
     return task;
+}
+
+SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)
+{
+    return FindBossSeekRead(ai,bot,false);
 }
 
 bool BossSeeking(PlayerbotAI* ai,Player* bot)
@@ -2024,7 +2166,7 @@ bool IsSeekSourceForTankPickup(PlayerbotAI* ai,Player* bot,Unit* unit)
 
 bool BossTacticsSeekAction::isUseful()
 {
-    return FindBossSeek(ai,bot).valid;
+    return !MoverYields(ai,bot,BossMover::Gather) && FindBossSeek(ai,bot).valid;
 }
 
 bool BossTacticsSeekAction::isPossible()
@@ -2034,21 +2176,25 @@ bool BossTacticsSeekAction::isPossible()
 
 bool BossTacticsSeekAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::Gather)) return false;
     SeekTask const task=FindBossSeek(ai,bot);
     if (!task.valid) return false;
+    // The suppression records only a launched walk: a rejected CheckedMove (active spline, mid-cast) records
+    // nothing, so the next tick retries instead of parking the bot off its spore on a coordinate that never moved.
+    if (hasLast && lastX==task.x && lastY==task.y && !bot->movespline->Finalized()) return true;
     float x=task.x,y=task.y,z=task.z;
     if (!ClampMoveToBossAnchor(ai,bot,x,y,z)) return false;
-    if (lastX==x && lastY==y) return false;
+    CheckedMove move(ai);
+    if (!move.Run(x,y,z)) return false;
     lastX=x;
     lastY=y;
     hasLast=true;
-    CheckedMove move(ai);
-    return move.Run(x,y,z);
+    return true;
 }
 
 bool BossTacticsSeekTrigger::IsActive()
 {
-    return FindBossSeek(ai,bot).valid;
+    return !MoverYields(ai,bot,BossMover::Gather) && FindBossSeek(ai,bot).valid;
 }
 
 float BossSpreadYd(PlayerbotAI* ai,Player* bot,float fallback)
@@ -2059,6 +2205,22 @@ float BossSpreadYd(PlayerbotAI* ai,Player* bot,float fallback)
     for (BossTacticRow const* row:fight.rows)
         if (row->kind==BossTacticKind::Spread) params.push_back(row->param);
     return WidestSpreadYd(params,fallback);
+}
+
+// The live spread rows' join set: healers join when one of them says `with_healers` (BossSpreadJoins).
+static bool BossSpreadHealersJoin(PlayerbotAI* ai,Player* bot)
+{
+    if (!ai || !bot || !sPlayerbotAIConfig.dungeonRunBossSpread) return false;
+    BossTacticsFight const fight=ScanBossTactics(ai,bot);
+    for (BossTacticRow const* row:fight.rows)
+        if (row->kind==BossTacticKind::Spread && row->mode==TacticMode::WithHealers) return true;
+    return false;
+}
+
+// Whether this bot is in the live spread rows' join set.
+static bool BossSpreadJoinsBot(PlayerbotAI* ai,Player* bot)
+{
+    return BossSpreadJoins(ai->IsRanged(bot),PlayerbotAI::IsHeal(bot),BossSpreadHealersJoin(ai,bot),PlayerbotAI::IsTank(bot));
 }
 
 bool BossSpreadLive(PlayerbotAI* ai,Player* bot)
@@ -2072,15 +2234,20 @@ bool BossSpreadLive(PlayerbotAI* ai,Player* bot)
 
 namespace
 {
-Player* NearestGroupMember(Player* bot,float& ydOut)
+Player* NearestGroupMember(PlayerbotAI* ai,Player* bot,float& ydOut)
 {
     Player* best=nullptr;
     float bestYd=0.0f;
     Group* group=bot?bot->GetGroup():nullptr;
     if (!group) { ydOut=0.0f;return nullptr; }
+    // Mover eligibility is separate from proximity: with_healers rows (Naxx) avoid every living party member,
+    // including melee/tanks that never move to spread. Default AQ rows retain their ranged-only neighbor set
+    // so a healer on its own seat does not pull ranged bots off their spacing.
+    bool const healersJoin=BossSpreadHealersJoin(ai,bot);
     for (Player* member:LiveGroupMembers(group))
     {
-        if (!member || member==bot || !member->IsAlive() || member->GetMapId()!=bot->GetMapId()) continue;
+        if (!member || member==bot || !member->IsAlive() || member->GetMapId()!=bot->GetMapId() ||
+            (!healersJoin && !BossSpreadJoins(ai->IsRanged(member),PlayerbotAI::IsHeal(member),false,PlayerbotAI::IsTank(member)))) continue;
         float const yd=bot->GetDistance2d(member);
         if (!best || yd<bestYd) { best=member;bestYd=yd; }
     }
@@ -2091,10 +2258,11 @@ Player* NearestGroupMember(Player* bot,float& ydOut)
 
 bool BossTacticsSpreadSlotAction::isUseful()
 {
-    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
-    Player* member=NearestGroupMember(bot,yd);
-    return member && yd<BossSpreadYd(ai,bot,0.0f);
+    Player* member=NearestGroupMember(ai,bot,yd);
+    return BossSpreadSlotApplies(BossSpreadJoinsBot(ai,bot),BossSeeking(ai,bot),
+        member && !SpreadSlotClear(yd,BossSpreadYd(ai,bot,0.0f)));
 }
 
 bool BossTacticsSpreadSlotAction::isPossible()
@@ -2104,19 +2272,20 @@ bool BossTacticsSpreadSlotAction::isPossible()
 
 bool BossTacticsSpreadSlotAction::Execute(Event&)
 {
-    if (!BossSpreadLive(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
-    Player* member=NearestGroupMember(bot,yd);
+    Player* member=NearestGroupMember(ai,bot,yd);
     if (!member) return false;
     float const spread=BossSpreadYd(ai,bot,0.0f);
-    if (yd>=spread) return false;
+    if (SpreadSlotClear(yd,spread)) return false;
     float dx=bot->GetPositionX()-member->GetPositionX();
     float dy=bot->GetPositionY()-member->GetPositionY();
     float const len=std::sqrt(dx*dx+dy*dy);
     if (len<0.01f) { dx=1.0f;dy=0.0f; }
     else { dx/=len;dy/=len; }
-    float x=member->GetPositionX()+dx*(spread+2.0f);
-    float y=member->GetPositionY()+dy*(spread+2.0f);
+    float const centre=SpreadDestinationCentre(spread,bot->GetCombatReach(),member->GetCombatReach(),2.0f);
+    float x=member->GetPositionX()+dx*centre;
+    float y=member->GetPositionY()+dy*centre;
     float z=bot->GetPositionZ();
     if (!ClampMoveToBossAnchor(ai,bot,x,y,z)) return false;
     CheckedMove move(ai);
@@ -2125,23 +2294,19 @@ bool BossTacticsSpreadSlotAction::Execute(Event&)
 
 bool BossTacticsSpreadSlotTrigger::IsActive()
 {
-    if (!BossSpreadLive(ai,bot) || PlayerbotAI::IsTank(bot) || BossSeeking(ai,bot)) return false;
+    if (!BossSpreadLive(ai,bot) || MoverYields(ai,bot,BossMover::Spread)) return false;
     float yd=0.0f;
-    Player* member=NearestGroupMember(bot,yd);
-    return member && yd<BossSpreadYd(ai,bot,0.0f);
+    Player* member=NearestGroupMember(ai,bot,yd);
+    return BossSpreadSlotApplies(BossSpreadJoinsBot(ai,bot),BossSeeking(ai,bot),
+        member && !SpreadSlotClear(yd,BossSpreadYd(ai,bot,0.0f)));
 }
 
 namespace
 {
-struct TankPostRecord
+struct TankPostRecord : TankPostLifetime
 {
-    std::uint64_t latched=0;
     ObjectGuid latchedGuid;
-    std::uint32_t startedMs=0;
-    std::uint32_t readMs=0;
     std::uint8_t healers=0;
-    std::uint32_t bossEntry=0;
-    bool done=false;
 };
 std::mutex g_tankPostMutex;
 std::map<std::uint64_t,TankPostRecord> g_tankPosts;
@@ -2155,7 +2320,16 @@ TankPostRecord TankPostRecordOf(Player* bot)
 }
 }
 
+static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight);
+// The post task once per bot per tick: the owner's claim, the trigger and the action share one grid search.
 BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
+{
+    if (!ai || !bot || !ScanScopeOpen()) return FindBossTankPostRead(ai,bot,fight);
+    static thread_local TickMemo<BossTankPost> memo;
+    return memo.Get(ai,bot,scanScopeEpoch,[&]{ return FindBossTankPostRead(ai,bot,fight); });
+}
+
+static BossTankPost FindBossTankPostRead(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
 {
     BossTankPost task;
     if (!ai || !bot || !sPlayerbotAIConfig.dungeonRunTankPost || !bot->IsAlive() ||
@@ -2170,55 +2344,78 @@ BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const
         if (row->kind!=BossTacticKind::TankPost) continue;
         int const slot=int(row->priority);
         bool const mainSlot=slot==0;
-        if (mainSlot?(roles.botIndex!=0):(roles.botIndex!=slot)) continue;
         Unit* boss=nullptr;
         for (Unit* unit:fight.units)
             if (unit->GetEntry()==row->bossEntry && unit->IsAlive()) { boss=unit;break; }
-        if (!boss && !mainSlot) continue;
-        // The awaited unit: the nearest living one of its entry to the spot, then to the boss.
-        std::list<Creature*> creatures;
-        Trinity::AllCreaturesOfEntryInRange check(bot,row->targetEntry,kTankPostSearchYd);
-        Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(bot,creatures,check);
-        Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);
-        Unit* subject=nullptr;
-        float bestYd=0.0f;
-        for (Creature* c:creatures)
+        // After a tank swap the slot's tank may hold the boss: it keeps him and the post goes to the other tank
+        // (TankPostHolderIndex). The tank that hands the post over drops its record at once, so the reservation, the
+        // latch and the post healers follow the new holder instead of waiting out kTankPostLiveMs.
+        int bossHolder=-1;
+        if (Unit* victim=boss?boss->GetVictim():nullptr)
+            for (size_t i=0;i<roles.tanks.size();++i)
+                if (roles.tanks[i]==victim) { bossHolder=int(i);break; }
+        int const postTank=TankPostHolderIndex(slot,bossHolder);
+        if (roles.botIndex!=postTank)
         {
-            if (!c || !c->IsAlive()) continue;
-            float const yd=std::sqrt((c->GetPositionX()-row->spotX)*(c->GetPositionX()-row->spotX)+
-                (c->GetPositionY()-row->spotY)*(c->GetPositionY()-row->spotY));
-            if (!subject || yd<bestYd) { subject=c;bestYd=yd; }
+            std::lock_guard<std::mutex> lock(g_tankPostMutex);
+            auto const it=g_tankPosts.find(TortoiseBots::guid::Key(bot->GetGUID()));
+            if (it!=g_tankPosts.end() &&
+                TankPostHandoffDropsRecord(slot,roles.botIndex,postTank,it->second.bossEntry==row->bossEntry))
+                g_tankPosts.erase(it);
+            continue;
         }
-        float const botToSpot=std::sqrt((bot->GetPositionX()-row->spotX)*(bot->GetPositionX()-row->spotX)+
-            (bot->GetPositionY()-row->spotY)*(bot->GetPositionY()-row->spotY));
+        if (!boss && !mainSlot) continue;
+        // Reset identity before selecting a latch, so an old encounter cannot supply a subject.
         TankPostRecord record;
         {
             std::lock_guard<std::mutex> lock(g_tankPostMutex);
             TankPostRecord& entry=g_tankPosts[TortoiseBots::guid::Key(bot->GetGUID())];
-            entry.readMs=now;
+            if (BeginTankPostRead(entry,now,kTankPostLiveMs,bot->GetMapId(),row->bossEntry,
+                row->targetEntry,boss?TortoiseBots::guid::Key(boss->GetGUID()):0))
+                entry.latchedGuid=ObjectGuid();
             entry.healers=row->healers;
-            entry.bossEntry=row->bossEntry;
-            if (entry.startedMs==0) entry.startedMs=now;
-            // A post that ended restarts when its awaited unit is back (a new band or a second unit): a done record
-            // without a living subject would else block the post for the rest of the instance.
-            if (entry.done)
-            {
-                if (subject) continue;
-                entry=TankPostRecord();
-                entry.startedMs=now;
-            }
-            bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
-            if (arrived && entry.latched==0) { entry.latched=TortoiseBots::guid::Key(subject->GetGUID());entry.latchedGuid=subject->GetGUID(); }
-            if (now-entry.startedMs>=uint32(row->windowSec*1000.0f)) { entry.done=true;continue; }
-            // A record latched in an earlier read keeps its unit while that unit lives.
             record=entry;
         }
-        if (!subject && record.latched)
+        auto Shackled=[](Unit* unit) {
+            Creature* creature=unit?unit->ToCreature():nullptr;
+            return creature && (creature->HasAura(9484) || creature->HasAura(9485) || creature->HasAura(10955));
+        };
+        Unit* subject=record.latched?ai->GetUnit(record.latchedGuid):nullptr;
+        bool const latchAlive=subject && subject->IsAlive() && subject->GetMapId()==bot->GetMapId() &&
+            subject->GetEntry()==row->targetEntry && !Shackled(subject);
+        if (!latchAlive) subject=nullptr;
+        auto spotDistance=[&](Unit* unit) {
+            return std::hypot(unit->GetPositionX()-row->spotX,unit->GetPositionY()-row->spotY);
+        };
+        float bestYd=subject?spotDistance(subject):0.0f;
+        // A living latched Spawn wins over a closer new Spawn: fight, reservation and healer focus agree.
+        if (!subject)
         {
-            Unit* latched=ai->GetUnit(record.latchedGuid);
-            if (latched && latched->IsAlive()) subject=latched;
+            std::list<Creature*> creatures;
+            Trinity::AllCreaturesOfEntryInRange check(bot,row->targetEntry,kTankPostSearchYd);
+            Trinity::CreatureListSearcher<Trinity::AllCreaturesOfEntryInRange> searcher(bot,creatures,check);
+            Cell::VisitGridObjects(bot,searcher,kTankPostSearchYd);
+            for (Creature* c:creatures)
+            {
+                if (!c || !c->IsAlive() || Shackled(c)) continue;
+                float const yd=spotDistance(c);
+                if (!subject || yd<bestYd) { subject=c;bestYd=yd; }
+            }
         }
-        bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
+        float const botToSpot=spotDistance(bot);
+        {
+            std::lock_guard<std::mutex> lock(g_tankPostMutex);
+            TankPostRecord& entry=g_tankPosts[TortoiseBots::guid::Key(bot->GetGUID())];
+            bool const arrived=subject && TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param);
+            UpdateTankPostWave(entry,now,uint32(row->windowSec*1000.0f),latchAlive,
+                subject?TortoiseBots::guid::Key(subject->GetGUID()):0,arrived);
+            entry.latchedGuid=entry.latched && subject?subject->GetGUID():ObjectGuid();
+            record=entry;
+        }
+        if (record.done) continue;
+        // Arrival is latched: a Spawn dragged out of the initial radius is still this post's subject.
+        bool const arrived=subject && (record.latched!=0 ||
+            TankPostArrived(true,true,subject->isTargetableForAttack(),bestYd,row->param));
         task.valid=true;
         task.boss=boss;
         task.subject=subject;
@@ -2228,7 +2425,17 @@ BossTankPost FindBossTankPost(PlayerbotAI* ai,Player* bot,BossTacticsFight const
         task.y=row->spotY;
         task.z=row->spotZ;
         task.arrived=arrived;
-        task.step=arrived?TankPostDecision::Engage:(botToSpot>2.0f?TankPostDecision::Walk:TankPostDecision::Hold);
+        // hold_spot: the arrived subject rides the tank away from the spot, so the post drags it back (Drag) while
+        // it stays on the tank. The canonical TankPostStep inputs apply: seated yields elsewhere, the band and window
+        // still end the post, and a plain row engages where its subject stands.
+        bool const holdSpot=row->mode==TacticMode::HoldSpot && sPlayerbotAIConfig.dungeonRunTankPostHoldSpot;
+        bool const subjectOnTank=subject && subject->GetVictim()==bot;
+        if (!arrived)
+            task.step=(botToSpot>2.0f?TankPostDecision::Walk:TankPostDecision::Hold);
+        else if (holdSpot && subjectOnTank && botToSpot>kTankPostDragYd)
+            task.step=TankPostDecision::Drag;
+        else
+            task.step=TankPostDecision::Engage;
         return task;
     }
     return task;
@@ -2291,47 +2498,251 @@ TankPostHealDuty FindTankPostHealDuty(PlayerbotAI* ai,Player* bot)
     return duty;
 }
 
+// The claims of BossMovementOwnerPolicy.h, read from the movers' own finders, once per bot per AI tick. Each claim is
+// the mover's state, not its "needs to walk" test (see the policy header).
+namespace
+{
+thread_local TickMemo<BossMover> ownerMemo;
+
+bool OwnershipOn()
+{
+    return BossMovementOwnershipOn(sPlayerbotAIConfig.dungeonRunTankPost,sPlayerbotAIConfig.dungeonRunTankPostHealers,
+        sPlayerbotAIConfig.dungeonRunSeekAura,sPlayerbotAIConfig.dungeonRunBossSpread,
+        sPlayerbotAIConfig.dungeonRunAuraTactics);
+}
+
+// Whether `unit` is a live kill_first subject of this fight (any row's priority): the target a re-rank left behind
+// still counts until the kill-first action switches it (#727 review after #674's distance/healer re-rank).
+bool KillFirstListed(BossTacticsFight const& fight,Unit* unit)
+{
+    if (!unit || !unit->IsAlive() || unit->HasBreakableByDamageCrowdControlAura()) return false;
+    for (auto* row:fight.rows)
+        if (row->kind==BossTacticKind::KillFirst && TacticSubjectEntry(*row)==unit->GetEntry()) return true;
+    return false;
+}
+
+bool KillPickOutOfSeatReach(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight,BossStandTarget const& seat)
+{
+    if (!seat.valid) return false;
+    Unit* target=CurrentTarget(ai);
+    Unit* pick=FindBossKillFirst(ai,bot,fight);
+    // The reach refuses a walk while the bot or its target stands in a hostile ground ring (ReachTargetAction::isUseful);
+    // a claim it cannot act on would only hold the bot off its seat, so it rests until the ring is gone.
+    std::vector<AoeHazardCircle> rings;
+    CollectDamagingDynObjHazards(ai,bot,rings,true);
+    auto refused=[&](Unit* unit){
+        for (AoeHazardCircle const& ring:rings)
+            if (InsideAoeHazard(ring,bot->GetPositionX(),bot->GetPositionY(),bot->GetPositionZ()) ||
+                InsideAoeHazard(ring,unit->GetPositionX(),unit->GetPositionY(),unit->GetPositionZ()))
+                return true;
+        return false;
+    };
+    float const reach=ai->IsRanged(bot)?ai->GetRange("spell"):bot->GetCombatReach()+5.0f;
+    auto seatTo=[&](Unit* unit){
+        return std::max(0.0f,std::hypot(seat.x-unit->GetPositionX(),seat.y-unit->GetPositionY())-unit->GetCombatReach());
+    };
+    // The kill-first target being walked to (the pick, or the one a re-rank just left behind), and the pending pick:
+    // either out of reach from the seat keeps the claim, so the handoff between them never hands the bot to the seat.
+    bool const targetListed=target && KillFirstListed(fight,target) && !refused(target);
+    bool const pickPending=pick && pick!=target && !refused(pick);
+    return KillPickReachClaims(seat.valid,targetListed,targetListed?seatTo(target):0.0f,reach) ||
+        KillPickReachClaims(seat.valid,pickPending,pickPending?seatTo(pick):0.0f,reach);
+}
+
+// The flee trigger's own refusals, without its distance test (a carrier that ran clear keeps the claim).
+bool FleeRowClaims(PlayerbotAI* ai,Player* bot,BossTacticsFight const& fight)
+{
+    BossTacticRow const* row=ActiveFleeRow(ai,bot,fight);
+    bool const toTank=row && row->mode==TacticMode::ToTank;
+    bool tankUsable=false;
+    if (toTank)
+    {
+        Player* tank=GetRaidTankRoles(ai).MainTank();
+        tankUsable=tank && tank!=bot && tank->IsAlive() && tank->GetMapId()==bot->GetMapId();
+    }
+    return FleeClaims(row!=nullptr,toTank,PlayerbotAI::IsTank(bot),tankUsable);
+}
+
+BossMoverClaims ReadBossMoverClaims(PlayerbotAI* ai,Player* bot)
+{
+    BossMoverClaims c;
+    BossTacticsFight const fight=ScanBossTactics(ai,bot);
+    c.survival=FreezeAuraOnBot(ai,bot,fight)!=0 || FleeRowClaims(ai,bot,fight) ||
+        EscapeClaims(FindBossCastDanger(ai,bot,fight).caster!=nullptr,
+            ai->GetAiObjectContext()->GetValue<time_t>("manual time",kAvoidCastFailedPark)->Get()>time(nullptr)) ||
+        EscapeClaims(FindBossFrontDanger(ai,bot,fight)!=nullptr,
+            ai->GetAiObjectContext()->GetValue<time_t>("manual time",kFrontStepFailedPark)->Get()>time(nullptr));
+    if (c.survival) return c;
+    c.tankPost=FindBossTankPost(ai,bot,fight).valid;
+    if (c.tankPost) return c;
+    c.dutyHealer=FindTankPostHealDuty(ai,bot).holder!=nullptr;
+    if (c.dutyHealer) return c;
+    c.gather=FindBossSeekRead(ai,bot,true).valid;
+    if (c.gather) return c;
+    BossStandTarget const seat=FindBossStand(ai,bot);
+    c.killPickReach=KillPickOutOfSeatReach(ai,bot,fight,seat);
+    c.stand=seat.valid;
+    if (c.killPickReach || c.stand) return c;
+    // The spread walker's own eligibility (the row's join set, not seeking), so the claim never holds a bot the walker
+    // refuses.
+    if (BossSpreadLive(ai,bot))
+    {
+        float yd=0.0f;
+        Player* member=NearestGroupMember(ai,bot,yd);
+        c.spread=BossSpreadSlotApplies(BossSpreadJoinsBot(ai,bot),BossSeeking(ai,bot),
+            member && !SpreadSlotClear(yd,BossSpreadYd(ai,bot,0.0f)));
+    }
+    return c;
+}
+}
+
+BossMover BossMovementOwnerOf(PlayerbotAI* ai,Player* bot)
+{
+    if (!ai || !bot || !OwnershipOn() || !Ready(ai,bot)) return BossMover::None;
+    if (!ScanScopeOpen()) return BossMovementOwner(ReadBossMoverClaims(ai,bot));
+    return ownerMemo.Get(ai,bot,scanScopeEpoch,[&]{ return BossMovementOwner(ReadBossMoverClaims(ai,bot)); });
+}
+
+bool BossMovementOwnedByTactics(PlayerbotAI* ai,Player* bot)
+{
+    return BossMovementOwnerOf(ai,bot)!=BossMover::None;
+}
+
+bool BossOwnerHoldsCasterReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsKillPick=false;
+    if (owner==BossMover::KillPickReach && target)
+    {
+        // The walk may go to the pending pick or to the kill-first target a re-rank left behind, nowhere else.
+        BossTacticsFight const fight=ScanBossTactics(ai,bot);
+        targetIsKillPick=FindBossKillFirst(ai,bot,fight)==target || KillFirstListed(fight,target);
+    }
+    return CasterReachHeld(owner,targetIsKillPick);
+}
+
+bool BossOwnerHoldsMeleeReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsKillPick=false;
+    if (owner==BossMover::KillPickReach && target)
+    {
+        BossTacticsFight const fight=ScanBossTactics(ai,bot);
+        targetIsKillPick=FindBossKillFirst(ai,bot,fight)==target || KillFirstListed(fight,target);
+    }
+    return MeleeReachHeld(owner,targetIsKillPick);
+}
+
+bool BossOwnerHoldsHealReach(PlayerbotAI* ai,Player* bot,Unit* target)
+{
+    if (!ai || !bot || !OwnershipOn()) return false;
+    BossMover const owner=BossMovementOwnerOf(ai,bot);
+    if (owner==BossMover::None) return false;
+    bool targetIsDutyFocus=false;
+    if (owner==BossMover::DutyHealer && target)
+    {
+        TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
+        targetIsDutyFocus=target==duty.holder || (duty.unit && target==duty.unit);
+    }
+    return HealReachHeld(owner,targetIsDutyFocus);
+}
+
+bool BossHealerHeldOnPost(PlayerbotAI* ai,Player* bot)
+{
+    return ai && bot && FindTankPostHealDuty(ai,bot).holder!=nullptr;
+}
+
+bool BossSeatVetoesReach(PlayerbotAI* ai,Player* bot)
+{
+    bool const seatValid=FindBossStand(ai,bot).valid;
+    if (!seatValid || !OwnershipOn()) return seatValid;
+    return SeatVetoesReach(seatValid,BossMovementOwnerOf(ai,bot));
+}
+
 bool BossTacticsTankPostAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::TankPost)) return false;
     BossTankPost const task=FindBossTankPost(ai,bot,ScanBossTactics(ai,bot));
     if (!task.valid) return false;
+    // The last-point guard is rearmed by failure: a rejected launch (active spline, mid-cast, clamped-out point)
+    // records nothing, so the next tick retries instead of suppressing itself forever on a coordinate that never
+    // moved. A live spline to the same point is left alone.
+    auto WalkGuarded=[&](float x,float y,float z,Unit* face)
+    {
+        if (hasLast && lastX==x && lastY==y && !bot->movespline->Finalized()) return true;
+        float cx=x,cy=y,cz=z;
+        if (!ClampMoveToBossAnchor(ai,bot,cx,cy,cz)) return false;
+        CheckedMove move(ai);
+        if (!move.Run(cx,cy,cz,face)) return false;
+        lastX=x;lastY=y;
+        hasLast=true;
+        return true;
+    };
+    if (TankPostHoldSettled(task.step,std::sqrt(bot->GetExactDist2dSq(task.x,task.y)))) return false;
     if (task.step==TankPostDecision::Walk || task.step==TankPostDecision::Hold ||
         task.step==TankPostDecision::Leash)
-    {
-        if (lastX==task.x && lastY==task.y) return false;
-        lastX=task.x;
-        lastY=task.y;
-        hasLast=true;
-        float x=task.x,y=task.y,z=task.z;
-        if (!ClampMoveToBossAnchor(ai,bot,x,y,z)) return false;
-        CheckedMove move(ai);
-        return move.Run(x,y,z);
-    }
+        return WalkGuarded(task.x,task.y,task.z,nullptr);
     if (!task.subject || !task.subject->IsAlive()) return false;
+    // Revalidate crowd control at use time: the selection skips shackled Guardians, but a shackle can land between
+    // the scan and this tick. Attacking a shackled Guardian breaks it; a shackled latch releases on the next read.
+    if (Creature* sc=task.subject->ToCreature())
+        if (sc->HasAura(9484) || sc->HasAura(9485) || sc->HasAura(10955)) return false;
+    // The intercept only works if the tank actually closes: Attack() with no maxDistance reports success while
+    // standing 65 yd off, consuming the ACTION_EMERGENCY+2 turn every tick. Walk the Engage step into melee reach
+    // first (the taunt then lands from range), and walk the Drag step back to the spot after the pickup.
+    if (task.step==TankPostDecision::Drag)
+        return WalkGuarded(task.x,task.y,task.z,task.subject);
+    if (!bot->IsWithinMeleeRange(task.subject))
+    {
+        float const reach=bot->GetCombatReach()+task.subject->GetCombatReach()+4.0f/3.0f;
+        float dx=bot->GetPositionX()-task.subject->GetPositionX();
+        float dy=bot->GetPositionY()-task.subject->GetPositionY();
+        float const len=std::hypot(dx,dy);
+        if (len<=0.1f) return false;
+        float x=task.subject->GetPositionX()+dx/len*reach*0.8f;
+        float y=task.subject->GetPositionY()+dy/len*reach*0.8f;
+        if (!WalkGuarded(x,y,task.subject->GetPositionZ(),task.subject)) return false;
+        // Still walking there: the attack below would consume the turn while 65 yd off.
+        if (!bot->IsWithinMeleeRange(task.subject)) return true;
+    }
     if (sPlayerbotAIConfig.dungeonRunTankPostTaunts &&
         (!task.subject->GetVictim() || !PlayerbotAI::IsTank(task.subject->GetVictim()->GetCharmerOrOwnerPlayerOrPlayerItself())))
     {
         char const* taunt=TauntSpellFor(ai,task.subject);
-        if (taunt) ai->CastSpell(std::string(taunt),task.subject);
+        if (taunt && ai->CastSpell(std::string(taunt),task.subject)) return true;
     }
+    // Settled: in reach, nothing to take back. Reissuing Attack() on the current victim reports success and ends
+    // the engine turn at ACTION_EMERGENCY+2, starving the tank's own threat rotation. Yield so the lower-priority
+    // actions run; the post trigger stays live and re-fires if the subject moves off, dies or retargets.
+    if (bot->GetVictim()==task.subject) return false;
     return Attack(bot,task.subject);
 }
 
 bool BossTacticsTankPostHealerAction::Execute(Event&)
 {
+    if (MoverYields(ai,bot,BossMover::DutyHealer)) return false;
     TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
     if (!duty.holder) return false;
     Unit* focus=duty.unit?duty.unit:duty.holder;
     if (bot->GetDistance2d(focus)<=kTankPostHealerYd) return false;
-    if (lastX==focus->GetPositionX() && lastY==focus->GetPositionY()) return false;
+    // The suppression records only a launched walk: a rejected MoveNear (LOS, mid-cast, active spline) records
+    // nothing, so the next tick retries instead of parking the healer out of range on a coordinate that never moved.
+    if (hasLast && lastX==focus->GetPositionX() && lastY==focus->GetPositionY() && !bot->movespline->Finalized())
+        return true;
+    if (!MoveNear(focus,kTankPostHealerYd)) return false;
     lastX=focus->GetPositionX();
     lastY=focus->GetPositionY();
     hasLast=true;
-    return MoveNear(focus,kTankPostHealerYd);
+    return true;
 }
 
 bool BossTacticsTankPostHealerTrigger::IsActive()
 {
+    if (MoverYields(ai,bot,BossMover::DutyHealer)) return false;
     TankPostHealDuty const duty=FindTankPostHealDuty(ai,bot);
     if (!duty.holder) return false;
     Unit* focus=duty.unit?duty.unit:duty.holder;
@@ -2340,7 +2751,7 @@ bool BossTacticsTankPostHealerTrigger::IsActive()
 
 bool BossTacticsTankPostTrigger::IsActive()
 {
-    return FindBossTankPost(ai,bot,ScanBossTactics(ai,bot)).valid;
+    return !MoverYields(ai,bot,BossMover::TankPost) && FindBossTankPost(ai,bot,ScanBossTactics(ai,bot)).valid;
 }
 
 bool AreaTauntRefusedByPost(PlayerbotAI* ai,Player* bot,const char*)
@@ -2379,12 +2790,15 @@ bool BossTacticsFrontTrigger::IsActive() { return FindBossFrontDanger(ai,bot,Sca
 bool BossTacticsAvoidCastTrigger::IsActive() { return FindBossCastDanger(ai,bot,ScanBossTactics(ai,bot)).caster!=nullptr; }
 bool BossTacticsStandTrigger::IsActive()
 {
+    if (MoverYields(ai,bot,BossMover::Stand)) return false;
     auto seat=FindBossStand(ai,bot);
     return seat.valid && bot->GetExactDist(seat.x,seat.y,seat.z)>=1.5f && bot->movespline->Finalized();
 }
 float BossTacticsFreezeMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunAuraTactics) return 1.0f;
+    // The breath watchdog is not the bot's own movement: a frozen bot under water still comes up.
+    if (action->getName() == "surface for breath") return 1.0f;
     if (!GetBossTactics().HasAuraTacticMap(bot->GetMapId())) return 1.0f;
     uint32 const aura=FreezeAuraOnBot(ai,bot,ScanBossTactics(ai,bot));
     if (!aura) return 1.0f;
@@ -2394,6 +2808,20 @@ float BossTacticsFreezeMultiplier::GetValue(Action* action)
 float BossTacticsSeekHoldMultiplier::GetValue(Action* action)
 {
     if (!action || !sPlayerbotAIConfig.dungeonRunSeekAura) return 1.0f;
+    // The breath watchdog owns the bot's movement while it surfaces: a hold never keeps it under water.
+    if (action->getName() == "surface for breath") return 1.0f;
+    // With the owner rule on, the hold follows the owner (BossMovementOwnerPolicy.h): a gathering bot is held in place
+    // at the source too, and a survival owner's step behind is never held.
+    if (OwnershipOn())
+    {
+        bool const seek=dynamic_cast<BossTacticsSeekAction*>(action)!=nullptr;
+        bool const survival=dynamic_cast<BossTacticsFleeAction*>(action) || dynamic_cast<BossTacticsAvoidCastAction*>(action) ||
+            dynamic_cast<BossTacticsFreezeAction*>(action) || dynamic_cast<BossTacticsStepBehindAction*>(action) ||
+            dynamic_cast<AvoidAoeAction*>(action) || dynamic_cast<FleeFromAreaAction*>(action);
+        bool const targetPick=dynamic_cast<AttackAction*>(action)!=nullptr;
+        return BossMoverHoldsAction(BossMovementOwnerOf(ai,bot),dynamic_cast<MovementAction*>(action)!=nullptr,seek,
+            survival,targetPick)?0.0f:1.0f;
+    }
     if (dynamic_cast<BossTacticsSeekAction*>(action) || dynamic_cast<BossTacticsFleeAction*>(action) ||
         dynamic_cast<BossTacticsAvoidCastAction*>(action) || dynamic_cast<BossTacticsFreezeAction*>(action))
         return 1.0f;
@@ -2542,6 +2970,10 @@ void BossTacticsStrategy::InitReactionMultipliers(std::list<Multiplier*>& multip
 }
 void DungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {
+    // The breath watchdog is in both engines: an idle party, a follower and a fighting bot all run the dungeon
+    // strategy, so whichever engine is ticking surfaces a bot whose breath runs low; it owns the movement while it does.
+    triggers.push_back(new TriggerNode("breath low",
+        NextAction::array(0, new NextAction("surface for breath", ACTION_EMERGENCY + 5), nullptr)));
     triggers.push_back(new TriggerNode("enter boss tactics",NextAction::array(0,new NextAction("enable boss tactics strategy",100),nullptr)));
     // A bot summoned straight into a raid goes to combat without a non-combat tick, so the map switch lives here too.
     triggers.push_back(new TriggerNode("enter raid dungeon",NextAction::array(0,new NextAction("enable raid dungeon strategy",100),nullptr)));
@@ -2552,6 +2984,80 @@ void DungeonStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("leave raid dungeon",NextAction::array(0,new NextAction("disable raid dungeon strategy",100),nullptr)));
 }
 void DungeonStrategy::InitCombatMultipliers(std::list<Multiplier*>&) { }
+
+bool BreathWatchTrigger::IsActive()
+{
+    LastMovement& lastMove = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    // A surfacing already under way stays owned until the action ends it (breath full or the minute spent): the trigger must keep
+    // feeding it even on a tick where the timer has not started yet.
+    if (lastMove.breathSurfaceSinceMs)
+        return true;
+    if (!sPlayerbotAIConfig.dungeonRunSwim || !bot || !bot->IsAlive() || bot->GetTransport() || bot->IsInFlight() ||
+        bot->IsFlying())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    if (!bot->IsUnderWater())
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    float level = 0.0f, groundZ = 0.0f;
+    bool const deep = ai::DeepWaterUnder(bot, level, groundZ);
+    uint32 const nowMs = WorldTimer::getMSTime();
+    // The live run's question -- is the watch evaluated for a run member at all? -- answers itself here: one bot event row per
+    // bot per 30 s whenever the trigger reaches it under water, whatever the breath and whether the water is deep enough for the
+    // surfacing rule. No row in a run's bot_events.csv means the trigger did not run, not that the bot had air. The row also
+    // carries the liquid read (surface, floor, lava/slime) and the fatigue timer, so a bot that dies with no Due row can be
+    // told apart: a wrong depth read, a dark-water fatigue death, or a trigger that did not run.
+    if (ai::BotSwimPolicy::BreathSeenDue(true, nowMs, lastMove.breathSeenLogMs))
+    {
+        lastMove.breathSeenLogMs = nowMs ? nowMs : 1;
+        float seenLevel = 0.0f, seenFloor = 0.0f;
+        bool seenHazard = false;
+        bool const read = ai::BotLiquidRead(bot, seenLevel, seenFloor, seenHazard);
+        char liquidText[128];
+        std::snprintf(liquidText, sizeof(liquidText), " read=%d level=%.1f floor=%.1f z=%.1f hazard=%d fatigue=%dms",
+            read ? 1 : 0, seenLevel, seenFloor, bot->GetPositionZ(), seenHazard ? 1 : 0,
+            bot->GetMirrorTimerLeft(FATIGUE_TIMER));
+        sPlayerbotAIConfig.logEvent(ai, "BreathWatchSeen",
+            "breath=" + std::to_string(bot->GetMirrorTimerLeft(BREATH_TIMER)) + "ms",
+            std::string(deep ? "deep=1" : "deep=0") + liquidText);
+    }
+    // No depth gate: the bot is under water by the core's own state (checked above), which is what runs the breath timer. The
+    // deep-water probe is only the surface level for the move (the live run read it false for bots at 0 ms of breath).
+    int32 const breathLeft = bot->GetMirrorTimerLeft(BREATH_TIMER);
+    // Water breathing disables the core timer: the bot cannot drown, so the unknown-timer fallback must not surface it.
+    if (breathLeft < 0 && bot->HasAuraType(SPELL_AURA_WATER_BREATHING))
+    {
+        lastMove.breathUnderwaterSinceMs = 0;
+        lastMove.breathRetrySinceMs = 0;
+        return false;
+    }
+    // The action reads the same clock (a disabled breath timer has no other countdown); starting it here means the first surfacing
+    // is due after kBreathUnknownMs under water, not one more wait after the trigger first fired.
+    if (!lastMove.breathUnderwaterSinceMs)
+        lastMove.breathUnderwaterSinceMs = nowMs ? nowMs : 1;
+    bool const due = ai::BotSwimPolicy::BreathWatchDue(true, breathLeft, nowMs, lastMove.breathUnderwaterSinceMs,
+        lastMove.breathSurfaceSinceMs, lastMove.breathRetrySinceMs);
+    if (due)
+    {
+        // The live round's one question -- was the watch ever needed? -- had no answer while the action's own line was detail-only
+        // and nothing here spoke. The count rides a bot event row (one per bot per 30 s), so it is there whether or not the action
+        // could start.
+        ++lastMove.breathDueCount;
+        if (!lastMove.breathDueLogMs || nowMs - lastMove.breathDueLogMs >= 30000)
+        {
+            lastMove.breathDueLogMs = nowMs ? nowMs : 1;
+            sPlayerbotAIConfig.logEvent(ai, "BreathWatchDue", "breath=" + std::to_string(breathLeft) + "ms",
+                "due=" + std::to_string(lastMove.breathDueCount));
+        }
+    }
+    return due;
+}
 
 void RaidDungeonStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
 {

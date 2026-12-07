@@ -1,7 +1,7 @@
 <img width="2752" height="1536" alt="TortoiseBots" src="https://github.com/user-attachments/assets/08e9a429-5679-4579-ac64-57e7e3c7d2c4" />
 
 [![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/sagiroth)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/FT2rZcXm3)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/A2QeKRtHcb)
 
 # TortoiseBots for ForeverCore
 
@@ -76,13 +76,12 @@ custom content. See [Known limitations](docs/play/known-limitations.md).
 The module is its own repository and does not depend on a core branch: clone it into `src/modules/TortoiseBots` of any
 ForeverCore checkout that has the module system (`src/modules`), such as branch `forever`, and build.
 
-The tested core is the commit in [`forever/PINNED_CORE`](forever/PINNED_CORE). At the core author's request it is a
-commit of branch `forever-bots`: the same core as `forever` plus his own bot module (PlayerbotV2), because the plan is
-to bring his bots together with these ones. Until then PlayerbotV2 stays off (`BUILD_PLAYERBOT_V2=0`, the default), and
-the build stops with an error if both bot modules are switched on.
+The tested core is the commit in [`forever/PINNED_CORE`](forever/PINNED_CORE), a release commit of branch `forever`.
+The core author's `forever-bots` branch adds his own bot module (PlayerbotV2); this module does not need it, and the
+build stops with an error if both bot modules are switched on (`BUILD_PLAYERBOT_V2=0` is the default).
 
 ```bash
-# inside your Karrz1/TrinityCore checkout (branch forever-bots at the pinned commit, or branch forever)
+# inside your Karrz1/TrinityCore checkout (branch forever, at the pinned commit)
 git clone git@github.com:TortoiseBots/TortoiseBotsForever.git src/modules/TortoiseBots
 
 cmake -S . -B build -DBUILD_TORTOISEBOTS=1 -DTORTOISEBOTS_SLICE1=ON
@@ -92,8 +91,9 @@ cmake --install build
 
 - `BUILD_TORTOISEBOTS=1` turns the module on. `TORTOISEBOTS_SLICE1=ON` builds the ported bot engine; without it the
   bots log in but do not think.
-- Install copies `tortoisebots.conf.dist` into `worldserver.conf.d/`. The module ships with
-  `TortoiseBots.Enable = 0`: set it to `1` in your `tortoisebots.conf` to start the bots.
+- Install copies `tortoisebots.conf.dist` into `worldserver.conf.d/`. A fresh install of the engine build is populated:
+  the module, the pool (`TargetOnline = 20`) and the battleground fill ship on, so bots arrive without configuration. Set
+  `TortoiseBots.Enable = 0` (or turn the pool/battleground fill off) for a quiet server.
 - The engine's own settings file, `aiplayerbot.conf`, must sit next to `worldserver.conf` (copy it from
   `forever/conf/aiplayerbot.conf.dist`); the module says so at startup when it is missing.
 - World database rows (dungeon plans and bosses) are in [`forever/sql/world`](forever/sql/world). The core's updater

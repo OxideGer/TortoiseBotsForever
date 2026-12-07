@@ -26,6 +26,62 @@ static PlanStep Step(std::uint8_t leg, std::uint16_t seq, PlanStepKind kind, flo
     return step;
 }
 
+// A gossip's door object and the team flags on the door and object rows: a plan holds one door row per team
+// (gossip, open, use_item, use_on, wait_object) and the gossip row names the door it checks.
+static void TestDoorRowsAndTeamFlags()
+{
+    PlanStep talk = Step(0, 1, PlanStepKind::Gossip, 10, 20, 30);
+    talk.entry = 3849;
+    talk.param = 1;
+    talk.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && StepForTeam(talk, kPlanFlagHorde));
+    talk.flags = kPlanFlagAlliance;
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && !StepForTeam(talk, kPlanFlagHorde));
+    talk.door = 18895;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && talk.door == 18895);
+    talk.flags = kPlanFlagAlliance | kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagDeadNpcIsDone;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagAlliance | kPlanFlagGoneIsDone;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
+    // The door is read on a gossip only: an open's own entry is the object it uses.
+    PlanStep open = Step(0, 2, PlanStepKind::Open, 10, 20, 30);
+    open.entry = 18895;
+    open.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(open) == PlanStepRefusal::None);
+    open.door = 18895;
+    CHECK(NormalizePlanStep(open) == PlanStepRefusal::BadParam);
+    PlanStep useItem = Step(0, 3, PlanStepKind::UseItem);
+    useItem.entry = 9240;
+    useItem.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(useItem) == PlanStepRefusal::None);
+    useItem.door = 18895;
+    CHECK(NormalizePlanStep(useItem) == PlanStepRefusal::BadParam);
+    PlanStep useOn = Step(0, 4, PlanStepKind::UseOn, 1, 2, 3);
+    useOn.entry = 141832;
+    useOn.item = 9240;
+    useOn.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::None);
+    useOn.flags = kPlanFlagHorde | kPlanFlagGoneIsDone;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::BadParam);
+    useOn.flags = kPlanFlagHorde;
+    useOn.param = 1;
+    CHECK(NormalizePlanStep(useOn) == PlanStepRefusal::BadParam);
+    PlanStep wait = Step(0, 5, PlanStepKind::WaitObject, 1, 2, 3);
+    wait.entry = 18895;
+    wait.param = 1;
+    wait.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(wait) == PlanStepRefusal::None);
+    wait.door = 18895;
+    CHECK(NormalizePlanStep(wait) == PlanStepRefusal::BadParam);
+}
+
 static void TestKinds()
 {
     const char* names[] = {"move", "move_direct", "pull", "boss", "loot", "open", "use_item", "wait_object",
@@ -144,8 +200,9 @@ static void TestNormalize()
     goneBoss.flags = kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(goneBoss) == PlanStepRefusal::BadParam);
 
-    // gossip: the NPC's entry and the option the way `.bot cmd gossip` counts it (1 at the top, at most 15). A set flag
-    // is refused (team flags come later), not ignored; the exact flag is refused as on any step that is not a move.
+    // gossip: the NPC's entry and the option the way `.bot cmd gossip` counts it (1 at the top, at most 15). The flags
+    // a gossip reads are the team flags (2/4, a door row per team), dead-is-done (512) and skip-unreachable (4096); any
+    // other one is refused, not ignored; the exact flag is refused as on any step that is not a move.
     PlanStep talk = Step(0, 13, PlanStepKind::Gossip, 1877.5f, 1199.6f, 8.9f);
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::MissingEntry);
     talk.entry = 7607;
@@ -154,12 +211,16 @@ static void TestNormalize()
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     talk.param = 1;
     talk.flags = kPlanFlagAlliance;
-    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
-    // The one flag a gossip reads is kPlanFlagDeadNpcIsDone (512): alone it loads, with another flag it is refused.
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    CHECK(StepForTeam(talk, kPlanFlagAlliance) && !StepForTeam(talk, kPlanFlagHorde));
+    talk.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && StepForTeam(talk, kPlanFlagHorde));
     talk.flags = kPlanFlagDeadNpcIsDone;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && (talk.flags & kPlanFlagDeadNpcIsDone));
     talk.flags = kPlanFlagDeadNpcIsDone | kPlanFlagAlliance;
-    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None);
+    talk.flags = kPlanFlagSkipUnreachable | kPlanFlagHorde;
+    CHECK(NormalizePlanStep(talk) == PlanStepRefusal::None && (talk.flags & kPlanFlagSkipUnreachable));
     talk.flags = kPlanFlagDeadNpcIsDone | kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     talk.flags = 128; // reserved
@@ -183,12 +244,18 @@ static void TestNormalize()
     talk.flags = kPlanFlagNoDefer;
     CHECK(NormalizePlanStep(talk) == PlanStepRefusal::BadParam);
     // skip_unreachable (4096, kPlanFlagSkipUnreachable): a boss row keeps it (Stormwrought Ruins' Eldermaw 62661 swims a
-    // pool whose bed navmesh is cut off from the shore); on any other kind it is refused.
+    // pool whose bed navmesh is cut off from the shore), and a gossip door row (its opener gone with the door shut);
+    // on any other kind it is refused.
     CHECK(kPlanFlagSkipUnreachable == 4096);
     PlanStep skipBoss = Step(0, 26, PlanStepKind::Boss);
     skipBoss.entry = 62661;
     skipBoss.flags = kPlanFlagSkipUnreachable;
     CHECK(NormalizePlanStep(skipBoss) == PlanStepRefusal::None && (skipBoss.flags & kPlanFlagSkipUnreachable));
+    PlanStep skipGossip = Step(0, 29, PlanStepKind::Gossip, 1.0f, 2.0f, 3.0f);
+    skipGossip.entry = 7607;
+    skipGossip.param = 1;
+    skipGossip.flags = kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(skipGossip) == PlanStepRefusal::None);
     PlanStep skipPull = Step(0, 27, PlanStepKind::Pull);
     skipPull.entries = {62648};
     skipPull.flags = kPlanFlagSkipUnreachable;
@@ -233,8 +300,8 @@ static void TestNormalize()
     CHECK(std::string(PlanStepRowKindName(row)) == "gossip");
 
     // use_on: item `item` used ON game object `entry` at x,y,z (Zul'Farrak's gong 141832 with the Mallet 9240). The
-    // object, the item and the point are required; no flag or param is read, so a set one is refused, not ignored.
-    // Appended at the end of the enum: the ids of the older kinds do not move.
+    // object, the item and the point are required; only the team flags (2/4) are read, so any other flag or a param is
+    // refused, not ignored. Appended at the end of the enum: the ids of the older kinds do not move.
     CHECK(static_cast<int>(PlanStepKind::UseOn) == static_cast<int>(PlanStepKind::Gossip) + 1);
     CHECK(ParsePlanStepKind("use_on") == PlanStepKind::UseOn && std::string(PlanStepKindName(PlanStepKind::UseOn)) == "use_on");
     PlanStep gong = Step(9, 10, PlanStepKind::UseOn, 1650.9f, 1171.9f, 10.9f);
@@ -251,7 +318,12 @@ static void TestNormalize()
     flagged.flags = kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::BadParam);
     flagged.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::None);
+    flagged.flags = kPlanFlagHorde;
+    CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::None);
+    flagged.flags = kPlanFlagAlliance | kPlanFlagGoneIsDone;
     CHECK(NormalizePlanStep(flagged) == PlanStepRefusal::BadParam);
+    flagged.flags = 0;
     PlanStep withParam = gong;
     withParam.param = 1;
     CHECK(NormalizePlanStep(withParam) == PlanStepRefusal::BadParam);
@@ -500,6 +572,32 @@ static void TestPlanListsFailOnTheirOwn()
     bad.Seal();
     const DungeonPlan* u = bad.Find("u");
     CHECK(u && u->ccPriority.size() == 2 && u->killFirst.empty());
+}
+
+// Issue #783: the plan's must-interrupt spell list (`ai_dungeon_plan`.`interrupt_spells`).
+static void TestInterruptSpells()
+{
+    DungeonPlanTable table;
+    CHECK(table.AddPlan("wailing_caverns", 43));
+    std::string ignored;
+    CHECK(!table.SetInterruptSpells("nope", "5187", ignored)); // unknown plan
+    std::string error;
+    CHECK(!table.SetInterruptSpells("wailing_caverns", "5187,x", error)); // dropped by itself
+    CHECK(error.find("interrupt_spells") != std::string::npos);
+    CHECK(table.SetInterruptSpells("wailing_caverns", "5187,700", error));
+    CHECK(error.empty());
+    table.Seal();
+    const DungeonPlan* plan = table.Find("wailing_caverns");
+    CHECK(plan && plan->interruptSpells.size() == 2 && plan->interruptSpells[0] == 5187 &&
+        plan->interruptSpells[1] == 700);
+    std::string sealed;
+    CHECK(!table.SetInterruptSpells("wailing_caverns", "", sealed)); // sealed
+
+    // The column's default '' is no list.
+    DungeonPlanTable bare;
+    CHECK(bare.AddPlan("u", 70) && bare.SetInterruptSpells("u", "", error));
+    bare.Seal();
+    CHECK(bare.Find("u")->interruptSpells.empty());
 }
 
 
@@ -752,7 +850,147 @@ static void TestStandPullFlagOnBossAndPull()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
 }
 
-// ai::kPlanFlagWadeOk (131072): a move, pull or boss row may wade shallow water; any other kind is refused.
+// ai::kPlanFlagNoSkip (262144): a boss row that must not be waived (its death gates a door or an event); any other
+// kind is refused, and so is a row carrying both it and the old skip flag.
+static void TestNoSkipFlagOnBossRowsOnly()
+{
+    CHECK(kPlanFlagNoSkip == 262144);
+    CHECK((kPlanFlagNoSkip & (kPlanFlagProofCreature | kPlanFlagSkipUnreachable | kPlanFlagStandPull | kPlanFlagResetToGossip |
+                              kPlanFlagDeadGossipOk | kPlanFlagEscortNpc | kPlanFlagExact | kPlanFlagNoDefer | kPlanFlagDoneData |
+                              kPlanFlagDoneObject | kPlanFlagAmbush | kPlanFlagWadeOk)) == 0);
+    PlanStep boss = Step(0, 250, PlanStepKind::Boss);
+    boss.entry = 3653;
+    boss.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::None && (boss.flags & kPlanFlagNoSkip));
+    PlanStep wade = Step(0, 251, PlanStepKind::Boss);
+    wade.entry = 3653;
+    wade.flags = kPlanFlagNoSkip | kPlanFlagWadeOk;
+    CHECK(NormalizePlanStep(wade) == PlanStepRefusal::None && wade.flags == (kPlanFlagNoSkip | kPlanFlagWadeOk));
+    PlanStep both = Step(0, 252, PlanStepKind::Boss);
+    both.entry = 3653;
+    both.flags = kPlanFlagNoSkip | kPlanFlagSkipUnreachable;
+    CHECK(NormalizePlanStep(both) == PlanStepRefusal::BadParam);
+    PlanStep pull = Step(0, 253, PlanStepKind::Pull);
+    pull.entries = {3653};
+    pull.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 254, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagNoSkip;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+}
+
+// The loader marks a boss whose own leg reaches a door or object step before the leg's next fight step: his death opens
+// it, so the default waiver must not pass it. A door after the next fight step, in another leg, or with no gate at all
+// leaves the boss waivable; a legacy 4096 is upgraded (both flags on one row is refused).
+static void TestGatedBossesAreNeverWaivedByDefault()
+{
+    auto sealedFlags = [](std::vector<PlanStep> steps) -> std::uint32_t {
+        DungeonPlanTable table;
+        CHECK(table.AddPlan("p", 1));
+        for (PlanStep const& step : steps)
+            CHECK(table.AddStep("p", step) == PlanStepRefusal::None);
+        table.Seal();
+        const DungeonPlan* plan = table.Find("p");
+        return plan && !plan->steps.empty() ? plan->steps[0].flags : 0;
+    };
+    PlanStep boss = Step(0, 1, PlanStepKind::Boss, 1.0f, 2.0f, 3.0f);
+    boss.entry = 3653;
+    PlanStep move = Step(0, 2, PlanStepKind::Move, 4.0f, 5.0f, 6.0f);
+    PlanStep open = Step(0, 3, PlanStepKind::Open, 7.0f, 8.0f, 9.0f);
+    open.entry = 16400;
+    PlanStep wait = Step(0, 4, PlanStepKind::WaitObject, 7.0f, 8.0f, 9.0f);
+    wait.entry = 16400;
+    wait.param = 1;
+    // A door right behind the boss: the loader marks him, so a run that finds him away pauses instead of waiving.
+    CHECK((sealedFlags({boss, move, open}) & kPlanFlagNoSkip));
+    // A wait_object (and a use_on) is a gate too.
+    PlanStep useOn = Step(0, 5, PlanStepKind::UseOn, 7.0f, 8.0f, 9.0f);
+    useOn.entry = 141832;
+    useOn.item = 9240;
+    CHECK((sealedFlags({boss, wait}) & kPlanFlagNoSkip));
+    CHECK((sealedFlags({boss, useOn}) & kPlanFlagNoSkip));
+    // A pack between them: the door is that pack's business, not the boss's; nor is a door in another leg.
+    PlanStep pull = Step(0, 2, PlanStepKind::Pull, 4.0f, 5.0f, 6.0f);
+    pull.entries = {4851};
+    PlanStep door = open;
+    door.seq = 5;
+    CHECK(!(sealedFlags({boss, pull, door}) & kPlanFlagNoSkip));
+    PlanStep otherLegDoor = open;
+    otherLegDoor.leg = 1;
+    otherLegDoor.seq = 1;
+    CHECK(!(sealedFlags({boss, move, otherLegDoor}) & kPlanFlagNoSkip));
+    // A gate the route meets before the boss is not his.
+    PlanStep doorBefore = open;
+    doorBefore.seq = 0;
+    PlanStep laterBoss = boss;
+    laterBoss.seq = 1;
+    CHECK(!(sealedFlags({doorBefore, laterBoss}) & kPlanFlagNoSkip));
+    // A legacy 4096 on a gating boss is upgraded to 262144 (a skipped door boss would block the route).
+    boss.flags = kPlanFlagSkipUnreachable;
+    std::uint32_t const legacy = sealedFlags({boss, move, open});
+    CHECK((legacy & kPlanFlagNoSkip) && !(legacy & kPlanFlagSkipUnreachable));
+    // No gate at all: waivable by default, as the issue wants for a roaming boss.
+    boss.flags = 0;
+    CHECK(!(sealedFlags({boss, move}) & kPlanFlagNoSkip));
+}
+
+// The loader's required-boss list marks a boss by plan and entry, so a plan re-export that moves or renumbers his
+// row cannot drop the never-skip flag (a fresh row has no flag at all). A wrong plan, entry or a sealed table marks
+// nothing.
+static void TestRequiredBossEntryIsNeverWaived()
+{
+    DungeonPlanTable table;
+    CHECK(table.AddPlan("p", 1));
+    PlanStep boss = Step(7, 99, PlanStepKind::Boss, 1.0f, 2.0f, 3.0f);
+    boss.entry = 3654;
+    CHECK(table.AddStep("p", boss) == PlanStepRefusal::None);
+    PlanStep other = Step(0, 1, PlanStepKind::Boss, 4.0f, 5.0f, 6.0f);
+    other.entry = 3653;
+    CHECK(table.AddStep("p", other) == PlanStepRefusal::None);
+    CHECK(!table.MarkBossEntryNoSkip("p", 0));
+    CHECK(!table.MarkBossEntryNoSkip("missing", 3654));
+    CHECK(!table.MarkBossEntryNoSkip("p", 9999));
+    CHECK(table.MarkBossEntryNoSkip("p", 3654));
+    // The other boss of the plan is untouched.
+    table.Seal();
+    const DungeonPlan* plan = table.Find("p");
+    CHECK(plan && plan->steps.size() == 2);
+    CHECK(plan->steps[0].entry == 3653 && !(plan->steps[0].flags & kPlanFlagNoSkip)); // (leg 0 sorts first)
+    CHECK(plan->steps[1].entry == 3654 && (plan->steps[1].flags & kPlanFlagNoSkip));
+    CHECK(!table.MarkBossEntryNoSkip("p", 3654)); // sealed
+}
+
+// ai::kPlanFlagSwimOk (524288): a move, pull or boss row may end in deep water; any other kind is refused. Plan data only.
+static void TestSwimFlagOnRowKinds()
+{
+    CHECK(kPlanFlagSwimOk == 524288);
+    CHECK((kPlanFlagSwimOk & (kPlanFlagWadeOk | kPlanFlagNoSkip | kPlanFlagEscortNpc | kPlanFlagExact | kPlanFlagStandPull)) == 0);
+    PlanStep move = Step(0, 250, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::None && (move.flags & kPlanFlagSwimOk));
+    PlanStep pull = Step(0, 251, PlanStepKind::Pull);
+    pull.entries = {5053};
+    pull.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None && (pull.flags & kPlanFlagSwimOk));
+    PlanStep boss = Step(0, 252, PlanStepKind::Boss);
+    boss.entry = 3654;
+    boss.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::None && (boss.flags & kPlanFlagSwimOk));
+    PlanStep hold = Step(0, 253, PlanStepKind::Hold);
+    hold.entries = {3636};
+    hold.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(hold) == PlanStepRefusal::BadParam);
+    PlanStep gossip = Step(0, 254, PlanStepKind::Gossip, 1.0f, 2.0f, 3.0f);
+    gossip.entry = 3678;
+    gossip.param = 1;
+    gossip.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
+    PlanStep direct = Step(0, 255, PlanStepKind::MoveDirect, 1.0f, 2.0f, 3.0f);
+    direct.flags = kPlanFlagSwimOk;
+    CHECK(NormalizePlanStep(direct) == PlanStepRefusal::BadParam);
+}
+
+
 static void TestWadeFlagOnRowHopsOnly()
 {
     CHECK(kPlanFlagWadeOk == 131072);
@@ -990,9 +1228,29 @@ static void TestPullRowItemIsTheBodiesCeiling()
     CHECK(NormalizePlanStep(move) == PlanStepRefusal::None);
 }
 
+// rest_full (1048576, kPlanFlagRestFull): a `rest` row rests to 95 % health and mana (DungeonRunPolicy.h
+// kFullRestLines) instead of the ordinary end lines; on any other kind it is refused, and a rest row takes no other flag.
+static void TestRestFullFlag()
+{
+    CHECK(kPlanFlagRestFull == 1048576);
+    PlanStep rest = Step(0, 40, PlanStepKind::Rest, -690.0f, 526.0f, -276.4f);
+    rest.flags = kPlanFlagRestFull;
+    CHECK(NormalizePlanStep(rest) == PlanStepRefusal::None && (rest.flags & kPlanFlagRestFull));
+    rest.flags = kPlanFlagAlliance;
+    CHECK(NormalizePlanStep(rest) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 41, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagRestFull;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+    PlanStep pull = Step(0, 42, PlanStepKind::Pull);
+    pull.entries = {7286};
+    pull.flags = kPlanFlagRestFull;
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::BadParam);
+}
+
 int main()
 {
     TestPullRowItemIsTheBodiesCeiling();
+    TestDoorRowsAndTeamFlags();
     TestLegNeedRowsRefused();
     TestNeedsOfLegSorted();
     TestOpenProofRowParses();
@@ -1001,7 +1259,11 @@ int main()
     TestProofCreatureFlagOnlyOnOpenProof();
     TestPlainOpenUnchanged();
     TestStandPullFlagOnBossAndPull();
+    TestNoSkipFlagOnBossRowsOnly();
+    TestGatedBossesAreNeverWaivedByDefault();
+    TestRequiredBossEntryIsNeverWaived();
     TestWadeFlagOnRowHopsOnly();
+    TestSwimFlagOnRowKinds();
     TestResetToGossipFlagOnlyOnUnitsHold();
     TestDeadGossipFlagOnlyOnUnitsHold();
     TestHoldTimeoutCeiling();
@@ -1009,9 +1271,11 @@ int main()
     TestPlanUnits();
     TestPlanUnitsRanks();
     TestPlanListsFailOnTheirOwn();
+    TestInterruptSpells();
     TestKinds();
     TestEntries();
     TestNormalize();
+    TestRestFullFlag();
     TestTable();
     TestStepLabel();
     TestBossEntries();

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include "DB2Stores.h"
 #include "Map.h"
 #include "host/TbCoreGlue.h"
 #include "host/TbUnitHelpers.h"
@@ -37,6 +38,12 @@ LiquidProbe ProbeOnMap(Map* map, float x, float y, float z)
     std::uint32_t const status = static_cast<std::uint32_t>(LiquidStatusCompat(terrain, x, y, z, MAP_ALL_LIQUIDS, &data));
     probe.known = true;
     probe.status = status;
+    probe.typeFlags = static_cast<std::uint32_t>(data.type_flags);
+    probe.entry = data.entry;
+    // A liquid type that names a spell does its damage through it (the core skips its own lava damage then): the swim rule
+    // refuses it whatever its type flag.
+    if (LiquidTypeEntry const* liquid = sLiquidTypeStore.LookupEntry(data.entry))
+        probe.damageSpell = liquid->SpellID != 0;
     probe.level = data.level;
     probe.depthLevel = data.depth_level;
     return probe;
@@ -57,6 +64,21 @@ bool SegmentWadeRefusedOnMap(Map* map, float ax, float ay, float az, float bx, f
     return SegmentWadeRefused(ax, ay, az, bx, by, bz, [map](float x, float y, float z) { return WadePointOnMap(map, x, y, z); });
 }
 
+SwimWay SwimPointOnMap(Map* map, float x, float y, float z)
+{
+    TerrainInfo const* terrain = map ? map->GetTerrain() : nullptr;
+    if (!terrain)
+        return SwimWay::Refused;            // no terrain to ask: refused (do less)
+    LiquidProbe const probe = ProbeOnMap(map, x, y, z);
+    return SwimPointOf(probe.status, probe.level, probe.depthLevel, z, probe.typeFlags, probe.damageSpell);
+}
+
+bool SegmentSwimRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz, SwimState* state)
+{
+    return SegmentSwimRefused(ax, ay, az, bx, by, bz, [map](float x, float y, float z) { return SwimPointOnMap(map, x, y, z); },
+        state);
+}
+
 bool SegmentWadeTraceOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz, WadeSample& out)
 {
     TerrainInfo const* terrain = map ? map->GetTerrain() : nullptr;
@@ -69,7 +91,6 @@ bool SegmentWadeTraceOnMap(Map* map, float ax, float ay, float az, float bx, flo
     float const dx = bx - ax, dy = by - ay, dz = bz - az;
     float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
     std::size_t const steps = length > kSegmentSampleYd ? static_cast<std::size_t>(std::ceil(length / kSegmentSampleYd)) : 1;
-    bool refused = false;
     for (std::size_t i = 0; i <= steps; ++i)
     {
         float const t = static_cast<float>(i) / static_cast<float>(steps);
@@ -78,9 +99,8 @@ bool SegmentWadeTraceOnMap(Map* map, float ax, float ay, float az, float bx, flo
         std::uint32_t const status = static_cast<std::uint32_t>(LiquidStatusCompat(terrain, px, py, pz, MAP_ALL_LIQUIDS, &data));
         WadeWay const way = WadePointOf(status, data.level, data.depth_level, pz, data.type_flags);
         out.Keep(way, status, data.level - data.depth_level, px, py, pz);
-        refused = refused || way == WadeWay::Refused;
     }
-    return refused;
+    return out.prefix.Refused();
 }
 
 bool SegmentRefusedOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz)

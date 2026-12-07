@@ -27,6 +27,7 @@
 
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonInfoPure.h"
+#include "runtime/policy/hire/HireIntroPolicy.h"
 
 #include "TbBotMgr.h"
 
@@ -40,13 +41,18 @@
 #include "Mail.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Map.h"
 #include "Player.h"
+#include "SpellMgr.h"
 #include "Util.h"
 #include "World.h"
 #include "WorldSession.h"
 
+#include "playerbot/AiFactory.h"
+#include "playerbot/ChatHelper.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -74,6 +80,11 @@ constexpr time_t kPendingTimeoutSec = 120;
 constexpr uint32_t kUpdateStepMs = 250;
 constexpr uint32_t kProvisionPerStep = 2;
 
+// The intro prints the pending role through ai::ChatHelper::formatRole, so the
+// two role tables must keep the same bits.
+static_assert(kHireRoleTank == ai::BOT_ROLE_TANK && kHireRoleHealer == ai::BOT_ROLE_HEALER &&
+    kHireRoleDps == ai::BOT_ROLE_DPS, "HireSpecPolicy role bits must match ai::BotRoles");
+
 struct Pending
 {
     ObjectGuid master;
@@ -86,15 +97,27 @@ struct Pending
     uint8_t role = 0;
     int specIndex = -1;
     int specTab = -1;
+    bool roleGiven = false;   // a role word or a raid slot: the role's tree is picked at creation (RoleHireSpecIndex)
     uint8_t gearTier = 0;
     uint8_t level = 1;
+    bool raidSlot = false;
     uint32_t cost = 0;
     ObjectGuid botGuid;
     bool claimed = false;
     bool charged = false;
     bool provisioned = false;
+    bool portalOpened = false;
+    bool loginStarted = false;
+    uint32_t portalElapsedMs = 0;
+    uint32_t portalMapId = 0;
+    float portalX = 0.0f;
+    float portalY = 0.0f;
+    float portalZ = 0.0f;
     time_t started = 0;
 };
+
+constexpr uint32_t kSummonPortalEntry = 179944; // Meeting Stone Summoning Portal
+constexpr uint32_t kSummonPortalDelayMs = 5000;
 
 std::vector<Pending> g_pending;
 uint32_t g_elapsedMs = 0;
@@ -147,23 +170,6 @@ std::string MoneyText(uint32_t copper)
         text += std::to_string(silver) + "s ";
     text += std::to_string(rest) + "c";
     return text;
-}
-
-std::string ClassName(uint8_t classId)
-{
-    ChrClassesEntry const* entry = sChrClassesStore.LookupEntry(classId);
-    if (entry && entry->Name[LOCALE_enUS])
-        return entry->Name[LOCALE_enUS];
-    return "class " + std::to_string(classId);
-}
-
-std::string RoleWord(uint8_t role)
-{
-    if (role == kHireRoleTank)
-        return "tank";
-    if (role == kHireRoleHealer)
-        return "healer";
-    return "damage";
 }
 
 bool CrossFactionHireEnabled()
@@ -236,7 +242,7 @@ void Provision(Player* bot, Pending const& pending)
         }
     }
     bot->SetXP(0);
-    // The forced tab was stored before the login, so the level's own talent sync already spent the
+    // The forced tab (or the role tree) was stored before the login, so the level's own talent sync already spent the
     // points on it; this pass is the idempotent catch-up.
     talents::Sync(bot, "hire");
     std::string const specArg = GearSpecWord(bot->GetClass(), pending.specTab, pending.role);
@@ -258,19 +264,32 @@ void Provision(Player* bot, Pending const& pending)
     // Field kit after the kit and the tier set: a bag slot the gear pass filled is not taken by a stack, and the
     // reagent/potion/food/bandage/thrown grants are the ones the hourly sweep re-runs.
     fieldkit::Stock(bot);
+    bot->SetFullHealth();
+    if (bot->GetMaxPower(POWER_MANA) > 0)
+        bot->SetFullPower(POWER_MANA);
     bot->SaveToDB();
 }
 
+void SendParty(Group* group, Player* speaker, std::string const& text)
+{
+    WorldPackets::Chat::Chat packet;
+    packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, speaker, nullptr, text);
+    group->BroadcastPacket(packet.Write(), true);
+}
+
+// What the hire is: the live spec and its three talent-point counts. The
+// pending entry is dropped as soon as this returns, so the intro posts once.
 void SendIntro(Player* bot, Pending const& pending)
 {
     Group* group = bot->GetGroup();
     if (!group)
         return;
-    std::string text = bot->GetName() + " reporting for duty: " + RoleWord(pending.role) + " " +
-        ClassName(bot->GetClass()) + ", level " + std::to_string(bot->GetLevel()) + ".";
-    WorldPackets::Chat::Chat packet;
-    packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, bot, nullptr, text);
-    group->BroadcastPacket(packet.Write(), true);
+    uint8_t const role = pending.role ? pending.role : DefaultRoleForClass(bot->GetClass());
+    auto const tabs = AiFactory::GetPlayerSpecTabs(bot);
+    SendParty(group, bot, ComposeHireSpecLine(ai::ChatHelper::specName(bot),
+        ai::ChatHelper::formatClass(bot->GetClass()),
+        ai::ChatHelper::formatRole(static_cast<ai::BotRoles>(role)),
+        tabs.at(0), tabs.at(1), tabs.at(2)));
 }
 
 // One step of a mustering hire. True when the entry is finished (joined or aborted).
@@ -316,10 +335,27 @@ bool StepCreate(Pending& pending)
     pending.claimed = true;
     HireLifecycle::Instance().SetGearTier(guid, pending.gearTier);
 
-    // The brain the login builds reads the forced role and spec tab from the store.
+    // The brain the login builds reads the forced role and spec tab from the store; the hire's role is the bot's own (the
+    // lasting role the talent build reads).
     PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, pending.role);
+    PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, pending.role);
     if (pending.specTab >= 0)
         PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, static_cast<int8>(pending.specTab));
+    // A role with no spec: the role's tree, picked by the guid among the class's rows for that role. It is the talent sync's
+    // starting tree, not a forced spec tab: the sync spends into it until a point sits there (whichever sync spends first, the
+    // level-up, the hire's own pass or `.bot talents`), and the kit never reads it, so a later role write (`.tb role`, a run's
+    // named tank, the LFG fill) still moves the kit. The row also names the gear below.
+    else if (pending.roleGiven)
+    {
+        int const row = RoleHireSpecIndex(pending.classId, pending.role, static_cast<uint32_t>(guid.GetCounter()));
+        int const tab = SpecTabForIndex(pending.classId, row);
+        if (tab >= 0)
+        {
+            pending.specIndex = row;
+            pending.specTab = tab;
+            talents::SetRoleTree(guid.GetCounter(), tab);
+        }
+    }
 
     // Charged only now, with the character confirmed and the ledger written.
     if (pending.cost)
@@ -328,17 +364,75 @@ bool StepCreate(Pending& pending)
         hirer->SaveToDB();
         pending.charged = true;
     }
-    std::string const error = BotMgr::Instance().Login(guid, pending.master, false, false, false, true);
-    if (!error.empty())
-    {
-        Abort(pending, error);
-        return true;
-    }
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
+    hirer->GetClosePoint(px, py, pz, 1.5f);
+    float const facing = Position::NormalizeOrientation(std::atan2(hirer->GetPositionY() - py, hirer->GetPositionX() - px));
+    hirer->SummonGameObject(kSummonPortalEntry, Position(px, py, pz, facing),
+        QuaternionData::fromEulerAnglesZYX(facing, 0.0f, 0.0f), Seconds(6), GO_SUMMON_TIMED_DESPAWN);
+    pending.portalOpened = true;
+    pending.portalElapsedMs = 0;
+    pending.portalMapId = hirer->GetMapId();
+    pending.portalX = px;
+    pending.portalY = py;
+    pending.portalZ = pz;
     return false;
 }
 
-bool StepLogin(Pending& pending)
+// A hire appears where it was hired: beside the hirer, whether that is at a recruiter or out in the world (the authors' intent).
+// The character itself is created at its race's start like any new character (BotMgr::CreateCharacter), so it is moved here as
+// soon as it is in the world and in the hirer's party. Without this the hire relied on the open-world catch-up in
+// BotMgr::Think, which on the same continent waits for 10 s out of line of sight; the core's line of sight sees only loaded
+// buildings, never terrain, so a hire made in Dun Morogh for a player in Westfall was "in sight" and walked the whole way.
+// This placement must always happen, so it is a plain core teleport with none of the module's own rules (combat, death,
+// instance entry, cooldown, landing-spot search). True once the bot stands on the hirer's map (the same instance) within
+// 30 yd of it; until then every step sends the teleport again unless one is already under way, because a started teleport can
+// still be turned away on arrival.
+bool PlaceBesideHirer(Player* bot, Player* master, Pending const& pending)
 {
+    if (!bot->IsInWorld() || !master->IsInWorld())
+        return false;
+    if (bot->GetMap() == master->GetMap() && bot->IsWithinDist(master, 30.0f))
+        return true;
+    if (bot->IsBeingTeleported() || master->IsBeingTeleported())
+        return false;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    if (pending.portalOpened && master->GetMapId() == pending.portalMapId
+        && master->GetExactDist2d(pending.portalX, pending.portalY) <= 25.0f)
+    {
+        x = pending.portalX;
+        y = pending.portalY;
+        z = pending.portalZ;
+    }
+    else
+        master->GetClosePoint(x, y, z, bot->GetCombatReach());
+    float const facing = Position::NormalizeOrientation(std::atan2(master->GetPositionY() - y, master->GetPositionX() - x));
+    WorldLocation const landing(master->GetMapId(), x, y, z, facing);
+    bool const started = master->GetMap()->Instanceable()
+        ? bot->TeleportTo(landing, TELE_TO_NONE, master->GetInstanceId())
+        : bot->TeleportTo(landing, TELE_TO_NONE);
+    LogAt("tortoisebots", LOG_LEVEL_INFO, "hire: {} {} beside {} (map {} {:.1f},{:.1f},{:.1f})", bot->GetName(),
+        started ? "teleported" : "refused by the core:", master->GetName(), master->GetMapId(), x, y, z);
+    return false;
+}
+
+bool StepLogin(Pending& pending, uint32_t stepMs)
+{
+    if (!pending.loginStarted)
+    {
+        pending.portalElapsedMs += stepMs;
+        if (pending.portalElapsedMs < kSummonPortalDelayMs)
+            return false;
+        std::string const error = BotMgr::Instance().Login(pending.botGuid, pending.master, false, false, false, true,
+            pending.raidSlot);
+        if (!error.empty())
+        {
+            Abort(pending, error);
+            return true;
+        }
+        pending.loginStarted = true;
+        return false;
+    }
+
     Player* bot = BotMgr::Instance().FindBot(pending.botGuid);
     switch (DecideLoginWait(bot != nullptr, BotMgr::Instance().IsBot(pending.botGuid),
         time(nullptr) - pending.started > kPendingTimeoutSec))
@@ -363,8 +457,18 @@ bool StepLogin(Pending& pending)
     Player* master = ObjectAccessor::FindPlayer(pending.master);
     Group* group = bot->GetGroup();
     bool const grouped = group && master && master->GetGroup() == group;
+    // Placed only once grouped: inside a dungeon the copy belongs to the hirer's party, and the core turns away a bot that
+    // arrives before it joined.
+    bool const beside = grouped && PlaceBesideHirer(bot, master, pending);
+    if (grouped && !beside && time(nullptr) - pending.started <= kPendingTimeoutSec)
+        return false;                 // joined, not beside the hirer yet: teleport (again) on the next step
+    if (grouped && !beside)
+        LogAt("tortoisebots", LOG_LEVEL_ERROR, "hire: {} could not be put beside {} in time; the catch-up takes over",
+            bot->GetName(), master->GetName());
     if (grouped)
     {
+        if (master)
+            bot->SetFacingToObject(master);
         HireLifecycle::Instance().MarkGrouped(pending.botGuid);
         SendIntro(bot, pending);
         return true;
@@ -377,7 +481,7 @@ bool StepLogin(Pending& pending)
     return false;
 }
 
-bool Step(Pending& pending)
+bool Step(Pending& pending, uint32_t stepMs)
 {
     // Creation is not cancellable: the character commit answers on a later tick. A commit that never
     // answers leaves nothing charged; the character, if it lands afterwards, is on a hire account P1
@@ -396,7 +500,7 @@ bool Step(Pending& pending)
         Abort(pending, "it did not arrive in time");
         return true;
     }
-    return pending.claimed ? StepLogin(pending) : StepCreate(pending);
+    return pending.claimed ? StepLogin(pending, stepMs) : StepCreate(pending);
 }
 
 } // namespace
@@ -409,6 +513,27 @@ bool Enabled()
 bool HireAnywhere()
 {
     return sPlayerbotAIConfig.hireAnywhere;
+}
+
+uint32_t HiredOrMustering(Player* hirer)
+{
+    return hirer ? ActiveHires(hirer->GetGUID()) : 0;
+}
+
+uint32_t MusteringNotInGroup(Player* hirer, Group* group)
+{
+    if (!hirer)
+        return 0;
+    uint32_t count = 0;
+    for (Pending const& pending : g_pending)
+    {
+        if (pending.master != hirer->GetGUID())
+            continue;
+        if (group && !pending.botGuid.IsEmpty() && group->IsMember(pending.botGuid))
+            continue;
+        ++count;
+    }
+    return count;
 }
 
 uint32_t QuoteFee(Player* hirer, uint8_t level, uint8_t gearTier)
@@ -505,8 +630,10 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     facts.hireLevel = level;
     facts.activeHires = ActiveHires(hirer->GetGUID());
     facts.maxHires = sPlayerbotAIConfig.hireMaxBotsPerPlayer;
-    facts.groupMembers = group ? group->GetMembersCount() : 0;
-    facts.groupIsRaid = group && group->isRaidGroup();
+    // A raid-slot hire was authorized by a running raid job: the job owns the seat checks and the raid it
+    // joins may already be a raid. Every other hire still sees a full party or a raid as no room.
+    facts.groupMembers = selection.raidSlot ? 0 : (group ? group->GetMembersCount() : 0);
+    facts.groupIsRaid = !selection.raidSlot && group && group->isRaidGroup();
     uint32_t const cost = ChargeableHireFee(QuoteHireFee(FeeConfig(), facts.activeHires, level, tier),
         SecurityOf(hirer), sPlayerbotAIConfig.hireFreeMinSecurity);
     facts.canAfford = hirer->GetMoney() >= cost;
@@ -577,8 +704,10 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     pending.role = role;
     pending.specIndex = selection.specIndex;
     pending.specTab = specTab;
+    pending.roleGiven = selection.roleGiven;
     pending.gearTier = tier;
     pending.level = static_cast<uint8_t>(level);
+    pending.raidSlot = selection.raidSlot;
     pending.cost = cost;
     pending.started = time(nullptr);
     g_pending.push_back(pending);
@@ -600,11 +729,13 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
 
 void Update(uint32_t diff)
 {
+    UpdateRaid(diff);   // accepted raid jobs hire a couple of slots before the mustering pass
     if (g_pending.empty())
         return;
     g_elapsedMs += diff;
     if (g_elapsedMs < kUpdateStepMs)
         return;
+    uint32_t const stepMs = g_elapsedMs;
     g_elapsedMs = 0;
 
     uint32_t finished = 0;
@@ -616,7 +747,7 @@ void Update(uint32_t diff)
             it = g_pending.erase(it);
             continue;
         }
-        if (Step(*it))
+        if (Step(*it, stepMs))
         {
             it = g_pending.erase(it);
             ++finished;

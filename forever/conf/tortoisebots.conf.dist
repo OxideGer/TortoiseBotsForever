@@ -2,11 +2,12 @@
 
 #
 #    TortoiseBots.Enable
-#        Description: Master switch. 0 = the module loads but does nothing and its commands refuse.
-#        Default:     0
+#        Description: Master switch. 1 = the module runs; a fresh install is populated (the pool, the dungeon-finder fill and
+#                     the battleground fill are on by default). 0 = the module loads but does nothing and its commands refuse.
+#        Default:     1
 #
 
-TortoiseBots.Enable = 0
+TortoiseBots.Enable = 1
 
 #
 #    TortoiseBots.Spike.FollowDistance
@@ -360,8 +361,9 @@ TortoiseBots.Dashboard.DataDir = ""
 #
 #    TortoiseBots.Dashboard.ArtDir
 #        Description: The ForeverCore art folder (maps/ and icons/) that tools/observability/scripts/gen_forever_art.py
-#                     wrote (the dashboard's -art-dir). Empty = no client art: the map keeps its plain grid and items keep
-#                     their text names.
+#                     wrote (the dashboard's -art-dir). Empty = the forever-art folder next to worldserver when the build
+#                     installed the generated art there; with neither, no client art: the map keeps its plain grid and
+#                     items keep their text names.
 #        Default:     ""
 #
 
@@ -409,6 +411,31 @@ TortoiseBots.Dashboard.RunSummaryDir = ""
 #
 
 TortoiseBots.Dashboard.Behaviour = 1
+
+#
+#    TortoiseBots.World.BotResurrectionSickness
+#        Description: Whether a bot revived at a spirit healer keeps Resurrection Sickness. Bots run back to
+#                     their body by default and take the healer only when the body is out of reach, lies among
+#                     the mobs that killed them or they keep dying on it; with the sickness on top they went
+#                     back into a fight at a quarter of their stats and died again. 0 removes the sickness
+#                     from a bot right after the healer revives it; players are never affected. 1 keeps it.
+#        Default:     0
+#
+
+TortoiseBots.World.BotResurrectionSickness = 0
+
+#
+#    TortoiseBots.World.AllFlightPaths
+#        Description: A bot knows every flight path its faction can use from login: it boards any flight
+#                     master it reaches and picks a route towards its destination without visiting the
+#                     others first. Guild orders and free travel rely on this. Fares, the money check and
+#                     the faction and classic-continent checks are unchanged, and a player's own
+#                     characters and alts keep the paths they learned themselves. Off, a bot learns a
+#                     flight master only when it talks to one.
+#        Default:     1
+#
+
+TortoiseBots.World.AllFlightPaths = 1
 
 #
 #    TortoiseBots.World.Professions
@@ -605,13 +632,26 @@ TortoiseBots.World.PoolShareMobs.GiveUpSeconds = 600
 #
 #    TortoiseBots.World.CapitalErrands
 #        Description: Allow free bots (`free`) in a capital to occasionally run mailbox, trainer, bank, and AH errands,
-#                     and challenge/accept bot-vs-bot duels in dueling areas (city gates). Also lets a free bot within
+#                     and challenge/accept bot-vs-bot duels in dueling areas (city gates), except while the bot is in a
+#                     player's party or a `.tb run`. Also lets a free bot within
 #                     150 yd of a riding trainer or its race's mount vendor learn riding and buy the mount with its own
 #                     gold (normal at 40, epic at 60); nothing is granted.
 #        Default:     1
 #
 
 TortoiseBots.World.CapitalErrands = 1
+
+#
+#    TortoiseBots.World.IsolatedMapPortalExit
+#        Description: A free bot that has outgrown its zone - or found nothing to do - on a map with no walk, taxi or
+#                     portal link off it walks to a teleport portal on that map (the one that does not land in a town
+#                     hostile to its team, a capital first) and uses it. The real exit is a quest-gated teleport the
+#                     bots do not do yet, so when the object refuses the bot it is moved to the portal's own
+#                     destination. Never owned, hired or grouped bots, never a dungeon, raid or battleground.
+#        Default:     1
+#
+
+TortoiseBots.World.IsolatedMapPortalExit = 1
 
 #
 #    TortoiseBots.World.Downtime
@@ -667,6 +707,10 @@ TortoiseBots.World.GuildMail.AllowMixedGuild = 0
 #                     the guild already has 1000 members or is on the other side), a bot walks out of a guild that
 #                     reaches 1000 members, and the owner's guild management whispers (guild invite/join/leave/
 #                     promote/demote/remove/leader) are answered. Bots never leave a player's guild otherwise.
+#                     It also covers a pool bot that plays for a player and a hire: they answer every invite at
+#                     once, accepting only their master's (a hire: its hirer's, into the hirer's own guild) and
+#                     declining the rest. With 0, none of this runs and a guild invite to any bot but an owned alt
+#                     stays open until the bot logs out.
 #        Default:     1
 #
 
@@ -784,13 +828,14 @@ TortoiseBots.Dashboard.TraceDir = ""
 #
 #    TortoiseBots.Pool.Enable
 #        Description: The bot pool: a set of level-1 characters the module creates itself and logs in as free bots on a schedule.
-#                     Off by default. With the key on but its tables missing, the pool is off and one error line names
-#                     forever/sql/characters/2026_11_20_01_tb_pool.sql. Starts automatically when the world is up if
-#                     TargetOnline > 0; `.tb pool stop` drains and pauses it until `.tb pool start` or the next restart.
-#        Default:     0
+#                     On by default, so a fresh install populates itself. With the key on but its tables missing, the pool is
+#                     off and one error line names forever/sql/characters/2026_11_20_01_tb_pool.sql. Starts automatically
+#                     when the world is up if TargetOnline > 0; `.tb pool stop` drains and pauses it until `.tb pool start`
+#                     or the next restart.
+#        Default:     1
 #
 
-TortoiseBots.Pool.Enable = 0
+TortoiseBots.Pool.Enable = 1
 
 #
 #    TortoiseBots.Pool.CreatePerMinute
@@ -892,10 +937,10 @@ TortoiseBots.Names.Surnames = 1
 #                     sessions first, never a dead or fighting bot.
 #                     0 to 5000.
 #                     `.tb pool population <n|low|high>` changes the target at runtime; `.reload config` puts this value back.
-#        Default:     0
+#        Default:     20 (a fresh install fills this many at startup)
 #
 
-TortoiseBots.Pool.TargetOnline = 0
+TortoiseBots.Pool.TargetOnline = 20
 
 #
 #    TortoiseBots.Pool.LoginsPerMinute
@@ -1044,6 +1089,8 @@ TortoiseBots.Free.MaxPerMap.Raid40 = 40
 #    TortoiseBots.Create.TestAccounts
 #        Description: Accounts besides the pool's own (TBPOOL<nnnn>) that `.tb create <account> <name> <race> <class>` may put a
 #                     character on, comma separated. Any other account is refused. `.tb create` needs the account-create right.
+#                     The same accounts (and the pool) are the only ones whose bots a `.tb run start` may free bag room on by throwing out
+#                     spare green/blue gear; a real player's own alt keeps its gear.
 #        Default:     "" (pool accounts only)
 #
 
@@ -1087,21 +1134,25 @@ TortoiseBots.Run.EnterServerAreaTriggers = 0
 #    TortoiseBots.Bg.Enable
 #        Description: The battleground round: fill a human's WSG/AB queue with pool bots, accept the bots' invitations, take them
 #                     out of a queue that no longer wants them, let them leave a finished match and queue them at the area spirit
-#                     healer after a death. Off by default (a big feature ships behind a toggle); with it off no hook does any
-#                     work and no bot queues or accepts anything by itself.
-#        Default:     0
+#                     healer after a death. On by default, like the pool, so a fresh install can seed a match from its bots; the
+#                     switch still turns the round off, and with it off no hook does any work and no bot queues or accepts anything
+#                     by itself.
+#        Default:     1
 #
 
-TortoiseBots.Bg.Enable = 0
+TortoiseBots.Bg.Enable = 1
 
 #
 #    TortoiseBots.Bg.Maps
-#        Description: The maps this round plays, comma separated: `wsg` (Warsong Gulch, map 489), `ab` (Arathi Basin, map 529) and
-#                     `av` (Alterac Valley, map 30). AV stays off until you add it: it needs 10 players a side, so it is the most
-#                     expensive map for the pool. If the server also runs Karrz's Playerbot module, leave our fill off there
-#                     (Bg.Enable = 0) and let that module run its own AV; two fills queue the same bots against each other. Arenas
-#                     and the random queue are out. A map whose flag stands / node banners, generals or start locations are
-#                     missing in the core's data is off with one error line at boot.
+#        Description: The maps this round plays, comma separated: `wsg` (Warsong Gulch, map 489), `ab` (Arathi Basin, map 529),
+#                     `av` (Alterac Valley, map 30) and `random` (the core's random battleground queue, list 32). AV stays off
+#                     until you add it: it needs 10 players a side, so it is the most expensive map for the pool. Random stays off
+#                     until you add it too, and it is played only while every map the core's random list can pick is listed here
+#                     as well: the core picks the map of a random match, not this round, so one unlisted map would hand the match
+#                     to a map the fill never queued for. `.tb bg status` names the map that keeps random off. If the server also
+#                     runs Karrz's Playerbot module, leave our fill off there (Bg.Enable = 0) and let that module run its own AV;
+#                     two fills queue the same bots against each other. Arenas are out. A map whose flag stands / node banners,
+#                     generals or start locations are missing in the core's data is off with one error line at boot.
 #        Default:     "wsg,ab"
 #
 
@@ -1120,13 +1171,33 @@ TortoiseBots.Bg.FillHumanQueues = 1
 
 #
 #    TortoiseBots.Bg.Autonomous
-#        Description: Bot-only battleground seeding (BG6): bots queue and play with no human in the match. In this round the
-#                     creation veto reads it: with 0 a bracket holding only the module's bots never starts an instance; the seeder
-#                     that keeps such a queue fed is BG6. Keep it 0.
+#        Description: Bot-only battleground seeding: bots queue and play with no human in the match. With 1 and no real player
+#                     waiting in a battleground queue, the module seeds one bracket per map in Bg.Maps on its own: free, ungrouped
+#                     pool bots of the bracket queue on both teams up to the per-side target (the map's minimum plus one; five a
+#                     side per 5 s check), and the bracket is topped up while its match runs, under Bg.AutonomousMaxInstances,
+#                     Bg.MaxInstancesWithBots and Bg.MaxBots. Only a bracket that can field the map's per-side minimum on both
+#                     teams is seeded; a new match must also fit that pair under what Bg.MaxBots still pays for, and a top-up
+#                     goes only into the seats the running match physically has on that faction (players and invitations count).
+#                     A bot this switch queued accepts its invitation without a human and is not dropped as an orphan; a seeded
+#                     queue entry with no invitation yet gives its slot back as soon as a real player waits in a queue. With 0
+#                     only a human's waiting queue is filled and a bracket holding only bots never starts an instance. Off by
+#                     default: a bot-only match costs pool bots that could be in the world.
 #        Default:     0
 #
 
 TortoiseBots.Bg.Autonomous = 0
+
+#
+#    TortoiseBots.Bg.AutonomousMaxInstances
+#        Description: At most this many battleground instances the bot-only seeder runs at once. Always kept strictly below
+#                     Bg.MaxInstancesWithBots, so the last instance slot stays free for a real player's queue: with the default
+#                     instance cap of 2 the seeder runs one bot-only match, and a human who queues meanwhile still gets a
+#                     filled second match. A value at or above Bg.MaxInstancesWithBots is clamped to one below it and one
+#                     warning line says so. 0 turns the seeder's matches off (an instance cap below 2 does the same).
+#        Default:     1
+#
+
+TortoiseBots.Bg.AutonomousMaxInstances = 1
 
 #
 #    TortoiseBots.Bg.MinPlayersPerTeam
@@ -1155,13 +1226,13 @@ TortoiseBots.Bg.Av.MinPlayersPerTeam = 10
 #                     side an enemy has assaulted, otherwise its nearest standing tower), the rest attack in their side's order
 #                     (towers and graveyards, the banners used when the bot reaches them), an even-guid attacker takes Snowfall
 #                     first, a bot that assaulted a node waits beside it until it flips or the capture window passes, and once
-#                     the enemy towers are gone the attackers go for the enemy general. Off by default; at 0 the match is the
-#                     fill's (bots fight and leave) and this layer only clears an objective a switch turned off mid-match left
-#                     behind. Needs `av` in Bg.Maps.
-#        Default:     0
+#                     the enemy towers are gone the attackers go for the enemy general. On by default whenever `av` is in
+#                     Bg.Maps; set it to 0 for plain fights (the fill, the death and the leave only), and this layer clears any
+#                     objective a switch turned off mid-match left behind. Needs `av` in Bg.Maps.
+#        Default:     1
 #
 
-TortoiseBots.Bg.Av.Tactics = 0
+TortoiseBots.Bg.Av.Tactics = 1
 
 #
 #    TortoiseBots.Bg.MaxInstancesWithBots
@@ -1342,7 +1413,8 @@ TortoiseBots.AutoTalentsOnLevel = 1
 #    TortoiseBots.AutoProfessions
 #        Description: Pool bots reaching level 5 automatically learn a class-sensible pair of primary professions plus
 #                     First Aid and Cooking, grow their profession skills and ranks (Apprentice..Artisan) to fit their
-#                     level on login and level-up, and learn eligible Classic trainer recipes.
+#                     level on login and level-up, and learn eligible Classic trainer recipes. A trainer a pool bot
+#                     passes starts only a profession from that pair; a free bot may learn any the trainer offers.
 
 TortoiseBots.AutoProfessions = 1
 #

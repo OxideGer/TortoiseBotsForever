@@ -86,8 +86,10 @@ struct BotFacts
     std::uint64_t groupLeader = 0;
     bool leaderIsBot = false;
     bool inRun = false;
+    bool runOrders = false;    // AiPlayerbot.DungeonRunBotKeysForPlayers: a tactical order may reach a bot in a running run (the run pauses itself)
     std::uint64_t hirer = 0;   // the recorded hirer of a hired companion (HireLifecycle::GetMaster), 0 = not a hire
     bool guildControl = false; // a guild bot the caller claimed, or one of the caller's guild when the caller's rank may edit officer notes
+    bool poolUnowned = false;  // #842: a world pool bot nobody owns: not an alt (`.bot add`), not a hire, not a claimed guild bot
 };
 
 enum class Verdict
@@ -111,8 +113,11 @@ inline Verdict Decide(Caller const& caller, BotFacts const& bot, Tier tier)
         return Verdict::Allowed;                 // nothing is addressed, so no bot rule applies
     if (!bot.isBot)
         return Verdict::NotABot;
-    if (bot.inRun)
-        return Verdict::InRun;                   // every caller, GMs included (`.tb run pause` is the GM's way)
+    // A running dungeon run refuses every caller, GMs included (`.tb run pause` is the GM's way). With AiPlayerbot.DungeonRunBotKeysForPlayers
+    // on (the player bot-key switch), a TACTICAL order is let through instead and the run sees it as an outside order and pauses itself;
+    // owner verbs stay refused.
+    if (bot.inRun && !(bot.runOrders && tier == Tier::Tactical))
+        return Verdict::InRun;
     if (caller.gm)
         return Verdict::Allowed;
     // The bot's own Battle.net account. Account 0 is "unknown", never a match between two characters without one.
@@ -148,6 +153,43 @@ inline Verdict DecideOwnerOrHirer(Caller const& caller, BotFacts const& bot)
     if (bot.isBot && !bot.inRun && OwnsBot(caller, bot))
         return Verdict::Allowed;
     return Decide(caller, bot, Tier::Owner);
+}
+
+// `.bot summon` only (#842): who is "in your own party". Outside a raid, your party; in a raid, your own subgroup of it (the five the
+// game shows as your party), never the whole raid: a raider in another subgroup is not in your party.
+inline bool InCallersOwnParty(bool sameGroup, bool groupIsRaid, bool sameSubgroup)
+{
+    return sameGroup && (!groupIsRaid || sameSubgroup);
+}
+
+// `.bot summon` only (#842): the owner-or-hirer rule (owner, hirer, guild bot controller, GM; a running run refuses everyone), plus a
+// world pool bot nobody owns (BotFacts::poolUnowned, and no hirer) in the caller's own party (InCallersOwnParty) that has no master or
+// is bound to the caller: a pool bot another player invited (bound as its master) is that player's companion. Another player's alt, hire
+// or invited bot is never reached through the party. `ownRights` is the owner-or-hirer answer alone: only it opens the summon's owner
+// dials (raise a dead bot, summon in combat, repair: SummonDialsFor), the rights `.bot revive` asks for too.
+struct SummonRight
+{
+    Verdict verdict = Verdict::NotYours;
+    bool ownRights = false;
+};
+
+inline SummonRight DecideSummon(Caller const& caller, BotFacts const& bot, bool inCallersParty)
+{
+    SummonRight right;
+    right.verdict = DecideOwnerOrHirer(caller, bot);
+    right.ownRights = right.verdict == Verdict::Allowed;
+    if (right.verdict == Verdict::NotYours && inCallersParty && bot.poolUnowned && bot.hirer == 0 &&
+        (bot.master == 0 || bot.master == caller.guid))
+        right.verdict = Verdict::Allowed;
+    return right;
+}
+
+// `.bot summon`'s wait (#842): one stamp per caller and bot, so one player's summon never spends another's wait. The caller is its
+// Battle.net account (every character of one account shares the wait), or its character guid when the account is unknown (0); the two
+// never collide (the top bit marks an account).
+inline std::uint64_t SummonStampCaller(Caller const& caller)
+{
+    return caller.account != 0 ? ((std::uint64_t(1) << 63) | caller.account) : caller.guid;
 }
 
 // The owner tier of the chat words (R5 fix, ADR 0005: ownership is the Battle.net account). The legacy whisper gate

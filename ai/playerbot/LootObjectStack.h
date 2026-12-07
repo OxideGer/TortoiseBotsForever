@@ -20,12 +20,17 @@ namespace ai
 
     public:
         bool IsEmpty() { return !guid; }
-        bool IsLootPossible(Player* bot);
+        // why (optional): the condition that refused, a short constant ("bags-full", "not-for-quest", "in-use"...).
+        bool IsLootPossible(Player* bot, char const** why = nullptr);
 
         // True when a game object's loot holds a resolved roll this bot won and the core
         // kept on it (LootItem::rollWinnerGUID). Static because the open path asks the
         // question from the raw object, the same object Refresh classifies.
         static bool HoldsWonLoot(Player* bot, GameObject* go);
+
+        // #940: an activated chest an explicit order may reopen (ai::AllowReopenOrderedChest): loot this bot may take is
+        // left in it (an item for it or gold) and no other player on the map has its window open.
+        static bool ReopenableByOrder(Player* bot, GameObject* go, bool playerOrder);
 
         // True when the bot stands inside the server's own loot range of this object (see the
         // implementation): creatures use the 3D Player::GetMaxLootDistance rule, game objects

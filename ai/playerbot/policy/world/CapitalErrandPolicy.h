@@ -27,6 +27,8 @@ inline constexpr uint64_t kMountCooldownMs = 120000;
 inline constexpr uint32_t kBankFreeSlotsThreshold = 6;
 
 inline constexpr uint64_t kDuelCooldownMs = 120000;
+// A duel between two bots ends after this long (seconds); see RespondToDuel.
+inline constexpr long long kBotDuelMaxSecs = 120;
 inline constexpr uint64_t kDuelScanIntervalMs = 5000;
 
 inline bool IsCapitalZoneId(uint32_t zoneId)
@@ -72,6 +74,9 @@ struct CapitalErrandInput
     bool isMoving = false;
     bool isCasting = false;
     bool inDuel = false;
+    // The travel chooser owns the bot's movement while it prepares, walks or works a destination: the host errand must
+    // not start a second trip to the same mailbox, banker, auctioneer, trainer or mount vendor (issue #583).
+    bool travelTargetActive = false;
     bool inCapital = false;
     bool auctionEnabled = false;
     uint32_t unreadMailCount = 0;
@@ -92,7 +97,7 @@ struct CapitalErrandInput
 inline CapitalErrandKind PickCapitalErrand(CapitalErrandInput const& in)
 {
     if (!in.isFreeBot || in.hasActiveOrder || !in.isAlive || in.inCombat ||
-        in.isMoving || in.isCasting || in.inDuel)
+        in.isMoving || in.isCasting || in.inDuel || in.travelTargetActive)
         return CapitalErrandKind::None;
 
     if (in.nowMs < in.nextGlobalTryMs)
@@ -211,6 +216,23 @@ inline bool ShouldAcceptBotDuel(
 {
     return botAlive && !botInCombat && botLevel >= minDuelLevel &&
            (challengerIsMaster || botHealthPct >= 90);
+}
+
+// Bots that belong to a player's setup keep out of bot-vs-bot duels: one grouped with a real player, one commanded by a real player
+// (its master), or one driven by a `.tb run`. Such a bot neither challenges another bot nor accepts a bot's challenge, so a test party
+// being geared or lined up cannot be pulled into a duel (the equips read as in-combat and the setup stalls). A real player may still
+// challenge the bot. A free world bot with none of the three keeps the duel flavour.
+inline bool BotsMayDuel(bool groupedWithRealPlayer, bool commandedByRealPlayer, bool inRun)
+{
+    return !(groupedWithRealPlayer || commandedByRealPlayer || inRun);
+}
+
+// #932: two bots of one group (a `.tb party`, bot-led or not, with no real player in it) never duel each other, whatever their accounts
+// or masters: #797's rule above saw no real player there and let the duel start. Two bots in different groups keep #797's rule for each
+// of them (both must pass BotsMayDuel).
+inline bool BotPairMayDuel(bool sameGroup, bool firstMayDuel, bool secondMayDuel)
+{
+    return !sameGroup && firstMayDuel && secondMayDuel;
 }
 
 } // namespace world

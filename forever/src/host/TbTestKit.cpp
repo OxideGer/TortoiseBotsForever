@@ -5,11 +5,13 @@
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbItemTemplateHelpers.h"
+#include "host/TbLootHelpers.h"
 #include "host/cmd/TbReplacePure.h"
 #include "host/cmd/TbStartOutfit.h"
 #include "host/cmd/TbTestTargetPure.h"
 #include "runtime/ReplacedGear.h"
 
+#include "Bag.h"
 #include "DB2Stores.h"
 #include "Chat.h"
 #include "Item.h"
@@ -168,6 +170,41 @@ std::vector<replace::ActiveObjective> ActiveItemObjectives(Player* player)
                 objectives.push_back({int(objective.Type), objective.ObjectID});
     }
     return objectives;
+}
+
+// An instance of `entry` the character wears: an equipment or profession slot (ItemSearchLocation::Equipment) or an equipped bag / the
+// reagent bag (bag 0 slots 30..34). A worn bag is not a bag stack, so the bag-copy rule never sees it; the id form must not create a
+// second one either.
+Item* WornCopy(Player* bot, uint32 entry)
+{
+    if (Item* worn = bot->GetItemByEntry(entry, ItemSearchLocation::Equipment))
+        return worn;
+    for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < REAGENT_BAG_SLOT_END; ++slot)
+        if (Item* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            if (worn->GetEntry() == entry)
+                return worn;
+    return nullptr;
+}
+
+// The bag instance of `entry` the id form wears, chosen by the pure rule target::FindBagCopy over the instances the character holds: the
+// backpack, the worn bags and the reagent bag, never an equipped, banked, keyring or child-equipment piece.
+Item* BagCopy(Player* bot, uint32 entry)
+{
+    uint8 const backpackSlots = uint8(bot->GetInventorySlotCount());
+    std::vector<Item*> items;
+    std::vector<target::HeldItem> held;
+    auto visit = [&](Item* item)
+    {
+        if (item->GetEntry() != entry)
+            return ItemSearchCallbackResult::Continue;
+        items.push_back(item);
+        held.push_back({item->GetEntry(), item->GetBagSlot(), item->GetSlot(), item->IsInTrade()});
+        return ItemSearchCallbackResult::Continue;
+    };
+    bot->ForEachItem(ItemSearchLocation::Inventory, visit);
+    bot->ForEachItem(ItemSearchLocation::ReagentBank, visit);
+    int const chosen = target::FindBagCopy(held, entry, backpackSlots);
+    return chosen >= 0 ? items[size_t(chosen)] : nullptr;
 }
 }
 
@@ -387,6 +424,8 @@ bool EquipBagInstance(ChatHandler* handler, Words const& args, Player* bot, size
                 answer.notes += ';';
             answer.notes += "displaced-outside-the-bags";
         }
+        else
+            tbhost::loot::NoteBagItem(bot, pieceGuid);   // the swap put it in the bags, not a pickup: no item push, no equip upgrades
         return true;
     };
     if (!locate(displacedGuid, answer.displaced))
@@ -408,12 +447,15 @@ bool EquipBagInstance(ChatHandler* handler, Words const& args, Player* bot, size
 }
 
 // ---- `.tb equip <bot> <item id> [replace] [#token]` ----
-// The core's own checks and calls: Player::CanEquipNewItem (Player.h:1604: class, level, skill, slot, two-hand rules, combat, stun) with swap = true,
-// so a worn piece does not make the item read as unwearable, then Player::EquipNewItem (:1621) into the free slot it found. When every slot of the
-// item's type is taken, the item goes to the bags and the core's own swap (Player::SwapItem, the call of a client's equip click) puts it on and the
-// worn piece into the bags. With `replace` a displaced piece the equipment makes disposable (start-outfit gear, or poor quality) is destroyed
-// instead of kept, only a single item (a stack stays in the bags, named in `note`), found again by GUID after the swap, only once the incoming piece
-// is confirmed in the slot; a quest item is never destroyed (TbReplacePure.h). The log line names a destroy and the record lists it.
+// The item the character already owns: a copy it wears is left alone (`note=already-worn`), except a ring or trinket whose other slot is
+// free (the second copy goes there), a copy in the bags is worn from there through the core's own calls (Player::CanEquipItem with swap = true
+// names the slot, Player::SwapItem is the call of a client's equip click and moves the piece it displaces into the bags), and only a character
+// that owns neither creates one (Player::CanEquipNewItem with swap = true, so a worn piece does not make the item read as unwearable, then
+// Player::EquipNewItem into a free slot; when every slot of the item's type is taken the created item goes to the bags and Player::SwapItem
+// puts it on). A two-hander releases the off hand and asks the core again, both for a created instance and for a bag copy. With `replace` a
+// displaced piece the equipment makes disposable (start-outfit gear, or poor quality) is destroyed instead of kept, only a single item (a stack
+// stays in the bags, named in `note`), found again by GUID after the swap, only once the incoming piece is confirmed in the slot; a quest item
+// is never destroyed (TbReplacePure.h). The log line names a destroy and the record lists it.
 
 bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
@@ -477,58 +519,166 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return true;
     }
 
-    // The core's own check, told that a worn piece does not stand in the way (swap = true, the same check `.tb itemscan` makes): it names the
-    // slot the item goes to (a free one first when its type has several) and the real refusal (class, level, skill, combat). With swap = false
-    // the core answers a taken single slot with EQUIP_ERR_NOT_EQUIPPABLE, not EQUIP_ERR_NO_SLOT_AVAILABLE: FindEquipSlot finds no free slot
-    // before CanEquipItem reaches its NO_SLOT_AVAILABLE branch, so every piece the character already wears in that slot read as unwearable.
-    uint16 dest = 0;
-    InventoryResult result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
-    if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON)
+    // What the character already owns decides how the id form works: a worn copy is left alone (the item is already on), a bag copy is
+    // worn from its bag slot (the core's swap, never a new instance), and only a character that owns neither creates one. Creating a
+    // second copy is what left `.tb additem`'s item in the bags after every `.tb equip` (#788).
+    Item* const wornCopy = WornCopy(bot, item);
+    Item* const bagged = BagCopy(bot, item);
+    // A ring or a trinket has two slots of its type: with one copy worn, the empty pair may still take a second one. The core's own free-slot
+    // answer decides (swap = false names a free slot; EQUIP_ERR_NOT_EQUIPPABLE when none is left), and it probes the copy the command would
+    // actually wear: a hypothetical new instance would count against the ownership limit that this very bag copy does not (one worn, one in
+    // the bags, limit two). A unique item or a full pair stays worn.
+    bool secondSlotFree = false;
+    if (wornCopy && (proto->GetInventoryType() == INVTYPE_FINGER || proto->GetInventoryType() == INVTYPE_TRINKET))
     {
-        // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it
-        // is released first (bags, then mailbox) and the check retried, as `.tb gear set` does.
-        if (Item* off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND))
-            ReleaseReplacedItem(bot, off);
-        result = bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        uint16 dest = 0;
+        InventoryResult const probe = bagged ? bot->CanEquipItem(NULL_SLOT, dest, bagged, false)
+                                             : bot->CanEquipNewItem(NULL_SLOT, dest, item, false);
+        secondSlotFree = probe == EQUIP_ERR_OK;
     }
+    target::EquipSource const source = target::ChooseEquipSource(wornCopy != nullptr, bagged ? 0 : -1, secondSlotFree);
+    if (source == target::EquipSource::AlreadyWorn)
+    {
+        say("equipped", "", int(wornCopy->GetSlot()), -1, "already-worn");
+        return true;
+    }
+    uint16 const offhandPos = (uint16(INVENTORY_SLOT_BAG_0) << 8) | EQUIPMENT_SLOT_OFFHAND;
+    uint16 const mainhandPos = (uint16(INVENTORY_SLOT_BAG_0) << 8) | EQUIPMENT_SLOT_MAINHAND;
+    // The piece the swap takes off the main hand must pass the core's own unequip gate and still fit in the bags, with the slot the incoming
+    // piece leaves counted free. Both are checked before an off hand leaves the body, so a swap the core would refuse does not move gear.
+    auto const mainhandFits = [&](Item* incoming)
+    {
+        Item* const displaced = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND);
+        if (!displaced)
+            return InventoryResult(EQUIP_ERR_OK);
+        InventoryResult const unequip = bot->CanUnequipItem(mainhandPos, true);
+        if (unequip != EQUIP_ERR_OK)
+            return unequip;
+        ItemPosCountVec room;
+        return bot->CanStoreItem(incoming->GetBagSlot(), incoming->GetSlot(), room, displaced, true);
+    };
+    // A main-hand two-hander makes the core reserve bag space for the off hand it displaces; that off hand is part of this swap, so it is
+    // moved first (bags, then mailbox, never destroyed: only `replace`, after the swap, may destroy a displaced piece) and the check retried.
+    // The bag copy needs the retry as much as a created instance: with full bags, CanEquipItem's two-hand branch answers EQUIP_ERR_CANT_SWAP
+    // for the worn off hand's missing room.
+    auto const checkEquip = [&](Item* piece, uint16& dest)
+    {
+        InventoryResult result = piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
+                                       : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+        if (result != EQUIP_ERR_CANT_SWAP || proto->GetInventoryType() != INVTYPE_2HWEAPON)
+            return result;
+        Item* const off = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+        // Only the off hand's missing bag room is this swap's to solve: a refusal of the core's own unequip gate (combat, arena, charm) or a
+        // dead character leaves the pair alone instead of taking the off hand off the body for a swap that cannot happen.
+        if (!off || !bot->IsAlive() || bot->CanUnequipItem(offhandPos, false) != EQUIP_ERR_OK)
+            return result;
+        // A created instance has no bag slot yet: the create path stages it and calls back in before the off hand may move. A bag copy knows
+        // the slot it leaves, so the main-hand piece is preflighted with that room counted.
+        if (!piece && bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+            return result;
+        if (piece)
+        {
+            InventoryResult const fits = mainhandFits(piece);
+            if (fits != EQUIP_ERR_OK)
+                return fits;
+        }
+        KeepReplacedItem(bot, off);
+        return piece ? bot->CanEquipItem(NULL_SLOT, dest, piece, true)
+                     : bot->CanEquipNewItem(NULL_SLOT, dest, item, true);
+    };
+    // Remembered before the check: the retry above can release the off hand before the swap, and the swap itself can move it. The record's
+    // bookkeeping (item-push memo, host-moved set, `replace`) then still knows which piece left the body.
+    Item const* const offhandBefore = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+    ObjectGuid const offhandBeforeGuid = offhandBefore ? offhandBefore->GetGUID() : ObjectGuid::Empty;
+    Item* fresh = source == target::EquipSource::BagCopy ? bagged : nullptr;
+    if (!fresh)
+    {
+        // The core's own check, told that a worn piece does not stand in the way (swap = true, the same check `.tb itemscan` makes): it names
+        // the slot the item goes to (a free one first when its type has several) and the real refusal (class, level, skill, combat). With
+        // swap = false the core answers a taken single slot with EQUIP_ERR_NOT_EQUIPPABLE, not EQUIP_ERR_NO_SLOT_AVAILABLE: FindEquipSlot
+        // finds no free slot before CanEquipItem reaches its NO_SLOT_AVAILABLE branch, so every piece the character already wears in that slot
+        // read as unwearable.
+        uint16 dest = 0;
+        InventoryResult result = checkEquip(nullptr, dest);
+        bool const offhandWorn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND) != nullptr;
+        bool const mainhandTaken = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND) != nullptr;
+        if (result == EQUIP_ERR_CANT_SWAP && proto->GetInventoryType() == INVTYPE_2HWEAPON && offhandWorn && mainhandTaken)
+        {
+            // The off hand has no room and the main hand is taken: the core's gates are checked first (nothing is created for a swap the
+            // pair refuses), then the new piece is staged in the backpack, so a full backpack refuses before the off hand leaves the body.
+            // Last the displaced piece is preflighted, and only then does the off hand move. The final check below wears the staged piece
+            // through the core's own swap.
+            InventoryResult gate = !bot->IsAlive() ? EQUIP_ERR_PLAYER_DEAD : bot->CanUnequipItem(offhandPos, false);
+            if (gate == EQUIP_ERR_OK && bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
+                gate = bot->CanUnequipItem(mainhandPos, true);
+            if (gate != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(gate), -1, int(gate));
+                return true;
+            }
+            if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
+            {
+                say("refused", "bags-full");
+                return true;
+            }
+            fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
+            if (!fresh)
+            {
+                say("refused", "item-not-in-bags", -1, -1, "item left in bags");
+                return true;
+            }
+            InventoryResult const fits = mainhandFits(fresh);
+            if (fits != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(fits), -1, int(fits), "item left in bags");
+                return true;
+            }
+            KeepReplacedItem(bot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND));
+        }
+        else
+        {
+            if (result != EQUIP_ERR_OK)
+            {
+                say("refused", ResultName(result), -1, int(result));
+                return true;
+            }
+            uint8 const slot = uint8(dest & 255);
+            if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            {
+                Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
+                if (worn)
+                    say("equipped", "", int(slot));
+                else
+                    say("refused", "core-returned-no-item");
+                return true;
+            }
+            // The slot is taken: the new item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and
+            // the worn piece into the bags.
+            if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
+            {
+                say("refused", "bags-full");
+                return true;
+            }
+            fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
+            if (!fresh)
+            {
+                say("refused", "item-not-in-bags", -1, -1, "item left in bags");
+                return true;
+            }
+        }
+    }
+    uint16 swapDest = 0;
+    InventoryResult result = checkEquip(fresh, swapDest);
     if (result != EQUIP_ERR_OK)
     {
-        say("refused", ResultName(result), -1, int(result));
+        say("refused", ResultName(result), -1, int(result), "item left in bags");
         return true;
     }
-    uint8 const slot = uint8(dest & 255);
-    if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-    {
-        Item* worn = bot->EquipNewItem(dest, item, ItemContext::NONE, true);
-        if (worn)
-            say("equipped", "", int(slot));
-        else
-            say("refused", "core-returned-no-item");
-        return true;
-    }
-    // The slot is taken: the item goes to the bags and the core's own swap (the call of a client's equip click) puts it on and the worn piece
-    // into the bags.
-    if (!bot->StoreNewItemInBestSlots(item, 1, ItemContext::NONE))
-    {
-        say("refused", "bags-full");
-        return true;
-    }
-    Item* fresh = bot->GetItemByEntry(item, ItemSearchLocation::Inventory);
-    uint16 swapDest = 0;
-    if (!fresh || (result = bot->CanEquipItem(NULL_SLOT, swapDest, fresh, true)) != EQUIP_ERR_OK)
-    {
-        say("refused", fresh ? ResultName(result) : std::string("item-not-in-bags"), -1, -1, "item left in bags");
-        return true;
-    }
-    // The pieces the swap will take off the body: the one in the named slot and, for a two-hander, the offhand (SwapItem's
-    // AutoUnequipOffhandIfNeed puts it in the bags). Only their GUIDs are kept: SwapItem stores the old piece with StoreItem, which merges a
-    // stackable piece into an equal stack in the bags and frees the moved Item, so a raw Item* would dangle. They are re-resolved after the swap.
+    // The piece the swap will take off the destination slot. Only its GUID is kept: SwapItem stores the old piece with StoreItem, which merges
+    // a stackable piece into an equal stack in the bags and frees the moved Item, so a raw Item* would dangle. It is re-resolved after the swap.
+    // The off hand was remembered before the check (above): the swap, or the two-hander retry, moves it.
     Item const* const displacedItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, uint8(swapDest & 255));
     ObjectGuid const displacedGuid = displacedItem ? displacedItem->GetGUID() : ObjectGuid::Empty;
-    Item const* const displacedOffItem = ((swapDest & 255) == EQUIPMENT_SLOT_MAINHAND && proto->GetInventoryType() == INVTYPE_2HWEAPON)
-        ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND)
-        : nullptr;
-    ObjectGuid const displacedOffGuid = displacedOffItem ? displacedOffItem->GetGUID() : ObjectGuid::Empty;
     Player* const sender = SenderPlayer(handler);
     bool const mayDestroy = replace && replace::MayDestroyReplacedItem(IsHostBot(bot),
         !handler->GetSession() || handler->GetSession()->GetSecurity() >= SEC_GAMEMASTER, sender && (sender == bot));
@@ -537,6 +687,10 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     bool const equipped = worn && worn->GetEntry() == item;
     if (equipped)
     {
+        // The pieces the swap took off the body are the host's own move, not a pickup: without this the poll announces one and the bot's
+        // AI runs equip upgrades on the piece it was just wearing.
+        tbhost::loot::NoteBagItem(bot, displacedGuid);
+        tbhost::loot::NoteBagItem(bot, offhandBeforeGuid);
         std::vector<replace::ActiveObjective> const activeItems = ActiveItemObjectives(bot);
         std::vector<DestroyedPiece> destroyed;
         std::string kept;   // a disposable stack that was left in the bags, named in the record
@@ -580,7 +734,7 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             bot->DestroyItem(piece->GetBagSlot(), piece->GetSlot(), true);
         };
         dropIfDisposable(displacedGuid);
-        dropIfDisposable(displacedOffGuid);
+        dropIfDisposable(offhandBeforeGuid);
         say("equipped", "", int(swapDest & 255), -1, kept.empty() ? nullptr : kept.c_str(), true, &destroyed);
     }
     else
@@ -588,15 +742,23 @@ bool HandleEquip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     return true;
 }
 
-// ---- `.tb removeitem [<character>] <item id> [count] [#token]` ----
-// The inverse of `.tb additem`: takes up to `count` (no count = all) of the item out of the target's BAGS (backpack, the worn bags and the reagent bag),
-// through the core's Item*-based Player::DestroyItemCount(Item*, uint32&, bool) (Player.h:1679: quest bookkeeping included). The stacks are collected
-// first, by the pure rule target::IsBagStack (never equipped, bank, keyring, child-equipment, the worn bags themselves, nor a stack in an open trade), and
-// only those Items are destroyed, so nothing outside the bags can be touched (the core's entry-based DestroyItemCount sweeps equipment and bank too).
-// Only the item named is touched, so a quest item goes only when it is the one asked for. One record `removeitem bot=.. item=<id> removed=<n> left=<n>`
-// (left = what the bags hold AFTER the removal, read again, not computed; an open-trade stack is still in its bag slot, so it counts in left but not in
-// removed); errors are typed: missing-bot / no-such-player / not-a-bot / no-character /
-// engine-not-built / missing-argument / bad-id / unknown-item / unexpected-argument.
+// ---- `.tb removeitem [<character>] <item id> [count] | guid <guid> [#token]` ----
+// The inverse of `.tb additem`, in two forms. The id form takes up to `count` (no count = all) of the item out of the target's BAGS (backpack,
+// the worn bags and the reagent bag), through the core's Item*-based Player::DestroyItemCount(Item*, uint32&, bool) (Player.h:1679: quest
+// bookkeeping included). The stacks are collected first, by the pure rule target::IsBagStack (never equipped, bank, keyring, child-equipment,
+// the worn bags themselves, nor a stack in an open trade), and only those Items are destroyed, so nothing outside the bags can be touched (the
+// core's entry-based DestroyItemCount sweeps equipment and bank too).
+// The guid form always names its character (a leading `guid` is a character name, never the sender keyword) and destroys exactly that instance,
+// wherever it lies: worn (equipment slots 0..18, pure rule target::IsWornSlot) or in the bags (IsBagStack), through
+// Player::DestroyItem(bag, slot, true), so the bot's own re-equip cannot race it (a wearer that would put the piece back has nothing to put
+// back). An instance in the bank, the keyring, child equipment or an open trade is refused, and so is one the core protects from a player's own
+// destroy (ITEM_FLAG_NO_USER_DESTROY); a worn piece keeps the core's unequip gate too (Player::CanUnequipItem, as `.tb unequip` does), and only
+// the bag step is skipped.
+// Only the item named is touched, so a quest item goes only when it is the one asked for. One record `removeitem bot=.. [guid=<low part>]
+// item=<id> removed=<n> left=<n> [from=worn|bags]` (left = what the bags hold AFTER the removal, read again, not computed; an open-trade stack
+// is still in its bag slot, so it counts in left but not in removed); errors are typed: missing-bot / no-such-player / not-a-bot / no-character /
+// engine-not-built / missing-argument / bad-id / bad-guid / no-such-item / not-held / in-trade / protected / cannot-unequip / unknown-item /
+// unexpected-argument.
 // Persistence: like the core's own `.additem` (cs_misc.cpp HandleAddItemCommandHelper, which calls no save), the change is written by the next
 // autosave or logout (DestroyItem marks the row removed); this test kit does not force a save, a crash before then brings the item back.
 
@@ -604,6 +766,7 @@ static_assert(target::kBagZero == INVENTORY_SLOT_BAG_0, "bag-stack rule: bag 0")
 static_assert(target::kBagStart == INVENTORY_SLOT_BAG_START, "bag-stack rule: first worn bag");
 static_assert(target::kReagentBagEnd == REAGENT_BAG_SLOT_END, "bag-stack rule: end of the reagent bag");
 static_assert(target::kBackpackStart == INVENTORY_SLOT_ITEM_START, "bag-stack rule: backpack start");
+static_assert(target::kEquipmentSlotEnd == EQUIPMENT_SLOT_END, "worn-slot rule: equipment slot end");
 
 bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
@@ -615,17 +778,38 @@ bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (!bot)
         return false;
     if (args.w.size() <= start)
-        return Fail(handler, args, "removeitem", "missing-argument", ".tb removeitem <character> <item id> [count]");
+        return Fail(handler, args, "removeitem", "missing-argument", ".tb removeitem <character> <item id> [count] | guid <guid>");
+    // Two forms. `guid <g>` names one instance (worn or in the bags); `<item id> [count]` names an entry and takes its bag stacks.
+    // The guid form names its character: `guid` is read only after a name was resolved, so a character named Guid keeps meaning itself
+    // (`.tb removeitem Guid 12345` is the bot Guid's item 12345, as before this form existed).
+    bool const byGuid = Lower(args.w[start]) == "guid";
     uint32 item = 0;
-    if (!ParseId(args.w[start], item))
-        return Fail(handler, args, "removeitem", "bad-id", args.w[start]);
     uint32 requested = 0;
-    if (args.w.size() > start + 1 && !ParseId(args.w[start + 1], requested))
-        return Fail(handler, args, "removeitem", "bad-id", args.w[start + 1]);
-    if (args.w.size() > start + 2)
-        return Fail(handler, args, "removeitem", "unexpected-argument", args.w[start + 2]);
-    if (!sObjectMgr->GetItemTemplate(item))
-        return Fail(handler, args, "removeitem", "unknown-item", args.w[start]);
+    ObjectGuid guid;
+    if (byGuid)
+    {
+        if (args.w.size() <= start + 1)
+            return Fail(handler, args, "removeitem", "missing-argument", ".tb removeitem <character> guid <item guid>");
+        if (args.w.size() > start + 2)
+            return Fail(handler, args, "removeitem", "unexpected-argument", args.w[start + 2]);
+        std::string const& word = args.w[start + 1];
+        uint64 counter = 0;
+        if (target::ParseGuidCounterWord(word, counter))
+            guid = ObjectGuid::Create<HighGuid::Item>(counter);
+        else if (!ParseGuidText(word, guid) || !guid.IsItem())
+            return Fail(handler, args, "removeitem", "bad-guid", word);
+    }
+    else
+    {
+        if (!ParseId(args.w[start], item))
+            return Fail(handler, args, "removeitem", "bad-id", args.w[start]);
+        if (args.w.size() > start + 1 && !ParseId(args.w[start + 1], requested))
+            return Fail(handler, args, "removeitem", "bad-id", args.w[start + 1]);
+        if (args.w.size() > start + 2)
+            return Fail(handler, args, "removeitem", "unexpected-argument", args.w[start + 2]);
+        if (!sObjectMgr->GetItemTemplate(item))
+            return Fail(handler, args, "removeitem", "unknown-item", args.w[start]);
+    }
 
     // The exact stacks in the bags (pure rule target::IsBagStack). ForEachItem(Inventory) walks the backpack and the worn bags' contents, the
     // ReagentBank location walks the reagent bag's; the rule drops everything else it also returns (equipped bags, keyring slots).
@@ -651,6 +835,46 @@ bool HandleRemoveItem(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             sum += it->GetCount();
         return sum;
     };
+
+    if (byGuid)
+    {
+        Item* const held = bot->GetItemByGuid(guid);
+        if (!held)
+            return Fail(handler, args, "removeitem", "no-such-item", args.w[start + 1]);
+        // The core protects a few items from a player's own destroy (the client's destroy handler refuses ITEM_FLAG_NO_USER_DESTROY);
+        // the test kit keeps that rule for an instance it names, worn or bagged.
+        ItemTemplate const* const heldProto = held->GetTemplate();
+        if (heldProto && heldProto->HasFlag(ITEM_FLAG_NO_USER_DESTROY))
+            return Fail(handler, args, "removeitem", "protected", args.w[start + 1]);
+        uint8 const bag = held->GetBagSlot();
+        uint8 const slot = held->GetSlot();
+        // A piece in an open trade is never destroyed: the core flags one only while the offer is accepted, so the window itself guards
+        // it, as in `.tb equip` and `.tb unequip`. Nothing moves, so a window left open by a caller is not the destroy's business elsewhere.
+        if (held->IsInTrade() || bot->GetTradeData())
+            return Fail(handler, args, "removeitem", "in-trade", args.w[start + 1]);
+        // Worn gear (the equipment slots) or a bag stack; the bank, the keyring, child equipment and the worn-bag slots are not the target.
+        bool const worn = target::IsWornSlot(bag, slot);
+        if (!worn && !target::IsBagStack(bag, slot, backpackSlots, false))
+            return Fail(handler, args, "removeitem", "not-held", args.w[start + 1]);
+        if (worn)
+        {
+            // The same gate `.tb unequip` uses: a piece the core will not let off the body (in combat, an arena match in progress, a charm,
+            // its own loot window) is not destroyed either. Only the bag step is skipped, so nothing can put the piece back in between.
+            InventoryResult const canRemove = bot->CanUnequipItem(held->GetPos(), false);
+            if (canRemove != EQUIP_ERR_OK)
+                return Fail(handler, args, "removeitem", "cannot-unequip", ResultName(canRemove));
+        }
+        item = held->GetEntry();
+        uint32 const removed = held->GetCount();   // the whole instance, read before the destroy frees it
+        bot->DestroyItem(bag, slot, true);
+        uint32 const left = total(collect(false));
+        Reply reply(handler, args, "removeitem");
+        reply.Begin();
+        reply.Line(Rec("removeitem").S("bot", bot->GetName()).S("guid", std::to_string(guid.GetCounter())).N("item", item)
+            .N("removed", removed).N("left", left).S("from", worn ? "worn" : "bags"));
+        reply.End(Rec("removeitem").S("bot", bot->GetName()));
+        return true;
+    }
 
     std::vector<Item*> const stacks = collect(true);
     uint32 const want = target::RemoveAmount(total(stacks), requested);
@@ -767,7 +991,72 @@ bool HandleUnequip(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     if (after && Player::IsEquipmentPos(after->GetBagSlot(), after->GetSlot()))
         say("refused", "unequip-failed");
     else
+    {
+        // This move is the host's own, not a pickup: the item-push poll must not announce it, or a commanded bot runs equip upgrades and
+        // puts the piece straight back on.
+        tbhost::loot::NoteBagItem(bot, guid);
         say("unequipped", "", int(to >> 8), int(to & 255));
+    }
+    return true;
+}
+
+// ---- `.tb bags <character> [#token]` ----
+// The GM's view of what fills a test character's bags (#827): one line per bag stack (item id, name, count, quality, soulbound) and an end
+// record with the free and total bag slots. The backpack and the bag slots only (never the equipment, the bank or the keyring): the same stacks
+// `.tb removeitem` may take. The target is the test kit's (TB-1): a host bot, or the sender's own character. Read-only.
+
+bool HandleBags(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
+{
+    Words const args = Split(tail);
+    if (!RequireBuilt(handler, args, "bags"))
+        return false;
+    size_t start = 1;
+    Player* bot = TargetArg(handler, args, "bags", start);
+    if (!bot)
+        return false;
+    if (args.w.size() > start)
+        return Fail(handler, args, "bags", "unexpected-argument", args.w[start]);
+
+    uint8 const backpackSlots = uint8(bot->GetInventorySlotCount());
+    std::vector<Item*> stacks;
+    auto visit = [&](Item* it)
+    {
+        if (target::IsBagStack(it->GetBagSlot(), it->GetSlot(), backpackSlots, false))
+            stacks.push_back(it);
+        return ItemSearchCallbackResult::Continue;
+    };
+    bot->ForEachItem(ItemSearchLocation::Inventory, visit);
+
+    // Free and total slots: the backpack, then the bag slots of every equipped bag.
+    uint32 freeSlots = 0;
+    uint32 totalSlots = backpackSlots;
+    for (uint32 slot = INVENTORY_SLOT_ITEM_START; slot < uint32(INVENTORY_SLOT_ITEM_START) + backpackSlots; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, uint8(slot)))
+            ++freeSlots;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        if (Bag* const bag = bot->GetBagByPos(bagSlot))
+        {
+            freeSlots += bag->GetFreeSlots();
+            totalSlots += bag->GetBagSize();
+        }
+    }
+
+    Reply reply(handler, args, "bags");
+    reply.Begin();
+    for (Item* const stack : stacks)
+    {
+        ItemTemplate const* const proto = stack->GetTemplate();
+        Rec rec("bags");
+        rec.S("bot", bot->GetName()).N("item", stack->GetEntry())
+           .S("name", proto ? proto->GetName(LOCALE_enUS) : std::string())
+           .N("count", stack->GetCount()).N("quality", proto ? proto->GetQuality() : 0)
+           .B("soulbound", stack->IsSoulBound());
+        reply.Line(rec);
+    }
+    Rec end("bags");
+    end.S("bot", bot->GetName()).N("free", freeSlots).N("total", totalSlots);
+    reply.End(end);
     return true;
 }
 

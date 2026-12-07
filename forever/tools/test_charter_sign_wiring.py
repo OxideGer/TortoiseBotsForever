@@ -84,7 +84,7 @@ def check(src):
     if len(login) != 2:
         raise AssertionError("TbBotMgr.cpp lost the login field block")
     login = login[1].split("#endif", 1)[0]
-    if "if (owned)\n        bot.session->SetGuildOfferSink(tbhost::altguild::Enabled());\n    else\n        bot.session->SetCharterOfferSink(_guildsEnabled);" not in login:
+    if "if (owned)\n        bot.session->SetGuildOfferSink(tbhost::altguild::Enabled());\n    else\n    {\n        bot.session->SetCharterOfferSink(_guildsEnabled);" not in login:
         raise AssertionError("an owned login must keep the alt sink; every other bot gets the charter sink")
 
     # ---- 3: the session copies a petition under the charter sink, a guild invite under the alt sink ----
@@ -131,7 +131,7 @@ def check(src):
         raise AssertionError("the capture must accept every bot target, not only an owned alt")
     if "owned ? !g_enabled : !bots.GuildsEnabled()" not in hook:
         raise AssertionError("the alt switch must gate owned targets and the guilds key the others")
-    if "proof.valid = authorized" not in hook:
+    if "detail::RecordProof(slots.charters[target.GetCounter()], item, offerer->GetGUID(), authorized, NowMs())" not in hook:
         raise AssertionError("the captured sender must be recorded as the offer's authorization")
     if "session->GetBattlenetAccountId() == ownerBnet" not in hook:
         raise AssertionError("the owned-alt account test must stay")
@@ -224,6 +224,7 @@ class CharterSignWiring(unittest.TestCase):
                                                             "false")),
             ("alt_cpp", self.src["alt_cpp"].replace("bots.IsBot(target)", "bots.IsOwnedBot(target)")),
             ("alt_cpp", self.src["alt_cpp"].replace("owned ? !g_enabled : !bots.GuildsEnabled()", "!g_enabled")),
+            ("alt_cpp", self.src["alt_cpp"].replace("detail::RecordProof(slots.charters[target.GetCounter()], item, offerer->GetGUID(), authorized, NowMs());", "")),
             ("host_cpp", self.src["host_cpp"].replace("altguild::TakePetitionOffer(", "altguild::TakeGuildInvite(")),
             ("host_cpp", self.src["host_cpp"].replace("proof.item == offer.item", "true")),
             ("host_cpp", self.src["host_cpp"].replace("altguild::CharterProofFresh(NowMs(), proof.atMs)", "true")),

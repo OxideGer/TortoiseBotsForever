@@ -20,6 +20,7 @@
 #include "host/pool/TbPoolDayRhythm.h"
 #include "host/pool/TbPoolRegistry.h"
 #include "host/pool/TbPoolReset.h"
+#include "host/pool/TbPoolScatter.h"
 #include "host/pool/TbPoolSpawn.h"
 #include "host/TbHostAltBots.h"
 #include "host/TbHostGuildOrders.h"
@@ -42,6 +43,7 @@
 #include "Log.h"
 #include "ObjectGuid.h"
 #include "Player.h"
+#include "WorldSession.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "Random.h"
 #include "StringFormat.h"
@@ -66,6 +68,26 @@ std::int64_t NowMs()
 std::int64_t UnixNow()
 {
     return std::int64_t(std::time(nullptr));
+}
+
+// AiPlayerbot.RandomBotLoginWithPlayer: the engine config owns the key, and a disabled module never loads that config, so
+// the switch reads off until the module is on.
+bool LoginWhenPlayers()
+{
+    return BotMgr::Instance().Enabled() && sPlayerbotAIConfig.randomBotLoginWithPlayer;
+}
+
+// The sessions with a client: a bot session has no socket, and a session still at character selection has no Player yet.
+std::uint32_t HumanSessions()
+{
+    std::uint32_t count = 0;
+    for (auto const& entry : sWorld->GetAllSessions())
+    {
+        WorldSession* const session = entry.second;
+        if (session && !session->IsBot() && session->GetPlayer())
+            ++count;
+    }
+    return count;
 }
 
 ObjectGuid PlayerGuidOf(std::uint64_t guid)
@@ -97,6 +119,7 @@ struct State
     bool shutdownWasRunning = false; // ... and this is the schedule a cancelled shutdown puts back
     bool warnedOff = false;
     bool warnedReset = false;
+    bool waitingForPlayers = false;   // AiPlayerbot.RandomBotLoginWithPlayer and no real session: the pool is draining
     std::uint32_t accMs = 0;
     bool ladderConfigTried = false;
     std::int64_t watchClockMs = 0;             // the stall watchdog's previous pass (0 = the next pass only starts it)
@@ -235,6 +258,24 @@ void SeedBackstop(State& s, std::int64_t now)
     }
 }
 
+// The scatter sweep: a retry of a missed login scatter or the one-time correction of a misplaced bot. At most one move a
+// pass, so a start with many misplaced bots spreads the terrain loads a pick makes instead of stalling the world.
+void ScatterSweep(State& s)
+{
+    if (!Enabled() || s.stopping || !sPlayerbotAIConfig.enableRandomTeleports)
+        return;
+    for (auto& [guid, track] : s.bots)
+    {
+        if (track.state.phase != world::PoolPhase::Online || track.state.departingSinceMs)
+            continue;
+        Player* const player = BotMgr::Instance().FindBot(PlayerGuidOf(guid));
+        if (!player)
+            continue;
+        if (poolspawn::ScatterSweepBot(player))
+            return;
+    }
+}
+
 // The registry's ready rows are the pool. A row without a character (guid 0) is not the scheduler's; a row that is gone keeps its
 // track while the bot is still in the world (the drain has to reach it) and drops it once the bot is offline.
 void Refresh(State& s, std::int64_t now)
@@ -359,6 +400,9 @@ std::vector<world::PoolBotState> StatesOf(State const& s)
     {
         world::PoolBotState state = bot.state;
         state.guild = ClaimLifecycle::Instance().IsClaimed(std::uint32_t(state.guid));
+        // Only a bot still holding its slot needs the fact; an offline one is not a logout candidate.
+        state.guildOrder = state.phase != world::PoolPhase::Offline
+            && tbhost::guild_orders::OrderKeepsBotOnline(std::uint32_t(state.guid));
         state.accountOnline = state.accountId
             && (sWorld->FindSession(state.accountId) != nullptr
                 || std::binary_search(botAccounts.begin(), botAccounts.end(), state.accountId));
@@ -699,9 +743,29 @@ bool Pass(State& s)
     // Pool health: a stalled bot leaves before the plan counts it, and a fresh unseeded one gets its kit on its window.
     WatchStalls(s, now, elapsedMs);
     SeedBackstop(s, now);
+    // A missed spawn scatter and a bot stranded in a zone far below its level are corrected, one move a pass.
+    ScatterSweep(s);
 
     // A running shutdown countdown: once only the seconds the drain needs remain, the pass below becomes the stopping pass.
     MaybeStartShutdownDrain(s);
+
+    // AiPlayerbot.RandomBotLoginWithPlayer: with no real session the pass plans no login and drains the random pool bots,
+    // so an empty (or test) realm stays quiet without depending on who was online when the server started.
+    bool const loginWhenPlayers = LoginWhenPlayers();
+    std::uint32_t const humanSessions = loginWhenPlayers ? HumanSessions() : 0;
+    bool const waitingForPlayers = loginWhenPlayers && !humanSessions;
+    if (loginWhenPlayers && waitingForPlayers != s.waitingForPlayers)
+    {
+        s.waitingForPlayers = waitingForPlayers;
+        if (waitingForPlayers)
+            Log::instance()->OutMessage("tortoisebots", LOG_LEVEL_INFO,
+                "TortoiseBots: no real player is online: the pool plans no logins and logs out its {} bot(s) (AiPlayerbot.RandomBotLoginWithPlayer = 1)",
+                Draining(s));
+        else
+            Log::instance()->OutMessage("tortoisebots", LOG_LEVEL_INFO, "TortoiseBots: a real player is online again: the pool resumes its logins");
+    }
+    else if (!loginWhenPlayers)
+        s.waitingForPlayers = false;
 
     // The day rhythm: this pass's watchers, the walkers, then the effective target the plan reads. A stop or a disabled pool
     // ends every walk at once and the drain logs those bots out at its own rate. A shutdown ends the walks where they stand
@@ -736,6 +800,8 @@ bool Pass(State& s)
     in.nowMs = now;
     in.stopping = s.stopping;
     in.shuttingDown = sWorld->IsShuttingDown();   // a pending shutdown plans no logins; the logouts still run
+    in.loginWhenPlayers = loginWhenPlayers;
+    in.humanSessions = humanSessions;
     in.nextFaction = s.nextFaction;
     in.recentLoginsMs = &s.logins;
     in.recentLogoutsMs = &s.logouts;
@@ -797,8 +863,8 @@ bool Pass(State& s)
         Tracked& track = itr->second;
         world::PoolBotState& bot = track.state;
         bool const sessionEnded = bot.sessionEndsMs && now >= bot.sessionEndsMs;
-        char const* const reason = s.shutdownDrain ? "server shutdown" : (s.stopping ? "pool stop" : (sessionEnded ? "pool session" : "pool target"));
-        char const* const word = s.shutdownDrain ? "shutdown" : (s.stopping ? "stop" : (sessionEnded ? "session" : "target"));
+        char const* const reason = s.shutdownDrain ? "server shutdown" : (s.stopping ? "pool stop" : (waitingForPlayers ? "no players" : (sessionEnded ? "pool session" : "pool target")));
+        char const* const word = s.shutdownDrain ? "shutdown" : (s.stopping ? "stop" : (waitingForPlayers ? "no players" : (sessionEnded ? "session" : "target")));
         Player* const player = BotMgr::Instance().FindBot(PlayerGuidOf(guid));
         if (rhythm && !s.stopping && !sWorld->IsShuttingDown() && player)
         {
@@ -850,7 +916,7 @@ void LoadConfig()
 {
     State& s = Get();
     s.configured = true;
-    s.baseTarget = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Pool.TargetOnline", 0), 0, std::int32_t(world::kPoolTargetMax)));
+    s.baseTarget = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Pool.TargetOnline", 20), 0, std::int32_t(world::kPoolTargetMax)));
     s.settings.populationLow = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Pool.PopulationLow", 10), 0, std::int32_t(world::kPoolTargetMax)));
     s.settings.populationHigh = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Pool.PopulationHigh", 50), 0, std::int32_t(world::kPoolTargetMax)));
     s.settings.loginsPerMinute = std::uint32_t(std::clamp<int32>(sConfigMgr->GetIntDefault("TortoiseBots.Pool.LoginsPerMinute", 1800), 0, 1800));

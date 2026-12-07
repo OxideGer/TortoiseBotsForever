@@ -33,10 +33,9 @@ def check_rows(features, unported):
             raise AssertionError("UnportedFeatures.h still lists " + name)
         if "Feature::" + name in F_UNPORTED + F_S3:
             raise AssertionError("a ForeverCore helper still counts Feature::" + name)
-    # 47 after #577 met dev: the transports row left the table (the follow step boards and leaves platforms itself), and
-    # dev retired the navmesh probe row.
-    if features.count("    X(") != 47:
-        raise AssertionError("the boot line is not 47 features")
+    # 45 after #577: the transports row left the table (the follow step boards and leaves platforms itself).
+    if features.count("    X(") != 45:
+        raise AssertionError("the boot line is not 45 features")
     for row in UNPORTED_ROWS:
         if "| " + row + " |" in unported:
             raise AssertionError("UNPORTED.md still has the row " + row)
@@ -48,8 +47,8 @@ def check_instance(text):
     if '#include "InstanceLockMgr.h"' not in text:
         raise AssertionError("TbUnported.h does not include the instance-lock header")
     for needle in ("area->GetMapId()", "sMapMgr->FindInstanceIdForPlayer(mapId, bot)",
-                   "instance->GetPlayersCountExceptGMs() >= instance->GetMaxPlayers()",
-                   "script && script->IsEncounterInProgress()",
+                   "instance->GetPlayersCountExceptGMs() >= instance->GetPlayerCapacity()",
+                   "instance->IsEncounterInProgress()",
                    "sInstanceLockMgr.CanJoinInstanceLock(bot->GetGUID(), MapDb2Entries(mapEntry, map->GetMapDifficulty()), lock)"):
         if needle not in text:
             raise AssertionError("CanEnterAreaCompat misses " + needle)
@@ -84,6 +83,12 @@ class InstanceDebugWiringTest(unittest.TestCase):
     def test_instance(self):
         check_instance(F_UNPORTED)
 
+    def test_playerbot_instance(self):
+        for needle in ("instance->GetPlayersCountExceptGMs() >= instance->GetPlayerCapacity()",
+                       "instance->IsEncounterInProgress()"):
+            if needle not in PLAYERBOT_AI:
+                raise AssertionError("PlayerbotAI::CanEnterArea misses " + needle)
+
     def test_aura(self):
         check_aura(F_UNPORTED, PLAYERBOT_AI)
 
@@ -98,7 +103,7 @@ class InstanceDebugWiringTest(unittest.TestCase):
             "row back in the table": lambda: check_rows(FEATURES + "\n    X(SpeedCheat, \"speed cheat\", \"\")\n", UNPORTED),
             "row back in the doc": lambda: check_rows(FEATURES, UNPORTED + "\n| speed cheat | x | 1 | y | z |\n"),
             "feature counted again": lambda: check_instance(F_UNPORTED + "\ntbcompat::Unported(tbcompat::Feature::InstanceBind);\n"),
-            "no capacity check": lambda: check_instance(F_UNPORTED.replace("instance->GetPlayersCountExceptGMs() >= instance->GetMaxPlayers()", "false")),
+            "no capacity check": lambda: check_instance(F_UNPORTED.replace("instance->GetPlayersCountExceptGMs() >= instance->GetPlayerCapacity()", "false")),
             "no lock check": lambda: check_instance(F_UNPORTED.replace("sInstanceLockMgr.CanJoinInstanceLock(", "0 && CanJoinInstanceLock(")),
             "no aura mask": lambda: check_aura(F_UNPORTED, PLAYERBOT_AI.replace("effMask |= 1u << effect.EffectIndex;", "")),
             "unported block back": lambda: check_aura(F_UNPORTED, PLAYERBOT_AI + "\nUnportedBlockResultCompat(tbcompat::Feature::AuraHolders, false, [&](auto* unit) -> bool\n"),

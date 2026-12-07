@@ -23,6 +23,11 @@ inline constexpr std::uint32_t kAbMapId = 529;
 // BattlemasterList ids, which are also the BattlegroundTypeId values and the queue's BattlemasterListId (SharedDefines.h:6948-6949).
 inline constexpr std::uint32_t kWsgListId = 2;
 inline constexpr std::uint32_t kAbListId = 3;
+// SharedDefines.h: `BATTLEGROUND_RB             = 32`. BattlegroundMgr::IsRandomBattleground reads it (BattlegroundMgr.cpp:614);
+// CreateNewBattleground (:370) picks one of the list's maps with GetRandomBG (:845) and sets the picked map's template on the new
+// battleground while the queue id stays 32 (Battleground.h:279), so inside a random match Battleground::GetTypeID() is the
+// picked map's list id and GetQueueID().BattlemasterListId is this one.
+inline constexpr std::uint32_t kRandomListId = 32;
 
 // ---- Warsong Gulch, map 489 (battleground_warsong_gulch.cpp:638-668) ----
 inline constexpr std::uint32_t kWsgSilverwingFlag = 179830;   // Alliance's stand, taken by the Horde
@@ -83,6 +88,9 @@ inline constexpr bool IsWsgCarrierAura(std::uint32_t aura)
 inline constexpr std::uint32_t kAbNodeBannerCount = 5;
 inline constexpr std::uint32_t kAbNodeBanners[kAbNodeBannerCount] =
     { 180087, 180088, 180089, 180090, 180091 };
+// The faction and contested banners the core puts the same click script on (battleground_arathi_basin.cpp, go_classic_ab_banner:
+// "180087 - 180091 neutral, 180058 - 180061 faction / contested").
+inline constexpr std::uint32_t kAbOtherBanners[4] = { 180058, 180059, 180060, 180061 };
 // NodeData[i].StateWorldState; the state is the id + 0 alliance, +1 horde, +2 alliance contested, +3 horde contested.
 inline constexpr std::int32_t kAbNodeStateWorldStates[kAbNodeBannerCount] =
     { 1767, 1782, 1772, 1792, 1787 };
