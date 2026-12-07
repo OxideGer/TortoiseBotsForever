@@ -1834,15 +1834,16 @@ static void TestRestFullGate()
         CHECK(Tick(r, f) == "rest");
         CHECK(r.phase == Phase::Rest);
         Tick(r, f, kRestCapMs);
-        CHECK(r.step == 1);
         CHECK(r.phase != Phase::Rest);
+        CHECK(r.step == 0 && r.state == State::Paused); // the party is still short at the cap (TBF #941): the row pauses, not 60 s more
         // The clock runs across stints: half the cap, then half again ends the row at the full 60 s.
         Run early = Start(&row);
         CHECK(Tick(early, f) == "rest");
         Tick(early, f, kRestCapMs / 2);
-        CHECK(early.phase == Phase::Rest && early.step == 0);
+        CHECK(early.phase == Phase::Rest && early.step == 0 && early.state == State::Running);
         Tick(early, f, kRestCapMs / 2);
-        CHECK(early.step == 1);
+        CHECK(early.phase != Phase::Rest);
+        CHECK(early.step == 0 && early.state == State::Paused);
     }
 }
 
@@ -1963,8 +1964,41 @@ static void TestRestEndNote()
         f.minManaPct = 30;
         CHECK(Tick(r, f) == "rest");
         Tick(r, f, kRestCapMs);
+        // TBF #941: the cap does not walk a depleted party into the pull the row rests for: the row pauses with the readings.
+        CHECK(r.step == 0);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("rest cap, the party still short (party at 50 % health, 40 % healer mana, 30 % mana)") == 0);
+        CHECK(r.note.find(".bot run resume") != std::string::npos);
+        // The operator's resume rests again; a party at the lines then finishes the row and the plan walks on.
+        CHECK(Resume(r));
+        CHECK(Tick(r, f) == "rest");
+        f.minHealthPct = 96;
+        f.minHealerManaPct = 96;
+        f.minManaPct = 96;
+        Tick(r, f);
+        Tick(r, f);
         CHECK(r.step == 1);
-        CHECK(r.note == "rest cap, the party still short (party at 50 % health, 40 % healer mana, 30 % mana)");
+        CHECK(r.state == State::Running);
+    }
+    // A full row whose party is above the lines at the cap (the lines met on the cap's own tick) does not pause.
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        f.minHealthPct = 96;
+        f.minHealerManaPct = 96;
+        f.minManaPct = 96;
+        Tick(r, f, kRestCapMs);
+        CHECK(r.state != State::Paused);
+        CHECK(r.step == 1);
     }
 }
 
@@ -56836,7 +56870,7 @@ static void TestRestRefusedInCombatRepeatsSpacedAndCapped()
         CHECK(sentAt[i] - sentAt[i - 1] >= kRestCombatRetryMs);     // spaced, never every tick
     CHECK(capNote);                                                  // the cap ends the rest
     CHECK(now <= kRestCapMs + 4 * kTickMs);
-    CHECK(r.step == 1);                                              // and the plan walks on
+    CHECK(r.step == 0 && r.state == State::Paused);                  // and the full row pauses with the readings (TBF #941)
     CHECK(sentAt.size() <= kRestCapMs / kRestCombatRetryMs + 1);
 }
 

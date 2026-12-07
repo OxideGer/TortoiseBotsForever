@@ -35199,6 +35199,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // Why a rest ends, with the party's own readings, for the rest row's note (the live log then says whether the lines
     // were met or the cap ended a rest the party was still short of).
     std::string restEndNote;
+    // A full-rest row whose 60 s cap ended the rest with the party still under the full lines: the row pauses with the
+    // readings instead of walking the party into the pull it was meant to rest for (TBF #941).
+    bool fullRestCapShort = false;
     auto const partyReadings = [&f]()
     {
         return "party at " + std::to_string(f.minHealthPct) + " % health, " + std::to_string(f.minHealerManaPct) +
@@ -35245,6 +35248,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
+            fullRestCapShort = fullRestRow && capHit && !escortHolds && !Rested(f, gate);
             r.restForEating = false;
             r.restForPullMana = false;
             r.restLight = false;
@@ -35612,7 +35616,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         }
         case PlanStepKind::Rest:
-            NextStep(r, restEndNote.empty() ? "rested" : restEndNote);
+            if (fullRestCapShort)
+                Pause(r, restEndNote + ": the full rest's 60 s ran out under 95 % health or mana; let the party recover, then "
+                         ".bot run resume (rests again), or .bot run skip");
+            else
+                NextStep(r, restEndNote.empty() ? "rested" : restEndNote);
             break;
         case PlanStepKind::Ritual:
             RitualStep(r, f, *s, dt, order);

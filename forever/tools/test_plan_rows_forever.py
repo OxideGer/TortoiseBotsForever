@@ -2057,15 +2057,27 @@ def test_zulfarrak_leg8_pull_group0():
     pack = [u for u in units if int(u['leg']) == 8 and int(u['seq']) == q0]
     if sorted(int(u['entry']) for u in pack) != [5649, 5649, 5649, 5650, 7246] or str(pull0['entries']) != '5649,5650,7246':
         problems.append('pull group 0 no longer pulls its 5 units (3 x 5649, 5650, 7246)')
-    # The row right before the pull is a full-flag rest (the party came from a fight at 36 % health and rested 30 s before the
-    # first wipe), on the stand: the last move before it.
-    rest = rows.get((8, q0 - 1))
-    stand = next((rows[(8, q)] for q in range(q0 - 1, -1, -1) if rows[(8, q)]['kind'] == 'move'), None)
+    # The row right before the pull stays a move (the stand: the run's stand discipline reads the move before a pull, a rest
+    # there would switch it off); the full-flag rest (the party came from a fight at 36 % health and rested 30 s before the
+    # first wipe) is the row before that stand, on the route point before it.
+    stand = rows.get((8, q0 - 1))
+    rest = rows.get((8, q0 - 2))
+    if stand is None or stand['kind'] != 'move':
+        problems.append(f"the row right before pull group 0 is not the stand move: {None if stand is None else stand['kind']}")
+        stand = None
     if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != ZF_REST_FULL:
-        problems.append(f"the row before pull group 0 is not a rest to the full lines (flag {ZF_REST_FULL}): "
+        problems.append(f"the row before the stand is not a rest to the full lines (flag {ZF_REST_FULL}): "
                         f"{None if rest is None else (rest['kind'], rest['flags'])}")
-    elif stand is None or math.dist(zf_xyz(stand), zf_xyz(rest)) > 1.0:
-        problems.append('the rest is not at the stand (the last move before the pull)')
+    elif stand is not None:
+        prev_move = rows.get((8, q0 - 3))
+        if prev_move is None or prev_move['kind'] != 'move' or math.dist(zf_xyz(prev_move), zf_xyz(rest)) > 1.0:
+            problems.append('the rest is not at the route point before the stand')
+        elif math.dist(zf_xyz(stand), zf_xyz(rest)) > 15.0:
+            problems.append('the rest is more than 15 yd from the stand')
+        else:
+            near_rest = min(math.dist(zf_xyz(rest)[:2], (float(u['x']), float(u['y']))) for u in pack)
+            if near_rest < ZF_PACK0_STAND_YD[0]:
+                problems.append(f'the rest is {near_rest:.1f} yd from the nearest unit of its pack (want {ZF_PACK0_STAND_YD[0]:.0f}+)')
     if stand is not None:
         near = min(math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y']))) for u in pack)
         if not ZF_PACK0_STAND_YD[0] <= near <= ZF_PACK0_STAND_YD[1]:
