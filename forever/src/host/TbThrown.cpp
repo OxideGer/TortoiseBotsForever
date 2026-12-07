@@ -172,21 +172,33 @@ void Update(Player* bot, engine::Brain* brain)
     sample.z = bot->GetPositionZ();
     sample.nowMs = getMSTime();
 
+    // The queued grounding fall is the only falling spline a bot flies here (a knockback is parabolic): it tells the fall from a
+    // second knockback that replaced it.
+    bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();
+
     Step const step = Observe(record.flight, sample, [bot] { return InWaterAt(bot); });
     switch (step.kind)
     {
         case Kind::Start:
-            if (record.groundFall)
+            if (record.groundFall && fallSpline)
             {
                 record.groundPending = false;
                 record.flight.apexZ = std::max(record.flight.apexZ, record.groundApexZ);   // the fall counts from the knockback's apex
             }
             else
+            {
+                // A new knockback replaced the queued fall: it is a flight of its own, grounded again if it too ends in the air.
+                record.groundFall = false;
+                record.groundPending = false;
                 ++record.thrown;
+            }
             if (brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, true);
             break;
         case Kind::Flying:
+            // A second knockback during the fall replaced its spline: from here on it is that knockback's flight.
+            if (record.groundFall && !record.groundPending && !fallSpline)
+                record.groundFall = false;
             // A flight may grow (the spline is re-timed); the engine's wait follows it, never shrinks.
             if (brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, false);

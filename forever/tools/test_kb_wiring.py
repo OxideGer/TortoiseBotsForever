@@ -136,15 +136,20 @@ def check_ground(pure, thrown, brain, brain_h):
     if "sample.mapId == record.groundMapId" not in thrown or "bot->IsAlive())" not in thrown[thrown.index("record.groundPending && step.kind"):]:
         raise AssertionError("the snap moves a bot that was teleported, summoned or killed meanwhile")
     start = thrown[thrown.index("case Kind::Start:"):thrown.index("case Kind::Flying:")]
-    if "if (record.groundFall)" not in start or "std::max(record.flight.apexZ, record.groundApexZ)" not in start:
-        raise AssertionError("the grounding fall does not count from the knockback's apex")
+    if "if (record.groundFall && fallSpline)" not in start or "std::max(record.flight.apexZ, record.groundApexZ)" not in start:
+        raise AssertionError("the grounding fall does not count from the knockback's apex, or a replacing knockback is taken for it")
+    if "bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();" not in thrown:
+        raise AssertionError("the grounding fall is not told from a knockback by its falling spline")
+    flying = thrown[thrown.index("case Kind::Flying:"):thrown.index("case Kind::Land:")]
+    if "record.groundFall && !record.groundPending && !fallSpline" not in flying:
+        raise AssertionError("a knockback during the fall is still taken for the grounding fall")
     if "bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h:
         raise AssertionError("TbEngineBrain.h does not declare the floor probe")
     if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain:
         raise AssertionError("the OFF build has no NavFloorUnder stub")
     probe = brain[brain.index("bool NavFloorUnder(Player* bot, float& z)\n{"):]
     probe = probe[:probe.index("\n}\n")]
-    if "kNavFloorXyToleranceYd" not in probe or "feet.getX() - bot->GetPositionX()" not in probe:
+    if "kNavFloorXyToleranceYd = 0.25f" not in brain or "kNavFloorXyToleranceYd" not in probe or "feet.getX() - bot->GetPositionX()" not in probe:
         raise AssertionError("NavFloorUnder takes a polygon beside the bot's own x/y")
     if "kFeetProbeDepth" not in probe or "ClosestCorrectPoint(" not in probe or "std::min(feet.getZ(), bot->GetPositionZ())" not in probe:
         raise AssertionError("NavFloorUnder is not the jump landing's feet probe")
@@ -263,6 +268,12 @@ def mutation_proofs():
             PURE, THROWN.replace("int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs", "true"), BRAIN, BRAIN_H)),
         ("ground: probe beside the bot", lambda: check_ground(
             PURE, THROWN, BRAIN.replace("feet.getX() - bot->GetPositionX()", "0.0f"), BRAIN_H)),
+        ("ground: replacing knockback", lambda: check_ground(
+            PURE, THROWN.replace("record.groundFall && fallSpline", "record.groundFall"), BRAIN, BRAIN_H)),
+        ("ground: knockback mid-fall", lambda: check_ground(
+            PURE, THROWN.replace("record.groundFall && !record.groundPending && !fallSpline", "false"), BRAIN, BRAIN_H)),
+        ("ground: wide probe", lambda: check_ground(
+            PURE, THROWN, BRAIN.replace("kNavFloorXyToleranceYd = 0.25f", "kNavFloorXyToleranceYd = 2.0f"), BRAIN_H)),
         ("ground: not a fall", lambda: check_ground(
             PURE, THROWN.replace("init.SetFall();", ""), BRAIN, BRAIN_H)),
         ("watch before master-away", lambda: check_wiring(moved, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),

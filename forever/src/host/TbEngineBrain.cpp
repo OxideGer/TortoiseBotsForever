@@ -711,7 +711,7 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
 }
 
 // How far the navmesh polygon found by NavFloorUnder may lie from the bot's own x/y (yd).
-constexpr float kNavFloorXyToleranceYd = 1.0f;
+constexpr float kNavFloorXyToleranceYd = 0.25f;
 
 bool NavFloorUnder(Player* bot, float& z)
 {
@@ -723,8 +723,8 @@ bool NavFloorUnder(Player* bot, float& z)
     if (!feet.isMmapLoaded(bot->GetInstanceId()) ||
         !feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
         return false;
-    // The search is 2 yd wide and answers the nearest polygon's own point: a raised walkway beside a drop must not lend its height to
-    // the bot's own spot. Only a polygon under the bot's x/y counts.
+    // The search is 2 yd wide and answers the nearest point of the nearest polygon: a raised walkway or a ledge beside the drop must
+    // not lend its height to the bot's own spot. Only a polygon the bot's x/y lies over counts (the tolerance is the mesh's rounding).
     float const dx = feet.getX() - bot->GetPositionX();
     float const dy = feet.getY() - bot->GetPositionY();
     if (dx * dx + dy * dy > kNavFloorXyToleranceYd * kNavFloorXyToleranceYd)
