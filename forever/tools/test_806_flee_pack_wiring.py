@@ -45,6 +45,9 @@ class FleePackGlue(unittest.TestCase):
         self.assertIn("c.state->handles.Resolve(skip, runner)", read)
         self.assertIn("reach.guid = c.H(p.guid);", read)
         self.assertIn("f.fleeReadGuid = skip;", read)
+        # #946: the read takes the run's radius (wider around a wait guard's chase line).
+        self.assertIn("ReadRunnerPacksImpl(c.lead, runner, x, y, z, scanYd, packs)", read)
+        self.assertIn("rec.run.fleeScanYd, f);", facts)
         self.assertNotIn("reach.guid = p.guid;", read)
 
     def test_the_bots_bridge_converts_the_same_scan_to_raw_keys(self):

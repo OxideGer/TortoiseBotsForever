@@ -314,7 +314,7 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
     return true;
 }
 
-void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, float scanYd, DungeonRun::Facts& f)
 {
     // The policy keys units by the run's handle (UnitFact::guid), so the read answers in handles too; the runner's
     // handle is what the scan leaves out.
@@ -322,7 +322,8 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, Dungeo
     if (!skip || !c.state->handles.Resolve(skip, runner))
         return;
     std::vector<RunnerPackObs> packs;
-    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, DungeonRun::kFleeScanYd, packs))
+    // The run's radius (Run::fleeScanYd): kFleeScanYd around a runner, wider around a wait guard's chase line (#946).
+    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, scanYd, packs))
         return;
     for (RunnerPackObs const& p : packs)
     {
@@ -2480,7 +2481,8 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
-        ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
+        ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,
+            rec.run.fleeScanYd, f);
     // The corpse regroup's own pack read around the dead lead bot's body (Run::corpseScanWanted).
     if (rec.run.corpseScanWanted && c.lead->IsInWorld())
         ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
