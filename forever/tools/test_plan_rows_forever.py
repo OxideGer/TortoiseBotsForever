@@ -1634,6 +1634,132 @@ def test_blackfathom_swim_rows():
     return problems
 
 
+# TBF #975: the swim route to Old Serra'kis (the survey bfd-diag-300c): the boss stands in 18.8 yd of water and is reached by an
+# open-water route that starts in the mid pool and runs west around the rock bands; the migration puts its points before the boss row.
+BFD_ROUTE_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_08_00_tortoisebots_plan_blackfathom_deeps_serrakis_swim_route.sql')
+BFD_ROUTE_MAX_HOP_YD = 16.0
+# The survey's route as (name, x, y, z): z -33 except the two points of the ridge opening (-36); 8b is the added half of the 17.1 yd
+# hop between 8 and 9 (on the surveyed line of sight at z -36).
+BFD_ROUTE = [('1', -737.4, -116.3, -33.0), ('2', -750.0, -113.0, -33.0), ('3', -764.0, -110.0, -33.0), ('4', -776.0, -108.0, -33.0),
+             ('5', -788.0, -98.0, -33.0), ('6', -800.0, -104.0, -33.0), ('7', -803.0, -118.0, -33.0), ('8', -804.0, -130.0, -33.0),
+             ('8b', -801.0, -138.0, -36.0), ('9', -798.0, -146.0, -36.0), ('10', -785.0, -152.0, -36.0), ('11', -778.0, -150.0, -33.0),
+             ('12', -771.0, -152.0, -33.0), ('13', -760.0, -156.0, -33.0), ('14', -752.0, -164.0, -33.0)]
+BFD_LEDGE_BACK = [(4, 6), (4, 5), (4, 4)]   # the plan's own ledge rows, walked back in reverse from step 299 to the mid pool
+BFD_BOSS_SEQ_OLD, BFD_BOSS_SEQ_NEW = 35, 35 + len(BFD_LEDGE_BACK) + len(BFD_ROUTE)
+
+
+def bfd_route_apply(rows, units, text):
+    """The blackfathom_deeps step and unit rows after the route migration: its UPDATEs, its DELETE, its INSERT (in file order)."""
+    table = P.parse_sql(text)
+    rows = {k: dict(v) for k, v in rows.items()}
+    units = [dict(u) for u in units]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step_unit` SET `seq` = (\d+) WHERE `plan` = 'blackfathom_deeps' AND `leg` = (\d+) AND `seq` = (\d+);", text):
+        for u in units:
+            if int(u['leg']) == int(m.group(2)) and int(u['seq']) == int(m.group(3)):
+                u['seq'] = m.group(1)
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `seq` = (\d+) WHERE `plan` = 'blackfathom_deeps' AND `leg` = (\d+) AND `seq` = (\d+) "
+                         r"AND `kind` = '(\w+)';", text):
+        row = rows.get((int(m.group(2)), int(m.group(3))))
+        if row is not None and row['kind'] == m.group(4):
+            del rows[(int(m.group(2)), int(m.group(3)))]
+            row['seq'] = m.group(1)
+            rows[(int(m.group(2)), int(m.group(1)))] = row
+    for m in re.finditer(r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'blackfathom_deeps' AND `leg` = (\d+) AND `seq` >= (\d+) AND `seq` < (\d+);", text):
+        rows = {k: v for k, v in rows.items() if not (k[0] == int(m.group(1)) and int(m.group(2)) <= k[1] < int(m.group(3)))}
+    for st in table.get('ai_dungeon_step', (None, []))[1]:
+        rows[(int(st['leg']), int(st['seq']))] = dict(st)
+    return rows, units
+
+
+def test_blackfathom_serrakis_swim_route():
+    """TBF #975: the plan reaches Old Serra'kis through the mid pool and the surveyed swim route.
+
+    The route rows are moves carrying the deep-water flag; no hop between two of them is over 16 yd; the row before the boss is
+    the route's last point (14); the boss row and its unit rows moved to the end of the inserted rows; the three ledge rows that
+    bring the party back to the mid pool are the plan's own rows 6, 5 and 4 of leg 4 in reverse; the migration touches only
+    leg 4's rows from seq 35 on, is idempotent and carries the counts of the plan it makes."""
+    problems = []
+    if not os.path.exists(BFD_ROUTE_FIX):
+        return [f'{os.path.basename(BFD_ROUTE_FIX)} is missing: the boss row is reached by no swim route']
+    text = open(BFD_ROUTE_FIX, encoding='utf-8').read()
+    base_path = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_blackfathom_deeps.sql')
+    base_table = read_plan(base_path)
+    base_units = [dict(u) for u in base_table['ai_dungeon_step_unit'][1]]
+    swim_rows, _ = bfd_swim_rows()            # the base plan with the 12-07 swim flags
+    rows, units = bfd_route_apply(swim_rows, base_units, text)
+    again_rows, again_units = bfd_route_apply(rows, units, text)
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # Only leg 4 from seq 35 on: every statement of the file names leg 4, and no plan or leg row is deleted or rewritten.
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE)\s+`(ai_dungeon_\w+)`(.*?);", text, re.S):
+        if m.group(2) not in ('ai_dungeon_step', 'ai_dungeon_step_unit') or not re.search(r"`leg` = 4\b", m.group(3)):
+            problems.append(f'the migration {m.group(1)} {m.group(2)} outside leg 4 of the plan: {m.group(3)[:80]}')
+    if 'INSERT INTO `ai_dungeon_plan`' in text or 'INSERT INTO `ai_dungeon_leg`' in text:
+        problems.append('the migration inserts a plan or leg row (the plan test would treat the file as the plan)')
+    # What is not leg 4 from seq 35 on stays as it was.
+    before = {k: v for k, v in swim_rows.items() if not (k[0] == 4 and k[1] >= BFD_BOSS_SEQ_OLD)}
+    after = {k: v for k, v in rows.items() if not (k[0] == 4 and k[1] >= BFD_BOSS_SEQ_OLD)}
+    if before != after:
+        problems.append('a row other than leg 4 seq 35 and later changed')
+    # The ledge rows (the plan's own rows of leg 4 seq 6, 5, 4 in reverse), dry, no flag.
+    for i, key in enumerate(BFD_LEDGE_BACK):
+        got, want = rows.get((4, 35 + i)), swim_rows[key]
+        if got is None or got['kind'] != 'move' or zf_xyz(got) != zf_xyz(want) or int(got['flags']):
+            problems.append(f'leg 4 seq {35 + i} is not the dry move row {key} of the plan ({zf_xyz(want)})')
+    # The route: seq 38.. in order, moves with the flag at the survey's points.
+    first = 35 + len(BFD_LEDGE_BACK)
+    for i, (name, x, y, z) in enumerate(BFD_ROUTE):
+        row = rows.get((4, first + i))
+        if row is None or row['kind'] != 'move':
+            problems.append(f'leg 4 seq {first + i} is not the move row of route point {name}')
+            continue
+        if zf_xyz(row) != (x, y, z):
+            problems.append(f'route point {name}: {zf_xyz(row)} is not the surveyed {(x, y, z)}')
+        if not int(row['flags']) & BFD_SWIM_FLAG:
+            problems.append(f'route point {name} (seq {first + i}) has no 524288')
+    route = [zf_xyz(rows[(4, first + i)]) for i in range(len(BFD_ROUTE)) if (4, first + i) in rows]
+    for i in range(1, len(route)):
+        hop = math.dist(route[i - 1], route[i])
+        if hop > BFD_ROUTE_MAX_HOP_YD:
+            problems.append(f'route hop {i} -> {i + 1} is {hop:.1f} yd, over {BFD_ROUTE_MAX_HOP_YD:.0f}')
+    ledge_end = zf_xyz(rows[(4, 35 + len(BFD_LEDGE_BACK) - 1)])
+    if route and math.dist(ledge_end, route[0]) > BFD_ROUTE_MAX_HOP_YD:
+        problems.append(f'the route starts {math.dist(ledge_end, route[0]):.1f} yd from the last ledge row')
+    # The step before the boss is route point 14, the boss row is at the end and kept its flag; its units moved with it.
+    order = sorted(rows)
+    boss_index = next(i for i, k in enumerate(order) if rows[k]['kind'] == 'boss' and str(rows[k]['entry']) == '4830')
+    if order[boss_index] != (4, BFD_BOSS_SEQ_NEW):
+        problems.append(f'Old Serra\'kis is at {order[boss_index]}, not leg 4 seq {BFD_BOSS_SEQ_NEW}')
+    prev = rows[order[boss_index - 1]]
+    if zf_xyz(prev) != BFD_ROUTE[-1][1:] or prev['kind'] != 'move':
+        problems.append(f'the step before the boss is {zf_xyz(prev)}, not route point 14 {BFD_ROUTE[-1][1:]}')
+    boss = rows[order[boss_index]]
+    if not int(boss['flags']) & BFD_SWIM_FLAG or zf_xyz(boss) != (-746.744, -169.427, -50.624):
+        problems.append('the boss row lost its flag or its point')
+    if math.dist(route[-1][:2], zf_xyz(boss)[:2]) > 8.0:
+        problems.append('the last route point is more than 8 yd from the boss')
+    if boss_index != 300 + len(BFD_LEDGE_BACK) + len(BFD_ROUTE):
+        problems.append(f'the boss is step {boss_index}, expected {300 + len(BFD_LEDGE_BACK) + len(BFD_ROUTE)}')
+    if [k[1] for k in sorted(k for k in rows if k[0] == 4)] != list(range(BFD_BOSS_SEQ_NEW + 1)):
+        problems.append('leg 4 seqs are not 0..' + str(BFD_BOSS_SEQ_NEW))
+    boss_units = [u for u in units if int(u['leg']) == 4 and int(u['seq']) == BFD_BOSS_SEQ_NEW]
+    if not boss_units or any(int(u['leg']) == 4 and BFD_BOSS_SEQ_OLD <= int(u['seq']) < BFD_BOSS_SEQ_NEW for u in units):
+        problems.append('the boss unit rows did not move to the boss row, or a unit row stands on an inserted row')
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) not in rows:
+            problems.append(f'unit row leg {u["leg"]} seq {u["seq"]} stands on no step')
+    # The header counts equal the plan after the migration.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) route rows', text)
+    legs = {k[0] for k in rows}
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    want = (len(legs), len(rows), pulls, len(units), len(BFD_LEDGE_BACK) + len(BFD_ROUTE))
+    if not counts:
+        problems.append('the route migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N route rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -1692,6 +1818,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_swim_rows()
     print('blackfathom swim rows:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_serrakis_swim_route()
+    print('blackfathom Old Serra\'kis swim route:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
