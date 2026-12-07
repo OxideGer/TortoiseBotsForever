@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plan_clearance as PC  # noqa: E402
@@ -21,7 +22,10 @@ def unit(seq, idx, entry, x, y, z=0.0):
 
 
 def run(steps, units, spawns=SPAWNS, **kw):
-    return PC.clearance_errors(steps, units, 0, spawn_data=(spawns, PATHS), **kw)
+    kw.setdefault('unpulled_lanes', True)
+    kw.setdefault('walk_yd', 15.0)
+    paths = {k: v for k, v in PATHS.items() if any(sp['path'] == k for sp in spawns)}
+    return PC.clearance_errors(steps, units, 0, spawn_data=(spawns, paths), **kw)
 
 
 def plan(pull_first):
@@ -74,6 +78,133 @@ class PlanClearance(unittest.TestCase):
         spawns = SPAWNS + [dict(guid=4, entry=104, x=0.0, y=40.0, z=0.0, move=0, path=0)]
         errs = run(steps, [unit(1, 0, 104, 0.0, 20.0)], spawns=spawns)
         self.assertTrue(any('walk into pull' in e and 'living 104' in e for e in errs), errs)
+
+
+class Rules(unittest.TestCase):
+    P0 = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)]
+
+    def test_unowned_units_are_always_alive(self):
+        # no row pulls spawn 1: every walk past it is a finding, early and late
+        steps = {(0, 0): row('move', -50.0, 5.0), (0, 1): row('move', 50.0, 5.0), (0, 40): row('move', -50.0, 6.0)}
+        errs = run(steps, [], spawns=self.P0, ahead=0)
+        self.assertEqual([e.split(' walk')[0] for e in errs], ['leg 0 seq 1', 'leg 0 seq 40'], errs)
+
+    def test_unpulled_lanes_only_when_asked(self):
+        steps = {(0, 0): row('move', 40.0, 0.0), (0, 1): row('move', 60.0, 0.0)}
+        self.assertTrue(run(steps, [], unpulled_lanes=True))
+        self.assertEqual(run(steps, [], unpulled_lanes=False), [])
+        # a lane whose patroller a row pulls is always checked
+        steps = {(0, 0): row('move', 40.0, 0.0), (0, 1): row('move', 60.0, 0.0), (0, 30): row('pull', 50.0, -30.0)}
+        errs = run(steps, [unit(30, 0, 103, 50.0, -30.0)], unpulled_lanes=False, ahead=0)
+        self.assertTrue(any('seq 1 walk' in e and 'lane 7' in e for e in errs), errs)
+
+    def test_death_row_boundary(self):
+        # spawn 1 is pulled by row 5: a walk at row 3 counts it (row 4 leads into the pull: its own unit), walks at 6 and 7 do not
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 3): row('move', 0.0, 5.0), (0, 4): row('move', 60.0, 0.0), (0, 5): row('pull', 100.0, 0.0),
+                 (0, 6): row('move', 5.0, 0.0), (0, 7): row('move', 0.0, 5.0)}
+        spawns = self.P0 + [dict(guid=2, entry=102, x=100.0, y=0.0, z=0.0, move=0, path=0)]
+        errs = run(steps, [unit(5, 0, 101, 0.0, 0.0)], spawns=spawns, ahead=0)
+        self.assertTrue(any('seq 3 walk' in e and 'living 101 1 ' in e for e in errs), errs)
+        self.assertFalse(any(('seq 6 ' in e or 'seq 7 ' in e) and '101 1 ' in e for e in errs), errs)
+
+    def test_ahead_is_the_approach(self):
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 5.0), (0, 2): row('move', 0.0, 40.0), (0, 3): row('pull', 0.0, 0.0)}
+        units = [unit(3, 0, 101, 0.0, 0.0)]
+        self.assertTrue(run(steps, units, spawns=self.P0, ahead=0))
+        self.assertEqual(run(steps, units, spawns=self.P0, ahead=3), [])
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 5.0), (0, 2): row('move', 0.0, 40.0), (0, 30): row('pull', 0.0, 0.0)}
+        self.assertTrue(run(steps, [unit(30, 0, 101, 0.0, 0.0)], spawns=self.P0, ahead=1), 'a pull 2 rows later is beyond ahead=1')
+
+    def test_lane_on_another_storey_and_lane_approach(self):
+        lane_spawn = [dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
+        steps = {(0, 0): row('move', 40.0, 0.0, z=40.0), (0, 1): row('move', 60.0, 0.0, z=40.0)}
+        self.assertEqual(run(steps, [], spawns=lane_spawn, ahead=0), [])      # 40 yd above the lane
+        steps = {(0, 0): row('move', 40.0, 0.0), (0, 1): row('move', 60.0, 0.0), (0, 2): row('move', 80.0, 0.0), (0, 3): row('pull', 50.0, -30.0)}
+        units = [unit(3, 0, 103, 50.0, -30.0)]
+        self.assertTrue(run(steps, units, spawns=lane_spawn, ahead=0))
+        self.assertEqual(run(steps, units, spawns=lane_spawn, ahead=5), [])   # the lane's patroller is pulled 2 rows on: the approach
+
+    def test_exact_distance_not_samples(self):
+        # a 2000 yd walk along y=9.6 past a pack at the origin: found; at 10.4 yd: not
+        for y, found in ((9.6, True), (10.4, False)):
+            steps = {(0, 0): row('move', -1000.0, y), (0, 1): row('move', 1000.0, y)}
+            errs = run(steps, [], spawns=self.P0, walk_yd=10.0, ahead=0)
+            self.assertEqual(bool(errs), found, (y, errs))
+            if found:
+                self.assertIn('9.6 yd', errs[0])
+
+    def test_first_hop_point_is_the_party(self):
+        steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('move', 40.0, 60.0)}
+        # the hop's own first point is far from the party's spot (0, 60); the walk still starts there and passes the pack at 0, 0 + 5
+        hops = {(0, 1): [(40.0, 60.0, 0.0), (40.0, 60.0, 0.0)]}
+        spawns = [dict(guid=1, entry=101, x=20.0, y=60.0, z=0.0, move=0, path=0)]
+        errs = run(steps, [], spawns=spawns, hops=hops, ahead=0)
+        self.assertTrue(any('seq 1 walk' in e and '0.0 yd' in e for e in errs), errs)
+
+    def test_wander_distance_is_taken_off(self):
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 30.0, 40.0)}
+        near = [dict(guid=1, entry=101, x=15.0, y=52.0, z=0.0, move=1, path=0, wander=0.0)]
+        self.assertEqual(run(steps, [], spawns=near, ahead=0, walk_yd=10.0), [])
+        near[0]['wander'] = 5.0
+        self.assertTrue(run(steps, [], spawns=near, ahead=0, walk_yd=10.0))
+
+    def test_rest_row_is_checked_unless_it_is_a_stand(self):
+        spawns = self.P0 + [dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
+        steps = {(0, 0): row('move', 52.7, 0.0), (0, 1): row('rest', 52.7, 0.0, 1048576)}
+        errs = run(steps, [], spawns=spawns, ahead=0)
+        self.assertTrue(any('seq 1 rest' in e and 'lane 7' in e and '2.7 yd' in e for e in errs), errs)
+        # the same rest right before a stand pull is the stand (checked once, on its move row)
+        steps[(0, 2)] = row('pull', 200.0, 0.0, 8192)
+        errs = run(steps, [unit(2, 0, 104, 200.0, 0.0)], spawns=spawns, ahead=0)
+        self.assertFalse(any('rest' in e for e in errs), errs)
+        self.assertTrue(any('seq 0 stand' in e for e in errs), errs)
+
+    def test_boss_row_between_is_no_stand(self):
+        steps = {(0, 0): row('move', 40.0, 10.0), (0, 1): row('boss', 40.0, 10.0), (0, 2): row('pull', 100.0, 0.0, 8192)}
+        errs = run(steps, [unit(2, 0, 102, 100.0, 0.0)], ahead=0)
+        self.assertFalse(any('stand' in e for e in errs), errs)
+
+    def test_pack_mates_die_with_their_pack(self):
+        spawns = self.P0 + [dict(guid=5, entry=105, x=20.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('pull', 0.0, 0.0), (0, 1): row('move', 20.0, 5.0)}
+        units = [unit(0, 0, 101, 0.0, 0.0)]
+        self.assertEqual(run(steps, units, spawns=spawns, ahead=0, mate_yd=25.0), [])
+        self.assertTrue(run(steps, units, spawns=spawns, ahead=0, mate_yd=0.0))
+
+    def test_roaming_patroller_is_matched_where_it_was_seen(self):
+        spawns = [dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
+        owner, _ = PC.owners_of([unit(2, 0, 103, 52.0, 20.0)], spawns, paths=PATHS, roam_yd=15.0)
+        self.assertEqual(owner, {3: (0, 2)})
+        owner, _ = PC.owners_of([unit(2, 0, 103, 90.0, 20.0)], spawns, paths=PATHS, roam_yd=15.0)
+        self.assertEqual(owner, {})
+
+
+def _plan_rows(name):
+    """(steps, units, map) of one committed plan migration, by file name (pinned: later rounds change the shipped rows)."""
+    import test_plan_rows_forever as T
+    warnings.simplefilter('ignore', ResourceWarning)
+    path = os.path.join(T.ROOT, 'sql', 'world', name)
+    table = T.read_plan(path)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
+    return steps, table.get('ai_dungeon_step_unit', (None, []))[1], int(table['ai_dungeon_plan'][1][0]['map'])
+
+
+class RealCatches(unittest.TestCase):
+    """The real findings the defaults must keep (committed plan rows and spawn data)."""
+
+    def test_stratholme_live_round_1_approach(self):
+        steps, units, mp = _plan_rows('2026_12_03_91_tortoisebots_plan_stratholme_live.sql')
+        errs = PC.clearance_errors(steps, units, mp, scope=lambda q: q == (0, 24) or q == (0, 25) or q == (0, 26))
+        pack = sorted(float(e.split(': ')[1].split(' ')[0]) for e in errs if 'lane' not in e)
+        lane = sorted(float(e.split(': ')[1].split(' ')[0]) for e in errs if 'lane' in e)
+        self.assertTrue(any(3.0 <= d <= 4.0 for d in pack) and any(6.5 <= d <= 7.7 for d in pack), pack)   # road packs 3.7-7.7 yd
+        self.assertTrue(any(6.0 <= d <= 7.0 for d in lane) and any(8.0 <= d <= 8.6 for d in lane), lane)   # lanes 6.4-8.5 yd
+
+    def test_dire_maul_north_loop_lane(self):
+        steps, units, mp = _plan_rows('2026_11_23_14_tortoisebots_plan_dire_maul_north.sql')
+        errs = PC.clearance_errors(steps, units, mp)
+        near = [e for e in errs if 'lane 801972290' in e and float(e.split(': ')[1].split(' ')[0]) < 3.0]
+        self.assertTrue(near, 'the patrol loop 801972290 (a rest 2.7 yd from it was a real HIGH) is no longer found')
 
 
 if __name__ == '__main__':

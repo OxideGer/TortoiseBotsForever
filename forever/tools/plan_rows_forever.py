@@ -99,9 +99,11 @@ def read_spawns(mp):
         for line in f:
             if line.startswith('#') or not line.strip():
                 continue
-            g, e, x, y, z, mt, kind, path = line.rstrip('\n').split('\t')
+            g, e, x, y, z, mt, kind, path, *extra = line.rstrip('\n').split('\t')
             if kind == 'creature':
-                spawns.append(dict(guid=int(g), entry=int(e), x=float(x), y=float(y), z=float(z), move=int(mt), path=int(path)))
+                # an optional 9th column is the spawn's wander_distance in yd (the committed lists do not carry it yet: 0)
+                spawns.append(dict(guid=int(g), entry=int(e), x=float(x), y=float(y), z=float(z), move=int(mt), path=int(path),
+                                   wander=float(extra[0]) if extra and extra[0] else 0.0))
     pf = os.path.join(DATA, f'paths-map{mp}.tsv')
     if os.path.exists(pf):
         with open(pf) as f:
