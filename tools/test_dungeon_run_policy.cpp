@@ -12029,6 +12029,36 @@ static void TestWipeReturnOffersTheLegPointsBeforeAPlacedStart()
         std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
 }
 
+// Issue #968 r7 (review of r6): the last candidates go newest first by step, and a direct step does not end the search
+// for a teleport's point (every candidate is read live before any landing; the party walks forward over the direct step
+// from there, as the plan does). Probe: leg 0 steps 0-3, leg 1 = 4 Move, 5 MoveDirect, 6 Move, 7 Pull (radius 15) at
+// 130; the run started at 0 and wiped at 7. Before: the reached search stopped at the hole, the run start (the plan's
+// entrance, step 0) came first and won. Now: step 4, the leg's start, clear of the pack.
+static void TestWipeReturnFallbacksNewestFirstOverAHole()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 40.0f), Step(PlanStepKind::Move, 90.0f), Step(PlanStepKind::MoveDirect, 110.0f),
+        Step(PlanStepKind::Move, 120.0f), PullStep(130.0f, {1})};
+    plan.steps[7].radius = 15.0f;
+    for (std::size_t i = 4; i < plan.steps.size(); ++i)
+        plan.steps[i].leg = 1;
+    Run r = Start(&plan, 0);
+    r.startStep = 0;
+    r.step = 7;
+    r.checkpoint = 6;
+    r.routeKnown = true;
+    Facts f = Party(0.0f);
+    f.seen = false;
+    f.pointLiquid = [](float, float, float) { return false; };
+    CHECK(WipeReturnTarget(r, f) == 4); // never the entrance before a clear leg start
+    // The candidates (the read rotation) and the landing guard's back-steps pass the hole too.
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
+    CHECK(std::find(all.begin(), all.end(), std::size_t(4)) < std::find(all.begin(), all.end(), std::size_t(0)));
+    CHECK(WipeReturnBackPoint(r, f, 6) == 4);
+}
+
 // Issue #968 r4 / #937 (live sfk-968b B, Shadowfang Keep steps 276-290): every full wipe at step 281 was refused "no point
 // before the wipe's step is clear of every live pack": Fenrus's authored boss outline (step 290, radius 30 + 10) covers
 // the whole approach path (277-279), and step 278's own read showed no live unit within 80 yd, step 279's only an
@@ -56127,6 +56157,7 @@ int main()
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
     TestWipeReturnOffersTheLegPointsBeforeAPlacedStart();
+    TestWipeReturnFallbacksNewestFirstOverAHole();
     TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();

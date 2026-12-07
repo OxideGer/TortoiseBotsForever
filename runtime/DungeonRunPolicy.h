@@ -17701,7 +17701,10 @@ inline void TraceHeldCandidate(std::vector<std::size_t>* tried, std::size_t idx)
 // pack's reach and, when `minYd` > 0, at least that far from point `from` (npos for none). Not bounded by the route
 // checkpoint (the Opus re-review of a4a16e14: after a wipe the checkpoint is the stand beside the pack that wiped the
 // party, so a search from it found nothing and the rescue teleported there); a direct step still ends the search,
-// so no point behind a navmesh hole is chosen.
+// so no point behind a navmesh hole is chosen — except for the full wipe's return (`wipeLiveOnly`, #968 r7): that is a
+// teleport, every candidate is read live before the landing, and the party walks forward over the direct step from
+// there as the plan does. The other rescues keep the stop: their walk back from the landed point replays the plan's
+// points backwards (StartWalkBack's hole rule), which a direct step (a drop) cannot be walked against.
 inline std::size_t ClearPointBefore(const Run& r, std::uint32_t team, std::size_t from, float minYd,
     const Facts* live = nullptr, std::vector<std::size_t>* tried = nullptr, const PlanStep* ownPack = nullptr,
     bool wipeLiveOnly = false)
@@ -17713,8 +17716,8 @@ inline std::size_t ClearPointBefore(const Run& r, std::uint32_t team, std::size_
     for (std::size_t j = from + 1; j-- > floor;)
     {
         const PlanStep& p = r.plan->steps[j];
-        if (p.kind == PlanStepKind::MoveDirect)
-            break; // never back over a hole
+        if (p.kind == PlanStepKind::MoveDirect && !wipeLiveOnly)
+            break; // never back over a hole (a teleport of the wipe's return passes it: see above)
         if (p.kind != PlanStepKind::Move)
             continue;
         if (minYd > 0.0f && ai::PlanDistance(p.x, p.y, p.z, t.x, t.y, t.z) < minYd)
@@ -18421,13 +18424,13 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f, std::vector<st
         return target;
     // #968 r4/r6: no reached point is clear: the last candidates (WipeReturnFallbacks), newest first, so the return never
     // pauses while one of them is safe.
-    std::size_t const legStart = WipeReturnLegStart(r);
     for (std::size_t const c : WipeReturnFallbacks(r, last))
     {
         bool packHeld = false;
-        // The wipe's own pack holds only within its radius on the points the party walked in on (the run's start and
-        // the leg's start, as before); a leg point the placed run never walked gets that pack's whole outline.
-        bool const walked = c >= r.startStep || c == legStart;
+        // The wipe's own pack holds only within its radius on the points the party walked in on: from the run's start
+        // step on (the leg's start only when the run started at or before it). A point before a placed run's start step
+        // (a leg route point, or the leg's start itself) was never walked: it gets that pack's whole outline.
+        bool const walked = c >= r.startStep;
         if (WipeReturnFallbackClear(r, f, c, &packHeld, walked ? ownPack : nullptr))
             return c;
         if (packHeld)
@@ -18439,8 +18442,9 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f, std::vector<st
 // #968 r6 (live bfd-976, Blackfathom Deeps: a run placed at step 273 wiped there; 273 lies in the water and the leg's
 // start, 266, is the spot of the leg's first pack, live because the placed run never pulled it; the leg's own route
 // points 270-272 between them were never offered). The full wipe's return's last candidates once no reached point is
-// clear, newest first, each once: the run's start point (its first run move point before `last`), the wipe leg's own
-// route points before the run's start step down to the leg's start, and the leg's start. Every one is still judged by
+// clear, each once, newest first by step (#968 r7): the run's start point (its first run move point before `last`), the
+// wipe leg's own route points before the run's start step down to the leg's start, and the leg's start; a direct step
+// between them stops nothing (the return is a teleport, see ClearPointBefore). Every one is still judged by
 // the caller's pack and liquid checks and read live before any teleport.
 inline std::vector<std::size_t> WipeReturnFallbacks(const Run& r, std::size_t last)
 {
@@ -18461,13 +18465,11 @@ inline std::vector<std::size_t> WipeReturnFallbacks(const Run& r, std::size_t la
     std::size_t const legStart = WipeReturnLegStart(r);
     if (legStart != static_cast<std::size_t>(-1) && legStart < r.startStep)
         for (std::size_t j = std::min(r.startStep, last); j-- > legStart;)
-        {
-            if (r.plan->steps[j].kind == PlanStepKind::MoveDirect)
-                break; // never back over a hole
-            if (IsRunMovePoint(r, j))
-                add(j);
-        }
+            if (IsRunMovePoint(r, j) && r.plan->steps[j].kind != PlanStepKind::MoveDirect)
+                add(j); // a direct step does not stop a teleport's search, nor is its point a landing (ClearPointBefore)
     add(legStart);
+    // Newest first by step (#968 r7): a run started at step 0 never gets the plan's entrance before a clear leg start.
+    std::sort(out.begin(), out.end(), [](std::size_t a, std::size_t b) { return a > b; });
     return out;
 }
 
@@ -18490,9 +18492,9 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
     for (std::size_t j = from; j-- > r.startStep;)
     {
         const PlanStep& p = r.plan->steps[j];
-        if (p.kind == PlanStepKind::MoveDirect)
-            break; // never back over a hole
-        if (!IsRunMovePoint(r, j) || p.leg > leg)
+        // A direct step does not stop the wipe return's back-steps (#968 r7): the landing is a teleport, read live first.
+        // Its own point is no landing (as in ClearPointBefore: plain move points only).
+        if (!IsRunMovePoint(r, j) || p.kind == PlanStepKind::MoveDirect || p.leg > leg)
             continue;
         if (PointInLiquid(&f, p.x, p.y, p.z))
             continue;
@@ -18505,9 +18507,7 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
         for (std::size_t j = std::min(from, r.startStep); j-- > legStart;)
         {
             const PlanStep& p = r.plan->steps[j];
-            if (p.kind == PlanStepKind::MoveDirect)
-                break;
-            if (IsRunMovePoint(r, j) && !PointInLiquid(&f, p.x, p.y, p.z))
+            if (IsRunMovePoint(r, j) && p.kind != PlanStepKind::MoveDirect && !PointInLiquid(&f, p.x, p.y, p.z))
                 return j;
         }
     if (legStart != static_cast<std::size_t>(-1) && legStart < from && legStart < r.startStep &&
@@ -18595,10 +18595,8 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
     for (std::size_t j = last + 1; j-- > r.startStep;)
     {
         const PlanStep& p = r.plan->steps[j];
-        if (p.kind == PlanStepKind::MoveDirect)
-            break;
         if (p.kind != PlanStepKind::Move || PointInLiquid(&f, p.x, p.y, p.z))
-            continue;
+            continue; // a direct step stops no teleport candidate (ClearPointBefore, #968 r7)
         add(j);
     }
     for (std::size_t const c : WipeReturnFallbacks(r, last))
