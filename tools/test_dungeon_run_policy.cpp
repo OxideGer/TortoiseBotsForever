@@ -30538,6 +30538,77 @@ static void TestWaitClearHoldsOnItsGuardSpawnsById()
     }
 }
 
+// #946 round 14: a pack read the glue gave up on for a wait guard's runner leaves one guard-chase-skipped event per guard
+// and wait (with the glue's reason), not one a tick; an ordinary runner's give-up leaves none.
+static void TestGuardChaseReadGaveUpIsNamedOnce()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(45.0f);
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = true;
+    f.fleeReadGaveUp = 0x77;
+    f.fleeReadGaveUpWhy = "130 hostiles";
+    std::size_t named = 0;
+    std::string why;
+    for (int i = 0; i < 6; ++i)
+    {
+        CHECK(Tick(r, f).compare(0, 7, "attack ") != 0); // no read, no chase
+        for (const Run::EventNote& e : TakeRunEvents(r))
+            if (e.name == "guard-chase-skipped")
+            {
+                ++named;
+                why = e.why;
+            }
+    }
+    CHECK(named == 1);
+    CHECK(Has(why, "guard chase skipped: pack read gave up (130 hostiles)") && Has(why, "13533"));
+    Run o = Start(&plan);
+    Facts g = Party(0);
+    UnitFact other = Larva(20.0f);
+    other.guid = 0x78;
+    g.units = {other};
+    g.engagedRead = true;
+    g.engagedUnits = {other};
+    g.anyInCombat = true;
+    g.fleeReadGaveUp = 0x78;
+    g.fleeReadGaveUpWhy = "grids unloaded";
+    for (int i = 0; i < 3; ++i)
+    {
+        Tick(o, g);
+        for (const Run::EventNote& e : TakeRunEvents(o))
+            CHECK(e.name != "guard-chase-skipped");
+    }
+}
+
 // #946 round 13 (g): a guard chase's pack read covers the whole lead-to-runner line: it is centred on the line's midpoint and
 // reaches kFleeScanYd past either end, so a pack by the lead's end of a long line is read too; an ordinary runner keeps the
 // read around itself.
@@ -56147,6 +56218,7 @@ int main()
     TestGuardChaseStopsAtAPackBesideTheLine();
     TestGuardChaseReadsAlongTheWholeLine();
     TestGuardChaseLineSkipsTheStand();
+    TestGuardChaseReadGaveUpIsNamedOnce();
     TestStepHoldTextNamesTheRuleAndTheIds();
     TestLaterRowUnitThatRunsToTheStandIsNeverTheRowsSurvivor();
     TestWaitClearIgnoresASpawnTheRunGaveUpOn();

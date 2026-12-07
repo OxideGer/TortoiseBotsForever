@@ -288,18 +288,26 @@ struct RunnerPackObs
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
-    std::vector<RunnerPackObs>& out)
+    std::vector<RunnerPackObs>& out, std::string* gaveUp = nullptr)
 {
     out.clear();
     Map* const map = lead ? lead->FindMap() : nullptr;
     if (!map || !GridsLoadedAround(map, x, y, range))
+    {
+        if (gaveUp)
+            *gaveUp = "grids unloaded";
         return false;
+    }
     std::list<Creature*> found;
     FleePackHostileNear check{lead, skip, x, y, z, range};
     Trinity::CreatureListSearcher<FleePackHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, range);
     if (found.size() > 4 * fx::kMaxListed)
+    {
+        if (gaveUp)
+            *gaveUp = std::to_string(found.size()) + " hostiles";
         return false; // a cut list could have dropped the near one: not read
+    }
     for (Creature* creature : found)
     {
         RunnerPackObs pack;
@@ -323,8 +331,13 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, float 
         return;
     std::vector<RunnerPackObs> packs;
     // The run's radius (Run::fleeScanYd): kFleeScanYd around a runner, wider around a wait guard's chase line (#946).
-    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, scanYd, packs))
+    std::string gaveUp;
+    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, scanYd, packs, &gaveUp))
+    {
+        f.fleeReadGaveUp = skip; // #946: the policy names it once per wait guard
+        f.fleeReadGaveUpWhy = gaveUp;
         return;
+    }
     for (RunnerPackObs const& p : packs)
     {
         DungeonRun::StandPackReach reach;

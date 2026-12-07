@@ -2189,6 +2189,10 @@ struct Facts
     // fleeing unit, with their aggro reach (the skip guard's read), and the unit it answered for (0: none). A chase
     // never starts on an unread one, and stops when the read puts a live unpulled pack by its way.
     std::uint64_t fleeReadGuid = 0;
+    // #946: the runner whose pack read the glue gave up on this tick (0 none) and why ("grids unloaded", "N hostiles":
+    // the list cap): the run names it once per wait guard (GuardReadGaveUpNote), so a chase that never fires leaves a trace.
+    std::uint64_t fleeReadGaveUp = 0;
+    std::string fleeReadGaveUpWhy;
     std::vector<StandPackReach> fleeReach;
     // The corpse regroup's own pack read (Run::corpseScanWanted): the live, not friendly creatures within
     // kCorpseScanYd of the dead lead bot's body, with their aggro reach, and whether it answered. A walk waits for
@@ -2761,7 +2765,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3127,6 +3131,7 @@ struct Run
     // walk back (WalkTo's phases must not start the wait's timeout over): the Wait phase's ms when the walk began, and
     // the run clock then. guardWaitSaved: those two hold a wait to restore.
     bool guardChaseFromKnown = false;
+    std::set<std::uint64_t> guardReadNoted; // guards whose pack read's give-up this wait already named (once each)
     float guardChaseFromX = 0.0f, guardChaseFromY = 0.0f, guardChaseFromZ = 0.0f;
     bool guardWaitSaved = false;
     std::uint32_t guardWaitMs = 0;
@@ -5251,6 +5256,7 @@ inline void ResetStep(Run& r)
     r.guardChaseGuid = 0;
     r.guardChaseBack = false;
     r.guardChaseFromKnown = false;
+    r.guardReadNoted.clear();
     r.guardWaitSaved = false;
     r.guardWaitMs = 0;
     r.guardWaitAtMs = 0;
@@ -30275,6 +30281,20 @@ inline void RequestFleeScan(Run& r, const Facts& f, const UnitFact* u)
     r.fleeScanYd = std::min(kFleeScanYd + half, 2.0f * kFleeScanYd);
 }
 
+// #946: the glue gave up the pack read for a wait guard's runner (Facts::fleeReadGaveUp): one `guard-chase-skipped` event
+// per guard and wait, so a room where the chase never fires leaves a trace.
+inline void GuardReadGaveUpNote(Run& r, const Facts& f, const UnitFact* u)
+{
+    if (!u || !f.fleeReadGaveUp || f.fleeReadGaveUp != u->guid || !WaitGuardUnit(r, f, u->guid) ||
+        !r.guardReadNoted.insert(u->guid).second)
+        return;
+    Run::EventNote event;
+    event.name = "guard-chase-skipped";
+    event.why = "guard chase skipped: pack read gave up (" +
+        (f.fleeReadGaveUpWhy.empty() ? std::string("no answer") : f.fleeReadGaveUpWhy) + ") for " + std::to_string(u->entry);
+    r.runEvents.push_back(event);
+}
+
 // Whether the glue's pack read answers for this runner (Facts::fleeReadGuid).
 inline bool FleeChaseRead(const Facts& f, const UnitFact& u)
 {
@@ -30427,6 +30447,7 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
 {
     const UnitFact* const u = FleeFinishTarget(r, f);
     RequestFleeScan(r, f, u);
+    GuardReadGaveUpNote(r, f, u);
     bool const guardOver = GuardChaseOver(r, u, order);
     if (!u)
     {
@@ -33123,6 +33144,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // the read now puts a pack by is withdrawn (`follow`: the lead stays on its mob, the others re-pick its target).
         const UnitFact* const flee = FleeFinishTarget(r, f);
         RequestFleeScan(r, f, flee);
+        GuardReadGaveUpNote(r, f, flee);
         if (GuardChaseOver(r, flee, order))
             return order; // #946: the guard's chase is over: its order is withdrawn, its next flight is a chase of its own
         bool const fleeRead = flee && FleeChaseRead(f, *flee);
