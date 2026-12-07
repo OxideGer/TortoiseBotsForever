@@ -71,18 +71,18 @@ class Flee947WiringTest(unittest.TestCase):
 
     def test_runner_is_not_chased_into_a_damaging_liquid(self):
         # mara-10: the tank chased two fleeing units into a damaging pool; the chase stops at the liquid's edge.
-        veto = REACH.index("ai::ShouldNotChaseRunnerIntoLiquid(AttackersValue::IsRunningMob(target), ai::ChaseEntersDamagingLiquid(bot, target))")
+        veto = REACH.index("AttackersValue::IsRunningMob(target) && ai::ChaseEntersDamagingLiquid(bot, target)")
         self.assertIn("kRunnerLiquidIgnoreMs", REACH[veto:veto + 900])
         self.assertIn("ai->StopMoving()", REACH[veto:veto + 900])
         self.assertIn("DropAttackTarget()", REACH[veto:veto + 900])
         # before the chase distances are worked out, i.e. before any move
         self.assertLess(veto, REACH.index("const float preferredDist = RangedApproachStopDistance(range);"))
         damaging = body(MOVEMENT, "static bool RunDamagingLiquidAt(", "\n}\n")
-        self.assertIn("!RunSwimWaterAt(terrain, x, y, z)", damaging)       # the run's swim rule: damageSpell / magma / dark water
+        self.assertIn("!RunSwimWaterOfData(data)", damaging)               # the run's swim rule: damageSpell / magma / dark water, one read
         self.assertIn("ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z)", damaging)   # the status bits, not equality
         chase = body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n")
         self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", chase)
-        self.assertIn("ai::RunnerLookAheadPoint(", chase)                   # the line goes on past the runner
+        self.assertIn("ai::RunnerChaseVetoed(", chase)                      # the runner's own spot first, then the line past it
 
     def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
         # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the

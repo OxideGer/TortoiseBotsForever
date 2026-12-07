@@ -80,10 +80,17 @@ namespace ai
         return lastWet;
     }
 
-    // Do not chase a runner (a unit fleeing at low health, feared or confused) into a damaging liquid. Any other target keeps the
-    // chase: it comes to the party, or the party fights it where it stands.
-    inline bool ShouldNotChaseRunnerIntoLiquid(bool runner, bool wayEntersDamagingLiquid)
+    // Whether a runner at (bx, by, bz) chased from (ax, ay, az) is not to be chased: it stands in a damaging liquid itself (judged first,
+    // at its own spot: a bot already in the pool and a runner in it near the far shore would otherwise read as a wet prefix that
+    // ends on the dry ground past it), or the line from the bot to it, going on past it by kRunnerLiquidLookAheadYd, enters or ends
+    // in one. `damagingAt(x, y, z)` answers the run liquid rule at a point.
+    template <class Damaging>
+    inline bool RunnerChaseVetoed(float ax, float ay, float az, float bx, float by, float bz, Damaging&& damagingAt)
     {
-        return runner && wayEntersDamagingLiquid;
+        if (damagingAt(bx, by, bz))
+            return true;
+        float ex = bx, ey = by;
+        RunnerLookAheadPoint(ax, ay, bx, by, kRunnerLiquidLookAheadYd, ex, ey);
+        return ChaseEntersDamagingLiquid(ax, ay, az, ex, ey, bz, damagingAt);
     }
 }

@@ -29747,9 +29747,7 @@ inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
 {
     if (!f.pointLiquid)
         return false; // unread: no liquid, the old behaviour
-    float endX = u.x, endY = u.y;
-    ai::RunnerLookAheadPoint(f.leadX, f.leadY, u.x, u.y, ai::kRunnerLiquidLookAheadYd, endX, endY);
-    return ai::ChaseEntersDamagingLiquid(f.leadX, f.leadY, f.leadZ, endX, endY, u.z,
+    return ai::RunnerChaseVetoed(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z,
         [&f](float x, float y, float z) { return PointDamagingLiquid(&f, x, y, z); });
 }
 

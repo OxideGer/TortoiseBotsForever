@@ -106,18 +106,24 @@ namespace
     // The run swim rule's water at a point (TbRunLiquid.h SwimWaterOf, with DungeonRunSwim on): a liquid present there that is
     // no magma and no dark water and whose type record names no damage spell. Water, ocean, a cave pool the game stores as slime
     // without damage and an untyped liquid pass; a damaging one does not.
-    bool RunSwimWaterAt(TerrainInfo const* terrain, float x, float y, float z)
+    // The swim rule's kind test over one liquid read (a liquid is present in `data`).
+    bool RunSwimWaterOfData(LiquidData const& data)
     {
-        LiquidData data{};
-        ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
-        if (status == LIQUID_MAP_NO_WATER)
-            return false;
         if (data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) ||
             data.type_flags.HasFlag(map_liquidHeaderTypeFlags::DarkWater))
             return false;
         if (LiquidTypeEntry const* type = sLiquidTypeStore.LookupEntry(data.entry))
             return type->SpellID == 0;
         return true;
+    }
+
+    bool RunSwimWaterAt(TerrainInfo const* terrain, float x, float y, float z)
+    {
+        LiquidData data{};
+        ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
+        if (status == LIQUID_MAP_NO_WATER)
+            return false;
+        return RunSwimWaterOfData(data);
     }
 
     // Whether every sample of the line from -> to lies in the run's swim water (at most 1.5 yd apart, both ends included): the
@@ -235,10 +241,12 @@ namespace
 // slime without a damage spell are no damage.
 static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, float z)
 {
+    // ONE terrain read: presence by the status bits (the core ORs OCEAN_FLOOR in near a pool's floor), then the liquid's own kind.
     LiquidData data{};
     ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
-    // The bits, not the whole status: the core ORs OCEAN_FLOOR in near a pool's floor (RunnerLiquidPolicy.h LiquidPresentAt).
-    return ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z) && !RunSwimWaterAt(terrain, x, y, z);
+    if (!ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z))
+        return false;
+    return !RunSwimWaterOfData(data);
 }
 
 bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)
@@ -248,12 +256,9 @@ bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)
     TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
     if (!terrain)
         return false;
-    // The line goes on past the runner (kRunnerLiquidLookAheadYd): it may cross into the liquid before the next reach check.
-    float endX = target->GetPositionX(), endY = target->GetPositionY();
-    ai::RunnerLookAheadPoint(bot->GetPositionX(), bot->GetPositionY(), target->GetPositionX(), target->GetPositionY(),
-        ai::kRunnerLiquidLookAheadYd, endX, endY);
-    return ai::ChaseEntersDamagingLiquid(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-        endX, endY, target->GetPositionZ(),
+    // The runner's own spot first, then the line to it going on past it (kRunnerLiquidLookAheadYd): RunnerChaseVetoed.
+    return ai::RunnerChaseVetoed(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
         [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); });
 }
 

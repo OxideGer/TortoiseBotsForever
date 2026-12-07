@@ -215,7 +215,7 @@ namespace ai
                 // chase stops at the liquid's edge, the bot's own movement is stopped (the core's chase generator would carry
                 // it on), and the runner is passed over for a minute (the "unreachable targets" window the give-up below
                 // uses). A runner that comes out of the liquid on its own is chased again once the window ends.
-                if (!isFriend && ai::ShouldNotChaseRunnerIntoLiquid(AttackersValue::IsRunningMob(target), ai::ChaseEntersDamagingLiquid(bot, target)))
+                if (!isFriend && AttackersValue::IsRunningMob(target) && ai::ChaseEntersDamagingLiquid(bot, target))   // the terrain is read for a runner only
                 {
                     uint32 const nowMs = WorldTimer::getMSTime();
                     context->GetValue<std::map<ObjectGuid, uint32>&>("unreachable targets")->Get()[target->GetGUID()] = nowMs + ai::kRunnerLiquidIgnoreMs;

@@ -11,7 +11,7 @@
 } while (0)
 
 using ai::ChaseEntersDamagingLiquid;
-using ai::ShouldNotChaseRunnerIntoLiquid;
+using ai::RunnerChaseVetoed;
 
 // A damaging pool across x in [10, 30] (the rest is dry): Maraudon's step-28 pool in one dimension.
 static bool Pool(float x, float, float) { return x >= 10.0f && x <= 30.0f; }
@@ -31,12 +31,6 @@ int main()
     CHECK(ChaseEntersDamagingLiquid(20, 0, 0, 25, 0, 0, Pool));
     CHECK(ChaseEntersDamagingLiquid(5, 0, 0, 5, 0, 0, [](float, float, float) { return true; }));
     std::cout << "  [PASS] a way into or through a damaging liquid is read, a wet start is the way out\n";
-
-    // Only a runner is held back.
-    CHECK(ShouldNotChaseRunnerIntoLiquid(true, true));
-    CHECK(!ShouldNotChaseRunnerIntoLiquid(true, false));
-    CHECK(!ShouldNotChaseRunnerIntoLiquid(false, true));
-    std::cout << "  [PASS] only a runner is not chased\n";
 
     // The line goes on past the runner: one on dry ground 2 yd short of the pool, fleeing towards it, is not chased.
     {
@@ -61,6 +55,19 @@ int main()
     CHECK(!ai::LiquidPresentAt(0x10, 10.0f, 10.0f));                           // OCEAN_FLOOR alone is no liquid at the point
     CHECK(!ai::LiquidPresentAt(0, 99.0f, 10.0f));
     std::cout << "  [PASS] the liquid is read by the status bits\n";
+
+    // The runner's own spot is judged first: the bot and the runner both in the pool (x 10..30), the runner near the far shore and the
+    // point 4 yd past it dry, was a wet prefix that ended on dry ground (BEFORE: chased).
+    {
+        float ex = 0, ey = 0;
+        ai::RunnerLookAheadPoint(15, 0, 29, 0, ai::kRunnerLiquidLookAheadYd, ex, ey);
+        CHECK(!ChaseEntersDamagingLiquid(15, 0, 0, ex, ey, 0, Pool));              // the look-ahead line alone: allowed prefix, dry end
+        CHECK(RunnerChaseVetoed(15, 0, 0, 29, 0, 0, Pool));                        // the runner's own spot is in the pool: vetoed
+        CHECK(RunnerChaseVetoed(0, 0, 0, 8, 0, 0, Pool));                          // dry spot, the look-ahead enters the pool: vetoed
+        CHECK(!RunnerChaseVetoed(0, 0, 0, 4, 0, 0, Pool));                         // dry and 6 yd from the pool: chased
+        CHECK(!RunnerChaseVetoed(20, 0, 0, 5, 0, 0, Pool));                        // bot in the pool, runner dry on the shore beyond: chased out
+        std::cout << "  [PASS] the runner's own spot is judged first\n";
+    }
 
     // Degenerate line: one point.
     CHECK(ChaseEntersDamagingLiquid(20, 0, 0, 20, 0, 0, Pool));
