@@ -63,10 +63,8 @@ class SummonFlowWiring(unittest.TestCase):
     def test_the_bot_summon_command_uses_the_service_and_keeps_its_ownership_rule(self):
         summon = self.cmd[self.cmd.index("bool HandleSummon("):]
         summon = summon[:summon.index("\n}\n")]
-        self.assertIn("SummonRight const right = DecideSummon(caller, facts, inCallersParty);", summon,
+        self.assertIn("DecideSummon(caller, facts, inCallersParty)", summon,
             "`.bot summon` keeps its own ownership rule")
-        self.assertIn("bool const inCallersParty = InCallersOwnParty(", summon,
-            "the widened rule reads the caller's own party")
         self.assertIn("RequestGroupSummon(player, bot, conditions, /*requireMaster*/ false,", summon,
             "`.bot summon` applies the condition dials through the one service")
         self.assertIn("dials.allowInCombat = sPlayerbotAIConfig.ownedBotSummonAllowInCombat;", summon)

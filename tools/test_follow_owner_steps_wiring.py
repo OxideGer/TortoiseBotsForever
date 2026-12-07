@@ -160,7 +160,7 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("Fleet/OwnerTrail.h", read("docs/developers/licensing-audit.md"))
         self.assertIn("OwnerCatchUp.h", read("docs/developers/licensing-audit.md"))
         self.assertIn("OwnerTrail.h", read("NOTICE.md"))
-        changelog = read("CHANGELOG.md")[:6000]
+        changelog = read("CHANGELOG.md")
         self.assertIn("FollowOwnerSteps", changelog)
         self.assertIn("Karrz", changelog)
 

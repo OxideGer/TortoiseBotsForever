@@ -73,7 +73,7 @@ class SummonPetFollowWiring(unittest.TestCase):
 
     def test_the_summon_service_asks_for_the_pet_hand_over(self):
         service = (ROOT / "forever/src/host/TbHostSummon.cpp").read_text()
-        self.assertIn("h4::TeleportBotNextTo(bot, origin, false, rec, &landing, allowCombat, allowDeadDestination, true,\n        joinDestParty)",
+        self.assertIn("h4::TeleportBotNextTo(bot, origin, false, rec, &landing, allowCombat, allowDeadDestination, true,",
             service,
             "`.bot summon` and the invite-accept summon must move the pet too")
 

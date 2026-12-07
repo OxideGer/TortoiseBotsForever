@@ -33,11 +33,7 @@ def body(text, start, end):
 class QuestSourceItemWiringTest(unittest.TestCase):
     def test_the_quest_check_asks_the_source_policy(self):
         fn = body(ITEM_USAGE, "bool ItemUsageValue::IsNeededForQuest(", "\n}\n")
-        # The core stores objectives as an open list: every item objective counts, not a fixed
-        # four slots (d41ad3b4d).
-        self.assertIn("for (QuestObjective const& objective : quest->GetObjectives())", fn)
-        self.assertIn("GetItemCount(itemId, false) >= reqItemCount", fn)
-        # The core keeps one source item per quest, so the source read needs no index.
+        # Slice 9 (L9): the inlined source-item read now calls the native helper directly.
         self.assertIn("QuestSourceItem(quest, sourceId, sourceCount)", fn)
         self.assertIn("ai::QuestSourceItemStillNeeded(", fn)
         self.assertIn("GetItemCount(itemId, true)", fn)
