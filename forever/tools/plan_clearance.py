@@ -24,9 +24,10 @@ Liveness (plan order, legs ascending, seq ascending):
 Rules, per row inside `scope`:
   * walk (`move`) and walk into a plain pull: the hop from the party's last spot (the previous move, boss row or plain pull; a stand
     pull does not move the party) to the row. Closer than `walk_error_yd` (10) to a living pack unit or lane is an ERROR, closer than
-    `walk_yd` (15) a WARNING (`walk_lane_*`, `pull_walk_*` set other distances). Only the walk that directly approaches its own pull
-    (the moves since the previous pull or rest row, or the last move with only rest rows before the pull) may pass that pull's own
-    units and lanes; every other walk may not. The first point of a `hops` walk is the party's last spot and the last the row;
+    `walk_yd` (15) a WARNING (`walk_lane_*`, `pull_walk_*` set other distances). Only the LAST move into a plain pull (rest rows
+    may sit between) may pass that pull's own units and lanes; the earlier moves of the chain are checked normally (a chain of
+    12 moves passing 3 yd from a pack pulled on the 13th row is an error), and a STAND pull has no exemption: no move may pass
+    within 10 yd of its own units (the stand exists to keep the party away). The first point of a `hops` walk is the party's last spot and the last the row;
   * stand: the `move` right before a stand pull (flag 8192) with only `rest` rows between (a boss row or any other row between means
     no stand): the point must stay `stand_yd` (25, an error) from every living unit and lane except the pull's own;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
@@ -41,7 +42,7 @@ stays at `floor_yd` or more (a waiver is a recorded exception with a floor, neve
 
 HOW A PLAN PR USES IT. The helper reports RISK, not proven wipes: on the plans proven clean live it still reports hundreds of
 errors (Deadmines 309), so it is NOT a whole-plan gate. A plan PR runs it on the legs and rows it CHANGES
-(`scope=scope_rows(2, (3, 10, 40))`); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a
+(`scope=scope_rows(2, (3, 10, 40))`; a walk is checked when either of its end rows is in scope, so editing one move also checks the walk out of it; the command line exits 1 on an unwaived error, 0 on warnings only); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a
 reason each; `unused_pins` lists pins no finding needs); warnings are printed (`print_warnings`) and read, not enforced; untouched
 legs and untouched plans are not required to pass.
 
@@ -294,20 +295,20 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
     order = sorted(steps)
 
     def approach_pull(i):
-        """The pull row that `order[i]` (a move) directly approaches: only moves (the party has not rested or pulled since) lead
-        to it, or, for the last move, rest rows may sit between. None when the move leads nowhere."""
+        """The plain pull row that the move `order[i]` leads straight into: only the LAST move into a plain pull (rest rows may sit
+        between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally. A stand pull has no
+        exemption at all: the stand exists to keep the party away from its units. None otherwise."""
         q = order[i]
         j = i + 1
-        while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'move':
+        while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
             j += 1
-        if j == i + 1:
-            while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
-                j += 1
-        if j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull':
+        if (j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull'
+                and not int(steps[order[j]]['flags']) & STAND_PULL_FLAG):
             return order[j]
         return None
 
-    pos = None
+    pos, pos_row = None, None
+    in_scope = lambda k: scope is None or scope(k)
     for i, q in enumerate(order):
         r = steps[q]
         here = (float(r['x']), float(r['y']), float(r['z']))
@@ -322,13 +323,13 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                 j += 1
             is_stand = bool(j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull'
                             and int(steps[order[j]]['flags']) & STAND_PULL_FLAG)
+            if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):   # a walk belongs to both its end rows
+                check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if inscope:
-                if pos is not None and math.dist(pos, here) > 0.5:
-                    check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
                 if is_stand:
                     own, own_lanes = own_of(order[j])
                     check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
-            pos = here
+            pos, pos_row = here, q
         elif kind == 'rest':
             j = i + 1
             while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
@@ -338,14 +339,15 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
             if inscope and not before_stand:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
         elif kind == 'boss':
-            pos = here
+            pos, pos_row = here, q
         elif kind == 'pull':
             own, own_lanes = own_of(q)
+            if (not int(r['flags']) & STAND_PULL_FLAG and pos is not None and math.dist(pos, here) > 0.5
+                    and (inscope or in_scope(pos_row))):
+                # the walk INTO a plain pull (the party walks onto its own pack)
+                check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+                      'walk into pull')
             if inscope:
-                if not int(r['flags']) & STAND_PULL_FLAG and pos is not None and math.dist(pos, here) > 0.5:
-                    # the walk INTO a plain pull (the party walks onto its own pack)
-                    check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
-                          'walk into pull')
                 # the joiner rule: a living unit this row does not own, close to the pull's own units, joins the fight
                 base = unit_pts.get(q, [])
                 for s in packs:
@@ -381,7 +383,7 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                         warnings.append(f"leg {q[0]} seq {q[1]} pull: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
                                         f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
             if not int(r['flags']) & STAND_PULL_FLAG:
-                pos = here
+                pos, pos_row = here, q
     return errors, warnings
 
 
@@ -440,6 +442,7 @@ if __name__ == '__main__':
         if part:
             leg, _, span = part.partition(':')
             ranges.append((int(leg), *map(int, span.split('-'))) if span else int(leg))
+    failed = False
     for name in argv:
         path, mp = T.shipped()[name]
         t = T.read_plan(path)
@@ -449,3 +452,5 @@ if __name__ == '__main__':
         for e in errs:
             print('  ERROR', e)
         print_warnings(warns)
+        failed = failed or bool(errs)
+    sys.exit(1 if failed else 0)   # a warning-only run exits 0, an unwaived error exits 1

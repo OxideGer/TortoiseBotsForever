@@ -224,8 +224,8 @@ class Round4(unittest.TestCase):
         self.assertTrue(any('seq 1 walk' in e and 'living 101 1' in e for e in errs), errs)
 
     def test_the_approach_may_pass_its_own_pull(self):
-        # the moves since the last pull/rest row lead into the pull: they may pass its own units
-        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 5.0), (0, 2): row('move', 0.0, 40.0), (0, 3): row('pull', 0.0, 0.0)}
+        # the last move into a plain pull may pass its own units
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 40.0), (0, 2): row('move', 0.0, 5.0), (0, 3): row('pull', 0.0, 0.0)}
         spawns = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)]
         errs, warns = self.clr(steps, [unit(3, 0, 101, 0.0, 0.0)], spawns)
         self.assertEqual(errs, [], errs)
@@ -282,6 +282,53 @@ class CodexRound(unittest.TestCase):
         spawns.append(dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=1, path=7))
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
         self.assertTrue([e for e in errs + _ if 'lane 7' in e and 'seq 1 pull' in e], errs)
+
+
+class Approach(unittest.TestCase):
+    PACK = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)]
+
+    def test_chain_of_moves_passes_a_pack_pulled_on_the_thirteenth_row(self):
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 3.0)}   # passes 3 yd from the pack, 11 more moves follow
+        steps.update({(0, 2 + k): row('move', 200.0 + k, 40.0) for k in range(11)})
+        steps[(0, 13)] = row('pull', 0.0, 0.0)
+        errs, _ = PC.clearance(steps, [unit(13, 0, 101, 0.0, 0.0)], 0, spawn_data=(self.PACK, {}))
+        self.assertTrue(any('seq 1 walk' in e and '3.0 yd' in e for e in errs), errs)
+        self.assertFalse(any('seq 13' in e and 'walk' in e for e in errs), errs)   # the walk into the pull itself is exempt
+
+    def test_last_move_into_a_plain_pull_is_exempt_earlier_moves_are_not(self):
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 3.0), (0, 2): row('move', 0.0, 5.0), (0, 3): row('pull', 0.0, 0.0)}
+        errs, _ = PC.clearance(steps, [unit(3, 0, 101, 0.0, 0.0)], 0, spawn_data=(self.PACK, {}))
+        self.assertTrue(any('seq 1 walk' in e for e in errs), errs)
+        self.assertFalse(any('seq 2 ' in e or 'seq 3 ' in e for e in errs if 'walk' in e), errs)
+
+    def test_stand_pull_has_no_exemption(self):
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 8.0), (0, 2): row('pull', 0.0, 0.0, 8192)}
+        errs, _ = PC.clearance(steps, [unit(2, 0, 101, 0.0, 0.0)], 0, spawn_data=(self.PACK, {}))
+        self.assertTrue(any('seq 1 walk' in e and '8.0 yd' in e for e in errs), errs)
+
+
+class ChangedRows(unittest.TestCase):
+    def test_editing_one_move_checks_the_walk_out_of_it(self):
+        # three moves; only the middle one is in scope: the walk out of it crosses a living spawn at the unchanged third row
+        spawns = [dict(guid=1, entry=101, x=100.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', 0.0, 50.0), (0, 1): row('move', 100.0, 50.0), (0, 2): row('move', 100.0, -50.0)}
+        full, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}))
+        self.assertTrue(any('seq 2 walk' in e for e in full), full)
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}), scope=PC.scope_rows((0, 1, 1)))
+        self.assertTrue(any('seq 2 walk' in e for e in errs), errs)     # either end row in scope checks the walk
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}), scope=PC.scope_rows((0, 0, 0)))
+        self.assertFalse(any('seq 2 walk' in e for e in errs), errs)    # neither end row in scope
+        # and the walk into a plain pull
+        steps = {(0, 0): row('move', 100.0, 50.0), (0, 1): row('pull', 100.0, -50.0)}
+        errs, _ = PC.clearance(steps, [unit(1, 0, 109, 100.0, -50.0)], 0, spawn_data=(spawns, {}), scope=PC.scope_rows((0, 0, 0)))
+        self.assertTrue(any('seq 1 walk into pull' in e for e in errs), errs)
+
+    def test_cli_exit_status(self):
+        import subprocess
+        cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plan_clearance.py')
+        run_cli = lambda *a: subprocess.run([sys.executable, cli, *a], capture_output=True, text=True).returncode
+        self.assertEqual(run_cli('ragefire_chasm', '--scope', '0:0-1'), 1)   # unwaived errors
+        self.assertEqual(run_cli('ragefire_chasm', '--scope', '0:2-3'), 0)   # warnings only / clean
 
 
 class Scope(unittest.TestCase):
