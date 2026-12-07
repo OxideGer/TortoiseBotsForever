@@ -149,13 +149,12 @@ uint32_t ZoneOf(ai::WorldPosition const& point)
     return area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
 }
 
-// Mailboxes on the bot's own non-continent map. The boot destination index
-// only carries maps 0/1, so an open-world custom map such as Zephras Isle
-// had no mailbox point at all and the mail leg returned "cannot: travel"
-// while standing next to one. Scan the loaded spawn records for the current
-// map instead; the mailboxes are still walked to through the travel target,
-// so the route and flight gates below stay in charge.
-void CollectCurrentMapMailboxes(Player* bot, size_t limit, std::vector<Candidate>& out)
+// Mailboxes and guild vaults on the bot's own non-continent map. The boot
+// destination index only carries maps 0/1, so on an open-world custom map such
+// as Zephras Isle the order found no point at all and stopped with "cannot:
+// travel" while standing next to one. The points are still walked to through
+// the travel target, so the route and flight gates below stay in charge.
+void CollectCurrentMapObjects(Player* bot, uint32_t goType, bool banker, size_t limit, std::vector<Candidate>& out)
 {
     if (!bot || bot->GetMapId() <= 1)
         return;
@@ -171,7 +170,7 @@ void CollectCurrentMapMailboxes(Player* bot, size_t limit, std::vector<Candidate
         if (data.mapId != mapId)
             continue;
         GameObjectTemplate const* info = sObjectMgr->GetGameObjectTemplate(data.id);
-        if (!info || info->type != GAMEOBJECT_TYPE_MAILBOX)
+        if (!info || info->type != goType)
             continue;
 
         ai::AsyncGuidPosition point(ai::GuidPosition(
@@ -194,6 +193,7 @@ void CollectCurrentMapMailboxes(Player* bot, size_t limit, std::vector<Candidate
         candidate.y = point.getY();
         candidate.z = point.getZ();
         candidate.sqDistance = point.sqDistance2d(botPos);
+        candidate.banker = banker;
         found.push_back(candidate);
     }
 
@@ -225,7 +225,7 @@ bool MapHasMailboxSpawn(uint32_t mapId)
 // continent. A point in the opposing faction's home territory or beside its
 // town guards is skipped: a mailbox in an enemy camp is not worth the walk.
 void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entries, bool banker,
-    size_t limit, std::vector<Candidate>& out, bool includeCurrentMapMailboxes = false)
+    size_t limit, std::vector<Candidate>& out)
 {
     ai::PlayerTravelInfo const info(bot);
     ai::WorldPosition const botPos(bot);
@@ -260,8 +260,10 @@ void CollectPoints(Player* bot, uint32_t purpose, std::vector<int32> const& entr
             found.push_back(best);
     }
 
-    if (includeCurrentMapMailboxes && purpose == uint32(ai::TravelDestinationPurpose::Mail))
-        CollectCurrentMapMailboxes(bot, limit, found);
+    if (purpose == uint32(ai::TravelDestinationPurpose::Mail))
+        CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_MAILBOX, false, limit, found);
+    else if (purpose == uint32(ai::TravelDestinationPurpose::GuildVault))
+        CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_GUILD_BANK, true, limit, found);
 
     std::sort(found.begin(), found.end(),
         [](Candidate const& a, Candidate const& b) { return a.sqDistance < b.sqDistance; });
@@ -301,7 +303,7 @@ void BuildCandidates(Player* bot, uint64_t guildId, TravelMode mode, std::vector
     if (bankUsable && mode != TravelMode::MailboxOnly)
         CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GuildVault), {}, true, 16, bankers);
     if (mode != TravelMode::BankerOnly)
-        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 16, mail, true);
+        CollectPoints(bot, uint32(ai::TravelDestinationPurpose::Mail), {}, false, 16, mail);
     std::vector<Candidate> pool;
     pool.reserve(bankers.size() + mail.size());
     pool.insert(pool.end(), bankers.begin(), bankers.end());
@@ -518,8 +520,8 @@ HandOffDistances NearestHandOffDistances(Player* bot, uint64_t guildId)
     if (!bot || !guildId)
         return out;
     // Reuse the walk's own candidate collection: the vault purpose resolves
-    // the ForeverCore vault gameobjects and mail resolves the mailboxes,
-    // including ones on a non-continent map that the boot index does not carry.
+    // the ForeverCore vault gameobjects and mail resolves the mailboxes, both
+    // also on a non-continent map that the boot index does not carry.
     std::vector<Candidate> bankers;
     if (HasUsableBankTab(bot, guildId))
         CollectPoints(bot, uint32(ai::TravelDestinationPurpose::GuildVault), {}, true, 16, bankers);

@@ -123,11 +123,12 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         # bot on an open-world custom map must still get a mailbox candidate;
         # otherwise StepTravel(MailboxOnly) refuses with an empty list while
         # the map has mailboxes.
-        self.assertIn("void CollectCurrentMapMailboxes(Player* bot", leg)
-        self.assertIn("includeCurrentMapMailboxes && purpose == uint32(ai::TravelDestinationPurpose::Mail)", leg)
-        self.assertIn("CollectCurrentMapMailboxes(bot, limit, found);", leg)
+        # The same holds for a guild vault.
+        self.assertIn("void CollectCurrentMapObjects(Player* bot, uint32_t goType, bool banker", leg)
+        self.assertIn("CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_MAILBOX, false, limit, found);", leg)
+        self.assertIn("CollectCurrentMapObjects(bot, GAMEOBJECT_TYPE_GUILD_BANK, true, limit, found);", leg)
         self.assertIn("if (data.mapId != mapId)", leg)
-        self.assertIn("info->type != GAMEOBJECT_TYPE_MAILBOX", leg)
+        self.assertIn("info->type != goType", leg)
         self.assertIn("bot->GetMapId() <= 1", leg)
         self.assertIn("map->IsDungeon() || map->IsBattlegroundOrArena()", leg)
         self.assertIn("bool HasMailboxOnCurrentMap(Player* bot)", leg)
