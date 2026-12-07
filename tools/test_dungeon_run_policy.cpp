@@ -11896,6 +11896,618 @@ static void TestWipeReturnAfterAKillThatMissesAMember()
     CHECK(TakeWipeReturnRefusals(r).empty()); // the landing went: no refusal to report
 }
 
+// Issue #968 (live Shadowfang Keep step 281): the tank, the priest and the mage die (the hunter later), the rogue lives
+// out of its fight 46 yd from the tank's body with nobody left who can raise it. The revive puts the dead at the entrance,
+// the tank with them; the rogue stays 137.8 yd away on the stair, its way down cut by the pack that killed the party,
+// and no walk moves it (a summon is a walk on this host). Before: the gather's summon, its ladder walk and its summon
+// went out, then "regroup: the party did not gather within 60 s (a bot is 137.8 yd from the lead bot)", twice. Now: a
+// survivor near the body with no resurrector owes the wipe's return (WipePartyCollapsed), the summon walk that made no
+// way hands the rogue to the far bring (`bring`, before any pause), and once it stands with the party the regroup ends
+// in the rescue teleport back to the last reached point, not a walk back from the entrance.
+static void TestNearWipeSurvivorNoWalkMovesIsBrought()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    auto base = [](float leadX)
+    {
+        Facts f = Party(leadX);
+        f.reviveRouteReturn = true;
+        f.moveReachYd = 150.0f;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        return f;
+    };
+    // The rogue stands off to the side of the fight (not where the tank fell): no hold of the party at the body.
+    auto rogue = [](float yd)
+    {
+        MemberFact m = Mem("Cy", yd);
+        m.x = 0.0f;
+        m.y = 137.8f;
+        return m;
+    };
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    // The fight is over: three dead (the lead bot among them), the rogue and the hunter alive, nobody who can resurrect.
+    Facts dead = base(130.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo"};
+    dead.members = {rogue(46.2f), Mem("Di", 5.0f)};
+    dead.maxMemberYd = 46.2f;
+    Facts withRezzer = dead;
+    withRezzer.rezzer = true;
+    CHECK(!WipePartyCollapsed(withRezzer)); // a resurrector beside the body: a partial loss, as before
+    CHECK(WipePartyCollapsed(dead));
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && r.wipeReturnOwed);
+    CHECK(Tick(r, dead) == "revive party");
+    for (int i = 0; i < 30; ++i)
+        Tick(r, dead);
+    // Everyone up at the entrance beside the lead bot but the rogue, 137.8 yd away, which never moves.
+    Facts up = base(0.0f);
+    up.seen = false;
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(137.8f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 137.8f;
+    bool brought = false;
+    for (int i = 0; i < 300 && r.state == State::Running && !brought; ++i)
+        brought = Tick(r, up) == "bring Cy";
+    CHECK(brought && r.state == State::Running);
+    CHECK(r.note.find("bringing it to the lead bot") != std::string::npos);
+    // The teleport lands it beside the lead bot: the regroup ends with the return armed, not the walk back.
+    up.members[2] = Mem("Cy", 2.0f);
+    up.maxMemberYd = 2.0f;
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.walkBackDue && r.state == State::Running);
+    CHECK(r.note.find("every bot is teleported to the last reached point") != std::string::npos);
+}
+
+// Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).
+// Before: the lead bot up at the entrance held the rogue there (FillHold), its three held summons (walks on this host)
+// never moved it, "it stays held and the party walks back without it", and the wipe's rescue teleported the three
+// others only, leaving the rogue beside the pack. Now: with the wipe's return owed nobody is held for it; the rogue is
+// in the regroup's gather, the far bring takes it, and the whole-party rescue teleports all four members and the lead bot.
+static void TestNearWipeSurvivorBesideTheBodyIsRescuedToo()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    auto base = [](float leadX)
+    {
+        Facts f = Party(leadX);
+        f.reviveRouteReturn = true;
+        f.moveReachYd = 150.0f;
+        f.pointLiquid = [](float, float, float) { return false; };
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        return f;
+    };
+    auto rogue = [](float yd)
+    {
+        MemberFact m = Mem("Cy", yd);
+        m.x = 130.0f;
+        m.y = 46.2f;
+        return m;
+    };
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    // One live tick at the pull: the run sees the lead bot alive where it will fall.
+    Facts live = base(130.0f);
+    live.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(46.2f), Mem("Di", 2.0f)};
+    for (MemberFact& m : live.members)
+        if (m.name != "Cy")
+            m.x = 130.0f;
+    live.maxMemberYd = 46.2f;
+    live.anyInCombat = true;
+    Tick(r, live);
+    Facts dead = base(130.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo"};
+    MemberFact di = Mem("Di", 5.0f);
+    di.x = 130.0f;
+    dead.members = {rogue(46.2f), di};
+    dead.maxMemberYd = 46.2f;
+    Tick(r, dead);
+    CHECK(r.wipeReturnOwed);
+    for (int i = 0; i < 40; ++i)
+        Tick(r, dead);
+    // The lead bot up at the entrance with the dead; the rogue 138 yd away beside the death spot, never moving.
+    Facts up = base(0.0f);
+    up.seen = false;
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), rogue(138.0f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 138.0f;
+    bool brought = false;
+    for (int i = 0; i < 300 && r.state == State::Running && !brought && r.regroup; ++i)
+    {
+        brought = Tick(r, up) == "bring Cy";
+        CHECK(r.note.find("stays held and the party walks back without it") == std::string::npos);
+    }
+    CHECK(brought && r.hold.empty() && r.state == State::Running);
+    up.members[2] = Mem("Cy", 2.0f);
+    up.maxMemberYd = 2.0f;
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe);
+    RescueReadClear(up, r);
+    std::vector<std::string> sent;
+    for (int i = 0; i < 10 && sent.size() < 5; ++i)
+    {
+        std::string const o = Tick(r, up);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5);
+    CHECK(sent[0].find("rescue Ann from ") == 0 && sent[1].find("rescue Bo from ") == 0 &&
+        sent[2].find("rescue Cy from ") == 0 && sent[3].find("rescue Di from ") == 0);
+    CHECK(sent[4].find("rescue from ") == 0);
+
+    // #968 r3: a raid keeps the far bring it had: a raid member queued by a failed route return (farBringDue, as
+    // RouteReturnTick queues it) is still teleported, and the gather waits for it.
+    Run raid = Start(&plan, 3);
+    raid.farBringDue.insert("Cy");
+    Facts raidFacts = base(0.0f);
+    raidFacts.raid.on = true;
+    raidFacts.members = {rogue(138.0f)};
+    std::string bring;
+    CHECK(FarBringPending(raid, raidFacts) && FarBringTick(raid, raidFacts, kTickMs, bring) && bring == "bring Cy");
+    // ... but the regroup's new handoff (a summon walk that made no way) is the party's only: a raid's is not queued.
+    auto handoff = [&](bool raidOn)
+    {
+        Run h = Start(&plan, 3);
+        h.regroup = true;
+        StartSummonWalk(h, "Cy", 138.0f);
+        Facts hf = base(0.0f);
+        hf.raid.on = raidOn;
+        hf.members = {rogue(138.0f)};
+        for (std::uint32_t ms = 0; ms <= SummonWalkBudgetMs(138.0f, kStragglerSettleMs) + kTickMs; ms += kTickMs)
+            UpdateSummonWalks(h, hf, kTickMs);
+        return h.summonWalks.empty() && h.farBringDue.count("Cy") == 1;
+    };
+    CHECK(handoff(false));
+    CHECK(!handoff(true));
+}
+
+// Issue #968 r4 (live sfk-968b try 1, step 281): the tank, priest, mage and hunter die at once, the rogue lives 33.1 yd
+// from the tank's body, out of combat but still marked by the pull's units (one attacker), nobody alive who can raise
+// the tank. Before: the collapsed-party latch waited for a quiet rogue, the run's `revive party` went out the next tick,
+// the four stood up at the entrance graveyard, no return was owed, no `bring` went out, and the rogue walked alone from
+// the stair to the entrance and was killed. Now: the wipe's regroup owes the return (NearWipeLeadLost), and on the first
+// tick the lead bot is up the rogue is brought to the party (NearWipeSurvivorBring), before any walk of its own.
+static void TestNearWipeSurvivorWithAttackersIsBroughtAtOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    Facts dead = Party(130.0f);
+    dead.reviveRouteReturn = true;
+    dead.moveReachYd = 150.0f;
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Di"};
+    MemberFact rogue = Mem("Cy", 33.1f);
+    rogue.attackers = 1; // the pull's units still on it: no quiet tick for the latch
+    dead.members = {rogue};
+    dead.maxMemberYd = 33.1f;
+    CHECK(!WipePartyCollapsed(dead)); // the old latch alone never owes this wipe
+    CHECK(NearWipeLeadLost(dead));
+    // r5 (review LOW-1): a resurrector alive but held in a combat the quiet view drops still counts (Facts::rezzerAlive).
+    Facts priestFighting = dead;
+    priestFighting.rezzerAlive = true; // rezzer stays false: it is in combat
+    CHECK(!priestFighting.rezzer && !NearWipeLeadLost(priestFighting));
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && r.wipeReturnOwed);
+    CHECK(Tick(r, dead) == "revive party");
+    // The four up at the entrance graveyard beside the lead bot; the rogue 128 yd away on the stair, its attackers gone.
+    Facts up = Party(0.0f);
+    up.reviveRouteReturn = true;
+    up.moveReachYd = 150.0f;
+    up.seen = false;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), Mem("Cy", 128.0f), Mem("Di", 2.0f)};
+    up.maxMemberYd = 128.0f;
+    CHECK(Tick(r, up) == "bring Cy");
+}
+
+// Issue #968 r5 (review LOW-3): a survivor whose attackers stay on it after the revive cannot be teleported (the far
+// bring refuses a member in a fight) and gets no walk (the ladder leaves a far-bring member alone): the regroup waits for
+// its fight, bounded, and the pause that ends the wait names it.
+static void TestNearWipeSurvivorStillAttackedPausesNamingIt()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {3863}), Step(PlanStepKind::Move, 170.0f)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    Facts dead = Party(130.0f);
+    dead.reviveRouteReturn = true;
+    dead.moveReachYd = 150.0f;
+    dead.dead = 4;
+    dead.alive = 1;
+    dead.leadAlive = false;
+    dead.deadNames = {"Tanky", "Ann", "Bo", "Di"};
+    MemberFact rogue = Mem("Cy", 33.1f);
+    rogue.attackers = 1;
+    dead.members = {rogue};
+    dead.maxMemberYd = 33.1f;
+    CHECK(Tick(r, dead).empty());
+    CHECK(Tick(r, dead) == "revive party");
+    Facts up = Party(0.0f);
+    up.reviveRouteReturn = true;
+    up.moveReachYd = 150.0f;
+    up.seen = false;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    MemberFact still = Mem("Cy", 128.0f);
+    still.attackers = 2; // the pack keeps hitting it
+    up.members = {Mem("Ann", 2.0f), Mem("Bo", 2.0f), still, Mem("Di", 2.0f)};
+    up.maxMemberYd = 128.0f;
+    for (int i = 0; i < 2000 && r.state == State::Running; ++i)
+        CHECK(Tick(r, up) != "bring Cy"); // never teleported out of its fight
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("Cy") != std::string::npos);
+}
+
+// Issue #968 r5 (review LOW-2): the wipe return's read requests run over every candidate, not only the six the refusal
+// trace keeps. Nine reached points lie inside a later boss's outline; each read shows the boss there except the eighth
+// candidate's (step index 2), which is clear: it is read in its turn and picked.
+static void TestWipeReturnReadsEveryCandidate()
+{
+    DungeonPlan plan;
+    plan.steps.push_back(Step(PlanStepKind::Move, -300.0f, 0.0f, 0.0f)); // 0: the entrance, far off
+    for (int i = 1; i <= 9; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, static_cast<float>(i) * 10.0f, 0.0f, 0.0f)); // 1-9: reached
+    plan.steps.push_back(PullStep(200.0f, {77})); // 10: the wipe's pull, far from the points
+    PlanStep boss = Step(PlanStepKind::Boss, 50.0f, 5.0f, 0.0f);
+    boss.entry = 4274;
+    boss.radius = 50.0f; // its outline covers all nine points
+    plan.steps.push_back(boss); // 11
+    for (std::size_t i = 1; i < plan.steps.size(); ++i)
+        plan.steps[i].leg = 1; // the entrance is another leg: the leg's start is the first reached point
+    Run r = Start(&plan, 1);
+    r.startStep = 1;
+    r.step = 10;
+    r.checkpoint = 9;
+    r.routeKnown = true;
+    Facts f = Party(-300.0f);
+    f.pointLiquid = [](float, float, float) { return false; };
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(all.size() == 9 && all[7] == 2);
+    std::size_t target = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> read;
+    for (int tick = 0; tick < 30 && target == static_cast<std::size_t>(-1); ++tick)
+    {
+        target = WipeReturnTarget(r, f);
+        if (target != static_cast<std::size_t>(-1))
+            break;
+        WipeReturnWhy(r, f);
+        CHECK(r.rescueScanWanted);
+        // The glue's read of the requested point, next tick: the boss stands in its outline, except at step index 2.
+        f.rescueRead = true;
+        f.rescueReadX = r.rescueScanX;
+        f.rescueReadY = r.rescueScanY;
+        f.rescueReadZ = r.rescueScanZ;
+        f.rescueReach.clear();
+        bool const clearOne = std::fabs(r.rescueScanX - plan.steps[2].x) < 0.1f;
+        if (!clearOne)
+        {
+            StandPackReach fenrus;
+            fenrus.entry = 4274;
+            fenrus.x = 50.0f;
+            fenrus.y = 5.0f;
+            fenrus.reachYd = 45.0f; // his reach covers every point (r8: live units decide a read point)
+            f.rescueReach = {fenrus};
+        }
+        read.push_back(static_cast<std::size_t>(r.rescueScanX / 10.0f + 0.5f));
+    }
+    CHECK(target == 2);
+    CHECK(std::find(read.begin(), read.end(), std::size_t(2)) != read.end());
+}
+
+// Issue #968 r6 (live bfd-976, Blackfathom Deeps, run started at step 273, wiped there): every candidate was refused,
+// "tried, newest first: step 266 at -726.5 -118.3 -36.9: entry 4827 guid 32 hp 100% at 7.0 yd, clear 28.0 yd, in the
+// pack of step 267 by its position". Step 273 (the run's start, its only reached point) lies in the water, and the
+// leg's start (266) is the spot of the leg's first pack (267, 4827), live because the placed run never pulled it.
+// The leg's own route points between the leg's start and the run's start (270-272) were never offered. Now they are,
+// newest first, before the leg's start: step 272 (-707.7 -35.2, dry, clear of every pack) is the return's point.
+static void TestWipeReturnOffersTheLegPointsBeforeAPlacedStart()
+{
+    auto row = [](std::uint8_t leg, PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                   std::vector<std::uint32_t> entries = {})
+    {
+        PlanStep s;
+        s.leg = leg;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan; // blackfathom_deeps rows 262-276 (2026_12_04_00), index = row - 262
+    plan.steps = {
+        row(3, PlanStepKind::Move, -574.266f, -45.378f, -34.615f),                 // 262
+        row(3, PlanStepKind::Pull, -577.200f, -41.210f, -33.850f, 7.0f, {4805}),   // 263
+        row(3, PlanStepKind::Pull, -623.520f, -41.330f, -22.080f, 7.0f, {4805, 4799}), // 264
+        row(3, PlanStepKind::Pull, -622.350f, -10.350f, -22.780f, 7.0f, {12902}),  // 265
+        row(4, PlanStepKind::Move, -726.514f, -118.253f, -36.898f),                // 266: the leg's start
+        row(4, PlanStepKind::Pull, -726.510f, -118.250f, -36.900f, 7.0f, {4827}),  // 267
+        row(4, PlanStepKind::Pull, -721.240f, -105.550f, -30.080f, 7.0f, {4809}),  // 268
+        row(4, PlanStepKind::Pull, -739.070f, -106.350f, -30.030f, 7.0f, {4811, 4810}), // 269
+        row(4, PlanStepKind::Move, -725.333f, -106.667f, -29.831f),                // 270
+        row(4, PlanStepKind::Move, -716.800f, -90.933f, -29.831f),                 // 271
+        row(4, PlanStepKind::Move, -707.733f, -35.200f, -29.831f),                 // 272
+        row(4, PlanStepKind::Move, -733.630f, -64.980f, -36.140f),                 // 273: the run's start, in the water
+        row(4, PlanStepKind::Pull, -753.070f, -87.340f, -40.870f, 7.0f, {4827}),   // 274
+        row(4, PlanStepKind::Move, -709.867f, 0.000f, -31.431f),                   // 275
+        row(4, PlanStepKind::Move, -724.533f, -6.667f, -29.831f),                  // 276
+    };
+    Run r = Start(&plan, 11);
+    r.startStep = 11;
+    r.step = 11; // wiped at its start step
+    r.routeKnown = true;
+    Facts f = Party(-740.0f);
+    f.pointLiquid = [](float x, float y, float) { return std::fabs(x + 733.63f) < 0.5f && std::fabs(y + 64.98f) < 0.5f; };
+    // The glue's read of the leg's start: the live 4827 of pack 267 standing 7 yd from it (20 yd reach, 28 yd clear).
+    f.rescueRead = true;
+    f.rescueReadX = plan.steps[4].x;
+    f.rescueReadY = plan.steps[4].y;
+    f.rescueReadZ = plan.steps[4].z;
+    StandPackReach unit;
+    unit.entry = 4827;
+    unit.guid = 32;
+    unit.x = plan.steps[4].x + 7.0f;
+    unit.y = plan.steps[4].y;
+    unit.z = plan.steps[4].z;
+    unit.reachYd = 20.0f;
+    f.rescueReach = {unit};
+    std::vector<std::size_t> tried;
+    std::size_t const target = WipeReturnTarget(r, f, &tried);
+    CHECK(target == 10); // step 272
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(std::find(all.begin(), all.end(), std::size_t(10)) != all.end() &&
+        std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
+}
+
+// Issue #968 r8 (live bfd-977, Blackfathom Deeps rows 266-282, run placed at 273, wiped at 274): the refusal tried 273
+// ("entry 4810 guid 17 hp 100% at 9.7 yd, clear 29.0 yd, in the pack of step 279 by its position") and 272 ("entry
+// 6047 guid 222 hp 100% at 12.9 yd, clear 25.0 yd, in the pack of step 282 by its position"). Both are held by a LIVE
+// unit inside its own aggro reach plus 8 yd (9.7 <= 29, 12.9 <= 25); "by its position" only names the plan pack the
+// unit stands in, the outline rule decides nothing on a read point. The leg's points 271 and 270 and the leg's start
+// 266 are offered after them (a placed run never pulled 267-282, so their live units hold those too on a real read),
+// and a point whose read shows no unit within reach is the return's.
+static void TestWipeReturnBlackfathomPlacedRunLiveUnitsDecide()
+{
+    auto row = [](PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                   std::vector<std::uint32_t> entries = {})
+    {
+        PlanStep s;
+        s.leg = 4;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan; // blackfathom_deeps rows 266-282 (2026_12_04_00), index = row - 266, plus a leg-3 row first
+    plan.steps = {
+        row(PlanStepKind::Move, -726.514f, -118.253f, -36.898f),                     // 266: the leg's start
+        row(PlanStepKind::Pull, -726.510f, -118.250f, -36.900f, 7.0f, {4827}),       // 267
+        row(PlanStepKind::Pull, -721.240f, -105.550f, -30.080f, 7.0f, {4809}),       // 268
+        row(PlanStepKind::Pull, -739.070f, -106.350f, -30.030f, 7.0f, {4811, 4810}), // 269
+        row(PlanStepKind::Move, -725.333f, -106.667f, -29.831f),                     // 270
+        row(PlanStepKind::Move, -716.800f, -90.933f, -29.831f),                      // 271
+        row(PlanStepKind::Move, -707.733f, -35.200f, -29.831f),                      // 272
+        row(PlanStepKind::Move, -733.630f, -64.980f, -36.140f),                      // 273: the run's start
+        row(PlanStepKind::Pull, -753.070f, -87.340f, -40.870f, 7.0f, {4827}),        // 274: the wipe
+        row(PlanStepKind::Move, -709.867f, 0.000f, -31.431f),                        // 275
+        row(PlanStepKind::Move, -724.533f, -6.667f, -29.831f),                       // 276
+        row(PlanStepKind::Move, -726.933f, -26.933f, -29.831f),                      // 277
+        row(PlanStepKind::Pull, -754.310f, -58.170f, -29.930f, 7.0f, {4810}),        // 278
+        row(PlanStepKind::Pull, -723.690f, -58.330f, -37.650f, 7.0f, {4810}),        // 279
+        row(PlanStepKind::Pull, -721.460f, -80.000f, -37.700f, 7.0f, {4812}),        // 280
+        row(PlanStepKind::Pull, -700.740f, -77.350f, -38.340f, 7.0f, {4827}),        // 281
+        row(PlanStepKind::Pull, -694.210f, -38.780f, -29.950f, 10.0f, {4809, 4811, 4812}), // 282
+    };
+    Run r = Start(&plan, 7);
+    r.startStep = 7;
+    r.step = 8;
+    r.checkpoint = 7;
+    r.routeKnown = true;
+    Facts f = Party(-726.5f);
+    f.pointLiquid = [](float, float, float) { return false; }; // the 274 swim row is past the candidates
+    // Every candidate is offered, newest first: 273, then the leg's points 272, 271, 270, then the leg's start 266.
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(all.size() == 5 && all[0] == 7 && all[1] == 6 && all[2] == 5 && all[3] == 4 && all[4] == 0);
+    auto readAt = [&](std::size_t idx, float unitYd, float reachYd, std::uint32_t entry)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = plan.steps[idx].x;
+        f.rescueReadY = plan.steps[idx].y;
+        f.rescueReadZ = plan.steps[idx].z;
+        f.rescueReach.clear();
+        if (unitYd > 0.0f)
+        {
+            StandPackReach u;
+            u.entry = entry;
+            u.x = plan.steps[idx].x + unitYd;
+            u.y = plan.steps[idx].y;
+            u.z = plan.steps[idx].z;
+            u.reachYd = reachYd;
+            f.rescueReach = {u};
+        }
+    };
+    // The logged reads: 273 and 272 are held by live units within their reach.
+    readAt(7, 9.7f, 21.0f, 4810);
+    CHECK(PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    readAt(6, 12.9f, 17.0f, 6047);
+    CHECK(PointNearLivePack(r, f.team, plan.steps[6].x, plan.steps[6].y, plan.steps[6].z, &f, nullptr, nullptr, true));
+    // The same units beyond their reach plus 8 yd hold nothing, whatever outline they stand in.
+    readAt(7, 29.5f, 21.0f, 4810);
+    CHECK(!PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    // A live Twilight Reaver of the later pack 279 inside that pack's outline (15 yd from its point) but 27 yd from 273,
+    // beyond its 13 yd reach plus 8: the read point is clear. The live units decide, never a later pack's outline.
+    readAt(7, 0.0f, 0.0f, 0);
+    StandPackReach far;
+    far.entry = 4810;
+    far.x = -711.3f;
+    far.y = -50.0f;
+    far.z = -37.65f;
+    far.reachYd = 13.0f;
+    f.rescueReach = {far};
+    CHECK(!PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    CHECK(WipeReturnTarget(r, f) == 7);
+    // 271 read with no unit within reach: the return lands there (272 and 273 unread: their outlines hold them).
+    readAt(5, 0.0f, 0.0f, 0);
+    CHECK(WipeReturnTarget(r, f) == 5);
+}
+
+// Issue #968 r7 (review of r6): the last candidates go newest first by step, and a direct step does not end the search
+// for a teleport's point (every candidate is read live before any landing; the party walks forward over the direct step
+// from there, as the plan does). Probe: leg 0 steps 0-3, leg 1 = 4 Move, 5 MoveDirect, 6 Move, 7 Pull (radius 15) at
+// 130; the run started at 0 and wiped at 7. Before: the reached search stopped at the hole, the run start (the plan's
+// entrance, step 0) came first and won. Now: step 4, the leg's start, clear of the pack.
+static void TestWipeReturnFallbacksNewestFirstOverAHole()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 40.0f), Step(PlanStepKind::Move, 90.0f), Step(PlanStepKind::MoveDirect, 110.0f),
+        Step(PlanStepKind::Move, 120.0f), PullStep(130.0f, {1})};
+    plan.steps[7].radius = 15.0f;
+    for (std::size_t i = 4; i < plan.steps.size(); ++i)
+        plan.steps[i].leg = 1;
+    Run r = Start(&plan, 0);
+    r.startStep = 0;
+    r.step = 7;
+    r.checkpoint = 6;
+    r.routeKnown = true;
+    Facts f = Party(0.0f);
+    f.seen = false;
+    f.pointLiquid = [](float, float, float) { return false; };
+    CHECK(WipeReturnTarget(r, f) == 4); // never the entrance before a clear leg start
+    // The candidates (the read rotation) and the landing guard's back-steps pass the hole too.
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
+    CHECK(std::find(all.begin(), all.end(), std::size_t(4)) < std::find(all.begin(), all.end(), std::size_t(0)));
+    CHECK(WipeReturnBackPoint(r, f, 6) == 4);
+}
+
+// Issue #968 r4 / #937 (live sfk-968b B, Shadowfang Keep steps 276-290): every full wipe at step 281 was refused "no point
+// before the wipe's step is clear of every live pack": Fenrus's authored boss outline (step 290, radius 30 + 10) covers
+// the whole approach path (277-279), and step 278's own read showed no live unit within 80 yd, step 279's only an
+// Arugal's Voidwalker (4627) at 33.5 yd with a 21 yd clear. Now a read point is judged on its live units: a later pack
+// holds it only while its own units stand there, a live unit only within its own reach plus the margin; an unread
+// point held by an outline is asked for its read; and the run's start point and the leg's start are the last candidates.
+static void TestWipeReturnLaterPackOutlineNeedsItsUnits()
+{
+    auto step = [](std::uint8_t leg, PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                    std::vector<std::uint32_t> entries = {}, std::uint32_t entry = 0)
+    {
+        PlanStep s;
+        s.leg = leg;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        s.entry = entry;
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {
+        step(0, PlanStepKind::Move, -231.683f, 2111.820f, 76.994f),                           // 0: the entrance
+        step(7, PlanStepKind::Move, -122.400f, 2169.600f, 129.961f),                          // 1: step 276
+        step(7, PlanStepKind::Move, -121.333f, 2181.333f, 131.294f),                          // 2: step 277
+        step(7, PlanStepKind::Move, -125.867f, 2191.200f, 132.894f),                          // 3: step 278
+        step(7, PlanStepKind::Move, -134.400f, 2198.133f, 134.761f),                          // 4: step 279
+        step(7, PlanStepKind::Pull, -164.460f, 2192.410f, 138.290f, 10.0f, {3859}),           // 5: step 280
+        step(7, PlanStepKind::Pull, -140.880f, 2182.660f, 110.260f, 10.0f, {3859}),           // 6: step 281 (the wipe)
+        step(7, PlanStepKind::Boss, -135.609f, 2168.660f, 128.779f, 0.0f, {}, 4274),          // 7: step 290 (Fenrus)
+    };
+    auto wiped = [&]()
+    {
+        Run r = Start(&plan, 1);
+        r.startStep = 1; // the run started at step 276
+        r.step = 6;
+        r.checkpoint = 4;
+        r.routeKnown = true;
+        return r;
+    };
+    Facts f = Party(-228.19f);
+    f.leadY = 2111.41f;
+    f.leadZ = 76.89f;
+    f.pointLiquid = [](float, float, float) { return false; };
+    auto readAt = [&](std::size_t idx, std::vector<StandPackReach> units)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = plan.steps[idx].x;
+        f.rescueReadY = plan.steps[idx].y;
+        f.rescueReadZ = plan.steps[idx].z;
+        f.rescueReach = std::move(units);
+    };
+    // Unread, the outline holds every reached point as before, and the return asks for the newest one's read.
+    {
+        Run r = wiped();
+        CHECK(WipeReturnTarget(r, f) == static_cast<std::size_t>(-1));
+        WipeReturnCheck const c = WipeReturnWhy(r, f);
+        CHECK(c.waits && r.rescueScanWanted && r.rescueScanX == plan.steps[4].x && r.rescueScanY == plan.steps[4].y);
+    }
+    // Step 279 read: an Arugal's Voidwalker (4627) 33.5 yd out with a 21 yd clear (13 yd reach + 8): not Fenrus's unit,
+    // beyond its own reach: the point is the return's.
+    {
+        Run r = wiped();
+        StandPackReach voidwalker;
+        voidwalker.entry = 4627;
+        voidwalker.guid = 147;
+        voidwalker.x = plan.steps[4].x;
+        voidwalker.y = plan.steps[4].y - 33.5f;
+        voidwalker.z = plan.steps[4].z;
+        voidwalker.reachYd = 13.0f;
+        readAt(4, {voidwalker});
+        CHECK(WipeReturnTarget(r, f) == 4);
+        // Fenrus himself at his point, his reach (25 yd + 8) covering 279 (29.5 yd), holds it (r8: by his own reach).
+        StandPackReach fenrus = voidwalker;
+        fenrus.entry = 4274;
+        fenrus.reachYd = 25.0f;
+        fenrus.x = plan.steps[7].x;
+        fenrus.y = plan.steps[7].y;
+        fenrus.z = plan.steps[7].z;
+        readAt(4, {voidwalker, fenrus});
+        CHECK(WipeReturnTarget(r, f) != 4);
+    }
+    // Step 278 read: no live unit within 80 yd; step 279 unread: 278 is the return's.
+    {
+        Run r = wiped();
+        readAt(3, {});
+        CHECK(WipeReturnTarget(r, f) == 3);
+    }
+    // Run 2: step 279 held by a live 2529 at 10.8 yd (20 yd clear), step 278 read clear: 278.
+    {
+        Run r = wiped();
+        StandPackReach u;
+        u.entry = 2529;
+        u.x = plan.steps[4].x + 10.8f;
+        u.y = plan.steps[4].y;
+        u.z = plan.steps[4].z;
+        u.reachYd = 12.0f;
+        readAt(4, {u});
+        CHECK(WipeReturnTarget(r, f) == static_cast<std::size_t>(-1)); // 278 unread: outline-held, read next
+        readAt(3, {});
+        CHECK(WipeReturnTarget(r, f) == 3);
+    }
+}
+
 // Issue #828 (review round 3): a kill that leaves a member standing far away is the full party's wipe only once that
 // member's own fight is over: a survivor still fighting (or still held by its attackers) may win it and owes no
 // return, the latch sets on the first quiet tick and the regroup waits for that fight anyway. A raid and a party
@@ -12301,9 +12913,10 @@ static void TestWipeReturnFallsBackToTheLegStart()
     CHECK(!WipeReturnRescue(r, f, &waits));
     CHECK(waits && r.wipeReturnRefused == "no point before the wipe's step is clear of every live pack");
     CHECK(TakeWipeReturnRefusals(r).size() == 1);
-    // The refused return names the points it tried, newest first: the two reached points, then the leg's start.
-    CHECK(r.wipeReturnTried.size() == 3 && r.wipeReturnTried[0] == 11 && r.wipeReturnTried[1] == 10 &&
-        r.wipeReturnTried[2] == 8);
+    // The refused return names the points it tried, newest first: the two reached points, the leg's own point before
+    // the run's start (step 9, #968 r6), then the leg's start.
+    CHECK(r.wipeReturnTried.size() == 4 && r.wipeReturnTried[0] == 11 && r.wipeReturnTried[1] == 10 &&
+        r.wipeReturnTried[2] == 9 && r.wipeReturnTried[3] == 8);
 }
 
 // Issue #828 (live round 9): the refusal was "no point is clear" with no word on what was checked, so the live check
@@ -56922,6 +57535,15 @@ int main()
     TestWipeReturnHeldByNamesTheUnitAndItsPack();
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
+    TestNearWipeSurvivorNoWalkMovesIsBrought();
+    TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
+    TestNearWipeSurvivorStillAttackedPausesNamingIt();
+    TestWipeReturnLaterPackOutlineNeedsItsUnits();
+    TestWipeReturnReadsEveryCandidate();
+    TestWipeReturnOffersTheLegPointsBeforeAPlacedStart();
+    TestWipeReturnFallbacksNewestFirstOverAHole();
+    TestWipeReturnBlackfathomPlacedRunLiveUnitsDecide();
+    TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
     TestWipeReturnAfterACollapsedKillHeldByAResurrection();
