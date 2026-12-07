@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 4194304 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 8388608 (4194304 is kPlanFlagWaitForNpc; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -214,6 +214,12 @@ namespace ai
     // and pauses "event not done". Any other kind, a hold without kPlanFlagDoneData and a hold with kPlanFlagEncounter
     // (its data is a state, not a phase) are refused (BadParam).
     constexpr std::uint32_t kPlanFlagDoneDataAtLeast = 2097152;
+    // gossip only (#1008, zf-13 step 263): an order refused "no-npc" without the dead-NPC wording (none alive within 40 yd of the
+    // bot, a dead one not found nearby) is sent again every few seconds for the row's timeout, then pauses as before. For an NPC
+    // the script walks to the row's point (Zul'Farrak's Weegli Blastfuse 7607 walks from the stairs' foot to the End Door when the
+    // pyramid phase reads 8, a walk at walking speed that starts the moment the run's hold ends). Any other kind with this flag is
+    // refused (BadParam), and so is the flag together with kPlanFlagSkipUnreachable.
+    constexpr std::uint32_t kPlanFlagWaitForNpc = 4194304;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -628,6 +634,11 @@ namespace ai
         if ((step.flags & kPlanFlagSkipUnreachable) && step.kind != PlanStepKind::Boss &&
             step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagWaitForNpc) && step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        // The wait pauses when its timeout runs out, before a door row's own skip could end the step: the two do not combine.
+        if ((step.flags & kPlanFlagWaitForNpc) && (step.flags & kPlanFlagSkipUnreachable))
+            return PlanStepRefusal::BadParam;
         if (step.door && step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagNoSkip) && step.kind != PlanStepKind::Boss)
@@ -703,10 +714,10 @@ namespace ai
             case PlanStepKind::Gossip:
                 if (step.entry == 0)
                     return PlanStepRefusal::MissingEntry;
-                // A gossip reads the dead-is-done and skip-unreachable flags (a door row per team carries 2 or 4): any
+                // A gossip reads the dead-is-done, skip-unreachable and wait-for-npc flags (a door row per team carries 2 or 4): any
                 // other set one is refused, not ignored.
                 if (step.param < 1 || step.param > kPlanMaxGossipOption ||
-                    (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
+                    (step.flags & ~(kPlanFlagDeadNpcIsDone | kPlanFlagSkipUnreachable | kPlanFlagWaitForNpc | kPlanFlagAlliance | kPlanFlagHorde)) != 0)
                     return PlanStepRefusal::BadParam;
                 break;
             case PlanStepKind::UseOn:
