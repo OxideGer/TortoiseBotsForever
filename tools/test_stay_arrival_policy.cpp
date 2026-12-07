@@ -273,12 +273,21 @@ static void TestOpeningCastHoldsTheStayWalk()
     CHECK(!StayWalkDue(b, false, 5.4f, false, false, false, now, true));       // opening cast: held
     CHECK(!StayWalkDue(b, false, 5.4f, false, true, false, now, true));        // also in combat
     CHECK(!b.attemptOn && b.fails == 0 && !StayWalkBackingOff(b, now));        // nothing judged, nothing counted
-    StayWalkDispatched(b, true, 5.4f, false, false, now);                      // a walk under way when the cast starts
-    CHECK(b.attemptOn);
-    now += 2 * kStayAttemptGraceMs;
-    CHECK(!StayWalkDue(b, false, 5.4f, false, false, false, now, true));       // held: the stalled attempt is not failed
-    CHECK(b.attemptOn && b.fails == 0);
-    CHECK(StayWalkDue(b, false, 5.4f, false, false, false, now + 1, false));   // the tick after the cast: judged as before
+    // Two failed walks already counted, a third under way when the cast starts and the bot gains nothing during it: the cast
+    // is no stall. The attempt is retired without a failure and the walk is due on the tick after the cast, no backoff.
+    StayWalkBackoff c;
+    std::uint32_t t = 1000;
+    StayWalkTrack(c, 1.0f, 2.0f, 3.0f, 70);
+    Refused(c, t);
+    Refused(c, t);
+    CHECK(c.fails == 2 && !StayWalkBackingOff(c, t));
+    StayWalkDispatched(c, true, 5.4f, false, false, t);
+    CHECK(c.attemptOn);
+    t += 5000 + 2 * kStayAttemptGraceMs;
+    CHECK(!StayWalkDue(c, false, 5.4f, false, false, false, t, true));       // the cast: held
+    CHECK(!c.attemptOn && c.fails == 2 && !StayWalkBackingOff(c, t));
+    CHECK(StayWalkDue(c, false, 5.4f, false, false, false, t + 1, false));   // after it: due at once, fails not raised
+    CHECK(c.fails == 2 && !StayWalkBackingOff(c, t + 1));
 }
 
 int main()

@@ -23,7 +23,7 @@ class StayWalkOpeningCastWiring(unittest.TestCase):
         text = read("runtime/StayArrivalPolicy.h")
         head = text.index("inline bool StayWalkDue(")
         self.assertIn("bool openingCast = false", text[head:head + 300])
-        self.assertRegex(text[head:], r"if \(openingCast\)\s*return false;")
+        self.assertRegex(text[head:], r"if \(openingCast\)\s*\{\s*b\.attemptOn = false;[^\n]*\s*return false;")
 
     def test_due_now_reads_the_current_cast_and_passes_it(self):
         text = read("ai/playerbot/strategy/actions/PositionAction.cpp")

@@ -159,12 +159,16 @@ inline bool StayWalkBackingOff(StayWalkBackoff const& b, std::uint32_t nowMs)
 // moving: the bot has a move under way. openingCast: the bot is in the cast of an opening spell (a chest's or door's
 // lock, an ordered loot): a step of the stay walk would break it on the very tick the cast ends (#1037: Baelog's Chest, the
 // walk back to the stay point broke the 5 s Opening 6 ms before it landed, so the loot window never opened). Nothing is
-// judged and nothing counted while it runs; the walk is due again on the tick after it.
+// judged and nothing counted while it runs: a walk attempt under way is retired without a failure (its timers would read the
+// cast as a stall), so the walk is due again, with the fails it had, on the tick after the cast.
 inline bool StayWalkDue(StayWalkBackoff& b, bool reached, float distYd, bool moving, bool inCombat, bool onTransport,
     std::uint32_t nowMs, bool openingCast = false)
 {
     if (openingCast)
+    {
+        b.attemptOn = false; // retired, not failed
         return false;
+    }
     if (onTransport)
     {
         b.attemptOn = false; // nothing judged, nothing counted

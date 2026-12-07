@@ -12185,6 +12185,13 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     settle(off12, off);
     CHECK(!off12.strandOn && off12.strandStep == off12.step && off12.state != State::Paused && off12.strandTries == 0);
     CHECK(off12.note.find("failed") == std::string::npos);
+    // 12.2 yd off straight above the point (another floor): a failed try.
+    Run above = Start(&plan, 3);
+    Facts aboveBase = armed(above);
+    aboveBase.leadX = 90.0f;
+    aboveBase.leadZ = 12.2f;
+    settle(above, aboveBase);
+    CHECK(!above.strandOn && above.strandStep != above.step && above.strandTries == 1);
     // 25 yd off: a failed try, sent again.
     Run far = Start(&plan, 3);
     Facts farBase = armed(far);
