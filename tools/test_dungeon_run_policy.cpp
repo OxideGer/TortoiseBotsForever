@@ -40128,6 +40128,7 @@ static Facts EngagedStandFacts(const Facts& base, float tankDx)
     f.engagedUnits = {u};
     f.members = {StandMember("Tanky", tankDx), StandMember("Prist", -2.0f)};
     f.members[1].healer = true;
+    f.members[1].inCombat = true; // the party has joined (the pullback is over)
     return f;
 }
 
@@ -40361,6 +40362,67 @@ static void TestStandPullTankWalkKeepsTheRestOfTheTick()
     busy.standHoldStep = busy.step;
     StandHoldWalkCommit(busy, order);
     CHECK(order == "rest" && busy.standHoldWalkCount == 0 && CountEvents(busy, "stand-pull-tank-hold") == 0);
+}
+
+// #1016 round 3 (adversarial review), HIGH: the walk back is an ordinary `come`, which resets the bot and ends the pull strategy
+// without PullEndAction's handoff. While the pullback is still the tank's (the pack is on the tank, no other member is in combat yet)
+// the stand hold sends no walk and keeps no run hold; once a member other than the tank is in combat it walks the tank back as before.
+// Fail-before (851aa8e2b): "walk Tanky ..." on the first engaged tick, with the party not yet joined.
+static void TestStandPullTankWalkWaitsForTheParty()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    fight.members[1].inCombat = false; // the party still waits for the pull's end
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, fight).empty() && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldWalkCount == 0 && CountEvents(r, "stand-pull-tank-hold") == 0 && r.phase == Phase::AwaitPull);
+    CHECK(r.standHoldFought && CountEvents(r, "stand-pull-open") == 1); // the opening is logged all the same
+    auto lifted = [&](const Run& run) { return TortoiseBots::run::RunHoldLiftedInFight(true, true, true, StandTankHoldKeeps(run)); };
+    CHECK(lifted(r)); // the host's lift is as before
+    // The party joins: the tank is walked back.
+    fight.members[1].inCombat = true;
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(StandTankHoldKeeps(r) && !lifted(r));
+    // The tank alone in combat is no join.
+    Run alone = Start(&plan, 1);
+    CHECK(Tick(alone, calm) == "pullback 9");
+    Facts tankOnly = EngagedStandFacts(calm, 25.0f);
+    tankOnly.standPullLeash = true;
+    tankOnly.members[0].inCombat = true;
+    tankOnly.members[1].inCombat = false;
+    CHECK(Tick(alone, tankOnly).empty() && !StandTankHoldKeeps(alone));
+}
+
+// #1016 round 3 (adversarial review), MEDIUM: the stand-pull gate picks a unit the TANK sees (losLead, up to kHoldReturnYd from the
+// stand); a unit the stand cannot see (losStand false) is still logged and, with AiPlayerbot.DungeonRunStandPullLosPause, paused on.
+// Fail-before (851aa8e2b): the gate's authorization (standPullShotGuid) skipped the check: "pullback 9", no `stand-pull-no-los`.
+static void TestStandPullNoLineOfSightChecksTheGatePicksToo()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(18.0f); // a patrolling unit in the tank's sight: the gate's own pick
+    f.units.front().losStandKnown = true;
+    f.units.front().losStand = false;
+    f.standPullLosPause = true;
+    f.members = {StandMember("Tanky", 3.0f), StandMember("Prist", -2.0f)};
+    f.leadX = -12250.0f + 3.0f;
+    std::string const order = TickUntilOrderOrPause(r, f);
+    CHECK(order.empty() && r.state == State::Paused);
+    CHECK(r.note.find("has no line of sight to 14750") != std::string::npos);
+    CHECK(CountEvents(r, "stand-pull-no-los") == 1 && r.standPullShotGuid == 0);
+    Resume(r);
+    CHECK(TickUntilOrderOrPause(r, f) == "pullback 9" && CountEvents(r, "stand-pull-no-los") == 1);
+    // Both sights true: the gate's pick goes out with no line.
+    Run seen = Start(&plan, 1);
+    Facts seenFacts = f;
+    seenFacts.units.front().losStand = true;
+    CHECK(TickUntilOrderOrPause(seen, seenFacts) == "pullback 9" && CountEvents(seen, "stand-pull-no-los") == 0);
 }
 
 // #1016 review: the host's lift (#846 LiftRunHoldInFight) asks the run through RunHoldLiftedInFight: the stand hold survives a fight with
@@ -60382,6 +60444,8 @@ int main()
     TestStandPullTankHoldYieldsToAnotherRule();
     TestStandPullTankWalkKeepsTheRestOfTheTick();
     TestStandPullTankHoldSurvivesTheHostLift();
+    TestStandPullTankWalkWaitsForTheParty();
+    TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullOwnFormationAliveFarNeverClears();

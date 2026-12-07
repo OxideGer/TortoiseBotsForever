@@ -609,7 +609,8 @@ Once a stand-pull row's pack is engaged the tank is walked back to the stand and
 
 On a plan row with the stand-pull flag (8192) the party waits on the stand (the move row right before it) and the pull goes out from there. The tank's opening
 shot can still make it walk off the stand to get line of sight, and the fight then follows it down the stairs or the ramp: Maraudon step 118 (the slimes' ramp)
-killed the party 25-60 yd from its stand twice. With the key on, once a unit of the pulled pack has a party member as its victim, the run walks the tank back to the
+killed the party 25-60 yd from its stand twice. With the key on, once a unit of the pulled pack has a party member as its victim and the party has joined the fight (a member other than the tank is in combat: until then
+the tank's own pullback runs, and the walk would cut it off before the party takes over), the run walks the tank back to the
 stand (one walk, sent again every 5 s while it is still more than 8 yd off, at most six times a fight) and the host keeps the tank's run hold there for the fight
 (the rule that lifts a run hold while a mob is on a party member does not apply to it). The hold ends with the fight, and is released earlier, once, when the
 tank is under 50% health, when a healer is hit while more than 30 yd from the tank, when any other member has had attackers for 3 s in a row or drops under 50% health
@@ -631,7 +632,7 @@ A stand-pull row whose stand cannot see the pull's unit pauses instead of the ta
 When the pullback of a stand-pull row is about to go out, the tank stands within 8 yd of the stand, the unit is within the tank's shot and the game's line-of-sight check from the
 stand's point (at eye height) to the unit says no, the tank would walk off the stand to get a line of sight. The run says `stand <point> has no line of sight to <unit>` once for that unit and
 step (a `stand-pull-no-los` event), and with the key at `1` it pauses with that line: pull the unit from the stand, then `.bot run resume` (the pull then goes out as it did
-before, without a second pause), or `.bot run skip`. With the key at `0` (the default) the line is still logged and the pull goes out at once. A unit past the tank's shot is not
+before, without a second pause), or `.bot run skip`. With the key at `0` (the default) the line is still logged and the pull goes out at once. The gate's own pick (a unit the tank sees from up to 8 yd off the stand) is judged the same way, from the stand's point. A unit past the tank's shot is not
 judged (the range, not the sight, walks the tank), nor is a hop or body pull, or a row without the stand-pull flag.
 </details>
 

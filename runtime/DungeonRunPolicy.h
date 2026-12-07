@@ -14408,7 +14408,8 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 // - the opening is logged, always: where the tank stood when the pull went out and when the fight began (StandTankHoldTick);
 // - StandPullNoLosCheck: the stand cannot see the pull's unit: the run says so once and, with AiPlayerbot.DungeonRunStandPullLosPause,
 //   pauses instead of letting the tank walk off to shoot it;
-// - StandTankHoldTick: once the pack is engaged (a member of it has a party member as its victim) the tank is walked back to the stand
+// - StandTankHoldTick: once the pack is engaged (a member of it has a party member as its victim) and the party has joined (a member other
+//   than the tank is in combat: the tank's pullback is its own until then, StandHoldPartyJoined) the tank is walked back to the stand
 //   and held there (the host keeps its run hold in the fight, StandTankHoldKeeps), until it is hurt (kStandHoldTankHurtPct), a healer
 //   is hit out of heal range (kPullHealerMaxYd of the tank), any other member has had attackers for kStandHoldMemberHitMs or is under
 //   kStandHoldMemberHurtPct hp (the held tank leaves the adds on them), the engaged fight has run kStandHoldFightMaxMs, or the fight
@@ -14430,6 +14431,16 @@ inline bool StandHoldPackEngaged(const Run& r, const Facts& f)
             return true;
     for (const UnitFact& u : f.partyAttackers)
         if (u.guid && u.hostile && inPack(u))
+            return true;
+    return false;
+}
+
+// The party has joined the fight: a member other than the tank (or its pet) is in combat. Before that the tank's pullback is still
+// running (the party waits for the pull's end to join), and the stand hold neither walks the tank nor keeps its run hold.
+inline bool StandHoldPartyJoined(const Facts& f)
+{
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.name != f.carrier && m.inCombat)
             return true;
     return false;
 }
@@ -14497,7 +14508,7 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 
 // Every running tick (after StandLeashTick): the armed hold's fight. The opening is logged on the fight's first tick (the tank's place
 // and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
-// the pack is engaged, and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
+// the pack is engaged and the party has joined (StandHoldPartyJoined), and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
 // the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
 inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
 {
@@ -14589,6 +14600,11 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         r.runEvents.push_back(event);
         return;
     }
+    // The pullback is still the tank's own until the party has joined the fight (PullEndAction hands the target over, the party's join
+    // delay starts): a walk now is an ordinary `come`, which resets the bot and ends the pull strategy without that handoff. No walk and no
+    // kept hold (the host's lift is as before) until a member other than the tank is in combat.
+    if (!StandHoldPartyJoined(f))
+        return;
     r.standHoldKeeps = true;
     if (away <= kHoldReturnYd)
         return;
@@ -14628,12 +14644,12 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
 // of sight, and the fight would follow it. The unit is within the tank's shot and the glue's sight query from the STAND's point (not from
 // where the tank stands, up to kHoldReturnYd off it) answered no. The run logs `stand <point> has no line of sight to <unit>` once per unit and step, and with
 // AiPlayerbot.DungeonRunStandPullLosPause pauses with that line; after a resume (or with the key off) the pull goes out as before. Not for
-// the gate's own in-shot pick, a hop or body pull, a pull with the tank off the stand (the walk back comes first) or a unit out of the
+// a hop or body pull, a pull with the tank off the stand (the walk back comes first) or a unit out of the
 // tank's shot (the range, not the sight, walks the tank). True: the run paused (the caller returns).
 inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool hop, bool body)
 {
     const PlanStep* const st = StandPullRowStand(r);
-    if (!st || hop || body || !f.leadAlive || f.leadShotYd <= kShotMarginYd || r.standPullShotGuid == u.guid)
+    if (!st || hop || body || !f.leadAlive || f.leadShotYd <= kShotMarginYd)
         return false;
     if (!u.losStandKnown || u.losStand || u.distLead > f.leadShotYd - kShotMarginYd)
         return false;
