@@ -733,6 +733,17 @@ bool NavFloorUnder(Player* bot, float& z)
     return true;
 }
 
+bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ)
+{
+    if (!bot)
+        return false;
+    ai::WorldPosition probe(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), z);
+    if (!probe.isMmapLoaded(bot->GetInstanceId()) || !probe.ClosestCorrectPoint(rangeYd, heightYd, bot->GetInstanceId()))
+        return false;
+    polyZ = probe.getZ();
+    return true;
+}
+
 float JumpHeightLimit()
 {
     return sPlayerbotAIConfig.jumpHeightLimit;
@@ -1083,6 +1094,7 @@ void HandleTeleportAck(Brain*) {}
 void Destroy(Brain*) {}
 void NoteThrown(Brain*, uint32, bool) {}
 bool NavFloorUnder(Player*, float&) { return false; }
+bool NavPolyAround(Player*, float, float, float, float&) { return false; }
 float JumpHeightLimit() { return 60.0f; }
 bool InFlight(Brain*) { return false; }
 uint32 NextThinkMs(Brain const*) { return 0; }

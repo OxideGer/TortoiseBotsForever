@@ -889,7 +889,11 @@ A knockback spline ends in the air at the height the bot was thrown from, and a 
 the flight ends more than 3 yd above the floor (the higher of the map floor and the navmesh floor under the feet; a map-only floor only
 within `AiPlayerbot.JumpHeightLimit`), the host drops the bot with the core's falling spline and charges the fall from the knockback's
 highest point when it lands; the log says `thrown: grounded <bot> from z A to z B`. A bot in water, on a transport, on a flight path,
-dead, or above magma or slime is left alone, and the fall is never grounded a second time.
+dead, or above magma or slime is left alone, and the fall is never grounded a second time. A map-only floor (the height lookup misses WMO
+decks) is taken only with a navmesh polygon within 3 yd of it, and a bot with a polygon at its feet within 1.5 yd (pinned at a wall or
+edge) is not dropped; otherwise it is left where it is. Water between the feet and the floor is fallen into (to 1 yd under the surface)
+with no fall damage. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
+(clients see it) only when it has not moved.
 
 Both print one `TortoiseBots:` line. The state record's new keys (appended after the P11 keys):
 `thrown=<flights seen>` `falldmg=<health the last landing cost>` `runrate=<run speed rate, two decimals>`.

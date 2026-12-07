@@ -137,6 +137,16 @@ inline Step Observe(State& state, Sample const& s, InWater&& inWater)
 // A bot landing more than this above the floor is grounded (the issue's ~3 yd): a step, a ledge lip or a slope is not a drop.
 constexpr float kGroundAboveYd = 3.0f;
 
+// A navmesh polygon within this horizontal distance of the bot (the mesh is eroded ~1 yd from walls and edges, where a knockback pins
+// a bot) at or just under its feet is a floor it stands on: it is not dropped through to the terrain a deck stands over.
+constexpr float kSupportRangeYd = 1.5f;
+
+// A map-only floor (the height lookup misses WMO decks) is taken only with a navmesh polygon within this distance of it.
+constexpr float kFloorNavRangeYd = 3.0f;
+
+// A bot falling into water stops this far under the surface (swimming); it is not charged a fall.
+constexpr float kWaterStopDepthYd = 1.0f;
+
 // Why a landing was or was not grounded; the log line and the tests name it.
 enum class Ground : uint8_t
 {
@@ -147,23 +157,30 @@ enum class Ground : uint8_t
     Transport,      // aboard a transport (its floor is the deck)
     TaxiFlight,     // on a flight path
     Dead,           // a corpse hanging is no stalled fight
-    Hazard,         // the floor below is magma or slime: never dropped into it
-    AlreadyFell     // the flight that just ended was this fix's own fall: never chain a second one
+    Hazard,         // the floor, or the liquid over it, is magma or slime: never dropped into it
+    AlreadyFell,    // the flight that just ended was this fix's own fall: never chain a second one
+    Supported,      // a navmesh polygon beside the bot sits at its feet: a wall or edge pinned it, it is not in the air
+    NoSupport       // the map floor has no navmesh polygon near it (a WMO deck over terrain): refused rather than dropped through
 };
 
 // What the host reads below a landing. DecideGround asks for it only after every cheap guard has passed, so a landing
 // that is refused costs no terrain read.
 struct Floors
 {
-    bool probeFound = false;      // a walkable navmesh polygon at or under the feet
+    bool probeFound = false;      // a walkable navmesh polygon at or under the feet, under the bot's own x/y
     float probeZ = 0.0f;
     bool mapFloorFound = false;   // the map's height lookup answered below the feet
     float mapFloorZ = 0.0f;
+    bool mapFloorNav = false;     // a navmesh polygon within kFloorNavRangeYd of the map floor
+    bool supportNearFeet = false; // a navmesh polygon within kSupportRangeYd at or just under the feet
+    bool liquidFound = false;     // liquid in the column at the bot's x/y
+    float liquidLevel = 0.0f;     // its surface
+    bool liquidDamaging = false;  // magma or slime
 };
 
 struct Landing
 {
-    bool ownLanding = false;     // Step::chargesFall: the flight's own landing, dry
+    bool ownLanding = false;      // Step::chargesFall: the flight's own landing, dry
     bool inWater = false;
     bool onTransport = false;
     bool onTaxi = false;
@@ -176,8 +193,40 @@ struct Landing
 struct GroundStep
 {
     Ground why = Ground::OnFloor;
-    float groundZ = 0.0f;         // Drop only: the floor to fall to
+    float groundZ = 0.0f;         // Drop only: where to fall to
+    bool intoWater = false;       // Drop only: the fall ends in water (under the surface): no fall damage
 };
+
+// The floor a bot at `landZ` falls to, from the floors read below it. Pure; DecideGround adds the guards.
+// A map-only floor needs a navmesh polygon near it (the height lookup misses WMO decks); an absent map floor is represented by the
+// probe's floor, never by the bot's own z (that would hide a valid polygon below).
+inline GroundStep FloorFor(float landZ, Floors const& f, float jumpHeightLimit)
+{
+    GroundStep out;
+    if (f.supportNearFeet) { out.why = Ground::Supported; return out; }
+    bool const mapUsable = f.mapFloorFound && f.mapFloorNav;
+    if (!f.probeFound && f.mapFloorFound && !f.mapFloorNav && landZ - f.mapFloorZ > kGroundAboveYd)
+    {
+        out.why = Ground::NoSupport;
+        return out;
+    }
+    float const mapForPolicy = mapUsable ? f.mapFloorZ : (f.probeFound ? f.probeZ : landZ);
+    // The teleport landing's own floor rule (the higher of the navmesh probe and the map floor; a map-only floor only
+    // within the jump limit, so a deck over a deeper terrain is never dropped through). It answers the landing z itself
+    // when there is no floor to fall to.
+    float floorZ = ai::TeleportLandingPolicy::TeleportLandingZ(landZ, f.probeFound, f.probeZ, mapForPolicy, jumpHeightLimit);
+    if (landZ - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }
+    out.why = Ground::Drop;
+    out.groundZ = floorZ;
+    if (f.liquidFound && f.liquidLevel < landZ && f.liquidLevel > floorZ)
+    {
+        // Liquid lies between the feet and the floor: never the bed under it. Damaging liquid is refused, water is fallen into.
+        if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }
+        out.groundZ = f.liquidLevel - kWaterStopDepthYd > floorZ ? f.liquidLevel - kWaterStopDepthYd : floorZ;
+        out.intoWater = true;
+    }
+    return out;
+}
 
 // `readFloors()` (a Floors) is called once, and `hazardAt(floorZ)` (bool: magma or slime at the chosen floor) once, both only
 // after every cheap guard has passed.
@@ -186,23 +235,28 @@ inline GroundStep DecideGround(Landing const& l, ReadFloors&& readFloors, ReadHa
 {
     GroundStep out;
     if (l.fromGroundFall) { out.why = Ground::AlreadyFell; return out; }
-    if (!l.ownLanding)   { out.why = Ground::NotThisFlight; return out; }
+    if (!l.ownLanding)    { out.why = Ground::NotThisFlight; return out; }
     if (l.inWater)        { out.why = Ground::Water; return out; }
     if (l.onTransport)    { out.why = Ground::Transport; return out; }
     if (l.onTaxi)         { out.why = Ground::TaxiFlight; return out; }
     if (!l.alive)         { out.why = Ground::Dead; return out; }
 
     Floors const f = readFloors();
-    // The teleport landing's own floor rule (the higher of the navmesh probe and the map floor; a map-only floor only
-    // within the jump limit, so a deck over a deeper terrain is never dropped through). It answers the landing z itself
-    // when there is no floor to fall to.
-    float const floorZ = ai::TeleportLandingPolicy::TeleportLandingZ(l.z, f.probeFound, f.probeZ,
-        f.mapFloorFound ? f.mapFloorZ : l.z, l.jumpHeightLimit);
-    if (l.z - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }
-    if (hazardAt(floorZ))  { out.why = Ground::Hazard; return out; }
-    out.why = Ground::Drop;
-    out.groundZ = floorZ;
+    out = FloorFor(l.z, f, l.jumpHeightLimit);
+    if (out.why == Ground::Drop && !out.intoWater && hazardAt(out.groundZ))
+    {
+        out.why = Ground::Hazard;
+        out.groundZ = 0.0f;
+    }
     return out;
+}
+
+// A new throw replaced the fall in the air (sampled as the same flight): it starts from here, not from the interrupted flight's apex.
+inline void RestartFlight(State& state, Sample const& s)
+{
+    state.apexZ = s.z;
+    state.x = s.x;
+    state.y = s.y;
 }
 }
 }

@@ -43,6 +43,14 @@ struct Record
     bool groundPending = false;
     uint32 groundLaunchMs = 0;
     float groundFloorZ = 0.0f;
+    float groundFromZ = 0.0f;
+    bool groundIntoWater = false;   // the fall ends in water: no fall damage
+    // The snap is a near teleport (it reaches the clients and drops the queued fall); the damage is charged when it lands.
+    bool snapPending = false;
+    uint32 snapUntilMs = 0;
+    float snapFloorZ = 0.0f;
+    float snapApexZ = 0.0f;
+    bool snapNoCharge = false;
     float groundX = 0.0f;
     float groundY = 0.0f;
     uint32 groundMapId = 0;
@@ -51,6 +59,12 @@ struct Record
 
 // How long a queued fall may take to start flying before the bot is put on the floor instead (ms): a few world ticks.
 constexpr int32 kGroundStartWaitMs = 1500;
+
+// The snap is only for a bot still where it was grounded: this far (yd) horizontally, and vertically from the landing.
+constexpr float kSnapMoveToleranceYd = 2.0f;
+constexpr float kSnapZToleranceYd = 1.5f;
+// How long the snap's teleport may take to land before it is given up (ms).
+constexpr int32 kSnapWaitMs = 3000;
 
 std::map<ObjectGuid, Record>& Records()
 {
@@ -104,14 +118,52 @@ bool DamagingLiquidAt(Player* bot, float x, float y, float z)
 kb::Floors ReadFloors(Player* bot)
 {
     kb::Floors floors;
-    float const mapZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), true, MAX_FALL_DISTANCE);
+    float const x = bot->GetPositionX();
+    float const y = bot->GetPositionY();
+    float const z = bot->GetPositionZ();
+    float const mapZ = bot->GetMapHeight(x, y, z, true, MAX_FALL_DISTANCE);
+    float polyZ = 0.0f;
     if (mapZ > INVALID_HEIGHT)
     {
         floors.mapFloorFound = true;
         floors.mapFloorZ = mapZ;
+        // The height lookup misses WMO decks: a floor of its own needs a navmesh polygon near it.
+        floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd, 2.0f, polyZ);
     }
     floors.probeFound = engine::NavFloorUnder(bot, floors.probeZ);
+    // The mesh is eroded from walls and edges, where a knockback pins a bot: a polygon beside it at its feet is a floor it stands on.
+    floors.supportNearFeet = engine::NavPolyAround(bot, z - 0.5f * kb::kGroundAboveYd, kb::kSupportRangeYd, 0.5f * kb::kGroundAboveYd, polyZ);
+    if (Map* map = bot->FindMap())
+    {
+        // The liquid column at the bot's x/y (the surface is filled in even above it). Water between the feet and the floor is
+        // fallen into, never through to the bed; magma and slime refuse.
+        LiquidData data{};
+        if (map->GetLiquidStatus(bot->GetPhaseShift(), x, y, z, {}, &data) != LIQUID_MAP_NO_WATER)
+        {
+            floors.liquidFound = true;
+            floors.liquidLevel = data.level;
+            floors.liquidDamaging = data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) || data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Slime);
+        }
+    }
     return floors;
+}
+
+// The grounding decision for the bot where it is now (at the landing, and again at the snap fallback).
+kb::GroundStep DecideNow(Player* bot, bool ownLanding, bool fromGroundFall)
+{
+    kb::Landing landing;
+    landing.ownLanding = ownLanding;
+    landing.inWater = InWaterAt(bot);
+    landing.onTransport = bot->GetTransport() != nullptr;
+    landing.onTaxi = bot->IsInFlight();
+    landing.alive = bot->IsAlive();
+    landing.fromGroundFall = fromGroundFall;
+    landing.z = bot->GetPositionZ();
+    landing.jumpHeightLimit = engine::JumpHeightLimit();
+    float const x = bot->GetPositionX();
+    float const y = bot->GetPositionY();
+    return kb::DecideGround(landing, [bot] { return ReadFloors(bot); },
+        [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
 }
 
 // Queue the fall from where the knockback ended to `floorZ`: the core's falling spline (the one MoveFall launches for a creature), so a
@@ -129,12 +181,34 @@ void QueueFall(Player* bot, float floorZ)
     }, 0, MOTION_PRIORITY_HIGHEST, EFFECT_MOTION_TYPE);
 }
 
-// The fallback: the queued fall did not start (the spline had no length, or the generator was refused). Put the bot on the floor under
-// it at once and charge the fall from the knockback's apex. Returns the damage.
-uint32 SnapToFloor(Player* bot, Record const& record)
+// The fallback: the queued fall did not start (the spline had no length, or the generator was refused). Drop whatever is queued and
+// put the bot on the floor with a near teleport, the core's own relocation that the clients see; the fall is charged once it landed
+// (CompleteSnap).
+void SnapToFloor(Player* bot, Record& record, float floorZ, bool intoWater, uint32 nowMs)
 {
-    bot->UpdatePosition(bot->GetPositionX(), bot->GetPositionY(), record.groundFloorZ + bot->GetHoverOffset(), bot->GetOrientation(), false);
-    return ChargeFall(bot, record.groundApexZ);
+    bot->GetMotionMaster()->Clear();
+    record.snapPending = bot->TeleportTo(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), floorZ + bot->GetHoverOffset(),
+        bot->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET);
+    record.snapUntilMs = nowMs + uint32(kSnapWaitMs);
+    record.snapFloorZ = floorZ;
+    record.snapApexZ = record.groundApexZ;
+    record.snapNoCharge = intoWater;
+}
+
+// The snap's teleport has been processed (or timed out): charge the fall from the knockback's apex, once, at the spot it landed.
+void CompleteSnap(Player* bot, Record& record, uint32 nowMs)
+{
+    if (bot->IsBeingTeleported())
+    {
+        if (int32(nowMs - record.snapUntilMs) > 0)
+            record.snapPending = false;
+        return;
+    }
+    record.snapPending = false;
+    if (record.snapNoCharge || !bot->IsAlive() || std::abs(bot->GetPositionZ() - record.snapFloorZ) > kSnapZToleranceYd)
+        return;
+    record.falldmg = ChargeFall(bot, record.snapApexZ);
+    TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} after the snap ({} fall damage)", bot->GetName(), bot->GetPositionZ(), record.falldmg);
 }
 
 Player* BotByName(ChatHandler* handler, std::string const& name)
@@ -198,7 +272,10 @@ void Update(Player* bot, engine::Brain* brain)
         case Kind::Flying:
             // A second knockback during the fall replaced its spline: from here on it is that knockback's flight.
             if (record.groundFall && !record.groundPending && !fallSpline)
+            {
                 record.groundFall = false;
+                RestartFlight(record.flight, sample);   // its apex is its own, not the interrupted fall's
+            }
             // A flight may grow (the spline is re-timed); the engine's wait follows it, never shrinks.
             if (brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, false);
@@ -207,19 +284,7 @@ void Update(Player* bot, engine::Brain* brain)
         {
             // Not charged when the flight ended somewhere else (a teleport mid-flight) or in liquid: what the core would
             // charge there is a fall the bot did not take.
-            kb::Landing landing;
-            landing.ownLanding = step.chargesFall;
-            landing.inWater = InWaterAt(bot);
-            landing.onTransport = bot->GetTransport() != nullptr;
-            landing.onTaxi = bot->IsInFlight();
-            landing.alive = bot->IsAlive();
-            landing.fromGroundFall = record.groundFall;
-            landing.z = step.landZ;
-            landing.jumpHeightLimit = engine::JumpHeightLimit();
-            float const x = bot->GetPositionX();
-            float const y = bot->GetPositionY();
-            kb::GroundStep const ground = kb::DecideGround(landing, [bot] { return ReadFloors(bot); },
-                [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
+            kb::GroundStep const ground = DecideNow(bot, step.chargesFall, record.groundFall);
             if (ground.why == kb::Ground::Drop)
             {
                 // A knockback spline ends in the air over a drop and a bot has no client to fall: fall it to the floor.
@@ -227,9 +292,11 @@ void Update(Player* bot, engine::Brain* brain)
                 record.groundPending = true;
                 record.groundApexZ = step.apexZ;
                 record.groundFloorZ = ground.groundZ;
+                record.groundFromZ = step.landZ;
+                record.groundIntoWater = ground.intoWater;
                 record.groundLaunchMs = sample.nowMs;
-                record.groundX = x;
-                record.groundY = y;
+                record.groundX = sample.x;
+                record.groundY = sample.y;
                 record.groundMapId = sample.mapId;
                 record.groundInstanceId = sample.instanceId;
                 QueueFall(bot, ground.groundZ);
@@ -237,12 +304,19 @@ void Update(Player* bot, engine::Brain* brain)
                 if (brain)
                     engine::NoteThrown(brain, sample.nowMs + ai::TeleportLandingPolicy::SimulatedFallMs(step.landZ - ground.groundZ) +
                         uint32(kGroundStartWaitMs) + 1000, false);
-                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}", bot->GetName(), step.landZ, ground.groundZ);
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}{}", bot->GetName(), step.landZ, ground.groundZ,
+                    ground.intoWater ? " (into water)" : "");
                 break;
             }
+            if (ground.why == kb::Ground::Hazard || ground.why == kb::Ground::NoSupport)
+                TC_LOG_INFO("tortoisebots", "thrown: not grounding {} at z {:.1f}: {}", bot->GetName(), step.landZ,
+                    ground.why == kb::Ground::Hazard ? "magma or slime below" : "no navmesh at the floor");
+            // The fall's own landing in water is not charged (the flight's liquid read may miss a landing at the surface).
+            bool const noCharge = record.groundFall && record.groundIntoWater;
             record.groundFall = false;
             record.groundPending = false;
-            record.falldmg = step.chargesFall ? ChargeFall(bot, step.apexZ) : 0;
+            record.groundIntoWater = false;
+            record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
             break;
@@ -251,19 +325,28 @@ void Update(Player* bot, engine::Brain* brain)
             break;
     }
 
+    if (record.snapPending)
+        CompleteSnap(bot, record, sample.nowMs);
+
     if (record.groundPending && step.kind != Kind::Start && int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs)
     {
-        // The queued fall never flew. Snap only a bot still where it was grounded: a teleport or a summon in between moved it.
+        // The queued fall never flew. Snap only a bot still where it was grounded (a teleport, a summon or a move in between
+        // changed the floor under it), and read the floor again where it is now.
         float const dx = sample.x - record.groundX;
         float const dy = sample.y - record.groundY;
-        bool const same = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId && dx * dx + dy * dy <= 4.0f;
+        bool const same = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId &&
+            dx * dx + dy * dy <= kSnapMoveToleranceYd * kSnapMoveToleranceYd && std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd;
         record.groundPending = false;
         record.groundFall = false;
-        if (same && bot->IsAlive())
+        if (same && bot->IsAlive() && !bot->IsBeingTeleported())
         {
-            record.falldmg = SnapToFloor(bot, record);
-            TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall did not start)", bot->GetName(),
-                sample.z, record.groundFloorZ);
+            kb::GroundStep const now = DecideNow(bot, true, false);
+            if (now.why == kb::Ground::Drop)
+            {
+                SnapToFloor(bot, record, now.groundZ, now.intoWater, sample.nowMs);
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall did not start)", bot->GetName(),
+                    sample.z, now.groundZ);
+            }
         }
     }
 }

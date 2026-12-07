@@ -205,6 +205,7 @@ static kb::Floors MapOnly(float floorZ)
     kb::Floors f;
     f.mapFloorFound = true;
     f.mapFloorZ = floorZ;
+    f.mapFloorNav = true;    // a navmesh polygon near the map floor (a deck has none)
     return f;
 }
 
@@ -305,6 +306,99 @@ static void TestKnockbackThenFallLandsOnce()
     CHECK(kb::DecideGround(second, [&] { return f; }, NoHazard).why == kb::Ground::AlreadyFell);
 }
 
+// #1027 review round 2.
+// A knockback pins a bot at a wall over a WMO deck: the map's height lookup answers the terrain far under the deck, the navmesh
+// probe misses the eroded margin. A polygon beside it at its feet means it is not in the air; and a map floor with no navmesh near it
+// is no floor to drop to.
+static void TestWallPinnedBotOverDeckIsNotDroppedThrough()
+{
+    kb::Floors f = MapOnly(-36.0f);
+    f.supportNearFeet = true;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard).why == kb::Ground::Supported);
+    // Not even the polygon beside it was found: the deep map floor has no navmesh, so refuse (never drop through a deck).
+    kb::Floors deck = MapOnly(-36.0f);
+    deck.mapFloorNav = false;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return deck; }, NoHazard).why == kb::Ground::NoSupport);
+    // A deck lead within a short drop is still left alone (no support needed, nothing to drop).
+    kb::Floors shallow = MapOnly(4.0f);
+    shallow.mapFloorNav = false;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return shallow; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
+// The map lookup fails but a navmesh floor lies 8 yd below: dropped to it (the map floor is absent, not "at the feet").
+static void TestProbeOnlyFloorIsUsedWhenTheMapLookupFails()
+{
+    kb::Floors f;
+    f.probeFound = true;
+    f.probeZ = -3.4f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ < -3.3f && g.groundZ > -3.5f);
+    // The map floor exists but has no navmesh near it while the probe has: the probe's floor, not a refusal.
+    kb::Floors f2 = MapOnly(-3.0f);
+    f2.mapFloorNav = false;
+    f2.probeFound = true;
+    f2.probeZ = -3.4f;
+    kb::GroundStep g2 = kb::DecideGround(OwnLanding(5.0f), [&] { return f2; }, NoHazard);
+    CHECK(g2.why == kb::Ground::Drop && g2.groundZ < -3.3f && g2.groundZ > -3.5f);
+}
+
+// Water between the feet and the floor: fall to just under its surface, never to the bed, with no fall damage into it.
+static void TestWaterOverTheFloorIsFallenInto()
+{
+    kb::Floors lake = MapOnly(-30.0f);
+    lake.liquidFound = true;
+    lake.liquidLevel = 0.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return lake; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.intoWater);
+    CHECK(g.groundZ > -1.1f && g.groundZ < -0.9f);
+    // A puddle: the surface minus the stop depth is under the floor, so the floor.
+    kb::Floors puddle = MapOnly(-3.4f);
+    puddle.liquidFound = true;
+    puddle.liquidLevel = -3.0f;
+    kb::GroundStep p = kb::DecideGround(OwnLanding(5.0f), [&] { return puddle; }, NoHazard);
+    CHECK(p.why == kb::Ground::Drop && p.groundZ < -3.3f && p.groundZ > -3.5f);
+    // Liquid below the floor, or above the bot, is not in the way.
+    kb::Floors under = MapOnly(-3.4f);
+    under.liquidFound = true;
+    under.liquidLevel = -10.0f;
+    kb::GroundStep u = kb::DecideGround(OwnLanding(5.0f), [&] { return under; }, NoHazard);
+    CHECK(u.why == kb::Ground::Drop && !u.intoWater && u.groundZ > -3.5f);
+    // Magma or slime over the floor refuses, without asking the floor hazard.
+    kb::Floors lava = MapOnly(-30.0f);
+    lava.liquidFound = true;
+    lava.liquidLevel = 0.0f;
+    lava.liquidDamaging = true;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return lava; }, NoHazard).why == kb::Ground::Hazard);
+}
+
+// A second knockback replaces the grounding fall between ticks (sampled as the same flight): its apex is its own, so the fall
+// damage of its landing is from its own height, not the interrupted fall's.
+static void TestReplacingKnockbackStartsItsOwnApex()
+{
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Observe(state, Air(1, 429, 12.0f, 10.0f, 20.0f, 1300, 400), Dry);        // the first arc's apex
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land && land.apexZ > 19.9f);
+    kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);        // the fall starts
+    state.apexZ = 20.0f;                                                         // the host seeds the first apex
+    kb::Step fly = kb::Observe(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500), Dry);  // a new knockback replaced it, no idle tick
+    CHECK(fly.kind == kb::Kind::Flying && fly.apexZ > 19.9f);                    // Observe alone keeps the old apex ...
+    kb::RestartFlight(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500));        // ... the host restarts it for a replacing spline
+    CHECK(state.apexZ > 0.9f && state.apexZ < 1.1f);
+    kb::Step end = kb::Observe(state, Ground(1, 429, 20.0f, 10.0f, -3.4f, 2500), Dry);
+    CHECK(end.kind == kb::Kind::Land && end.apexZ < 1.1f && end.chargesFall);
+}
+
+// The snap re-reads the floor at the bot's current position: where it is now over a different floor, the decision differs.
+static void TestSnapDecisionFollowsTheCurrentFloor()
+{
+    kb::Floors was = MapOnly(-3.4f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return was; }, NoHazard).why == kb::Ground::Drop);
+    kb::Floors now = MapOnly(4.0f);   // a vertical teleport put the bot over a floor 1 yd below: nothing to drop
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return now; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -324,6 +418,11 @@ int main()
     TestGuardsRefuseBeforeAnyTerrainRead();
     TestHazardAtTheFloorRefuses();
     TestKnockbackThenFallLandsOnce();
+    TestWallPinnedBotOverDeckIsNotDroppedThrough();
+    TestProbeOnlyFloorIsUsedWhenTheMapLookupFails();
+    TestWaterOverTheFloorIsFallenInto();
+    TestReplacingKnockbackStartsItsOwnApex();
+    TestSnapDecisionFollowsTheCurrentFloor();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

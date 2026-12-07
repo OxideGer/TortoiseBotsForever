@@ -74,7 +74,7 @@ def check_watcher(thrown, compat):
         raise AssertionError("InWaterAt is not the core's liquid read")
     if "engine::NoteThrown(brain, step.jumpUntilMs, true)" not in thrown:
         raise AssertionError("a start is not handed to the engine")
-    if "record.falldmg = step.chargesFall ? ChargeFall(bot, step.apexZ) : 0;" not in thrown:
+    if "record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;" not in thrown:
         raise AssertionError("a landing is charged without the flight's own-start rule")
     if "record.falldmg" not in thrown or "++record.thrown" not in thrown:
         raise AssertionError("the state counters are not kept")
@@ -91,36 +91,49 @@ def check_watcher(thrown, compat):
 
 def check_ground(pure, thrown, brain, brain_h):
     """#1027: a knockback landing in the air over a drop is grounded by a real fall, never chained, bots only."""
-    if "if (l.z - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }" not in pure:
+    if "if (landZ - floorZ <= kGroundAboveYd) { out.why = Ground::OnFloor; return out; }" not in pure:
         raise AssertionError("the drop test is not 'more than kGroundAboveYd above the floor'")
     if "constexpr float kGroundAboveYd = 3.0f;" not in pure:
         raise AssertionError("the grounding threshold is not ~3 yd")
-    if "ai::TeleportLandingPolicy::TeleportLandingZ(l.z, f.probeFound, f.probeZ," not in pure:
+    if "ai::TeleportLandingPolicy::TeleportLandingZ(landZ, f.probeFound, f.probeZ, mapForPolicy, jumpHeightLimit)" not in pure:
         raise AssertionError("the floor is not the teleport landing's rule (probe, map floor, jump limit)")
     for guard in ("if (l.fromGroundFall)", "if (!l.ownLanding)", "if (l.inWater)", "if (l.onTransport)", "if (l.onTaxi)",
-                  "if (!l.alive)", "if (hazardAt(floorZ))"):
+                  "if (!l.alive)", "hazardAt(out.groundZ)"):
         if guard not in pure:
             raise AssertionError("DecideGround misses the guard " + guard)
+    for needle in ("(f.probeFound ? f.probeZ : landZ)", "bool const mapUsable = f.mapFloorFound && f.mapFloorNav;", "if (f.supportNearFeet) {",
+                   "out.intoWater = true;", "if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }"):
+        if needle not in pure:
+            raise AssertionError("FloorFor misses " + needle)
     if pure.index("if (!l.alive)") > pure.index("Floors const f = readFloors();"):
         raise AssertionError("a terrain read is taken before the cheap guards")
     land = thrown[thrown.index("case Kind::Land:"):thrown.index("case Kind::None:")]
-    if "kb::DecideGround(landing," not in land:
+    if "DecideNow(bot, step.chargesFall, record.groundFall)" not in land:
         raise AssertionError("the land path does not ask DecideGround")
-    if land.index("kb::DecideGround(landing,") > land.index("record.falldmg = step.chargesFall ? ChargeFall("):
+    if land.index("DecideNow(bot,") > land.index("record.falldmg = step.chargesFall && !noCharge ? ChargeFall("):
         raise AssertionError("the landing is charged before the grounding decision")
-    for needle in ("landing.ownLanding = step.chargesFall;", "landing.fromGroundFall = record.groundFall;",
+    now_fn = thrown[thrown.index("kb::GroundStep DecideNow("):thrown.index("// Queue the fall from where")]
+    for needle in ("landing.ownLanding = ownLanding;", "landing.fromGroundFall = fromGroundFall;",
                    "landing.onTransport = bot->GetTransport() != nullptr;", "landing.onTaxi = bot->IsInFlight();",
-                   "QueueFall(bot, ground.groundZ);", "record.groundPending = true;", "thrown: grounded {} from z {:.1f} to z {:.1f}",
+                   "kb::DecideGround(landing,"):
+        if needle not in now_fn:
+            raise AssertionError("DecideNow misses " + needle)
+    for needle in ("QueueFall(bot, ground.groundZ);", "record.groundIntoWater = ground.intoWater;", "record.groundPending = true;", "thrown: grounded {} from z {:.1f} to z {:.1f}",
                    "record.groundFall = true;", "record.groundFall = false;"):
         if needle not in land:
             raise AssertionError("the land path misses " + needle)
-    if "kb::Floors ReadFloors(Player* bot)" not in thrown or "engine::NavFloorUnder(bot, floors.probeZ)" not in thrown:
+    floors_fn = thrown[thrown.index("kb::Floors ReadFloors(Player* bot)"):thrown.index("kb::GroundStep DecideNow(")]
+    if "engine::NavFloorUnder(bot, floors.probeZ)" not in floors_fn:
         raise AssertionError("the floors are not the map height and the navmesh probe")
+    for needle in ("floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd,",
+                   "floors.supportNearFeet = engine::NavPolyAround(bot,", "floors.liquidLevel = data.level;", "floors.liquidDamaging ="):
+        if needle not in floors_fn:
+            raise AssertionError("ReadFloors misses " + needle)
     if "MAX_FALL_DISTANCE" not in thrown:
         raise AssertionError("the map floor search is not unbounded below the feet")
     if "MAP_LIQUID" in thrown or "map_liquidHeaderTypeFlags::Magma" not in thrown or "map_liquidHeaderTypeFlags::Slime" not in thrown:
         raise AssertionError("the hazard check does not read magma and slime")
-    queue = thrown[thrown.index("void QueueFall("):thrown.index("uint32 SnapToFloor(")]
+    queue = thrown[thrown.index("void QueueFall("):thrown.index("void SnapToFloor(")]
     for needle in ("LaunchMoveSpline(", "init.SetFall();", "MOTION_PRIORITY_HIGHEST"):
         if needle not in queue:
             raise AssertionError("QueueFall misses " + needle)
@@ -128,24 +141,32 @@ def check_ground(pure, thrown, brain, brain_h):
     # immediate check of the old spline.
     if "Finalized()" in queue or "UpdatePosition" in queue:
         raise AssertionError("QueueFall judges the queued fall at once")
-    snap = thrown[thrown.index("uint32 SnapToFloor("):thrown.index("Player* BotByName(")]
-    if "bot->UpdatePosition(" not in snap or "ChargeFall(bot, record.groundApexZ)" not in snap:
-        raise AssertionError("SnapToFloor does not put the bot on the floor and charge the fall")
+    snap = thrown[thrown.index("void SnapToFloor("):thrown.index("void CompleteSnap(")]
+    if "bot->GetMotionMaster()->Clear();" not in snap or "bot->TeleportTo(" not in snap or "UpdatePosition" in snap:
+        raise AssertionError("the snap is not the core's near teleport (clients see it) with the queued fall dropped")
+    done = thrown[thrown.index("void CompleteSnap("):thrown.index("Player* BotByName(")]
+    if "ChargeFall(bot, record.snapApexZ)" not in done or "record.snapNoCharge" not in done:
+        raise AssertionError("the snap is not charged once, at its landing, and never into water")
     if "record.groundPending && step.kind != Kind::Start && int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs" not in thrown:
         raise AssertionError("a fall that never starts is not replaced by a snap after a wait")
-    if "sample.mapId == record.groundMapId" not in thrown or "bot->IsAlive())" not in thrown[thrown.index("record.groundPending && step.kind"):]:
-        raise AssertionError("the snap moves a bot that was teleported, summoned or killed meanwhile")
+    late = thrown[thrown.index("record.groundPending && step.kind"):]
+    if ("sample.mapId == record.groundMapId" not in late or "bot->IsAlive()" not in late or
+            "std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd" not in late or "DecideNow(bot, true, false)" not in late):
+        raise AssertionError("the snap moves a bot that was teleported, summoned or killed meanwhile, or uses the old floor")
     start = thrown[thrown.index("case Kind::Start:"):thrown.index("case Kind::Flying:")]
     if "if (record.groundFall && fallSpline)" not in start or "std::max(record.flight.apexZ, record.groundApexZ)" not in start:
         raise AssertionError("the grounding fall does not count from the knockback's apex, or a replacing knockback is taken for it")
     if "bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();" not in thrown:
         raise AssertionError("the grounding fall is not told from a knockback by its falling spline")
     flying = thrown[thrown.index("case Kind::Flying:"):thrown.index("case Kind::Land:")]
+    if "RestartFlight(record.flight, sample);" not in flying:
+        raise AssertionError("a replacing knockback inherits the interrupted fall's apex")
     if "record.groundFall && !record.groundPending && !fallSpline" not in flying:
         raise AssertionError("a knockback during the fall is still taken for the grounding fall")
-    if "bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h:
+    if ("bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h or
+            "bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ);" not in brain_h):
         raise AssertionError("TbEngineBrain.h does not declare the floor probe")
-    if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain:
+    if "bool NavFloorUnder(Player*, float&) { return false; }" not in brain or "bool NavPolyAround(Player*, float, float, float, float&) { return false; }" not in brain:
         raise AssertionError("the OFF build has no NavFloorUnder stub")
     probe = brain[brain.index("bool NavFloorUnder(Player* bot, float& z)\n{"):]
     probe = probe[:probe.index("\n}\n")]
@@ -250,16 +271,16 @@ def mutation_proofs():
         ("pure landing distance", lambda: check_pure(PURE.replace(
             "dx * dx + dy * dy <= kLandingToleranceYd * kLandingToleranceYd", "true"))),
         ("watcher charge rule", lambda: check_watcher(
-            THROWN.replace("step.chargesFall ? ChargeFall(bot, step.apexZ) : 0",
+            THROWN.replace("step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0",
                            "ChargeFall(bot, step.apexZ)"), KB_COMPAT)),
         ("ground: threshold", lambda: check_ground(
-            PURE.replace("if (l.z - floorZ <= kGroundAboveYd)", "if (l.z - floorZ <= 0.0f)"), THROWN, BRAIN, BRAIN_H)),
+            PURE.replace("if (landZ - floorZ <= kGroundAboveYd)", "if (landZ - floorZ <= 0.0f)"), THROWN, BRAIN, BRAIN_H)),
         ("ground: not asked at the land", lambda: check_ground(
-            PURE, THROWN.replace("kb::DecideGround(landing,", "kb::NotDecideGround(landing,"), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("DecideNow(bot, step.chargesFall, record.groundFall)", "DecideNow(bot, true, false)"), BRAIN, BRAIN_H)),
         ("ground: chain guard", lambda: check_ground(
-            PURE, THROWN.replace("landing.fromGroundFall = record.groundFall;", ""), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("landing.fromGroundFall = fromGroundFall;", ""), BRAIN, BRAIN_H)),
         ("ground: hazard guard", lambda: check_ground(
-            PURE.replace("if (hazardAt(floorZ))", "if (false)"), THROWN, BRAIN, BRAIN_H)),
+            PURE.replace("hazardAt(out.groundZ)", "false"), THROWN, BRAIN, BRAIN_H)),
         ("ground: transport guard", lambda: check_ground(
             PURE.replace("if (l.onTransport)", "if (false)"), THROWN, BRAIN, BRAIN_H)),
         ("ground: no navmesh floor", lambda: check_ground(
@@ -274,6 +295,23 @@ def mutation_proofs():
             PURE, THROWN.replace("record.groundFall && !record.groundPending && !fallSpline", "false"), BRAIN, BRAIN_H)),
         ("ground: wide probe", lambda: check_ground(
             PURE, THROWN, BRAIN.replace("kNavFloorXyToleranceYd = 0.25f", "kNavFloorXyToleranceYd = 2.0f"), BRAIN_H)),
+        ("ground: probe-only floor", lambda: check_ground(
+            PURE.replace("(f.probeFound ? f.probeZ : landZ)", "landZ"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: map floor needs a navmesh", lambda: check_ground(
+            PURE.replace("bool const mapUsable = f.mapFloorFound && f.mapFloorNav;", "bool const mapUsable = f.mapFloorFound;"),
+            THROWN, BRAIN, BRAIN_H)),
+        ("ground: support near the feet", lambda: check_ground(
+            PURE.replace("if (f.supportNearFeet) {", "if (false) {"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: water bed", lambda: check_ground(
+            PURE.replace("out.intoWater = true;", ""), THROWN, BRAIN, BRAIN_H)),
+        ("ground: snap by teleport", lambda: check_ground(
+            PURE, THROWN.replace("bot->TeleportTo(", "bot->UpdatePosition("), BRAIN, BRAIN_H)),
+        ("ground: snap rereads the floor", lambda: check_ground(
+            PURE, THROWN.replace("DecideNow(bot, true, false)", "DecideNow(bot, true, true)"), BRAIN, BRAIN_H)),
+        ("ground: snap 3d move", lambda: check_ground(
+            PURE, THROWN.replace("std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd", "true"), BRAIN, BRAIN_H)),
+        ("ground: apex of a replacing knockback", lambda: check_ground(
+            PURE, THROWN.replace("RestartFlight(record.flight, sample);", ""), BRAIN, BRAIN_H)),
         ("ground: not a fall", lambda: check_ground(
             PURE, THROWN.replace("init.SetFall();", ""), BRAIN, BRAIN_H)),
         ("watch before master-away", lambda: check_wiring(moved, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
