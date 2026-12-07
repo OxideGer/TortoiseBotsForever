@@ -30538,6 +30538,115 @@ static void TestWaitClearHoldsOnItsGuardSpawnsById()
     }
 }
 
+// #946 round 13 (g): a guard chase's pack read covers the whole lead-to-runner line: it is centred on the line's midpoint and
+// reaches kFleeScanYd past either end, so a pack by the lead's end of a long line is read too; an ordinary runner keeps the
+// read around itself.
+static void TestGuardChaseReadsAlongTheWholeLine()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(-10.0f);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(50.0f);             // 60 yd from the lead
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = true;
+    Tick(r, f);
+    CHECK(r.fleeScanWanted == 0x77);
+    CHECK(std::fabs(r.fleeScanX - 20.0f) < 0.01f);  // the midpoint, not the runner at 50
+    CHECK(r.fleeScanYd >= kFleeScanYd + 30.0f - 0.01f && r.fleeScanYd <= 2.0f * kFleeScanYd);
+    UnitFact other = larva;                    // the same run with an ordinary runner (no guard): around itself
+    other.guid = 0x78;
+    Run o = Start(&plan);
+    Facts g = Party(-10.0f);
+    other.x = 10.0f;                           // 20 yd from the lead: inside the ordinary leash
+    g.units = {other};
+    g.engagedRead = true;
+    g.engagedUnits = {other};
+    g.anyInCombat = true;
+    Tick(o, g);
+    CHECK(o.fleeScanWanted == 0x78 && std::fabs(o.fleeScanX - 10.0f) < 0.01f && o.fleeScanYd == kFleeScanYd);
+}
+
+// #946 round 13 (h): the line's pack check starts kGuardChaseLineSkipYd off the lead: a pack that reaches only the wait's
+// own stand (behind it) is no veto; one beside the line past that start still is.
+static void TestGuardChaseLineSkipsTheStand()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    for (int beside = 0; beside < 2; ++beside)
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(45.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = true;
+        f.fleeReadGuid = 0x77;
+        StandPackReach pack;
+        pack.guid = 902;
+        pack.entry = 12218;
+        pack.x = beside ? 20.0f : -14.0f;     // behind the stand: 14 yd from the lead, 22 yd from the line's start
+        pack.y = beside ? 12.0f : 0.0f;
+        pack.reachYd = 9.0f;                   // reach + 8 = 17
+        f.fleeReach = {pack};
+        std::string o;
+        for (int i = 0; i < 3 && o != "attack 119"; ++i)
+            o = Tick(r, f);
+        CHECK(beside ? o != "attack 119" : o == "attack 119");
+    }
+}
+
 // #946 round 12 (d).
 static void TestGuardChaseKeepsTheWaitClock()
 {
@@ -56036,6 +56145,8 @@ int main()
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWalksBackToItsStart();
     TestGuardChaseStopsAtAPackBesideTheLine();
+    TestGuardChaseReadsAlongTheWholeLine();
+    TestGuardChaseLineSkipsTheStand();
     TestStepHoldTextNamesTheRuleAndTheIds();
     TestLaterRowUnitThatRunsToTheStandIsNeverTheRowsSurvivor();
     TestWaitClearIgnoresASpawnTheRunGaveUpOn();
