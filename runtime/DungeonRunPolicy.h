@@ -1947,9 +1947,39 @@ struct PackSpawnFact
     bool readLeft = false;
 };
 
+// The evidence a held event unit's wait or pause asks the glue for (Run::heldProbeDue; #959: Mograine at 1 hp and no
+// Whitemane in the run's read): the hold's own units wherever they stand, and the instance's own state of the event.
+struct HeldProbeUnit
+{
+    std::uint32_t entry = 0;
+    bool found = false;       // a creature of the entry exists in the read's range
+    bool alive = false;
+    bool evading = false;     // in evade mode now
+    bool attackable = true;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    float distLead = 0.0f;
+    float healthPct = -1.0f;  // -1: not read
+};
+struct HeldProbeDoor
+{
+    std::uint32_t entry = 0;
+    bool found = false;
+    std::uint32_t state = 0;  // the core's own GO state (0 active/open ... as the core reads it)
+};
+struct HeldProbe
+{
+    bool read = false;        // filled on this tick
+    bool dataRead = false;
+    long long data = -1;      // the instance's event data (Scarlet Cathedral: id 1, the Mograine/Whitemane stage)
+    std::uint32_t dataId = 0;
+    std::vector<HeldProbeUnit> units;
+    std::vector<HeldProbeDoor> doors;
+};
+
 // What the glue reads once a tick for the run's current step.
 struct Facts
 {
+    HeldProbe heldProbe;
     // The real players of the bound group (empty: a bot-only party, every rule below as before).
     std::vector<PlayerFact> players;
     // loot: a player carries the step's item (his name), and the remembered corpse is a player's round-robin turn.
@@ -4167,6 +4197,15 @@ struct Run
     bool heldOnlyFight = false;
     // The event-partner wait was named in the run's events this leg (HpHeldTick); cleared with hpWatch.
     bool heldPartnerWaitNoted = false;
+    // The evidence of the wait or pause (HpHeldTick asks, the glue fills Facts::heldProbe, HeldProbeTick writes it into the
+    // run's events): wanted while an event unit is held, due when the next read is to carry it, the last read's and the last
+    // line's run clock, a line owed at once (the pause), and whether any read saw a hold's unit in evade mode.
+    bool heldProbeWanted = false;
+    bool heldProbeDue = false;
+    bool heldProbeNow = false;
+    bool heldProbeEvaded = false;
+    std::uint64_t heldProbeReadMs = 0;
+    std::uint64_t heldProbeEmitMs = 0;
     // The plan leg hpWatch was filled on (0xFF: none): ResetStep clears the watch when the current leg differs.
     std::uint8_t hpWatchLeg = 0xFF;
     // HeldCombatDropTick: how long the party has stood in a fight the run lets go (unattackable-only, or units the
@@ -5378,6 +5417,7 @@ inline void ResetStep(Run& r)
     r.resendIdx = static_cast<std::size_t>(-1);
     r.resends = 0;
     r.eventOn = false;
+    r.unitFoughtMs.clear(); // read afresh on the next tick (UnitFought)
     r.eventResetWaitMs = 0;
     r.eventMs = 0;
     r.eventDownBase = 0;
@@ -28080,11 +28120,39 @@ inline bool HpHeldLow(const UnitFact& u)
     return u.health == 1 || (u.health && u.maxHealth && static_cast<std::uint64_t>(u.health) * 100u <= u.maxHealth);
 }
 
-// The unit CannotDieTick has watched at HpHeldLow's band for kHpHeldMs: it is no kill target any more.
+// The unit CannotDieTick has watched at HpHeldLow's band for kHpHeldMs, or one a skip let go (Run::heldWaived: a held unit
+// of an event the skip left, held until its hp moves again): it is no kill target any more.
 inline bool CannotDieNow(const Run& r, std::uint64_t guid)
 {
+    if (r.heldWaived.count(guid) != 0)
+        return true;
     auto const it = r.hpWatch.find(guid);
     return it != r.hpWatch.end() && it->second.ms >= kHpHeldMs;
+}
+
+// Somebody fights this unit (HpHeldTick's "can still be hurt", and the let-go rules once a skip waived units): a party member
+// has it as its victim, or it has a party member as its victim, within the last kHeldFoughtMs (CannotDieTick records it per
+// tick), and it is within reach of the lead bot. A unit hitting a member always counts, whatever its distance from the lead
+// bot (a caster 40 yd from a member who stands 25 yd from the lead).
+constexpr std::uint64_t kHeldFoughtMs = 10000;
+constexpr float kHeldFightReachYd = 60.0f;
+inline bool UnitFought(const Run& r, const UnitFact& u)
+{
+    if (u.hitsParty)
+        return true;
+    auto const fought = r.unitFoughtMs.find(u.guid);
+    if (fought == r.unitFoughtMs.end() || r.runMs - fought->second > kHeldFoughtMs)
+        return false;
+    return u.distLead <= kHeldFightReachYd;
+}
+
+// A unit that keeps no fight on: one the group cannot attack, one that cannot die now, and, once a skip let held units go
+// (heldWaived), one nobody fights (an add idling out of reach): the fight of such units alone is let go on a step that lets it go.
+inline bool KeepsNoFightOn(const Run& r, const UnitFact& u)
+{
+    if (!u.attackable || CannotDieNow(r, u.guid))
+        return true;
+    return !r.heldWaived.empty() && !UnitFought(r, u);
 }
 
 // The party is in combat (Facts::anyInCombat) and every unit engaged with it is one the group cannot attack
@@ -28112,7 +28180,7 @@ inline bool UnattackableOnlyFightOrHeld(const Run& r, const Facts& f)
     if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
-        if (u.attackable && !CannotDieNow(r, u.guid))
+        if (!KeepsNoFightOn(r, u))
             return false;
     return true;
 }
@@ -28299,7 +28367,7 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             if (!m.inCombat || !m.engagedRead)
                 continue;
             for (const UnitFact& u : m.engaged)
-                if (u.attackable && !CannotDieNow(r, u.guid))
+                if (!KeepsNoFightOn(r, u))
                     allHeld = false;
         }
     if (!allHeld)
@@ -28816,7 +28884,7 @@ inline bool HeldByNoKill(const Run& r, const MemberFact& m)
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !CannotDieNow(r, u.guid))
+        if (!KeepsNoFightOn(r, u))
             return false;
     return true;
 }
@@ -29117,8 +29185,13 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!f.anyInCombat || !f.engagedRead)
         return std::string();
     for (const UnitFact& u : f.engagedUnits)
+    {
         if (u.partyHits || u.hitsParty)
             r.unitFoughtMs[u.guid] = r.runMs;
+        // A unit a skip let go whose hp is out of the held band again (Whitemane raised Mograine) is fought like any other.
+        if (!HpHeldLow(u))
+            r.heldWaived.erase(u.guid);
+    }
     bool const pauseWanted = CannotDiePauseWanted(r, f);
     std::string note;
     std::unordered_map<std::uint64_t, Run::HpWatch> next;
@@ -29158,7 +29231,14 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     }
     r.heldOnlyFight = anyHeld && allHeld;
     if (!anyHeld)
+    {
         r.heldPartnerWaitNoted = false; // a watch that restarts names its wait again
+        r.heldProbeWanted = false;
+        r.heldProbeDue = false;
+        r.heldProbeNow = false;
+        r.heldProbeEvaded = false;
+        r.heldProbeEmitMs = 0;
+    }
     return note;
 }
 
@@ -29170,6 +29250,16 @@ inline const PlanStep* HoldStepOfEntry(const Run& r, std::uint32_t entry)
     for (const PlanStep& s : r.plan->steps)
         if (s.kind == PlanStepKind::Hold && std::find(s.entries.begin(), s.entries.end(), entry) != s.entries.end())
             return &s;
+    return nullptr;
+}
+
+// The hold step whose unit the watch holds (the evidence read's units): null for none.
+inline const PlanStep* HeldProbeHold(const Run& r)
+{
+    for (const auto& [guid, w] : r.hpWatch)
+        if (w.ms >= kHpHeldMs)
+            if (const PlanStep* const hold = HoldStepOfEntry(r, w.entry))
+                return hold;
     return nullptr;
 }
 
@@ -29190,32 +29280,22 @@ inline std::uint32_t EventPartnerMissing(const PlanStep& hold, const Facts& f, s
     return 0;
 }
 
-// An engaged unit the party can still hurt: attackable, not evading, not one the watch proved held or a skip let go,
-// somebody fights it (a party member on it, or it on a party member, in the last kHeldFoughtMs) and it is in reach of
-// the lead bot. An add nobody fights or that stands out of reach keeps no event unit's pause quiet.
-constexpr std::uint64_t kHeldFoughtMs = 10000;
-constexpr float kHeldFightReachYd = 60.0f;
+// An engaged unit the party can still hurt: attackable, not evading, not one the watch proved held or a skip let go, and
+// somebody fights it (UnitFought). An add nobody fights or that stands out of reach keeps no event unit's pause quiet.
 inline bool EngagedUnitCanBeHurt(const Run& r, const Facts& f)
 {
     for (const UnitFact& u : f.engagedUnits)
-    {
-        if (!u.attackable || u.evading || CannotDieNow(r, u.guid) || r.heldWaived.count(u.guid) != 0)
-            continue;
-        auto const fought = r.unitFoughtMs.find(u.guid);
-        if (fought == r.unitFoughtMs.end() || r.runMs - fought->second > kHeldFoughtMs)
-            continue;
-        if (u.distLead > kHeldFightReachYd)
-            continue;
-        return true;
-    }
+        if (u.attackable && !u.evading && !CannotDieNow(r, u.guid) && UnitFought(r, u))
+            return true;
     return false;
 }
 
-// An engaged unit the watch proved held and no skip let go: the fight a ceiling pause names the skip for.
+// An engaged unit the watch proved held, or a skip let go: the fight a ceiling pause names the skip for (a skip waived the
+// unit and a fight of waived units plus adds nobody fights is let go, but a killable add that is fought keeps the ceiling).
 inline bool HeldUnitEngaged(const Run& r, const Facts& f)
 {
     for (const UnitFact& u : f.engagedUnits)
-        if (CannotDieNow(r, u.guid) && r.heldWaived.count(u.guid) == 0)
+        if (CannotDieNow(r, u.guid))
             return true;
     return false;
 }
@@ -29243,6 +29323,7 @@ inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
             {
                 if (w.ms < kHpHeldMs + kEventPartnerWaitMs)
                 {
+                    r.heldProbeWanted = true;
                     if (!r.heldPartnerWaitNoted)
                     {
                         r.heldPartnerWaitNoted = true;
@@ -29265,9 +29346,66 @@ inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
             ": it cannot die now (an event or script holds it); unit " + GuidHex(guid) +
             ": .bot run skip goes on without this step, .bot run stop ends the run (a resume fights it again)" + tail);
         r.heldPauseStep = r.step;
+        r.heldProbeWanted = true;
+        r.heldProbeNow = true;
         return true;
     }
     return false;
+}
+
+// The evidence line of an event unit's wait or pause (the next live run captures why the hold's other unit never came):
+// the instance's event data, each hold unit's position, alive, attackable, hp and evade state, the doors, and whether any
+// read saw one evade. A run event, at the first read, every 30 s on, and at once for the pause. SmartAI's own phase is not
+// readable from the glue: attackable and hp stand in for it.
+inline std::string HeldProbeNote(const Run& r, const HeldProbe& p)
+{
+    std::string s = "event probe: ";
+    s += p.dataRead ? "instance data " + std::to_string(p.dataId) + " = " + std::to_string(p.data) : std::string("instance data not read");
+    for (const HeldProbeUnit& u : p.units)
+    {
+        s += "; entry " + std::to_string(u.entry);
+        if (!u.found)
+        {
+            s += " not found";
+            continue;
+        }
+        s += std::string(u.alive ? " alive" : " dead") + " at " + Num(u.x) + " " + Num(u.y) + " " + Num(u.z) + " (" +
+            Num(u.distLead) + " yd from the lead bot), " + (u.attackable ? "attackable" : "not attackable") + ", " +
+            (u.healthPct < 0.0f ? std::string("hp not read") : "hp " + Num(u.healthPct) + " %") + ", " +
+            (u.evading ? "evading" : "not evading");
+    }
+    for (const HeldProbeDoor& d : p.doors)
+        s += "; door " + std::to_string(d.entry) + (d.found ? " state " + std::to_string(d.state) : std::string(" not found"));
+    s += std::string("; a hold unit evaded since the watch began: ") + (r.heldProbeEvaded ? "yes" : "no");
+    return s;
+}
+
+// One tick of that evidence (Run::heldProbeWanted, set by HpHeldTick): notes a read that came with the tick's facts as a run
+// event, and decides whether the next facts carry one (every 5 s, at once after the pause).
+inline void HeldProbeTick(Run& r, const Facts& f)
+{
+    if (!r.heldProbeWanted)
+    {
+        r.heldProbeDue = false;
+        return;
+    }
+    if (f.heldProbe.read)
+    {
+        for (const HeldProbeUnit& u : f.heldProbe.units)
+            r.heldProbeEvaded = r.heldProbeEvaded || (u.found && u.evading);
+        if (r.heldProbeNow || r.heldProbeEmitMs == 0 || r.runMs - r.heldProbeEmitMs >= 30000)
+        {
+            Run::EventNote event;
+            event.name = "event-probe";
+            event.why = HeldProbeNote(r, f.heldProbe);
+            r.runEvents.push_back(event);
+            r.heldProbeEmitMs = r.runMs ? r.runMs : 1;
+            r.heldProbeNow = false;
+        }
+    }
+    r.heldProbeDue = r.heldProbeNow || r.runMs - r.heldProbeReadMs >= 5000;
+    if (r.heldProbeDue)
+        r.heldProbeReadMs = r.runMs;
 }
 
 // The engaged units CannotDieNow holds, for a note: "entry 4444 at 5 hp (1 % or less), unit 0xF130...".
@@ -30419,6 +30557,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // The units a script holds at 1 hp (or 1 % or less) are watched first, on the party's own read: a unit held
     // long enough is no kill target (CannotDieNow), and a step that lets it go treats its fight as no fight.
     std::string const heldNote = CannotDieTick(r, in, dt);
+    HeldProbeTick(r, raw);
     // Combat with units the group cannot attack only, or that cannot die now, is no fight (UnattackableOnlyFight,
     // UnattackableOnlyFightOrHeld) once the same units have stood so for the grace (UnattackableGraceTick): the step
     // runs on a view with the combat flags cleared.

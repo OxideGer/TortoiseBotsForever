@@ -37543,6 +37543,22 @@ static void TestHeldEventUnitSkipRound2()
     CHECK(b.state == State::Paused && b.note.find("entry 3976 stays at 1 hp") == 0);
     CHECK(HeldFightSkipAllowed(b));
     CHECK(Skip(b) && b.step == 1 && b.state == State::Running);
+    // Round 3: after that skip the waived Mograine and the add nobody fights are let go as a fight (CombatLetGo), for 2000
+    // ticks no ceiling pause comes ("kept on by entry 3976"), and a skip never waits on it.
+    auto letGoAfterSkip = [&](Run& run, const Facts& facts)
+    {
+        bool let = false;
+        bool ceiling = false;
+        // Until the run reaches the hold itself (its event keeps its fight, and a ceiling pause there names the skip).
+        for (int i = 0; i < 2000 && !ceiling && run.step < 3; ++i)
+        {
+            Tick(run, facts);
+            let = let || CombatLetGo(run);
+            ceiling = run.state == State::Paused && run.note.find("a fight lasted more than") == 0;
+        }
+        return let && !ceiling;
+    };
+    CHECK(letGoAfterSkip(b, add));
     // An add out of reach (80 yd) that a party member hits does not count either.
     Run o = Start(&plan);
     o.fighting = true;
@@ -37553,6 +37569,27 @@ static void TestHeldEventUnitSkipRound2()
     for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && o.state == State::Running; ++i)
         Tick(o, far);
     CHECK(o.state == State::Paused && o.note.find("entry 3976 stays at 1 hp") == 0);
+    CHECK(Skip(o) && o.step == 1);
+    CHECK(letGoAfterSkip(o, far));
+    // A unit hitting a party member always counts, wherever it stands (a caster 40 yd from a member who is 25 yd from the
+    // lead bot reads 65 yd from the lead): the event unit's pause stays quiet; the same unit hitting nobody does not count.
+    Run q = Start(&plan);
+    q.fighting = true;
+    Facts caster = f;
+    UnitFact far65 = Engaged(Unit(0x8Bull, 4300, 65));
+    far65.partyHits = false;
+    far65.hitsParty = true;
+    caster.engagedUnits = {mograine(), far65};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10; ++i)
+        Tick(q, caster);
+    CHECK(q.state == State::Running);
+    Run q2 = Start(&plan);
+    q2.fighting = true;
+    far65.hitsParty = false;
+    caster.engagedUnits = {mograine(), far65};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && q2.state == State::Running; ++i)
+        Tick(q2, caster);
+    CHECK(q2.state == State::Paused);
     // M2 (b): a fought add keeps the event unit's pause quiet; the fight ceiling pauses, and that pause names the skip too.
     Run c = Start(&plan);
     c.fighting = true;
@@ -37593,6 +37630,44 @@ static void TestHeldEventUnitSkipRound2()
     for (const Run::EventNote& n : TakeRunEvents(e))
         named = named || n.name == "event-partner-wait";
     CHECK(named);
+    // Round 3: the wait asks for the evidence read (due within 5 s of the held watch) and a read that comes with the facts is
+    // written once as an event line (instance data, the hold's units, the doors, an evade seen), again at the pause.
+    Run pr = Start(&plan);
+    pr.fighting = true;
+    std::vector<std::string> lines;
+    bool asked = false;
+    for (std::uint32_t i = 0; i < heldTicks + waitTicks + 20 && pr.state == State::Running; ++i)
+    {
+        Facts g = f;
+        if (pr.heldProbeDue)
+        {
+            asked = true;
+            g.heldProbe.read = true;
+            g.heldProbe.dataRead = true;
+            g.heldProbe.dataId = 1;
+            g.heldProbe.data = 2;
+            HeldProbeUnit wm;
+            wm.entry = 3977;
+            wm.found = true;
+            wm.alive = true;
+            wm.evading = true;
+            wm.attackable = false;
+            wm.x = 1202.1f;
+            wm.y = 1399.1f;
+            wm.z = 29.1f;
+            wm.distLead = 70.0f;
+            wm.healthPct = 100.0f;
+            g.heldProbe.units = {wm};
+            g.heldProbe.doors = {HeldProbeDoor{104600, true, 0}};
+        }
+        Tick(pr, g);
+        for (const Run::EventNote& n : TakeRunEvents(pr))
+            if (n.name == "event-probe")
+                lines.push_back(n.why);
+    }
+    CHECK(asked && pr.state == State::Paused && lines.size() >= 2);
+    CHECK(!lines.empty() && lines[0].find("instance data 1 = 2; entry 3977 alive at 1202.1 1399.1 29.1 (70.0 yd from the lead bot), "
+        "not attackable, hp 100.0 %, evading; door 104600 state 0; a hold unit evaded since the watch began: yes") != std::string::npos);
     // L5: an ordinary pack keeps the rule after something was held earlier in the run, and a leg change clears the waived units.
     Run g = Start(&plan);
     g.fighting = true;
