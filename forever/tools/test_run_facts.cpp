@@ -1420,14 +1420,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     {
         Run r = Start(&pullPlan, 1);
         Facts f = pullFacts(60.0f, true);
-        bool const filled = f.units.front().patrols && !f.units.front().losLead; // out of shot: no sight asked
+        bool const filled = f.units.front().patrols && !f.units.front().losLead && !f.units.front().losKnown; // out of shot: no sight asked (#1016: not known either)
         std::string const wait = Tick(r, f, kTickMs);
         bool const held = wait.empty() && r.state == State::Running && r.step == 1 &&
             r.note.find("waiting at the stand for 14750") != std::string::npos;
         std::string const waitNote = r.note;
         Facts in = pullFacts(27.0f, true);
         std::string const shot = Tick(r, in, kTickMs);
-        if (!filled || !held || shot != "pullback 9" || !in.units.front().losLead)
+        if (!filled || !held || shot != "pullback 9" || !in.units.front().losLead || !in.units.front().losKnown)
             failures.push_back("#942 r2: a patroller must hold the stand-pull row out of shot and fire in shot with sight; got '" +
                 wait + "' (" + waitNote + ") then '" + shot + "' (" + r.note + ")");
         Run old = Start(&pullPlan, 1);

@@ -669,6 +669,12 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai || !ai->RunHoldActive())
         return;
+    // #1016: the stand-pull row's tank hold (AiPlayerbot.DungeonRunStandPullLeash): the walk back to the stand placed this hold, and the fight
+    // it is for has a mob on a party member by definition, so the lift below would send the tank off the stand again. Kept until the run's own
+    // release (the tank hurt, a healer hit out of range, the fight's timeout), the lead bot's only.
+    if (run::RunRec* const standRec = RunOf(bot);
+        standRec && standRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(standRec->run))
+        return;
     // The attackers read is a value, not a scan, but it is only needed in a fight: a run lead stands held out of combat
     // for most of a run.
     bool const inCombat = bot->IsInCombat();

@@ -102,6 +102,8 @@ struct Config
     bool pullStand = false;
     bool standClearance = false;
     bool standDiscipline = false;
+    bool standPullLosPause = true;
+    bool standPullLeash = true;
     bool walkBackRescue = true;
     bool stallGuards = false;
     bool aggroEstimate = false;
@@ -166,6 +168,8 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.pullStand = c.pullStand;
     f.standClearance = c.standClearance;
     f.standDiscipline = c.standDiscipline;
+    f.standPullLosPause = c.standPullLosPause;
+    f.standPullLeash = c.standPullLeash;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
@@ -1210,6 +1214,7 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
             if (!o.read)
                 continue;
             u.losLead = wantLos && o.los;
+            u.losKnown = wantLos; // #1016: the sight was asked (o.read: the handle resolved), so no line of sight is an answer
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
         }
     return asked;

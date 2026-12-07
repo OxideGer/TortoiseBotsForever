@@ -1349,6 +1349,9 @@ struct UnitFact
     // Pull step and hop units, when Facts::pullStand is set: the lead bot sees
     // it now (Unit::IsWithinLOSInMap).
     bool losLead = false;
+    // The glue asked that sight query for this unit this tick (a stand-pull row's unit within the tank's shot, fx::FillStandPullUnits): losLead
+    // false is then "no line of sight", not "not read" (#1016's stand-pull line-of-sight pause reads only such a unit).
+    bool losKnown = false;
     // The group can attack it: the same test `cmd attack` refuses invalid-target on ("The group cannot attack
     // that target.": the judge bot's Unit::IsValidAttackTarget, which covers UNIT_FLAG_NON_ATTACKABLE, the not
     // selectable flag and a friendly unit). Gnomeregan r21-19z40e step 180: the Alarm-a-bomb 2600 (7897) kept
@@ -2577,6 +2580,13 @@ struct Facts
     // searching a closer one, and the tanks and melee are waited for there
     // before the pull (HoldForShot, StandDisciplineOutOfPlace).
     bool standDiscipline = false;
+    // AiPlayerbot.DungeonRunStandPullLosPause (#1016, default on): a stand-pull row's pull whose unit the stand cannot see (within the tank's shot,
+    // the glue's sight query asked and answered no) pauses the run instead of letting the tank walk off the stand to shoot it
+    // (StandPullNoLosCheck). Off: the pull goes out as before; the line is logged either way.
+    bool standPullLosPause = false;
+    // AiPlayerbot.DungeonRunStandPullLeash (#1016, default on): once a stand-pull row's pack is engaged the tank is walked back to the stand
+    // and held there (StandTankHoldTick), so the pack comes to the party. Off: no walk back, no hold (the opening is logged either way).
+    bool standPullLeash = false;
     // AiPlayerbot.DungeonRunWalkBackAfterWonFight (GuardWalkBackWanted): on (1),
     // the old walk back to the guard's stand point after every guarded fight. Off
     // (0, the default) the run goes on from where the tank stands once the step's
@@ -2842,7 +2852,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3298,6 +3308,25 @@ struct Run
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
     bool standLeashHpKnown = false;
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
+    // #1016: the tank's hold at the stand of a stand-pull row's fight (StandTankHoldTick, armed by the row's pullback from the
+    // stand, ArmStandTankHold). standHoldFightMs: the fight's clock from its first tick; standHoldEngagedMs: the time the pack
+    // has had a member as its victim (the hold's own clock: the fight timeout); standHoldKeeps: the host keeps the tank's run hold in
+    // the fight (StandTankHoldKeeps); standHoldReleased: let go for good this fight (tank hurt, a healer hit out of range, the
+    // timeout), standHoldWhy says why; standHoldWalkMs: when the last walk back went out (kRunWalkStallMs between two).
+    std::size_t standHoldStep = static_cast<std::size_t>(-1);
+    bool standHoldFought = false;
+    std::uint32_t standHoldWaitMs = 0;
+    std::uint32_t standHoldFightMs = 0;
+    std::uint32_t standHoldEngagedMs = 0;
+    bool standHoldKeeps = false;
+    bool standHoldReleased = false;
+    bool standHoldWalked = false;
+    std::uint32_t standHoldWalkMs = 0;
+    std::uint32_t standHoldWalkCount = 0;
+    // #1016: the stand-pull row's pull units the run told the party about once (no line of sight from the stand), per step: after
+    // the pause and a resume the pull goes out as before (StandPullNoLosCheck).
+    std::size_t standNoLosStep = static_cast<std::size_t>(-1);
+    std::unordered_set<std::uint64_t> standNoLosSeen;
     // A stand-pull pull row's own formations (ScopeStandPullFacts), kept for the step once seen: a formation whose
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
@@ -5460,6 +5489,16 @@ inline void ResetStep(Run& r)
     r.standLeashReleased = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
+    r.standHoldStep = static_cast<std::size_t>(-1);
+    r.standHoldFought = false;
+    r.standHoldWaitMs = 0;
+    r.standHoldFightMs = 0;
+    r.standHoldEngagedMs = 0;
+    r.standHoldKeeps = false;
+    r.standHoldReleased = false;
+    r.standHoldWalked = false;
+    r.standHoldWalkMs = 0;
+    r.standHoldWalkCount = 0;
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -14349,6 +14388,211 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         drop();
 }
 
+// ---- #1016: the tank holds the stand (Maraudon step 118, mara-14 / mara-15) ----
+// The slimes' ramp stand pull: the stand on the upper floor, the pack 31 yd down the ramp. The tank walked off the stand for its
+// opening shot (the pullback's own reach), down the ramp, and the fight followed it past ai::kStandPullTankRoamYd: both runs died 25-60 yd
+// from the stand. Three parts, all on a stand-pull PULL row's pullback from its stand:
+// - the opening is logged, always: where the tank stood when the pull went out and when the fight began (StandTankHoldTick);
+// - StandPullNoLosCheck: the stand cannot see the pull's unit: the run says so once and, with AiPlayerbot.DungeonRunStandPullLosPause,
+//   pauses instead of letting the tank walk off to shoot it;
+// - StandTankHoldTick: once the pack is engaged (a member of it has a party member as its victim) the tank is walked back to the stand
+//   and held there (the host keeps its run hold in the fight, StandTankHoldKeeps), until it is hurt (kStandHoldTankHurtPct), a healer
+//   is hit out of heal range (kPullHealerMaxYd of the tank), the engaged fight has run kStandHoldFightMaxMs, or the fight went past
+//   kStandHoldBackMaxYd (the tank was dragged away: that fight is not the stand's).
+constexpr std::uint32_t kStandHoldTankHurtPct = 50;      // the tank under this many percent hp is let go: it taunts and moves
+constexpr std::uint32_t kStandHoldFightMaxMs = 90000;    // the hold's own fight timeout, from the pack's first engage
+constexpr float kStandHoldBackMaxYd = 50.0f;             // the tank farther than this from the stand: let go (no walk back that far)
+constexpr std::uint32_t kStandHoldWalkMax = 6;           // walk-back orders per fight (a refused walk is not re-sent for ever)
+
+// The pull row's pack has a member that attacks a party member (UnitFact::hitsParty of the engaged read, or on the party's attackers list).
+// The pack: the units the pullback recorded (Run::joinerPack); with none recorded, any hostile unit on a party member.
+inline bool StandHoldPackEngaged(const Run& r, const Facts& f)
+{
+    auto const inPack = [&](const UnitFact& u) { return r.joinerPack.empty() || r.joinerPack.count(u.guid) != 0; };
+    for (const UnitFact& u : f.engagedUnits)
+        if (u.guid && u.hostile && u.hitsParty && inPack(u))
+            return true;
+    for (const UnitFact& u : f.partyAttackers)
+        if (u.guid && u.hostile && inPack(u))
+            return true;
+    return false;
+}
+
+// The host keeps the lead bot's run hold in the fight (TbOrders.cpp LiftRunHoldInFight): #846 lifts a run hold whenever a mob is on
+// a party member, which would send the tank off the stand again (as ai::StandPullTankReach's hold of its reach cannot: this one is the
+// movement mode the walk back placed).
+inline bool StandTankHoldKeeps(const Run& r)
+{
+    return r.state == State::Running && r.standHoldKeeps && !r.standHoldReleased && r.standHoldStep == r.step;
+}
+
+inline void ClearStandTankHold(Run& r)
+{
+    r.standHoldStep = static_cast<std::size_t>(-1);
+    r.standHoldFought = false;
+    r.standHoldWaitMs = 0;
+    r.standHoldFightMs = 0;
+    r.standHoldEngagedMs = 0;
+    r.standHoldKeeps = false;
+    r.standHoldReleased = false;
+    r.standHoldWalked = false;
+    r.standHoldWalkMs = 0;
+    r.standHoldWalkCount = 0;
+}
+
+inline std::string StandHoldPoint(float x, float y, float z)
+{
+    return Num(x) + " " + Num(y) + " " + Num(z);
+}
+
+// A stand-pull row's pullback goes out from the stand (PullUnit, the same `fromStand` as ArmStandLeash): arms the tank's hold for
+// the fight it opens and logs where the tank stands. Always on: the key only decides whether the walk back and the hold follow.
+inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    if (!st || !fromStand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > ai::kStandPullTankRoamYd)
+    {
+        ClearStandTankHold(r);
+        return;
+    }
+    if (r.standHoldStep == r.step)
+        return; // a re-pull of the same fight
+    ClearStandTankHold(r);
+    r.standHoldStep = r.step;
+    Run::EventNote event;
+    event.name = "stand-pull-order";
+    event.why = "stand pull: the pullback goes out with the tank at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " +
+        Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z)) + " yd from the stand " +
+        StandHoldPoint(st->x, st->y, st->z);
+    r.runEvents.push_back(event);
+}
+
+// Every running tick (after StandLeashTick): the armed hold's fight. The opening is logged on the fight's first tick (the tank's place
+// and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
+// the pack is engaged, and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
+// the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
+inline bool StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    r.standHoldKeeps = false;
+    if (r.standHoldStep == static_cast<std::size_t>(-1))
+        return false;
+    const PlanStep* const st = StandPullRowStand(r);
+    if (r.standHoldStep != r.step || !st || !f.leadAlive)
+    {
+        ClearStandTankHold(r);
+        return false;
+    }
+    if (!f.anyInCombat)
+    {
+        if (r.standHoldFought)
+        {
+            ClearStandTankHold(r); // the fight it was armed for is over
+            return false;
+        }
+        r.standHoldWaitMs += dt;
+        if (r.standHoldWaitMs > kPullNoFightMs)
+            ClearStandTankHold(r);
+        return false;
+    }
+    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
+    if (!r.standHoldFought)
+    {
+        r.standHoldFought = true;
+        Run::EventNote event;
+        event.name = "stand-pull-open";
+        event.why = "stand pull opened: the tank stands at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " + Num(away) +
+            " yd from the stand " + StandHoldPoint(st->x, st->y, st->z);
+        r.runEvents.push_back(event);
+    }
+    r.standHoldFightMs += dt;
+    if (!f.standPullLeash || r.standHoldReleased || !StandHoldPackEngaged(r, f))
+        return false;
+    r.standHoldEngagedMs += dt;
+    // The releases: the tank is hurt (it has to taunt and move), a healer is hit out of the tank's heal reach (the party is not holding),
+    // the fight has run its time, or the tank is too far off the stand to walk back (the fight is not the stand's).
+    std::string why;
+    std::uint32_t tankPct = 100;
+    for (const MemberFact& m : f.members)
+        if (!f.carrier.empty() && m.name == f.carrier)
+            tankPct = m.healthPct;
+    if (tankPct < kStandHoldTankHurtPct)
+        why = "the tank is at " + std::to_string(tankPct) + "% hp";
+    if (why.empty())
+        for (const MemberFact& m : f.members)
+            if (m.healer && !m.name.empty() && m.name != f.carrier && m.attackers > 0 && m.yd > kPullHealerMaxYd)
+            {
+                why = "the healer " + m.name + " is hit " + Num(m.yd) + " yd from the tank";
+                break;
+            }
+    if (why.empty() && r.standHoldEngagedMs >= kStandHoldFightMaxMs)
+        why = "the fight has run " + std::to_string(kStandHoldFightMaxMs / 1000) + " s";
+    if (why.empty() && away > kStandHoldBackMaxYd)
+        why = "the tank is " + Num(away) + " yd from the stand";
+    if (!why.empty())
+    {
+        r.standHoldReleased = true;
+        Run::EventNote event;
+        event.name = "stand-pull-tank-hold-lifted";
+        event.why = "stand pull: the tank is let go of the stand: " + why;
+        r.runEvents.push_back(event);
+        return false;
+    }
+    r.standHoldKeeps = true;
+    if (away <= kHoldReturnYd)
+        return false;
+    if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)
+        return false;
+    if (r.standHoldWalkCount >= kStandHoldWalkMax)
+        return false;
+    ++r.standHoldWalkCount;
+    r.standHoldWalked = true;
+    r.standHoldWalkMs = r.runMs;
+    order = WalkOrder(f.carrier, st->x, st->y, st->z);
+    Run::EventNote event;
+    event.name = "stand-pull-tank-hold";
+    event.why = "stand pull: the pack is engaged and the tank stands " + Num(away) + " yd from the stand: walking it back to " +
+        StandHoldPoint(st->x, st->y, st->z);
+    r.runEvents.push_back(event);
+    r.note = event.why;
+    return true;
+}
+
+// A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line
+// of sight, and the fight would follow it. The unit is within the tank's shot (the glue's sight query asked it from the tank, which stands
+// on the stand) and the answer is no. The run logs `stand <point> has no line of sight to <unit>` once per unit and step, and with
+// AiPlayerbot.DungeonRunStandPullLosPause pauses with that line; after a resume (or with the key off) the pull goes out as before. Not for
+// the gate's own in-shot pick, a hop or body pull, a pull with the tank off the stand (the walk back comes first) or a unit out of the
+// tank's shot (the range, not the sight, walks the tank). True: the run paused (the caller returns).
+inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool hop, bool body)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    if (!st || hop || body || !f.leadAlive || f.leadShotYd <= kShotMarginYd || r.standPullShotGuid == u.guid)
+        return false;
+    if (!u.losKnown || u.losLead || u.distLead > f.leadShotYd - kShotMarginYd)
+        return false;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+        return false;
+    if (r.standNoLosStep != r.step)
+    {
+        r.standNoLosStep = r.step;
+        r.standNoLosSeen.clear();
+    }
+    if (!r.standNoLosSeen.insert(u.guid).second)
+        return false; // told once already (and paused, after a resume the pull goes out as before)
+    std::string const line = "stand " + StandHoldPoint(st->x, st->y, st->z) + " has no line of sight to " +
+        std::to_string(u.entry) + " " + GuidArg(u.guid) + " (" + Num(u.distLead) + " yd)";
+    Run::EventNote event;
+    event.name = "stand-pull-no-los";
+    event.why = line;
+    r.runEvents.push_back(event);
+    if (!f.standPullLosPause)
+        return false;
+    r.standPullShotGuid = 0; // the pull never went out
+    Pause(r, line + ": the tank would walk off the stand to shoot it. Pull it from the stand, then .bot run resume (the pull then goes "
+                    "out as before), or .bot run skip");
+    return true;
+}
+
 inline ai::StandPullLeash StandLeashFor(const Run& r)
 {
     ai::StandPullLeash l;
@@ -15635,6 +15879,9 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.note = WaitNote(r, f) + ": no pull while a party member is dead";
         return;
     }
+    // #1016: the stand cannot see the unit: no walk off the stand to shoot it (a pause with the line, once).
+    if (StandPullNoLosCheck(r, f, u, hop, body))
+        return;
     // A Sap sent before this pull: wait for it, before any gather (that would
     // call the rogue back from its mob).
     if (SapWait(r, f, dt, order))
@@ -15947,6 +16194,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     r.note = "pulling " + std::to_string(u.entry);
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
     ArmStandLeash(r, f, !body && !hop && !walkBack); // #945: a stand-pull row's fight stays at the stand
+    ArmStandTankHold(r, f, !body && !hop && !walkBack); // #1016: the tank holds the stand; the opening is logged
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);
     if (!body && (f.pullStand || authored || discipline))
@@ -33453,6 +33701,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     r.runMs += dt;
     r.phaseMs += dt;
     StandLeashTick(r, f, dt); // #945
+    if (StandTankHoldTick(r, f, dt, order)) // #1016: the tank walks back to the stand once the pack is engaged
+        return order;
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
     // walk legs between them, and a fight on either (not only the hold's own read).
     if (EscortNpcGoneTick(r, f, dt))

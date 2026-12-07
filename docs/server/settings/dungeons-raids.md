@@ -62,6 +62,8 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `60` | A walking-back member with no progress toward the lead bot for this long is brought to it by teleport (bots only). |
 | [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
+| [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party. |
+| [`AiPlayerbot.DungeonRunStandPullLosPause`](#aiplayerbotdungeonrunstandpulllospause) | `1` | A stand-pull row whose stand cannot see the pull's unit pauses instead of the tank walking off the stand to shoot it. |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
@@ -597,6 +599,40 @@ How far from the lead bot a revived member must be, or at the instance entrance,
 
 Only read while [`AiPlayerbot.DungeonRunReviveRouteReturn`](#aiplayerbotdungeonrunreviveroutereturn) is `1`. A member closer than this just follows. A member
 at least this far away, or within 40 yd of the plan's first point (the entrance a release comes back at), is walked to the lead bot.
+
+### `AiPlayerbot.DungeonRunStandPullLeash`
+Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party.
+**Default:** `1` · **Values:** `0` off (no walk back, no hold), `1` on · **Restart:** not needed (read every tick)
+
+<details>
+<summary>How it works in detail</summary>
+
+On a plan row with the stand-pull flag (8192) the party waits on the stand (the move row right before it) and the pull goes out from there. The tank's opening
+shot can still make it walk off the stand to get line of sight, and the fight then follows it down the stairs or the ramp: Maraudon step 118 (the slimes' ramp)
+killed the party 25-60 yd from its stand twice. With the key on, once a unit of the pulled pack has a party member as its victim, the run walks the tank back to the
+stand (one walk, sent again every 5 s while it is still more than 8 yd off, at most six times a fight) and the host keeps the tank's run hold there for the fight
+(the rule that lifts a run hold while a mob is on a party member does not apply to it). The hold ends with the fight, and is released earlier, once, when the
+tank is under 50% health, when a healer is hit while more than 30 yd from the tank, when the engaged fight has run 90 s, or when the tank stands more than 50 yd
+from the stand (that fight is not the stand's). A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
+(ranged members and healers within 6 yd of the stand) is unchanged.
+
+The opening is logged whatever the key says: `stand-pull-order` when the pullback goes out (where the tank stands and its distance from the stand) and
+`stand-pull-open` on the fight's first tick (the same two numbers), and `stand-pull-tank-hold` for each walk back.
+</details>
+
+### `AiPlayerbot.DungeonRunStandPullLosPause`
+A stand-pull row whose stand cannot see the pull's unit pauses instead of the tank walking off the stand to shoot it.
+**Default:** `1` · **Values:** `0` off (the pull goes out as before), `1` on · **Restart:** not needed (read every tick)
+
+<details>
+<summary>How it works in detail</summary>
+
+When the pullback of a stand-pull row is about to go out, the tank stands on the stand, the unit is within the tank's shot and the game's line-of-sight check from the
+tank to it says no, the tank would walk off the stand to get a line of sight. The run says `stand <point> has no line of sight to <unit>` once for that unit and
+step (a `stand-pull-no-los` event), and with the key on it pauses with that line: pull the unit from the stand, then `.bot run resume` (the pull then goes out as it did
+before, without a second pause), or `.bot run skip`. With the key off the line is still logged and the pull goes out at once. A unit past the tank's shot is not
+judged (the range, not the sight, walks the tank), nor is a hop or body pull, or a row without the stand-pull flag.
+</details>
 
 ### `AiPlayerbot.DungeonRunStallGuards`
 A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed.
