@@ -25,18 +25,35 @@ facts::HurtLog& Log()
     static facts::HurtLog log;
     return log;
 }
+facts::HurtGate& Gate()
+{
+    static facts::HurtGate gate;
+    return gate;
+}
 } // namespace
 
-void Note(std::uint64_t attacker, std::uint32_t nowMs)
+void Watch(std::uint32_t instance, std::uint32_t nowMs)
 {
+    Gate().Arm(nowMs);
     std::lock_guard<std::mutex> lock(LogMutex());
-    Log().Note(attacker, nowMs);
+    Log().Watch(instance, nowMs);
 }
 
-bool Within(std::uint64_t attacker, std::uint32_t nowMs)
+bool Active(std::uint32_t nowMs)
+{
+    return Gate().Active(nowMs);
+}
+
+void Note(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs)
 {
     std::lock_guard<std::mutex> lock(LogMutex());
-    return Log().Within(attacker, nowMs);
+    Log().Note(instance, attacker, nowMs);
+}
+
+bool Within(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs)
+{
+    std::lock_guard<std::mutex> lock(LogMutex());
+    return Log().Within(instance, attacker, nowMs);
 }
 
 } // namespace hurtlog

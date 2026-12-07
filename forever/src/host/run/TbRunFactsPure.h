@@ -15,6 +15,7 @@
 #include "runtime/RaidLayoutPolicy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -1369,28 +1370,97 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 // A creature that damaged a party bot or pet within kHurtPartyWindowMs reaches its target, whatever the damage was: an instant cast
 // (a creature's Shoot or Throw finishes inside one update and is never a current spell) or an auto-repeat shot reads as a hit here.
 // The damage hook notes each hit's attacker (host/run/TbRunHurtLog.cpp, locked: the hook runs on map threads); the engaged read asks.
+// The hook runs on every hit of the world, so it does nothing (no lock, no map) unless a dungeon run is watching the victim's
+// instance: the run's facts read arms the instance (Watch) on every tick and the arm lapses after kHurtWatchMs. The log is keyed on
+// (instance id, creature guid): creature guids are per map, so two copies of a dungeon share them.
 constexpr std::uint32_t kHurtPartyWindowMs = 5000;
+constexpr std::uint32_t kHurtWatchMs = 10000;
+constexpr std::uint32_t kHurtPruneEveryMs = 1000;
 constexpr std::size_t kHurtLogKeep = 512;
+
+// The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does
+// not take the log's lock otherwise), and only for a victim that is a player or a player's pet that is not the attacker itself.
+inline bool HurtNoteWanted(bool anyWatched, bool victimIsPlayerOrPet, bool attackerIsOther)
+{
+    return anyWatched && victimIsPlayerOrPet && attackerIsOther;
+}
+
+// The lock-free gate itself: armed by the run's facts read (Arm), asked by the hook (Active) before anything else.
+struct HurtGate
+{
+    std::atomic<std::uint32_t> until{0};     // 0: never armed
+    void Arm(std::uint32_t nowMs) { until.store(nowMs + kHurtWatchMs, std::memory_order_relaxed); }
+    bool Active(std::uint32_t nowMs) const
+    {
+        std::uint32_t const u = until.load(std::memory_order_relaxed);
+        return u != 0 && static_cast<std::int32_t>(u - nowMs) > 0;
+    }
+};
 
 struct HurtLog
 {
-    std::unordered_map<std::uint64_t, std::uint32_t> last;     // attacker guid key -> the game time of its latest hit on the party
+    std::unordered_map<std::uint32_t, std::uint32_t> watched;                                    // instance id -> arm expiry (game ms)
+    std::unordered_map<std::uint32_t, std::unordered_map<std::uint64_t, std::uint32_t>> last;    // instance -> attacker key -> its latest hit
+    std::size_t size = 0;
+    std::uint32_t lastPruneMs = 0;
 
-    void Note(std::uint64_t attacker, std::uint32_t nowMs)
+    void Watch(std::uint32_t instance, std::uint32_t nowMs) { watched[instance] = nowMs + kHurtWatchMs; }
+    bool Watching(std::uint32_t instance, std::uint32_t nowMs) const
     {
-        last[attacker] = nowMs;
-        if (last.size() <= kHurtLogKeep)
-            return;
-        for (auto it = last.begin(); it != last.end();)
-            if (static_cast<std::uint32_t>(nowMs - it->second) > 2 * kHurtPartyWindowMs)
-                it = last.erase(it);
-            else
-                ++it;
+        auto const it = watched.find(instance);
+        return it != watched.end() && static_cast<std::int32_t>(it->second - nowMs) > 0;
     }
-    bool Within(std::uint64_t attacker, std::uint32_t nowMs) const
+    // Drops what the window has passed and the arms that lapsed.
+    void Prune(std::uint32_t nowMs)
     {
-        auto const it = last.find(attacker);
-        return it != last.end() && static_cast<std::uint32_t>(nowMs - it->second) <= kHurtPartyWindowMs;
+        lastPruneMs = nowMs;
+        for (auto inst = last.begin(); inst != last.end();)
+        {
+            for (auto it = inst->second.begin(); it != inst->second.end();)
+                if (static_cast<std::uint32_t>(nowMs - it->second) > kHurtPartyWindowMs)
+                    it = inst->second.erase(it);
+                else
+                    ++it;
+            inst = inst->second.empty() ? last.erase(inst) : std::next(inst);
+        }
+        for (auto it = watched.begin(); it != watched.end();)
+            it = static_cast<std::int32_t>(it->second - nowMs) > 0 ? std::next(it) : watched.erase(it);
+        size = 0;
+        for (auto const& inst : last)
+            size += inst.second.size();
+    }
+    // Notes a hit in a watched instance; false when it did not (an unwatched instance, or the log is full of fresh hits).
+    // The prune runs on a timer (kHurtPruneEveryMs) and at the cap at most as often, never per note.
+    bool Note(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs)
+    {
+        if (!Watching(instance, nowMs))
+            return false;
+        auto const known = last.find(instance);
+        if (known != last.end())
+        {
+            auto const it = known->second.find(attacker);
+            if (it != known->second.end())
+            {
+                it->second = nowMs;
+                return true;
+            }
+        }
+        if (static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtPruneEveryMs &&
+            (size >= kHurtLogKeep || static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtWatchMs))
+            Prune(nowMs);
+        if (size >= kHurtLogKeep)
+            return false;
+        last[instance][attacker] = nowMs;
+        ++size;
+        return true;
+    }
+    bool Within(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs) const
+    {
+        auto const inst = last.find(instance);
+        if (inst == last.end())
+            return false;
+        auto const it = inst->second.find(attacker);
+        return it != inst->second.end() && static_cast<std::uint32_t>(nowMs - it->second) <= kHurtPartyWindowMs;
     }
 };
 

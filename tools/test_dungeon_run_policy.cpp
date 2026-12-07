@@ -3879,13 +3879,15 @@ static void TestDeepRangedMobHurtingTheMembersHoldsTheFight()
     Facts f = DeepFightFacts(-30.4f);
     std::uint64_t const shooter = 0xF130004811000007ull;
     std::uint64_t const crab = 0xF130004827000008ull;
+    std::uint32_t const instance = 31;
     fx::HurtLog log;
-    log.Note(shooter, 10000);                                  // the shooter's Shoot hit a member at t = 10 s
+    log.Watch(instance, 9000);                                 // a run reads facts in the instance
+    CHECK(log.Note(instance, shooter, 10000));                 // the shooter's Shoot hit a member at t = 10 s
     auto fact = [&](std::uint64_t guid, std::uint32_t entry, std::uint32_t nowMs)
     {
         UnitFact u = DeepUnit(guid, entry, -37.0f);
         u.hitsParty = true;                                    // both target a bot: true of every engaged unit
-        u.reachesTarget = fx::UnitReachesTarget(false, false, log.Within(guid, nowMs));
+        u.reachesTarget = fx::UnitReachesTarget(false, false, log.Within(instance, guid, nowMs));
         return u;
     };
     CHECK(!FightLetGoWith(f, fact(shooter, 4811, 12000), plan));       // hit 2 s ago: reaches, the fight is held
@@ -3893,11 +3895,51 @@ static void TestDeepRangedMobHurtingTheMembersHoldsTheFight()
     CHECK(FightLetGoWith(f, fact(shooter, 4811, 10000 + fx::kHurtPartyWindowMs + 1), plan));   // its last hit is old: let go
     CHECK(fx::UnitReachesTarget(true, false, false) && fx::UnitReachesTarget(false, true, false) &&
         !fx::UnitReachesTarget(false, false, false));
-    // The log forgets old attackers once it is full (the hook runs on every hit).
+}
+
+// r17: the hurt log is keyed on (instance id, guid): creature guids are per map, so the same guid in a second copy of the dungeon
+// is not marked by the first copy's hit; and nothing is noted unless a run watches that instance.
+static void TestHurtLogIsKeyedOnTheInstanceAndNeedsAWatch()
+{
+    namespace fx = TortoiseBots::run::facts;
+    std::uint64_t const guid = 0xF130004811000007ull;
+    fx::HurtLog log;
+    CHECK(!log.Note(31, guid, 10000));                          // no run watches instance 31: nothing noted
+    CHECK(!log.Within(31, guid, 10000));
+    log.Watch(31, 9000);
+    CHECK(log.Note(31, guid, 10000));
+    CHECK(log.Within(31, guid, 11000));
+    CHECK(!log.Within(32, guid, 11000));                        // the same guid in another instance is not marked
+    CHECK(!log.Note(32, guid, 10500) && !log.Within(32, guid, 11000));   // and a hit there, unwatched, is not kept either
+    log.Watch(32, 10000);
+    CHECK(log.Note(32, guid + 1, 10500) && !log.Within(32, guid, 11000) && log.Within(32, guid + 1, 11000));
+    // The arm lapses: a hit noted after kHurtWatchMs without a new facts read is dropped.
+    CHECK(!log.Note(31, guid + 2, 9000 + fx::kHurtWatchMs + 1));
+    // Bounded: a log full of fresh hits takes no new attacker, the prune is on a timer and the old ones go with it.
     fx::HurtLog full;
-    for (std::uint64_t i = 0; i < fx::kHurtLogKeep + 10; ++i)
-        full.Note(i, static_cast<std::uint32_t>(i) * 100u);
-    CHECK(full.last.size() <= fx::kHurtLogKeep + 1 && full.Within(fx::kHurtLogKeep + 9, (fx::kHurtLogKeep + 9) * 100u));
+    full.Watch(7, 100000);
+    for (std::uint64_t i = 0; i < fx::kHurtLogKeep + 50; ++i)
+        full.Note(7, i, 100000 + static_cast<std::uint32_t>(i));
+    CHECK(full.size == fx::kHurtLogKeep && !full.Within(7, fx::kHurtLogKeep + 10, 100600));
+    CHECK(full.Note(7, 3, 100700) && full.size == fx::kHurtLogKeep);      // a known attacker is still updated
+    full.Watch(7, 107000);
+    CHECK(full.Note(7, 9999, 107000 + fx::kHurtPartyWindowMs + 100) && full.size == 1);   // the window passed: the old hits are pruned
+}
+
+// r17: with no dungeon run armed the damage hook does nothing, so it takes no lock and touches no map (a hit costs one atomic load);
+// it also ignores a hit on anything but a player or a player's pet, and a self hit.
+static void TestHurtHookDoesNothingWithoutARun()
+{
+    namespace fx = TortoiseBots::run::facts;
+    fx::HurtGate gate;
+    CHECK(!gate.Active(5000));                                  // never armed
+    gate.Arm(5000);
+    CHECK(gate.Active(5000) && gate.Active(5000 + fx::kHurtWatchMs - 1));
+    CHECK(!gate.Active(5000 + fx::kHurtWatchMs));               // the arm lapses with no facts read
+    CHECK(!fx::HurtNoteWanted(false, true, true));              // no run: no note, whoever was hit
+    CHECK(!fx::HurtNoteWanted(true, false, true));              // a hit on a creature
+    CHECK(!fx::HurtNoteWanted(true, true, false));              // a self hit
+    CHECK(fx::HurtNoteWanted(true, true, true));
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
@@ -56885,6 +56927,8 @@ int main()
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
+    TestHurtLogIsKeyedOnTheInstanceAndNeedsAWatch();
+    TestHurtHookDoesNothingWithoutARun();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

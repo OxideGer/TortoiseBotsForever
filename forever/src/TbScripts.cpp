@@ -682,14 +682,7 @@ class tortoisebots_unit : public UnitScript
 {
 public:
     tortoisebots_unit() : UnitScript("tortoisebots_unit") { }
-    void OnDamageSpell(Unit* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo) override
-    {
-        TortoiseBots::Dashboard::OnDamage(attacker, victim, damage, spellInfo);
-#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
-        // A spell hit is a hit too: the run's hurt log (the instant casts the current-spell read never sees).
-        tbhost::botai::NoteHurtParty(victim, attacker);
-#endif
-    }
+    void OnDamageSpell(Unit* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo) override { TortoiseBots::Dashboard::OnDamage(attacker, victim, damage, spellInfo); }
     void OnHealOutcome(Unit* healer, Unit* /*target*/, uint32 /*spellId*/, uint32 raw, uint32 effective) override { TortoiseBots::Dashboard::OnHealOutcome(healer, raw, effective); }
     // The bot AI's death handling reads the killer it recorded (the deaths-by-cause panel, deaths.csv, the lethal-killer
     // rule) and falls back to the last attacker when the death hook names no killer; the slice host feeds both, so a death
