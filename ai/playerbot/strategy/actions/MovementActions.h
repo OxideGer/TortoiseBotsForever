@@ -12,6 +12,7 @@
 #include "playerbot/policy/dungeon/LedgeStepDownPolicy.h"
 #include "playerbot/policy/combat/SetBehindPolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/combat/TankFacingPolicy.h"
 #include <atomic>
 
@@ -51,6 +52,16 @@ namespace ai
 
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
+
+    // #947 (mara-10): what the reach action does with a runner this tick (RunnerLiquidPolicy.h DecideRunnerChase): Chase, Stop at the
+    // edge of a damaging liquid (magma, dark water or a damage-spell liquid) the chase would enter, or WalkOut when the bot itself
+    // stands in one (`exit*` then holds the nearest dry floor point; none found reads as Stop). Never remembered: judged every tick.
+    // A target that is not a runner is not even read.
+    // The decision alone (no exit point search): a runner a normal pick should skip is one this does not answer Chase for.
+    RunnerChase RunnerChaseNow(Player* bot, Unit* target);
+    // No pick for a runner the reach action would stop at the liquid's edge (see MovementActions.cpp).
+    bool RunnerNotPicked(PlayerbotAI* ai, Player* bot, Unit* unit);
+    RunnerChase DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ, DryExitCache& cache);
 
     class MovementAction : public Action
     {
@@ -129,7 +140,7 @@ namespace ai
         bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr);
         // A chase to a unit walks through the same interrupt: the site names the reason there too.
         bool MoveTo(Unit* target, float distance = 0.0f, const char* castCancelSite = nullptr);
-        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance);
+        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance, IdleMobVeto const* veto = nullptr);
         // One checked step on land (LandWalkPolicy.h): asks the core for a real
         // navmesh path with steep slopes excluded and walks it only when the
         // answer is NORMAL (or an INCOMPLETE that closes the gap); NOPATH, a

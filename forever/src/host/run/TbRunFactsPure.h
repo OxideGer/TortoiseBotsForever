@@ -119,6 +119,11 @@ struct Config
     std::uint32_t pullHealerManaAfterDeath = 70;
     std::uint32_t pullHealerWaitSec = 90;
     std::uint32_t pullHealerFloor = 20;
+    // The party's walk back after a graveyard return and the fight ceiling's wait for a returning member (#930, #921).
+    std::uint32_t fightWalkerWaitSec = 600;
+    float returnWalkBackYd = 60.0f;
+    std::uint32_t returnWalkBackIdleSec = 30;
+    std::uint32_t returnWalkBackTries = 3;
 };
 
 // Copies what the glue implements and FORCES the rest to its OFF value, whatever the conf says (a feature whose reader is not ported must not
@@ -148,6 +153,10 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.pullHealerManaAfterDeath = c.pullHealerManaAfterDeath;
     f.pullHealerWaitMs = c.pullHealerWaitSec * 1000u;
     f.pullHealerFloor = c.pullHealerFloor;
+    f.fightWalkerWaitMs = c.fightWalkerWaitSec * 1000u;
+    f.returnWalkBackYd = c.returnWalkBackYd;
+    f.returnWalkBackIdleMs = c.returnWalkBackIdleSec * 1000u;
+    f.returnWalkBackTries = c.returnWalkBackTries;
     f.walkBackPullCap = kWalkBackPullCap;
     // The rescue switches: read from the conf every tick (a reload switches them mid-run).
     f.stragglerPull = c.stragglerPull;
@@ -303,6 +312,17 @@ private:
 // ---- the party ----
 // One slot of the lead's group, as the world gave it. `present` = a player in the world on a map (not logging in or out, not being teleported):
 // an absent member counts as dead and far (spec 5.3 "Roster, roles"), so P waits and never pulls.
+
+// #968 r2: who counts as the party's resurrector (Facts::rezzer, the near-wipe's partial-loss test in WipePartyCollapsed). The
+// same rule as `.tb state` (TbPartyState.cpp CrewFacts, h3::MemberKnowsOocResurrection): a priest, paladin or shaman counts
+// only once it KNOWS its out-of-combat resurrection (a paladin or shaman under level 12 does not), and a druid counts when it
+// has a Rebirth ready (known, off cooldown, its reagent in the bags) and the regroup's rez hold is on (RezHoldPolicy.h RezClass::Druid casts it there; forced on on this host,
+// TbRunFacts.cpp ReadRezRoster).
+inline bool RunRezzerCounts(bool knowsOocResurrection, bool rebirthReady, bool rezHoldOn)
+{
+    return knowsOocResurrection || (rebirthReady && rezHoldOn);
+}
+
 struct PartyEntry
 {
     std::string name;
@@ -319,7 +339,7 @@ struct PartyEntry
     // not the run's revive, brings it back, so the revive bring covers only the members revive raised (RevivePartySent),
     // and a full wipe's return waits for it (WipeGhostReturn).
     bool ghost = false;
-    bool canResurrect = false;      // priest, paladin or shaman
+    bool canResurrect = false;      // RunRezzerCounts: a known out-of-combat resurrection, or a known Rebirth under the rez hold
     std::uint32_t healthPct = 100;
     std::uint32_t manaPct = 100;
     MemberFact fact;                // name, yd, dz, x, y, z, inCombat, attackers, offPlanMap, ... (living members only)
@@ -358,6 +378,8 @@ inline void RollUpParty(Facts& f, std::vector<PartyEntry> const& party)
             ++f.eating;
         if (e.canResurrect && !e.inCombat)
             f.rezzer = true;
+        if (e.canResurrect)
+            f.rezzerAlive = true; // #968 r5: in combat or not
         f.minHealthPct = std::min(f.minHealthPct, e.healthPct);
         if (e.usesMana)
         {
@@ -2308,6 +2330,46 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // use_on is not read here; unsupported kinds remain unknown rather than claiming success.
             w.NotKnown("stepKind");
             break;
+    }
+    // The evidence of an event unit's wait or pause (DungeonRun::HeldProbeTick asked): the hold's units wherever they stand
+    // within 250 yd, the instance's event data and, on Scarlet Monastery (map 189), the chapel's doors (#959).
+    if (run.heldProbeDue && lead.alive)
+    {
+        f.heldProbe.read = true;
+        if (ai::PlanStep const* hold = DungeonRun::HeldProbeHold(run))
+            for (std::uint32_t entry : hold->entries)
+            {
+                DungeonRun::HeldProbeUnit u;
+                u.entry = entry;
+                for (CreatureObs const& c : w.CreaturesOfEntry(entry, 250.0f))
+                {
+                    if (u.found && !c.alive)
+                        continue;
+                    u.found = true;
+                    u.alive = c.alive;
+                    u.evading = c.evading;
+                    u.attackable = c.attackable;
+                    u.x = c.x;
+                    u.y = c.y;
+                    u.z = c.z;
+                    u.distLead = c.distLead;
+                    u.healthPct = c.healthPct;
+                }
+                f.heldProbe.units.push_back(u);
+            }
+        if (run.plan && run.plan->map == 189)
+        {
+            f.heldProbe.dataId = 1; // CLASSIC_SM_TYPE_MOGRAINE_AND_WHITE: 0 not started, 1 in progress, 2 died once, 3 revived, 4 done
+            long long value = -1;
+            f.heldProbe.dataRead = w.InstanceData(1, value);
+            f.heldProbe.data = value;
+            struct DoorAt { std::uint32_t entry; float x, y, z; };
+            for (DoorAt const& d : {DoorAt{104600, 1173.01f, 1398.91f, 31.97f}, DoorAt{104591, 1069.95f, 1399.14f, 30.80f}})
+            {
+                ObjectObs const o = w.ObjectNear(d.entry, d.x, d.y, d.z, 10.0f);
+                f.heldProbe.doors.push_back(DungeonRun::HeldProbeDoor{d.entry, o.found, o.coreState});
+            }
+        }
     }
     // The way-reads the policy asked for last tick (fight forward, replay shortcut): one path each (Commander.cpp:7367).
     std::size_t const npos = static_cast<std::size_t>(-1);
