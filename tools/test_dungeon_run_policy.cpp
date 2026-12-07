@@ -30157,6 +30157,36 @@ static void TestStrayLeadOnAnotherFloorHoldsTheBring()
     CHECK(UnreachableBringHeld(r, f, "Rdmag"));
 }
 
+// ... one more outlier (a fourth member 100 yd out) does not break it: three of the four stand together, the lead bot is the far
+// one, so a refused summon queues no bring and a queued one is held.
+static void TestStrayLeadWithAnOutlierHoldsTheBring()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f), spot("Rdmag", 100.0f, 8.0f)};
+    f.maxMemberYd = 100.3f;
+    FarBotRead const read = ReadFarBot(f);
+    CHECK(read.leadStray);
+    CHECK(read.text.find("Rdpri, Rdrog, Rdhun") != std::string::npos && read.text.find("Rdmag") == std::string::npos);
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &f);
+    CHECK(r.farBringDue.empty());
+    // Two clusters of two (no majority) and a lone far bot are not a stray lead.
+    Facts two = Party(0);
+    two.members = {spot("A", 48.0f, 10.0f), spot("B", 52.0f, 12.0f), spot("C", -60.0f, 5.0f), spot("D", -62.0f, 8.0f)};
+    CHECK(!ReadFarBot(two).leadStray);
+}
+
 // ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
 static void TestOneFarBotIsNotTheFarLead()
 {
@@ -60178,6 +60208,7 @@ int main()
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
+    TestStrayLeadWithAnOutlierHoldsTheBring();
     TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();

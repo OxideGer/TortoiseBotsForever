@@ -7446,8 +7446,8 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
 // #1031 (live Razorfen Downs step 94): "a bot is 50.4 yd from the lead bot" named nobody and no place, so the log could not tell a
 // mage stuck in a navmesh pocket from a lead bot that went off alone. The far bot read: the farthest member by name and where it
 // stands ("Rdmag is 50.4 yd from the lead bot, at x y z"), or, when most of the party stands together out of the lead bot's
-// reach (out of the gather by distance or floor, OutOfGather: two or more members, more of them than stand with it, all within
-// kLeadStrayClusterYd of their centre), the LEAD bot is the far one:
+// reach (out of the gather by distance or floor, OutOfGather: the largest cluster of them, each within kLeadStrayClusterYd of its
+// seed, is two or more and most of the eligible party), the LEAD bot is the far one:
 // "the lead bot is 50.4 yd from the party (Rdpri, Rdrog at x y z)" and the point to walk it to (the party's centre).
 struct FarBotRead
 {
@@ -7475,28 +7475,38 @@ inline FarBotRead ReadFarBot(const Facts& f)
         else
             ++nearCount;
     }
-    if (farOnes.size() >= 2 && farOnes.size() > nearCount)
+    // The largest tight cluster of the out-of-gather members (each within kLeadStrayClusterYd of its seed member): when it is two
+    // or more and a majority of the eligible party, the party stands together and the lead bot is the one that is off. A further
+    // outlier does not break it (the other far members count as not with the party).
+    std::vector<const MemberFact*> best;
+    for (const MemberFact* seed : farOnes)
+    {
+        std::vector<const MemberFact*> cluster;
+        for (const MemberFact* m : farOnes)
+            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd)
+                cluster.push_back(m);
+        if (cluster.size() > best.size())
+            best = cluster;
+    }
+    std::size_t const eligible = nearCount + farOnes.size();
+    if (best.size() >= 2 && best.size() * 2 > eligible)
     {
         float cx = 0.0f, cy = 0.0f, cz = 0.0f;
-        for (const MemberFact* m : farOnes)
+        for (const MemberFact* m : best)
         {
             cx += m->x;
             cy += m->y;
             cz += m->z;
         }
-        float const n = static_cast<float>(farOnes.size());
+        float const n = static_cast<float>(best.size());
         cx /= n;
         cy /= n;
         cz /= n;
-        bool together = true;
-        for (const MemberFact* m : farOnes)
-            if (ai::PlanDistance(m->x, m->y, m->z, cx, cy, cz) > kLeadStrayClusterYd)
-                together = false;
         float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cx, cy, cz);
-        if (together && (away > kGatherYd || std::fabs(cz - f.leadZ) > kStragglerDzYd))
+        if (away > kGatherYd || std::fabs(cz - f.leadZ) > kStragglerDzYd)
         {
             std::string names;
-            for (const MemberFact* m : farOnes)
+            for (const MemberFact* m : best)
                 names += (names.empty() ? "" : ", ") + m->name;
             out.leadStray = true;
             out.px = cx;
