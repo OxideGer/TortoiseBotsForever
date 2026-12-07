@@ -1167,6 +1167,12 @@ void ReadEngaged(Ctx& c, Facts& f)
             resolve(handle);
         for (std::uint64_t handle : c.rec->run.fightGraceGuids)
             resolve(handle);
+        // The units the fight's shape names (the fight-end line's engaged list): a unit the engaged watch above filtered or lost
+        // (a step change, a passed unit) is still asked for, so its death counts for the line that names it (#961, dme-10b).
+        if (c.rec->run.fighting)
+            for (auto const& shapeUnit : c.rec->run.fightShape.units)
+                if (shapeUnit.guid)
+                    resolve(shapeUnit.guid);
         ownFightRead = true;
     }
     size_t cut = 0;
@@ -1369,6 +1375,10 @@ void ReadGuard(Ctx& c, Facts& f)
             u.x = attacker->GetPositionX();
             u.y = attacker->GetPositionY();
             u.z = attacker->GetPositionZ();
+            // A hold's guard picks only a unit within the hold's radius of its spot (GuardEligible): distSpot is that
+            // distance, read as the patrollers' fromPoint and the hold area are (3D, TbRunFactsPure.h). -1 elsewhere.
+            if (ai::PlanStep const* const hold = DungeonRun::Current(c.rec->run); hold && hold->kind == ai::PlanStepKind::Hold)
+                u.distSpot = fx::Dist3(u.x, u.y, u.z, hold->x, hold->y, hold->z);
             u.evading = attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode();
             u.creatureType = attacker->GetCreatureType();
             u.normalRank = attacker->IsCreature() && CreatureRankCompat(static_cast<Creature*>(attacker)) == 0;
@@ -1379,6 +1389,8 @@ void ReadGuard(Ctx& c, Facts& f)
             u.ccImmune = RunCcImmune(attacker, c.autoCc);
             u.partyHits = partyVictims.count(attacker->GetGUID()) != 0;
             u.engaged = true;
+            u.health = attacker->GetHealth(); // the unit's real hp (the stand-pull hold's give-up reads party damage from it, #949 L1)
+            u.maxHealth = attacker->GetMaxHealth();
             bool const melee = attacker->IsWithinMeleeRange(victim);
             u.hitting = melee || (!IsMovingCompat(attacker) && attacker->IsNonMeleeSpellCast(false));
             u.castingAtRange = u.hitting && !melee;
@@ -2273,6 +2285,12 @@ void ReadStep(Ctx& c, Facts& f)
     fx::ReadStepFacts(f, run, lead, c.state->moveProbe, world);
 }
 }   // namespace
+
+// The flee read the stand-pull leash's tank hold takes (ReachTargetActions.cpp, #949): the same as UnitFact::fleeing.
+bool UnitIsFleeing(Unit* unit)
+{
+    return IsFleeingMob(unit);
+}
 
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {

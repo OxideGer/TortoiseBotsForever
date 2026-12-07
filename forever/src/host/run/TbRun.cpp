@@ -44,6 +44,7 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
+#include "host/TbGuidKey.h"
 #include "Pet.h"
 #include "Player.h"
 
@@ -3784,6 +3785,25 @@ ai::DungeonPlan const* PlanOfMember(Player* member)
     return nullptr;
 }
 
+ai::OwnerRunRole RunRoleOf(Player* member)
+{
+    if (!member)
+        return ai::OwnerRunRole::None;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec))
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!IsPlayerLed(*rec))
+            return ai::OwnerRunRole::BotLed;
+        return rec->leader == guid ? ai::OwnerRunRole::PlayerLedLead : ai::OwnerRunRole::PlayerLedMember;
+    }
+    return ai::OwnerRunRole::None;
+}
+
 bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
 {
     if (!member)
@@ -3802,6 +3822,33 @@ bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
         x = rec->run.fightAnchorX;
         y = rec->run.fightAnchorY;
         z = rec->run.fightAnchorZ;
+        return true;
+    }
+    return false;
+}
+
+bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFighting, uint64_t& tankTarget)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
+        if (!leash.on)
+            return false;
+        out = leash; // the stand, the fight's clock, the tank's release and the members' suspension
+        // The tank of the moment, read live (the run's tick is a second old): on the member's own map only.
+        Player* const lead = rec->leader == guid ? member : ObjectAccessor::GetPlayer(*member, rec->leader);
+        // Before the fight starts (the pull just went out, the tank's shot not landed) the tank still holds it (r5).
+        tankFighting = ai::StandPullTankHolds(lead && lead->IsAlive(), lead && lead->IsInCombat(), leash.fightMs);
+        Unit* const victim = lead ? lead->GetVictim() : nullptr;
+        tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
         return true;
     }
     return false;
