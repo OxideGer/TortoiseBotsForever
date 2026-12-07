@@ -30327,6 +30327,168 @@ static void TestStaleCombatTickDoesNotClearAHeldPackRow()
 // what the scan near the lead saw: the host reads the Gnomeregan wall's 6232 as a follower of a waypoint leader, 20 yd
 // off its spawn, which the scan's spawn binding drops. The row pauses at its timeout naming entry and spawn id; a spawn
 // read dead clears it; a spawn that is not hostile or attackable never holds.
+// #946 (Maraudon run 11): a wait_clear's own guard that runs at low health is finished past kFleeFinishLeashYd, within
+// kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path (walksPath: no guard hold), fled at
+// 0-13 % sixteen times in one 465 s wait and came back whole: the wait now chases it (one order per flight), the party walks
+// back to the spot once it is dead, and the wait clears. Never toward a live unpulled pack and never into a damaging liquid.
+static void TestWaitClearGuardRunnerIsFinishedPastTheLeash()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    CHECK(!WaitClearSpawnHolds(Run(), walker)); // a waypoint walker holds no wait, as before
+    // (a) The larva runs at 5 % 45 yd out (past the 30 yd leash, within 60 of the spot): chased, killed, back, cleared.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(45.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = true;
+        f.minHealthPct = 90;
+        Tick(r, f);                           // the flee read is asked for first
+        f.fleeReadGuid = 0x77;                // nothing but the fight stands by its way
+        CHECK(Tick(r, f) == "attack 119");
+        CHECK(r.guardChaseGuid == 0x77);
+        CHECK(Tick(r, f) != "attack 119");    // one order per flight
+        // It dies 50 yd out; the party stands where the chase ended.
+        walker.alive = false;
+        f.waitClearSpawns = {walker};
+        f.units.clear();
+        f.engagedUnits.clear();
+        f.anyInCombat = false;
+        f.leadX = 50.0f;
+        CHECK(Tick(r, f) == "follow");        // the chase is over: the bots come back to the lead
+        CHECK(r.guardChaseBack && r.step == 0);
+        std::string const back = Tick(r, f);  // the walk back to the wait's spot comes before the count
+        CHECK(r.step == 0 && Has(r.note, "back to the wait spot"));
+        CHECK(!back.empty());
+        f.leadX = 0.0f;                       // at the spot
+        for (int i = 0; i < 4 && r.step == 0; ++i)
+            Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running && !r.guardChaseBack);
+        walker.alive = true;
+    }
+    // (a2) Its next flight is a chase of its own: the order goes out again after it stopped running.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(40.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = true;
+        f.fleeReadGuid = 0x77;
+        Tick(r, f);
+        CHECK(r.fleeChaseGuid == 0x77);
+        larva.fleeing = false;                // it turns back into the fight
+        larva.health = 40;
+        f.units = {larva};
+        f.engagedUnits = {larva};
+        Tick(r, f);
+        CHECK(r.guardChaseGuid == 0 && r.fleeChaseGuid == 0);
+        larva.fleeing = true;                 // and runs again at 5 %
+        larva.health = 5;
+        f.units = {larva};
+        f.engagedUnits = {larva};
+        std::string o;
+        for (int i = 0; i < 3 && o != "attack 119"; ++i)
+            o = Tick(r, f);
+        CHECK(o == "attack 119");
+    }
+    // (a3) Past kGuardChaseMaxYd of the spot it is left alone; a unit that is no guard keeps the 30 yd leash.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(65.0f);
+        UnitFact other = Larva(45.0f);
+        other.guid = 0x78;
+        f.units = {larva, other};
+        f.engagedRead = true;
+        f.engagedUnits = {larva, other};
+        f.anyInCombat = true;
+        for (std::uint64_t g : {std::uint64_t(0x77), std::uint64_t(0x78)})
+        {
+            f.fleeReadGuid = g;
+            for (int i = 0; i < 3; ++i)
+                CHECK(Tick(r, f).compare(0, 7, "attack ") != 0);
+        }
+    }
+    // (b) A live unpulled pack stands within its reach of the runner: no chase.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(45.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = true;
+        f.fleeReadGuid = 0x77;
+        StandPackReach pack;
+        pack.guid = 900;
+        pack.entry = 12218;
+        pack.x = 60.0f;
+        pack.reachYd = 19.0f;
+        f.fleeReach = {pack};
+        for (int i = 0; i < 3; ++i)
+            CHECK(Tick(r, f).compare(0, 7, "attack ") != 0);
+        CHECK(r.guardChaseGuid == 0);
+    }
+    // (c) It runs into a damaging pool (liquid the swim rule does not swim): no chase; the same spot in plain water is one.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(45.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = true;
+        f.fleeReadGuid = 0x77;
+        f.pointLiquid = [](float x, float, float) { return x >= 38.0f; };
+        f.pointSwimWater = [](float, float, float) { return false; };
+        for (int i = 0; i < 3; ++i)
+            CHECK(Tick(r, f).compare(0, 7, "attack ") != 0);
+        CHECK(r.guardChaseGuid == 0);
+        Run w = Start(&plan);
+        f.pointSwimWater = [](float, float, float) { return true; };
+        std::string o;
+        for (int i = 0; i < 3 && o != "attack 119"; ++i)
+            o = Tick(w, f);
+        CHECK(o == "attack 119");
+    }
+}
+
 static void TestWaitClearHoldsOnItsGuardSpawnsById()
 {
     auto Plan = []() {
@@ -55689,6 +55851,7 @@ int main()
     TestPackSpawnBeyondTheBandHoldsTheRow();
     TestStaleCombatTickDoesNotClearAHeldPackRow();
     TestWaitClearHoldsOnItsGuardSpawnsById();
+    TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestStepHoldTextNamesTheRuleAndTheIds();
     TestLaterRowUnitThatRunsToTheStandIsNeverTheRowsSurvivor();
     TestWaitClearIgnoresASpawnTheRunGaveUpOn();

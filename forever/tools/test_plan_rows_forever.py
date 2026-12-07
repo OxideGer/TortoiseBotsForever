@@ -2004,23 +2004,23 @@ def _maraudon_larva_first_errors(steps, units):
     return errors
 
 
-def _maraudon_larva_gate_errors(steps, units):
-    """The larva's stand pull is not held by another patrol (PatrolStandPullGate): every hostile waypoint patroller (its own path,
-    or the formation member of one) whose spawn or lap comes within STAND_PULL_CLEAR_YD of the larva's stand (the row's `param`
-    when set), or within STAND_PULL_PATH_CLEAR_YD of the way from a larva lap point in shot of the stand to the stand, is a pack row
-    of an earlier pull that a wait_clear follows (dead by then)."""
+def _maraudon_larva_gate_errors(steps, units, leg=0, comment='pull larva patroller', own=(20054127,), path=None, who='larva'):
+    """A patrol's stand pull is not held by another patrol (PatrolStandPullGate): every hostile waypoint patroller (its own path,
+    or the formation member of one) whose spawn or lap comes within STAND_PULL_CLEAR_YD of the stand (the row's `param` when
+    set), or within STAND_PULL_PATH_CLEAR_YD of the way from a lap point of the pulled patrol in shot of the stand to the stand,
+    is a pack row of an earlier pull of the leg that a wait_clear follows (dead by then). Defaults: the larva (leg 0)."""
     errors = []
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
     spawns, paths = P.read_spawns(349)
     by_guid = {sp['guid']: sp for sp in spawns}
-    leg0 = {k[1]: s for k, s in steps.items() if k[0] == 0}
-    q = [seq for seq, s in leg0.items() if str(s['comment']) == 'pull larva patroller']
-    if len(q) != 1 or leg0.get(q[0] - 1, {}).get('kind') != 'move':
-        return ['no larva stand pull to check']
+    rows = {k[1]: s for k, s in steps.items() if k[0] == leg}
+    q = [seq for seq, s in rows.items() if str(s['comment']) == comment]
+    if len(q) != 1 or rows.get(q[0] - 1, {}).get('kind') != 'move':
+        return [f'no {who} stand pull to check']
     q = q[0]
-    stand = pos(leg0[q - 1])
-    clear = float(leg0[q]['param']) or STAND_PULL_CLEAR_YD
-    lap = paths.get(LARVA_PATH, [])
+    stand = pos(rows[q - 1])
+    clear = float(rows[q]['param']) or STAND_PULL_CLEAR_YD
+    lap = paths.get(path or LARVA_PATH, [])
     shot = [p for p in lap if math.dist(p[:2], stand[:2]) <= STAND_SHOT_YD]
     def seg_d(p, a, b):
         dx, dy = b[0] - a[0], b[1] - a[1]
@@ -2028,23 +2028,41 @@ def _maraudon_larva_gate_errors(steps, units):
         t_ = 0.0 if not L2 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
         return math.hypot(p[0] - a[0] - t_ * dx, p[1] - a[1] - t_ * dy)
     dead = set()
-    for seq in sorted(leg0):
+    for seq in sorted(rows):
         if seq >= q:
             break
-        if leg0[seq]['kind'] == 'pull' and leg0.get(seq + 1, {}).get('kind') == 'wait_clear':
+        if rows[seq]['kind'] == 'pull' and rows.get(seq + 1, {}).get('kind') == 'wait_clear':
             dead |= {(int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3))
-                     for u in units if (int(u['leg']), int(u['seq'])) == (0, seq) and u['role'] != 'patrol'}
+                     for u in units if (int(u['leg']), int(u['seq'])) == (leg, seq) and u['role'] != 'patrol'}
     for sp in spawns:
         leader = by_guid.get(MARAUDON_FORMATIONS.get(sp['guid'], 0))
         pid = sp['path'] or (leader['path'] if leader else 0)
-        if not pid or sp['guid'] == 20054127 or sp['entry'] in MARAUDON_NOT_HOSTILE:
+        if not pid or sp['guid'] in own or sp['entry'] in MARAUDON_NOT_HOSTILE:
             continue
         walk = [(sp['x'], sp['y'], sp['z'])] + paths.get(pid, [])
         near_lead = min(math.dist(p[:2], stand[:2]) for p in walk) <= clear
         near_way = any(seg_d(p, a, stand) <= STAND_PULL_PATH_CLEAR_YD for p in walk for a in shot)
         if (near_lead or near_way) and (int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3)) not in dead:
-            errors.append(f'the {sp["entry"]} patrol {sp["guid"]} (path {pid}) is alive at the larva\'s stand pull (seq {q}) and '
+            errors.append(f'the {sp["entry"]} patrol {sp["guid"]} (path {pid}) is alive at the {who}\'s stand pull (seq {q}) and '
                           f'walks within its clearance: the gate would hold the pull for it')
+    return errors
+
+
+def _maraudon_own_stand_errors(steps, units, names=('pull slimes east',), ring=22.0):
+    """Round 10 review: these pulls go out from a pull stand of their own right before them, and that stand's ring (20 yd plus the
+    levels a level-47 slime stands above a level-46 party) holds none of the pulled pack: the party rests there unseen."""
+    errors = []
+    for (leg, q), s in steps.items():
+        if str(s['comment']) not in names:
+            continue
+        st = steps.get((leg, q - 1))
+        if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand':
+            errors.append(f'leg {leg} {s["comment"]} (seq {q}) has no pull stand of its own right before it')
+            continue
+        own = [u for u in units if (int(u['leg']), int(u['seq'])) == (leg, q)]
+        near = min(math.dist((float(st['x']), float(st['y'])), (float(u['x']), float(u['y']))) for u in own)
+        if near < ring:
+            errors.append(f'leg {leg} {s["comment"]} (seq {q}): its stand is {near:.1f} yd from its pack (want {ring} or more)')
     return errors
 
 
@@ -2083,6 +2101,10 @@ def test_maraudon_orange_vines_fix():
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
     errors.extend(_maraudon_larva_first_errors(steps, units))
     errors.extend(_maraudon_larva_gate_errors(steps, units))
+    errors.extend(_maraudon_own_stand_errors(steps, units))
+    # Round 10 review: the north sisters' stand pull gets the same gate check (leg 2, path 800545660).
+    errors.extend(_maraudon_larva_gate_errors(steps, units, leg=2, comment='pull sisters north', own=(20054566, 20054567),
+                                              path=800545660, who='north sisters'))
     errors.extend(_maraudon_fight_forward_errors(steps))
     errors.extend(_maraudon_vines_errors(steps, units))
     errors.extend(_maraudon_sisters_errors(steps, units))
