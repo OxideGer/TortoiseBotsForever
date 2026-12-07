@@ -1899,6 +1899,46 @@ static void TestHoldWalksBackBeforeRestingAfterAFight()
     CHECK(rested && r.phase == Phase::Rest);
 }
 
+// An escort hold whose NPC stands 14 yd off the point (HoldStep anchors on him, not on the point): the post-fight rest keeps
+// EscortRestHolds' own rule and starts once the NPC stands still, instead of being held for the walk back to the point.
+static void TestEscortHoldRestsBesideTheNpcOffThePoint()
+{
+    PlanStep hold;
+    hold.kind = PlanStepKind::Hold;
+    hold.flags = ai::kPlanFlagEscortNpc;
+    hold.timeoutS = 600;
+    hold.radius = 30.0f;
+    hold.entries = {7787};
+    CHECK(ai::NormalizePlanStep(hold) == PlanStepRefusal::None);
+    DungeonPlan plan;
+    plan.steps = {ArenaGossip(), hold, DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventNpcRead = true;
+    f.eventNpcAlive = true;
+    f.eventNpcX = 14.0f;
+    f.leadX = 14.0f;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 6; ++i)
+        Tick(r, f);
+    // A fight, then the party hurt beside the standing NPC.
+    f.anyInCombat = true;
+    f.units.clear(); // no guard order: the tank stays on its stay (holdUnstayed false)
+    for (int i = 0; i < 4; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.units.clear();
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    bool rested = false;
+    for (int i = 0; i < 12 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -1944,6 +1984,7 @@ int main()
     TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
     TestHoldSweepWaitsForCalmAfterAFight();
     TestHoldWalksBackBeforeRestingAfterAFight();
+    TestEscortHoldRestsBesideTheNpcOffThePoint();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;
 }

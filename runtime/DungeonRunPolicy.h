@@ -33109,10 +33109,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A hold's rest after a fight is taken on the spot, never where the fight left the party (zf-6: the tank rested at the
     // ramp head, 23 yd off the dais, and the next wave found the party there). Off the spot the rest stays owed and HoldStep
     // walks the party back; on the spot again (phase Hold, no fight) the owed rest starts.
-    bool const holdRestAway = s->kind == PlanStepKind::Hold && r.holdArrived && r.restDue && !r.holdUnstayed && f.seen &&
+    // An escort hold whose NPC walked off the point is anchored on the NPC (HoldStep follows him): the point is no anchor then,
+    // and the rest keeps its own rule (EscortRestHolds: it waits for the NPC's stand).
+    bool const holdNpcAnchor = s->kind == PlanStepKind::Hold && (s->flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead &&
+        f.eventNpcAlive && ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
+    bool const holdRestAway = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.holdArrived && r.restDue &&
+        !r.holdUnstayed && f.seen &&
         ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > kHoldReturnYd;
-    bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && r.phase == Phase::Hold && r.holdArrived && r.restDue &&
-        !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;
+    bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.phase == Phase::Hold && r.holdArrived &&
+        r.restDue && !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;
     if ((r.phase == Phase::Begin || holdRestOnSpot) && !holdRestAway && !wipeReturnComing &&
         (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
