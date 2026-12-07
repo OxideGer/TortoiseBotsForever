@@ -12129,14 +12129,14 @@ static void TestFullPartyWipeReturnsByTheRescue()
 
 // #1037 (Uldaman step 82): the revived party fought the pack that killed it, the wipe return's teleport landed, and the lead
 // bot stood 12.2 yd off the point after the settle. That is a landed teleport, not a failed one (the run paused "failed 3
-// times (the lead bot stands 12.2 yd from the point after it)"); a lead bot that never left the spot it was sent from, or
-// one farther than the gather range off the point, is still a failed teleport.
+// times (the lead bot stands 12.2 yd from the point after it)"); a lead bot that stayed within the gather range of the spot it was
+// sent from (a short teleport, or none), or one farther than the gather range off the point, is still a failed teleport.
 static void TestWipeReturnLandingFoughtOffThePointIsLanded()
 {
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
         PullStep(130, {1})};
-    auto armed = [&](Run& r)
+    auto armed = [&](Run& r, float startX = 0.0f)
     {
         Facts dead = Party(130);
         dead.dead = 5;
@@ -12147,6 +12147,7 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
         for (int i = 0; i < 30; ++i)
             Tick(r, dead);
         Facts gather = Party(0);
+        gather.leadX = startX;
         gather.maxMemberYd = 5;
         for (const char* name : {"Ann", "Bo", "Cy", "Di"})
         {
@@ -12198,6 +12199,13 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     farBase.leadX = 90.0f - 25.0f;
     settle(far, farBase);
     CHECK(!far.strandOn && far.strandStep != far.step && far.strandTries == 1);
+    // A short teleport (sent from 70, the point at 90) and the lead bot moved back 12.2 yd: it is within the gather range of the
+    // spot it was sent from, so the strict arrival judgement stays (a failed try).
+    Run shortTele = Start(&plan, 3);
+    Facts shortArmed = armed(shortTele, 70.0f);
+    shortArmed.leadX = 90.0f - 12.2f;
+    settle(shortTele, shortArmed);
+    CHECK(!shortTele.strandOn && shortTele.strandStep != shortTele.step && shortTele.strandTries == 1);
     // Still where it was sent from: the teleport did not happen, a failed try.
     Run stayed = Start(&plan, 3);
     Facts stuck = armed(stayed);
