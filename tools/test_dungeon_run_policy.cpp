@@ -3084,8 +3084,10 @@ static bool GlueFarMove(Run& r, const Facts& f, const std::string& order, float*
             if (TooFarLegRepeats(r, x, y, z))
             {
                 legNote = TooFarLegRepeatNote(r, x, y, z);
-                if (!swimLeg)
+                if (!swimLeg && !SwimLegWalk(r, f))
                     break;
+                if (!swimLeg)
+                    path.clear();
                 swimTried = true;
                 continue;
             }
@@ -3504,6 +3506,97 @@ static void TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay()
     float lx = 0, ly = 0;
     CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
     CHECK(lx > 100.0f && r.note.find("swimming a leg over the water first") != std::string::npos);
+}
+
+// bfd-976 live run 2 again, through the real caller: the step-300 walk started by ApproachHop's in-reach swim (the swim point within the
+// policy's move reach; the pause text 'the swim to the boss's point ... was refused' is SwimFarWalkRefused's, which needs swimWalkStep ==
+// step, so the swim walk WAS under way). The executor refused the move too-far; the straight line to the boss crosses rock (no straight
+// swim leg); the navmesh path ends at the shore (a 35 yd path leg); the plan's earlier rows in the pool (not flagged: the plan flags only 6
+// rows of that leg) are the way the party swam out. The swum row is the first leg, not the shore path leg, and a refused swum leg is not
+// retried: the walk goes on to the path leg and then the dry rows instead of the pause.
+static void TestInReachSwimRefusedTooFarTakesTheSwumRowBeforeTheShoreLeg()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 15, 0, -10);               // a dry ledge row
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);              // a swum row of the way out: no flag, the pool floor z
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, pool, boss};
+    Run r = Start(&plan, 2);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step); // the real caller: the in-reach swim of ApproachHop
+    std::vector<PathPoint> const shore = {PathPoint{20, 0, 0}, PathPoint{55, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 110.0f && ly == 30.0f && r.legSwim);
+    CHECK(r.note.find("swimming a leg over the water first") != std::string::npos);
+    // The lead bot floats at the surface over the row (the row keeps the pool floor z): the leg is walked, the point goes out again.
+    f.leadX = 110.0f;
+    f.leadY = 30.0f;
+    f.leadZ = -10.0f;
+    CHECK(Tick(r, f) == order && !r.legOn);
+}
+
+// The leg to a swum row is walked in 2D: the row's pool-floor z (-40) is 30 yd under the lead bot floating at the surface, so the 3D
+// distance never fell under kArriveYd and a swum leg was never walked (it ended only by the stall rule, if the lead bot made way at all).
+static void TestSwumLegArrivesAtTheSurfaceAboveItsPoolFloorRow()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 110.0f && r.legZ == -40.0f && r.legSwim);
+    f.leadX = 109.0f;
+    f.leadY = 30.0f;
+    f.leadZ = -10.0f; // 1 yd short in 2D, 30 yd above the floor row
+    CHECK(Tick(r, f) == order && !r.legOn && r.state == State::Running);
+}
+
+// After a refused or stuck swim (swimSpentStep) the step takes no more swim legs: neither the straight one nor the swum rows.
+static void TestSpentSwimTakesNoMoreSwimLegs()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 70, 40, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    r.walkX = 158;
+    r.walkY = 0;
+    r.walkZ = -10;
+    r.walkGoalZ = -10;
+    float x = 0, y = 0, z = 0;
+    CHECK(SwimLegWalk(r, f));
+    CHECK(SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    CHECK(PlanLegBack(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z, true) && x == 70.0f);
+    r.swimSpentStep = r.step;
+    CHECK(!SwimLegWalk(r, f));
+    CHECK(!SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    CHECK(!PlanLegBack(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z, true));
+    bool fromPlan = false, swimLeg = true;
+    CHECK(!TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
@@ -55199,6 +55292,9 @@ int main()
     TestFarSwimLegsArriveThenStallLikeTheLiveRun();
     TestFarSwimTakesTheSwumPlanRowsAsLegsBeforeTheDryLedge();
     TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay();
+    TestInReachSwimRefusedTooFarTakesTheSwumRowBeforeTheShoreLeg();
+    TestSwumLegArrivesAtTheSurfaceAboveItsPoolFloorRow();
+    TestSpentSwimTakesNoMoreSwimLegs();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

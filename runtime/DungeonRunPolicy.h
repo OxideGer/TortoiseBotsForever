@@ -2981,6 +2981,7 @@ struct Run
     // legs (TooFarLegTaken): the leg under way and how many this walk sent. A fresh walk
     // clears them.
     bool legOn = false;
+    bool legSwim = false; // the leg under way is a swum one (TooFarLegTaken swimLeg): its distance is read in 2D, the executor lifts its goal to the surface
     float legX = 0.0f, legY = 0.0f, legZ = 0.0f;
     std::vector<float> legEnds; // x, y, z of every leg this walk sent (TooFarLegRepeats), three floats a leg
     float legBestYd = 0.0f;
@@ -11699,6 +11700,14 @@ inline const MemberFact* SpeedLeashStraggler(const Facts& f)
     return farthest;
 }
 
+// The lead bot's distance to the leg under way. A swum leg is read in 2D: a swum plan row keeps its pool-floor z while the executor lifts the
+// goal to the surface (a swimming body floats there), so the 3D distance never fell under kArriveYd and the walk never moved on from it.
+inline float LegYd(const Run& r, const Facts& f)
+{
+    return r.legSwim ? ai::PlanDistance(f.leadX, f.leadY, 0.0f, r.legX, r.legY, 0.0f)
+                     : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
+}
+
 // One tick of the leash inside WalkTo, the walk's point x y z and the lead bot `dist` from it. True: this tick is the
 // leash's (the hold order, the resume order or nothing went out): WalkTo returns false at once.
 inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bool direct, float dist,
@@ -11722,7 +11731,7 @@ inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bo
             r.walkMoveY = f.leadY;
             r.walkMoveZ = f.leadZ;
             if (r.legOn)
-                r.legBestYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
+                r.legBestYd = LegYd(r, f);
             order = r.legOn ? MoveOrder(r.legX, r.legY, r.legZ, false) : MoveOrder(x, y, z, direct);
             r.note = capped ? "test speed: the party did not close up within " + std::to_string(kGatherCapMs / 1000) +
                     " s (" + who + "): walking on"
@@ -11913,7 +11922,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     // any other: the stall fallback, the retries and the pause below (the Codex review of
     // f1fdeb67: a stalled leg counted as done re-sent the far point, skipped StallFallback
     // and spent the leg budget in place).
-    float const toLeg = r.legOn ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ) : 0.0f;
+    float const toLeg = r.legOn ? LegYd(r, f) : 0.0f;
     if (r.legOn && toLeg < r.legBestYd - kWalkProgressYd)
     {
         r.legBestYd = toLeg;
@@ -16155,6 +16164,18 @@ inline bool SwimFarWalkWanted(const Run& r, const Facts& f, const PlanStep& s)
         SwimFlaggedWetPoint(f, s);
 }
 
+// The walk is toward the step's own swim-flagged wet pull or boss point and the step's swim is not spent: the walk whose too-far legs go over
+// the water (SwimLegStraight, the swum plan rows of PlanLegBack). No swim walk needs to be under way (Run::swimWalkStep): the first too-far
+// answer comes before any hop-cap swim, and the in-reach swim is under way only as the order the executor then refuses.
+inline bool SwimLegWalk(const Run& r, const Facts& f)
+{
+    if (!r.plan || r.step >= r.plan->steps.size() || r.swimSpentStep == r.step)
+        return false;
+    const PlanStep& s = r.plan->steps[r.step];
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z &&
+        SwimFlaggedWetPoint(f, s);
+}
+
 // A pull or boss row's swim walk (SwimMoveWalkPoint) ends the tick its target comes in sight: its one move order would
 // otherwise carry the party on onto the pack, since an in-sight hold (a patrol stand, the big pack's walk) sends no
 // order of its own. The lead bot is held where it stands, and the in-sight approach and pull gates decide from the
@@ -16486,13 +16507,14 @@ inline bool DryLegPick(const std::vector<PathPoint>& dry, CoreWetTo&& wetTo, Pat
 
 // The leg start a walk's leg shares (TooFarLegTaken, DryLegTaken): the leg is under way from the lead bot's
 // spot, its distance is the leg's best, and the walk's stillness clock starts over.
-inline void StartLeg(Run& r, const Facts& f, float lx, float ly, float lz)
+inline void StartLeg(Run& r, const Facts& f, float lx, float ly, float lz, bool swim = false)
 {
     r.legOn = true;
+    r.legSwim = swim;
     r.legX = lx;
     r.legY = ly;
     r.legZ = lz;
-    r.legBestYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, lx, ly, lz);
+    r.legBestYd = LegYd(r, f);
     r.legStartYd = r.legBestYd;
     r.legEnds.insert(r.legEnds.end(), {lx, ly, lz});
     r.walkStillMs = 0;
@@ -16578,7 +16600,7 @@ inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz,
             legAnswer + ")";
         return false;
     }
-    StartLeg(r, f, lx, ly, lz);
+    StartLeg(r, f, lx, ly, lz, swimLeg);
     if (r.walkLegs == 0)
         r.walkPlanLegs = 0;
     ++r.walkLegs;
@@ -16772,57 +16794,51 @@ inline float TooFarLegMaxYd(float reactDistance)
 // kLegProgressYd, on dry ground (a row in liquid is skipped), with no living hostile within kHopPullYd of it (as PickSafeLeg for a path's leg). The leg is a point the run
 // has already walked or is about to walk, never a hostile's pull point: move rows only. False when no row qualifies.
 inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y,
-    float& z)
+    float& z, bool swumRows = false)
 {
     if (!r.plan || maxYd <= 0.0f)
         return false;
+    // swumRows: the swim walk's own pick (SwimLegWalk), the plan's earlier rows in swimming water, the way the party swam out; the
+    // executor lifts such a leg to the surface (TbRunOrders.cpp CheckLeadMove). They are swum legs (TooFarLegPick says so). In both live
+    // runs (bfd-975/976, Old Serra'kis) the nearest dry row (a ledge) and the navmesh path's shore leg were dead ends the lead bot never
+    // got past, and the repeat ended the walk. Not by the row's swim flag: the plan flags only 6 rows of that leg, the party swam many more.
+    if (swumRows && !SwimLegWalk(r, f))
+        return false;
+    bool const swimWalk = SwimLegWalk(r, f);
     float const toGoal = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkGoalZ);
-    // The swim walk of a flagged wet pull or boss point (bfd-975/976, Old Serra'kis): the way back to the boss is the way the party
-    // swam out, and the plan's own swim-flagged wet rows are its legs (a first pass); the executor lifts such a leg to the surface.
-    // The dry rows of the second pass are the old legs: in both live runs the nearest dry row (a ledge) was a dead end the lead bot
-    // never reached, and its repeat ended the walk.
-    bool const swimWalk = r.step < r.plan->steps.size() && r.walkX == r.plan->steps[r.step].x &&
-        r.walkY == r.plan->steps[r.step].y && r.walkZ == r.plan->steps[r.step].z &&
-        (r.plan->steps[r.step].kind == PlanStepKind::Pull || r.plan->steps[r.step].kind == PlanStepKind::Boss) &&
-        SwimFlaggedWetPoint(f, r.plan->steps[r.step]);
-    for (int pass = swimWalk ? 0 : 1; pass < 2; ++pass)
+    std::size_t i = r.step < r.plan->steps.size() ? r.step : r.plan->steps.size();
+    std::size_t scanned = 0;
+    while (i > 0 && scanned < kPlanLegBackSteps)
     {
-        std::size_t i = r.step < r.plan->steps.size() ? r.step : r.plan->steps.size();
-        std::size_t scanned = 0;
-        while (i > 0 && scanned < kPlanLegBackSteps)
-        {
-            --i;
-            ++scanned;
-            const PlanStep& s = r.plan->steps[i];
-            if (s.kind != PlanStepKind::Move)
-                continue;
-            float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
-            if (fromLead > maxYd || fromLead <= kArriveYd)
-                continue;
-            if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkGoalZ) > toGoal - kLegProgressYd)
-                continue;
-            // In the swim mode a wet row is no leg: its z is the pool floor, and a leg there would send the lead bot diving to it
-            // (the walk lifts a swim point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point
-            // goes out from there. Without the swim mode the lead bot never swims, so a wet row (wading depth) is a leg like any.
-            // The exception is the swim walk's first pass: a swim-flagged row in swimming water (the executor's goal lifts it to the
-            // surface, TbRunOrders.cpp CheckLeadMove).
-            bool const wet = f.swim && PointInLiquid(&f, s.x, s.y, s.z);
-            if (pass == 0 ? !(wet && (s.flags & ai::kPlanFlagSwimOk) && PointSwimWater(&f, s.x, s.y, s.z)) : wet)
-                continue;
-            // The swim walk's pick: a row where an earlier leg of this walk ended is no new leg (the pick moves on to the next row
-            // back instead of ending the walk on its repeat; any other walk keeps the repeat's pause).
-            if (swimWalk && TooFarLegRepeats(r, s.x, s.y, s.z))
-                continue;
-            bool clear = true;
-            for (const StandHostile& h : hostiles)
-                clear = clear && ai::PlanDistance(s.x, s.y, s.z, h.x, h.y, h.z) > kHopPullYd;
-            if (!clear)
-                continue;
-            x = s.x;
-            y = s.y;
-            z = s.z;
-            return true;
-        }
+        --i;
+        ++scanned;
+        const PlanStep& s = r.plan->steps[i];
+        if (s.kind != PlanStepKind::Move)
+            continue;
+        float const fromLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+        if (fromLead > maxYd || fromLead <= kArriveYd)
+            continue;
+        if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkGoalZ) > toGoal - kLegProgressYd)
+            continue;
+        // In the swim mode a wet row is no dry leg: its z is the pool floor, and a leg there would send the lead bot diving to it
+        // (the walk lifts a swim point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point
+        // goes out from there. Without the swim mode the lead bot never swims, so a wet row (wading depth) is a leg like any.
+        bool const wet = f.swim && PointInLiquid(&f, s.x, s.y, s.z);
+        if (swumRows ? !(wet && PointSwimWater(&f, s.x, s.y, s.z)) : wet)
+            continue;
+        // The swim walk's pick: a row where an earlier leg of this walk ended is no new leg (the pick moves on to the next row back
+        // instead of ending the walk on its repeat; any other walk keeps the repeat's pause).
+        if (swimWalk && TooFarLegRepeats(r, s.x, s.y, s.z))
+            continue;
+        bool clear = true;
+        for (const StandHostile& h : hostiles)
+            clear = clear && ai::PlanDistance(s.x, s.y, s.z, h.x, h.y, h.z) > kHopPullYd;
+        if (!clear)
+            continue;
+        x = s.x;
+        y = s.y;
+        z = s.z;
+        return true;
     }
     return false;
 }
@@ -16837,9 +16853,7 @@ inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<Stan
 {
     if (!r.plan || maxYd <= 0.0f || r.step >= r.plan->steps.size())
         return false;
-    const PlanStep& s = r.plan->steps[r.step];
-    if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || r.walkX != s.x || r.walkY != s.y || r.walkZ != s.z ||
-        !SwimFlaggedWetPoint(f, s))
+    if (!SwimLegWalk(r, f)) // also: not once the step's swim was refused or got stuck (Run::swimSpentStep)
         return false;
     float const total = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkGoalZ);
     if (total <= kArriveYd)
@@ -16895,6 +16909,14 @@ inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPo
     // leg 35 yd to the shore, the next leg ended where it did, 'the lead bot made no way toward it', the pause), so a path leg is
     // the fallback, not the first choice.
     if (!skipSwimLeg && SwimLegStraight(r, f, hostiles, maxYd, x, y, z))
+    {
+        if (swimLeg)
+            *swimLeg = true;
+        return true;
+    }
+    // Then the plan's own earlier rows in swimming water (the way the party swam out), before the navmesh path's shore leg: bfd-976
+    // took the shore leg, then paused on its repeat with the swum rows never tried (they came after it).
+    if (!skipSwimLeg && PlanLegBack(r, f, hostiles, maxYd, x, y, z, true))
     {
         if (swimLeg)
             *swimLeg = true;

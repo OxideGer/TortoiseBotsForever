@@ -1951,9 +1951,13 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
         if (DungeonRun::TooFarLegRepeats(run, lx, ly, lz))
         {
             legNote = DungeonRun::TooFarLegRepeatNote(run, lx, ly, lz);
-            if (!swimLeg)
+            // The far swim walk goes on to the next kind (the swim legs came first: the path's leg, then the plan's dry points); any other
+            // walk pauses on a repeated leg as before.
+            if (!swimLeg && !DungeonRun::SwimLegWalk(run, facts))
                 return false;
-            swimTried = true;   // the swim leg ends where an earlier one did: the path's leg is the next try
+            if (!swimLeg)
+                path.clear();   // the path's leg ends where an earlier one did: the plan's dry points are the next try
+            swimTried = true;   // the swim legs are spent for this answer
             continue;
         }
         OrderAnswer const leg = Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs);
