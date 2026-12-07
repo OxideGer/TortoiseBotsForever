@@ -64,7 +64,7 @@ class TooFarLegWiring(unittest.TestCase):
             self.assertIn(needle, body)
         # a refused path leg is retried once as the plan's own point (path cleared), a refused plan leg pauses
         self.assertIn("path.clear();", body)
-        self.assertIn("if (fromPlan)", body)
+        self.assertIn("if (fromPlan && !swimLeg)", body)
 
     def test_the_way_read_uses_a_complete_navmesh_path_only(self):
         body = function_body(self.stands, r"void ReadTooFarLegWay\([^{]*")

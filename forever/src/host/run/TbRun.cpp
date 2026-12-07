@@ -1969,7 +1969,7 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
             return true;
         }
         legNote = " (a leg of the way was refused too: " + leg.text + ")";
-        if (fromPlan)
+        if (fromPlan && !swimLeg)   // a refused swum plan row goes on to the next kind like a refused straight swim leg
             return false;
         swimTried = swimTried || swimLeg;
         if (!swimLeg)

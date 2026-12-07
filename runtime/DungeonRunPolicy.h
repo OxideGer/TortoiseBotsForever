@@ -11700,12 +11700,14 @@ inline const MemberFact* SpeedLeashStraggler(const Facts& f)
     return farthest;
 }
 
-// The lead bot's distance to the leg under way. A swum leg is read in 2D: a swum plan row keeps its pool-floor z while the executor lifts the
-// goal to the surface (a swimming body floats there), so the 3D distance never fell under kArriveYd and the walk never moved on from it.
+// The lead bot's distance to the leg under way. A swum leg is read in 2D while the lead bot is in the water: a swum plan row keeps its
+// pool-floor z while the executor lifts the goal to the surface (a swimming body floats there), so the 3D distance never fell under
+// kArriveYd and the walk never moved on from it. Not for a lead bot above the water (a bridge or ledge over the leg's point): it is
+// not there until it is within the 3D distance.
 inline float LegYd(const Run& r, const Facts& f)
 {
-    return r.legSwim ? ai::PlanDistance(f.leadX, f.leadY, 0.0f, r.legX, r.legY, 0.0f)
-                     : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
+    return r.legSwim && f.leadInWater ? ai::PlanDistance(f.leadX, f.leadY, 0.0f, r.legX, r.legY, 0.0f)
+                                      : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
 }
 
 // One tick of the leash inside WalkTo, the walk's point x y z and the lead bot `dist` from it. True: this tick is the
@@ -16798,7 +16800,8 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
 {
     if (!r.plan || maxYd <= 0.0f)
         return false;
-    // swumRows: the swim walk's own pick (SwimLegWalk), the plan's earlier rows in swimming water, the way the party swam out; the
+    // swumRows: the swim walk's own pick (SwimLegWalk), the plan's earlier rows in water a bot may swim (PointSwimWater: no minimum depth,
+    // a row at wading depth is a leg too and harmless: the lifted goal puts no one under), the way the party swam out; the
     // executor lifts such a leg to the surface (TbRunOrders.cpp CheckLeadMove). They are swum legs (TooFarLegPick says so). In both live
     // runs (bfd-975/976, Old Serra'kis) the nearest dry row (a ledge) and the navmesh path's shore leg were dead ends the lead bot never
     // got past, and the repeat ended the walk. Not by the row's swim flag: the plan flags only 6 rows of that leg, the party swam many more.
@@ -16916,8 +16919,10 @@ inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPo
     }
     // Then the plan's own earlier rows in swimming water (the way the party swam out), before the navmesh path's shore leg: bfd-976
     // took the shore leg, then paused on its repeat with the swum rows never tried (they came after it).
-    if (!skipSwimLeg && PlanLegBack(r, f, hostiles, maxYd, x, y, z, true))
+    // They are the plan's own points too: they count against kMaxPlanLegs (fromPlan), and a refused one goes on to the next kind.
+    if (!skipSwimLeg && !(r.walkLegs > 0 && r.walkPlanLegs >= kMaxPlanLegs) && PlanLegBack(r, f, hostiles, maxYd, x, y, z, true))
     {
+        fromPlan = true;
         if (swimLeg)
             *swimLeg = true;
         return true;

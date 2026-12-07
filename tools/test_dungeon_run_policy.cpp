@@ -3099,7 +3099,7 @@ static bool GlueFarMove(Run& r, const Facts& f, const std::string& order, float*
                     *ly = y;
                 return true;
             }
-            if (plan)
+            if (plan && !swimLeg)
                 break;
             swimTried = swimTried || swimLeg;
             if (!swimLeg)
@@ -3138,6 +3138,7 @@ static Facts FarWetFacts()
     f.approachKnown = true;
     f.moveReachYd = 150.0f;
     f.swim = true;
+    f.leadInWater = true; // the lead bot floats on the pool
     f.pointLiquid = [](float, float, float) { return true; };
     f.pointSwimWater = [](float, float, float) { return true; };
     return f;
@@ -3597,6 +3598,90 @@ static void TestSpentSwimTakesNoMoreSwimLegs()
     CHECK(!PlanLegBack(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z, true));
     bool fromPlan = false, swimLeg = true;
     CHECK(!TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+}
+
+// A leg to a swum row ends only when the lead bot is in the water there: a bridge or ledge over the leg's point (the lead bot above the
+// pool, not in it) is not the point, whatever its horizontal distance.
+static void TestSwumLegIsNotReachedFromABridgeAboveIt()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly) && r.legSwim && lx == 110.0f);
+    f.leadX = 110.0f;
+    f.leadY = 30.0f;
+    f.leadZ = 5.0f;           // on a bridge 45 yd over the row's floor
+    f.leadInWater = false;
+    CHECK(Tick(r, f) != order && r.legOn);
+    f.leadInWater = true;     // the same spot in the water (the surface over the floor row) arrives
+    f.leadZ = -10.0f;
+    CHECK(Tick(r, f) == order && !r.legOn);
+}
+
+// The swum plan rows are the plan's own points: they count against kMaxPlanLegs, and a walk that spent them takes the path's leg.
+static void TestSwumRowLegsCountAgainstThePlanLegCap()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 70, 40, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    r.walkX = 158;
+    r.walkY = 0;
+    r.walkZ = -10;
+    r.walkGoalZ = -10;
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, shore, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+    CHECK(x == 70.0f && fromPlan && swimLeg);
+    CHECK(TooFarLegTaken(r, f, x, y, z, true, "", fromPlan, swimLeg) && r.walkPlanLegs == 1);
+    r.walkPlanLegs = kMaxPlanLegs; // the cap is spent
+    r.legEnds.clear();
+    CHECK(TooFarLegPick(r, f, shore, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+    CHECK(x == 35.0f && !fromPlan && !swimLeg);
+}
+
+// A swim walk whose path leg ends where an earlier leg did goes on to the plan's dry rows (the glue clears the path), not the pause.
+static void TestSwimWalkRepeatedPathLegGoesOnToTheDryRows()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 20, 0, -10);      // a dry row of the plan, nearer to the boss than the lead bot
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = f.pointLiquid;
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step);
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore) && lx > 30.0f && lx < 36.0f && !r.legSwim); // the shore leg: no swim leg exists
+    // The lead bot made no way: the shore leg again is a repeat. A swim walk goes on to the dry row; it does not pause.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 20.0f && ly == 0.0f && r.state == State::Running);
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
@@ -55295,6 +55380,9 @@ int main()
     TestInReachSwimRefusedTooFarTakesTheSwumRowBeforeTheShoreLeg();
     TestSwumLegArrivesAtTheSurfaceAboveItsPoolFloorRow();
     TestSpentSwimTakesNoMoreSwimLegs();
+    TestSwumLegIsNotReachedFromABridgeAboveIt();
+    TestSwumRowLegsCountAgainstThePlanLegCap();
+    TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();
