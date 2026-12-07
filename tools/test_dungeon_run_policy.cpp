@@ -39862,6 +39862,372 @@ static void TestUnitThatCannotDieNowPauses()
     CHECK(EngagedUnitsNote(charmed).find("entry 3977") == 0);
 }
 
+// Scarlet Cathedral, pilot run A (#959): Mograine's event began on a move step (the party stood by the chapel), he went
+// down to 1 hp with the party on him, and Whitemane (3977, the hold's other entry) never showed in the run's read. The
+// run paused after 30 s ("entry 3976 stays at 1 hp ... .bot run skip goes on"), and `skip` answered in-fight for 22 minutes:
+// a deadlock. An event unit held at 1 hp now waits for the hold's other entry for kEventPartnerWaitMs more, never pauses
+// while another unit of the fight can still be hurt (Whitemane fighting), and once it pauses (or while every engaged unit
+// is one the run judged held) a skip goes through the fight and lets the held unit go for the leg.
+static void TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough()
+{
+    DungeonPlan plan;
+    PlanStep hold = Step(PlanStepKind::Hold, 1, 2, 3);
+    hold.entries = {3976, 3977};
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 0), Step(PlanStepKind::Pull, 60), hold};
+    auto mograine = [](std::uint32_t hp)
+    {
+        UnitFact u = Engaged(Unit(0x66ull, 3976, 3));
+        u.health = hp;
+        u.maxHealth = 1000;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {mograine(1)};
+    f.units = {Unit(0x66ull, 3976, 3)};
+    std::uint32_t const heldTicks = kHpHeldMs / kTickMs;
+    std::uint32_t const waitTicks = kEventPartnerWaitMs / kTickMs;
+    // No Whitemane: no pause at kHpHeldMs (the old one), a pause that names her after the wait.
+    Run a = Start(&plan);
+    a.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running && CannotDieNow(a, 0x66ull));
+    CHECK(HeldFightSkipAllowed(a)); // the run judged the only engaged unit held: a skip is no cut under a fight
+    for (std::uint32_t i = 0; i <= waitTicks + 5 && a.state == State::Running; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Paused && a.step == 0);
+    CHECK(a.note.find("entry 3976 stays at 1 hp: it cannot die now (an event or script holds it); unit 0x0000000000000066: "
+        ".bot run skip goes on without this step") == 0);
+    CHECK(a.note.find("entry 3977") != std::string::npos && a.note.find("did not join") != std::string::npos);
+    CHECK(HeldFightSkipAllowed(a));
+    // The skip goes on and the held unit is let go for the leg: no pause on the next steps, the fight is no fight.
+    CHECK(Skip(a) && a.step == 1 && a.state == State::Running);
+    for (int i = 0; i < 200 && a.state == State::Running; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running);
+    // Whitemane in the fight (attackable, hurt, not held) at any point: the event is on, no pause for Mograine.
+    Run b = Start(&plan);
+    b.fighting = true;
+    Facts withW = f;
+    UnitFact w = Engaged(Unit(0x77ull, 3977, 5));
+    w.health = 400;
+    w.maxHealth = 1000;
+    w.partyHits = true;
+    withW.engagedUnits = {mograine(1), w};
+    for (std::uint32_t i = 0; i < heldTicks + waitTicks + 40; ++i)
+        Tick(b, i < heldTicks / 2 ? f : withW);
+    CHECK(b.state == State::Running && CannotDieNow(b, 0x66ull));
+    CHECK(!HeldFightSkipAllowed(b)); // Whitemane can be hurt: a real fight, the skip waits for it
+    // The step did not suggest a skip and an ordinary pack fights: the skip keeps its in-fight rule.
+    Run c = Start(&plan);
+    c.fighting = true;
+    Facts pack = f;
+    pack.engagedUnits = {Engaged(Unit(0x88ull, 4300, 5))};
+    Tick(c, pack);
+    CHECK(c.state == State::Running && !HeldFightSkipAllowed(c));
+}
+
+// Round 2 of the same fix (review of 1271151a2): a skip from the RUNNING step during the partner wait waives the held unit too
+// (no second pause 90 s on), the held unit's fight is no fight to the next step (combat let go), an unfought add does not keep
+// the event unit's pause quiet, a fought add's ceiling pause names the skip as well, a resume forgets the pause's skip, an
+// ordinary pack keeps the in-fight rule after a held unit earlier in the run, and a leg change clears the waived units.
+static void TestHeldEventUnitSkipRound2()
+{
+    DungeonPlan plan;
+    PlanStep hold = Step(PlanStepKind::Hold, 1, 2, 3);
+    hold.entries = {3976, 3977};
+    plan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Move, 0), Step(PlanStepKind::Pull, 60), hold};
+    auto mograine = []()
+    {
+        UnitFact u = Engaged(Unit(0x66ull, 3976, 3));
+        u.health = 1;
+        u.maxHealth = 1000;
+        u.partyHits = true;
+        return u;
+    };
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    f.engagedUnits = {mograine()};
+    f.units = {Unit(0x66ull, 3976, 3)};
+    std::uint32_t const heldTicks = kHpHeldMs / kTickMs;
+    std::uint32_t const waitTicks = kEventPartnerWaitMs / kTickMs;
+    // M1: the skip from the running partner wait waives Mograine: no second pause 90 s on, the step moved, combat let go.
+    Run a = Start(&plan);
+    a.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(a, f);
+    CHECK(a.state == State::Running && a.step == 0 && a.heldOnlyFight);
+    CHECK(Skip(a) && a.step == 1 && a.state == State::Running);
+    CHECK(a.heldWaived.count(0x66ull) == 1);
+    bool letGo = false;
+    for (std::uint32_t i = 0; i < waitTicks * 2 + 40; ++i)
+    {
+        Tick(a, f);
+        letGo = letGo || CombatLetGo(a);
+    }
+    CHECK(a.state == State::Running && a.step >= 1);
+    CHECK(letGo); // the held unit's fight is no fight to the step (the combat flags are let go), the run went on
+    // M2 (a): one attackable add nobody fights plus the held Mograine, Whitemane absent: the add keeps nothing quiet, the
+    // pause names the skip and the skip goes through.
+    Run b = Start(&plan);
+    b.fighting = true;
+    Facts add = f;
+    UnitFact idle = Engaged(Unit(0x88ull, 4300, 5));
+    idle.partyHits = false;
+    idle.hitsParty = false;
+    add.engagedUnits = {mograine(), idle};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && b.state == State::Running; ++i)
+        Tick(b, add);
+    CHECK(b.state == State::Paused && b.note.find("entry 3976 stays at 1 hp") == 0);
+    CHECK(HeldFightSkipAllowed(b));
+    CHECK(Skip(b) && b.step == 1 && b.state == State::Running);
+    // Round 3: after that skip the waived Mograine and the add nobody fights are let go as a fight (CombatLetGo), for 2000
+    // ticks no ceiling pause comes ("kept on by entry 3976"), and a skip never waits on it.
+    auto letGoAfterSkip = [&](Run& run, const Facts& facts)
+    {
+        bool let = false;
+        bool ceiling = false;
+        // Until the run reaches the hold itself (its event keeps its fight, and a ceiling pause there names the skip).
+        for (int i = 0; i < 2000 && !ceiling && run.step < 3; ++i)
+        {
+            Tick(run, facts);
+            let = let || CombatLetGo(run);
+            ceiling = run.state == State::Paused && run.note.find("a fight lasted more than") == 0;
+        }
+        return let && !ceiling;
+    };
+    CHECK(letGoAfterSkip(b, add));
+    // An add out of reach (80 yd) that a party member hits does not count either.
+    Run o = Start(&plan);
+    o.fighting = true;
+    Facts far = f;
+    UnitFact faraway = Engaged(Unit(0x89ull, 4300, 80));
+    faraway.partyHits = true;
+    far.engagedUnits = {mograine(), faraway};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && o.state == State::Running; ++i)
+        Tick(o, far);
+    CHECK(o.state == State::Paused && o.note.find("entry 3976 stays at 1 hp") == 0);
+    CHECK(Skip(o) && o.step == 1);
+    CHECK(letGoAfterSkip(o, far));
+    // A unit hitting a party member always counts, wherever it stands (a caster 40 yd from a member who is 25 yd from the
+    // lead bot reads 65 yd from the lead): the event unit's pause stays quiet; the same unit hitting nobody does not count.
+    Run q = Start(&plan);
+    q.fighting = true;
+    Facts caster = f;
+    UnitFact far65 = Engaged(Unit(0x8Bull, 4300, 65));
+    far65.partyHits = false;
+    far65.hitsParty = true;
+    caster.engagedUnits = {mograine(), far65};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10; ++i)
+        Tick(q, caster);
+    CHECK(q.state == State::Running);
+    Run q2 = Start(&plan);
+    q2.fighting = true;
+    far65.hitsParty = false;
+    caster.engagedUnits = {mograine(), far65};
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && q2.state == State::Running; ++i)
+        Tick(q2, caster);
+    CHECK(q2.state == State::Paused);
+    // M2 (b): a fought add keeps the event unit's pause quiet; the fight ceiling pauses, and that pause names the skip too.
+    Run c = Start(&plan);
+    c.fighting = true;
+    Facts fought = f;
+    UnitFact busy = Engaged(Unit(0x8Aull, 4300, 5));
+    busy.partyHits = true;
+    fought.engagedUnits = {mograine(), busy};
+    for (std::uint32_t i = 0; i < (kBossFightCapMs / kTickMs) * 3 && c.state == State::Running; ++i)
+        Tick(c, fought);
+    CHECK(c.state == State::Paused && c.note.find("a fight lasted more than") == 0);
+    CHECK(HeldFightSkipAllowed(c));
+    CHECK(Skip(c) && c.step == 1 && c.state == State::Running);
+    // L3: a resume forgets the pause's skip; the same step pausing again for another reason takes no skip in the fight.
+    Run d = Start(&plan);
+    d.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && d.state == State::Running; ++i)
+        Tick(d, add);
+    CHECK(d.state == State::Paused && d.heldPauseStep == d.step);
+    LeadSpot spot;
+    std::string refusal;
+    CHECK(ResumeChecked(d, spot, refusal) && d.state == State::Running);
+    CHECK(d.heldPauseStep == static_cast<std::size_t>(-1));
+    // L4: the partner wait is named again after the watch was lost.
+    Run e = Start(&plan);
+    e.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(e, f);
+    CHECK(e.heldPartnerWaitNoted && !TakeRunEvents(e).empty());
+    Facts quiet = Party(0);
+    quiet.units = f.units;
+    e.hpWatch.clear();
+    for (int i = 0; i < 3; ++i)
+        Tick(e, quiet);
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(e, f);
+    CHECK(e.state == State::Running);
+    bool named = false;
+    for (const Run::EventNote& n : TakeRunEvents(e))
+        named = named || n.name == "event-partner-wait";
+    CHECK(named);
+    // Round 3: the wait asks for the evidence read (due within 5 s of the held watch) and a read that comes with the facts is
+    // written once as an event line (instance data, the hold's units, the doors, an evade seen), again at the pause.
+    Run pr = Start(&plan);
+    pr.fighting = true;
+    std::vector<std::string> lines;
+    bool asked = false;
+    for (std::uint32_t i = 0; i < heldTicks + waitTicks + 20 && pr.state == State::Running; ++i)
+    {
+        Facts g = f;
+        if (pr.heldProbeDue)
+        {
+            asked = true;
+            g.heldProbe.read = true;
+            g.heldProbe.dataRead = true;
+            g.heldProbe.dataId = 1;
+            g.heldProbe.data = 2;
+            HeldProbeUnit wm;
+            wm.entry = 3977;
+            wm.found = true;
+            wm.alive = true;
+            wm.evading = true;
+            wm.attackable = false;
+            wm.x = 1202.1f;
+            wm.y = 1399.1f;
+            wm.z = 29.1f;
+            wm.distLead = 70.0f;
+            wm.healthPct = 100.0f;
+            g.heldProbe.units = {wm};
+            g.heldProbe.doors = {HeldProbeDoor{104600, true, 0}};
+        }
+        Tick(pr, g);
+        for (const Run::EventNote& n : TakeRunEvents(pr))
+            if (n.name == "event-probe")
+                lines.push_back(n.why);
+    }
+    CHECK(asked && pr.state == State::Paused && lines.size() >= 2);
+    CHECK(!lines.empty() && lines[0].find("instance data 1 = 2; entry 3977 alive at 1202.1 1399.1 29.1 (70.0 yd from the lead bot), "
+        "not attackable, hp 100.0 %, evading; door 104600 state 0; a hold unit evaded since the watch began: yes") != std::string::npos);
+    // Round 4: the unfought-add let-go belongs to the skipped fight only. Mograine waived, then a later pull's mob at 15 % hp
+    // (a runner, a feared or crowd-controlled mob) that nobody hits: the fight is NOT let go and the run stays on it.
+    Run lp = Start(&plan);
+    lp.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(lp, f);
+    CHECK(Skip(lp) && lp.heldWaived.count(0x66ull) == 1 && lp.heldSkipFight.count(0x66ull) == 1);
+    Facts later = f;
+    UnitFact runner = Engaged(Unit(0x91ull, 4300, 5));
+    runner.health = 150;
+    runner.maxHealth = 1000;
+    runner.partyHits = false;
+    runner.hitsParty = false;
+    later.engagedUnits = {mograine(), runner};
+    bool letGoLater = false;
+    for (int i = 0; i < 80; ++i)
+    {
+        Tick(lp, later);
+        letGoLater = letGoLater || CombatLetGo(lp);
+    }
+    CHECK(!letGoLater && lp.heldSkipFight.count(0x91ull) == 0);
+    // The skipped fight's set ends with its combat: out of combat it is empty, and a unit engaged afterwards is not in it.
+    Facts outOfCombat = Party(0);
+    outOfCombat.units = f.units;
+    Tick(lp, outOfCombat);
+    CHECK(lp.heldSkipFight.empty());
+    // The un-waive: Whitemane raises Mograine (his hp is back up), and he is fought like any unit again.
+    Run up = Start(&plan);
+    up.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(up, f);
+    CHECK(Skip(up) && up.heldWaived.count(0x66ull) == 1 && CannotDieNow(up, 0x66ull));
+    Facts raised = f;
+    UnitFact up66 = mograine();
+    up66.health = 1000;
+    raised.engagedUnits = {up66};
+    Tick(up, raised);
+    CHECK(up.heldWaived.empty() && !CannotDieNow(up, 0x66ull) && !HeldFightSkipAllowed(up));
+    // The probe stops with the skip, with a step change and with the run's end: no read asked, no line written.
+    Run ps = Start(&plan);
+    ps.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(ps, f);
+    CHECK(ps.heldProbeWanted);
+    CHECK(Skip(ps) && !ps.heldProbeWanted && !ps.heldProbeDue);
+    Facts probeRead = f;
+    probeRead.heldProbe.read = true;
+    for (int i = 0; i < 200; ++i)
+        Tick(ps, probeRead);
+    bool anyProbeLine = false;
+    for (const Run::EventNote& n : TakeRunEvents(ps))
+        anyProbeLine = anyProbeLine || n.name == "event-probe";
+    CHECK(!anyProbeLine && !ps.heldProbeWanted);
+    Run st = Start(&plan);
+    st.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(st, f);
+    CHECK(st.heldProbeWanted);
+    ResetStep(st);
+    CHECK(!st.heldProbeWanted && !st.heldProbeDue);
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(st, f);
+    CHECK(st.heldProbeWanted);
+    EndRunEarly(st, "test");
+    CHECK(!st.heldProbeWanted && !st.heldProbeDue);
+    // Round 5: the skip from the pause leaves the fight the pause began in. A pull aggroed while the run sat paused (a mob at
+    // 15 % hp that nobody hits) is never copied into the skipped fight, so it is no let-go case either.
+    Run lg = Start(&plan);
+    lg.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && lg.state == State::Running; ++i)
+        Tick(lg, f);
+    CHECK(lg.state == State::Paused && lg.heldPauseStep == lg.step);
+    Facts aggro = f;
+    UnitFact newcomer = Engaged(Unit(0x92ull, 4300, 5));
+    newcomer.health = 150;
+    newcomer.maxHealth = 1000;
+    newcomer.partyHits = false;
+    newcomer.hitsParty = false;
+    aggro.engagedUnits = {mograine(), newcomer};
+    for (int i = 0; i < 20; ++i)
+        Tick(lg, aggro);
+    CHECK(lg.lastEngaged.count(0x92ull) == 1 && lg.state == State::Paused);
+    CHECK(Skip(lg) && lg.heldSkipFight.count(0x66ull) == 1 && lg.heldSkipFight.count(0x92ull) == 0);
+    // A snapshot with no held or waived unit in it copies nothing.
+    Run ne = Start(&plan);
+    ne.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(ne, f);
+    ne.lastEngaged = {0x99ull};
+    CHECK(Skip(ne) && ne.heldWaived.count(0x66ull) == 1 && ne.heldSkipFight.empty());
+    // L5: an ordinary pack keeps the rule after something was held earlier in the run, and a leg change clears the waived units.
+    Run g = Start(&plan);
+    g.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(g, f);
+    CHECK(Skip(g) && g.heldWaived.size() == 1);
+    Facts pack = f;
+    UnitFact trash = Engaged(Unit(0x90ull, 4300, 5));
+    trash.partyHits = true;
+    pack.engagedUnits = {trash};
+    Tick(g, pack);
+    CHECK(g.state == State::Running && !g.heldOnlyFight && !HeldFightSkipAllowed(g));
+    // A leg change clears the waived units with the watch (ResetStep).
+    DungeonPlan legs = plan;
+    legs.steps[2].leg = 1;
+    legs.steps[3].leg = 1;
+    Run h = Start(&legs);
+    h.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(h, f);
+    CHECK(Skip(h) && h.heldWaived.size() == 1 && h.step == 1);
+    CHECK(Skip(h) && h.step == 2);
+    Tick(h, quiet);
+    CHECK(h.heldWaived.empty() && h.hpWatch.empty());
+}
+
 // Shadowfang Keep leg 7: Deathstalker Vincent (4444) goes down at 5 hp and is not meant to die there. He is no plan
 // boss and stands on a pull step, so once the watch proves the hold he is no kill target: the skull comes off him,
 // no ceiling pause, and the pull clears with him still standing (his combat is dropped after the unattackable
@@ -58180,6 +58546,8 @@ int main()
     TestDoneNoteUnchangedWithNoSkippedBoss();
     TestSpawnEventsOffReadsEveryAssociation();
     TestUnitThatCannotDieNowPauses();
+    TestHeldEventUnitWaitsForItsPartnerAndSkipGoesThrough();
+    TestHeldEventUnitSkipRound2();
     TestHeldUnitOnAPullStepIsIgnored();
     TestHeldUnitIsRecognisedAfterTheCombatDrop();
     TestHeldUnitClearsTheStepWithinThirtySeconds();

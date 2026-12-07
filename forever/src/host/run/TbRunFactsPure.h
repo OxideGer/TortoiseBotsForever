@@ -2327,6 +2327,46 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             w.NotKnown("stepKind");
             break;
     }
+    // The evidence of an event unit's wait or pause (DungeonRun::HeldProbeTick asked): the hold's units wherever they stand
+    // within 250 yd, the instance's event data and, on Scarlet Monastery (map 189), the chapel's doors (#959).
+    if (run.heldProbeDue && lead.alive)
+    {
+        f.heldProbe.read = true;
+        if (ai::PlanStep const* hold = DungeonRun::HeldProbeHold(run))
+            for (std::uint32_t entry : hold->entries)
+            {
+                DungeonRun::HeldProbeUnit u;
+                u.entry = entry;
+                for (CreatureObs const& c : w.CreaturesOfEntry(entry, 250.0f))
+                {
+                    if (u.found && !c.alive)
+                        continue;
+                    u.found = true;
+                    u.alive = c.alive;
+                    u.evading = c.evading;
+                    u.attackable = c.attackable;
+                    u.x = c.x;
+                    u.y = c.y;
+                    u.z = c.z;
+                    u.distLead = c.distLead;
+                    u.healthPct = c.healthPct;
+                }
+                f.heldProbe.units.push_back(u);
+            }
+        if (run.plan && run.plan->map == 189)
+        {
+            f.heldProbe.dataId = 1; // CLASSIC_SM_TYPE_MOGRAINE_AND_WHITE: 0 not started, 1 in progress, 2 died once, 3 revived, 4 done
+            long long value = -1;
+            f.heldProbe.dataRead = w.InstanceData(1, value);
+            f.heldProbe.data = value;
+            struct DoorAt { std::uint32_t entry; float x, y, z; };
+            for (DoorAt const& d : {DoorAt{104600, 1173.01f, 1398.91f, 31.97f}, DoorAt{104591, 1069.95f, 1399.14f, 30.80f}})
+            {
+                ObjectObs const o = w.ObjectNear(d.entry, d.x, d.y, d.z, 10.0f);
+                f.heldProbe.doors.push_back(DungeonRun::HeldProbeDoor{d.entry, o.found, o.coreState});
+            }
+        }
+    }
     // The way-reads the policy asked for last tick (fight forward, replay shortcut): one path each (Commander.cpp:7367).
     std::size_t const npos = static_cast<std::size_t>(-1);
     if (run.fightForwardWanted != npos && run.fightForwardWanted < run.plan->steps.size() && lead.alive)
