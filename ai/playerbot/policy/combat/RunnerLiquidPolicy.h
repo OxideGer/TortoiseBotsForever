@@ -92,12 +92,15 @@ namespace ai
     }
 
     // The nearest dry floor point around a bot that stands in a damaging liquid: rings of 3, 6, ... 21 yd, twelve points each, the first
-    // that has a floor within kDryExitBandYd of the bot's height and is out of the liquid at the floor and just above it.
-    // `floorAt(x, y, zHint)` answers the floor height (NaN: none). False: none found.
-    constexpr float kDryExitBandYd = 8.0f;
+    // that has a floor within kDryExitBandYd of the bot's height (a ledge above or a pit below is no way out: the route to it
+    // would run through more of the pool), is out of the liquid at the floor and just above it, and is in line of sight from the bot
+    // (a point behind a wall is reached by a route that may lead through the pool).
+    // `floorAt(x, y, zHint)` answers the floor height (NaN: none); `visible(x, y, z)` answers line of sight from the bot to a floor point.
+    // False: none found.
+    constexpr float kDryExitBandYd = 3.0f;
     constexpr float kDryExitSearchUpYd = 5.0f;
-    template <class Floor, class Damaging>
-    inline bool FindDryExitPoint(float ax, float ay, float az, Floor&& floorAt, Damaging&& damagingAt, float& x, float& y, float& z)
+    template <class Floor, class Damaging, class Visible>
+    inline bool FindDryExitPoint(float ax, float ay, float az, Floor&& floorAt, Damaging&& damagingAt, Visible&& visible, float& x, float& y, float& z)
     {
         constexpr float kPi = 3.14159265f;
         for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
@@ -111,11 +114,45 @@ namespace ai
                     continue;
                 if (damagingAt(px, py, h) || damagingAt(px, py, h + 0.5f))
                     continue;
+                if (!visible(px, py, h))
+                    continue;
                 x = px;
                 y = py;
                 z = h;
                 return true;
             }
         return false;
+    }
+
+    // The exit point of one bot, kept while it stays in the liquid: the ring search costs up to 84 floor reads and 168 liquid reads, so
+    // it is not redone on every tick. It is dropped when the bot is out of the liquid (the decision is no WalkOut), when the bot has
+    // reached it, when the move to it was refused, and after kDryExitCacheMs.
+    constexpr std::uint32_t kDryExitCacheMs = 5000;
+    constexpr float kDryExitReachedYd = 1.5f;
+    struct DryExitCache
+    {
+        bool valid = false;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        std::uint32_t setMs = 0;
+    };
+    inline void DryExitCacheDrop(DryExitCache& cache)
+    {
+        cache.valid = false;
+    }
+    inline void DryExitCacheSet(DryExitCache& cache, float x, float y, float z, std::uint32_t nowMs)
+    {
+        cache.valid = true;
+        cache.x = x;
+        cache.y = y;
+        cache.z = z;
+        cache.setMs = nowMs;
+    }
+    // The cached point, when it still holds for a bot at (ax, ay): not aged out (unsigned clock), not yet reached.
+    inline bool DryExitCacheUsable(DryExitCache const& cache, std::uint32_t nowMs, float ax, float ay)
+    {
+        if (!cache.valid || nowMs - cache.setMs >= kDryExitCacheMs)
+            return false;
+        float const dx = cache.x - ax, dy = cache.y - ay;
+        return std::sqrt(dx * dx + dy * dy) > kDryExitReachedYd;
     }
 }

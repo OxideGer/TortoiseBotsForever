@@ -46,6 +46,9 @@ namespace ai
         float noLosStartX = 0.0f;
         float noLosStartY = 0.0f;
         uint32 lastGiveUpMs = 0;
+
+        // #947: the dry exit point of a bot walking out of a damaging liquid, kept while it stays wet (RunnerLiquidPolicy.h).
+        ai::DryExitCache dryExit;
         uint32 giveUpsInARow = 0;
 
         // Second give-up clock, anchored on the bot's own position instead of the target's
@@ -219,7 +222,7 @@ namespace ai
                 if (!isFriend)
                 {
                     float exitX = 0.0f, exitY = 0.0f, exitZ = 0.0f;
-                    ai::RunnerChase const decision = ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ);
+                    ai::RunnerChase const decision = ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ, dryExit);
                     if (decision == ai::RunnerChase::WalkOut)
                     {
                         if (MoveTo(target->GetMapId(), exitX, exitY, exitZ, false, false, false, false, "move_reach"))
@@ -227,6 +230,7 @@ namespace ai
                             ai->TellDebug(GetMaster(), "Walking out of a damaging liquid", "debug move");
                             return true;
                         }
+                        ai::DryExitCacheDrop(dryExit);              // refused: search afresh next tick
                     }
                     if (decision != ai::RunnerChase::Chase)
                     {

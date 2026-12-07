@@ -6,6 +6,7 @@
 #include "FankrissSpawnTarget.h"
 #include "../actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/ViscidusActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "LeastHpTargetValue.h"
 #include "AttackersValue.h"
 #include "PossibleAttackTargetsValue.h"
@@ -549,6 +550,11 @@ namespace
             // A live unpulled pack by its way: no chase (the run's own flee guard, the same rule and the same read).
             if (runBound)
                 facts.besidePack = RunPackBlocksRunner(ai, bot, unit);
+            // #947 (liquid r2): a runner the reach action would not chase now (it stands in a damaging liquid, or the way to it
+            // enters one) is no pick: the reach action stops the bot at the edge and drops the order, and picking it again on
+            // the next tick would loop attack, stop, drop and never reach a mob that hits the healer. The same read as the reach
+            // action's (ai::RunnerChaseNow), asked only for a runner that passed every other test.
+            facts.chaseVetoed = ai::RunnerChaseNow(bot, unit) != ai::RunnerChase::Chase;
             if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||

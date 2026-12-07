@@ -67,24 +67,50 @@ int main()
     CHECK(DecideRunnerChase(true, 20, 0, 0, 5, 0, 0, Pool) == RunnerChase::Chase);
     std::cout << "  [PASS] the chase decision is judged every tick: stop at the edge, walk out of the liquid, nothing hidden\n";
 
-    // The way out of the liquid: the nearest dry floor point around a bot standing in the pool.
+    // The way out of the liquid: the nearest dry floor point around a bot standing in the pool, in line of sight, within about 3 yd of its floor.
     {
+        auto const seen = [](float, float, float) { return true; };
         float x = 0, y = 0, z = 0;
-        CHECK(ai::FindDryExitPoint(20, 0, 0, Floor, Pool, x, y, z));
+        CHECK(ai::FindDryExitPoint(20, 0, 0, Floor, Pool, seen, x, y, z));
         CHECK(!Pool(x, y, z));
         CHECK(std::sqrt((x - 20) * (x - 20) + y * y) <= 21.0f);
         CHECK(std::fabs(z) < 0.01f);
         // No floor anywhere: none found.
         auto const noFloor = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
-        CHECK(!ai::FindDryExitPoint(20, 0, 0, noFloor, Pool, x, y, z));
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, noFloor, Pool, seen, x, y, z));
         // A pool wider than the search: none found (the reach action then stops the bot instead).
         auto const everywhere = [](float, float, float) { return true; };
-        CHECK(!ai::FindDryExitPoint(20, 0, 0, Floor, everywhere, x, y, z));
-        // A floor far above or below is no way out.
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, Floor, everywhere, seen, x, y, z));
+        // A floor far above or below is no way out; so is a ledge 4 yd above (outside the 3 yd band), whose route runs on through the pool.
         auto const farFloor = [](float, float, float) { return 30.0f; };
-        CHECK(!ai::FindDryExitPoint(20, 0, 0, farFloor, Pool, x, y, z));
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, farFloor, Pool, seen, x, y, z));
+        auto const ledge = [](float, float, float) { return 4.0f; };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, ledge, Pool, seen, x, y, z));
+        auto const step = [](float, float, float) { return 2.5f; };
+        CHECK(ai::FindDryExitPoint(20, 0, 0, step, Pool, seen, x, y, z));
+        // A point out of the bot's line of sight (behind a wall) is skipped: with the near shore walled off, the first visible point is taken.
+        float firstX = 0, firstY = 0, firstZ = 0;
+        CHECK(ai::FindDryExitPoint(20, 0, 0, Floor, Pool, seen, firstX, firstY, firstZ));
+        auto const wallOnTheNearShore = [&](float px, float py, float) { return !(std::fabs(px - firstX) < 0.01f && std::fabs(py - firstY) < 0.01f); };
+        CHECK(ai::FindDryExitPoint(20, 0, 0, Floor, Pool, wallOnTheNearShore, x, y, z));
+        CHECK(std::fabs(x - firstX) > 0.01f || std::fabs(y - firstY) > 0.01f);
+        auto const walled = [](float, float, float) { return false; };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, Floor, Pool, walled, x, y, z));
     }
-    std::cout << "  [PASS] a dry exit point is found around a bot in the liquid\n";
+    // The exit point is kept while the bot stays wet: used until reached or aged out (5 s), dropped when refused or when the bot is dry.
+    {
+        ai::DryExitCache cache;
+        CHECK(!ai::DryExitCacheUsable(cache, 1000, 20, 0));                     // nothing cached
+        ai::DryExitCacheSet(cache, 10, 0, 0, 1000);
+        CHECK(ai::DryExitCacheUsable(cache, 1000, 20, 0));
+        CHECK(ai::DryExitCacheUsable(cache, 5999, 15, 0));                      // 4.999 s, still on its way
+        CHECK(!ai::DryExitCacheUsable(cache, 6000, 15, 0));                     // 5 s: searched afresh
+        CHECK(!ai::DryExitCacheUsable(cache, 2000, 10.5f, 0));                  // reached (within 1.5 yd)
+        CHECK(ai::DryExitCacheUsable(cache, 4294967295u, 15, 0) == false);      // clock wrapped: aged out, never a stale hit
+        ai::DryExitCacheDrop(cache);                                            // refused or dry
+        CHECK(!ai::DryExitCacheUsable(cache, 1000, 20, 0));
+    }
+    std::cout << "  [PASS] a dry exit point is found around a bot in the liquid (3 yd band, line of sight) and kept while it stays wet\n";
 
     // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is
     // still liquid; ABOVE_WATER only within a jump of the surface; nothing at status 0.

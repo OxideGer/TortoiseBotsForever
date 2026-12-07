@@ -240,6 +240,9 @@ namespace
 // liquid rule's level slack; the status BITS, as the host's liquid rule reads it) and the liquid is magma, dark water, or one whose type record names a damage spell: the liquids the
 // run's swim rule refuses (RunSwimWaterAt is the complement among the liquids present). Water, ocean and a cave pool stored as
 // slime without a damage spell are no damage.
+// Eye height for the exit point's line of sight, yards.
+static constexpr float kExitSightHeightYd = 1.5f;
+
 static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, float z)
 {
     // ONE terrain read: presence by the status bits (the core ORs OCEAN_FLOOR in near a pool's floor), then the liquid's own kind.
@@ -250,29 +253,57 @@ static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, fl
     return !RunSwimWaterOfData(data);
 }
 
-ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ)
+ai::RunnerChase ai::RunnerChaseNow(Player* bot, Unit* target)
 {
-    if (!runner || !bot || !target || !bot->GetMap())
-        return ai::RunnerChase::Chase;                      // the terrain is read for a runner only
+    if (!bot || !target || !bot->GetMap())
+        return ai::RunnerChase::Chase;
     TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
     if (!terrain)
         return ai::RunnerChase::Chase;
     auto const damagingAt = [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); };
-    ai::RunnerChase decision = ai::DecideRunnerChase(true, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+    return ai::DecideRunnerChase(true, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
         target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), damagingAt);
-    if (decision == ai::RunnerChase::WalkOut)
+}
+
+ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ,
+    ai::DryExitCache& cache)
+{
+    ai::RunnerChase decision = runner ? ai::RunnerChaseNow(bot, target) : ai::RunnerChase::Chase;   // the terrain is read for a runner only
+    if (decision != ai::RunnerChase::WalkOut)
     {
-        // The bot itself stands in the liquid: the nearest dry floor point around it (one with no dry point found stops it instead).
-        Map* const map = bot->GetMap();
-        auto const floorAt = [map](float x, float y, float zHint)
-        {
-            float const h = GetHeightCompat(map, x, y, zHint, true, 10.0f);
-            return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
-        };
-        if (!ai::FindDryExitPoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorAt, damagingAt,
-                exitX, exitY, exitZ))
-            decision = ai::RunnerChase::Stop;
+        ai::DryExitCacheDrop(cache);                        // out of the liquid (or no runner): the next wet spell searches afresh
+        return decision;
     }
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (ai::DryExitCacheUsable(cache, nowMs, bot->GetPositionX(), bot->GetPositionY()))
+    {
+        exitX = cache.x;
+        exitY = cache.y;
+        exitZ = cache.z;
+        return decision;
+    }
+    // The bot itself stands in the liquid: the nearest dry floor point around it, with line of sight from the bot (one with no
+    // dry point found stops it instead). Kept while the bot stays wet (ai::DryExitCache).
+    Map* const map = bot->GetMap();
+    TerrainInfo const* const terrain = map->GetTerrain();
+    auto const damagingAt = [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); };
+    auto const floorAt = [map](float x, float y, float zHint)
+    {
+        float const h = GetHeightCompat(map, x, y, zHint, true, 10.0f);
+        return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
+    };
+    float const eyeX = bot->GetPositionX(), eyeY = bot->GetPositionY(), eyeZ = bot->GetPositionZ() + kExitSightHeightYd;
+    auto const visible = [map, eyeX, eyeY, eyeZ](float x, float y, float z)
+    {
+        return MapLineOfSight(map, eyeX, eyeY, eyeZ, x, y, z + kExitSightHeightYd);
+    };
+    if (!ai::FindDryExitPoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorAt, damagingAt, visible,
+            exitX, exitY, exitZ))
+    {
+        ai::DryExitCacheDrop(cache);
+        return ai::RunnerChase::Stop;
+    }
+    ai::DryExitCacheSet(cache, exitX, exitY, exitZ, nowMs);
     return decision;
 }
 

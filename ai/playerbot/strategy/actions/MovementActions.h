@@ -57,7 +57,9 @@ namespace ai
     // edge of a damaging liquid (magma, dark water or a damage-spell liquid) the chase would enter, or WalkOut when the bot itself
     // stands in one (`exit*` then holds the nearest dry floor point; none found reads as Stop). Never remembered: judged every tick.
     // A target that is not a runner is not even read.
-    RunnerChase DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ);
+    // The decision alone (no exit point search): a runner a normal pick should skip is one this does not answer Chase for.
+    RunnerChase RunnerChaseNow(Player* bot, Unit* target);
+    RunnerChase DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ, DryExitCache& cache);
 
     class MovementAction : public Action
     {

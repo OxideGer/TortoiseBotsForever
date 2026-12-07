@@ -71,7 +71,7 @@ class Flee947WiringTest(unittest.TestCase):
 
     def test_runner_is_not_chased_into_a_damaging_liquid(self):
         # mara-10: the tank chased two fleeing units into a damaging pool; the chase stops at the liquid's edge.
-        veto = REACH.index("ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ)")
+        veto = REACH.index("ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ, dryExit)")
         block = REACH[veto - 300:veto + 1400]
         self.assertNotIn("unreachable targets", block)                      # nothing is remembered: judged afresh every tick
         self.assertIn("ai::RunnerChase::WalkOut", block)                    # a bot in the liquid walks out, it does not stop there
@@ -85,8 +85,29 @@ class Flee947WiringTest(unittest.TestCase):
         chase = body(MOVEMENT, "ai::RunnerChase ai::DecideRunnerChaseAt(", "\n}\n")
         self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", chase)
         self.assertIn("ai::FindDryExitPoint(", chase)
-        self.assertIn("ai::DecideRunnerChase(true,", chase)                 # the one pure decision (tools/test_runner_liquid_policy.cpp)
+        self.assertIn("MapLineOfSight(map, eyeX, eyeY, eyeZ, x, y, z + kExitSightHeightYd)", chase)   # line of sight from the bot to the exit
+        # the exit point is kept while the bot stays wet: used when usable, set on a search, dropped when dry or none found
+        self.assertIn("ai::DryExitCacheUsable(cache, nowMs,", chase)
+        self.assertIn("ai::DryExitCacheSet(cache,", chase)
+        self.assertIn("ai::DryExitCacheDrop(cache)", chase)
+        self.assertIn("ai::RunnerChase ai::RunnerChaseNow(", MOVEMENT)                      # the decision alone, for the pick
+        self.assertIn("ai::DryExitCacheDrop(dryExit);", REACH)                               # a refused walk-out searches afresh
+        self.assertIn("ai::DryExitCache dryExit;", REACH)                                    # one cache per bot (the action is per bot)
+        now = body(MOVEMENT, "ai::RunnerChase ai::RunnerChaseNow(", "\n}\n")
+        self.assertIn("ai::DecideRunnerChase(true,", now)                   # the one pure decision (tools/test_runner_liquid_policy.cpp)
+        self.assertNotIn("LookAhead", now)
         self.assertNotIn("LookAhead", chase)                                # nothing past the runner is read
+
+    def test_the_runner_pick_skips_a_vetoed_runner(self):
+        # liquid r2: FinishRunnerTarget picked the runner at the pool's edge every tick, the reach action stopped the bot and dropped the
+        # target, and the next pick took it again: attack, stop, drop, and a mob on the healer was never picked.
+        dps = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
+        finish = dps[dps.index("Unit* FinishRunnerTarget("):]
+        finish = finish[:finish.index("\n    }\n}")]
+        self.assertIn("facts.chaseVetoed = ai::RunnerChaseNow(bot, unit) != ai::RunnerChase::Chase;", finish)
+        self.assertLess(finish.index("facts.chaseVetoed"), finish.index("ai::ShouldFinishRunner(facts, chaser)"))
+        policy = (ROOT / "ai/playerbot/policy/combat/RunnerFinishPolicy.h").read_text()
+        self.assertIn("mob.chaseVetoed", policy[policy.index("inline bool ShouldFinishRunner("):])
 
     def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
         # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the
