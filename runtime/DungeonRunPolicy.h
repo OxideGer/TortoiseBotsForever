@@ -6979,6 +6979,9 @@ inline void UpdateStraggle(Run& r, const Facts& f, std::uint32_t dt)
 // lead bot by the server's path (WalkOrder: it holds there, its follow no longer walks it off); kStragglerSummonMs
 // after that walk and still out, it is summoned to the lead bot (`cmd summon`, the gather's own summon). True when
 // an order goes out (the note says which).
+// Defined with the far bring (below ReadFarBot): a far bring from an unreachable summon that is held at dispatch.
+inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name);
+
 inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
 {
     if (!order.empty() || !GatherWaiting(r) || !f.leadAlive || f.anyInCombat || LeadInOtherPart(r, f))
@@ -6988,8 +6991,9 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
     {
         auto const it = r.straggle.find(m.name);
         if (it == r.straggle.end() || m.inCombat || m.attackers || m.frozen || !OutOfGather(m) ||
-            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name) || r.farBringDue.count(m.name))
-            continue; // a member the far bring teleports (#968) gets no walk over its bring
+            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name) ||
+            (r.farBringDue.count(m.name) && !UnreachableBringHeld(r, f, m.name)))
+            continue; // a member the far bring teleports (#968) gets no walk over its bring; a held bring teleports nobody (#1031)
         bool const due = (it->second.rung == 0 && it->second.outMs >= kStragglerWalkMs) ||
             (it->second.rung == 1 && it->second.rungMs >= kStragglerSummonMs);
         if (due && (!pick || m.yd > pick->yd))
@@ -7554,7 +7558,7 @@ inline std::string FarBotText(const Facts& f)
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
     return r.farBringUnreachable.count(name) &&
-        (f.raid.on || !f.players.empty() || r.leadOtherPart || ReadFarBot(f).leadStray);
+        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray);
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -11259,8 +11263,8 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded lead
         // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
         // recovery owns that summon). Without the facts at hand nothing is handed over.
-        if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && !facts->raid.on &&
-            !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
+        if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && facts->unreadMemberSlots == 0 &&
+            !facts->raid.on && !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
         {
             r.farBringDue.insert(name);
             r.farBringUnreachable.insert(name);

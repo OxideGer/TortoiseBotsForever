@@ -30009,6 +30009,68 @@ static void TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid()
     CHECK(q.farBringDue.count("Rdmag") == 1);
 }
 
+// Issue #1031 (review of #1039): a held unreachable bring must not keep the regroup waiting for ever. The early regroup summon is refused,
+// the bring is queued, then the party stands together away from the lead bot: the bring is held, the straggler ladder takes the members
+// over (a held bring teleports nobody), and past the ceilings the regroup pauses naming the lead bot.
+static void TestHeldUnreachableBringDoesNotHoldTheRegroupForEver()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    BeginRegroup(r);
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdmag", 50.0f, 6.0f), spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f)};
+    stray.maxMemberYd = 52.0f;
+    stray.units = {Unit(7, 7347, 50)};
+    for (int i = 0; i < 3000 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, stray);
+        CHECK(order != "bring Rdmag");
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(r, order, "unreachable: no path", &stray);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the party did not gather within") != std::string::npos);
+    CHECK(r.note.find("the lead bot is ") != std::string::npos);
+}
+
+// ... an unread party slot (a real player loading or offline) is no bot-only proof: no bring is queued, and a queued one is held.
+static void TestUnreadMemberSlotHoldsTheUnreachableBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    Run r = Start(&p);
+    r.step = 1;
+    Facts unread = lone;
+    unread.unreadMemberSlots = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &unread);
+    CHECK(r.farBringDue.empty());
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
+    CHECK(UnreachableBringHeld(r, unread, "Rdmag"));
+}
+
 // ... and checked again when the teleport comes due: armed with the lead bot near the party, then the lead bot becomes the outlier
 // (the party clusters away from it) before the bring is sent: it is held, the lead bot's walk goes instead, and the ceiling does
 // not wait for a teleport that is not coming.
@@ -60145,6 +60207,8 @@ int main()
     TestGatherPauseNamesTheFarBotAndWhere();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
+    TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
+    TestUnreadMemberSlotHoldsTheUnreachableBring();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestStrayLeadWithAnOutlierHoldsTheBring();
     TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint();
