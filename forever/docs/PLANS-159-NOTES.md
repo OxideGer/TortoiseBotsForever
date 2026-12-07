@@ -354,3 +354,5 @@ Battle Axe 7958, InventoryType 17), so the tank had no shield. Now: level 18 off
 warrior off_hand that is not InventoryType 14, and its lists gained what they missed (shields as prot armour, the one-hand
 axe as a warrior weapon). Run on both files: 0 failures (dev's files: exactly the 2 two-handed off hands). The armory pickle
 it reads was not on this PC: a stand-in was built from 70959 ItemSparse.db2 + Item.db2 and the TDB hotfix item rows.
+
+Every plan fix runs plan_clearance.clearance_errors on its legs (forever/tools/plan_clearance.py: walks 15 yd and stands 25 yd off every living pack and patrol lane, in plan order; how to call it is in its docstring; test: forever/tools/test_plan_clearance.py).
