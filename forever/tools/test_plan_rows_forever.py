@@ -1629,12 +1629,16 @@ MARAUDON_LEG2_LIVE13 = '2026_12_08_01_tortoisebots_plan_maraudon_orange_leg2_liv
 MARAUDON_LEG2_LIVE14 = '2026_12_08_02_tortoisebots_plan_maraudon_orange_leg2_live14.sql'
 MARAUDON_LEG2_LIVE15 = '2026_12_08_03_tortoisebots_plan_maraudon_orange_leg2_live15.sql'
 MARAUDON_LEG2_REVIEW18 = '2026_12_08_04_tortoisebots_plan_maraudon_orange_leg2_review18.sql'
+MARAUDON_LEG2_LIVE17 = '2026_12_08_05_tortoisebots_plan_maraudon_orange_leg2_live17.sql'
 # Live run 14: the slimes ramp (five slimes, one formation) as a stand pull from the upper floor, the stand within a tank's shot
 # of the nearest slime and clear of the Cavern Shambler below the ramp.
 SLIMES_RAMP_SHOT = 30.0
 SLIMES_RAMP_MIN = 22.0
 SLIMES_RAMP_SHAMBLER = (804.2, -200.6, -77.1)
 SLIMES_RAMP_SHAMBLER_CLEAR = 35.0
+# Live run 17: the stand keeps this far from the lower slime pair's lap (800543360; it was 22.8 yd, 12 yd lower).
+SLIMES_RAMP_LOWER_LAP = 800543360
+SLIMES_RAMP_LOWER_CLEAR = 25.0
 # Live run 14 started at leg 2 and its arrival woke leg 1's groups 8 and 9: every live pack within this of leg 2's first point is a
 # pack of a leg 0/1 pull row (a run from step 0 has killed it by then; a start at leg 2 has not).
 LEG2_START_CLEAR_YD = 30.0
@@ -2259,6 +2263,11 @@ def _maraudon_slimes_ramp_errors(steps, units):
         errors.append(f'the slimes ramp stand is {min(d):.1f} yd from the nearest slime (want {SLIMES_RAMP_MIN}-{SLIMES_RAMP_SHOT})')
     if math.dist(pos(st), SLIMES_RAMP_SHAMBLER) < SLIMES_RAMP_SHAMBLER_CLEAR:
         errors.append('the slimes ramp stand is too close to the Cavern Shambler below the ramp')
+    _, paths = P.read_spawns(349)
+    lap = paths.get(SLIMES_RAMP_LOWER_LAP, [])
+    if lap and min(math.dist(pos(st), n) for n in lap) < SLIMES_RAMP_LOWER_CLEAR:
+        errors.append(f'the slimes ramp stand is {min(math.dist(pos(st), n) for n in lap):.1f} yd from the lower slime pair\'s lap '
+                      f'(want {SLIMES_RAMP_LOWER_CLEAR:.0f} or more)')
     return errors
 
 
@@ -2471,7 +2480,10 @@ def test_maraudon_orange_vines_fix():
     rev18 = os.path.join(world, MARAUDON_LEG2_REVIEW18)
     if not os.path.exists(rev18):
         errors.append(f'{MARAUDON_LEG2_REVIEW18} is gone')
-    extra = [f for f in (larva, leg0fix, first, live11, live13, live14, live15, rev18) if os.path.exists(f)]
+    live17 = os.path.join(world, MARAUDON_LEG2_LIVE17)
+    if not os.path.exists(live17):
+        errors.append(f'{MARAUDON_LEG2_LIVE17} is gone')
+    extra = [f for f in (larva, leg0fix, first, live11, live13, live14, live15, rev18, live17) if os.path.exists(f)]
     steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
@@ -2603,7 +2615,7 @@ def test_maraudon_orange_vines_fix():
             errors.append('the larva migration changed a row of another leg')
     # The leg 0 live-run-9 migration (2026_12_06_05) and the larva-first one (2026_12_07_01): leg 0 rows only, idempotent, each count
     # header the plan replayed through it, the other legs as before.
-    chain = [larva, leg0fix, first, live11, live13, live14, live15, rev18]
+    chain = [larva, leg0fix, first, live11, live13, live14, live15, rev18, live17]
     if all(os.path.exists(f) for f in chain):
         prev_steps = steps4
         for i, mig in enumerate(chain[1:], start=1):
@@ -2611,7 +2623,7 @@ def test_maraudon_orange_vines_fix():
             st_i, un_i, lg_i = _replay_maraudon_orange(upto)
             code_i = re.sub(r'^--.*$', '', open(mig, encoding='utf-8').read(), flags=re.M)
             name_i = os.path.basename(mig)
-            leg_i = '2' if mig in (live11, live13, live14, live15, rev18) else '0'
+            leg_i = '2' if mig in (live11, live13, live14, live15, rev18, live17) else '0'
             if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', leg_i)} or \
                     re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code_i):
                 errors.append(f'{name_i} writes other rows than maraudon_orange leg {leg_i}')

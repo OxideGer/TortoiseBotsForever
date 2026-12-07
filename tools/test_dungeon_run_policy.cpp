@@ -32526,6 +32526,76 @@ static void TestGuardChaseHoldsTheWaitUntilItsTimeout()
         got = Tick(r, f, 500);
     CHECK(got == "follow" && r.step == 0);     // the wait's time is up: the chase is withdrawn
     CHECK(r.guardChaseBack && r.guardChaseGuid == 0);
+    // Round 21 (review): the same runner, still running with a clear read, gets no second order after the timeout.
+    for (int i = 0; i < 6; ++i)
+        CHECK(Tick(r, f, 500) != "attack 119"); // BEFORE: "attack 119" on the next tick
+    CHECK(r.guardChaseGuid == 0);
+}
+
+// #946 round 21 (review): an out-of-combat guard chase stopped by a safety veto (a pack by its way, or a read that stops
+// answering) is over: the walk back is owed, the wait counts again, and the same flight gets no second order.
+static void TestGuardChaseVetoEndsTheChase()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    for (int veto = 0; veto < 2; ++veto)
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        UnitFact larva = Larva(45.0f);
+        f.units = {larva};
+        f.engagedRead = true;
+        f.engagedUnits = {larva};
+        f.anyInCombat = false;
+        f.fleeReadGuid = 0x77;
+        std::string o;
+        for (int i = 0; i < 3 && o != "attack 119"; ++i)
+            o = Tick(r, f, 500);
+        CHECK(o == "attack 119" && r.guardChaseGuid == 0x77);
+        if (veto == 0)
+        {
+            StandPackReach pack;               // a live pack by the runner's way now
+            pack.guid = 904;
+            pack.entry = 12218;
+            pack.x = 52.0f;
+            pack.reachYd = 9.0f;
+            f.fleeReach = {pack};
+        }
+        else
+            f.fleeReadGuid = 0;                // the read stops answering
+        std::string got;
+        for (int i = 0; i < 8 && got != "follow"; ++i)
+            got = Tick(r, f, 500);
+        CHECK(got == "follow");
+        CHECK(r.guardChaseGuid == 0 && r.guardChaseBack);   // BEFORE: the guid stayed and no walk back was owed
+        for (int i = 0; i < 4; ++i)
+            CHECK(Tick(r, f, 500) != "attack 119");
+        CHECK(!Has(r.note, "chasing the wait's guard"));
+    }
 }
 
 // #946 round 12 (d).
@@ -59735,6 +59805,7 @@ int main()
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();
     TestGuardChaseHoldsTheWaitUntilItsTimeout();
+    TestGuardChaseVetoEndsTheChase();
     TestGuardChaseWalksBackToItsStart();
     TestGuardChaseStopsAtAPackBesideTheLine();
     TestGuardChaseReadsAlongTheWholeLine();
