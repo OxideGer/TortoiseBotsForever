@@ -1974,6 +1974,33 @@ int main(int argc, char** argv)
         else
             std::printf("a released member counts as a ghost of the dead: ok\n");
     }
+    // ---- #968 r2: the party's resurrector is a known spell, not a class (RunRezzerCounts, RollUpParty's Facts::rezzer)
+    {
+        bool ok = !fx::RunRezzerCounts(false, false, true)   // a paladin or shaman under 12: no Redemption / Ancestral Spirit yet
+            && fx::RunRezzerCounts(true, false, false)      // a priest who knows Resurrection
+            && fx::RunRezzerCounts(false, true, true)       // a druid with a Rebirth ready under the rez hold
+            && !fx::RunRezzerCounts(false, true, false);    // ... but not without the rez hold
+        Facts f;
+        std::vector<fx::PartyEntry> party(2);
+        party[0].name = "A"; party[0].present = true; party[0].alive = true; party[0].isLead = true; party[0].fact.name = "A";
+        party[1].name = "P"; party[1].present = true; party[1].alive = true; party[1].fact.name = "P";
+        party[1].canResurrect = fx::RunRezzerCounts(false, false, true);
+        fx::RollUpParty(f, party);
+        ok = ok && !f.rezzer;
+        Facts g;
+        party[1].canResurrect = fx::RunRezzerCounts(false, true, true);
+        fx::RollUpParty(g, party);
+        ok = ok && g.rezzer && g.rezzerAlive;
+        // #968 r5: a resurrector in combat is no quiet rezzer but is alive (Facts::rezzerAlive, NearWipeLeadLost).
+        Facts h;
+        party[1].inCombat = true;
+        fx::RollUpParty(h, party);
+        ok = ok && !h.rezzer && h.rezzerAlive;
+        if (!ok)
+            fail("resurrector by known spell");
+        else
+            std::printf("a resurrector counts by its known spell (Rebirth under the rez hold): ok\n");
+    }
     std::printf("%s\n", failures ? "RESULT: FAIL" : "RESULT: PASS");
     return failures ? 1 : 0;
 }

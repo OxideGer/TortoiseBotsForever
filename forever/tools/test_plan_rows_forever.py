@@ -619,6 +619,101 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
     return problems
 
 
+def cathedral_route_problems(path):
+    """The Cathedral plan's way in (#959): no pack of a later leg may stand where leg 0's route walks.
+
+    The run's wipe return treats a pull or boss step the party has not reached yet as holding every point within its
+    radius plus 10 yd on its floor (DungeonRunPolicy.h PackFootprintAt, kPackClearanceYd = 10, kAggroFloorDz = 12), and a
+    Cathedral elite wakes from about 20 yd. A pack still ahead of a leg-0 move point (a later leg-0 pull, any later leg)
+    with a unit within 25 yd of it, or with a footprint over it, joins the fight on the way in and holds every point the
+    party can be returned to (live run
+    smcath-dev-2: 11 deaths at steps 19, 20 and 22, then `wipe return refused: every recent point is held by hostiles`)."""
+    problems = []
+    T = read_plan(path)
+    steps = [dict(s) for s in T['ai_dungeon_step'][1]]
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    dz = 12.0   # kAggroFloorDz
+    steps.sort(key=lambda s: (int(s['leg']), int(s['seq'])))
+    for k, p in enumerate(steps):
+        # (leg 0 seq 0 is the instance entrance, where the plan's first pack stands: its pull is the run's first step.)
+        if int(p['leg']) != 0 or p['kind'] != 'move' or int(p['seq']) == 0:
+            continue
+        # every pack the run has not pulled yet when the party stands on this walk point: the later steps of leg 0 and all later legs
+        for s in steps[k + 1:]:
+            if s['kind'] not in ('pull', 'boss'):
+                continue
+            where = f"leg {s['leg']} seq {s['seq']} ({s['entries'] or s['entry']}) from the leg-0 walk point {int(p['seq'])}"
+            if abs(float(s['z']) - float(p['z'])) <= dz and math.dist(pos(s), pos(p)) <= float(s['radius']) + 10.0:
+                problems.append(f"{where}: its footprint covers the point")
+                continue
+            near = min((math.dist(pos(u), pos(p)) for u in by_step.get((int(s['leg']), int(s['seq'])), [])
+                        if abs(float(u['z']) - float(p['z'])) <= dz), default=999.0)
+            if near <= 25.0:
+                problems.append(f"{where}: a unit stands {near:.1f} yd from it")
+    return problems
+
+
+def test_cathedral_clears_its_way_in(shipped_files, work):
+    """The shipped Cathedral plan clears the packs its leg-0 route passes (cathedral_route_problems), each one by its own
+    pull row before the first walk point that has it in reach (same stand, radius and entries as the leg-1 row it came from,
+    its unit rows moved with it, the leg-1 row gone); the exporter without the fix leaves the problem (the check bites), and the fix runs once."""
+    path = shipped_files.get('scarlet_cathedral')
+    if not path:
+        return ['scarlet_cathedral: no shipped file']
+    problems = [f'scarlet_cathedral: {p}' for p in cathedral_route_problems(path[0])]
+    T = read_plan(path[0])
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    leg0 = sorted((s for k, s in steps.items() if k[0] == 0), key=lambda s: int(s['seq']))
+    pulls = [s for s in leg0 if str(s['comment']).startswith('cleared on the way in: leg 1 ')]
+    if len(pulls) != 17:
+        problems.append(f'scarlet_cathedral: {len(pulls)} packs are cleared on the way in, not 17')
+    for s in pulls:
+        i = leg0.index(s)
+        nxt = next((t for t in leg0[i:] if t['kind'] == 'move'), None)
+        mine = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, int(s['seq']))]
+        if nxt is None or not mine:
+            problems.append(f"scarlet_cathedral: {s['comment']} has no walk point after it or no unit rows")
+    hold = [s for k, s in steps.items() if k[0] == 1 and s['kind'] == 'hold']
+    if not hold or hold[0]['entries'] != '3976,3977':
+        problems.append('scarlet_cathedral: the leg-1 event hold changed')
+
+    # The same export without the fix has the problem the check names, so the check is not vacuous.
+    source, src_text = FROM_STEPS['scarlet_cathedral']
+    out = os.path.join(work, 'cathedral_nofix.sql')
+    saved_fixes, saved_argv = dict(P.FROM_STEPS_FIXES), sys.argv
+    P.FROM_STEPS_FIXES.clear()
+    stderr, sys.stderr = sys.stderr, open(os.devnull, 'w')
+    try:
+        sys.argv = ['plan_rows_forever.py', '--from-steps', '--plan', 'scarlet_cathedral', '--sql', os.path.join(REPO, source),
+                    '--source', src_text, '--out', out]
+        P.main()
+    finally:
+        sys.stderr.close()
+        sys.stderr = stderr
+        sys.argv = saved_argv
+        P.FROM_STEPS_FIXES.update(saved_fixes)
+    before = cathedral_route_problems(out)
+    if len(before) < 17:
+        problems.append(f'scarlet_cathedral: the unfixed export has only {len(before)} route problems (the check is blind)')
+
+    # The fix is idempotent.
+    T2 = read_plan(path[0])
+    st = [dict(s) for s in T2['ai_dungeon_step'][1]]
+    un = [dict(u) for u in T2.get('ai_dungeon_step_unit', (None, []))[1]]
+    key = lambda rows, c: sorted(tuple(str(r[k]) for k in c) for r in rows)
+    scols, ucols = ('leg', 'seq', 'kind', 'x', 'y', 'comment', 'entries'), ('leg', 'seq', 'idx', 'entry', 'x', 'y')
+    a, b, log = key(st, scols), key(un, ucols), []
+    P.fix_scarlet_cathedral(st, un, log)
+    if key(st, scols) != a or key(un, ucols) != b or not any('already pulls' in l for l in log):
+        problems.append('scarlet_cathedral: the fix runs twice and changes the plan again')
+    return problems
+
+
 def test_blackfathom_entry_walk(shipped_files, work):
     """The BFD plan starts at the instance entrance and walks in.
 
@@ -3123,6 +3218,11 @@ def main():
         bad += bool(problems)
         problems = test_blackfathom_entry_walk(files, work)
         print('blackfathom entry walk:', 'PASS' if not problems else 'FAIL')
+        for problem in problems:
+            print('   ', problem)
+        bad += bool(problems)
+        problems = test_cathedral_clears_its_way_in(files, work)
+        print('cathedral way in:', 'PASS' if not problems else 'FAIL')
         for problem in problems:
             print('   ', problem)
         bad += bool(problems)
