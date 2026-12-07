@@ -2979,6 +2979,1081 @@ static void TestDryFarPullKeepsTheHop()
     CHECK(r.hopWalk && r.hopX == 40.0f);
 }
 
+// Blackfathom Deeps boss row (Old Serra'kis, #975): the boss's wet point lies 158 yd off, past one move's reach, and the
+// navmesh hops get no nearer (the shore). With the swim mode on and the row flagged deep water, the hop cap swims to the
+// point (the glue's too-far legs carry the way) instead of asking for a dry stand and pausing 'not reachable from this
+// floor'; a boss row without the flag is refused as before, and so is a flagged one whose point is not swimming water.
+static void TestFarSwimFlaggedBossSwimsPastTheHopCap()
+{
+    auto drive = [](std::uint32_t flags, bool swimWater, Run& r, std::string& swumOrder)
+    {
+        PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+        b.flags = flags;
+        static DungeonPlan plan;
+        plan.steps = {b};
+        r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.moveReachYd = 150.0f;
+        f.swim = true;
+        f.pointLiquid = [](float, float, float) { return true; };
+        f.pointSwimWater = [swimWater](float, float, float) { return swimWater; };
+        // Hops along the shore: each ends 40 yd to the side, no nearer the boss (and past one move's reach), and the lead
+        // bot is back at the pool exit for the next.
+        for (int i = 0; i < 100 && r.state == State::Running && swumOrder.empty(); ++i)
+        {
+            f.approachX = 0;
+            f.approachY = 40;
+            f.leadY = 0;
+            if (Tick(r, f) == "move 158.0 0.0 -10.0")
+                swumOrder = "move 158.0 0.0 -10.0";
+            if (r.approachStandWanted)
+                ApproachStandFound(r, f, false, 0, 0, 0); // the glue's search: no dry stand
+            if (swumOrder.empty() && r.state == State::Running)
+            {
+                f.leadY = 40;
+                Tick(r, f);
+            }
+        }
+    };
+    // Within one move's reach the flagged boss row swims at once (the flag was inert for a boss row before).
+    {
+        DungeonPlan near;
+        PlanStep b = Step(PlanStepKind::Boss, 100, 0, -10);
+        b.flags = ai::kPlanFlagSwimOk;
+        near.steps = {b};
+        Run n = Start(&near);
+        n.restDue = false;
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 40;
+        f.moveReachYd = 150.0f;
+        f.swim = true;
+        f.pointLiquid = [](float, float, float) { return true; };
+        f.pointSwimWater = [](float, float, float) { return true; };
+        CHECK(Tick(n, f) == "move 100.0 0.0 -10.0");
+        CHECK(n.swimWalkStep == n.step);
+        // The tick the boss comes in sight ends the swim walk, saying "boss" (L1: the pack's note was used for it).
+        f.seen = true;
+        f.leadX = 45;
+        f.leadZ = -10;
+        CHECK(Tick(n, f) == "move 45.0 0.0 -10.0");
+        CHECK(n.note.find("the boss is in sight") == 0 && n.swimWalkStep != n.step);
+    }
+    Run r;
+    std::string swum;
+    drive(ai::kPlanFlagSwimOk, true, r, swum);
+    CHECK(swum == "move 158.0 0.0 -10.0");
+    CHECK(r.state == State::Running && r.swimWalkStep == r.step && r.phase == Phase::Walk);
+    CHECK(!r.approachStandWanted);
+    // No flag: the old way, the stand search finds none and the boss row pauses.
+    Run dry;
+    std::string none;
+    drive(0, true, dry, none);
+    CHECK(none.empty() && dry.state == State::Paused);
+    CHECK(dry.note.find("the boss at 158.0 0.0 -10.0 is not reachable from this floor") != std::string::npos);
+    // Flagged, but the point's liquid is one a bot may not swim (lava, dark water): refused as before.
+    Run lava;
+    std::string no;
+    drive(ai::kPlanFlagSwimOk, false, lava, no);
+    CHECK(no.empty() && lava.state == State::Paused);
+    CHECK(lava.note.find("the boss at 158.0 0.0 -10.0 is not reachable from this floor") != std::string::npos);
+}
+
+// The glue's answer to a refused far move as TbRun.cpp's TakeTooFarLeg and the refusal path give it: a leg of the way (the
+// path's, the far swim walk's straight leg over the water, the plan's) goes out when the executor accepts it (`legAccepted`),
+// a refused swim leg is not cut again, and with no leg the refusal reaches OrderRefused. True: a leg went out.
+static bool GlueFarMove(Run& r, const Facts& f, const std::string& order, float* lx = nullptr, float* ly = nullptr,
+    bool legAccepted = true, const std::vector<PathPoint>& path0 = {})
+{
+    std::string const tooFar = "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+        "Move in shorter legs.";
+    std::string legNote;
+    if (TooFarLegWanted(r, order, tooFar))
+    {
+        bool swimTried = false;
+        std::vector<PathPoint> path = path0; // the navmesh path to the point (empty: none usable)
+        for (int attempt = 0; attempt < 3; ++attempt)
+        {
+            float x = 0, y = 0, z = 0;
+            bool plan = false, swimLeg = false;
+            if (!TooFarLegPick(r, f, path, {}, TooFarLegMaxYd(150.0f), x, y, z, plan, &swimLeg, swimTried))
+                break;
+            if (TooFarLegRepeats(r, x, y, z))
+            {
+                legNote = TooFarLegRepeatNote(r, x, y, z);
+                if (!swimLeg && !SwimLegWalk(r, f))
+                    break;
+                if (!swimLeg)
+                    path.clear();
+                swimTried = true;
+                continue;
+            }
+            if (TooFarLegTaken(r, f, x, y, z, legAccepted, "refused", plan, swimLeg))
+            {
+                if (lx)
+                    *lx = x;
+                if (ly)
+                    *ly = y;
+                return true;
+            }
+            if (plan && !swimLeg)
+                break;
+            swimTried = swimTried || swimLeg;
+            if (!swimLeg)
+                path.clear();
+        }
+    }
+    OrderRefused(r, order, tooFar + legNote, &f);
+    return false;
+}
+
+// Drives the hop loop of a far wet row (hops along the shore get no nearer, the lead bot is back at the pool exit each time)
+// to the tick the swim walk goes out, answering the stand search with none. Returns the order of that tick ("" when the
+// run paused or asked for a stand first).
+static std::string FarWetHopsToTheCap(Run& r, Facts& f)
+{
+    for (int i = 0; i < 100 && r.state == State::Running; ++i)
+    {
+        f.approachX = f.leadX;
+        f.approachY = f.leadY + 40;
+        std::string const o = Tick(r, f);
+        if (o == "move 158.0 0.0 -10.0")
+            return o;
+        if (r.approachStandWanted)
+            return "";
+        Facts moved = f;
+        moved.leadY = f.leadY + 40;
+        Tick(r, moved);
+    }
+    return "";
+}
+
+static Facts FarWetFacts()
+{
+    Facts f = Party(0);
+    f.seen = false;
+    f.approachKnown = true;
+    f.moveReachYd = 150.0f;
+    f.swim = true;
+    f.leadInWater = true; // the lead bot floats on the pool
+    f.pointLiquid = [](float, float, float) { return true; };
+    f.pointSwimWater = [](float, float, float) { return true; };
+    return f;
+}
+
+// #975 round 2 (M1): the glue's answer is fed back. The far swim order is refused too-far; the leg is a straight leg of
+// at most 120 yd over the water (the navmesh gives no path to the wet point and the plan has no earlier dry point), the
+// swim goes on from the leg, and the run neither pauses nor asks for a stand.
+static void TestFarSwimBossTakesStraightSwimLegs()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(r.state == State::Running && r.legOn && r.walkLegs == 1 && !r.approachStandWanted);
+    CHECK(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, lx, ly, -10.0f) <= 120.5f && lx > 100.0f);
+    // The leg walked: the boss point is within reach now and the swim walk goes straight on to it.
+    f.leadX = lx;
+    f.leadY = ly;
+    f.leadZ = r.legZ;
+    CHECK(Tick(r, f) == order && r.state == State::Running && !r.legOn);
+    // A leg point that is no swimming water is no leg: the next fraction of the line (here only the last quarter is wet).
+    Run q = Start(&plan);
+    q.restDue = false;
+    Facts g = FarWetFacts();
+    g.pointSwimWater = [](float x, float, float) { return x < 45.0f || x > 150.0f; };
+    CHECK(FarWetHopsToTheCap(q, g) == order);
+    float qx = 0, qy = 0;
+    CHECK(GlueFarMove(q, g, order, &qx, &qy) && qx > 29.0f && qx < 45.0f);
+}
+
+// H2: a refused far swim (no leg can be cut, or the executor refuses the leg) falls back to the old path, never the pause:
+// the stand search, then the pause only when it finds none; the step swims once, so a resume hops, then goes to the stand
+// search at once instead of swimming again.
+static void TestFarSwimRefusedFallsBackToTheStandSearch()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    for (bool legAccepted : {false, true})
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = FarWetFacts();
+        if (legAccepted)
+            f.pointSwimWater = [](float, float, float) { return false; }; // no wet leg point: no leg at all
+        std::string order;
+        if (!legAccepted)
+            order = FarWetHopsToTheCap(r, f);
+        else
+        {
+            Facts wet = FarWetFacts();
+            order = FarWetHopsToTheCap(r, wet);
+        }
+        CHECK(order == "move 158.0 0.0 -10.0");
+        CHECK(!GlueFarMove(r, f, order, nullptr, nullptr, legAccepted));
+        CHECK(r.state == State::Running && r.approachStandWanted && r.approachStand == 1);
+        CHECK(r.note.find("the swim to the boss's point 158.0 0.0 -10.0 was refused") != std::string::npos);
+        ApproachStandFound(r, f, false, 0, 0, 0);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("the boss at 158.0 0.0 -10.0 is not reachable from this floor") != std::string::npos);
+        // A resume: the hops again, then the stand search at once, no second swim.
+        CHECK(Resume(r));
+        Facts wet = FarWetFacts();
+        for (int i = 0; i < 100 && r.state == State::Running && !r.approachStandWanted; ++i)
+        {
+            wet.approachX = 0;
+            wet.approachY = 40;
+            CHECK(Tick(r, wet) != "move 158.0 0.0 -10.0");
+            wet.leadY = 40;
+            CHECK(Tick(r, wet) != "move 158.0 0.0 -10.0");
+            wet.leadY = 0;
+        }
+        CHECK(r.approachStandWanted);
+        // The resume's search finds none: the hops start again and end in the pause, never in a second swim.
+        ApproachStandFound(r, wet, false, 0, 0, 0);
+        for (int i = 0; i < 100 && r.state == State::Running; ++i)
+        {
+            wet.approachX = 0;
+            wet.approachY = 40;
+            wet.leadY = 0;
+            CHECK(Tick(r, wet) != "move 158.0 0.0 -10.0");
+            if (r.approachStandWanted)
+                ApproachStandFound(r, wet, false, 0, 0, 0);
+            wet.leadY = 40;
+            CHECK(Tick(r, wet) != "move 158.0 0.0 -10.0");
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("8 approach hops did not bring the party within 60.0 yd of the boss") == 0);
+    }
+}
+
+// M2: a flagged far Pull row swims first too, and when the swim is refused it takes the stand search and then the pull's own
+// stand skip (the old path), not the pause.
+static void TestFarSwimPullRowFallsBackToStandSearchAndSkip()
+{
+    DungeonPlan plan;
+    PlanStep p = PullStep(158, {7}, ai::kPlanFlagSwimOk | ai::kPlanFlagNoDefer);
+    p.z = -10;
+    plan.steps = {p};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    CHECK(r.swimWalkStep == r.step && !r.approachStandWanted);
+    f.pointSwimWater = [](float, float, float) { return false; }; // no swim leg can be cut now
+    CHECK(!GlueFarMove(r, f, order));
+    CHECK(r.state == State::Running && r.approachStandWanted && r.approachStand == 1);
+    // The stand search finds none: the pull's own stand skip is armed (TryPullSkip) instead of the pause, a dry stand on the
+    // party's side of the pack (the ring around it is dry ground, the pack's own pool is not).
+    f.pointLiquid = [](float x, float, float) { return x >= 150.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.members = {Mem("Priest", 3), Mem("Pally", 4), Mem("Mage", 5), Mem("Rogue", 6)};
+    ApproachStandFound(r, f, false, 0, 0, 0);
+    CHECK(r.approachStand == 3);
+    CHECK(r.state == State::Running && r.strandDue && r.strandApproach && r.strandStand);
+    CHECK(r.note.find("skipped by a teleport of the party to a stand") != std::string::npos);
+}
+
+// bfd-975 live run 3 (step 300, Old Serra'kis): the first leg of the too-far move was a WALK leg along the navmesh path to the
+// shore (35 yd, 'walking a leg of the way first, to -726.9 -26.9 -29.8'), the lead bot made no way beyond it and the next leg
+// ended where the last one did: the pause, with no swim leg ever cut. The swim leg comes first now, the path's leg only after it.
+static void TestFarSwimLegComesBeforeTheShoreWalkLeg()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    // The navmesh path to the wet point ends at the shore, 35 yd out.
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx > 100.0f);                                             // the swim leg, not the shore's 35 yd
+    CHECK(r.note.find("swimming a leg over the water first") != std::string::npos);
+    // The lead bot made no way (it stands where it was): the same leg again is a repeat, and the walk goes on with the path's leg.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 35.0f && r.state == State::Running && r.note.find("walking a leg of the way first") != std::string::npos);
+    // That leg walked too, still no way: both kinds are spent, and the refusal falls back to the stand search, not the pause.
+    CHECK(!GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(r.state == State::Running && r.approachStandWanted);
+}
+
+// bfd-975 live run 3 #54/#55: the swim walk to the boss point was NOT started by the hop cap but by the in-reach swim
+// (SwimMoveWalkPoint: the point within reach by the facts, refused too-far by the judge), so the refusal after the repeated
+// legs found no swim of the cap's and paused plain. Any swim walk of the step's point falls back to the stand search.
+static void TestInReachSwimRefusedFallsBackToTheStandSearch()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.moveReachYd = 200.0f; // the facts take the point as within reach; the judge refuses it too-far
+    f.approachX = 40;
+    std::string const order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimSpentStep != r.step);
+    // No swim leg (no wet point to end one) and no path: nothing to cut, the refusal reaches OrderRefused.
+    Facts dry = f;
+    dry.pointSwimWater = [](float x, float, float) { return x > 150.0f; };
+    CHECK(!GlueFarMove(r, dry, order));
+    CHECK(r.state == State::Running && r.approachStandWanted && r.approachStand == 1);
+    CHECK(r.note.find("the swim to the boss's point 158.0 0.0 -10.0 was refused") != std::string::npos);
+    ApproachStandFound(r, f, false, 0, 0, 0);
+    CHECK(r.state == State::Paused);
+    // The swim is spent: the next tick does not send it again before the stand search.
+    Run q = Start(&plan);
+    q.restDue = false;
+    Facts g = FarWetFacts();
+    g.moveReachYd = 200.0f;
+    g.approachX = 40;
+    CHECK(Tick(q, g) == order);
+    CHECK(!GlueFarMove(q, dry, order));
+    CHECK(Tick(q, g) != order);
+}
+
+// #975 round 6 (M2): a swim under way is not a spent swim. A gather in the middle of it, a resume and a regroup (ResetStep) all end
+// the walk; the next approach hops and swims again. Only a refused or stuck swim spends the step's swim.
+static void TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    for (int how = 0; how < 3; ++how)
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = FarWetFacts();
+        std::string const order = FarWetHopsToTheCap(r, f);
+        CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimSpentStep != r.step);
+        if (how == 0)
+        {
+            // The gather ceiling (GatherCeiling): a member 80 yd behind is summoned and the party holds in the gather phase; once it
+            // is back, the step goes on from its beginning.
+            Facts straggler = f;
+            straggler.members = {Mem("Priest", 80)};
+            std::string gatherOrder;
+            GatherCeiling(r, straggler, gatherOrder, "the party did not gather within 30 s");
+            CHECK(r.phase == Phase::Gather && gatherOrder.find("summon") == 0 && r.state == State::Running);
+            Facts gathered = f;
+            for (int i = 0; i < 20 && r.phase == Phase::Gather; ++i)
+                Tick(r, gathered);
+            CHECK(r.phase != Phase::Gather && r.state == State::Running);
+        }
+        else if (how == 1)
+        {
+            Pause(r, "the party did not gather within 30 s");
+            CHECK(Resume(r));
+        }
+        else
+            ResetStep(r); // the regroup after a wipe (AutoRegroup)
+        CHECK(r.swimSpentStep != r.step);
+        r.approachHops = 0;
+        r.approachBestYd = 0.0f;
+        Facts back = FarWetFacts();
+        CHECK(FarWetHopsToTheCap(r, back) == order);
+        CHECK(r.state == State::Running && !r.approachStandWanted);
+    }
+}
+
+// L1: only an answer that says the swim cannot be done spends it (too-far, or a path refusal); a passing refusal (busy, the lead
+// bot unavailable) is the generic pause as before and leaves the swim to be tried again after the resume.
+static void TestOnlyTooFarOrPathRefusalSpendsTheSwim()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    struct Case { char const* answer; bool spends; };
+    for (Case const c : {Case{"busy: The lead bot is busy.", false}, Case{"not-available: The lead bot is not in the world.", false},
+             Case{"unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", true},
+             Case{"too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.", true}})
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = FarWetFacts();
+        std::string const order = FarWetHopsToTheCap(r, f);
+        CHECK(order == "move 158.0 0.0 -10.0");
+        OrderRefused(r, order, c.answer, &f);
+        CHECK((r.swimSpentStep == r.step) == c.spends);
+        if (c.spends)
+            CHECK(r.state == State::Running && r.approachStandWanted);
+        else
+            CHECK(r.state == State::Paused && r.note.find("refused") != std::string::npos);
+    }
+}
+
+// L2: the live sequence with the walk ticked between the legs: a boss 300 yd out is swum to in two legs, the lead bot arrives at
+// the first (the walk's point goes out again from there, 180 yd off: refused again, the second leg), stalls part-way on it (a leg
+// stalled after 5 yd of way counts as walked) and the point then goes out once more, within reach.
+static void TestFarSwimLegsArriveThenStallLikeTheLiveRun()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 300, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = "move 300.0 0.0 -10.0";
+    for (int i = 0; i < 100 && r.state == State::Running && r.swimWalkStep != r.step; ++i)
+    {
+        f.approachX = 0;
+        f.approachY = 40;
+        f.leadY = 0;
+        if (Tick(r, f) == order)
+            break;
+        f.leadY = 40;
+        Tick(r, f);
+    }
+    f.leadY = 0;
+    CHECK(r.swimWalkStep == r.step);
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(r.legOn && r.walkLegs == 1 && lx > 100.0f && lx <= 120.5f);
+    // Arrive at the first leg: the point goes out again, still beyond reach.
+    f.leadX = lx;
+    f.leadY = ly;
+    f.leadZ = r.legZ;
+    CHECK(Tick(r, f) == order && !r.legOn);
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(r.walkLegs == 2 && lx > f.leadX + 100.0f);
+    // Walk 20 yd of the second leg and stall: after kShortStallMs standing, the leg counts as walked and the point goes out again.
+    f.leadX += 20.0f;
+    f.leadZ = r.legZ;
+    std::string o;
+    for (int i = 0; i < 20 && o != order; ++i)
+        o = Tick(r, f);
+    CHECK(o == order && !r.legOn && r.state == State::Running);
+    CHECK(r.swimSpentStep != r.step);
+}
+
+// bfd-976 live run 2 (step 300, Old Serra'kis, the same as bfd-975): the boss point is 158 yd out across pools, the straight line to
+// it crosses rock (no wet leg length), the navmesh path is no use, and the only plan leg was the nearest DRY earlier move row, a ledge
+// the lead bot never reached ('walking a leg of the way first, to -726.9 -26.9 -29.8'); the next pick was the same row ('ends where the
+// last one did') and the swim was refused. The way back is the way the party swam out: the plan's own swim-flagged wet rows are the
+// legs, each pick moves on past a row an earlier leg ended at, and the dry ledge row is only the last resort.
+static void TestFarSwimTakesTheSwumPlanRowsAsLegsBeforeTheDryLedge()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 20, 0, -10);               // a dry ledge row near the lead bot
+    PlanStep poolA = Step(PlanStepKind::Move, 70, 40, -10);              // swum rows of the way out
+    poolA.flags = ai::kPlanFlagSwimOk;
+    PlanStep poolB = Step(PlanStepKind::Move, 110, 30, -10);
+    poolB.flags = ai::kPlanFlagSwimOk;
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, poolA, poolB, boss};
+    Run r = Start(&plan, 3);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    // Water only from x 60 on (the ledge row at 20 is dry, the line to the boss starts over rock): no straight swim leg of any length.
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(!SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    float lx = 0, ly = 0;
+    // First answer too-far: the last swum row before the boss (110 30), not the dry ledge row (20 0).
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 110.0f && ly == 30.0f);
+    // The lead bot made no way (the same spot): the same row is no new leg, the next swum row (70 40) goes, not a repeat pause.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 70.0f && ly == 40.0f && r.state == State::Running);
+    // Both spent: the dry ledge row is the last resort.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 20.0f && ly == 0.0f);
+    (void)fromPlan;
+    (void)swimLeg;
+}
+
+// The same first answer with NO swim walk under way (the walk to the boss point started some other way): a wet straight line still
+// gives the swim leg, not the path's shore leg (the leg pick no longer needs the step's swim walk to be flagged as under way).
+static void TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string order;
+    CHECK(!WalkTo(r, f, 158, 0, -10, false, kTickMs, order));
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep != r.step);
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx > 100.0f && r.note.find("swimming a leg over the water first") != std::string::npos);
+}
+
+// bfd-976 live run 2 again, through the real caller: the step-300 walk started by ApproachHop's in-reach swim (the swim point within the
+// policy's move reach; the pause text 'the swim to the boss's point ... was refused' is SwimFarWalkRefused's, which needs swimWalkStep ==
+// step, so the swim walk WAS under way). The executor refused the move too-far; the straight line to the boss crosses rock (no straight
+// swim leg); the navmesh path ends at the shore (a 35 yd path leg); the plan's earlier rows in the pool (not flagged: the plan flags only 6
+// rows of that leg) are the way the party swam out. The swum row is the first leg, not the shore path leg, and a refused swum leg is not
+// retried: the walk goes on to the path leg and then the dry rows instead of the pause.
+static void TestInReachSwimRefusedTooFarTakesTheSwumRowBeforeTheShoreLeg()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 15, 0, -10);               // a dry ledge row
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);              // a swum row of the way out: no flag, the pool floor z
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, pool, boss};
+    Run r = Start(&plan, 2);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step); // the real caller: the in-reach swim of ApproachHop
+    std::vector<PathPoint> const shore = {PathPoint{20, 0, 0}, PathPoint{55, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 110.0f && ly == 30.0f && r.legSwim);
+    CHECK(r.note.find("swimming a leg over the water first") != std::string::npos);
+    // The lead bot floats at the surface over the row (the row keeps the pool floor z): the leg is walked, the point goes out again.
+    f.leadX = 110.0f;
+    f.leadY = 30.0f;
+    f.leadZ = -10.0f;
+    CHECK(Tick(r, f) == order && !r.legOn);
+}
+
+// The leg to a swum row is walked in 2D: the row's pool-floor z (-40) is 30 yd under the lead bot floating at the surface, so the 3D
+// distance never fell under kArriveYd and a swum leg was never walked (it ended only by the stall rule, if the lead bot made way at all).
+static void TestSwumLegArrivesAtTheSurfaceAboveItsPoolFloorRow()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 110.0f && r.legZ == -40.0f && r.legSwim);
+    f.leadX = 109.0f;
+    f.leadY = 30.0f;
+    f.leadZ = -10.0f; // 1 yd short in 2D, 30 yd above the floor row
+    CHECK(Tick(r, f) == order && !r.legOn && r.state == State::Running);
+}
+
+// After a refused or stuck swim (swimSpentStep) the step takes no more swim legs: neither the straight one nor the swum rows.
+static void TestSpentSwimTakesNoMoreSwimLegs()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 70, 40, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    r.walkX = 158;
+    r.walkY = 0;
+    r.walkZ = -10;
+    r.walkGoalZ = -10;
+    float x = 0, y = 0, z = 0;
+    CHECK(SwimLegWalk(r, f));
+    CHECK(SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    CHECK(PlanLegBack(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z, true) && x == 70.0f);
+    r.swimSpentStep = r.step;
+    CHECK(!SwimLegWalk(r, f));
+    CHECK(!SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    CHECK(!PlanLegBack(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z, true));
+    bool fromPlan = false, swimLeg = true;
+    CHECK(!TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+}
+
+// A leg to a swum row ends only when the lead bot is in the water there: a bridge or ledge over the leg's point (the lead bot above the
+// pool, not in it) is not the point, whatever its horizontal distance.
+static void TestSwumLegIsNotReachedFromABridgeAboveIt()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 110, 30, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadX = 20.0f;
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    std::string order;
+    for (int i = 0; i < 5 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly) && r.legSwim && lx == 110.0f);
+    f.leadX = 110.0f;
+    f.leadY = 30.0f;
+    f.leadZ = 5.0f;           // on a bridge 45 yd over the row's floor
+    f.leadInWater = false;
+    CHECK(Tick(r, f) != order && r.legOn);
+    f.leadInWater = true;     // the same spot in the water (the surface over the floor row) arrives
+    f.leadZ = -10.0f;
+    CHECK(Tick(r, f) == order && !r.legOn);
+}
+
+// The swum plan rows are the plan's own points: they count against kMaxPlanLegs, and a walk that spent them takes the path's leg.
+static void TestSwumRowLegsCountAgainstThePlanLegCap()
+{
+    DungeonPlan plan;
+    PlanStep pool = Step(PlanStepKind::Move, 70, 40, -40);
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {pool, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    r.walkX = 158;
+    r.walkY = 0;
+    r.walkZ = -10;
+    r.walkGoalZ = -10;
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, shore, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+    CHECK(x == 70.0f && fromPlan && swimLeg);
+    CHECK(TooFarLegTaken(r, f, x, y, z, true, "", fromPlan, swimLeg) && r.walkPlanLegs == 1);
+    r.walkPlanLegs = kMaxPlanLegs; // the cap is spent
+    r.legEnds.clear();
+    CHECK(TooFarLegPick(r, f, shore, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg));
+    CHECK(x == 35.0f && !fromPlan && !swimLeg);
+}
+
+// A swim walk whose path leg ends where an earlier leg did goes on to the plan's dry rows (the glue clears the path), not the pause.
+static void TestSwimWalkRepeatedPathLegGoesOnToTheDryRows()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 20, 0, -10);      // a dry row of the plan, nearer to the boss than the lead bot
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, boss};
+    Run r = Start(&plan, 1);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = f.pointLiquid;
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step);
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore) && lx > 30.0f && lx < 36.0f && !r.legSwim); // the shore leg: no swim leg exists
+    // The lead bot made no way: the shore leg again is a repeat. A swim walk goes on to the dry row; it does not pause.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx == 20.0f && ly == 0.0f && r.state == State::Running);
+}
+
+// bfd-978 (Blackfathom Deeps' mid pool, step 265 twice): the party stands at the surface and an attackable 4827 sits 7-12 yd under it
+// (spawns z -37..-43, surface -31.8), engaged with the party but out of every bot's reach; no engaged unit lost hp and the fight ceiling
+// paused the run ('a fight lasted more than 180 s ... kept on by entry 4827 attackable at 94 %'), twice. The party does not dive (a
+// bot under water surfaces for breath): a fight held by such units alone is no fight, as one held by units the group cannot attack
+// (UnattackableOnlyFight); a unit near the surface is a fight as before, however high the lead bot stands, one that hits a party bot
+// is a fight whatever its depth (the Aquamancers of step 308 killed two members from the water), and the walk's hop pull leaves the
+// deep ones alone (step 308 pulled the underwater 4823 and the ledge packs of the route woke with it).
+static UnitFact DeepUnit(std::uint64_t guid, std::uint32_t entry, float z)
+{
+    UnitFact u = Unit(guid, entry, 8.0f);
+    u.attackable = true;
+    u.engaged = true;
+    u.x = 5.0f;
+    u.y = 5.0f;
+    u.z = z;
+    return u;
+}
+
+// The glue's surface read: -31.8 over every point under it, none (NaN) above it.
+static void DeepWaterFacts(Facts& f)
+{
+    f.pointLiquid = [](float, float, float z) { return z < -31.0f; };
+    f.pointLiquidSurfaceZ = [](float, float, float z) { return z < -31.0f ? -31.8f : std::numeric_limits<float>::quiet_NaN(); };
+}
+
+// Whether the fight `unit` holds is let go after the grace, on a plan whose first step is `first` (a boss step has no let-go).
+static bool FightLetGoWith(const Facts& base, const UnitFact& unit, const DungeonPlan& plan)
+{
+    Facts f = base;
+    f.engagedUnits = {unit};
+    Run r = Start(&plan);
+    for (std::uint32_t i = 0; i < kUnattackableGraceMs / kTickMs + 5; ++i)
+        Tick(r, f);
+    return r.state == State::Running && r.unattackableFight;
+}
+
+static Facts DeepFightFacts(float leadZ)
+{
+    Facts f = Party(0);
+    f.leadZ = leadZ;
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.engagedRead = true;
+    DeepWaterFacts(f);
+    return f;
+}
+
+static void TestUnitsDeepUnderTheWaterHoldNoFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-30.4f);
+    CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), plan));
+    // A unit near the surface (1.2 yd under it) is a fight as before.
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4827, -33.0f), plan));
+    // M2: a unit AT the surface and the lead bot on a ledge 8 yd up: the lead's height makes nobody deep.
+    Facts ledge = DeepFightFacts(-24.0f);
+    CHECK(!FightLetGoWith(ledge, DeepUnit(7, 4827, -32.5f), plan));
+    // Dry ground at its spot (no surface read there): not a deep-water unit.
+    Facts dry = f;
+    dry.pointLiquidSurfaceZ = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
+    CHECK(!FightLetGoWith(dry, DeepUnit(7, 4827, -37.0f), plan));
+    // Unread (no callback): the old behaviour.
+    Facts unread = f;
+    unread.pointLiquidSurfaceZ = nullptr;
+    CHECK(!FightLetGoWith(unread, DeepUnit(7, 4827, -37.0f), plan));
+    // M1: a deep unit that can hurt a party bot (in reach of its victim, or casting at a member) is a real fight.
+    UnitFact hits = DeepUnit(7, 4811, -37.0f);
+    hits.hitsParty = true;
+    hits.reachesTarget = true;
+    CHECK(!FightLetGoWith(f, hits, plan));
+    // The glue sets hitsParty for nearly every engaged unit (its victim is a bot): a deep crab that only targets a bot it cannot
+    // reach (hitsParty, no reach) is let go, or the step-265 stall comes back.
+    UnitFact targets = DeepUnit(7, 4827, -37.0f);
+    targets.hitsParty = true;
+    targets.reachesTarget = false;
+    CHECK(FightLetGoWith(f, targets, plan));
+    // A deep caster casting at a member (reachesTarget, as the glue reads a current spell aimed at a party bot) holds the fight.
+    UnitFact caster = DeepUnit(7, 4811, -37.0f);
+    caster.hitsParty = true;
+    caster.caster = true;
+    caster.reachesTarget = true;
+    CHECK(!FightLetGoWith(f, caster, plan));
+    // A boss step keeps its fight (UnattackableLetGoStep).
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss, 40);
+    boss.entry = 4830;
+    bossPlan.steps = {boss};
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), bossPlan));
+    // A boss of the plan engaged keeps it whatever the step (EngagedPlanBossOrHold): Old Serra'kis stands 19 yd under the surface.
+    DungeonPlan laterBoss;
+    PlanStep later = Step(PlanStepKind::Boss, 80);
+    later.entry = 4830;
+    laterBoss.steps = {Step(PlanStepKind::Move, 40), later};
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4830, -50.6f), laterBoss));
+    CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), laterBoss));
+}
+
+static void TestHopPullLeavesTheDeepUnitsAlone()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.leadZ = -28.0f;
+    DeepWaterFacts(f);
+    f.hopUnits = {DeepUnit(9, 4823, -36.9f)};
+    CHECK(Tick(r, f).compare(0, 9, "pullback ") != 0);        // the underwater unit is not pulled
+    Run q = Start(&plan);
+    f.hopUnits = {DeepUnit(9, 4813, -30.0f)};                  // a unit at the surface still is
+    CHECK(Tick(q, f) == "pullback 9");
+    // M2: a unit at the surface and the lead bot on a ledge 8 yd above it: still pulled.
+    Run l = Start(&plan);
+    f.leadZ = -24.0f;
+    f.hopUnits = {DeepUnit(9, 4813, -32.5f)};
+    CHECK(Tick(l, f) == "pullback 9");
+    // The hold note: an offline player holds a walk that pulls (PlayerHoldNote), but not one whose only hop unit is deep.
+    Facts held = Party(0);
+    held.leadZ = -28.0f;
+    DeepWaterFacts(held);
+    PlayerFact away;
+    away.name = "Ana";
+    away.online = false;
+    away.alive = true;
+    held.players = {away};
+    held.hopUnits = {DeepUnit(9, 4823, -36.9f)};
+    CHECK(PlayerHoldNote(Start(&plan), held, *Current(Start(&plan))).empty());
+    held.hopUnits = {DeepUnit(9, 4813, -30.0f)};
+    CHECK(!PlayerHoldNote(Start(&plan), held, *Current(Start(&plan))).empty());
+}
+
+// The bots' own combat is dropped consistently (HeldCombatDropTick, HeldByNoKill, HeldByUnattackable): a fight held by deep units alone
+// stops the members' combat and target, so no bot dives after them; a deep unit that hits a member keeps them in it.
+static void TestDeepUnitsDropTheMembersCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500)};
+    auto party = [&](UnitFact const& u)
+    {
+        Facts f = DeepFightFacts(-30.4f);
+        f.engagedUnits = {u};
+        MemberFact tank = Mem("Tanky", 0);
+        tank.inCombat = true;
+        tank.engagedRead = true;
+        tank.engaged = {u};
+        f.members = {tank};
+        return f;
+    };
+    UnitFact const deep = DeepUnit(7, 4827, -37.0f);
+    Facts f = party(deep);
+    CHECK(HeldByNoKill(Start(&plan), f.members[0], f) && HeldByUnattackable(f.members[0], &f));
+    CHECK(!HeldByUnattackable(f.members[0]));            // no facts: the old read
+    UnitFact hits = deep;
+    hits.hitsParty = true;
+    Facts g0 = party(hits);                                // targets a member it cannot reach: still dropped
+    CHECK(HeldByNoKill(Start(&plan), g0.members[0], g0) && HeldByUnattackable(g0.members[0], &g0));
+    hits.reachesTarget = true;
+    Facts g = party(hits);
+    CHECK(!HeldByNoKill(Start(&plan), g.members[0], g) && !HeldByUnattackable(g.members[0], &g));
+    UnitFact shallow = DeepUnit(7, 4827, -33.0f);
+    Facts h = party(shallow);
+    CHECK(!HeldByNoKill(Start(&plan), h.members[0], h));
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        Facts p = kind == 0 ? f : g;
+        Run r = Start(&plan);
+        bool fired = false;
+        std::vector<std::string> named;
+        for (std::uint32_t i = 0; i <= kHeldCombatDropMs / kTickMs; ++i)
+        {
+            if (HeldCombatDropTick(r, p, kTickMs))
+            {
+                fired = true;
+                named = HeldCombatSweepNames(r, p);
+            }
+            r.runMs += kTickMs;
+        }
+        CHECK(fired == (kind == 0));
+        CHECK((named == std::vector<std::string>{"Tanky"}) == (kind == 0));
+    }
+}
+
+// r16: the glue sets reachesTarget from the melee reach, a current spell (generic, channelled, auto-repeat) at a party member, or the
+// hurt log: a creature that damaged the party in the last kHurtPartyWindowMs. A deep mob shooting a member with instant casts shows in
+// none of the first two (the cast ends inside one update) but its hits reach the log, so its fight is held; the melee-only crab that
+// only targets a bot it cannot reach hurts nobody and is let go.
+static void TestDeepRangedMobHurtingTheMembersHoldsTheFight()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-30.4f);
+    std::uint64_t const shooter = 0xF130004811000007ull;
+    std::uint64_t const crab = 0xF130004827000008ull;
+    std::uint32_t const instance = 31;
+    fx::HurtLog log;
+    log.Watch(instance, 9000);                                 // a run reads facts in the instance
+    CHECK(log.Note(instance, shooter, 10000));                 // the shooter's Shoot hit a member at t = 10 s
+    auto fact = [&](std::uint64_t guid, std::uint32_t entry, std::uint32_t nowMs)
+    {
+        UnitFact u = DeepUnit(guid, entry, -37.0f);
+        u.hitsParty = true;                                    // both target a bot: true of every engaged unit
+        u.reachesTarget = fx::UnitReachesTarget(false, false, log.Within(instance, guid, nowMs));
+        return u;
+    };
+    CHECK(!FightLetGoWith(f, fact(shooter, 4811, 12000), plan));       // hit 2 s ago: reaches, the fight is held
+    CHECK(FightLetGoWith(f, fact(crab, 4827, 12000), plan));            // nothing hurt: let go
+    CHECK(FightLetGoWith(f, fact(shooter, 4811, 10000 + fx::kHurtPartyWindowMs + 1), plan));   // its last hit is old: let go
+    CHECK(fx::UnitReachesTarget(true, false, false) && fx::UnitReachesTarget(false, true, false) &&
+        !fx::UnitReachesTarget(false, false, false));
+}
+
+// r17: the hurt log is keyed on (instance id, guid): creature guids are per map, so the same guid in a second copy of the dungeon
+// is not marked by the first copy's hit; and nothing is noted unless a run watches that instance.
+static void TestHurtLogIsKeyedOnTheInstanceAndNeedsAWatch()
+{
+    namespace fx = TortoiseBots::run::facts;
+    std::uint64_t const guid = 0xF130004811000007ull;
+    fx::HurtLog log;
+    CHECK(!log.Note(31, guid, 10000));                          // no run watches instance 31: nothing noted
+    CHECK(!log.Within(31, guid, 10000));
+    log.Watch(31, 9000);
+    CHECK(log.Note(31, guid, 10000));
+    CHECK(log.Within(31, guid, 11000));
+    CHECK(!log.Within(32, guid, 11000));                        // the same guid in another instance is not marked
+    CHECK(!log.Note(32, guid, 10500) && !log.Within(32, guid, 11000));   // and a hit there, unwatched, is not kept either
+    log.Watch(32, 10000);
+    CHECK(log.Note(32, guid + 1, 10500) && !log.Within(32, guid, 11000) && log.Within(32, guid + 1, 11000));
+    // The arm lapses: a hit noted after kHurtWatchMs without a new facts read is dropped.
+    CHECK(!log.Note(31, guid + 2, 9000 + fx::kHurtWatchMs + 1));
+    // Bounded: at the cap the OLDEST hit goes, a new attacker is never dropped (a new shooter must hold its fight).
+    fx::HurtLog full;
+    full.Watch(7, 100000);
+    for (std::uint64_t i = 0; i < fx::kHurtLogKeep + 50; ++i)
+        full.Note(7, i, 100000 + static_cast<std::uint32_t>(i));
+    CHECK(full.Size() == fx::kHurtLogKeep);
+    CHECK(full.Within(7, fx::kHurtLogKeep + 49, 100600) && !full.Within(7, 0, 100600) && !full.Within(7, 49, 100600) && full.Within(7, 50, 100600));
+    // A known attacker's new hit refreshes it (it is no longer the oldest) and adds nothing.
+    CHECK(full.Note(7, 50, 100700) && full.Size() == fx::kHurtLogKeep);
+    CHECK(full.Note(7, 99999, 100701) && full.Within(7, 50, 100702) && !full.Within(7, 51, 100702));
+    // The window passed: the timer prune drops the old hits from the old end.
+    full.Watch(7, 107000);
+    CHECK(full.Note(7, 9999, 107000 + fx::kHurtPartyWindowMs + 100) && full.Size() == 1);
+}
+
+// r17: with no dungeon run armed the damage hook does nothing, so it takes no lock and touches no map (a hit costs one atomic load);
+// it also ignores a hit on anything but a player or a player's pet, and a self hit.
+static void TestHurtHookDoesNothingWithoutARun()
+{
+    namespace fx = TortoiseBots::run::facts;
+    fx::HurtGate gate;
+    CHECK(!gate.Active(5000));                                  // never armed
+    gate.Arm(5000);
+    CHECK(gate.Active(5000) && gate.Active(5000 + fx::kHurtWatchMs - 1));
+    CHECK(!gate.Active(5000 + fx::kHurtWatchMs));               // the arm lapses with no facts read
+    CHECK(!fx::HurtNoteWanted(false, true, true, true));        // no run: no note, whoever was hit
+    CHECK(!fx::HurtNoteWanted(true, false, true, true));        // a hit on a creature
+    CHECK(!fx::HurtNoteWanted(true, true, false, true));        // a self hit
+    CHECK(!fx::HurtNoteWanted(true, true, true, false));        // a hit in the open world while a run watches elsewhere
+    CHECK(fx::HurtNoteWanted(true, true, true, true));
+}
+
+// M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
+// to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
+static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step);
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    f.leadX = lx;
+    f.leadY = ly;
+    f.leadZ = r.legZ;
+    CHECK(Tick(r, f) == order); // the leg walked, the swim goes on within reach
+    CHECK(r.swimWalkStep == r.step);
+    // The boss comes in sight: the swim worked.
+    f.seen = true;
+    f.leadX = 100;
+    f.leadZ = -10;
+    Tick(r, f);
+    CHECK(r.note.find("the boss is in sight") == 0 && r.swimWalkStep != r.step && r.swimSpentStep != r.step);
+    // A return to this step from the entrance (a wipe return): the hops, then the swim again, not the pause.
+    Facts back = FarWetFacts();
+    r.approachHops = 0;
+    r.approachBestYd = 0.0f;
+    CHECK(FarWetHopsToTheCap(r, back) == order);
+    CHECK(r.state == State::Running && !r.approachStandWanted);
+}
+
+// L1 (#975 round 3): the straight swim leg is checked at three points along it as well as at its end: a dry stretch or a
+// hostile within 15 yd of any of them refuses that leg length, and the next shorter one is tried.
+static void TestSwimLegStraightChecksThePointsAlongTheLeg()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    float const react = 150.0f;
+    // A dry band 58-62 yd out: the 120 yd leg (its half-way point, 60) crosses it, though its end (120) is wet; the 90 yd leg
+    // (22.5, 45, 67.5, 90) does not.
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.pointSwimWater = [](float x, float, float) { return x < 58.0f || x > 62.0f; };
+    f.pointLiquid = [](float x, float, float) { return x < 58.0f || x > 62.0f; };
+    CHECK(FarWetHopsToTheCap(r, f) == "move 158.0 0.0 -10.0");
+    float x = 0, y = 0, z = 0;
+    bool plan1 = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) && swimLeg && !plan1);
+    CHECK(std::fabs(x - 90.0f) < 0.5f);
+    // A hostile within 15 yd of a point along the leg (not its end) refuses the leg too.
+    Run q = Start(&plan);
+    q.restDue = false;
+    Facts g = FarWetFacts();
+    CHECK(FarWetHopsToTheCap(q, g) == "move 158.0 0.0 -10.0");
+    std::vector<StandHostile> const near = {StandHostile{60.0f, 3.0f, -4.0f, 4812}};
+    CHECK(TooFarLegPick(q, g, {}, near, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) && swimLeg);
+    CHECK(std::fabs(x - 30.0f) < 0.5f); // 120, 90 and 60 yd legs all pass within 15 yd of x 60; the 30 yd leg does not
+    // Nothing wet along any length: no swim leg at all.
+    Facts dry = FarWetFacts();
+    dry.pointSwimWater = [](float x, float, float) { return x > 150.0f; };
+    CHECK(!TooFarLegPick(q, dry, {}, {}, TooFarLegMaxYd(react), x, y, z, plan1, &swimLeg) || !swimLeg);
+}
+
+// L2 (#975 round 4): the lead bot stands on a shore 4 yd above the pool's surface and the boss point is at the surface: the
+// liquid is read at the lower of the line's height and the goal's height, so the samples near the shore are not above the
+// water and a leg is found.
+static void TestSwimLegStraightFromAShoreAboveTheSurface()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, 0);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    f.leadZ = 4.0f;
+    f.pointLiquid = [](float, float, float z) { return z <= 0.5f; };      // the surface is at height 0
+    f.pointSwimWater = [](float, float, float z) { return z <= 0.5f; };
+    std::string order;
+    for (int i = 0; i < 100 && r.state == State::Running && order.empty(); ++i)
+    {
+        f.approachX = f.leadX;
+        f.approachY = f.leadY + 40;
+        f.approachZ = f.leadZ;
+        if (Tick(r, f) == "move 158.0 0.0 0.0")
+            order = "move 158.0 0.0 0.0";
+        else if (!r.approachStandWanted)
+        {
+            Facts moved = f;
+            moved.leadY = f.leadY + 40;
+            Tick(r, moved);
+        }
+        else
+            break;
+    }
+    CHECK(order == "move 158.0 0.0 0.0");
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(TooFarLegPick(r, f, {}, {}, TooFarLegMaxYd(150.0f), x, y, z, fromPlan, &swimLeg) && swimLeg && x > 100.0f);
+}
+
 // A far move point in a damaging or dark liquid (PointSwimWater false) keeps the hop walk: the swim move is for water
 // the bot may enter.
 static void TestLavaFarMovePointKeepsTheHop()
@@ -58707,6 +59782,32 @@ int main()
     TestFarSwimFlaggedPullStopsInSight();
     TestInSightWalkThroughAfterTheSwimWalk();
     TestDryFarPullKeepsTheHop();
+    TestFarSwimFlaggedBossSwimsPastTheHopCap();
+    TestFarSwimBossTakesStraightSwimLegs();
+    TestFarSwimRefusedFallsBackToTheStandSearch();
+    TestFarSwimPullRowFallsBackToStandSearchAndSkip();
+    TestFarSwimLegComesBeforeTheShoreWalkLeg();
+    TestInReachSwimRefusedFallsBackToTheStandSearch();
+    TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup();
+    TestOnlyTooFarOrPathRefusalSpendsTheSwim();
+    TestFarSwimLegsArriveThenStallLikeTheLiveRun();
+    TestFarSwimTakesTheSwumPlanRowsAsLegsBeforeTheDryLedge();
+    TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay();
+    TestInReachSwimRefusedTooFarTakesTheSwumRowBeforeTheShoreLeg();
+    TestSwumLegArrivesAtTheSurfaceAboveItsPoolFloorRow();
+    TestSpentSwimTakesNoMoreSwimLegs();
+    TestSwumLegIsNotReachedFromABridgeAboveIt();
+    TestSwumRowLegsCountAgainstThePlanLegCap();
+    TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
+    TestUnitsDeepUnderTheWaterHoldNoFight();
+    TestHopPullLeavesTheDeepUnitsAlone();
+    TestDeepUnitsDropTheMembersCombat();
+    TestDeepRangedMobHurtingTheMembersHoldsTheFight();
+    TestHurtLogIsKeyedOnTheInstanceAndNeedsAWatch();
+    TestHurtHookDoesNothingWithoutARun();
+    TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
+    TestSwimLegStraightChecksThePointsAlongTheLeg();
+    TestSwimLegStraightFromAShoreAboveTheSurface();
     TestLavaFarMovePointKeepsTheHop();
     TestApproachHopCapSkipsNarrowLedgeWholeParty();
     TestApproachHopCapSkipsPullStepToAStand();
