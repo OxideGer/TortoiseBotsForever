@@ -3263,6 +3263,9 @@ struct Run
     // only for that guid and clears it once a pullback goes out; the wait paths before that clear it too.
     std::size_t standPullStep = static_cast<std::size_t>(-1);
     std::uint32_t standPullMs = 0;
+    // ... of which this long another patrol held the row (Facts::standPatrols in the way): the time a picked patrol's own
+    // lap wait does not count (#1028), so a blocker that leaves late does not spend the target's wait.
+    std::uint32_t standPullOtherMs = 0;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
     // this tick (the glue answers for that row only), whether the answer came (holdAheadDone: the glue stops reading
@@ -5436,6 +5439,7 @@ inline void ResetStep(Run& r)
     {
         r.standPullStep = r.step;
         r.standPullMs = 0;
+        r.standPullOtherMs = 0;
         r.standPullAwayExtraMs = 0;
     }
     r.standPullAwayWhy.clear();
@@ -22144,6 +22148,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         held = true;
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
+        r.standPullOtherMs += dt;
         if (hold.bounded && r.standPullMs >= hold.waitMs)
         {
             // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
@@ -22192,6 +22197,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     r.standPullShotGuid = 0; // the pull never went out
     r.standPullMs += dt;
+    if (other)
+        r.standPullOtherMs += dt;
     std::string const what = std::to_string(pick->entry) + " " + GuidArg(pick->guid);
     // AiPlayerbot.DungeonRunStragglerPull: a patrol that did not come within one full loop is pulled by the acting tank
     // at the nearest point of its loop on the party's side (StragglerPullTick); a unit the pull never applies to (a
@@ -22221,6 +22228,12 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         : canPull || plainAfterLoop             ? PatrolWaitSource(*pick, waitMs)
                                                 : std::string();
     std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
+    // The picked patrol's own wait runs while no other patrol holds the row: a blocker that stood 310 s and left just after
+    // the target's lap passed must not spend the target's wait (the plain pull would go out at once, the early pull
+    // #1028 is about). The gate's 600 s ceiling (standPullMs, blocker time included) still ends every wait.
+    std::uint32_t const elapsedMs = !other && (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs
+        ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
+        : r.standPullMs;
     if (pullAnyway && r.standPullMs >= waitMs)
     {
         // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
@@ -22246,7 +22259,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
         return nullptr;
     }
-    if (plainAfterLoop && r.standPullMs >= waitMs)
+    if (plainAfterLoop && elapsedMs >= waitMs)
     {
         // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
         r.standPullMs = kStandPullWaitMs;
@@ -22255,7 +22268,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
         return nullptr;
     }
-    if (r.standPullMs >= waitMs)
+    if (elapsedMs >= waitMs)
     {
         std::string const base = "patrol pull: " + what + " did not come within " + Num(inShot) +
             " yd of the stand with no other patrol within " + Num(clearYd) + " yd in " + std::to_string(waitMs / 1000) + " s" +

@@ -39046,6 +39046,25 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
         CHECK(r.note == "patrol pull: 14750 0x0000000000000009 is out of shot; patrol 11368 0x0000000000000014 never left in "
             "260 s: plain pull [patrol wait 260 s (2 x lap 100 s)]");
     }
+    {
+        // A blocker that leaves late does not spend the target's wait: its own lap wait (130 s for a 100 s lap) runs from the
+        // tick the blocker is gone. (Counted against the blocker's time too, the plain pull went out on the first tick.)
+        Run r = Start(&plan, 1);
+        Facts f = forever(100000);
+        f.standClearance = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        f.standPatrols.back().cycleMs = 100000; // held for 260 s at most
+        for (int i = 0; i < 200; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.note.find("plain pull") == std::string::npos);
+        f.standPatrols.clear(); // the blocker walks off at 200 s
+        for (int i = 0; i < 129; ++i)
+            CHECK(Tick(r, f).empty() && r.note.find("plain pull") == std::string::npos);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 130 s: plain pull "
+            "[patrol wait 130 s (lap 100 s)]");
+    }
 }
 
 // #943, Forever (StragglerPull=0, StandClearance off): Scholomance's first room. The pack's unit is in shot (22 yd, in sight)
