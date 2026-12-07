@@ -30090,6 +30090,43 @@ static void TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid()
     CHECK(q.farBringDue.count("Rdmag") == 1);
 }
 
+// ... and checked again when the teleport comes due: armed with the lead bot near the party, then the lead bot becomes the outlier
+// (the party clusters away from it) before the bring is sent: it is held, the lead bot's walk goes instead, and the ceiling does
+// not wait for a teleport that is not coming.
+static void TestQueuedUnreachableBringIsHeldForAStrayLead()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1 && r.farBringUnreachable.count("Rdmag") == 1);
+    // The party now stands together away from the lead bot (the lead bot is the outlier): no `bring`.
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdmag", 50.0f, 6.0f)};
+    stray.maxMemberYd = 52.0f;
+    stray.units = {Unit(7, 7347, 50)};
+    CHECK(UnreachableBringHeld(r, stray, "Rdmag"));
+    CHECK(!FarBringPending(r, stray));
+    for (int i = 0; i < 5 && r.state == State::Running; ++i)
+        CHECK(Tick(r, stray) != "bring Rdmag");
+    // The lead bot is back with the party: the bring goes again.
+    CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
+}
+
 // ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
 static void TestOneFarBotIsNotTheFarLead()
 {
@@ -60109,6 +60146,7 @@ int main()
     TestGatherPauseNamesTheFarBotAndWhere();
     TestFarLeadWalksToTheParty();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
+    TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();

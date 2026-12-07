@@ -3748,6 +3748,10 @@ struct Run
     // member is back or gone; farBringTries and farBringMs are the step's (ResetStep clears them): kRouteReturnBringTries
     // teleports a member a step, kRouteReturnResendMs apart, then the run pauses naming it.
     std::unordered_set<std::string> farBringDue;
+    // #1031: the far-bring members that came from a gather summon refused `unreachable` (OrderRefused): their teleport is
+    // held, whenever it comes due, while the party is a raid, has a real player, or the lead bot is the far one
+    // (UnreachableBringHeld). Pruned with farBringDue (FarBringTick).
+    std::unordered_set<std::string> farBringUnreachable;
     std::unordered_map<std::string, std::uint32_t> farBringTries;
     std::unordered_map<std::string, std::uint32_t> farBringMs;
     // The steps of the run that needed a far bring for a member (each once), the last one counted and the run of
@@ -7547,6 +7551,14 @@ inline bool LeadToPartyWalk(Run& r, const Facts& f, std::string& order)
     return true;
 }
 
+// A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
+// player, or while the lead bot is the far one (ReadFarBot): the lead bot's walk to the party comes first, and a teleport onto
+// a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
+inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
+{
+    return r.farBringUnreachable.count(name) && (f.raid.on || !f.players.empty() || ReadFarBot(f).leadStray);
+}
+
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
 // SummonStraggler (a stuck or far bot, once each). Else the farthest bot, if it
 // is still on its way (it is not still and came kStragglerGainYd closer since
@@ -11258,6 +11270,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             !ReadFarBot(*facts).leadStray)
         {
             r.farBringDue.insert(name);
+            r.farBringUnreachable.insert(name);
             r.note = order + " refused (" + answer + "): no walk reaches the lead bot for it: the teleport brings it";
             return;
         }
@@ -29719,6 +29732,8 @@ inline bool FarBringPending(const Run& r, const Facts& f)
     {
         if (r.reviveBring.count(name))
             continue; // the revive bring owns it (with its own cap)
+        if (UnreachableBringHeld(r, f, name))
+            continue;
         auto const tries = r.farBringTries.find(name);
         if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
             continue;
@@ -29758,6 +29773,8 @@ inline bool FarBringStepLimit(Run& r, const std::string& name)
 inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     (void)dt;
+    for (auto it = r.farBringUnreachable.begin(); it != r.farBringUnreachable.end();)
+        it = r.farBringDue.count(*it) ? std::next(it) : r.farBringUnreachable.erase(it);
     if (r.farBringDue.empty())
         return false;
     // The revive return off: no teleport of a member back (the old follow and summon walk), as the route return reads it.
@@ -29789,7 +29806,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         // One movement owner: the route return and the revive bring keep their members (a route that is still walking is
         // making progress; only one that failed is handed to the far bring).
         if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name) ||
-            r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name))
+            r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name) || UnreachableBringHeld(r, f, m.name))
             continue;
         // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
