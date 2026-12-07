@@ -1493,6 +1493,15 @@ MARAUDON_LEG2_NEW_PACKS = {
     'pull sisters north': [(11794, 874.341, -156.527, -87.196), (11794, 872.477, -156.565, -87.236)],
     'pull slime pair west': [(12221, 765.684, -184.129, -58.438), (12221, 763.298, -187.649, -59.705)],
     'pull slime pair lower': [(12221, 822.136, -234.405, -74.588), (12221, 817.915, -237.508, -74.518)],
+    # Round 10 (live run 11): the packs along the walk that replaced the 218 yd hop to 787.7 30.7.
+    'pull 12224 corridor': [(12224, 840.875, -148.738, -88.258)],
+    'pull 12223 corridor': [(12223, 848.979, -113.375, -88.593)],
+    'pull slimes east': [(12221, 868.948, -133.920, -86.981), (12221, 874.018, -131.800, -86.953), (12221, 869.645, -128.893, -87.011),
+                         (12221, 873.275, -123.897, -87.119)],
+    'pull 12223 west': [(12223, 831.267, -94.131, -88.684)],
+    'pull 12224 north': [(12224, 812.635, -37.274, -88.198)],
+    'pull slimes north': [(12221, 830.388, -19.798, -86.895), (12221, 834.564, -12.957, -87.003), (12221, 840.889, -19.009, -87.038),
+                          (12221, 839.266, -8.152, -87.132), (12221, 846.466, -14.158, -86.658)],
 }
 # The patrollers' own pulls (leg, leader, member or None, lap): each is followed by a wait_clear that binds its spawns (a pull row
 # alone is done once a unit walks 40 yd off, and a 'patrol' unit row never holds a pull). The larva is leg 0's (2026_12_06_04).
@@ -1504,6 +1513,10 @@ MARAUDON_PATROL_PULLS = {'pull larva patroller': (0, 20054127, None, 800541270),
 MARAUDON_LARVA_FIX = '2026_12_06_04_tortoisebots_plan_maraudon_orange_larva_patrol.sql'
 MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.sql'
 MARAUDON_LARVA_FIRST = '2026_12_07_01_tortoisebots_plan_maraudon_orange_larva_first.sql'
+MARAUDON_LEG2_LIVE11 = '2026_12_07_02_tortoisebots_plan_maraudon_orange_leg2_live11.sql'
+# Patrol pulls that are stand pulls from a stand by their lap, and the laps their wait must outlast (others: 2).
+STAND_PULL_PATROLS = ('pull larva patroller', 'pull dryad pair', 'pull sisters north')
+MIN_WAIT_LAPS = {'pull sisters north': 3}
 LARVA_PATH = 800541270
 STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
 STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
@@ -1526,7 +1539,7 @@ FIGHT_FORWARD_YD = 30.0   # kFightForwardYd: fight forward pulls a pack this nea
 FIGHT_FORWARD_MOVES = 4   # ... past at most this many plain moves (kFightForwardMoves)
 FIGHT_DRIFT_YD = 25.0     # how far a fight carries the tank from its pull's point (live run 8: 21 yd from a stand, plus margin)
 # The wake check covers legs 1 and 2 up to this leg 2 move (the last one before the 218 yd hop to 787.7 30.7).
-MARAUDON_LEG2_CHECK_END = (858.667, -174.933)
+MARAUDON_LEG2_CHECK_END = (679.2, 38.133)
 VINE_STOREY_YD = 8.0     # a spawn more than this far above or below a point is on another storey (kStandClearOtherStoreyYd)
 # The leg 1 sisters (pull group 2): a patrol pair on path 800543270. Their pull is followed by a wait_clear at its stand.
 SISTER_PATH = '800543270'
@@ -1675,7 +1688,10 @@ def _maraudon_vines_errors(steps, units):
             j = i + 1
             while j < len(order) and steps[order[j]]['kind'] == 'rest':
                 j += 1  # the full rest at the stand (fight forward's stop) comes before its pulls
-            while j < len(order) and steps[order[j]]['kind'] == 'pull':
+            while j < len(order) and steps[order[j]]['kind'] in ('pull', 'rest'):
+                if steps[order[j]]['kind'] == 'rest':
+                    j += 1  # a full rest between two pulls of one stand
+                    continue
                 if own and any(int(u['entry']) == VINE_ENTRY for u in by_step.get(order[j], [])):
                     break
                 own.append(order[j])
@@ -1839,7 +1855,14 @@ def _maraudon_north_sisters_errors(steps, units):
             errors.append(f'path {pid} is gone')
             continue
         lap = sum(math.dist(nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
-        laps = LARVA_WAIT_LAPS if leg == 0 else 2
+        laps = LARVA_WAIT_LAPS if leg == 0 else MIN_WAIT_LAPS.get(name, 2)
+        if name in STAND_PULL_PATROLS:
+            st = rows.get(q - 1)
+            if not int(steps[(leg, q)]['flags']) & STAND_PULL_FLAG:
+                errors.append(f'{name} is no stand pull (its patrol may be far off when the row comes up: the row ends without it)')
+            if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand' or \
+                    min(math.dist(pos(st), n) for n in nodes) > SISTER_LAP_REACH_YD:
+                errors.append(f'{name} has no pull stand by its lap right before it')
         if int(wait['timeout_s']) < laps * lap / SISTER_WALK_YDS:
             errors.append(f'{name}: the wait times out after {wait["timeout_s"]} s, under {laps} laps ({laps * lap / SISTER_WALK_YDS:.0f} s)')
         reach = min(math.dist(pos(wait), n) for n in nodes)
@@ -2050,7 +2073,10 @@ def test_maraudon_orange_vines_fix():
     first = os.path.join(world, MARAUDON_LARVA_FIRST)
     if not os.path.exists(first):
         errors.append(f'{MARAUDON_LARVA_FIRST} is gone')
-    extra = [f for f in (larva, leg0fix, first) if os.path.exists(f)]
+    live11 = os.path.join(world, MARAUDON_LEG2_LIVE11)
+    if not os.path.exists(live11):
+        errors.append(f'{MARAUDON_LEG2_LIVE11} is gone')
+    extra = [f for f in (larva, leg0fix, first, live11) if os.path.exists(f)]
     steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
@@ -2170,7 +2196,7 @@ def test_maraudon_orange_vines_fix():
             errors.append('the larva migration changed a row of another leg')
     # The leg 0 live-run-9 migration (2026_12_06_05) and the larva-first one (2026_12_07_01): leg 0 rows only, idempotent, each count
     # header the plan replayed through it, the other legs as before.
-    chain = [larva, leg0fix, first]
+    chain = [larva, leg0fix, first, live11]
     if all(os.path.exists(f) for f in chain):
         prev_steps = steps4
         for i, mig in enumerate(chain[1:], start=1):
@@ -2178,9 +2204,10 @@ def test_maraudon_orange_vines_fix():
             st_i, un_i, lg_i = _replay_maraudon_orange(upto)
             code_i = re.sub(r'^--.*$', '', open(mig, encoding='utf-8').read(), flags=re.M)
             name_i = os.path.basename(mig)
-            if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', '0')} or \
+            leg_i = '2' if mig == live11 else '0'
+            if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', leg_i)} or \
                     re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code_i):
-                errors.append(f'{name_i} writes other rows than maraudon_orange leg 0')
+                errors.append(f'{name_i} writes other rows than maraudon_orange leg {leg_i}')
             head_i = header_counts(mig, 'maraudon_orange')
             want_i = (lg_i, len(st_i), sum(1 for x in st_i.values() if x['kind'] == 'pull'), len(un_i))
             if head_i != want_i:
@@ -2188,7 +2215,7 @@ def test_maraudon_orange_vines_fix():
             again_i, again_u, _ = _replay_maraudon_orange(upto + [mig])
             if again_i != st_i or sorted(map(str, again_u)) != sorted(map(str, un_i)):
                 errors.append(f'{name_i} is not idempotent')
-            if {k: x for k, x in prev_steps.items() if k[0] != 0} != {k: x for k, x in st_i.items() if k[0] != 0}:
+            if {k: x for k, x in prev_steps.items() if k[0] != int(leg_i)} != {k: x for k, x in st_i.items() if k[0] != int(leg_i)}:
                 errors.append(f'{name_i} changed a row of another leg')
             prev_steps = st_i
     return errors

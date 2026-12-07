@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first | 7 | 898 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 | 7 | 923 | 387 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -267,6 +267,16 @@ right after the west vines, from the west shore point 895.5 -277.3 (4.0 yd from 
 13's row and the vines' patrol row for it go (`_maraudon_larva_gate_errors`). Both waits outlast their stand pull: with the straggler
 pull off a stand pull goes out within one loop; the wait then holds a patrol that walked off for up to three laps and pauses if it
 still lives. Plan: 898 steps, 131 pull groups, 374 unit rows.
+
+Round 10 (`2026_12_07_02`, live run 11: legs 0 and 1 cleared with no wipe; leg 2 stopped): the north sisters (patroller 20054566 on
+path 800545660, 545 yd, about 218 s a lap, with member 20054567) were 62 yd from their pull point when the row came up, so the row
+ended without them and the wait timed out with 20054567 alive. Their pull is now a stand pull from 868.0 -170.0 (3.4 yd from the
+lap's south node) after a full rest, and the wait holds three laps (660 s); the 12223 before them is pulled from 853.3 -191.5, off
+the sisters' lap. The 218 yd hop to 787.7 30.7 walked the sisters' corridor past five packs no row named and wiped at 850 -30 to
+sisters and Noxious Slimes; it is now the navmesh walk with a stand, a full rest and a pull for each pack within 22 yd of it (12224
+840.9 -148.7, 12223 849.0 -113.4, slimes east formation 20054458, 12223 831.3 -94.1, 12224 812.6 -37.3, slimes north formation
+20054479). The Spewed Larva 13533 still escapes at 0-13 %: it runs back along its own path past the flee finish's 30 yd leash and
+comes back whole; no plan row can make that a kill (see issue #946). Plan: 923 steps, 137 pull groups, 387 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
