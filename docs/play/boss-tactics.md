@@ -15,7 +15,7 @@ relates_to:
 Boss tactics are per-boss rows read once at startup, applied by a bot that has the opt-in `boss tactics` strategy in
 combat. They run on the classic five-mans below. The raid rule engine is in the build too: a bot entering Molten Core,
 Blackwing Lair, Naxxramas, Ahn'Qiraj, Zul'Gurub or Onyxia's Lair arms that raid's strategy, and a boss-fight strategy
-starts and stops with each encounter. Ahn'Qiraj ships the first raid rows; the other raids keep the fight switch and
+starts and stops with each encounter. Naxxramas and Ahn'Qiraj ship raid rows; the other raids keep the fight switch and
 fire no rule until their rows land.
 
 ## What a party sees
@@ -59,6 +59,7 @@ fire no rule until their rows land.
 | Scholomance | 289 | 8 | 37 |
 | Stratholme | 329 | 8 | 11 |
 | Ahn'Qiraj Temple | 531 | 7 | 28 |
+| Naxxramas | 533 | 24 | 27 |
 
 A map without a row plays exactly as before. The five-mans' rows are
 `forever/sql/world/2026_11_29_00_tortoisebots_boss_tactics_five_mans.sql`; RFC's and WC's are their own migrations.
@@ -95,6 +96,8 @@ Ragefire Shaman's Healing Wave (the Druid of the Fang's three kicks were already
 (the rotation then kicks a listed cast at once) and `AiPlayerbot.DungeonRunAuraTactics` (the cleanse). With both off a bot
 still kicks any kickable cast and puts heals and crowd control first, so the rows add the guaranteed kick of a damage
 cast and the cleanse. `data/boss/karrz_trash_import.csv` lists every candidate and why a spell was dropped.
+
+Naxxramas' base rows are `forever/sql/world/2026_11_30_00_tortoisebots_boss_tactics_naxxramas.sql`; apply `2026_12_04_00_tortoisebots_naxxramas_review.sql`, then `2026_12_05_00_tortoisebots_naxxramas_sapphiron_hide_fix.sql` and `2026_12_05_01_tortoisebots_kelthuzad_add_keys.sql`. These remove the Life Drain interrupt and obsolete fixed hide seats, and restore each Kel'Thuzad add priority to that add's own entry. Kel'Thuzad is untargetable in phase one, so encounter-keyed rows cannot activate then; the living adds' rows keep their relative priorities as types die out. Loatheb's 29234 cycle is unused by the classic script; spores spawn on its own timer.
 
 ## The tables
 
@@ -143,7 +146,7 @@ The shared raid kinds read the same table: `spread`, `tank_post`, `hold_kill`, `
 `heal_reserve`, `gate_hold`, `seek_*` (cloud and gather), `carrier` and the protection potion. A GameMaster turns them on with
 `AiPlayerbot.DungeonTactics = 1` (or a commanded group), like the five-man rows. The raid rule kinds keep their own
 opt-in keys, off by default: `AiPlayerbot.DungeonRunAuraTactics` (the aura holds and the swap window),
-`AiPlayerbot.DungeonRunTankSwap` (the swap itself), `AiPlayerbot.DungeonRunTankPost` (the posts),
+`AiPlayerbot.DungeonRunTankSwap` (the swap itself), `AiPlayerbot.DungeonRunTankPost` (the posts; `DungeonRunTankPostHoldSpot` enables dragging a held subject back to its post),
 `AiPlayerbot.DungeonRunBossSpread`, `AiPlayerbot.DungeonRunLinkedDeath`, `AiPlayerbot.DungeonRunSeekAura` and
 `AiPlayerbot.RaidReactions` (the ground-cloud dodge). Kill-first, behind and the stand seats need only `DungeonTactics`.
 
@@ -166,6 +169,21 @@ melee reach, stay out until their own movement rules land. The static seat ring 
 
 Viscidus spread is a fallback for unseated ranged bots: a valid 18-yard stand seat owns movement before the 10-yard spread rule. Fankriss uses priority 1 (first assist), with `param=30` as its radius; the row's `slot=0` is not its tank selector. a boss swap in either direction releases the outgoing holder.
 
+Naxxramas supplies add priorities, Loatheb's spore gather, Patchwerk threat roles, Gluth tank swaps, Grobbulus runout, Sapphiron spread, Kel'Thuzad add/post/runout rules and never-dispel Horsemen marks. It does not supply Heigan dance/platform seats, Thaddius polarity/platform/pet routing, Sapphiron ice-block hide seats, Horsemen corner seats or Razuvious mind control.
+
+**Part of #537**: those omitted rules/seats and encounter-wide live acceptance remain outstanding; these rows do not close the raid parity issue. Movement ownership is inactive when all five ownership feature keys are off (the shipped defaults).
+
+The rows do not move a bot along a scripted path or pick a side from a charge. Heigan's section walk, Thaddius' polarity
+side by charge and balcony descent, Sapphiron hiding behind an ice block, Razuvious' mind control of an understudy, and
+Patchwerk's legacy soaker stances stay out until their own movement rules land; the seats and the hazard dodge are what
+run today.
+
+Known limits of the Naxxramas rows: on Loatheb every DPS kills spores, so buffed bots can kill the next spore before the
+unbuffed ones reach it (no recipient coordination); and Kel'Thuzad's seats stay valid while he is within 40 yd of his
+anchor, so a tank holding him off the anchor can leave a seated caster out of range (the seat holds the caster reach).
+
+Naxxramas' spread rows retain healer participation through a corrective `with_healers` migration; Viscidus leaves healers on their seats.
+
 ## Not on ForeverCore yet
 
 The other raids' boss rows (they arrive per raid), `add_crew`, pull gates, the seek walk-out and meet ladder, spread
@@ -184,3 +202,5 @@ ring slots, and the `BossStandEvents`/`BossStandOutranksBreathDodge` read-outs.
   Poison Shock spell id, and keeps the melee, ranged and healer seats at their distances.
 - `tools/test_boss_stand_reader.cpp` seats a multi-bot set, slides a window into its hold and releases it, and
   `tools/test_boss_stand_policy.cpp` covers the seat planner.
+
+The Naxxramas SQL is also checked by `forever/tools/test_boss_tactics_naxxramas.py`.

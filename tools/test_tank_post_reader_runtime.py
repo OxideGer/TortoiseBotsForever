@@ -20,17 +20,18 @@ using namespace ai;
 using uint32=std::uint32_t;
 using ObjectGuid=std::uint64_t;
 namespace TortoiseBots {namespace guid {std::uint64_t Key(ObjectGuid id){return id;}}}
-struct Unit {ObjectGuid id=0;uint32 entry=0,map=531;float x=0,y=0;bool alive=true,targetable=true;Unit* victim=nullptr;
+struct Creature;
+struct Unit {virtual Creature* ToCreature(){return nullptr;}ObjectGuid id=0;uint32 entry=0,map=531;float x=0,y=0;bool alive=true,targetable=true;Unit* victim=nullptr;
 ObjectGuid GetGUID(){return id;}uint32 GetEntry(){return entry;}uint32 GetMapId(){return map;}
 bool IsAlive(){return alive;}bool isTargetableForAttack(){return targetable;}
 float GetPositionX(){return x;}float GetPositionY(){return y;}Unit* GetVictim(){return victim;}};
 struct Player:Unit{};
-struct Creature:Unit{};
+struct Creature:Unit{unsigned aura=0; Creature* ToCreature() override{return this;} bool HasAura(unsigned a){return aura==a;}};
 namespace BotState{constexpr int BOT_STATE_COMBAT=1;}
 std::map<ObjectGuid,Unit*> units;
 struct PlayerbotAI {Player* bot;static bool IsTank(Player*){return true;}
 bool HasStrategy(const char*,int){return true;}Unit* GetUnit(ObjectGuid id){return units.count(id)?units[id]:nullptr;}};
-struct Config{bool dungeonRunTankPost=true;} sPlayerbotAIConfig;
+struct Config{bool dungeonRunTankPost=true,dungeonRunTankPostHoldSpot=true;} sPlayerbotAIConfig;
 struct Tactics{bool HasTankPostMap(uint32){return true;}};
 Tactics GetBossTactics(){return {};}
 Player tanks[2];
@@ -78,6 +79,15 @@ int main(){
  boss.id=199;creatures={&a};a.alive=true;a.x=5;++now;
  task=read(ai1);assert(task.subject==&a&&g_tankPosts[2].latched==100);
  creatures={&b};now+=6000;task=read(ai1);assert(task.subject==&b&&g_tankPosts[2].latched==101);
+ for(unsigned shackle:{9484u,9485u,10955u}){
+   b.aura=shackle;a.aura=0;a.alive=true;creatures={&a,&b};++now;
+   task=read(ai1);assert(task.subject==&a&&g_tankPosts[2].latched==100);
+   a.aura=shackle;++now;task=read(ai1);assert(!task.subject&&!g_tankPosts[2].latched);
+   b.aura=0;++now;task=read(ai1);assert(task.subject==&b&&g_tankPosts[2].latched==101);
+ }
+ row.mode=TacticMode::HoldSpot;b.victim=&tanks[1];tanks[1].x=20;++now;
+ assert(read(ai1).step==TankPostDecision::Drag);
+ tanks[1].x=0;++now;assert(read(ai1).step==TankPostDecision::Engage);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='tank-reader-') as temp:
