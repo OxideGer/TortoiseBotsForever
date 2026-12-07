@@ -110,6 +110,7 @@ class Flee947WiringTest(unittest.TestCase):
         helper = dps[dps.index("bool RunnerPickVetoed(PlayerbotAI*"):]
         helper = helper[:helper.index("\n    }\n")]
         self.assertIn("ai::RangedApproachInPosition(", helper)                            # a ranged bot in position is not vetoed
+        self.assertIn("bot->IsWithinMeleeRange(unit)", helper)                            # nor a melee bot in melee range and sight
         self.assertIn("ai::RunnerChaseNow(bot, unit)", helper)
         self.assertLess(finish.index("facts.chaseVetoed"), finish.index("ai::ShouldFinishRunner(facts, chaser)"))
         policy = (ROOT / "ai/playerbot/policy/combat/RunnerFinishPolicy.h").read_text()

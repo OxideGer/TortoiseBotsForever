@@ -112,13 +112,15 @@ int main()
     }
     std::cout << "  [PASS] a dry exit point is found around a bot in the liquid (3 yd band, line of sight) and kept while it stays wet\n";
 
-    // A pick leaves a vetoed runner alone, except for a ranged bot already in position (it never moves, so it shoots across the pool).
+    // A pick leaves a Stop runner alone, except for a bot already in position (ranged in range and sight, melee in melee range and sight:
+    // it hits the runner where it stands). WalkOut is no veto: the bot in the liquid keeps the target and the reach action walks it out.
     CHECK(ai::RunnerPickVetoed(false, RunnerChase::Stop));
-    CHECK(ai::RunnerPickVetoed(false, RunnerChase::WalkOut));
+    CHECK(!ai::RunnerPickVetoed(false, RunnerChase::WalkOut));
     CHECK(!ai::RunnerPickVetoed(false, RunnerChase::Chase));
-    CHECK(!ai::RunnerPickVetoed(true, RunnerChase::Stop));                      // in range and sight from dry ground: picked
-    CHECK(ai::RunnerPickVetoed(false, DecideRunnerChase(true, 0, 0, 0, 20, 0, 0, Pool)));   // out of range across the same pool: not picked
-    std::cout << "  [PASS] a vetoed runner is no pick unless a ranged bot is already in position\n";
+    CHECK(!ai::RunnerPickVetoed(true, RunnerChase::Stop));                      // in position from dry ground: picked
+    CHECK(ai::RunnerPickVetoed(false, DecideRunnerChase(true, 0, 0, 0, 20, 0, 0, Pool)));   // out of reach across the same pool: not picked
+    CHECK(!ai::RunnerPickVetoed(false, DecideRunnerChase(true, 20, 0, 0, 25, 0, 0, Pool)));  // the bot itself in the pool: keeps it, walks out
+    std::cout << "  [PASS] a Stop runner is no pick unless the bot is in position; a bot in the liquid keeps its target to walk out\n";
 
     // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is
     // still liquid; ABOVE_WATER only within a jump of the surface; nothing at status 0.

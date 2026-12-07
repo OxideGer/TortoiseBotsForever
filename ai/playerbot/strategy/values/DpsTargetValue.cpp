@@ -85,16 +85,20 @@ namespace
 
 
     // #947 (liquid r2): a running unit the reach action would not chase (it stands in a damaging liquid, or the way to it enters one:
-    // ai::RunnerChaseNow, the reach action's own read) is no pick, in the finish pick, the tank assist and the tournaments alike: the
+    // ai::RunnerChaseNow, the reach action's own read, and it answers Stop: a bot in the liquid itself is walked out by the reach action and keeps the target) is no pick, in the finish pick, the tank assist and the tournaments alike: the
     // reach action stops the bot at the edge and drops the order, and the next pick would take the same unit again, so a mob that hits
-    // the healer was never reached. A ranged bot already in range and sight is not vetoed (the reach action returns before its liquid
-    // check, and it shoots across the pool). Terrain is read for a running unit only.
+    // the healer was never reached. A bot already in position (ranged in range and sight, melee in melee range and sight) is not vetoed (the reach action does
+    // not move it, and it hits the unit across or at the edge of the pool). Terrain is read for a running unit only.
     bool RunnerPickVetoed(PlayerbotAI* ai, Player* bot, Unit* unit)
     {
         if (!bot || !unit || !AttackersValue::IsRunningMob(unit))
             return false;
-        bool const inPosition = ai->IsRanged(bot) &&
-            ai::RangedApproachInPosition(bot->GetDistance(unit), ai->GetRange("spell"), bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS));
+        // In position: the bot hits it where it stands (the reach action's own tests: ReachMeleeAction::isUseful for melee, the
+        // in-position stop at the top of ReachTargetAction::Execute for ranged).
+        bool const inLos = bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS);
+        bool const inPosition = ai->IsRanged(bot)
+            ? ai::RangedApproachInPosition(bot->GetDistance(unit), ai->GetRange("spell"), inLos)
+            : (inLos && bot->IsWithinMeleeRange(unit));
         return ai::RunnerPickVetoed(inPosition, ai::RunnerChaseNow(bot, unit));
     }
 

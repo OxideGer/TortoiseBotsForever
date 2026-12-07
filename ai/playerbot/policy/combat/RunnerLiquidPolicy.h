@@ -92,12 +92,14 @@ namespace ai
     }
 
     // A target pick (the finish pick, the tank assist, the DPS tournaments) leaves a runner alone when the reach action would stop at the
-    // liquid's edge and drop the order: the decision is no Chase, and the bot is not already in position to hit it from where it stands
-    // (a ranged bot in range and sight never moves, and the reach action returns before its liquid check, so it shoots across the
-    // pool). Picking it anyway loops attack, stop, drop on the runner and never reaches a mob that hits the healer.
-    inline bool RunnerPickVetoed(bool rangedInPosition, RunnerChase decision)
+    // liquid's edge and drop the order (Stop), unless the bot is already in position to hit it where it stands: a ranged bot in range and
+    // sight, or a melee bot within melee range and sight, never moves, and the reach action does not run (or returns before its liquid
+    // check), so it hits a runner across or at the edge of the pool. WalkOut is no veto: a bot standing in the liquid keeps the target
+    // so that the reach action walks it out, which works whatever else is around. Picking a Stop runner anyway loops attack, stop,
+    // drop and never reaches a mob that hits the healer.
+    inline bool RunnerPickVetoed(bool inPosition, RunnerChase decision)
     {
-        return !rangedInPosition && decision != RunnerChase::Chase;
+        return !inPosition && decision == RunnerChase::Stop;
     }
 
     // The nearest dry floor point around a bot that stands in a damaging liquid: rings of 3, 6, ... 21 yd, twelve points each, the first
