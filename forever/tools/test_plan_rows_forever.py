@@ -1599,6 +1599,7 @@ MARAUDON_LEG2_NEW_PACKS = {
     'pull slimes north': [(12221, 830.388, -19.798, -86.895), (12221, 834.564, -12.957, -87.003), (12221, 840.889, -19.009, -87.038),
                           (12221, 839.266, -8.152, -87.132), (12221, 846.466, -14.158, -86.658)],
     # Live run 15: the packs beside the approach walk before group 14 (2026_12_08_03).
+    'pull group 14 patrol': [(12223, 756.757, -82.444, -57.381), (12237, 756.757, -82.444, -57.381)],
     'pull sludges approach': [(12222, 771.625, -140.803, -56.28), (12222, 777.343, -136.791, -56.04), (12222, 778.732, -145.498, -55.999), (12222, 783.546, -140.058, -56.001)],
     'pull tricksters approach': [(11791, 739.91, -122.194, -56.565), (11791, 742.923, -127.961, -56.251), (12216, 736.766, -114.996, -56.439), (12216, 747.838, -121.34, -56.499), (12217, 750.224, -129.533, -56.323)],
     'pull 12223 approach': [(12223, 765.097, -112.538, -57.417)],
@@ -1609,12 +1610,17 @@ MARAUDON_LEG2_NEW_PACKS = {
 # alone is done once a unit walks 40 yd off, and a 'patrol' unit row never holds a pull). The larva is leg 0's (2026_12_06_04).
 MARAUDON_PATROL_PULLS = {'pull larva patroller': (0, 20054127, None, 800541270),
                          'pull dryad pair': (0, 20054129, 20054128, 800541290),
+                         'pull sisters north': (2, 20054566, 20054567, 800545660),
+                         'pull group 14 patrol': (2, 20054652, 20301710, 800546520),
                          'pull slime pair west': (2, 20054580, 20054573, 800545800),
                          'pull slime pair lower': (2, 20054336, 20054341, 800543360)}
-# Live runs 11 and 15: the north sisters (formation 20054566, lap 800545660) never came within 60 yd of their pull point in 450-840
-# s; their pull is a plain one with no wait (2026_12_08_03) and the run goes on past them (run 15 did, to its step 290). Their lap
-# is no wake check of leg 2's later rows: the run walks the corridor their lap runs through, as run 15 did without meeting them.
+# Live runs 11 and 15: the north sisters (formation 20054566, lap 800545660) never came within 60 yd of their spawn in 450-840 s,
+# and both runs met them on the lap's north half. Their pull is a stand pull from the 12224 north stand with a wait
+# (2026_12_08_04); leg 2's rows BEFORE that pull walk the corridor their lap runs through (it is the only way north), so their lap
+# is no wake check of those rows alone. Every later row is checked against it (they are dead after their pull's wait).
 MARAUDON_LAP_LEFT = {20054566, 20054567}
+# Group 14's patrol (12223 20054652) was a 'patrol' unit row of group 14's pull; 2026_12_08_04 pulls it first, by its own row.
+MARAUDON_MOVED_PATROL_ROWS = {(12223, 756.757, -82.444)}
 MARAUDON_LARVA_FIX = '2026_12_06_04_tortoisebots_plan_maraudon_orange_larva_patrol.sql'
 MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.sql'
 MARAUDON_LARVA_FIRST = '2026_12_07_01_tortoisebots_plan_maraudon_orange_larva_first.sql'
@@ -1622,6 +1628,7 @@ MARAUDON_LEG2_LIVE11 = '2026_12_07_02_tortoisebots_plan_maraudon_orange_leg2_liv
 MARAUDON_LEG2_LIVE13 = '2026_12_08_01_tortoisebots_plan_maraudon_orange_leg2_live13.sql'
 MARAUDON_LEG2_LIVE14 = '2026_12_08_02_tortoisebots_plan_maraudon_orange_leg2_live14.sql'
 MARAUDON_LEG2_LIVE15 = '2026_12_08_03_tortoisebots_plan_maraudon_orange_leg2_live15.sql'
+MARAUDON_LEG2_REVIEW18 = '2026_12_08_04_tortoisebots_plan_maraudon_orange_leg2_review18.sql'
 # Live run 14: the slimes ramp (five slimes, one formation) as a stand pull from the upper floor, the stand within a tank's shot
 # of the nearest slime and clear of the Cavern Shambler below the ramp.
 SLIMES_RAMP_SHOT = 30.0
@@ -1638,8 +1645,11 @@ SOUTH_VINES_RING = 24.0
 SOUTH_VINES_SHOT = 35.0
 SOUTH_VINES_SW_CLEAR = 30.0
 # Patrol pulls that are stand pulls from a stand by their lap, and the laps their wait must outlast (others: 2).
-STAND_PULL_PATROLS = ('pull larva patroller', 'pull dryad pair')
+STAND_PULL_PATROLS = ('pull larva patroller', 'pull dryad pair', 'pull sisters north', 'pull group 14 patrol')
 MIN_WAIT_LAPS = {}
+# A patrol pull whose stand and wait stand farther than SISTER_LAP_REACH_YD from its lap's nodes (in shot of a node, and kept off
+# the static packs beside its lap): group 14's patrol is shot from the approach walk, 24 yd from its lap.
+PATROL_LAP_REACH = {'pull group 14 patrol': 25.0}
 LARVA_PATH = 800541270
 STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
 STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
@@ -1736,6 +1746,8 @@ def _maraudon_vines_errors(steps, units):
     end = index[ends[0]]
     spawns, paths = P.read_spawns(349)
     by_guid = {sp['guid']: sp for sp in spawns}
+    sis = [k[1] for k in order if k[0] == 2 and str(steps[k]['comment']) == 'pull sisters north']
+    sisters_pull_seq = sis[0] if sis else 0
 
     def lap_of(path_id):
         # Every yard of a waypoint lap (the nodes in order, closed back to the first).
@@ -1821,7 +1833,8 @@ def _maraudon_vines_errors(steps, units):
                 j += 1
         own_keys = {key(u['entry'], u['x'], u['y']) for q in own for u in by_step.get(q, [])}
         live = [sp for sp in spawns if key(sp['entry'], sp['x'], sp['y']) not in dead | own_keys and
-                sp['entry'] not in MARAUDON_NOT_HOSTILE and not (k[0] == 2 and sp['guid'] in MARAUDON_LAP_LEFT)]
+                sp['entry'] not in MARAUDON_NOT_HOSTILE and
+                not (k[0] == 2 and sp['guid'] in MARAUDON_LAP_LEFT and k[1] < sisters_pull_seq)]
         here = pos(s)
         for sp in live:
             ex = MARAUDON_WAKE_EXEMPT.get(sp['guid'])
@@ -1986,12 +1999,12 @@ def _maraudon_north_sisters_errors(steps, units):
             if not int(steps[(leg, q)]['flags']) & STAND_PULL_FLAG:
                 errors.append(f'{name} is no stand pull (its patrol may be far off when the row comes up: the row ends without it)')
             if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand' or \
-                    min(math.dist(pos(st), n) for n in nodes) > SISTER_LAP_REACH_YD:
+                    min(math.dist(pos(st), n) for n in nodes) > PATROL_LAP_REACH.get(name, SISTER_LAP_REACH_YD):
                 errors.append(f'{name} has no pull stand by its lap right before it')
         if int(wait['timeout_s']) < laps * lap / SISTER_WALK_YDS:
             errors.append(f'{name}: the wait times out after {wait["timeout_s"]} s, under {laps} laps ({laps * lap / SISTER_WALK_YDS:.0f} s)')
         reach = min(math.dist(pos(wait), n) for n in nodes)
-        if reach > SISTER_LAP_REACH_YD:
+        if reach > PATROL_LAP_REACH.get(name, SISTER_LAP_REACH_YD):
             errors.append(f'{name}: the wait spot is {reach:.1f} yd from the lap (want {SISTER_LAP_REACH_YD:.0f} or less)')
         dead = set()
         for k in sorted(steps):
@@ -2267,17 +2280,24 @@ def _maraudon_leg2_start_errors(steps, units):
     return errors
 
 
-def _maraudon_north_sisters_plain_errors(steps):
-    """Live runs 11 and 15: the north sisters' pull is a plain pull (no stand pull flag) with no wait_clear right after it."""
+def _maraudon_north_sisters_north_errors(steps):
+    """Live runs 11 and 15 met the north sisters on their lap's north half only: their pull is a stand pull from the 12224 north
+    stand, right after that pull (a rest and the stand between), and the stand is SISTER_LAP_REACH_YD or less from a lap node north
+    of y -100 (the half where the runs met them)."""
     leg2 = {k[1]: s for k, s in steps.items() if k[0] == 2}
     q = [seq for seq, s in leg2.items() if str(s['comment']) == 'pull sisters north']
-    if len(q) != 1:
-        return ['no single pull sisters north in leg 2']
+    n = [seq for seq, s in leg2.items() if str(s['comment']) == 'pull 12224 north']
+    if len(q) != 1 or len(n) != 1:
+        return ['no single pull sisters north / pull 12224 north in leg 2']
+    q, n = q[0], n[0]
     errors = []
-    if int(leg2[q[0]]['flags']) & STAND_PULL_FLAG:
-        errors.append('pull sisters north is a stand pull (live runs 11 and 15: the pair never came; the row paused at 600 s)')
-    if leg2.get(q[0] + 1, {}).get('kind') == 'wait_clear':
-        errors.append('pull sisters north is followed by a wait_clear (live run 11: it timed out with the pair alive)')
+    if q != n + 3 or leg2[n + 1]['kind'] != 'rest' or str(leg2[n + 2]['comment']) != 'pull stand':
+        errors.append('pull sisters north is not right after pull 12224 north (a rest and the stand between)')
+    _, paths = P.read_spawns(349)
+    north = [p for p in paths.get(800545660, []) if p[1] > -100.0]
+    st = leg2.get(q - 1)
+    if st and north and min(math.dist((float(st['x']), float(st['y']), float(st['z'])), p) for p in north) > SISTER_LAP_REACH_YD:
+        errors.append('the north sisters\' stand is not by their lap\'s north half')
     return errors
 
 
@@ -2287,12 +2307,20 @@ def _maraudon_north_sisters_plain_errors(steps):
 APPROACH_FROM = (769.333, -192.0)
 APPROACH_TO = (658.667, -105.067)
 APPROACH_WAKE_YD = 22.0
-APPROACH_LATER = {20054652, 20301710}
+APPROACH_LATER = set()
+# Spawns that wander (creature.wander_distance, MovementType 1): the wake check takes their radius off the distance.
+APPROACH_WANDER = {20054587: 1.0, 20054590: 1.0, 20054628: 1.0, 20054641: 3.0, 20054654: 1.0, 20054655: 3.0, 20054656: 1.0,
+                   20054657: 1.0}
+# Patrol lanes (the lap's segments) of a patrol still alive at a row: a stand or rest keeps LANE_STAND_YD from them (the stand of
+# the patrol's own pull aside), a walk LANE_WALK_YD.
+LANE_STAND_YD = 25.0
+LANE_WALK_YD = 15.0
 
 
 def _maraudon_approach_errors(steps, units):
     errors = []
-    spawns, _ = P.read_spawns(349)
+    spawns, paths = P.read_spawns(349)
+    by_guid = {sp['guid']: sp for sp in spawns}
     order = sorted(k for k in steps if k[0] == 2)
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
     i0 = [i for i, k in enumerate(order) if steps[k]['kind'] == 'move' and math.dist(pos(steps[k])[:2], APPROACH_FROM) < 0.01]
@@ -2316,9 +2344,10 @@ def _maraudon_approach_errors(steps, units):
         if sp['entry'] in MARAUDON_NOT_HOSTILE or sp['guid'] in APPROACH_LATER:
             continue
         p = (sp['x'], sp['y'], sp['z'])
+        reach = APPROACH_WAKE_YD + APPROACH_WANDER.get(sp['guid'], 0.0)
         first = None
         for (ia, a), (ib, b) in zip(walk, walk[1:]):
-            if abs(p[2] - b[2]) <= 8.0 and seg(p, a, b) < APPROACH_WAKE_YD:
+            if abs(p[2] - b[2]) <= 8.0 and seg(p, a, b) < reach:
                 first = ib
                 break
         if first is None:
@@ -2327,6 +2356,55 @@ def _maraudon_approach_errors(steps, units):
         if at is None or at > first:
             errors.append(f'the {sp["entry"]} spawn {sp["guid"]} beside the approach walk (row {first}) is pulled '
                           f'{"nowhere" if at is None else "only at row " + str(at)} before the walk passes it')
+    # Patrol lanes: a patrol (its own path, or a formation member of one) is dead from the wait_clear right after its own pull.
+    dead_at = {}
+    for i, k in enumerate(order):
+        if steps[k]['kind'] == 'pull' and i + 1 < len(order) and steps[order[i + 1]]['kind'] == 'wait_clear':
+            for u in units:
+                if (int(u['leg']), int(u['seq'])) == k and u['role'] != 'patrol':
+                    dead_at.setdefault((int(u['entry']), round(float(u['x']), 1), round(float(u['y']), 1)), i + 1)
+    lanes = []
+    for sp in spawns:
+        leader = by_guid.get(MARAUDON_FORMATIONS.get(sp['guid'], 0))
+        pid = sp['path'] or (leader['path'] if leader else 0)
+        nodes = paths.get(pid, [])
+        if not nodes or sp['entry'] in MARAUDON_NOT_HOSTILE or sp['guid'] in MARAUDON_LAP_LEFT:
+            continue
+        lap = [(sp['x'], sp['y'], sp['z'])] + nodes + [nodes[0]]
+        if min(seg(q, a, b) for (_, q) in walk for a, b in zip(lap, lap[1:])) > 40.0:
+            continue
+        key = (int(sp['entry']), round(sp['x'], 1), round(sp['y'], 1))
+        dead = dead_at.get(key, math.inf)
+        if max(math.dist(a[:2], b[:2]) for a in lap for b in lap) < 5.0 and key in pulled_at:
+            dead = min(dead, pulled_at[key] + 1)  # a path that stays on its spot (20054636: two nodes at one point) is no patrol
+        lanes.append((sp, lap, dead))
+    def lane_d(q, lap):
+        return min(seg(q, a, b) for a, b in zip(lap, lap[1:]) if abs(q[2] - b[2]) <= 8.0) if \
+            any(abs(q[2] - b[2]) <= 8.0 for b in lap) else math.inf
+    for i in range(i0[0], i1[0] + 1):
+        r = steps[order[i]]
+        stand = r['kind'] == 'rest' or str(r['comment']) == 'pull stand'
+        if not stand:
+            continue
+        nxt = next((j for j in range(i + 1, len(order)) if steps[order[j]]['kind'] in ('pull', 'boss')), None)
+        own = {(int(u['entry']), round(float(u['x']), 1), round(float(u['y']), 1)) for u in units
+               if nxt is not None and (int(u['leg']), int(u['seq'])) == order[nxt]}
+        for sp, lap, dead in lanes:
+            if i >= dead or (int(sp['entry']), round(sp['x'], 1), round(sp['y'], 1)) in own:
+                continue
+            d = lane_d(pos(r), lap)
+            if d < LANE_STAND_YD:
+                errors.append(f'leg 2 seq {order[i][1]} ({r["comment"][:24]}) is {d:.1f} yd from the lane of the living '
+                              f'{sp["entry"]} patrol {sp["guid"]} (want {LANE_STAND_YD:.0f} or more)')
+    for (ia, a), (ib, b) in zip(walk, walk[1:]):
+        n = max(1, math.ceil(math.dist(a, b)))
+        for sp, lap, dead in lanes:
+            if ib >= dead:
+                continue
+            d = min(lane_d(tuple(a[c] + (b[c] - a[c]) * s / n for c in range(3)), lap) for s in range(n + 1))
+            if d < LANE_WALK_YD:
+                errors.append(f'the approach walk row {ia} -> {ib} passes {d:.1f} yd from the lane of the living {sp["entry"]} '
+                              f'patrol {sp["guid"]} (want {LANE_WALK_YD:.0f} or more)')
     return errors
 
 
@@ -2390,7 +2468,10 @@ def test_maraudon_orange_vines_fix():
     live15 = os.path.join(world, MARAUDON_LEG2_LIVE15)
     if not os.path.exists(live15):
         errors.append(f'{MARAUDON_LEG2_LIVE15} is gone')
-    extra = [f for f in (larva, leg0fix, first, live11, live13, live14, live15) if os.path.exists(f)]
+    rev18 = os.path.join(world, MARAUDON_LEG2_REVIEW18)
+    if not os.path.exists(rev18):
+        errors.append(f'{MARAUDON_LEG2_REVIEW18} is gone')
+    extra = [f for f in (larva, leg0fix, first, live11, live13, live14, live15, rev18) if os.path.exists(f)]
     steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
@@ -2402,7 +2483,9 @@ def test_maraudon_orange_vines_fix():
     errors.extend(_maraudon_leg2_start_errors(steps, units))
     errors.extend(_maraudon_approach_errors(steps, units))
     errors.extend(_maraudon_leg1_start_errors(steps, units))
-    errors.extend(_maraudon_north_sisters_plain_errors(steps))
+    errors.extend(_maraudon_north_sisters_north_errors(steps))
+    errors.extend(_maraudon_larva_gate_errors(steps, units, leg=2, comment='pull sisters north', own=(20054566, 20054567),
+                                              path=800545660, who='north sisters'))
     errors.extend(_maraudon_fight_forward_errors(steps))
     errors.extend(_maraudon_vines_errors(steps, units))
     errors.extend(_maraudon_sisters_errors(steps, units))
@@ -2484,9 +2567,12 @@ def test_maraudon_orange_vines_fix():
             sorted(str(u) for u in units3 if int(u['leg']) not in (1, 2)):
         errors.append('the migration changed a row of another leg')
     # Every old pull and boss row of legs 1 and 2 is still there (same point, radius, entries and units), in leg 1 or leg 2.
+    # A patrol unit row that moved to the patrol's own pull (MARAUDON_MOVED_PATROL_ROWS) is no part of the old row's key.
     def pull_key(s, us):
         return (s['kind'], round(float(s['x']), 3), round(float(s['y']), 3), float(s['radius']), str(s['entries']),
-                tuple(sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in us)))
+                tuple(sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) for u in us
+                             if not (u['role'] == 'patrol' and
+                                     (int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3)) in MARAUDON_MOVED_PATROL_ROWS))))
     before_by = {}
     for u in before_units:
         before_by.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
@@ -2517,7 +2603,7 @@ def test_maraudon_orange_vines_fix():
             errors.append('the larva migration changed a row of another leg')
     # The leg 0 live-run-9 migration (2026_12_06_05) and the larva-first one (2026_12_07_01): leg 0 rows only, idempotent, each count
     # header the plan replayed through it, the other legs as before.
-    chain = [larva, leg0fix, first, live11, live13, live14, live15]
+    chain = [larva, leg0fix, first, live11, live13, live14, live15, rev18]
     if all(os.path.exists(f) for f in chain):
         prev_steps = steps4
         for i, mig in enumerate(chain[1:], start=1):
@@ -2525,7 +2611,7 @@ def test_maraudon_orange_vines_fix():
             st_i, un_i, lg_i = _replay_maraudon_orange(upto)
             code_i = re.sub(r'^--.*$', '', open(mig, encoding='utf-8').read(), flags=re.M)
             name_i = os.path.basename(mig)
-            leg_i = '2' if mig in (live11, live13, live14, live15) else '0'
+            leg_i = '2' if mig in (live11, live13, live14, live15, rev18) else '0'
             if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code_i, re.M)) != {('maraudon_orange', leg_i)} or \
                     re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code_i):
                 errors.append(f'{name_i} writes other rows than maraudon_orange leg {leg_i}')

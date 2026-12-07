@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 + `2026_12_08_01` leg 2 live 13 + `2026_12_08_02` leg 2 live 14 + `2026_12_08_03` leg 2 live 15 | 7 | 939 | 401 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 + `2026_12_08_01` leg 2 live 13 + `2026_12_08_02` leg 2 live 14 + `2026_12_08_03` leg 2 live 15 + `2026_12_08_04` leg 2 review | 7 | 944 | 402 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -303,6 +303,13 @@ that run; a run from step 0 kills them (pinned by a test). The north sisters nev
 (as in run 11): their pull is plain again, with no wait. The approach walk before group 14 (run 15's back-off at its step 290)
 now pulls each pack beside it: two sludge formations (stand pulls), the trickster formation and two Cavern Lurkers. Plan: 939
 steps, 142 pull groups, 401 unit rows.
+
+Round 19 (`2026_12_08_04`, review of round 18): the north sisters' lap rows match the navmesh (all 16 legs of the 555 yd lap
+walk), but both runs met the pair only on the lap's north half (run 11 between nodes 5 and 6, run 15 at the 12224 north pull,
+where it died), and in run 15 it never came within 60 yd of its spawn in 840 s. It is now pulled there: a stand pull from the
+12224 north stand right after that pull, with a 450 s wait. Group 14's patrol (whose lane passes 11-21 yd from the approach walk's
+end and the sludges-west stand) is pulled first from the 718.7 -105.3 stand with a 300 s wait, and leaves group 14's row. Plan:
+944 steps, 143 pull groups, 402 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
