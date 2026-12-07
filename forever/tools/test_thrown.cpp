@@ -438,6 +438,42 @@ static void TestInterruptedFallIsNotArrived()
     CHECK(cut.kind == kb::Kind::Land && cut.chargesFall && !kb::FallArrived(cut.landZ, -3.4f));
 }
 
+// ---- #1027 round 4 ----------------------------------------------------------------------------------------------------------
+// Only instance maps (dungeons and raids) are grounded: a city or open-world floor may lie under WMO decks the height lookup misses.
+static void TestOpenWorldIsNeverGrounded()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    kb::Landing open = OwnLanding(5.0f);
+    open.instanceMap = false;
+    int reads = 0;
+    CHECK(kb::DecideGround(open, [&] { ++reads; return f; }, NoHazard).why == kb::Ground::OpenWorld);
+    CHECK(reads == 0);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard).why == kb::Ground::Drop);   // an instance map is
+}
+
+// A vertical teleport (or a summon, or a new throw) during the fall is not the fall's own landing.
+static void TestMoveDuringTheFallIsNotTheFalls()
+{
+    // grounded at (14, 10) from z 5.03 to the floor at -3.4
+    auto on = [](float x, float y, float z) { return kb::OnTheFallsPath(x, y, z, 14.0f, 10.0f, 5.03f, -3.4f, 2.0f, kb::kFallArrivedYd); };
+    CHECK(on(14.0f, 10.0f, 5.03f));    // just grounded
+    CHECK(on(14.0f, 10.0f, 1.0f));     // halfway down
+    CHECK(on(14.1f, 10.0f, -3.4f));    // landed
+    CHECK(!on(14.0f, 10.0f, 25.0f));   // teleported up on the same instance
+    CHECK(!on(14.0f, 10.0f, -20.0f));  // teleported down
+    CHECK(!on(30.0f, 10.0f, 1.0f));    // summoned or thrown sideways
+}
+
+// The fall ran between two turns: the bot stands on the floor and the damage is still due, once.
+static void TestFallBetweenTurnsIsCharged()
+{
+    CHECK(kb::FallRanUnseen(-3.4f, -3.4f, 5.03f));
+    CHECK(kb::FallRanUnseen(-3.0f, -3.4f, 5.03f));
+    CHECK(!kb::FallRanUnseen(5.0f, -3.4f, 5.03f));    // not started
+    CHECK(!kb::FallRanUnseen(1.0f, -3.4f, 5.03f));    // halfway: still falling or interrupted
+    CHECK(!kb::FallRanUnseen(4.0f, 4.0f, 5.03f));     // a one-yard "fall" has no damage to charge
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -464,6 +500,9 @@ int main()
     TestSnapDecisionFollowsTheCurrentFloor();
     TestBotJustPastALedgeIsDropped();
     TestInterruptedFallIsNotArrived();
+    TestOpenWorldIsNeverGrounded();
+    TestMoveDuringTheFallIsNotTheFalls();
+    TestFallBetweenTurnsIsCharged();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

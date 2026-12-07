@@ -98,10 +98,10 @@ def check_ground(pure, thrown, brain, brain_h):
     if "ai::TeleportLandingPolicy::TeleportLandingZ(landZ, f.probeFound, f.probeZ, mapForPolicy, jumpHeightLimit)" not in pure:
         raise AssertionError("the floor is not the teleport landing's rule (probe, map floor, jump limit)")
     for guard in ("if (l.fromGroundFall)", "if (!l.ownLanding)", "if (l.inWater)", "if (l.onTransport)", "if (l.onTaxi)",
-                  "if (!l.alive)", "hazardAt(out.groundZ)"):
+                  "if (!l.alive)", "if (!l.instanceMap)", "hazardAt(out.groundZ)"):
         if guard not in pure:
             raise AssertionError("DecideGround misses the guard " + guard)
-    for needle in ("constexpr float kSupportRangeYd = 0.5f;", "constexpr float kSupportDepthYd = 1.5f;",
+    for needle in ("inline bool OnTheFallsPath(", "inline bool FallRanUnseen(", "OpenWorld,", "constexpr float kSupportRangeYd = 0.5f;", "constexpr float kSupportDepthYd = 1.5f;",
                    "bool const polyUnder = polyFound && polyDxyYd <= kSupportRangeYd", "bool const collisionUnder = collisionFound &&",
                    "return (d < 0.0f ? -d : d) <= kFallArrivedYd;", "(f.probeFound ? f.probeZ : landZ)", "bool const mapUsable = f.mapFloorFound && f.mapFloorNav;", "if (f.supportNearFeet) {",
                    "out.intoWater = true;", "if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }"):
@@ -115,7 +115,7 @@ def check_ground(pure, thrown, brain, brain_h):
     if land.index("DecideNow(bot,") > land.index("record.falldmg = step.chargesFall && !noCharge ? ChargeFall("):
         raise AssertionError("the landing is charged before the grounding decision")
     now_fn = thrown[thrown.index("kb::GroundStep DecideNow("):thrown.index("// Queue the fall from where")]
-    for needle in ("landing.ownLanding = ownLanding;", "landing.fromGroundFall = fromGroundFall;",
+    for needle in ("landing.instanceMap = bot->GetMap() && bot->GetMap()->IsDungeon();", "landing.ownLanding = ownLanding;", "landing.fromGroundFall = fromGroundFall;",
                    "landing.onTransport = bot->GetTransport() != nullptr;", "landing.onTaxi = bot->IsInFlight();",
                    "kb::DecideGround(landing,"):
         if needle not in now_fn:
@@ -165,6 +165,14 @@ def check_ground(pure, thrown, brain, brain_h):
         raise AssertionError("the grounding fall does not count from the knockback's apex, or a replacing knockback is taken for it")
     if "bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();" not in thrown:
         raise AssertionError("the grounding fall is not told from a knockback by its falling spline")
+    update = thrown[thrown.index("void Update(Player* bot"):]
+    if ("!kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ," not in update or
+            "record.flight = State();" not in update):
+        raise AssertionError("a move during the fall (a vertical teleport) is taken for the fall's own landing")
+    if update.index("kb::OnTheFallsPath(") > update.index("Observe(record.flight, sample,"):
+        raise AssertionError("the teleport check runs after the watcher has seen the move")
+    if "kb::FallRanUnseen(sample.z, record.groundFloorZ, record.groundFromZ)" not in update or "ChargeFall(bot, record.groundApexZ)" not in update:
+        raise AssertionError("a fall that ran between two turns loses its damage")
     flying = thrown[thrown.index("case Kind::Flying:"):thrown.index("case Kind::Land:")]
     if "RestartFlight(record.flight, sample);" not in flying:
         raise AssertionError("a replacing knockback inherits the interrupted fall's apex")
@@ -320,6 +328,12 @@ def mutation_proofs():
             PURE, THROWN.replace("record.groundRetries < 1", "true"), BRAIN, BRAIN_H)),
         ("ground: footing needs no collision floor", lambda: check_ground(
             PURE, THROWN.replace("underZ > INVALID_HEIGHT, underZ, z)", "false, 0.0f, z)"), BRAIN, BRAIN_H)),
+        ("ground: open world is grounded", lambda: check_ground(
+            PURE, THROWN.replace("landing.instanceMap = bot->GetMap() && bot->GetMap()->IsDungeon();", "landing.instanceMap = true;"), BRAIN, BRAIN_H)),
+        ("ground: teleport taken for the fall", lambda: check_ground(
+            PURE, THROWN.replace("record.flight = State();", ""), BRAIN, BRAIN_H)),
+        ("ground: unseen fall uncharged", lambda: check_ground(
+            PURE, THROWN.replace("kb::FallRanUnseen(sample.z, record.groundFloorZ, record.groundFromZ)", "false"), BRAIN, BRAIN_H)),
         ("ground: snap by teleport", lambda: check_ground(
             PURE, THROWN.replace("bot->TeleportTo(", "bot->UpdatePosition("), BRAIN, BRAIN_H)),
         ("ground: snap rereads the floor", lambda: check_ground(

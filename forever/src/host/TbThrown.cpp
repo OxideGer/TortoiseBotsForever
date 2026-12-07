@@ -163,6 +163,7 @@ kb::GroundStep DecideNow(Player* bot, bool ownLanding, bool fromGroundFall)
     landing.onTransport = bot->GetTransport() != nullptr;
     landing.onTaxi = bot->IsInFlight();
     landing.alive = bot->IsAlive();
+    landing.instanceMap = bot->GetMap() && bot->GetMap()->IsDungeon();
     landing.fromGroundFall = fromGroundFall;
     landing.z = bot->GetPositionZ();
     landing.jumpHeightLimit = engine::JumpHeightLimit();
@@ -255,6 +256,22 @@ void Update(Player* bot, engine::Brain* brain)
     // The queued grounding fall is the only falling spline a bot flies here (a knockback is parabolic): it tells the fall from a
     // second knockback that replaced it.
     bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();
+
+    // A grounding fall is vertical at the x/y it was grounded at. A bot anywhere else was moved by something else (a teleport above or
+    // below it on the same instance, a summon, a new throw): the grounding is dropped, and the watcher starts clean from here, so the
+    // move is neither taken for the fall's landing nor charged the old knockback's apex.
+    if ((record.groundFall || record.groundPending) &&
+        (sample.mapId != record.groundMapId || sample.instanceId != record.groundInstanceId ||
+         !kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ,
+             kSnapMoveToleranceYd, kb::kFallArrivedYd)))
+    {
+        TC_LOG_INFO("tortoisebots", "thrown: {} was moved during its grounding fall (z {:.1f}): grounding dropped", bot->GetName(), sample.z);
+        record.groundFall = false;
+        record.groundPending = false;
+        record.groundIntoWater = false;
+        record.groundRetries = 0;
+        record.flight = State();
+    }
 
     Step const step = Observe(record.flight, sample, [bot] { return InWaterAt(bot); });
     switch (step.kind)
@@ -350,6 +367,19 @@ void Update(Player* bot, engine::Brain* brain)
 
     if (record.snapPending)
         CompleteSnap(bot, record, sample.nowMs);
+
+    if (record.groundPending && step.kind == Kind::None && sample.splineDone && kb::FallRanUnseen(sample.z, record.groundFloorZ, record.groundFromZ))
+    {
+        // The whole fall ran between two of this bot's turns, so it was never seen flying: it arrived. Charge it once, from the
+        // knockback's apex (not into water).
+        record.groundPending = false;
+        record.groundFall = false;
+        bool const intoWater = record.groundIntoWater;
+        record.groundIntoWater = false;
+        record.groundRetries = 0;
+        record.falldmg = intoWater || !bot->IsAlive() ? 0 : ChargeFall(bot, record.groundApexZ);
+        TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} after an unseen fall ({} fall damage)", bot->GetName(), sample.z, record.falldmg);
+    }
 
     if (record.groundPending && step.kind != Kind::Start && int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs)
     {

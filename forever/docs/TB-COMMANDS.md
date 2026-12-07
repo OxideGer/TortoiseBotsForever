@@ -892,7 +892,9 @@ highest point when it lands; the log says `thrown: grounded <bot> from z A to z 
 dead, or above magma or slime is left alone, and the fall is never grounded a second time. A map-only floor (the height lookup misses WMO
 decks) is taken only with a navmesh polygon within 3 yd of it, and a bot standing on a floor (a navmesh polygon under its own x/y, or a deck or terrain within 1.5 yd under its feet, as when pinned at a wall)
 is not dropped, while one just past a ledge is; a map floor with no navmesh is left alone. A fall cut short (a stun, a stop, a new throw) is
-re-grounded once and then snapped, with no damage until it arrives. Water between the feet and the floor is fallen into (to 1 yd under the surface)
+re-grounded once and then snapped, with no damage until it arrives. Only dungeon and raid maps are grounded (a city or
+open-world floor can lie under decks the height lookup misses). A move during the fall (a teleport above or below the bot, a summon) drops the
+grounding, and a fall that ran between two bot turns is still charged once. Water between the feet and the floor is fallen into (to 1 yd under the surface)
 with no fall damage. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
 (clients see it) only when it has not moved.
 

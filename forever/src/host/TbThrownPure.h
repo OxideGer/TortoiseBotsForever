@@ -164,6 +164,7 @@ enum class Ground : uint8_t
     Dead,           // a corpse hanging is no stalled fight
     Hazard,         // the floor, or the liquid over it, is magma or slime: never dropped into it
     AlreadyFell,    // the flight that just ended was this fix's own fall: never chain a second one
+    OpenWorld,      // not an instance map: a city or outdoor floor may lie under WMO decks the height lookup misses, so it is not grounded
     Supported,      // a navmesh polygon beside the bot sits at its feet: a wall or edge pinned it, it is not in the air
     NoSupport       // the map floor has no navmesh polygon near it (a WMO deck over terrain): refused rather than dropped through
 };
@@ -190,6 +191,7 @@ struct Landing
     bool onTransport = false;
     bool onTaxi = false;
     bool alive = true;
+    bool instanceMap = true;      // a dungeon or raid map (Map::IsDungeon): the only place the fix applies
     bool fromGroundFall = false;  // this flight was the fix's own fall
     float z = 0.0f;               // where the flight ended
     float jumpHeightLimit = 60.0f;
@@ -245,6 +247,7 @@ inline GroundStep DecideGround(Landing const& l, ReadFloors&& readFloors, ReadHa
     if (l.onTransport)    { out.why = Ground::Transport; return out; }
     if (l.onTaxi)         { out.why = Ground::TaxiFlight; return out; }
     if (!l.alive)         { out.why = Ground::Dead; return out; }
+    if (!l.instanceMap)   { out.why = Ground::OpenWorld; return out; }
 
     Floors const f = readFloors();
     out = FloorFor(l.z, f, l.jumpHeightLimit);
@@ -278,6 +281,27 @@ inline bool FallArrived(float landZ, float targetZ)
 {
     float const d = landZ - targetZ;
     return (d < 0.0f ? -d : d) <= kFallArrivedYd;
+}
+
+// Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
+// bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
+// dropped instead of being taken for the fall's landing.
+inline bool OnTheFallsPath(float x, float y, float z, float fromX, float fromY, float fromZ, float floorZ, float xyYd, float zYd)
+{
+    float const dx = x - fromX;
+    float const dy = y - fromY;
+    if (dx * dx + dy * dy > xyYd * xyYd)
+        return false;
+    float const high = fromZ > floorZ ? fromZ : floorZ;
+    float const low = fromZ > floorZ ? floorZ : fromZ;
+    return z <= high + zYd && z >= low - zYd;
+}
+
+// A grounding fall that was never seen flying but whose bot now stands on its target, below where it was grounded: the whole fall ran
+// between two of the bot's turns, and its damage is still due.
+inline bool FallRanUnseen(float z, float floorZ, float fromZ)
+{
+    return FallArrived(z, floorZ) && z < fromZ - kFallArrivedYd;
 }
 }
 }
