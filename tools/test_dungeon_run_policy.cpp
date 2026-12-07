@@ -32425,6 +32425,109 @@ static void TestGuardChaseLineSkipsTheStand()
     }
 }
 
+// #946 review (HIGH): a guard chase out in combat whose pack read then stops answering is withdrawn (`follow`) once the read's
+// wait runs out, and the walk back is owed; the old code kept the attack order out while the fight went on.
+static void TestGuardChaseWithdrawnWhenTheReadStopsInCombat()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(45.0f);
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = true;
+    f.fleeReadGuid = 0x77;
+    std::string o;
+    for (int i = 0; i < 3 && o != "attack 119"; ++i)
+        o = Tick(r, f, 500);
+    CHECK(o == "attack 119" && r.guardChaseGuid == 0x77);
+    f.fleeReadGuid = 0;                        // the read stops answering; the party is still in combat
+    std::string got;
+    for (int i = 0; i < 8 && got != "follow"; ++i)
+        got = Tick(r, f, 500);
+    CHECK(got == "follow");                    // BEFORE: the attack order stayed out
+    CHECK(!r.fleeOrderOut && r.guardChaseBack && r.guardChaseGuid == 0);
+}
+
+// #946 review (MEDIUM): a guard chase out of combat holds the wait while it lasts: the guard ran outside the wait's radius (it
+// counts nowhere), and the wait must not end and walk on while the bots still chase it; its own timeout withdraws the chase.
+static void TestGuardChaseHoldsTheWaitUntilItsTimeout()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    DungeonPlan plan = Plan();
+    plan.steps[0].timeoutS = 6;
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(45.0f);
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = false;                     // out of combat: the chase goes out from the wait (FleeChaseTick)
+    f.fleeReadGuid = 0x77;
+    std::string o;
+    for (int i = 0; i < 3 && o != "attack 119"; ++i)
+        o = Tick(r, f, 500);
+    CHECK(o == "attack 119" && r.guardChaseGuid == 0x77);
+    Tick(r, f, 500);
+    CHECK(r.step == 0);                        // BEFORE: "no hostile left near the spot", the run walked on mid-chase
+    CHECK(Has(r.note, "chasing the wait's guard"));
+    std::string got;
+    for (int i = 0; i < 20 && got != "follow"; ++i)
+        got = Tick(r, f, 500);
+    CHECK(got == "follow" && r.step == 0);     // the wait's time is up: the chase is withdrawn
+    CHECK(r.guardChaseBack && r.guardChaseGuid == 0);
+}
+
 // #946 round 12 (d).
 static void TestGuardChaseKeepsTheWaitClock()
 {
@@ -59630,6 +59733,8 @@ int main()
     TestWaitClearHoldsOnItsGuardSpawnsById();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
+    TestGuardChaseWithdrawnWhenTheReadStopsInCombat();
+    TestGuardChaseHoldsTheWaitUntilItsTimeout();
     TestGuardChaseWalksBackToItsStart();
     TestGuardChaseStopsAtAPackBesideTheLine();
     TestGuardChaseReadsAlongTheWholeLine();
