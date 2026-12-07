@@ -31864,11 +31864,11 @@ inline void SettleFleeRound(Run& r, const Facts& f)
     r.fleeRoundGuid = 0;
 }
 
-// #946 (review): no new chase of a wait guard while the walk back from the last one is owed, nor after the wait's own timeout
-// ended one on this step.
+// #946 (review): no new chase of a wait guard out of combat while the walk back from the last one is owed (the walk back comes
+// first; in a fight a new flight is still the fight's to finish), nor after the wait's own timeout ended one on this step.
 inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t guid)
 {
-    return (r.guardChaseBack || r.guardChaseExpired) && WaitGuardUnit(r, f, guid);
+    return ((r.guardChaseBack && !f.anyInCombat) || r.guardChaseExpired) && WaitGuardUnit(r, f, guid);
 }
 
 // #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
