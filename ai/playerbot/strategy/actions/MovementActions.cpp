@@ -2634,7 +2634,7 @@ static bool ProbePlaceUnstickIsolated(uint32 mapId, uint32 instanceId, float fx,
 // Where the navmesh-island unstick puts the bot (issue #982). The summon's helper (SummonAction::FindSpotBeside) is a link stand-in on
 // ForeverCore that always answers "no spot" (SliceLinkStubs.cpp), so the teleport never fired. Same spot as the follow catch-up
 // (PlayerbotAI::UpdateOwnerSteps): the core's own near point behind the master, used only when it passes OwnerBesideSpotSane (floor within
-// 2 yd, line of sight, level within 6 yd of him), is out of liquid and within kPlaceUnstickLandMaxYd of him; otherwise the master's own
+// 2 yd, line of sight, level within 6 yd of him), is out of liquid and within the flat near-point bound of him; otherwise the master's own
 // spot under the same checks; otherwise nothing, and the bot stays where it is.
 bool MovementAction::PlaceUnstickLandingSpot(Player* master, float& x, float& y, float& z)
 {
@@ -2643,6 +2643,9 @@ bool MovementAction::PlaceUnstickLandingSpot(Player* master, float& x, float& y,
     if (!terrain)
         return false;
     float const mx = master->GetPositionX(), my = master->GetPositionY(), mz = master->GetPositionZ();
+    // The core's near point is this far from him plus both combat reaches (GetNearPoint2D), flat: the bound is flat too.
+    float const nearPointYd = std::min(ai->GetRange("follow"), 5.0f);
+    float const maxFlatYd = PlaceUnstickLandMaxFlatYd(nearPointYd, master->GetCombatReach(), bot->GetCombatReach());
     auto const landingOk = [&](float px, float py, float pz)
     {
         float const floorZ = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), px, py, pz + 2.0f);
@@ -2650,10 +2653,10 @@ bool MovementAction::PlaceUnstickLandingSpot(Player* master, float& x, float& y,
         bool const sane = OwnerBesideSpotSane(mz, pz, floorZ > INVALID_HEIGHT, floorZ, inSight);
         ZLiquidStatus const liquid = TerrainLiquidStatus(terrain, px, py, pz);
         bool const inLiquid = liquid == LIQUID_MAP_IN_WATER || liquid == LIQUID_MAP_UNDER_WATER || liquid == LIQUID_MAP_WATER_WALK;
-        return PlaceUnstickLandingOk(sane, inLiquid, PlaceUnstickDist(mx, my, mz, px, py, pz));
+        return PlaceUnstickLandingOk(sane, inLiquid, PlaceUnstickFlatDist(mx, my, px, py), maxFlatYd);
     };
     float nx = mx, ny = my, nz = mz;
-    GetNearPointCompat(master, bot, nx, ny, nz, 0.0f, std::min(ai->GetRange("follow"), 5.0f), master->GetOrientation() + float(M_PI));
+    GetNearPointCompat(master, bot, nx, ny, nz, 0.0f, nearPointYd, master->GetOrientation() + float(M_PI));
     bool const besideOk = landingOk(nx, ny, nz);
     switch (PlaceUnstickChooseLanding(besideOk, !besideOk && landingOk(mx, my, mz)))
     {
@@ -2718,8 +2721,12 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     ai::PlaceUnstickInputs in;
     in.flagOn = true;
     in.inInstance = map->IsDungeon();
+    // Only for a bot of a dungeon run (a bot-led run, paused included, or a running player-led one): any other party in a dungeon or raid
+    // is never moved by this key.
+    in.inDungeonRun = !runLead.IsEmpty() || TortoiseBots::BotCommands::IsInRunningDungeonRun(bot);
     in.inBattleground = bot->InBattleground() || map->IsBattleground();
     in.hasMaster = hasMaster;
+    in.masterInCombat = hasMaster && master->IsInCombat();
     in.masterYd = hasMaster ? bot->GetDistance(master) : 0.0f;
     in.masterOnTransport = hasMaster && master->GetTransport() != nullptr;
     // The misuse cap: the summon command's own bound (SummonAction::Execute), or a commander-bound group.

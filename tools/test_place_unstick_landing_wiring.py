@@ -60,8 +60,11 @@ class PlaceUnstickLandingWiringTest(unittest.TestCase):
         self.assertIn("TerrainLiquidStatus(terrain, px, py, pz)", land)
         for status in ("LIQUID_MAP_IN_WATER", "LIQUID_MAP_UNDER_WATER", "LIQUID_MAP_WATER_WALK"):
             self.assertIn(status, land)
-        # never far from the master, and the near point or the master's own spot only through the pure rule
-        self.assertIn("PlaceUnstickLandingOk(sane, inLiquid, PlaceUnstickDist(mx, my, mz, px, py, pz))", land)
+        # never far from the master (flat distance: near-point distance plus both combat reaches, as the core's GetNearPoint2D adds them),
+        # and the near point or the master's own spot only through the pure rule
+        self.assertIn("PlaceUnstickLandMaxFlatYd(nearPointYd, master->GetCombatReach(), bot->GetCombatReach())", land)
+        self.assertIn("PlaceUnstickLandingOk(sane, inLiquid, PlaceUnstickFlatDist(mx, my, px, py), maxFlatYd)", land)
+        self.assertIn("GetNearPointCompat(master, bot, nx, ny, nz, 0.0f, nearPointYd,", land)
         self.assertIn("PlaceUnstickChooseLanding(besideOk, !besideOk && landingOk(mx, my, mz))", land)
         self.assertEqual(land.count("x = nx, y = ny, z = nz;"), 1)
         # no call to a function the slice build answers with a stand-in
@@ -70,8 +73,19 @@ class PlaceUnstickLandingWiringTest(unittest.TestCase):
         for name in sorted(stubbed):
             self.assertNotRegex(land, r"(?<![\w])" + re.escape(name) + r"\(", name + " is a slice stand-in")
 
+    def test_the_teleport_needs_a_dungeon_run_and_a_master_out_of_combat(self):
+        unstick = func(MOVEMENT, "bool MovementAction::TryPlaceUnstick(")
+        self.assertIn("in.inDungeonRun = !runLead.IsEmpty() || TortoiseBots::BotCommands::IsInRunningDungeonRun(bot);", unstick)
+        self.assertIn("in.masterInCombat = hasMaster && master->IsInCombat();", unstick)
+        decide = func(POLICY, "inline PlaceUnstickVerdict PlaceUnstickDecide(")
+        self.assertIn("PlaceUnstickVerdict::NoRun", decide)
+        self.assertIn("PlaceUnstickVerdict::MasterFighting", decide)
+        # off by default: a blank input is no run
+        self.assertIn("bool inDungeonRun = false;", POLICY)
+
     def test_the_policy_carries_the_bounds(self):
-        self.assertIn("kPlaceUnstickLandMaxYd", POLICY)
+        self.assertNotIn("kPlaceUnstickLandMaxYd", POLICY)
+        self.assertIn("inline float PlaceUnstickLandMaxFlatYd(", POLICY)
         self.assertIn("inline bool PlaceUnstickLandingOk(", POLICY)
         self.assertIn("inline PlaceUnstickLanding PlaceUnstickChooseLanding(", POLICY)
 

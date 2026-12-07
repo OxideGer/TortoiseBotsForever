@@ -46,6 +46,7 @@ static PlaceUnstickInputs IslandPriest(const PlaceUnstickState& s, uint32_t nowM
     in.flagOn = true;
     in.inInstance = true;
     in.inBattleground = false;
+    in.inDungeonRun = true;
     in.hasMaster = true;
     in.masterYd = 60.0f;
     in.masterInSight = true;
@@ -411,31 +412,62 @@ static void WorldTimerWrap()
 
 // Issue #982: the landing spot. The summon helper the teleport used to ask is a stand-in on Forever that always answers "no spot", so the
 // teleport never fired. The spot is now the core's near point beside the master (when it is sane), else the master's own spot, and is
-// refused when it is in liquid or farther than kPlaceUnstickLandMaxYd from the master.
+// refused when it is in liquid or flatly farther from the master than the near-point distance plus both combat reaches.
 static void LandingSpotIsNeverLiquidNorFarFromTheMaster()
 {
-    // Beside spot fine: used.
-    CHECK(PlaceUnstickLandingOk(true, false, 4.0f));
-    CHECK(PlaceUnstickLandingOk(true, false, kPlaceUnstickLandMaxYd));
-    // Not sane (no floor, behind a wall, a ledge): refused.
-    CHECK(!PlaceUnstickLandingOk(false, false, 4.0f));
+    // The core's near point lies follow range 5 + both combat reaches (1.5 each) = 8 yd flat from him; the bound adds the slack.
+    float const maxFlat = PlaceUnstickLandMaxFlatYd(5.0f, 1.5f, 1.5f);
+    CHECK(maxFlat == 8.5f);
+    // That near point on a slope, 5 yd above him: 3D distance ~9.4, flat 8.0. The old 3D 8 yd bound refused it; the flat bound takes it.
+    float const flat = PlaceUnstickFlatDist(100.0f, 100.0f, 108.0f, 100.0f);
+    CHECK(flat == 8.0f);
+    CHECK(PlaceUnstickDist(100.0f, 100.0f, 70.0f, 108.0f, 100.0f, 75.0f) > 8.0f);
+    CHECK(PlaceUnstickLandingOk(true, false, flat, maxFlat));
+    // Flat distance is the horizontal one only.
+    CHECK(PlaceUnstickFlatDist(0.0f, 0.0f, 3.0f, 4.0f) == 5.0f);
+    // Not sane (no floor, behind a wall, a ledge, level more than 6 yd off): refused.
+    CHECK(!PlaceUnstickLandingOk(false, false, 4.0f, maxFlat));
     // In liquid: refused.
-    CHECK(!PlaceUnstickLandingOk(true, true, 4.0f));
+    CHECK(!PlaceUnstickLandingOk(true, true, 4.0f, maxFlat));
     // Far from the master: refused.
-    CHECK(!PlaceUnstickLandingOk(true, false, kPlaceUnstickLandMaxYd + 0.5f));
-    CHECK(kPlaceUnstickLandMaxYd <= 10.0f);
+    CHECK(!PlaceUnstickLandingOk(true, false, maxFlat + 0.1f, maxFlat));
+    // The master's own spot is flat 0 from him.
+    CHECK(PlaceUnstickLandingOk(true, false, 0.0f, maxFlat));
 
     // The choice: the beside spot first, the master's own spot next, otherwise no teleport at all.
-    CHECK(PlaceUnstickChooseLanding(true, true) == PlaceUnstickLanding::Beside);
+    // A near point on a slope that passes the flat bound is used; a near point in water falls back to a dry master spot; both bad: none.
+    bool const slopeOk = PlaceUnstickLandingOk(true, false, flat, maxFlat);
+    bool const waterBesideOk = PlaceUnstickLandingOk(true, true, 5.0f, maxFlat);
+    bool const masterDry = PlaceUnstickLandingOk(true, false, 0.0f, maxFlat);
+    bool const masterWet = PlaceUnstickLandingOk(true, true, 0.0f, maxFlat);
+    CHECK(PlaceUnstickChooseLanding(slopeOk, masterDry) == PlaceUnstickLanding::Beside);
+    CHECK(PlaceUnstickChooseLanding(waterBesideOk, masterDry) == PlaceUnstickLanding::MasterSpot);
+    CHECK(PlaceUnstickChooseLanding(waterBesideOk, masterWet) == PlaceUnstickLanding::None);
     CHECK(PlaceUnstickChooseLanding(true, false) == PlaceUnstickLanding::Beside);
     CHECK(PlaceUnstickChooseLanding(false, true) == PlaceUnstickLanding::MasterSpot);
     CHECK(PlaceUnstickChooseLanding(false, false) == PlaceUnstickLanding::None);
+}
 
-    // A stand-in's "no spot" no longer ends the rescue: a sane master's own spot still lands the bot (the old answer was None for all).
-    PlaceUnstickInputs in;
-    in.flagOn = true; in.inInstance = true; in.hasMaster = true; in.masterYd = 40.0f; in.masterInSight = true; in.botAlive = true;
-    in.streakMs = kPlaceUnstickStreakMs; in.startIsolated = true;
+// Issue #982 review: only inside an active dungeon run, and never while the master fights.
+static void OnlyInADungeonRunAndNotWhileTheMasterFights()
+{
+    PlaceUnstickState s;
+    uint32_t const t0 = 100000;
+    FeedFails(s, t0, 10, kShort, kNoPath);
+    uint32_t const now = t0 + 10000;
+    PlaceUnstickInputs in = IslandPriest(s, now);
     CHECK(PlaceUnstickDecide(in) == PlaceUnstickVerdict::Teleport);
+    in.inDungeonRun = false;   // an ordinary dungeon or raid party, key on: no rescue
+    CHECK(PlaceUnstickDecide(in) == PlaceUnstickVerdict::NoRun);
+    in.inDungeonRun = true;
+    in.masterInCombat = true;  // no landing into his fight, whatever the bot's own target
+    CHECK(PlaceUnstickDecide(in) == PlaceUnstickVerdict::MasterFighting);
+    in.masterInCombat = false;
+    CHECK(PlaceUnstickDecide(in) == PlaceUnstickVerdict::Teleport);
+    // A default-constructed input is no run: the safe answer.
+    PlaceUnstickInputs blank = IslandPriest(s, now);
+    blank.inDungeonRun = PlaceUnstickInputs().inDungeonRun;
+    CHECK(PlaceUnstickDecide(blank) == PlaceUnstickVerdict::NoRun);
 }
 
 int main()
@@ -465,6 +497,7 @@ int main()
     OwnPetOrEnslavedDemonIsNotCharming();
     WorldTimerWrap();
     LandingSpotIsNeverLiquidNorFarFromTheMaster();
+    OnlyInADungeonRunAndNotWhileTheMasterFights();
     std::cout << "test_place_unstick_policy: all checks passed\n";
     return 0;
 }
