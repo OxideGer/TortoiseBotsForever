@@ -2211,6 +2211,11 @@ static void TestHoldLeashIsOnlyForTheEventsFight()
     g.leadIsTank = false;
     CHECK(LeashOrder(a, g, 12).empty());
     g.leadIsTank = true;
+    // The spot in sight and the event on, but the hold not reached (holdArrived false): left alone.
+    CHECK(a.eventOn && g.seen);
+    a.holdArrived = false;
+    CHECK(LeashOrder(a, g, 12).empty());
+    a.holdArrived = true;
     CHECK(LeashOrder(a, g, 6) == "move 0.0 0.0 0.0");
 }
 
