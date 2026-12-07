@@ -7581,11 +7581,13 @@ inline bool LeadToPartyWalk(Run& r, const Facts& f, std::string& order)
 }
 
 // A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
-// player, or while the lead bot is the far one (ReadFarBot): the lead bot's walk to the party comes first, and a teleport onto
+// player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
+// bot is the far one (ReadFarBot): the lead bot's walk to the party comes first, and a teleport onto
 // a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
-    return r.farBringUnreachable.count(name) && (f.raid.on || !f.players.empty() || ReadFarBot(f).leadStray);
+    return r.farBringUnreachable.count(name) &&
+        (f.raid.on || !f.players.empty() || r.leadOtherPart || ReadFarBot(f).leadStray);
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -29805,6 +29807,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     (void)dt;
     for (auto it = r.farBringUnreachable.begin(); it != r.farBringUnreachable.end();)
         it = r.farBringDue.count(*it) ? std::next(it) : r.farBringUnreachable.erase(it);
+    if (!r.farBringUnreachable.empty())
+        (void)LeadInOtherPart(r, f); // the verdict UnreachableBringHeld reads, from this tick's facts
     if (r.farBringDue.empty())
         return false;
     // The revive return off: no teleport of a member back (the old follow and summon walk), as the route return reads it.

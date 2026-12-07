@@ -30130,6 +30130,11 @@ static void TestQueuedUnreachableBringIsHeldForAStrayLead()
         CHECK(Tick(r, stray) != "bring Rdmag");
     // The lead bot is back with the party: the bring goes again.
     CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
+    // The lead bot revived in another part of the instance while the bring was queued: held, with no tight cluster to say so.
+    r.leadOtherPart = true;
+    CHECK(UnreachableBringHeld(r, lone, "Rdmag"));
+    CHECK(!FarBringPending(r, lone));
+    r.leadOtherPart = false;
 }
 
 // ... the same when the party is on another floor of the lead bot (a tight cluster 12 yd below it): out of the gather by height, so the
