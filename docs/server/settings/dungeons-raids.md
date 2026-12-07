@@ -279,7 +279,7 @@ Party cures and dispels are not held back by the damage threat limit.
 <details>
 <summary>How it works in detail</summary>
 
-Heals are never held by the damage threat limit. With this on, a cure or a dispel is exempt too, so a decurse on the tank goes out at the threat level where a damage spell would be refused. Off: a cure can be held back.
+Heals are never held by the damage threat limit. With this on, a cure or a dispel is exempt too, so a decurse on the tank goes out at the threat level where a damage spell would be refused. Off: a cure can be held back, except that a healer's own party cure (a holy priest's Dispel Magic on a party member) is never held, with this on or off. A shadow priest, mage or other non-healer keeps the limit.
 
 </details>
 

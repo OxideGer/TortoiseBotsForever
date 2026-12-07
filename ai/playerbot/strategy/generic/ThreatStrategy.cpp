@@ -150,7 +150,7 @@ float ThreatMultiplier::GetValue(Action* action)
         Unit* const resetTarget = AI_VALUE(Unit*, "current target");
         if (!ThreatCapExempt(dynamic_cast<CastHealingSpellAction*>(action) != nullptr,
                              dynamic_cast<CurePartyMemberAction*>(action) != nullptr,
-                             sPlayerbotAIConfig.dungeonRunCureIgnoresThreat) &&
+                             sPlayerbotAIConfig.dungeonRunCureIgnoresThreat, PlayerbotAI::IsHeal(bot)) &&
             (AutoAttackAction(action) || action->GetThreatType() != ActionThreatType::ACTION_THREAT_NONE) &&
             (!action->GetTarget() || action->GetTarget() == resetTarget) &&
             ThreatResetHolds(ai, bot, resetTarget))
@@ -194,6 +194,8 @@ float ThreatMultiplier::GetValue(Action* action)
     // A party cure or dispel joins the heals behind AiPlayerbot.DungeonRunCureIgnoresThreat: it is a SINGLE-threat
     // CastSpellAction, so a healer whose own threat on its target sat at the high line had every cure vetoed and
     // Jin'do's Hex stayed on the tank for its full 5 s (ThreatCapPolicy.h ThreatCapExempt).
+    // A healer's own party cure is exempt with the key off too (TBF #1002: a holy priest never cast Dispel Magic on a
+    // party member).
     // An interrupt joins the heals behind AiPlayerbot.InterruptIgnoresThreat: Kick and the other pure interrupts are
     // SINGLE-threat spell actions, so a rogue at the high line had every Kick vetoed and stood idle at full energy
     // while the caster finished. It is measured on the interrupt's own target (the "interrupt target" pick, which can
@@ -219,7 +221,7 @@ float ThreatMultiplier::GetValue(Action* action)
         // The core's own test for the 110 % rule: can the mob reach this attacker with a melee swing.
         interruptRanged = !interruptTarget || !interruptTarget->IsWithinMeleeRange(bot);
     }
-    if (ThreatCapExempt(heal, cure, sPlayerbotAIConfig.dungeonRunCureIgnoresThreat) ||
+    if (ThreatCapExempt(heal, cure, sPlayerbotAIConfig.dungeonRunCureIgnoresThreat, cure && PlayerbotAI::IsHeal(bot)) ||
         ThreatCapInterruptExempt(interrupt, sPlayerbotAIConfig.interruptIgnoresThreat, interruptBotThreat,
                                  interruptTankThreat, interruptFlatThreat, interruptRanged))
         return 1.0f;
