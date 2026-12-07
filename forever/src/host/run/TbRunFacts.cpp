@@ -246,8 +246,10 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     Map* const map = lead->FindMap();
     if (!map)
         return;
-    // #1013: a scan over an unloaded grid is no read (Map::Visit skips it without a word): the point stays unread and the policy refuses it.
-    if (!fx::RescueScanIsRead(GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd)))
+    // #1013: load the grids round the point first (a return after a long pause finds them unloaded), so the read below is rarely refused. A scan
+    // that still spans an unloaded grid is no read (Map::Visit skips it without a word): the point stays unread and the policy refuses it.
+    map->LoadGridsInRange(x, y, DungeonRun::kRescueEvadeVisitYd);
+    if (!fx::RescueScanIsRead(GridsLoadedAround(map, x, y, DungeonRun::kRescueEvadeVisitYd)))
         return;
     uint32 lowest = lead->GetLevel();
     for (Player* bot : c.bots)
@@ -257,7 +259,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     std::list<Creature*> found;
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
-    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
     for (Creature* creature : found)
     {
         ai::AggroMob mob;
@@ -2391,7 +2393,7 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     if (read)
         *read = false;
     Map* const map = lead ? lead->FindMap() : nullptr;
-    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd))
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kRescueEvadeVisitYd))
         return false;
     uint32 lowest = lead->GetLevel();
     // The same party the rescue read's reach is computed from (ReadRescueFacts: the living bots on the lead's map), not
@@ -2406,7 +2408,7 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     std::list<Creature*> found;
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
-    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueScanYd);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd);
     if (read)
         *read = true;
     std::vector<wipenote::LiveUnit> units;

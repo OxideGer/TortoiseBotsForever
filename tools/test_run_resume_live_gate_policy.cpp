@@ -97,6 +97,18 @@ static bool GatePause(Run const& r)
         (r.note.find("live pack") != std::string::npos || r.note.find("could not be read") != std::string::npos);
 }
 
+// Ticks with the same facts until the run leaves Running (the held point is read again for kResumeGateRecheckMs first).
+static int TicksToPause(Run& r, Facts& f, int cap = 30)
+{
+    int n = 0;
+    while (r.state == State::Running && n < cap)
+    {
+        Tick(r, f);
+        ++n;
+    }
+    return n;
+}
+
 // Drives ticks until the gate asks for the point's read; returns whether it did within a few ticks.
 static bool AsksForRead(Run& r, Facts& f)
 {
@@ -121,6 +133,9 @@ static void TestHeldPointPausesAfterResume()
     // The live units of the logged read stand 10.4 and 12.8 yd off the point, 190+ yd from the lead: both within reach 20 + 8.
     ReadFor(f, plan.steps[1], {10.4f, 12.8f});
     Tick(r, f);
+    CHECK(r.state == State::Running); // a held point is read again before it pauses
+    int const n = TicksToPause(r, f);
+    CHECK(n >= 5 && n <= 8); // about kResumeGateRecheckMs of ticks
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("live pack") != std::string::npos);
     CHECK(r.note.find("200") != std::string::npos);
@@ -131,7 +146,7 @@ static void TestHeldPointPausesAfterResume()
     Facts g = Far();
     CHECK(AsksForRead(r, g));
     ReadFor(g, plan.steps[1], {10.4f});
-    Tick(r, g);
+    TicksToPause(r, g);
     CHECK(r.state == State::Paused && r.note.find("live pack") != std::string::npos);
 }
 
@@ -157,6 +172,78 @@ static void TestClearPointWalksAndOnlyTheFirstMoveIsGated()
         Tick(r, g);
     CHECK(!GatePause(r));
     CHECK(!r.rescueScanWanted);
+}
+
+// A patrol that crosses the point at the first read moves on: the re-read clears it and the run walks.
+static void TestATransientUnitClearsOnTheReread()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(Resume(r));
+    Facts f = Far();
+    CHECK(AsksForRead(r, f));
+    ReadFor(f, plan.steps[1], {5.0f});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.resumeGateOn); // still reading
+    ReadFor(f, plan.steps[1], {}); // the patrol moved on
+    Tick(r, f);
+    CHECK(!GatePause(r));
+    CHECK(!r.resumeGateOn);
+    for (int i = 0; i < 10; ++i)
+        Tick(r, f);
+    CHECK(!GatePause(r));
+}
+
+// The plan's own next target holds the point: a direct move before a pull, a boss row, an escort or event row.
+static void TestOwnNextTargetsAreNoRefusal()
+{
+    for (PlanStepKind const kind : {PlanStepKind::Pull, PlanStepKind::Boss, PlanStepKind::Hold})
+        for (PlanStepKind const move : {PlanStepKind::Move, PlanStepKind::MoveDirect})
+        {
+            DungeonPlan plan;
+            PlanStep m = MoveAt(200.0f);
+            m.kind = move;
+            PlanStep t = PullAt(215.0f, 10419);
+            t.kind = kind;
+            plan.steps = {MoveAt(10.0f), m, t};
+            for (std::size_t i = 0; i < plan.steps.size(); ++i)
+                plan.steps[i].seq = static_cast<std::uint32_t>(i);
+            Run r = Start(&plan, 1);
+            r.state = State::Paused;
+            CHECK(Resume(r));
+            Facts f = Far();
+            CHECK(AsksForRead(r, f));
+            ReadFor(f, plan.steps[1], {15.0f});
+            f.rescueReach[0].entry = 10419;
+            TicksToPause(r, f, 12);
+            CHECK(!GatePause(r));
+            CHECK(!r.resumeGateOn);
+        }
+}
+
+// A resume on a pull row arms nothing, so the move after its fight is not gated; a landing hands the gate to the next move.
+static void TestTheGateIsOnlyForTheFirstMove()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), PullAt(100.0f, 10419), MoveAt(200.0f)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(Resume(r));
+    CHECK(!r.resumeGateOn);
+    NextStep(r, "pack cleared");
+    CHECK(r.step == 2 && !r.resumeGateOn);
+    // A landing on a move the party stands on: the gate waits for the next move that walks.
+    DungeonPlan p2;
+    p2.steps = {MoveAt(0.0f), MoveAt(200.0f), PullAt(320.0f, 10419)};
+    Run w = Start(&p2, 0);
+    WipeReturnLanded(w, 0, "landed");
+    Facts f = Far();
+    f.leadX = 0.0f;
+    Tick(w, f); // the lead stands on step 0's point
+    CHECK(w.resumeGateStandOn);
+    NextStep(w, "arrived");
+    CHECK(w.step == 1 && w.resumeGateOn);
 }
 
 static void TestKeyOffIsTheOldWalk()
@@ -226,6 +313,7 @@ static void TestAWipeReturnLandingArmsTheGate()
 static void TestTheGlueReadRule()
 {
     // A scan over an unloaded grid is no read: the old code answered it with an empty list, which read as "no hostile here".
+    CHECK(kRescueEvadeVisitYd > kRescueScanYd); // an evader is found by its home even while it stands out past the filter
     CHECK(!fx::RescueScanIsRead(false));
     CHECK(fx::RescueScanIsRead(true));
     // A creature running home holds the point at its home; one that is not evading holds where it stands.
@@ -260,6 +348,9 @@ int main()
 {
     TestHeldPointPausesAfterResume();
     TestClearPointWalksAndOnlyTheFirstMoveIsGated();
+    TestATransientUnitClearsOnTheReread();
+    TestOwnNextTargetsAreNoRefusal();
+    TestTheGateIsOnlyForTheFirstMove();
     TestKeyOffIsTheOldWalk();
     TestUnreadPointPausesOnceThenWalks();
     TestPacksOfThePlansOwnNextPullAreNoRefusal();
