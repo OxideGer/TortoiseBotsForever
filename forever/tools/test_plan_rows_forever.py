@@ -1094,6 +1094,45 @@ def test_zulfarrak_stairs_event():
     return problems
 
 
+ZF_WEEGLI_WAIT = os.path.join(ROOT, 'sql', 'world', '2026_12_09_00_tortoisebots_plan_zulfarrak_weegli_wait.sql')
+ZF_WAIT_FOR_NPC = 4194304        # ai::kPlanFlagWaitForNpc (ai/playerbot/DungeonPlanPolicy.h)
+
+
+def test_zulfarrak_weegli_wait():
+    """TBF #1008 (zf-13 step 263): Weegli Blastfuse (7607) walks to the gossip row's point only when the pyramid phase reads 8,
+    the same second the run's order searched 40 yd around the bot. The gossip row carries kPlanFlagWaitForNpc and a timeout that
+    outlasts his walk (28 yd at a walk is about 12 s; 90 s is the margin), and the migration changes that one row only."""
+    problems = []
+    if not os.path.exists(ZF_WEEGLI_WAIT):
+        return [f'{os.path.basename(ZF_WEEGLI_WAIT)} is missing']
+    text = open(ZF_WEEGLI_WAIT, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the Weegli migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != {(15, 2)}:
+        problems.append(f'the Weegli migration writes rows {sorted(touched)}, not leg 15 seq 2')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the Weegli migration is not idempotent')
+    row = rows[(15, 2)]
+    if row['kind'] != 'gossip' or int(row['entry']) != 7607:
+        problems.append(f'leg 15 seq 2 is no longer Weegli\'s gossip (kind {row["kind"]}, entry {row["entry"]})')
+    if not int(row['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('Weegli\'s gossip row does not carry the wait-for-npc flag 4194304: a no-npc answer in the second the event ends pauses the run')
+    if int(row['timeout_s']) < 60:
+        problems.append(f'Weegli\'s gossip waits only {row["timeout_s"]} s for him (under 60)')
+    if int(before[(15, 2)]['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('the plan file already carried the flag: the migration changes nothing')
+    for m in re.finditer(r"`comment` = '((?:[^']|'')*)'", text):
+        if len(m.group(1).replace("''", "'")) > 255:
+            problems.append('a comment of the Weegli migration is over 255 characters')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagWaitForNpc = {ZF_WAIT_FOR_NPC};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagWaitForNpc = 4194304')
+    return problems
+
+
 def sql_row_strings(row):
     """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
     (numbers, NULL, expressions)."""
@@ -2214,6 +2253,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_weegli_wait()
+    print('zulfarrak weegli wait:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

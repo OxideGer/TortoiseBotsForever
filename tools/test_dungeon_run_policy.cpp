@@ -6375,6 +6375,71 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     CHECK(v.state == State::Running && v.step == 1);
 }
 
+// #1008 (zf-13, Zul'Farrak leg 11): a loot step whose container holds only quest items no bot needs is done ("nothing for
+// us"), both when the task fails with the module's refusal and when the order itself is refused; the same refusal on a step
+// that needs an item, and every other refusal (in use, no object, a key), keeps its pause.
+static void TestLootQuestOnlyChestIsDoneNotAPause()
+{
+    char const* quest = "failed: Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused: not-for-quest).";
+    char const* noQuestItems = "failed: Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused: no-quest-items).";
+    DungeonPlan plan;
+    PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
+    chest.entry = 128403;
+    plan.steps = {chest, Step(PlanStepKind::Move, 9)};
+
+    for (char const* text : {quest, noQuestItems})
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = text;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("nothing in it for the party") != std::string::npos && r.note.find("counted as looted") != std::string::npos);
+    }
+
+    // The order itself refused with the same words (OrderRefused path).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "loot ") == 0);
+        OrderRefused(r, order, quest);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+
+    // A step that needs an item is not done by a chest that holds none for the bots: the pause stays.
+    PlanStep wanted = Step(PlanStepKind::Loot, 1, 2, 3);
+    wanted.entry = 3705;
+    wanted.item = 5000;
+    DungeonPlan withItem;
+    withItem.steps = {wanted, Step(PlanStepKind::Move, 9)};
+    {
+        Run r = Start(&withItem);
+        Facts f = Party(0);
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // Real failures of an item-less chest still pause (the container is in use, gone, locked).
+    for (char const* text : {"failed: Nothing in it for this bot: the object is in use or already open (refused: in-use).",
+                             "failed: Nothing in it for this bot: the object is gone or no longer lootable (refused: no-object).",
+                             "failed: Nothing in it for this bot: the lock needs a key the bot does not carry (refused: key-missing)."})
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = text;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+}
+
 // #940 (round 2): the cut survives what ResetStep does to a step: a Resume (the owner resumes after the in-combat resends
 // ran out) and a full wipe with its regroup between the cut and the resend. The chest the run opened is still counted looted.
 static void TestLootFightCutSurvivesResumeAndWipe()
@@ -10616,6 +10681,104 @@ static void TestGossipDeadNpcTaskReply()
     f.taskText = "no-npc: The NPC died or despawned before the bot reached it.";
     Tick(q, f);
     CHECK(q.note.find("gossip 7607 option 1 failed: no-npc: The NPC died or despawned") != std::string::npos);
+}
+
+// #1008 (zf-13 step 263): Weegli Blastfuse walks from the foot of the stairs to his gossip point when the pyramid phase reads 8,
+// and the order ran in the same second: "no-npc: No living NPC of entry 7607 is within 40 yd". A row with kPlanFlagWaitForNpc sends
+// the order again every kGossipNpcRetryMs for its timeout (the ordinary 60 s here) and goes on when he answers; after the timeout the
+// run pauses saying what it waited for. The dead-NPC wording and a row without the flag keep their immediate pause.
+static void TestGossipWaitsForAnNpcOnItsWay()
+{
+    PlanStep weegli = GossipRow(10);
+    weegli.flags = ai::kPlanFlagWaitForNpc;
+    CHECK(ai::NormalizePlanStep(weegli) == ai::PlanStepRefusal::None && weegli.timeoutS == ai::kPlanDefaultTimeoutS);
+    DungeonPlan plan;
+    plan.steps = {weegli, Step(PlanStepKind::Rest)};
+    char const* nobody = "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.";
+
+    // The order's own refusal (the event of zf-13): the step waits, asks again after the retry, and he answers the second time.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        CHECK(r.note.find("waiting for it") != std::string::npos);
+        unsigned ticks = 0;
+        std::string again;
+        while (again.empty() && ticks < 30)
+        {
+            f.taskReply = 0;
+            again = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(again == "gossip 7607 Tanky 1" && ticks >= 4 && ticks <= 7 && r.state == State::Running);
+        f.taskReply = 1;
+        f.taskText = "1|Will you blow up that door now?";
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
+
+    // The same refusal as a failed task (the act found him gone before the bot arrived).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f) == "gossip 7607 Tanky 1");
+        f.taskReply = 2;
+        f.taskText = "no-npc: The NPC died or despawned.";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent && r.note.find("waiting for it") != std::string::npos);
+    }
+
+    // He never comes: refused every time, the run pauses after the row's timeout and says what it waited for.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            if (!order.empty())
+                OrderRefused(r, order, nobody);
+            f.taskReply = 0;
+            order = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 55 && ticks <= 80);
+        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+        CHECK(r.note.find("it may have died") != std::string::npos);
+    }
+
+    // The dead-NPC wording is the module's proof: it pauses at once, as before.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "no-npc: No living NPC of that entry is within 40 yd of the bot: a dead one lies nearby: Weegli Blastfuse (7607) "
+            "lies dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).");
+        CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
+    }
+
+    // A row without the flag pauses at once on the same refusal (the plain gossip rows keep today's behaviour).
+    {
+        DungeonPlan plain;
+        plain.steps = {GossipRow(10), Step(PlanStepKind::Rest)};
+        Run r = Start(&plain);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, nobody);
+        CHECK(r.state == State::Paused);
+    }
+
+    // Any other refusal (not allowed, busy) is no wait.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "not-allowed: Weegli is not on AiPlayerbot.BotGossipNpcs.");
+        CHECK(r.state == State::Paused);
+    }
 }
 
 // use_on: Zul'Farrak's gong 141832, rung with the Mallet of Zul'Farrak 9240.
@@ -59277,6 +59440,7 @@ int main()
     TestLootStepIsDoneWhenAnyPartyBotHasTheItem();
     TestLootRefusalTriesTheTurnBotThenEachBot();
     TestLootAlreadyOpenAfterTheFightItStartedIsDone();
+    TestLootQuestOnlyChestIsDoneNotAPause();
     TestLootFightCutSurvivesResumeAndWipe();
     TestLootAlreadyOpenOnTheFirstAnswerIsDone();
     TestGoneChestForeverCoreRefusalIsDone();
@@ -59728,6 +59892,7 @@ int main()
     TestGossipDeadNpcPausesPlainly();
     TestGossipNoNpcKeepsItsText();
     TestGossipDeadNpcTaskReply();
+    TestGossipWaitsForAnNpcOnItsWay();
     TestGossipNoAnswerPauses();
     TestGossipWaitsForABusyLeadBot();
     TestGossipWalksToFarPointFirst();

@@ -1247,9 +1247,33 @@ static void TestRestFullFlag()
     CHECK(NormalizePlanStep(pull) == PlanStepRefusal::BadParam);
 }
 
+// wait_for_npc (4194304, kPlanFlagWaitForNpc, #1008): a gossip row sends its order again while the NPC is not there yet; any other
+// kind refuses it, and a gossip row may carry it next to the dead-is-done flag.
+static void TestWaitForNpcFlag()
+{
+    CHECK(kPlanFlagWaitForNpc == 4194304);
+    PlanStep gossip = Step(0, 50, PlanStepKind::Gossip, 1877.5f, 1199.6f, 8.9f);
+    gossip.entry = 7607;
+    gossip.param = 1;
+    gossip.flags = kPlanFlagWaitForNpc;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::None && (gossip.flags & kPlanFlagWaitForNpc));
+    gossip.flags = kPlanFlagWaitForNpc | kPlanFlagDeadNpcIsDone;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::None);
+    gossip.flags = kPlanFlagWaitForNpc | kPlanFlagNoDefer;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
+    PlanStep move = Step(0, 51, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
+    move.flags = kPlanFlagWaitForNpc;
+    CHECK(NormalizePlanStep(move) == PlanStepRefusal::BadParam);
+    PlanStep boss = Step(0, 52, PlanStepKind::Boss, 1.0f, 2.0f, 3.0f);
+    boss.entry = 7795;
+    boss.flags = kPlanFlagWaitForNpc;
+    CHECK(NormalizePlanStep(boss) == PlanStepRefusal::BadParam);
+}
+
 int main()
 {
     TestPullRowItemIsTheBodiesCeiling();
+    TestWaitForNpcFlag();
     TestDoorRowsAndTeamFlags();
     TestLegNeedRowsRefused();
     TestNeedsOfLegSorted();
