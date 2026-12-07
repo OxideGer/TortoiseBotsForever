@@ -53556,6 +53556,25 @@ static void TestFleeingUnitInADamagingLiquidIsNotChased()
         setup(f, 4);
         CHECK(Tick(r, f) == "attack 77");
     }
+    // A second runner on dry ground does not mask the chased one's hazard: the order of the first is withdrawn even while the
+    // second's pack scan is pending.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 4);
+        CHECK(Tick(r, f) == "attack 77");
+        setup(f, 20);                                   // 77 ran into the pool
+        UnitFact other = f.units[0];
+        other.guid = 78;
+        other.x = 3;                                    // a second runner, on dry ground, lower health
+        other.health = 1;
+        f.units.push_back(other);
+        f.engagedUnits.push_back(other);
+        f.fleeReadGuid = 0;                             // its pack scan has not answered
+        CHECK(Tick(r, f) == "follow");
+        CHECK(!r.fleeOrderOut);
+    }
     // Water the swim rule swims is no damage: the runner in it is chased.
     {
         Run r = Start(&plan);
@@ -53664,6 +53683,29 @@ static void TestLiquidExitMemberAndNoDamage()
         for (std::uint32_t ms = 0; ms < 3000 && next.empty(); ms += kTickMs)
             next = Tick(r, f);
         CHECK(next == "walk Mkpri 5.0 0.0 0.0");         // BEFORE: the same member again, every send
+    }
+    // A member whose walk is taken but makes no way does not starve the other wet member: they take turns.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(5);
+        PoolFacts(f);
+        MemberFact a, b;
+        a.name = "Mkmag";
+        a.x = 20;
+        a.yd = 15;
+        b.name = "Mkpri";
+        b.x = 22;
+        b.yd = 17;
+        f.members = {a, b};
+        std::vector<std::string> walks;
+        for (std::uint32_t ms = 0; ms < 3 * kLiquidExitResendMs + 1000; ms += kTickMs)
+        {
+            std::string const o = Tick(r, f);
+            if (o.compare(0, 5, "walk ") == 0)
+                walks.push_back(o);
+        }
+        CHECK(walks.size() >= 2 && walks[0] == "walk Mkmag 5.0 0.0 0.0" && walks[1] == "walk Mkpri 5.0 0.0 0.0");
     }
     // Water the swim rule swims is no damage: the party is not led out of it.
     {

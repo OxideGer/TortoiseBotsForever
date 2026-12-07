@@ -3302,6 +3302,7 @@ struct Run
     std::uint32_t liquidExitTotalMs = 0;
     std::uint32_t liquidExitSkip = 0;   // dry points a refused lead walk passed over: the next walk goes to the next candidate
     std::map<std::string, std::uint64_t> liquidExitMemberBlocked; // a member whose walk to the lead the host refused: rests until this runMs
+    std::map<std::string, std::uint32_t> liquidExitMemberSends;   // the walks each member got this stay: the wet member with the fewest goes next
     // The dead lead's recovery (#904): its clock since the death, the corpse walk under way for each living member
     // (the leash's progress rule: a walk carrying its member is left alone), the once-per-death event, and the pause
     // latch. corpseWalksRest: a member whose corpse walk the host refused rests until then. corpseWayPacks: the
@@ -29911,15 +29912,28 @@ inline void SettleFleeRound(Run& r, const Facts& f)
 // is withdrawn (`follow`: the bots come back to the lead, the leash centre, and their attack order is dropped).
 inline bool FleeLiquidWithdraw(Run& r, const Facts& f, std::string& order)
 {
-    if (!r.fleeOrderOut)
+    if (!r.fleeOrderOut || r.fleeChaseGuid == 0)
         return false;
-    bool vetoed = false;
-    if (FleeFinishTarget(r, f, &vetoed) || !vetoed)
+    // The unit the chase order names, wherever the read lists it (another runner on dry ground must not mask it).
+    const UnitFact* chased = nullptr;
+    auto const look = [&](const std::vector<UnitFact>& units)
+    {
+        for (const UnitFact& u : units)
+            if (!chased && u.guid == r.fleeChaseGuid)
+                chased = &u;
+    };
+    look(f.engagedUnits);
+    look(f.partyAttackers);
+    look(f.units);
+    look(f.packResidue);
+    for (const MemberFact& m : f.members)
+        look(m.engaged);
+    if (!chased || !FleeRunnerInLiquid(f, *chased))
         return false;
-    // The chase order is out and the runner ran into a damaging liquid: withdrawn (`follow`: the lead stays on its mob, the others
-    // come back to it), the unit is never ordered again (fleeChaseGuid stays) until it is out of the liquid and chased afresh.
+    // The chase order is out and the runner went into a damaging liquid: withdrawn (`follow`: the lead stays on its mob, the others
+    // come back to it), it is chased afresh (a new order) once it is out of the liquid.
     r.fleeOrderOut = false;
-    r.fleeChaseGuid = 0;
+    r.fleeChaseGuid = 0; // chased afresh (one order) once it is out of the liquid
     r.note = "the chase stops: the runner went into a damaging liquid, the party comes back";
     order = "follow";
     return true;
@@ -30621,8 +30635,10 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
                 auto const blocked = r.liquidExitMemberBlocked.find(m.name);
                 if (blocked != r.liquidExitMemberBlocked.end() && r.runMs < blocked->second)
                     continue; // its walk was refused a moment ago: the next wet member goes first
-                wetMember = &m;
-                break;
+                // The member with the fewest walks this stay goes next: one whose walk was taken but makes no way does not
+                // starve the others.
+                if (!wetMember || r.liquidExitMemberSends[m.name] < r.liquidExitMemberSends[wetMember->name])
+                    wetMember = &m;
             }
     if (f.anyInCombat || f.leadInCombat || (!leadWet && !memberWet))
     {
@@ -30636,6 +30652,7 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
             r.liquidExitBlockedMs = 0;
             r.liquidExitSkip = 0;
             r.liquidExitMemberBlocked.clear();
+            r.liquidExitMemberSends.clear();
         }
         return false;
     }
@@ -30669,6 +30686,7 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
     else
     {
         order = WalkOrder(wetMember->name, f.leadX, f.leadY, f.leadZ);
+        ++r.liquidExitMemberSends[wetMember->name];
         r.note = "leaving a damaging liquid: " + wetMember->name + " walks out to the lead bot";
     }
     r.liquidExitBlockedMs = 0;
