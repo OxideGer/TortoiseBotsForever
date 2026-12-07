@@ -16,6 +16,7 @@
 #include "forever/src/host/TbRollMethodsPure.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -660,6 +661,21 @@ inline bool PickEntryTarget(std::vector<Candidate> const& candidates, uint64_t& 
     for (Candidate const& c : candidates)
         list.push_back(RC::EntryCandidate{ c.key, c.distance });
     return RC::PickNearestEntry(list, kEntrySearchYd, key);
+}
+
+// ---- where an NPC the by-entry search did not find is (#1018) ----
+// The words the gossip refusal adds when the map's instance script still holds a creature under the entry. Dead: "A dead one: <name>
+// (<entry>) lies dead N yd away at x y z and respawns in <s> s (spawn timer)." (or "(no respawn timer)" when none runs): the run
+// policy's dead-NPC wording (it reads the subject before "lies dead", the distance before "yd away" and the respawn part). Alive:
+// "Instance script: <name> (<entry>) stands alive N yd away at x y z." (no "lies dead": the policy keeps waiting for it).
+inline std::string GossipNpcWhereText(std::string const& name, uint32_t entry, bool alive, float distance, float x, float y, float z, int64_t respawnInS)
+{
+    char where[200];
+    snprintf(where, sizeof(where), "%s (%u) %s %.0f yd away at %.1f %.1f %.1f", name.c_str(), entry, alive ? "stands alive" : "lies dead", distance, x, y, z);
+    if (alive)
+        return std::string(" Instance script: ") + where + ".";
+    std::string const respawn = respawnInS > 0 ? " and respawns in " + std::to_string(respawnInS) + " s (spawn timer)." : " (no respawn timer).";
+    return std::string(" A dead one: ") + where + respawn;
 }
 
 // ---- the answers ----

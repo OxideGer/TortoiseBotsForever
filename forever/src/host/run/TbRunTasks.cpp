@@ -1084,24 +1084,27 @@ bool FindNpcByEntry(Player* bot, uint32 entry, float yd, ObjectGuid& out)
 
 // What the instance script knows of a gossip NPC the by-entry search did not find (#1018, zf-13/zf-14: Weegli Blastfuse never came within
 // 40 yd of the party after the pyramid event, and the refusal could not say whether he lay dead on the stairs or stood alive somewhere
-// else). The map's instance script keeps the creature by entry (Zul'Farrak's keeps the five freed prisoners), so a creature it still holds
-// in the world is named with where it is: dead ones carry the "lies dead" wording the run policy reads (the step then pauses at once
-// instead of waiting out its timeout), a living one is told as "Alive". Empty when the script keeps no such creature (or the map has none).
+// else). Only a script that keys its creatures BY ENTRY answers (Zul'Farrak's keeps its five freed prisoners that way, GetGuidData(7607));
+// any other script reads the entry as one of its own data indices and returns another guid or none, so the creature the guid names must
+// carry the asked entry (checked here) or the answer is empty, as it is for a script with no creature, one out of the world, or none at all.
+// A body is worded with its distance (it may lie far beyond the 40 yd search) and the respawn timer the creature carries; the format is
+// GossipNpcWhereText (tested in test_run_tasks).
 std::string GossipNpcWhereabouts(Player* bot, uint32 entry)
 {
     InstanceScript* const script = bot->GetInstanceScript();
     if (!script)
         return std::string();
     ObjectGuid const guid = script->GetGuidData(entry);
-    if (guid.IsEmpty())
+    if (guid.IsEmpty() || !guid.IsCreature())
         return std::string();
     Creature* const npc = ObjectAccessor::GetCreature(*bot, guid);
     if (!npc || !npc->IsInWorld() || npc->GetEntry() != entry)
         return std::string();
-    char where[160];
-    snprintf(where, sizeof(where), "%s (%u) %s %.0f yd away at %.1f %.1f %.1f.", npc->GetName().c_str(), entry,
-        npc->IsAlive() ? "stands alive" : "lies dead", bot->GetDistance(npc), npc->GetPositionX(), npc->GetPositionY(), npc->GetPositionZ());
-    return npc->IsAlive() ? std::string(" Instance script: ") + where : std::string(" A dead one: ") + where;
+    int64 respawnInS = 0;
+    if (!npc->IsAlive() && npc->GetRespawnTime() > GameTime::GetGameTime())
+        respawnInS = int64(npc->GetRespawnTime() - GameTime::GetGameTime());
+    return GossipNpcWhereText(npc->GetName(), entry, npc->IsAlive(), bot->GetDistance(npc), npc->GetPositionX(), npc->GetPositionY(),
+        npc->GetPositionZ(), respawnInS);
 }
 
 // ======================================================================================================================================================

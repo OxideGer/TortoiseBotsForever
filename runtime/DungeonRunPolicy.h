@@ -10521,7 +10521,19 @@ inline std::string GossipNpcDeadNote(const std::string& what, const std::string&
     }
     else if (answer.find("no respawn timer", mark) != std::string::npos)
         respawn = ", it never respawns";
-    return what + " cannot be done: none alive within 40 yd, a dead one lies nearby (" + subject + respawn +
+    // The module words a body with its distance ("lies dead 58 yd away"): one beyond the 40 yd search is not "nearby" (#1018).
+    std::string where = "nearby";
+    std::size_t const dist = mark + std::string(kGossipNpcDeadMark).size();
+    std::size_t const yd = answer.find(" yd away", dist);
+    if (yd != std::string::npos && yd > dist)
+    {
+        std::string const num = answer.substr(dist, yd - dist);
+        char* endp = nullptr;
+        double const d = std::strtod(num.c_str(), &endp);
+        if (endp && *endp == '\0' && endp != num.c_str() && d > 40.0)
+            where = std::to_string(int(d + 0.5)) + " yd away";
+    }
+    return what + " cannot be done: none alive within 40 yd, a dead one lies " + where + " (" + subject + respawn +
         "). .bot run resume will not help while it lies dead; .bot run skip goes on without it (a later step that "
         "needs this NPC may fail too), .bot run stop ends the run";
 }

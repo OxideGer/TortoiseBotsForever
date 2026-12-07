@@ -10880,23 +10880,35 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
     }
 
-    // #1018 (zf-13/zf-14: Weegli never came within 40 yd): the host module now names what the map's instance script holds. A body it holds
-    // dead (the pyramid event killed him far from the party) is the dead-NPC wording: the step pauses at once naming him, no 90 s wait.
+    // #1018 (zf-13/zf-14: Weegli never came within 40 yd): the host module now names what the map's instance script holds, in the words
+    // tasks::GossipNpcWhereText makes (the module half, so this block cannot pass without it). A body it holds dead far from the party (the
+    // pyramid event killed him) is the dead-NPC wording: the step pauses at once naming him, his distance and his respawn timer, no 90 s wait.
     {
         Run r = Start(&plan);
         Facts f = Party(0);
         std::string const order = Tick(r, f);
-        OrderRefused(r, order, "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky. A dead one: Weegli Blastfuse (7607) lies dead "
-            "58 yd away at 1883.9 1263.5 41.6.");
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 58.4f, 1883.9f, 1263.5f, 41.6f, 604800));
         CHECK(r.state == State::Paused && r.step == 0 && !r.gossipNoNpcWaiting);
-        CHECK(r.note.find("Weegli Blastfuse (7607)") != std::string::npos && r.note.find("lies nearby") != std::string::npos);
+        CHECK(r.note.find("Weegli Blastfuse (7607)") != std::string::npos);
+        CHECK(r.note.find("a dead one lies 58 yd away") != std::string::npos && r.note.find("lies nearby") == std::string::npos);
+        CHECK(r.note.find("respawns in 604800 s") != std::string::npos);
+    }
+    // A body within the search radius is still "nearby"; a body with no respawn timer says it never respawns.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 12.0f, 1877.5f, 1199.6f, 8.9f, 0));
+        CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos && r.note.find("it never respawns") != std::string::npos);
     }
 
     // The instance script holds him ALIVE where the search did not reach (more than 40 yd away): the wait goes on, every note and the
     // pause after the timeout say where the script has him, so a run that stops tells the lead where to look.
     {
-        char const* far = "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky. Instance script: Weegli Blastfuse (7607) stands alive "
-            "58 yd away at 1883.9 1263.5 41.6.";
+        std::string const far = std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, true, 58.4f, 1883.9f, 1263.5f, 41.6f, 0);
         Run r = Start(&plan);
         Facts f = Party(0);
         std::string order = Tick(r, f);
