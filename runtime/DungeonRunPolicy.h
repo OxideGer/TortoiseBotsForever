@@ -3224,6 +3224,8 @@ struct Run
     // owed once it is over (the WaitClear step walks it before it counts again).
     std::uint64_t guardChaseGuid = 0;
     bool guardChaseBack = false;
+    // The wait's own timeout ended a guard chase on this step: no guard chase goes out again on it (#946 review).
+    bool guardChaseExpired = false;
     // Where the lead bot stood when the first chase of a series went out (the walk back ends there, not at the spot's
     // centre, which may stand by guards still alive at their spawns), and the wait's own elapsed time kept across the
     // walk back (WalkTo's phases must not start the wait's timeout over): the Wait phase's ms when the walk began, and
@@ -5440,6 +5442,7 @@ inline void ResetStep(Run& r)
     r.fleeOrderOut = false;
     r.guardChaseGuid = 0;
     r.guardChaseBack = false;
+    r.guardChaseExpired = false;
     r.guardChaseFromKnown = false;
     r.guardReadNoted.clear();
     r.guardWaitSaved = false;
@@ -31861,6 +31864,13 @@ inline void SettleFleeRound(Run& r, const Facts& f)
     r.fleeRoundGuid = 0;
 }
 
+// #946 (review): no new chase of a wait guard while the walk back from the last one is owed, nor after the wait's own timeout
+// ended one on this step.
+inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t guid)
+{
+    return (r.guardChaseBack || r.guardChaseExpired) && WaitGuardUnit(r, f, guid);
+}
+
 // #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
 inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
 {
@@ -31964,6 +31974,13 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
         // open settles at its ceiling (the pack read's own stop settles it now).
         bool const withdraw = r.fleeOrderOut;
         r.fleeOrderOut = false; // its order is withdrawn; the unit is never ordered again (fleeChaseGuid stays)
+        if (withdraw && r.guardChaseGuid == u->guid)
+        {
+            // #946 (review): a wait guard's chase that a safety veto stops is over: the walk back is owed and the wait counts
+            // again; fleeChaseGuid stays, so this flight gets no second order.
+            r.guardChaseGuid = 0;
+            r.guardChaseBack = true;
+        }
         if (read && r.fleeRoundPending)
             SettleFleeRound(r, f);
         else if (r.fleeRoundPending && r.runMs - r.fleeRoundMs >= kFleeRoundSettleMs)
@@ -31985,6 +32002,8 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
             SettleFleeRound(r, f);
         return false;
     }
+    if (GuardChaseSuppressed(r, f, u->guid))
+        return false; // #946 (review): the walk back comes first, and a timed-out wait chases no more
     r.fleeChaseGuid = u->guid;
     r.fleeOrderOut = true;
     if (WaitGuardUnit(r, f, u->guid))
@@ -34943,7 +34962,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const fleeRead = flee && FleeChaseRead(f, *flee);
         bool const fleeWaitedOut = FleeReadWaitedOut(r, f, flee); // an answer (or no runner) ends the wait
         bool const fleePack = flee && fleeRead && FleeChaseIntoPack(r, f, *flee);
-        bool const fleeChase = flee && fleeRead && !fleePack;
+        // A wait guard whose chase is suppressed (#946 review: a walk back owed, or the wait timed out) is no chase here.
+        bool const fleeChase = flee && fleeRead && !fleePack && !GuardChaseSuppressed(r, f, flee->guid);
         if (flee && (fleeChase || (fleePack && r.fleeOrderOut) || (!fleeRead && !fleeWaitedOut)))
         {
             if (CheckGuard(r, f, dt, order))
@@ -35785,6 +35805,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     }
                     r.guardChaseGuid = 0;
                     r.guardChaseBack = true;
+                    r.guardChaseExpired = true;
                     if (out)
                     {
                         r.note = "the wait's time is up while chasing its guard: back to where the wait stood";
