@@ -53414,6 +53414,31 @@ static void TestPullManaGateRestHoldsAboveTheRestLines()
     CHECK(restOrders == 2); // kRestRepeatMs apart (20 s and 40 s), not one every tick
 }
 
+// #947 (mara-9, step 49): a rest refused because the bots were still in combat (the flags lingered 23 s after the boss fight) was sent
+// again only after the full 20 s resend, and the note read "rest refused" for the whole wait. The refusal is named (fail:rest-in-combat)
+// and the rest goes out again within kRestCombatRetryMs.
+static void TestRestRefusedInCombatIsRetriedSoon()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100, {5761})};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = ManaParty(85);
+    f.pullHealerMana = 90;
+    CHECK(Tick(r, f) == "rest");
+    OrderRefused(r, "rest", "failed: the bot's engine could not carry the order out (fail:rest-in-combat)");
+    CHECK(r.note.find("still in combat") != std::string::npos && r.note.find("rest refused") == std::string::npos);
+    std::uint32_t ms = 0;
+    bool again = false;
+    for (; ms < 8000 && !again; ms += kTickMs)
+        again = Tick(r, f) == "rest";
+    CHECK(again);                       // within a few seconds, not 20
+    CHECK(ms <= kRestCombatRetryMs + 2 * kTickMs);
+    // Any other refusal keeps the old text and cadence.
+    OrderRefused(r, "rest", "failed: No bot of the group accepted the order.");
+    CHECK(r.note.find("rest refused") == 0);
+}
+
 static void TestPullHealerSightWalk()
 {
     DungeonPlan plan;
@@ -54313,6 +54338,7 @@ int main()
     TestPullManaGateSpendsAndPauses();
     TestPullManaGateRestDoesNotHitTheStepCeiling();
     TestPullManaGateRestHoldsAboveTheRestLines();
+    TestRestRefusedInCombatIsRetriedSoon();
     TestPullHealerSightWalk();
     TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();

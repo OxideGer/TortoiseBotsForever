@@ -58,6 +58,12 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("veto && veto->Wakes(x, y)", move_near)
         self.assertLess(move_near.index("veto->Wakes(x, y)"), move_near.index("MoveTo(target->GetMapId(), x, y, z)"))
 
+    def test_rest_refusal_in_combat_is_named(self):
+        # mara-9: a rest refused for a bot still in combat is named, so the policy sends it again shortly (kRestCombatRetryMs).
+        self.assertIn('return fighting ? "fail:rest-in-combat" : "ok";', ORDERS)
+        self.assertIn('answer.find("rest-in-combat")', POLICY)
+        self.assertIn("kRestCombatRetryMs", POLICY)
+
 
 if __name__ == "__main__":
     unittest.main()

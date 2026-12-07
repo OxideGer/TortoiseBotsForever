@@ -1305,7 +1305,9 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         // is "ok" (it ends by the policy's own health and mana floors or its rest cap, not by an action). Before N6 this was fail:rest and the run logged a
         // late failure for every rest of a bot without food.
         bool const fighting = bot->IsInCombat() || ai->IsGroupMemberNearInCombat() || ai->GetAiObjectContext()->GetValue<bool>("has attackers")->Get();
-        return fighting ? "fail:rest" : "ok";
+        // Named (#947, mara-9): the policy sends the rest again within seconds (the combat flags linger after the last enemy dies) instead of
+        // after its full 20 s resend.
+        return fighting ? "fail:rest-in-combat" : "ok";
     }
     if (tactics::IsTacticalVerb(o.verb))
         return tactics::Run(bot, ai, o.verb, o.arg, o.unit, owner, o.seq);

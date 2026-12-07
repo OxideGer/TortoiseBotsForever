@@ -637,6 +637,9 @@ constexpr std::uint32_t kStaleCombatGraceMs = 20000; // a combat flag with nothi
 constexpr std::uint32_t kStaleConfirmMs = 3000;      // ... and it must stand this long without a break before a wait_object is finished over it
 constexpr std::uint32_t kRestCapMs = 60000;
 constexpr std::uint32_t kRestRepeatMs = 20000;
+// #947 (mara-9): a rest refused because a bot is still in combat (the flags linger some seconds after the last enemy dies) is sent again after this
+// long, not after the full kRestRepeatMs: a 20 s resend left the party standing out of combat for up to 20 s before the first drink.
+constexpr std::uint32_t kRestCombatRetryMs = 3000;
 constexpr std::uint32_t kPartyRezWaitMs = 15000;  // a regroup with a living rezzer (priest, paladin, shaman) waits this
                                                   // long for its resurrection before `revive party` releases the dead
 constexpr std::uint32_t kLootFfaWaitMs = 20000;   // a loot step's free-for-all detour waits this long for a busy carrier
@@ -10728,6 +10731,15 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     {
         r.reviveCovered.clear();
         r.note = order + " refused: " + answer;
+        return;
+    }
+    // The host's rest refusal for a bot still in combat (TbOrders.cpp, fail:rest-in-combat): the combat flags drop a few seconds after
+    // the last enemy, so the rest goes out again soon and the note says why it waits (it kept "rest refused" for the whole 20 s).
+    if (order == "rest" && answer.find("rest-in-combat") != std::string::npos)
+    {
+        if (r.phase == Phase::Rest && r.restRepeatMs + kRestCombatRetryMs < kRestRepeatMs)
+            r.restRepeatMs = kRestRepeatMs - kRestCombatRetryMs;
+        r.note = "resting: a bot is still in combat (the flags linger after the fight), the rest goes out again shortly";
         return;
     }
     if (order == "rest" || order.compare(0, 7, "summon ") == 0 ||
