@@ -131,6 +131,22 @@ static void TestNormalize()
     own.timeoutS = 240;
     CHECK(NormalizePlanStep(own) == PlanStepRefusal::None && own.timeoutS == 240 && !own.timeoutDefaulted);
 
+    // #1028: kPlanFlagStandPullNoWalk (4194304) only on a pull row that is also a stand pull (8192).
+    CHECK(kPlanFlagStandPullNoWalk == 4194304);
+    PlanStep noWalk = Step(0, 8, PlanStepKind::Pull);
+    noWalk.entries = {4851};
+    noWalk.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk;
+    CHECK(NormalizePlanStep(noWalk) == PlanStepRefusal::None);
+    noWalk.flags = kPlanFlagStandPullNoWalk; // no stand pull
+    CHECK(NormalizePlanStep(noWalk) == PlanStepRefusal::BadParam);
+    PlanStep noWalkBoss = Step(0, 9, PlanStepKind::Boss);
+    noWalkBoss.entry = 7228;
+    noWalkBoss.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk; // a boss row
+    CHECK(NormalizePlanStep(noWalkBoss) == PlanStepRefusal::BadParam);
+    PlanStep noWalkMove = Step(0, 10, PlanStepKind::Move);
+    noWalkMove.flags = kPlanFlagStandPullNoWalk;
+    CHECK(NormalizePlanStep(noWalkMove) == PlanStepRefusal::BadParam);
+
     PlanStep boss = Step(0, 2, PlanStepKind::Boss);
     CHECK(NormalizePlanStep(boss) == PlanStepRefusal::MissingEntry);
     boss.entry = 7228;

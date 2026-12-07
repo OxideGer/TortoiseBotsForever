@@ -297,3 +297,4 @@ returnWalkBackYd	2126	no	config	3	conf DungeonRunReturnWalkBackYd (default 60, T
 returnWalkBackIdleMs	2127	no	config	2	conf DungeonRunReturnWalkBackIdleSec (default 30, TbRunFacts.cpp:411, TbRunFactsPure.h:158): how long nobody moved before DriftWalkBackTick walks the drifted party back
 returnWalkBackTries	2128	no	config	4	conf DungeonRunReturnWalkBackTries (default 3, TbRunFacts.cpp:412, TbRunFactsPure.h:159): DriftWalkBackTick's walk-backs a step before the 'walk-back failed' pause
 heldProbe	1992	A	filled	7	RollUpParty: the held-wait probe (HpHeldTick asks): the living units near the lead and the Scarlet Monastery boss-pair instance data and doors, read only while heldProbeDue and the lead is alive
+standPullPlainFallback	2679	A	config	2	PlayerbotAIConfig (AiPlayerbot.DungeonRunStandPullPlainFallback, #1028), copied once per read

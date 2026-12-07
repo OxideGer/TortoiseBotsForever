@@ -74,5 +74,25 @@ class PatrolLapGlue(unittest.TestCase):
         self.assertIn("u.cycleMs = lapOf ? lapOf(o->handle) : 0;", block(pure, "inline std::size_t FillStandPatrols(", "// ---- a stand-pull pull row's own formations"))
 
 
+class PlainFallbackKey(unittest.TestCase):
+    def test_the_key_reaches_the_policy_facts(self):
+        # AiPlayerbot.DungeonRunStandPullPlainFallback: conf -> PlayerbotAIConfig -> fx::Config -> Facts::standPullPlainFallback
+        cfg = repo("ai/playerbot/PlayerbotAIConfig.cpp")
+        self.assertIn('dungeonRunStandPullPlainFallback = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullPlainFallback", false);', cfg)
+        glue = repo("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn("c.standPullPlainFallback = sPlayerbotAIConfig.dungeonRunStandPullPlainFallback;", glue)
+        pure = repo("forever/src/host/run/TbRunFactsPure.h")
+        self.assertIn("f.standPullPlainFallback = c.standPullPlainFallback;", pure)
+        conf = repo("forever/conf/aiplayerbot.conf.dist")
+        self.assertIn("AiPlayerbot.DungeonRunStandPullPlainFallback = 0", conf)
+
+    def test_the_policy_pauses_unless_the_key_or_the_row_says_otherwise(self):
+        policy = repo("runtime/DungeonRunPolicy.h")
+        gate = block(policy, "if (plainAfterLoop && elapsedMs >= waitMs)", "if (elapsedMs >= waitMs)")
+        self.assertIn("StandPullNoWalk(s)", gate)
+        self.assertIn("!f.standPullPlainFallback", gate)
+        self.assertEqual(gate.count("Pause(r,"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

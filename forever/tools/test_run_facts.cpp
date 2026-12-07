@@ -1526,6 +1526,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             r.note.find("[patrol wait 307 s (lap 248 s)]") != std::string::npos;
         world = {{9, Seen{true, false, 0}}};
         Facts unread = pullFacts(73.5f, true);
+        unread.standPullPlainFallback = true; // AiPlayerbot.DungeonRunStandPullPlainFallback: the plain pull (off: a pause)
         Run u = Start(&pullPlan, 1);
         std::string uorder;
         for (int i = 0; i < 95 && u.state == State::Running; ++i)

@@ -239,6 +239,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunPackClearRepulls = static_cast<uint32>(std::min(10, std::max(1,
         config.GetIntDefault("AiPlayerbot.DungeonRunPackClearRepulls", 3))));
     dungeonRunStragglerPull = config.GetBoolDefault("AiPlayerbot.DungeonRunStragglerPull", false);
+    dungeonRunStandPullPlainFallback = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullPlainFallback", false);
     dungeonRunNearWipeStop = static_cast<uint32>(std::min(10, std::max(0,
         config.GetIntDefault("AiPlayerbot.DungeonRunNearWipeStop", 2))));
     dungeonRunNearWipeStopMinutes = static_cast<uint32>(std::min(60, std::max(1,

@@ -2672,6 +2672,11 @@ struct Facts
     // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
     // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
     std::uint32_t unreadMemberSlots = 0;
+    // AiPlayerbot.DungeonRunStandPullPlainFallback (#1028): a non-boss stand pull whose patroller never came into shot within
+    // its wait pulls it as a plain pull, as before. Off (the default): the run pauses naming the patroller instead (a patrol is
+    // exactly what walks into the party later); `.bot run resume` then pulls it plain. A row with kPlanFlagStandPullNoWalk
+    // pauses whatever this says.
+    bool standPullPlainFallback = false;
 };
 
 // The glue's liquid read at a point (Facts::pointLiquid): true when the point is in or under liquid at its own z.
@@ -3270,6 +3275,9 @@ struct Run
     // a blocker that takes over from another starts its allowance afresh (#1028).
     std::uint64_t standPullBlockerGuid = 0;
     std::uint32_t standPullBlockerMs = 0;
+    // The gate's ceiling for this step when a patrol's lap wait runs past kStandPullWaitMs (0: kStandPullWaitMs): the wait
+    // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step.
+    std::uint32_t standPullCapMs = 0;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
     // this tick (the glue answers for that row only), whether the answer came (holdAheadDone: the glue stops reading
@@ -5446,6 +5454,7 @@ inline void ResetStep(Run& r)
         r.standPullOtherMs = 0;
         r.standPullBlockerGuid = 0;
         r.standPullBlockerMs = 0;
+        r.standPullCapMs = 0;
         r.standPullAwayExtraMs = 0;
     }
     r.standPullAwayWhy.clear();
@@ -21337,20 +21346,23 @@ inline bool StragglerTankAt(const Facts& f, const std::string& tank, float x, fl
 // full lap plus a margin, 1.2 laps + 10 s (a lap's own timing drifts with delays and a script's pause). The Dire Maul
 // West Protectors walk 248 s and 220 s laps: the fixed 90 s default ran out and the Protector was pulled plainly from
 // 73.5 yd.
+// A lap longer than the gate's 600 s (Stratholme's Eye loops walk about 1900 yd) is waited for past it, up to
+// kPatrolLapMaxWaitMs: the gate's ceiling for the step then is that wait (StandPullCapMs).
 constexpr std::uint32_t kPatrolLapMarginMs = 10000;
+constexpr std::uint32_t kPatrolLapMaxWaitMs = 1800000;
 inline std::uint32_t PatrolLapWaitMs(std::uint32_t lapMs)
 {
     std::uint64_t const ms = static_cast<std::uint64_t>(lapMs) * 6u / 5u + kPatrolLapMarginMs;
-    return static_cast<std::uint32_t>(std::min<std::uint64_t>(ms, kStandPullWaitMs));
+    return static_cast<std::uint32_t>(std::min<std::uint64_t>(ms, kPatrolLapMaxWaitMs));
 }
 
 // A wait on a patrol whose lap is known never runs past the timeout_s the row authored (a row without one carries the
-// loader's default, PlanStep::timeoutDefaulted, which is no cap) nor the gate's own 600 s, which turns it off before then.
+// loader's default, PlanStep::timeoutDefaulted, which is no cap) nor kPatrolLapMaxWaitMs.
 inline std::uint32_t StandPullLapCapMs(const PlanStep* s, std::uint32_t ms)
 {
     if (s && s->timeoutS && !s->timeoutDefaulted)
         ms = std::min(ms, s->timeoutS * 1000u);
-    return std::min(ms, kStandPullWaitMs);
+    return std::min(ms, kPatrolLapMaxWaitMs);
 }
 
 // One full loop's time a stand-pull row waits for its patrol: its lap from the waypoint path (UnitFact::cycleMs) plus a
@@ -21390,8 +21402,9 @@ inline OtherPatrolHold OtherPatrolHoldFor(const Run& r, const Facts& f, const Un
         return h;
     h.bounded = true;
     // Two of the other patrol's laps (each a full lap and a margin once its path was read: PatrolCycleWaitMs), never
-    // past the row's own timeout_s (that patrol's lap read only) or 600 s.
-    h.waitMs = other.cycleMs ? StandPullLapCapMs(Current(r), 2 * PatrolLapWaitMs(other.cycleMs))
+    // past the row's own timeout_s (that patrol's lap read only) or 600 s (a blocker is held no longer than the gate's
+    // own ceiling, whatever its lap).
+    h.waitMs = other.cycleMs ? std::min(StandPullLapCapMs(Current(r), 2 * PatrolLapWaitMs(other.cycleMs)), kStandPullWaitMs)
                              : std::min(2 * PatrolCycleWaitMs(other), kStandPullWaitMs);
     return h;
 }
@@ -21778,6 +21791,28 @@ inline bool StandPullPullRow(const Run& r)
         r.plan->steps[r.step - 1].kind == PlanStepKind::Move && r.plan->steps[r.step - 1].leg == s->leg;
 }
 
+// The stand-pull gate's ceiling for the step (#1028): the gate's 600 s, or the longer lap wait of a patrol it waits for
+// (Run::standPullCapMs). Spent: Run::standPullMs at or past it; a resume then pulls the row as a plain pull.
+inline std::uint32_t StandPullCapMs(const Run& r)
+{
+    return std::max(kStandPullWaitMs, r.standPullCapMs);
+}
+inline void MarkStandPullSpent(Run& r)
+{
+    r.standPullMs = StandPullCapMs(r);
+}
+
+// A stand-pull pull row with kPlanFlagStandPullNoWalk: it never falls back to a plain pull by itself. Every fallback pauses
+// once instead, naming the unit and why (PauseStandPullNoWalk); `.bot run resume` then pulls it as a plain pull.
+inline bool StandPullNoWalk(const PlanStep& s)
+{
+    return s.kind == PlanStepKind::Pull && (s.flags & ai::kPlanFlagStandPull) && (s.flags & ai::kPlanFlagStandPullNoWalk);
+}
+inline std::string StandPullCannotShootLine(const std::string& unit, const std::string& why)
+{
+    return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume pulls it as a plain pull";
+}
+
 // A stand-pull pull row's pack is its formations: those with a unit whose DB spawn lies in the row's radius
 // (UnitFact::spawnOwned), wherever their loop has taken them. Zul'Gurub's plateau: five bat formations share the
 // entries 11368/14750 and their loops cross, so a row listing every waypoint unit of its entries within its see
@@ -21976,9 +22011,24 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     std::string& order, bool& held)
 {
     held = false;
-    if (s.kind != PlanStepKind::Pull || f.anyInCombat || f.leadShotYd <= kShotMarginYd ||
-        r.standPullMs >= kStandPullWaitMs)
+    if (s.kind != PlanStepKind::Pull || f.anyInCombat || r.standPullMs >= StandPullCapMs(r))
         return nullptr;
+    if (f.leadShotYd <= kShotMarginYd)
+    {
+        // No ranged opener: the gate has nothing to shoot with and the row pulls as a plain pull. A kPlanFlagStandPullNoWalk
+        // row pauses once for the first unit it could pull instead (the gate is then spent: a resume pulls it plain).
+        if (StandPullNoWalk(s) && StandPullPullRow(r) && f.leadAlive)
+            for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+                for (const UnitFact& u : *list)
+                    if (!held && Pullable(r, u))
+                    {
+                        held = true;
+                        MarkStandPullSpent(r);
+                        Pause(r, StandPullCannotShootLine(std::to_string(u.entry) + " " + GuidArg(u.guid),
+                            "the tank has no ranged opener: its shot is " + Num(f.leadShotYd) + " yd"));
+                    }
+        return nullptr;
+    }
     // A straggler pull under way (StragglerPullTick) owns the row: no walk back to the stand, no shot and no wait of
     // the gate until it ends, and the row's pause line (kept from the try's start) names why it failed.
     if (r.stragglerGuid)
@@ -21998,7 +22048,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     return nullptr;
                 case StragglerVerdict::Failed:
                     held = true;
-                    r.standPullMs = kStandPullWaitMs; // the gate is spent: a resume pulls as a plain pull
+                    MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
                     Pause(r, r.stragglerPause + (r.stragglerFail.empty() ? std::string() : "; " + r.stragglerFail) +
                         r.stragglerAdvice);
                     return nullptr;
@@ -22125,6 +22175,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     {
         held = true;
         r.standPullShotGuid = 0; // the pull never went out
+        if (StandPullNoWalk(s))
+        {
+            // The gate is spent (a resume clears Run::standPullStatic, so it must not judge them again): a resume pulls
+            // them as a plain pull.
+            MarkStandPullSpent(r);
+            Pause(r, StandPullCannotShootLine(staticList, "they walk no patrol and stand out of the " + Num(inShot) +
+                " yd shot or out of sight"));
+            return nullptr;
+        }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
         r.note = "patrol pull: not waiting for units that walk no patrol and stand out of the " + Num(inShot) +
             " yd shot (" + staticList + "): the step pulls them as a plain pull";
@@ -22168,17 +22227,24 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
         NoteStandPullBlocked(r, *other, dt);
-        if (hold.bounded && (r.standPullBlockerMs >= hold.waitMs || r.standPullMs >= kStandPullWaitMs))
+        if (hold.bounded && (r.standPullBlockerMs >= hold.waitMs || r.standPullMs >= StandPullCapMs(r)))
         {
             // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
-            r.standPullMs = kStandPullWaitMs;
+            MarkStandPullSpent(r);
+            if (StandPullNoWalk(s))
+            {
+                Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
+                    "the units that walk no patrol cannot be pulled while this patrol never left in " +
+                    std::to_string(hold.waitMs / 1000) + " s"));
+                return nullptr;
+            }
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             r.note = "patrol pull: patrol " + std::to_string(other->entry) + " " + GuidArg(other->guid) +
                 " never left in " + std::to_string(hold.waitMs / 1000) +
                 " s: the units that walk no patrol are pulled as a plain pull anyway";
             return nullptr;
         }
-        if (r.standPullMs >= kStandPullWaitMs)
+        if (r.standPullMs >= StandPullCapMs(r))
         {
             Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
                 Num(clearYd) + " yd in " + std::to_string(kStandPullWaitMs / 1000) +
@@ -22252,9 +22318,12 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // left just after the target's lap passed must not leave the target no wait (the plain pull would go out at once, the
     // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
     // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
-    std::uint32_t const elapsedMs = hold.bounded                           ? (r.standPullMs >= kStandPullWaitMs ? r.standPullMs : r.standPullBlockerMs)
-        : !other && (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
-                                                                          : r.standPullMs;
+    if (!hold.bounded && (canPull || plainAfterLoop) && waitMs > r.standPullCapMs)
+        r.standPullCapMs = waitMs; // a lap wait past 600 s: the gate's ceiling for this step is that wait (StandPullCapMs)
+    std::uint32_t const elapsedMs = hold.bounded ? (r.standPullMs >= StandPullCapMs(r) ? r.standPullMs : r.standPullBlockerMs)
+        : !other && (canPull || plainAfterLoop) && r.standPullMs < StandPullCapMs(r)
+            ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
+            : r.standPullMs;
     if (pullAnyway && elapsedMs >= waitMs)
     {
         // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
@@ -22273,8 +22342,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     if (plainAnyway && elapsedMs >= waitMs)
     {
-        // One tick of the note naming the patrol, then the gate is spent: the next tick pulls as a plain pull.
-        r.standPullMs = kStandPullWaitMs;
+        // One tick of the note naming the patrol, then the gate is spent: the next tick pulls as a plain pull. A
+        // kPlanFlagStandPullNoWalk row pauses once instead (the gate spent as well: a resume pulls it plain).
+        MarkStandPullSpent(r);
+        if (StandPullNoWalk(s))
+        {
+            Pause(r, StandPullCannotShootLine(what, "it is out of shot and patrol " + std::to_string(other->entry) + " " +
+                GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s" + waitTail));
+            return nullptr;
+        }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
         r.note = "patrol pull: " + what + " is out of shot; patrol " + std::to_string(other->entry) + " " +
             GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
@@ -22282,8 +22358,23 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     if (plainAfterLoop && elapsedMs >= waitMs)
     {
-        // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
-        r.standPullMs = kStandPullWaitMs;
+        // The gate is spent (as after a resume): the next tick pulls as a plain pull. A patrol that never came into shot is
+        // exactly what walks into the party later, so unless AiPlayerbot.DungeonRunStandPullPlainFallback is on (or the row
+        // is a kPlanFlagStandPullNoWalk row, which pauses whatever the key says) the run pauses naming it, once (#1028); a
+        // resume then pulls it plain. Otherwise one tick of the note, then the plain pull.
+        MarkStandPullSpent(r);
+        if (StandPullNoWalk(s))
+        {
+            Pause(r, StandPullCannotShootLine(what, "it never came into shot (" + Num(inShot) + " yd) or sight in " +
+                std::to_string(waitMs / 1000) + " s" + waitTail));
+            return nullptr;
+        }
+        if (!f.standPullPlainFallback)
+        {
+            Pause(r, "stand pull: patroller " + what + " never came into shot (" + Num(inShot) + " yd) after " +
+                std::to_string(waitMs / 1000) + " s" + waitTail + "; .bot run resume pulls it as a plain pull, or .bot run skip");
+            return nullptr;
+        }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
         r.note = "patrol pull: " + what + " never came into shot (" + Num(inShot) + " yd) in " +
             std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
@@ -22306,7 +22397,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     return nullptr;
                 case StragglerVerdict::Failed:
                     held = true;
-                    r.standPullMs = kStandPullWaitMs; // the gate is spent: a resume pulls as a plain pull
+                    MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
                     Pause(r, base + (r.stragglerFail.empty() ? std::string() : "; " + r.stragglerFail) + advice);
                     return nullptr;
                 case StragglerVerdict::NotThis:
