@@ -31,6 +31,11 @@ class RescueReadWiring(unittest.TestCase):
         self.assertLess(b.index("RescueScanIsRead"), b.index("rescueRead") if "rescueRead" in b else len(b))
         self.assertLess(b.index("RescueScanIsRead"), b.index("VisitAllObjects"))
 
+    def test_the_note_read_loads_its_grids_too(self):
+        b = body("NearestPointHostile")
+        self.assertIn("map->LoadGridsInRange(x, y, DungeonRun::kRescueEvadeVisitYd)", b)
+        self.assertLess(b.index("LoadGridsInRange"), b.index("GridsLoadedAround"))
+
     def test_evading_creatures_are_read_at_home(self):
         self.assertIn("fx::RescueHoldSpot(creature->IsInEvadeMode(), now, home)", body("CreatureHoldSpot"))
         self.assertNotIn("IsInEvadeMode", SRC[SRC.index("struct RescueHostileNear"):SRC.index("void ReadRescueFacts")])

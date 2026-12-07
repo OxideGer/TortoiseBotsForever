@@ -160,6 +160,8 @@ static void TestClearPointWalksAndOnlyTheFirstMoveIsGated()
     // The same unit 29 yd off the point: beyond reach 20 + 8, the point is clear.
     ReadFor(f, plan.steps[1], {29.0f});
     Tick(r, f);
+    CHECK(r.resumeGateOn); // one clear read is confirmed by a second
+    Tick(r, f);
     CHECK(!GatePause(r));
     CHECK(!r.resumeGateOn);
     // The next move (step 2) is not gated, a live pack on its read or not.
@@ -188,11 +190,35 @@ static void TestATransientUnitClearsOnTheReread()
     CHECK(r.state == State::Running && r.resumeGateOn); // still reading
     ReadFor(f, plan.steps[1], {}); // the patrol moved on
     Tick(r, f);
+    Tick(r, f);
     CHECK(!GatePause(r));
     CHECK(!r.resumeGateOn);
     for (int i = 0; i < 10; ++i)
         Tick(r, f);
     CHECK(!GatePause(r));
+}
+
+// A patrol that steps out of reach for ONE read and comes back: the move does not walk on that single clear read.
+static void TestOneClearReadDoesNotLetTheMoveWalk()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(Resume(r));
+    Facts f = Far();
+    CHECK(AsksForRead(r, f));
+    ReadFor(f, plan.steps[1], {5.0f});
+    Tick(r, f);
+    ReadFor(f, plan.steps[1], {}); // clear at one read
+    Tick(r, f);
+    CHECK(r.resumeGateOn && r.state == State::Running);
+    ReadFor(f, plan.steps[1], {5.0f}); // the patrol is back: the clear count starts over
+    Tick(r, f);
+    ReadFor(f, plan.steps[1], {}); // clear again, once: two clear reads that are not consecutive do not add up
+    Tick(r, f);
+    CHECK(r.resumeGateOn && r.state == State::Running);
+    ReadFor(f, plan.steps[1], {5.0f});
+    TicksToPause(r, f);
+    CHECK(r.state == State::Paused && r.note.find("live pack") != std::string::npos);
 }
 
 // The plan's own next target holds the point: a direct move before a pull, a boss row, an escort or event row.
@@ -293,6 +319,7 @@ static void TestPacksOfThePlansOwnNextPullAreNoRefusal()
     ReadFor(f, plan.steps[1], {15.0f}); // the pull step's own entry, standing at its point: the pull takes it from there
     f.rescueReach[0].entry = 10419;
     Tick(r, f);
+    Tick(r, f);
     CHECK(!GatePause(r));
     CHECK(!r.resumeGateOn);
 }
@@ -349,6 +376,7 @@ int main()
     TestHeldPointPausesAfterResume();
     TestClearPointWalksAndOnlyTheFirstMoveIsGated();
     TestATransientUnitClearsOnTheReread();
+    TestOneClearReadDoesNotLetTheMoveWalk();
     TestOwnNextTargetsAreNoRefusal();
     TestTheGateIsOnlyForTheFirstMove();
     TestKeyOffIsTheOldWalk();

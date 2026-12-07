@@ -627,7 +627,7 @@ The first move after a `.tb run resume` or a wipe return does not walk the party
 
 After a resume, or after a wipe return has landed the party, the next plain move reads the live hostiles around its own point (not around the lead bot, so a
 pack far from the lead is seen) and judges the point the way the wipe return does: a live creature within its own aggro reach plus 8 yd of the point holds it.
-A held point is read again for about 6 seconds first (a patrol that crosses the point at that moment moves on), and only a pack that is still there pauses the
+The move walks only on two consecutive clear reads of the point. A held point is read again for about 6 seconds first (a patrol that crosses the point at that moment moves on), and only a pack that is still there pauses the
 run with `resume would walk into a live pack at <point>`, naming the creature and the step; the operator pulls the pack or skips the step (`.tb run skip`, or
 `.tb run stop`), and a `.tb run resume` that finds it held again pauses again. A pack that belongs to the plan's own next target in the same leg (a pull, a boss,
 an escort or event row after the move, a direct move included) is no refusal: the run takes it from there. A point whose read does not come pauses once, and the

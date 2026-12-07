@@ -3617,6 +3617,7 @@ struct Run
     bool resumeGateOn = false;
     std::uint32_t resumeGateMs = 0;                                   // waited for the point's read
     std::uint32_t resumeGateHeldMs = 0;                               // the point read held, and read again (kResumeGateRecheckMs)
+    std::uint32_t resumeGateClearReads = 0;                           // consecutive clear reads of the point (kResumeGateClearReads)
     bool resumeGateStandOn = false;                                   // the party stood on the move's point: that move walked nowhere
     std::size_t resumeGateUnreadStep = static_cast<std::size_t>(-1);  // the step whose unread point already paused once (the next resume walks)
     // The rescue teleport's read of the point it is armed for (a rescue never sends the lead bot alone onto a point
@@ -7063,6 +7064,9 @@ constexpr float kRescueScanYd = 80.0f;
 constexpr float kRescueEvadeVisitYd = kRescueScanYd + 60.0f;
 // #1013: a held point is read again for this long before the resume's gate pauses, so a patrol crossing at that moment does not stop the run.
 constexpr std::uint32_t kResumeGateRecheckMs = 6000;
+// #1013: the gate walks only on this many consecutive clear reads of the point, so a patrol just stepping out of reach at one read does not
+// let the move walk into it.
+constexpr std::uint32_t kResumeGateClearReads = 2;
 // A rescue with no safe point (live hostiles) and no out-of-combat member group to join holds this long, then pauses
 // for the party to be brought together.
 constexpr std::uint32_t kRescueHoldMs = 30000;
@@ -8254,6 +8258,7 @@ inline void NextStep(Run& r, const std::string& note)
     // any other step done, or a run that goes on to a pull, a boss or a hold, has used it up.
     r.resumeGateMs = 0;
     r.resumeGateHeldMs = 0;
+    r.resumeGateClearReads = 0;
     if (r.resumeGateOn && !(r.resumeGateStandOn && r.plan && r.step < r.plan->steps.size() &&
         (r.plan->steps[r.step].kind == PlanStepKind::Move || r.plan->steps[r.step].kind == PlanStepKind::MoveDirect)))
         r.resumeGateOn = false;
@@ -9143,6 +9148,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     }
     r.resumeGateMs = 0;
     r.resumeGateHeldMs = 0;
+    r.resumeGateClearReads = 0;
     r.resumeGateStandOn = false;
     r.note = "resumed: regrouping";
     return true;
@@ -19636,6 +19642,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.resumeGateOn = true; // #1013: the first move forward from the landing reads its point for a live pack (ResumeLiveGateTick)
     r.resumeGateMs = 0;
     r.resumeGateHeldMs = 0;
+    r.resumeGateClearReads = 0;
     r.resumeGateStandOn = false;
     ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
     ForgetRewoundRoute(r);
@@ -23607,11 +23614,20 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::u
     if (!PointNearLivePack(r, f.team, s.x, s.y, s.z, &f, &hold, nullptr, true) ||
         OwnNextPullsHoldPoint(r, f, r.step, *read, s.x, s.y, s.z, entries, true))
     {
-        r.resumeGateOn = false; // clear (or the plan's own next target holds it): the move walks
+        // Clear, or the plan's own next target holds it: the move walks on kResumeGateClearReads consecutive clear reads.
+        if (++r.resumeGateClearReads < kResumeGateClearReads)
+        {
+            RequestRescueScan(r, r.step);
+            r.note = "resumed: the point of step " + std::to_string(r.step + 1) + " reads clear, reading it once more before the walk";
+            return true;
+        }
+        r.resumeGateOn = false; // the move walks
         r.resumeGateHeldMs = 0;
+        r.resumeGateClearReads = 0;
         r.rescueScanWanted = false;
         return false;
     }
+    r.resumeGateClearReads = 0; // held: the clear count starts over
     // Held: read again for kResumeGateRecheckMs before the pause (a patrol that crosses the point at this tick moves on; a camp does not).
     if (r.resumeGateHeldMs < kResumeGateRecheckMs)
     {
@@ -25820,9 +25836,9 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const near = PickPull(r, inside, 0);
-        if (near)
-            idle = StepUnit(f, near->guid);
+        const UnitFact* const nearest = PickPull(r, inside, 0);
+        if (nearest)
+            idle = StepUnit(f, nearest->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
         {
             // Three tiers, each only when the one before has no unit: (1) a unit on the landing (radius + kHoldSweepReachYd);
@@ -31646,8 +31662,8 @@ inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
         bool foreign = LaterStepOwnsEngagedUnit(r, f, u);
         if (!foreign && placed)
         {
-            bool near = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
-            if (!near)
+            bool nearby = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
+            if (!nearby)
             {
                 // Where the step's fight stands: its anchor once the fight opened on this step, and on the tick that opens it
                 // (the anchor is set after the record) the lead bot's own stand. A row is pulled from where the party
@@ -31658,9 +31674,9 @@ inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
                 float const ax = anchored ? r.fightAnchorX : f.leadX;
                 float const ay = anchored ? r.fightAnchorY : f.leadY;
                 float const az = anchored ? r.fightAnchorZ : f.leadZ;
-                near = ai::PlanDistance(u.x, u.y, u.z, ax, ay, az) <= kPullRowAliveYd;
+                nearby = ai::PlanDistance(u.x, u.y, u.z, ax, ay, az) <= kPullRowAliveYd;
             }
-            foreign = !near;
+            foreign = !nearby;
         }
         if (foreign)
             r.stepFightForeign.insert(u.guid);
@@ -34557,9 +34573,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     return;
                 // The row's pack area is its radius on its own floor: a unit of its entries (or an add) overhead or
                 // under it is another spawn, and no pack of this row.
-                bool const near = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
+                bool const nearby = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
                     ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= s->radius;
-                if (!near || std::fabs(u.z - s->z) > kPackFloorDz)
+                if (!nearby || std::fabs(u.z - s->z) > kPackFloorDz)
                     return;
                 r.fightPackGuids.insert(u.guid);
                 r.ownFightGuids.insert(u.guid);
