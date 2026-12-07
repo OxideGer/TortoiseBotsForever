@@ -311,9 +311,10 @@ static void TestLiveCheckNumbers()
     // follow mode inactive: the steps stay off, the catch-up still works
     CHECK(!OwnerStepsModeOk(false));
     CHECK(OwnerStepsModeOk(true));
-    CHECK(OwnerCatchUpModeOk(false, false));
-    CHECK(!OwnerCatchUpModeOk(true, false));           // a stay the player gave
-    CHECK(!OwnerCatchUpModeOk(false, true));           // a guard
+    CHECK(OwnerCatchUpModeOk(false, false, false));
+    CHECK(!OwnerCatchUpModeOk(true, false, false));    // a stay the player gave
+    CHECK(!OwnerCatchUpModeOk(false, true, false));    // a guard
+    CHECK(!OwnerCatchUpModeOk(false, false, true));    // free: the player let it roam, never brought back
     // the spot beside him: ground under it, near his level, in his sight
     CHECK(OwnerBesideSpotSane(64.f, 64.4f, true, 64.2f, true));
     CHECK(OwnerBesideSpotSane(64.f, 60.f, true, 59.5f, true));

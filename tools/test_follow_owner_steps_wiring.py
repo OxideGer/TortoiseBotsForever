@@ -80,12 +80,19 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         self.assertIn("OwnerCatchUpModeOk(HasStrategy(\"stay\", BotState::BOT_STATE_NON_COMBAT)", step)
         self.assertNotIn("HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT) ||", step)
         self.assertIn("OwnerStepsModeOk(HasStrategy(\"follow\", BotState::BOT_STATE_NON_COMBAT))", step)
+        self.assertIn('HasStrategy("guard", BotState::BOT_STATE_NON_COMBAT), HasStrategy("free", BotState::BOT_STATE_NON_COMBAT));', step)
+        # the core's near-point result is only ever used inside the sanity check
+        self.assertEqual(step.count("x = nx, y = ny, z = nz;"), 1)
+        self.assertRegex(step, r"if \(OwnerBesideSpotSane\([^\n]*\)\)\s*x = nx, y = ny, z = nz;")
         # a call the slice build answers with a stand-in that always says "nothing" (SliceLinkStubs.cpp) can never decide a teleport
         stubs = read("forever/src/slice/SliceLinkStubs.cpp")
         stubbed = set(re.findall(r"^[\w:<>\*&, ]+?\s((?:\w+::)+\w+)\(", stubs, re.M))
+        # free functions too: a definition at the start of a line, "type name(" (no class), is a stand-in the same way
+        free = set(re.findall(r"^(?:[\w<>\*&,]+\s+){1,3}\**&?(\w+)\(", stubs, re.M)) - {"if", "for", "while", "switch", "return", "inline", "static", "NoteMisc", "NotePool"}
         self.assertTrue(stubbed)
-        for name in stubbed:
-            self.assertNotIn(name + "(", step, name + " is a slice stand-in")
+        self.assertTrue(free)
+        for name in sorted(stubbed | free):
+            self.assertNotRegex(step, r"(?<![\w])" + re.escape(name) + r"\(", name + " is a slice stand-in")
         self.assertIn("TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET", step)
         # the catch-up waits for the movement permission (a run's revive hold, a root, a stun) and the walk for the pack hold
         self.assertIn("CanMove();", step)

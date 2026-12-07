@@ -207,11 +207,11 @@ namespace ai
 
     // What the bot's movement mode allows. Steps replay his way, so they need the follow mode. The catch-up only needs that nobody parked
     // the bot: a bot in the wander mode, or in none, that cannot reach him is brought as well (the live check of #956 left a bot 63 yd off,
-    // 33 yd above him with the follow mode inactive for 80 s); a stay or guard hold the player gave is his order and stays.
+    // 33 yd above him with the follow mode inactive for 80 s); a stay, guard or free the player gave is his order and stays.
     inline bool OwnerStepsModeOk(bool followMode) { return followMode; }
-    inline bool OwnerCatchUpModeOk(bool stayHold, bool guardHold)
+    inline bool OwnerCatchUpModeOk(bool stayHold, bool guardHold, bool freeMode)
     {
-        return !stayHold && !guardHold;
+        return !stayHold && !guardHold && !freeMode;
     }
 
     // The spot beside him the catch-up puts the bot on is a point the core found near him, and the core hands back its first try when every
