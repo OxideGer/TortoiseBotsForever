@@ -54,6 +54,12 @@ class RescueReadWiring(unittest.TestCase):
         run = open(os.path.join(ROOT, "forever/src/host/run/TbRun.cpp"), encoding="utf-8").read()
         self.assertIn("NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan)", run)
 
+    def test_lone_trash_is_dropped_after_the_search(self):
+        self.assertIn("fx::DropLoneTrash(obs)", body("DropLoneTrash"))
+        self.assertIn("fx::RescueUnitTrash(o, partyLowest)", body("DropLoneTrash"))
+        self.assertIn("DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);", body("ReadRescueFacts"))
+        self.assertIn("DropLoneTrash(found, lowest, plan);", body("NearestPointHostile"))
+
     def test_scan_is_wider_than_the_filter(self):
         self.assertEqual(SRC.count("Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd)"), 2)
 

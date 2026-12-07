@@ -461,14 +461,29 @@ static void ReadFromGlue(Facts& f, const PlanStep& p, std::vector<Seen> const& s
     f.rescueReadZ = p.z;
     f.rescueReach.clear();
     std::uint32_t guid = 500;
+    std::vector<Seen> kept;
     for (Seen const& u : seen)
+        if (!fx::RescueUnitIgnored(u.obs, partyLevel))
+            kept.push_back(u);
+    std::vector<fx::TrashObs> obs;
+    for (Seen const& u : kept)
     {
-        if (fx::RescueUnitIgnored(u.obs, partyLevel))
+        fx::TrashObs t;
+        t.at.x = p.x + u.yd;
+        t.at.y = p.y;
+        t.at.z = p.z;
+        t.trash = fx::RescueUnitTrash(u.obs, partyLevel);
+        obs.push_back(t);
+    }
+    std::vector<bool> const drop = fx::DropLoneTrash(obs);
+    for (std::size_t i = 0; i < kept.size(); ++i)
+    {
+        if (drop[i])
             continue;
         StandPackReach r;
         r.guid = guid++;
         r.entry = 10461;
-        r.x = p.x + u.yd;
+        r.x = p.x + kept[i].yd;
         r.y = p.y;
         r.z = p.z;
         r.reachYd = 20.0f;
@@ -493,20 +508,34 @@ static fx::RescueUnitObs Elite60()
 
 static void TestUnitsThatCannotThreatenAreLeftOutOfTheRead()
 {
-    CHECK(fx::RescueUnitIgnored(Insect(), 60)); // normal rank, no plan row lists it
+    // Lone trash: a non-elite unit no plan row lists, at or below the party's level. Never an elite, a listed unit, or one above the party.
+    CHECK(fx::RescueUnitTrash(Insect(), 60));
     fx::RescueUnitObs listed = Insect();
     listed.planListed = true;
-    CHECK(!fx::RescueUnitIgnored(listed, 60)); // a plan row lists it: part of the run
-    CHECK(!fx::RescueUnitIgnored(Elite60(), 60));
-    // Codex #1021 r3: ForeverCore's grey aggro suppression is off by default, so a grey elite, and a grey unit a plan row lists, still hold.
+    CHECK(!fx::RescueUnitTrash(listed, 60) && !fx::RescueUnitIgnored(listed, 60));
+    CHECK(!fx::RescueUnitTrash(Elite60(), 60) && !fx::RescueUnitIgnored(Elite60(), 60));
+    fx::RescueUnitObs above = Insect();
+    above.level = 61;
+    CHECK(!fx::RescueUnitTrash(above, 60));
+    // Codex #1021 r3: ForeverCore's grey aggro suppression is off by default, so a grey elite still holds.
     fx::RescueUnitObs grey = Elite60();
     grey.level = 40;
-    CHECK(!fx::RescueUnitIgnored(grey, 60));
-    grey.normalRank = true;
-    grey.planListed = true;
-    CHECK(!fx::RescueUnitIgnored(grey, 60));
-    grey.planListed = false;
-    CHECK(fx::RescueUnitIgnored(grey, 60)); // a grey non-elite no row lists: trash
+    CHECK(!fx::RescueUnitIgnored(grey, 60) && !fx::RescueUnitTrash(grey, 60));
+    // Alone: dropped; two or more within 10 yd of each other: kept; one far from the others: dropped, the pair stays.
+    auto at = [](float x, bool trash)
+    {
+        fx::TrashObs t;
+        t.at.x = x;
+        t.trash = trash;
+        return t;
+    };
+    CHECK(fx::DropLoneTrash({at(0, true)})[0]);
+    auto pair = fx::DropLoneTrash({at(0, true), at(9.9f, true)});
+    CHECK(!pair[0] && !pair[1]);
+    auto far3 = fx::DropLoneTrash({at(0, true), at(9.9f, true), at(40.0f, true)});
+    CHECK(!far3[0] && !far3[1] && far3[2]);
+    auto beside = fx::DropLoneTrash({at(0, true), at(5.0f, false)}); // beside an elite: kept (and the elite itself is never dropped)
+    CHECK(!beside[0] && !beside[1]);
     for (int i = 0; i < 5; ++i)
     {
         fx::RescueUnitObs o = Elite60();
@@ -537,9 +566,33 @@ static void TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses()
     Facts g = Far();
     CHECK(AsksForRead(b, g));
     ReadFromGlue(g, plan.steps[1], {{9.9f, Insect()}, {12.0f, Elite60()}}, 60);
-    CHECK(g.rescueReach.size() == 1);
+    CHECK(g.rescueReach.size() == 2); // the insect stands within 10 yd of the elite: not alone, so it stays
     TicksToPause(b, g);
     CHECK(GatePause(b) && b.note.find("live pack") != std::string::npos);
+}
+
+// Dire Maul East: whole camps no row owns. Three unlisted non-elite units together hold the point; one above the party's level does too.
+static void TestAnUnlistedNonEliteCampHoldsThePoint()
+{
+    DungeonPlan plan;
+    Run a = PausedAtMove(plan);
+    CHECK(ResumeInPlace(a));
+    Facts f = Far();
+    CHECK(AsksForRead(a, f));
+    ReadFromGlue(f, plan.steps[1], {{9.9f, Insect()}, {12.0f, Insect()}, {14.0f, Insect()}}, 60);
+    CHECK(f.rescueReach.size() == 3);
+    TicksToPause(a, f);
+    CHECK(GatePause(a) && a.note.find("live pack") != std::string::npos);
+    Run b = PausedAtMove(plan);
+    CHECK(ResumeInPlace(b));
+    Facts g = Far();
+    CHECK(AsksForRead(b, g));
+    fx::RescueUnitObs tall = Insect();
+    tall.level = 62;
+    ReadFromGlue(g, plan.steps[1], {{9.9f, tall}}, 60);
+    CHECK(g.rescueReach.size() == 1);
+    TicksToPause(b, g);
+    CHECK(GatePause(b));
 }
 
 static void TestTheReadAroundThePointSeesPacksFarFromTheLead()
@@ -575,6 +628,7 @@ int main()
     TestTheGlueReadRule();
     TestUnitsThatCannotThreatenAreLeftOutOfTheRead();
     TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses();
+    TestAnUnlistedNonEliteCampHoldsThePoint();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;

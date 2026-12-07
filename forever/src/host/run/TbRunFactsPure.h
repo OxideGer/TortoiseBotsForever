@@ -76,8 +76,10 @@ inline HoldSpot RescueHoldSpot(bool evading, HoldSpot const& now, HoldSpot const
 }
 
 // #1013 (live Stratholme: a lone Plagued Insect stalled every resume): a creature the rescue read leaves out because it cannot threaten the
-// party. A critter or one-hp ambient creature, a passive or unattackable one, a civilian or trigger creature never wakes on a point; a non-elite
-// unit the plan lists in no row is trash the run was never going to pull (grey or not); an elite, or a unit a plan row lists, is never left out.
+// party. A critter or one-hp ambient creature, a passive or unattackable one, a civilian or trigger creature never wakes on a point
+// (RescueUnitIgnored). A non-elite unit no plan row lists, at or below the party's lowest level, is lone trash (RescueUnitTrash) and left out
+// only when it stands ALONE (DropLoneTrash: no other unit of the read within kRescueLoneYd of it): two or more together, or one above the
+// party's level, are a camp no row owns (Dire Maul East) and hold the point. An elite, or a unit a plan row lists, is never left out.
 struct RescueUnitObs
 {
     bool ambient = false;
@@ -93,11 +95,41 @@ inline bool RescueUnitIgnored(RescueUnitObs const& o, std::uint32_t partyLowestL
 {
     if (o.ambient || o.passive || o.unattackable || o.civilian || o.trigger)
         return true;
-    // Codex #1021 r3: ForeverCore suppresses grey aggro only under its NoGrayAggro thresholds (both default 0), so a grey ELITE or a unit a plan
-    // row lists can still wake on the party: only a non-elite, unlisted unit is dropped for being grey.
-    if (o.normalRank && !o.planListed)
-        return true;
     return false;
+}
+// Lone-trash candidate: a non-elite unit no plan row lists, no higher than the party's lowest level.
+inline bool RescueUnitTrash(RescueUnitObs const& o, std::uint32_t partyLowestLevel)
+{
+    return o.normalRank && !o.planListed && o.level <= partyLowestLevel;
+}
+constexpr float kRescueLoneYd = 10.0f;
+struct TrashObs
+{
+    HoldSpot at;
+    bool trash = false; // RescueUnitTrash
+};
+// Which units of a read are dropped: a trash unit with no other unit of the read within kRescueLoneYd. `units` holds every unit the read kept
+// (trash or not); the answer has one flag per unit.
+inline std::vector<bool> DropLoneTrash(std::vector<TrashObs> const& units)
+{
+    std::vector<bool> drop(units.size(), false);
+    for (std::size_t i = 0; i < units.size(); ++i)
+    {
+        if (!units[i].trash)
+            continue;
+        bool alone = true;
+        for (std::size_t j = 0; j < units.size() && alone; ++j)
+        {
+            if (i == j)
+                continue;
+            float const dx = units[i].at.x - units[j].at.x;
+            float const dy = units[i].at.y - units[j].at.y;
+            float const dz = units[i].at.z - units[j].at.z;
+            alone = dx * dx + dy * dy + dz * dz > kRescueLoneYd * kRescueLoneYd;
+        }
+        drop[i] = alone;
+    }
+    return drop;
 }
 
 // One fight read's visit budget: `Take` once per candidate the glue is about to look at; false = the budget is spent, and the read is incomplete this

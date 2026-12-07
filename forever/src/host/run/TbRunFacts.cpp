@@ -235,10 +235,29 @@ bool RescueCreatureIgnored(Creature const* creature, uint32 partyLowest, ai::Dun
         creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
     o.civilian = creature->IsCivilian();
     o.trigger = creature->IsTrigger();
-    o.normalRank = CreatureRankCompat(creature) == 0;
-    o.planListed = DungeonRun::PlanListsEntry(plan, creature->GetEntry());
-    o.level = creature->GetLevel();
     return fx::RescueUnitIgnored(o, partyLowest);
+}
+
+// A lone unlisted non-elite unit at or below the party's level is left out of the read (fx::DropLoneTrash); two or more together, or one above
+// the party's level, stay. Applied to the units the search kept, before the read is built from them.
+void DropLoneTrash(std::list<Creature*>& found, uint32 partyLowest, ai::DungeonPlan const* plan)
+{
+    std::vector<fx::TrashObs> obs;
+    for (Creature* creature : found)
+    {
+        fx::RescueUnitObs o;
+        o.normalRank = CreatureRankCompat(creature) == 0;
+        o.planListed = DungeonRun::PlanListsEntry(plan, creature->GetEntry());
+        o.level = creature->GetLevel();
+        fx::TrashObs t;
+        t.at = CreatureHoldSpot(creature);
+        t.trash = fx::RescueUnitTrash(o, partyLowest);
+        obs.push_back(t);
+    }
+    std::vector<bool> const drop = fx::DropLoneTrash(obs);
+    std::size_t i = 0;
+    for (auto it = found.begin(); it != found.end(); ++i)
+        it = drop[i] ? found.erase(it) : std::next(it);
 }
 
 struct RescueHostileNear
@@ -280,6 +299,7 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, c.rec ? c.rec->run.plan : nullptr};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
+    DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);
     for (Creature* creature : found)
     {
         ai::AggroMob mob;
@@ -2439,6 +2459,7 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, plan};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd);
+    DropLoneTrash(found, lowest, plan);
     if (read)
         *read = true;
     std::vector<wipenote::LiveUnit> units;
