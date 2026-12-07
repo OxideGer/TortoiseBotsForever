@@ -270,8 +270,8 @@ bool SwimOrder(Party const& ctx)
 {
     bool const liveStep = ctx.runRec && ctx.runRec->run.plan && ctx.runRec->run.step < ctx.runRec->run.plan->steps.size();
     // TBF #1032: the swim mode of the run's map (the knob, or a plan row flagged as deep water), so a flagged row never meets the dry rule.
-    bool const swimOn = liveStep && DungeonRun::SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim,
-        ctx.runRec->run.plan->map != 0 && ai::GetDungeonPlans().MapHasSwimRows(ctx.runRec->run.plan->map));
+    // The same resolver as the facts and the breath watch (ai::DungeonRunSwimOn), so a plan reload cannot split them.
+    bool const swimOn = liveStep && ai::DungeonRunSwimOn(ctx.runRec->run.plan->map);
     return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, swimOn);
 }
 

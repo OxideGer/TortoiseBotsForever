@@ -24,7 +24,6 @@ class SwimModeMapWiring(unittest.TestCase):
     def test_the_only_bare_knob_reads_are_the_mode_itself(self):
         allowed = {
             "ai/playerbot/DungeonPlanMgr.cpp",             # DungeonRunSwimOn
-            "forever/src/host/run/TbRunOrders.cpp",        # SwimOrder: knob + the plan's map
             "forever/src/host/run/TbRunFacts.cpp",         # ReadConfig: the knob, ORed with the plan map after ApplyConfig
         }
         found = set()
@@ -48,21 +47,25 @@ class SwimModeMapWiring(unittest.TestCase):
         m = re.search(r"bool SwimOrder\(Party const& ctx\)\s*\{(.*?)\n\}", body, re.S)
         self.assertIsNotNone(m)
         fn = m.group(1)
-        self.assertIn("DungeonRun::SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim", fn)
-        self.assertIn("MapHasSwimRows(ctx.runRec->run.plan->map)", fn)
+        self.assertIn("ai::DungeonRunSwimOn(ctx.runRec->run.plan->map)", fn)
         self.assertIn("DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, swimOn)", fn)
 
     def test_the_facts_swim_follows_the_plan_map(self):
         body = read("forever/src/host/run/TbRunFacts.cpp")
-        self.assertIn("f.swim = f.swim || ai::GetDungeonPlans().MapHasSwimRows(rec.run.plan->map);", body)
+        self.assertIn("f.swim = ai::DungeonRunSwimOn(rec.run.plan->map);", body)
 
     def test_the_table_marks_swim_maps_at_the_seal(self):
         body = read("ai/playerbot/DungeonPlanPolicy.h")
         self.assertIn("swimMaps_.insert(entry.second.map);", body)
         self.assertIn("return Sealed() && swimMaps_.count(map) != 0;", body)
         mgr = read("ai/playerbot/DungeonPlanMgr.cpp")
-        self.assertIn("sPlayerbotAIConfig.dungeonRunSwim || SwimPlanMapNoted(mapId) || GetDungeonPlans().MapHasSwimRows(mapId)", mgr)
-        self.assertIn("NoteSwimPlanMap(entry.second.map);", body)
+        self.assertIn("SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId, GetDungeonPlans())", mgr)
+        self.assertIn("return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);", body)
+        # Published for the startup table and a committed reload only, never at a candidate's seal.
+        self.assertNotIn("NoteSwimPlanMap(entry.second.map);", body)
+        self.assertIn("NoteSwimPlanMap(map);", body)
+        self.assertIn("table.PublishSwimMaps();", mgr)
+        self.assertIn("GetDungeonPlans().PublishSwimMaps();", mgr)
 
     def test_the_breath_watch_and_route_lowering_use_the_mode(self):
         for rel in ("ai/playerbot/WorldPosition.cpp", "ai/playerbot/strategy/actions/MovementActions.cpp",

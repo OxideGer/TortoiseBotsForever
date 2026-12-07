@@ -3184,17 +3184,8 @@ static void TestFarSwimBossTakesStraightSwimLegs()
 // the knob, so a liquid move there still refuses.
 static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
 {
-    // The permission of a run's own move: the mode, not the bare knob.
-    CHECK(SwimModeOn(true, false) && SwimModeOn(false, true) && SwimModeOn(true, true));
-    CHECK(!SwimModeOn(false, false));
-    CHECK(MoveMaySwim(true, true, SwimModeOn(false, true)));    // flagged map, knob off: swims
-    CHECK(!MoveMaySwim(true, true, SwimModeOn(false, false)));  // no flagged row, knob off: refuses
-    CHECK(!MoveMaySwim(false, true, SwimModeOn(false, true)));  // a player's `.tb cmd move` never swims
-
     ai::DungeonPlanTable flagged;
     CHECK(flagged.AddPlan("blackfathom_deeps", 48));
-    PlanStep row = Step(PlanStepKind::Boss, 158, 0, -10);
-    row.flags = ai::kPlanFlagSwimOk;
     PlanStep tableRow = Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f);   // step 17's row
     tableRow.flags = ai::kPlanFlagSwimOk;
     CHECK(flagged.AddStep("blackfathom_deeps", tableRow) == ai::PlanStepRefusal::None);
@@ -3203,21 +3194,34 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     CHECK(!flagged.MapHasSwimRows(48));   // not readable before the seal
     flagged.Seal();
     CHECK(flagged.MapHasSwimRows(48) && !flagged.MapHasSwimRows(36) && !flagged.MapHasSwimRows(0));
-    // A reload that drops the last flag leaves the mode on for a run still on its retained route: the mark outlives the table.
-    CHECK(ai::SwimPlanMapNoted(48) && !ai::SwimPlanMapNoted(36));
+
+    // The mode: the knob, or the map's flagged row. The permission of a run's own move takes the mode, not the bare knob.
+    CHECK(ai::SwimModeOn(true, 36, flagged) && ai::SwimModeOn(false, 48, flagged));
+    CHECK(!ai::SwimModeOn(false, 36, flagged));                                // no flagged row, knob off: a liquid move refuses
+    CHECK(MoveMaySwim(true, true, ai::SwimModeOn(false, 48, flagged)));        // flagged map, knob off: swims
+    CHECK(!MoveMaySwim(true, true, ai::SwimModeOn(false, 36, flagged)));
+    CHECK(!MoveMaySwim(false, true, ai::SwimModeOn(false, 48, flagged)));      // a player's `.tb cmd move` never swims
+
+    // A reload that drops the last flag leaves the mode on for a run still on its retained route, but only once the flagged table
+    // was accepted (PublishSwimMaps): a table the world never accepted marks nothing.
     ai::DungeonPlanTable reloaded;
     CHECK(reloaded.AddPlan("blackfathom_deeps", 48));
     CHECK(reloaded.AddStep("blackfathom_deeps", Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f)) == ai::PlanStepRefusal::None);
     reloaded.Seal();
-    CHECK(!reloaded.MapHasSwimRows(48) && ai::SwimPlanMapNoted(48));
+    CHECK(!ai::SwimPlanMapNoted(48) && !ai::SwimModeOn(false, 48, reloaded));  // sealed but never accepted: nothing marked
+    flagged.PublishSwimMaps();
+    CHECK(ai::SwimPlanMapNoted(48) && !ai::SwimPlanMapNoted(36));
+    CHECK(!reloaded.MapHasSwimRows(48) && ai::SwimModeOn(false, 48, reloaded));
 
     // A far flagged point goes out in swim legs with the knob off, as the knob-on run does; without the flagged row it does not.
     DungeonPlan plan;
+    PlanStep row = Step(PlanStepKind::Boss, 158, 0, -10);
+    row.flags = ai::kPlanFlagSwimOk;
     plan.steps = {row};
     Run r = Start(&plan);
     r.restDue = false;
     Facts f = FarWetFacts();
-    f.swim = SwimModeOn(false, flagged.MapHasSwimRows(48));
+    f.swim = ai::SwimModeOn(false, 48, flagged);
     std::string const order = FarWetHopsToTheCap(r, f);
     CHECK(order == "move 158.0 0.0 -10.0");
     float lx = 0, ly = 0;
@@ -3227,7 +3231,7 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     Run d = Start(&plan);
     d.restDue = false;
     Facts g = FarWetFacts();
-    g.swim = SwimModeOn(false, flagged.MapHasSwimRows(36));
+    g.swim = ai::SwimModeOn(false, 36, flagged);
     CHECK(FarWetHopsToTheCap(d, g).empty());
     CHECK(!d.legOn && d.walkLegs == 0);
 }
