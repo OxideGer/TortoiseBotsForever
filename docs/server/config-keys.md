@@ -401,7 +401,7 @@ relates_to:
 | `AiPlayerbot.JumpRandomChance` | `0.20` | float | yes | `ai/playerbot/strategy/triggers/RpgTriggers.cpp` |
 | `AiPlayerbot.JumpInPlaceChance` | `0.50` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp` |
 | `AiPlayerbot.JumpBackwardChance` | `0.10` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp` |
-| `AiPlayerbot.JumpHeightLimit` | `60.` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/MovementActions.h`, `runtime/policy/movement/TeleportLandingPolicy.h` |
+| `AiPlayerbot.JumpHeightLimit` | `60.` | float | yes | `ai/playerbot/PlayerbotAI.cpp`, `ai/playerbot/strategy/actions/MovementActions.h`, `forever/src/host/TbEngineBrain.cpp` +3 more |
 | `AiPlayerbot.TeleportLandingFall` | `0` | bool | yes | `ai/playerbot/PlayerbotAI.cpp` |
 | `AiPlayerbot.JumpVSpeed` | `7.96` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp` |
 | `AiPlayerbot.JumpHSpeed` | `7.0` | float | yes | `ai/playerbot/strategy/actions/MovementActions.cpp` |
