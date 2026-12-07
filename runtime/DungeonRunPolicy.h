@@ -3467,8 +3467,12 @@ struct Run
     std::vector<std::string> lootTried;
     std::string lootRefusal;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
-    // gossip with ai::kPlanFlagWaitForNpc (#1008): ms spent waiting for an NPC the by-entry search did not find (the whole step), and
-    // ms since the last refusal (the order goes out again every kGossipNpcRetryMs). ResetStep clears both.
+    bool lootQuestOnly = false;         // the refusal was a chest of quest items only (#1008): the next bot is asked, done when none is left
+    // gossip with ai::kPlanFlagWaitForNpc (#1008): the wait for an NPC the by-entry search did not find. gossipNoNpcSince: the clock runs
+    // (real elapsed ms, ticked by GossipStep) from the first such refusal of the step until it ends; gossipNoNpcMs: that clock;
+    // gossipRetryMs: ms since the last refusal (the order goes out again every kGossipNpcRetryMs). ResetStep clears all of it: a
+    // resume after the wait's own pause is an explicit new try, and a wipe replays the event, so the NPC walks again.
+    bool gossipNoNpcSince = false;
     std::uint32_t gossipNoNpcMs = 0;
     std::uint32_t gossipRetryMs = 0;
     bool gossipNoNpcWaiting = false;
@@ -5343,6 +5347,7 @@ inline void ResetStep(Run& r)
     r.orderSent = false;
     r.taskResends = 0;
     r.proofWaitMs = 0;
+    r.gossipNoNpcSince = false;
     r.gossipNoNpcMs = 0;
     r.gossipRetryMs = 0;
     r.gossipNoNpcWaiting = false;
@@ -5350,6 +5355,7 @@ inline void ResetStep(Run& r)
     r.lootTried.clear();
     r.lootRefusal.clear();
     r.lootRights = false;
+    r.lootQuestOnly = false;
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -9921,27 +9927,31 @@ inline bool LootAlreadyOpenText(const std::string& text)
 }
 
 // #1008 (zf-13, Zul'Farrak leg 11: 31 chest steps paused): the module refuses a loot order on a chest whose contents are
-// quest items only and this bot has no use for them (BeginLootAct -> TbRunTasksPure.h LootRefusalText, why "not-for-quest" or
-// "no-quest-items": "Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused:
-// not-for-quest)."). Every other refusal words differ (bags-full, in-use, key-missing, no-skill, no-object ...).
-constexpr const char* kLootQuestOnlyText = "the contents are quest-only";
+// quest items only that THIS bot has no use for (BeginLootAct -> TbRunTasksPure.h LootRefusalText; the loot code's own
+// ActivateToQuest(bot) is per bot, so another party bot that holds the quest may still take them). Matched on the stable refusal
+// code the text ends with ("(refused: not-for-quest)" or "(refused: no-quest-items)"), not on the readable sentence. Every
+// other refusal (bags-full, in-use, key-missing, no-skill, no-object ...) has another code.
+constexpr const char* kLootQuestOnlyCodes[] = {"(refused: not-for-quest)", "(refused: no-quest-items)"};
 inline bool LootQuestOnlyText(const std::string& text)
 {
-    return text.find(kLootQuestOnlyText) != std::string::npos;
+    for (const char* code : kLootQuestOnlyCodes)
+        if (text.find(code) != std::string::npos)
+            return true;
+    return false;
 }
 
-// A loot step with no item whose container holds only quest items is done: there is nothing for the party to take (the
-// party's bots share the quest rules; the order went to the carrier and a second bot would walk to the same chest for the
-// same answer). A step that needs an item is not: the item is not in that chest, and the pause names it as before. Unreachable,
-// locked, vanished or in-use containers answer with other words and keep their pause.
-inline bool LootQuestOnlyIsDone(const PlanStep& s, const std::string& text)
+// A quest-only answer is one bot's. LootRefused asks the next living bot (NextLootBot, lootTried); the step is done, with a
+// note, only when every one of them has answered quest-only and the step names no item (a step that needs an item pauses
+// naming it as before, after every bot was asked).
+inline bool LootQuestOnlyAllAnswered(const Run& r, const PlanStep& s)
 {
-    return s.kind == PlanStepKind::Loot && !s.item && LootQuestOnlyText(text);
+    return s.kind == PlanStepKind::Loot && !s.item && r.lootQuestOnly;
 }
 
-inline std::string LootQuestOnlyNote(const PlanStep& s)
+inline std::string LootQuestOnlyNote(const Run& r, const PlanStep& s)
 {
-    return "loot " + std::to_string(s.entry) + ": nothing in it for the party (the contents are quest-only and no bot needs them): counted as looted";
+    return "loot " + std::to_string(s.entry) + ": nothing in it for the party (the contents are quest-only and none of the " +
+        std::to_string(r.lootTried.size()) + " bot(s) asked needs them): counted as looted";
 }
 
 inline bool LootCutByFightText(const std::string& text)
@@ -9979,6 +9989,7 @@ inline void LootRefused(Run& r, const std::string& text)
 {
     r.lootRefusal = text;
     r.lootRights = text.find(kLootRightsText) != std::string::npos;
+    r.lootQuestOnly = LootQuestOnlyText(text);
     r.orderSent = false;
     EnterPhase(r, Phase::Begin);
     r.note = text + ": looking for another bot to take it";
@@ -10579,6 +10590,7 @@ inline bool GossipWaitForNpc(Run& r, const PlanStep& s, const std::string& answe
 {
     if (!GossipNpcNotThereYet(s, answer))
         return false;
+    r.gossipNoNpcSince = true; // the clock starts at the first refusal (GossipStep ticks it from here on)
     if (r.gossipNoNpcMs < s.timeoutS * 1000)
     {
         r.gossipNoNpcWaiting = true;
@@ -11505,12 +11517,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     }
     if (s && (s->kind == PlanStepKind::Loot || s->kind == PlanStepKind::UseItem) && s->item)
         r.pendingMissing = s->item;
-    if (s && order.compare(0, 5, "loot ") == 0 && LootQuestOnlyIsDone(*s, answer))
-    {
-        NextStep(r, LootQuestOnlyNote(*s));
-        return;
-    }
-    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 && LootRefusalOpen(answer))
+    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 && (LootRefusalOpen(answer) || LootQuestOnlyText(answer)))
     {
         LootRefused(r, "cmd " + order + " refused: " + answer);
         return;
@@ -24182,7 +24189,7 @@ inline void LootGivenUp(Run& r, const Facts& f, const PlanStep& s)
             (s.item ? "item " + std::to_string(s.item) : std::string("the loot")) + ", then .bot run resume (" + text + ")";
     else if (s.item && f.corpseChecked && !f.corpseHasItem)
         text = "loot: item " + std::to_string(s.item) + " not on corpse and not in any bag (" + text + ")";
-    else if (r.lootRights && r.lootTried.size() > 1)
+    else if ((r.lootRights || r.lootQuestOnly) && r.lootTried.size() > 1)
     {
         text += " (tried";
         for (const std::string& name : r.lootTried)
@@ -24440,9 +24447,9 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         {
             std::string next;
             // The item gone from the corpse (and in no bag): no bot can take it.
-            if (r.lootRights && !(s.item && f.corpseChecked && !f.corpseHasItem))
+            if ((r.lootRights || r.lootQuestOnly) && !(s.item && f.corpseChecked && !f.corpseHasItem))
             {
-                if (LootFfaWanted(r, f, s))
+                if (r.lootRights && LootFfaWanted(r, f, s))
                 {
                     LootFfaStart(r, f, order);
                     return;
@@ -24451,6 +24458,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             }
             if (next.empty())
             {
+                if (LootQuestOnlyAllAnswered(r, s))
+                {
+                    NextStep(r, LootQuestOnlyNote(r, s));
+                    return;
+                }
                 LootGivenUp(r, f, s);
                 return;
             }
@@ -24547,14 +24559,9 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             NextStep(r, LootAlreadyOpenNote(r, s));
             return;
         }
-        if (LootQuestOnlyIsDone(s, f.taskText))
-        {
-            NextStep(r, LootQuestOnlyNote(s));
-            return;
-        }
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
-        if (s.kind == PlanStepKind::Loot && LootRefusalOpen(f.taskText))
+        if (s.kind == PlanStepKind::Loot && (LootRefusalOpen(f.taskText) || LootQuestOnlyText(f.taskText)))
         {
             LootRefused(r, kind + " failed: " + f.taskText);
             return;
@@ -24732,10 +24739,11 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         NextStep(r, what + ": door " + std::to_string(s.door) + " reads open: done");
         return;
     }
+    if (r.gossipNoNpcSince)
+        r.gossipNoNpcMs += dt; // real elapsed time since the first refusal: the waits and the orders in flight
     if (!r.orderSent && r.gossipNoNpcWaiting)
     {
         // The NPC was not there at the last order: let it come, then ask again (kPlanFlagWaitForNpc).
-        r.gossipNoNpcMs += dt;
         r.gossipRetryMs += dt;
         if (r.gossipRetryMs < kGossipNpcRetryMs)
         {

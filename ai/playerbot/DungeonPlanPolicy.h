@@ -218,7 +218,7 @@ namespace ai
     // bot, a dead one not found nearby) is sent again every few seconds for the row's timeout, then pauses as before. For an NPC
     // the script walks to the row's point (Zul'Farrak's Weegli Blastfuse 7607 walks from the stairs' foot to the End Door when the
     // pyramid phase reads 8, a walk at walking speed that starts the moment the run's hold ends). Any other kind with this flag is
-    // refused (BadParam).
+    // refused (BadParam), and so is the flag together with kPlanFlagSkipUnreachable.
     constexpr std::uint32_t kPlanFlagWaitForNpc = 4194304;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
@@ -635,6 +635,9 @@ namespace ai
             step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWaitForNpc) && step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        // The wait pauses when its timeout runs out, before a door row's own skip could end the step: the two do not combine.
+        if ((step.flags & kPlanFlagWaitForNpc) && (step.flags & kPlanFlagSkipUnreachable))
             return PlanStepRefusal::BadParam;
         if (step.door && step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;

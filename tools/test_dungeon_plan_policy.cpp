@@ -1259,6 +1259,8 @@ static void TestWaitForNpcFlag()
     CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::None && (gossip.flags & kPlanFlagWaitForNpc));
     gossip.flags = kPlanFlagWaitForNpc | kPlanFlagDeadNpcIsDone;
     CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::None);
+    gossip.flags = kPlanFlagWaitForNpc | kPlanFlagSkipUnreachable; // the wait pauses before a door row's skip could end the step
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
     gossip.flags = kPlanFlagWaitForNpc | kPlanFlagNoDefer;
     CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
     PlanStep move = Step(0, 51, PlanStepKind::Move, 1.0f, 2.0f, 3.0f);
