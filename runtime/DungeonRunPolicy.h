@@ -34970,6 +34970,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             }
             return order; // nothing takes the party off it while it runs at low health in the leash
         }
+        // #946 (review): a chase already out whose pack read stopped answering (an unloaded grid, the list cap) is withdrawn
+        // here as out of combat (FleeChaseTick): nothing proves its way clear any more. A wait guard's chase walks back.
+        if (flee && !fleeRead && fleeWaitedOut && r.fleeOrderOut && r.fleeChaseGuid == flee->guid)
+        {
+            r.fleeOrderOut = false;
+            if (r.guardChaseGuid == flee->guid)
+            {
+                r.guardChaseGuid = 0;
+                r.guardChaseBack = true;
+            }
+            r.note = "fighting: the chase of " + std::to_string(flee->entry) + " stops, the pack read did not answer";
+            order = "follow";
+            return order;
+        }
         if (CheckCc(r, f, dt, order))
             return order;
         // Automatic crowd control in the fight: a broken hold first, then a joiner (Facts::autoCc).
@@ -35756,6 +35770,35 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             {
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
+            }
+            // #946 (review): a guard chase still out holds the wait (the guard may run outside its radius and count nowhere):
+            // the wait neither counts nor ends while it lasts, up to the wait's own timeout, which withdraws it and walks back.
+            if (r.guardChaseGuid && !r.guardChaseBack && !f.anyInCombat)
+            {
+                if (r.phase == Phase::Wait && r.phaseMs >= s->timeoutS * 1000)
+                {
+                    bool const out = r.fleeOrderOut && r.fleeChaseGuid == r.guardChaseGuid;
+                    if (r.fleeChaseGuid == r.guardChaseGuid)
+                    {
+                        r.fleeChaseGuid = 0;
+                        r.fleeOrderOut = false;
+                    }
+                    r.guardChaseGuid = 0;
+                    r.guardChaseBack = true;
+                    if (out)
+                    {
+                        r.note = "the wait's time is up while chasing its guard: back to where the wait stood";
+                        order = "follow";
+                        break;
+                    }
+                }
+                else
+                {
+                    if (r.phase != Phase::Wait)
+                        EnterPhase(r, Phase::Wait);
+                    r.note = "waiting: the party is chasing the wait's guard";
+                    break;
+                }
             }
             // #946: after a chase of its guard (GuardChaseOver) the party walks back to the wait's spot before it counts.
             if (r.guardChaseBack && !f.anyInCombat)
