@@ -12167,6 +12167,27 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
     return false;
 }
 
+// A creature that stands in water this far under the lead bot is out of the party's reach: the party fights from the surface (the
+// run never asks a bot to dive: a bot under water surfaces for breath, BreathWatch, and the melee cannot hit it). bfd-978: the
+// mid pool's 4827 (z -37..-43 under a surface at -31.8) held a fight for minutes while nobody could hit it, and a hop pull of the
+// underwater 4823 (-36.9) at step 308 woke the ledge packs of the route. Melee reach 5 yd; read by the unit's own z and the liquid at
+// its spot (Facts::pointLiquid, unread: false).
+constexpr float kDeepUnitYd = 5.0f;
+inline bool UnitDeepUnderLead(const Facts& f, const UnitFact& u)
+{
+    return u.z < f.leadZ - kDeepUnitYd && PointInLiquid(&f, u.x, u.y, u.z);
+}
+
+// Facts::hopUnits without the units deep under the lead bot (UnitDeepUnderLead): a walk's hop pull never pulls them.
+inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
+{
+    std::vector<UnitFact> out;
+    for (const UnitFact& u : f.hopUnits)
+        if (!UnitDeepUnderLead(f, u))
+            out.push_back(u);
+    return out;
+}
+
 // The unit to pull now: hostile, attackable by the group (UnitFact::attackable), not evading, not passed, not
 // stealthed; nearest to the lead bot. When `entry` is not 0 only that entry, or the entry a script changed the unit
 // away from (UnitFact::formOf): a boss that changes entry mid-fight is still his own step's pull. Null for none.
@@ -19529,7 +19550,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         if (r.phase == Phase::AwaitPull)
             return true;
     }
-    if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
+    std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
+    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, true, dt);
         if (r.state == State::Running)
@@ -22467,7 +22489,8 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     // first on every phase of the event).
     if (EscortClearAheadTick(r, f))
         return;
-    if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
+    std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
+    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
         return;
@@ -28599,7 +28622,7 @@ inline bool UnattackableOnlyFightOrHeld(const Run& r, const Facts& f)
     if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
-        if (u.attackable && !CannotDieNow(r, u.guid))
+        if (u.attackable && !CannotDieNow(r, u.guid) && !UnitDeepUnderLead(f, u))
             return false;
     return true;
 }
@@ -30341,7 +30364,7 @@ inline std::string PlayerHoldNote(const Run& r, const Facts& f, const PlanStep& 
                 (p.onMap ? Num(p.yd) + " yd from the lead bot" : std::string("not in the instance")) + "): " +
                 (p.ghost ? "back to the body (or a resurrection) first" : "a resurrection in the party or a release first");
     // A walk whose next point has hostiles near it pulls them first (Facts::hopUnits): that is a pull too.
-    bool const hopPull = (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) && !f.hopUnits.empty();
+    bool const hopPull = (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) && !HopUnitsAtReach(f).empty();
     if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss && !hopPull)
         return std::string();
     for (const PlayerFact& p : f.players)

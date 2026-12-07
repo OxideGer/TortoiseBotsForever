@@ -879,6 +879,9 @@ inline void ReadHopUnits(Facts& f, DungeonRun::Run const& run, float cx, float c
         u.guid = h.handle;
         u.entry = h.entry;
         u.distLead = h.distLead;
+        u.x = h.x;   // where it stands: HopUnitsAtReach leaves out the ones deep under the lead bot (bfd-978)
+        u.y = h.y;
+        u.z = h.z;
         u.stealthed = h.stealthed;
         u.evading = h.evading;
         u.attackable = h.attackable;
