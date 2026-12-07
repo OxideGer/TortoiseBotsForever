@@ -5555,68 +5555,109 @@ bool RearFlankAction::Execute(Event& event)
     return MoveTo(bot->GetMapId(), destX, destY, destZ);
 }
 
+namespace
+{
+struct TankFacingSnapshot
+{
+    tankface::Facts facts;
+    std::array<Unit*, tankface::kMaxHeld> units{};
+};
+
+bool ReadTankFacing(PlayerbotAI* ai, TankFacingSnapshot& snapshot)
+{
+    Player* bot = ai->GetBot();
+    if (!sPlayerbotAIConfig.tankFaceAway || ai->RunHoldActive() ||
+        !ai->IsTank(bot) || !ai->HasStrategy("tank face", BotState::BOT_STATE_COMBAT) ||
+        ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT) ||
+        ai->HasStrategy("wait for attack", BotState::BOT_STATE_COMBAT))
+        return false;
+    Unit* target = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+    if (!target || !target->IsCreature() || !sServerFacade.IsAlive(target) ||
+        target->GetMap() != bot->GetMap() || target->GetVictim() != bot ||
+        !bot->IsWithinMeleeRange(target) || target->isMoving() || !bot->GetGroup())
+        return false;
+    snapshot.facts.tank = {bot->GetPositionX(), bot->GetPositionY()};
+    auto add = [&](Unit* unit)
+    {
+        unsigned i = snapshot.facts.count++;
+        snapshot.units[i] = unit;
+        snapshot.facts.held[i] = {{unit->GetPositionX(), unit->GetPositionY()}, bot->GetMeleeRange(unit)};
+    };
+    add(target);
+    // Read the tank's existing attacker set, never a world scan. Distant adds
+    // cannot constrain this melee sidestep; a crowd beyond the cap holds still.
+    if (bot->getAttackers().size() > 64)
+        return false;
+    for (Unit* unit : bot->getAttackers())
+    {
+        if (!unit || unit == target || !unit->IsCreature() || !sServerFacade.IsAlive(unit) ||
+            unit->GetMap() != bot->GetMap() || unit->GetVictim() != bot ||
+            bot->GetDistance(unit) > 15.0f || std::fabs(unit->GetPositionZ()-bot->GetPositionZ()) > 5.0f)
+            continue;
+        if (unit->isMoving() || snapshot.facts.count == tankface::kMaxHeld)
+            return false;
+        add(unit);
+    }
+    unsigned members = 0;
+    for (Player* member : LiveGroupMembers(bot->GetGroup()))
+    {
+        if (!member || member == bot || !sServerFacade.IsAlive(member) ||
+            member->GetMap() != bot->GetMap() || bot->GetDistance(member) > 50.0f ||
+            std::fabs(member->GetPositionZ()-bot->GetPositionZ()) > 5.0f)
+            continue;
+        snapshot.facts.party.x += member->GetPositionX();
+        snapshot.facts.party.y += member->GetPositionY();
+        ++members;
+    }
+    if (!members)
+        return false;
+    snapshot.facts.party.x /= members;
+    snapshot.facts.party.y /= members;
+    return tankface::Needed(snapshot.facts);
+}
+}
+
+bool ai::TankFaceAwayNeeded(PlayerbotAI* ai)
+{
+    TankFacingSnapshot snapshot;
+    return ReadTankFacing(ai, snapshot);
+}
+
 bool TankFaceAwayAction::Execute(Event& event)
 {
     (void)event;
-    Unit* target = AI_VALUE(Unit*, "current target");
-    if (!target || !sServerFacade.IsAlive(target))
+    std::uint32_t const now = WorldTimer::getMSTime();
+    if (!tankface::Ready(facingMemory, now))
         return false;
-    Group* group = bot->GetGroup();
-    if (!group)
+    TankFacingSnapshot snapshot;
+    if (!ReadTankFacing(ai, snapshot))
         return false;
-    // Average angle from the mob to the live party (donor
-    // CombatFormationMoveAction::AverageGroupAngle, self excluded).
-    float sumX = 0.0f, sumY = 0.0f;
-    int count = 0;
-    for (Player* member : LiveGroupMembers(group))
+    std::array<tankface::Choice, 3> choices;
+    if (!tankface::Candidates(snapshot.facts, facingMemory, now, choices))
+        return false;
+    for (tankface::Choice const& choice : choices)
     {
-        if (!member || member == bot || !sServerFacade.IsAlive(member))
-            continue;
-        if (member->GetMapId() != bot->GetMapId())
-            continue;
-        sumX += member->GetPositionX() - target->GetPositionX();
-        sumY += member->GetPositionY() - target->GetPositionY();
-        ++count;
-    }
-    if (!count)
-        return false;
-    float averageAngle = atan2(sumY, sumX);
-    // Donor TankFaceAction destinations: averageAngle +- 3*PI/5 puts the
-    // ranged clump behind the tank, outside the frontal cone, while staying
-    // in melee. Nearest of the two wins. The 90-degree trigger window is
-    // the anti-oscillation: after the sidestep the tank sits ~108 degrees
-    // off, outside the fire window, so it holds instead of ping-ponging.
-    const float dist = std::max(sServerFacade.GetDistance2d(bot, target), 3.0f);
-    const float sides[] = { averageAngle + 3.0f * M_PI / 5.0f, averageAngle - 3.0f * M_PI / 5.0f };
-    float bestX = 0.0f, bestY = 0.0f, bestZ = 0.0f, bestDist = FLT_MAX;
-    bool found = false;
-    for (float side : sides)
-    {
-        float x = target->GetPositionX() + cos(side) * dist;
-        float y = target->GetPositionY() + sin(side) * dist;
-        float z = target->GetPositionZ();
+        float x = choice.point.x, y = choice.point.y, z = bot->GetPositionZ();
         bot->UpdateGroundPositionZ(x, y, z);
-        float ox, oy, oz;
-        target->GetPosition(ox, oy, oz);
-        LineHitPosition(target->GetMap(), ox, oy, oz + bot->GetCollisionHeight(), x, y, z, -0.5f);
-        if (!target->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS))
+        LineHitPosition(bot->GetMap(), bot->GetPositionX(), bot->GetPositionY(),
+            bot->GetPositionZ() + bot->GetCollisionHeight(), x, y, z, -0.5f);
+        if (!ClampMoveToBossAnchor(ai, bot, x, y, z) ||
+            std::fabs(z-bot->GetPositionZ()) > 5.0f ||
+            !tankface::Safe(snapshot.facts, {x, y}) || EndPointInCreatureAuraKeepout(x, y, z))
             continue;
-        float d = sServerFacade.GetDistance2d(bot, x, y);
-        if (d < bestDist)
+        bool visible = true;
+        for (unsigned i = 0; i < snapshot.facts.count; ++i)
+            visible = visible && snapshot.units[i]->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS);
+        if (!visible)
+            continue;
+        if (MoveTo(bot->GetMapId(), x, y, z))
         {
-            bestDist = d;
-            bestX = x;
-            bestY = y;
-            bestZ = z;
-            found = true;
+            tankface::Moved(facingMemory, now, choice.side);
+            return true;
         }
     }
-    if (!found)
-        return false;
-    // A live boss anchor keeps the tank's sidestep on the boss's platform (Hakkar evades off it).
-    if (!ClampMoveToBossAnchor(ai, bot, bestX, bestY, bestZ))
-        return false;
-    return MoveTo(bot->GetMapId(), bestX, bestY, bestZ);
+    tankface::Failed(facingMemory, now);
+    return false;
 }
 
 bool MoveOutOfCollisionAction::Execute(Event& event)
