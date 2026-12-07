@@ -25704,9 +25704,9 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (HoldUnitInside(s, u))
                 inside.push_back(u);
-        const UnitFact* const near = PickPull(r, inside, 0);
-        if (near)
-            idle = StepUnit(f, near->guid);
+        const UnitFact* const nearest = PickPull(r, inside, 0);
+        if (nearest)
+            idle = StepUnit(f, nearest->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
         {
             // Three tiers, each only when the one before has no unit: (1) a unit on the landing (radius + kHoldSweepReachYd);
