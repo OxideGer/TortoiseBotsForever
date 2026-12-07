@@ -2076,6 +2076,77 @@ static void TestHoldWalksBackBeforeRestingFromOutOfSight()
     CHECK(rested && r.phase == Phase::Rest);
 }
 
+// zf-9: the wave's stream kept the party in a fight, HoldStep's walk back never ran, and the tank (sent by pick-ups out to 30 yd, then
+// chasing) ended at the ramp head with the party behind it: five deaths. A sweeping hold now sends the tank back to the spot when
+// a fight has it more than radius + 6 yd off (every 4 s), except for the 60 s after the sweep's own pull.
+static std::string LeashOrder(Run& r, Facts& f, int ticks)
+{
+    for (int i = 0; i < ticks; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 5, "move ") == 0)
+            return o;
+    }
+    return "";
+}
+
+static void TestHoldLeashSendsTheTankBackInAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    f.leadX = 19.0f; // radius 14 + 6: inside the leash
+    CHECK(LeashOrder(r, f, 12).empty());
+    f.leadX = 25.0f;
+    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+    CHECK(Has(r.note, "back to the hold spot"));
+    // Not again within 4 s, again after.
+    CHECK(LeashOrder(r, f, 3).empty());
+    CHECK(LeashOrder(r, f, 3) == "move 0.0 0.0 0.0");
+    // The guard's pick-ups stop at the same bound: a mob on a bot 25 yd off is not the tank's.
+    UnitFact hitter = Unit(7787, 25.0f, 0, true);
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.distLead = 12.0f;
+    hitter.distSpot = 25.0f;
+    f.partyAttackers = {hitter};
+    f.leadX = 0.0f;
+    CHECK(HoldGuardTarget(r, f) == nullptr);
+    f.partyAttackers[0].distSpot = 19.0f;
+    CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
+}
+
+static void TestHoldLeashWaitsAfterTheSweepsOwnPull()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    // The sweep's fight takes the tank 25 yd off: nothing sends it back for 60 s.
+    f.anyInCombat = true;
+    f.leadX = 25.0f;
+    f.units.clear();
+    CHECK(LeashOrder(r, f, 58).empty());
+    CHECK(LeashOrder(r, f, 12) == "move 0.0 0.0 0.0");
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2122,6 +2193,8 @@ int main()
     TestHoldSweepWaitsForCalmAfterAFight();
     TestHoldWalksBackBeforeRestingAfterAFight();
     TestHoldWalksBackBeforeRestingFromOutOfSight();
+    TestHoldLeashSendsTheTankBackInAFight();
+    TestHoldLeashWaitsAfterTheSweepsOwnPull();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

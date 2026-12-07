@@ -850,6 +850,14 @@ constexpr std::uint32_t kHoldSweepMs = 120000;
 // the tank 23 yd off the dais and the party died there). The sweep clock also starts again with every fight (Run::holdSweepMs):
 // a wave still being fought is no straggler.
 constexpr float kHoldSweepReachYd = 8.0f;
+// The fight leash of a sweeping hold (HoldLeashTick, TBF #977 zf-9): the tank and the guard's pick-ups stay within radius +
+// kHoldLeashOverYd of the spot (the guard's own bound is the same, HoldGuardTarget). A tank taken beyond it in a fight is ordered back
+// to the spot, again every kHoldLeashRepeatMs; the sweep's own pull and the fight it starts (kHoldSweepFightMs) are exempt. Before
+// this the wave's stream never let a fight end, HoldStep's walk back never ran, and the tank chased the wave down to the ramp head
+// with the party behind it.
+constexpr float kHoldLeashOverYd = 6.0f;
+constexpr std::uint32_t kHoldLeashRepeatMs = 4000;
+constexpr std::uint32_t kHoldSweepFightMs = 60000;
 constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold remembers having seen (Run::holdSweepGuids)
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
@@ -4210,6 +4218,8 @@ struct Run
     std::uint32_t eventIdleMs = 0; // out of a fight with an awake event unit standing
     std::uint32_t holdSweepMs = 0; // a data hold with entries: how long its data has stood still (kHoldSweepMs: a unit beyond the radius is then pulled)
     long long holdSweepData = -1;  // ... and the data it stood still at
+    std::uint32_t holdSweepFightMs = 0; // the sweep's own pull was ordered this long ago or less: the fight leash waits (kHoldSweepFightMs)
+    std::uint32_t holdLeashMs = 0;      // time since the fight leash last sent the tank back
     std::vector<std::uint64_t> holdSweepGuids; // ... and every unit the read listed in this hold (kHoldSweepGuidCap; a new one starts the clock again)
     std::uint32_t eventUp = 0, eventDown = 0, eventTotal = 0; // the event's units now: awake, dead, all seen
     // Run-wide counts for the report.
@@ -5403,6 +5413,8 @@ inline void ResetStep(Run& r)
     r.holdSweepMs = 0;
     r.holdSweepData = -1;
     r.holdSweepGuids.clear();
+    r.holdSweepFightMs = 0;
+    r.holdLeashMs = 0;
     r.eventUp = r.eventDown = r.eventTotal = 0;
     r.holdStands.clear();
     r.holdPlaced = false;
@@ -24463,7 +24475,10 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
                 swept = PickPull(r, f.units, 0);
             if (swept)
+            {
                 idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
+                r.holdSweepFightMs = kHoldSweepFightMs;
+            }
             hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
         }
     }
@@ -25745,11 +25760,38 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // by the old point's radius: the places are around the NPC now.
     bool const npcAnchor = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
         ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
-    // A data hold with unit entries (HoldSweeps) bounds the pick at kHoldReadYd: a mob on a party bot 18-21 yd from the spot
-    // (a hold of radius 14 on Zul'Farrak's dais) is the tank's to take off it. NOT live yet: the glue never sets distSpot on
-    // partyAttackers (TbRunFacts.cpp addAttackers), GuardEligible then refuses every hold pick; this widening takes effect once
-    // partyAttackers carry distSpot (TBF #979).
-    return GuardPick(f, npcAnchor ? 0.0f : HoldReadRadius(*s), nullptr, &r);
+    // A data hold with unit entries (HoldSweeps) bounds the pick at radius + kHoldLeashOverYd (the fight leash's bound): a mob on a
+    // party bot a few yards past the circle (on a radius-14 dais, the landing) is the tank's to take off it, one on the ramp is not
+    // (zf-9: pick-ups out to 30 yd took the tank down to the ramp head, partyAttackers carry distSpot since TBF #979).
+    return GuardPick(f, npcAnchor ? 0.0f : (HoldSweeps(*s) ? s->radius + kHoldLeashOverYd : s->radius), nullptr, &r);
+}
+
+// The fight leash of a sweeping hold: false for nothing to do, true with `order` set (the tank back to the spot). See kHoldLeashOverYd.
+inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::uint32_t dt, std::string& order)
+{
+    if (s.kind != ai::PlanStepKind::Hold || !HoldSweeps(s) || !f.leadAlive)
+        return false;
+    if (r.holdSweepFightMs > 0)
+    {
+        r.holdSweepFightMs = dt >= r.holdSweepFightMs ? 0 : r.holdSweepFightMs - dt;
+        return false;
+    }
+    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+    if (away <= s.radius + kHoldLeashOverYd)
+    {
+        r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
+        return false;
+    }
+    if (r.holdLeashMs < kHoldLeashRepeatMs)
+    {
+        r.holdLeashMs += dt;
+        return false;
+    }
+    r.holdLeashMs = 0;
+    r.holdUnstayed = false; // the move puts the tank on stay on the spot again
+    order = MoveOrder(s.x, s.y, s.z, false);
+    r.note = "event: the tank back to the hold spot (" + Num(away) + " yd off in the fight)";
+    return true;
 }
 
 // The tank on "stay" on the hold spot does not fight at all: an attack
@@ -32662,6 +32704,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // An escort whose NPC walked off comes before the guard: the follow moves the lead (and the party behind
         // him) until a unit on the NPC is within reach; then the guard's escort order has the tick.
         if (EscortFollowTick(r, f, dt, order))
+            return order;
+        if (HoldLeashTick(r, f, *s, dt, order))
             return order;
         if (CheckGuard(r, f, dt, order))
             return order;
