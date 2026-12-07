@@ -7,12 +7,17 @@
 --   the hall's two patrolling Mastiff packs (the formations of pull groups 3 and 10, paths 801890540 and 801894480: every loop
 --   point inside x 340-433, y -57..63, both walk past 343-352 16-37, the foot of the ramp) cross it. The opening woke two to
 --   three packs at once: four of five members died at step 4 (the Mastiff 13036 and Brute 11441 at 336-361 9-10 -19..-24), four
---   more at step 5 (381-400 3-20 -25). The hall is now cleared from stands before anything walks across it, patrols first: the two
---   Mastiff packs are stand pulls from the north ramp at 326.5 9.5 -13.1 (25.3 and 26.0 yd flat from every segment of the two loops, 3D 27.9 and 28.7 to their
---   nodes 351.7 16.3 and 352.0 19.0: outside aggro, inside the shot; the pull rows sit on their own loops, the unit rows stay on the spawns), pull group 16 from the
---   ramp foot at 337.0 10.93 -19.4 (25.7 yd from its nearest unit) and pull group 18 from 384.0 22.0 -25.83 (26.8 yd from its
---   nearest unit, 33 yd from Guard Mol'dar), each after a rest to full. Their old pull rows (old seq 11, 32, 46 and 49) are gone: each pack is
---   pulled once, from its stand; the lane east to the ramp now runs 30 yd or more from Guard Mol'dar.
+--   more at step 5 (381-400 3-20 -25). The hall is now cleared from stands before anything walks across it: pull group 16 first, then the two
+--   Mastiff packs, then pull group 18, each a stand pull after a rest to full. Pull group 16 (two Brutes 11441 and two Mage-Lords 11444 at
+--   356-376 17-37) stands 4-9 yd off the Mastiffs' lane (x 352, y -22..37, both loops), so a Mastiff fight that reaches the lane wakes it: the
+--   third live run's Mastiff pull, chased by the tank to 359 19, drew its Brutes (guid 52 and 53) and wiped the party at step 11. It is
+--   pulled first, from the ramp foot at 337.0 10.93 -19.4 (25.7 yd from its nearest unit, 15 yd from the lanes), after a rest on the ramp
+--   at 326.5 9.5 -13.1 (25 yd or more from every segment of both loops): the stand pull holds it while a patrol stands within 40 yd of the
+--   lead bot or 30 yd of the pull's way. The Mastiff packs follow, pulled from the ramp stand 326.5 9.5 -13.1 (25.3 and 26.0 yd flat from every
+--   segment of the two loops, 3D 27.9 and 28.7 to their nodes 351.7 16.3 and 352.0 19.0: outside aggro, inside the shot; the pull rows sit
+--   on their own loops, the unit rows stay on the spawns), then pull group 18 from 384.0 22.0 -25.83 (26.8 yd from its nearest unit, 33 yd
+--   from Guard Mol'dar). Their old pull rows (old seq 11, 32, 46 and 49) are gone: each pack is pulled once, from its stand; the lane east
+--   to the ramp now runs 30 yd or more from Guard Mol'dar.
 -- * The corridor Brute (second review of the first push): the Gordok Brute 20197229 (path 801972290, 32 nodes: the whole entrance
 --   corridor x 300-311 and the corridor east along y 107-121 and back) was in no plan pull: its loop passes 3 yd from the stand
 --   303.5 11.5 and over the rests, so it walked into the party at the stand or at a rest. Its formation (the Brute and the Mastiffs
@@ -48,14 +53,14 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('dire_maul_north', 0, 7, 'pull', 0, 310.690, -12.720, -3.800, 5.000, 0, 0, 8192, 0, '11441', 'pull group 6; stand pull'),
 ('dire_maul_north', 0, 8, 'move', 0, 319.730, 10.930, -8.640, 0.000, 0, 0, 0, 0, '', 'pull group 2 approach'),
 ('dire_maul_north', 0, 9, 'rest', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
-('dire_maul_north', 0, 10, 'move', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('dire_maul_north', 0, 11, 'pull', 0, 351.730, 16.324, -25.235, 5.000, 0, 0, 8192, 0, '13036', 'pull group 10 (Mastiff patrol); stand pull on its loop'),
+('dire_maul_north', 0, 10, 'move', 0, 337.000, 10.930, -19.400, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_north', 0, 11, 'pull', 0, 365.800, 27.110, -25.250, 10.860, 0, 0, 8192, 0, '11441,11444', 'pull group 16; stand pull (first: it stands on the Mastiffs'' lane)'),
 ('dire_maul_north', 0, 12, 'rest', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
 ('dire_maul_north', 0, 13, 'move', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('dire_maul_north', 0, 14, 'pull', 0, 352.021, 19.014, -25.340, 5.680, 0, 0, 8192, 0, '13036', 'pull group 3 (Mastiff patrol); stand pull on its loop'),
-('dire_maul_north', 0, 15, 'rest', 0, 337.000, 10.930, -19.400, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
-('dire_maul_north', 0, 16, 'move', 0, 337.000, 10.930, -19.400, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('dire_maul_north', 0, 17, 'pull', 0, 365.800, 27.110, -25.250, 10.860, 0, 0, 8192, 0, '11441,11444', 'pull group 16; stand pull'),
+('dire_maul_north', 0, 14, 'pull', 0, 351.730, 16.324, -25.235, 5.000, 0, 0, 8192, 0, '13036', 'pull group 10 (Mastiff patrol); stand pull on its loop'),
+('dire_maul_north', 0, 15, 'rest', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
+('dire_maul_north', 0, 16, 'move', 0, 326.500, 9.500, -13.100, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_north', 0, 17, 'pull', 0, 352.021, 19.014, -25.340, 5.680, 0, 0, 8192, 0, '13036', 'pull group 3 (Mastiff patrol); stand pull on its loop'),
 ('dire_maul_north', 0, 18, 'rest', 0, 384.000, 22.000, -25.830, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
 ('dire_maul_north', 0, 19, 'move', 0, 384.000, 22.000, -25.830, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('dire_maul_north', 0, 20, 'pull', 0, 416.300, 22.830, -25.000, 10.740, 0, 0, 8192, 0, '13036', 'pull group 18; stand pull'),
@@ -165,18 +170,18 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('dire_maul_north', 0, 4, 1, 13036, 351.950, 117.669, -3.887, 'pack', ''),
 ('dire_maul_north', 0, 4, 2, 13036, 348.331, 119.459, -3.887, 'pack', ''),
 ('dire_maul_north', 0, 7, 0, 11441, 310.688, -12.719, -3.801, 'pack', ''),
-('dire_maul_north', 0, 11, 0, 13036, 371.896, -38.105, -24.884, 'pack', ''),
-('dire_maul_north', 0, 11, 1, 13036, 371.063, -40.397, -24.986, 'pack', ''),
-('dire_maul_north', 0, 11, 2, 13036, 374.062, -39.045, -24.816, 'pack', ''),
-('dire_maul_north', 0, 11, 3, 13036, 366.174, -33.363, -24.998, 'patrol', ''),
-('dire_maul_north', 0, 14, 0, 13036, 412.386, -46.190, -22.901, 'pack', ''),
-('dire_maul_north', 0, 14, 1, 13036, 417.902, -49.202, -23.556, 'pack', ''),
-('dire_maul_north', 0, 14, 2, 13036, 413.741, -41.023, -23.403, 'pack', ''),
-('dire_maul_north', 0, 14, 3, 13036, 418.952, -43.809, -23.435, 'pack', ''),
-('dire_maul_north', 0, 17, 0, 11441, 367.083, 36.711, -24.712, 'pack', ''),
-('dire_maul_north', 0, 17, 1, 11441, 375.465, 26.511, -25.888, 'pack', ''),
-('dire_maul_north', 0, 17, 2, 11444, 356.308, 27.844, -24.904, 'pack', ''),
-('dire_maul_north', 0, 17, 3, 11444, 364.345, 17.363, -25.504, 'pack', ''),
+('dire_maul_north', 0, 11, 0, 11441, 367.083, 36.711, -24.712, 'pack', ''),
+('dire_maul_north', 0, 11, 1, 11441, 375.465, 26.511, -25.888, 'pack', ''),
+('dire_maul_north', 0, 11, 2, 11444, 356.308, 27.844, -24.904, 'pack', ''),
+('dire_maul_north', 0, 11, 3, 11444, 364.345, 17.363, -25.504, 'pack', ''),
+('dire_maul_north', 0, 14, 0, 13036, 371.896, -38.105, -24.884, 'pack', ''),
+('dire_maul_north', 0, 14, 1, 13036, 371.063, -40.397, -24.986, 'pack', ''),
+('dire_maul_north', 0, 14, 2, 13036, 374.062, -39.045, -24.816, 'pack', ''),
+('dire_maul_north', 0, 14, 3, 13036, 366.174, -33.363, -24.998, 'patrol', ''),
+('dire_maul_north', 0, 17, 0, 13036, 412.386, -46.190, -22.901, 'pack', ''),
+('dire_maul_north', 0, 17, 1, 13036, 417.902, -49.202, -23.556, 'pack', ''),
+('dire_maul_north', 0, 17, 2, 13036, 413.741, -41.023, -23.403, 'pack', ''),
+('dire_maul_north', 0, 17, 3, 13036, 418.952, -43.809, -23.435, 'pack', ''),
 ('dire_maul_north', 0, 20, 0, 13036, 416.320, 16.090, -24.940, 'pack', ''),
 ('dire_maul_north', 0, 20, 1, 13036, 420.380, 22.550, -24.860, 'pack', ''),
 ('dire_maul_north', 0, 20, 2, 13036, 410.570, 24.820, -25.160, 'pack', ''),
