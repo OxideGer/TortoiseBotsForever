@@ -1501,9 +1501,24 @@ MARAUDON_PATROL_PULLS = {'pull larva patroller': (0, 20054127, None, 800541270),
                          'pull slime pair west': (2, 20054580, 20054573, 800545800),
                          'pull slime pair lower': (2, 20054336, 20054341, 800543360)}
 MARAUDON_LARVA_FIX = '2026_12_06_04_tortoisebots_plan_maraudon_orange_larva_patrol.sql'
+MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.sql'
+LARVA_WAIT_LAPS = 3       # the larva's wait outlasts three laps: at its timeout with the larva alive the run pauses
+# Live run 9's step 11: group 6's pull drew group 11 (two sludges each, 12.9 yd apart). Both are stand pulls (flag 8192: the tank
+# pulls from the stand with its ranged weapon, the party stays there): the stand is in shot of its own pack and keeps every
+# other living pack SLUDGE_CLEAR_YD away (the 20 yd aggro ring of a level 45-46 sludge against a level 46 party, plus 3 yd).
+SLUDGE_STAND_PULLS = ('pull group 6', 'pull group 11')
+STAND_PULL_FLAG = 8192
+STAND_SHOT_YD = 30.0      # a tank's ranged pull reaches this far
+SLUDGE_CLEAR_YD = 23.0
+# The neck: the cave's only navmesh portal to the west shore is the edge 924.3 -254.9 to 935.5 -249.9 (map 349 tiles); its
+# corner 924.3 -254.9 is the farthest walkable point from group 10's vines (level 45-46: a 20 yd ring), 23.06 yd. A leg 0 move
+# pins the walk to it, and no leg 0 row or straight hop comes nearer group 10 than NECK_CLEAR_YD (the ring plus 3 yd).
+NECK_CORNER = (924.3, -254.9)
+GROUP10_VINES = [(932.047, -233.181, -46.456), (936.385, -232.656, -46.477), (938.847, -227.259, -46.473)]
+NECK_CLEAR_YD = 23.0
 FIGHT_FORWARD_YD = 30.0   # kFightForwardYd: fight forward pulls a pack this near the tank after a won fight ...
 FIGHT_FORWARD_MOVES = 4   # ... past at most this many plain moves (kFightForwardMoves)
-FIGHT_DRIFT_YD = 15.0     # how far a fight carries the tank from its pull's point (live run 8: 21 yd from a stand)
+FIGHT_DRIFT_YD = 25.0     # how far a fight carries the tank from its pull's point (live run 8: 21 yd from a stand, plus margin)
 # The wake check covers legs 1 and 2 up to this leg 2 move (the last one before the 218 yd hop to 787.7 30.7).
 MARAUDON_LEG2_CHECK_END = (858.667, -174.933)
 VINE_STOREY_YD = 8.0     # a spawn more than this far above or below a point is on another storey (kStandClearOtherStoreyYd)
@@ -1818,8 +1833,9 @@ def _maraudon_north_sisters_errors(steps, units):
             errors.append(f'path {pid} is gone')
             continue
         lap = sum(math.dist(nodes[i], nodes[(i + 1) % len(nodes)]) for i in range(len(nodes)))
-        if int(wait['timeout_s']) < 2 * lap / SISTER_WALK_YDS:
-            errors.append(f'{name}: the wait times out after {wait["timeout_s"]} s, under two laps ({2 * lap / SISTER_WALK_YDS:.0f} s)')
+        laps = LARVA_WAIT_LAPS if leg == 0 else 2
+        if int(wait['timeout_s']) < laps * lap / SISTER_WALK_YDS:
+            errors.append(f'{name}: the wait times out after {wait["timeout_s"]} s, under {laps} laps ({laps * lap / SISTER_WALK_YDS:.0f} s)')
         reach = min(math.dist(pos(wait), n) for n in nodes)
         if reach > SISTER_LAP_REACH_YD:
             errors.append(f'{name}: the wait spot is {reach:.1f} yd from the lap (want {SISTER_LAP_REACH_YD:.0f} or less)')
@@ -1847,7 +1863,7 @@ def _maraudon_fight_forward_errors(steps):
     (a full rest) between that pull and its own."""
     errors = []
     pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
-    for leg in (1, 2):
+    for leg in (0, 1, 2):
         rows = sorted((k[1], s) for k, s in steps.items() if k[0] == leg)
         last = None
         between = []
@@ -1866,6 +1882,51 @@ def _maraudon_fight_forward_errors(steps):
             else:
                 last = None
                 between = []
+    return errors
+
+
+def _maraudon_leg0_live9_errors(steps, units):
+    """Live run 9's leg 0 wipes: groups 6 and 11 are stand pulls whose stand is in shot of the own pack and SLUDGE_CLEAR_YD from
+    every other pack alive then; the walk across the neck is pinned to NECK_CORNER and keeps NECK_CLEAR_YD from group 10."""
+    errors = []
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    leg0 = {k[1]: s for k, s in steps.items() if k[0] == 0}
+    by0 = {}
+    for u in units:
+        if int(u['leg']) == 0:
+            by0.setdefault(int(u['seq']), []).append(u)
+    for name in SLUDGE_STAND_PULLS:
+        q = [seq for seq, s in leg0.items() if str(s['comment']) == name]
+        if len(q) != 1:
+            errors.append(f'{len(q)} leg 0 rows named {name}')
+            continue
+        q = q[0]
+        s = leg0[q]
+        if not int(s['flags']) & STAND_PULL_FLAG:
+            errors.append(f'{name} is no stand pull (flags {s["flags"]}): the tank walks in among the packs')
+        stand = leg0.get(q - 1)
+        if not stand or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+            errors.append(f'{name}: the row right before it is not its pull stand')
+            continue
+        own = [pos(u) for u in by0.get(q, []) if u['role'] != 'patrol']
+        if min(math.dist(pos(stand), p) for p in own) > STAND_SHOT_YD:
+            errors.append(f'{name}: the stand is out of shot of its pack')
+        for later, us in by0.items():
+            if later > q:
+                for u in us:
+                    if u['role'] != 'patrol' and math.dist(pos(stand), pos(u)) < SLUDGE_CLEAR_YD:
+                        errors.append(f'{name}: the stand is {math.dist(pos(stand), pos(u)):.1f} yd from a unit of seq {later} '
+                                      f'({leg0[later]["comment"]}) (want {SLUDGE_CLEAR_YD:.0f} or more)')
+    moves = [(seq, s) for seq, s in sorted(leg0.items()) if s['kind'] in ('move', 'move_direct', 'move_hop_exact')]
+    if not any(math.dist(pos(s)[:2], NECK_CORNER) < 0.5 for _, s in moves):
+        errors.append(f'no leg 0 move pins the walk to the neck corner {NECK_CORNER} (the run walks over it: a hop that skips it is '
+                      'not the line the run walks)')
+    for (qa, a), (qb, b) in zip(moves, moves[1:]):
+        pa, pb = pos(a), pos(b)
+        n = max(1, math.ceil(math.dist(pa, pb)))
+        d = min(math.dist(tuple(pa[c] + (pb[c] - pa[c]) * i / n for c in range(3)), v) for i in range(n + 1) for v in GROUP10_VINES)
+        if d < NECK_CLEAR_YD:
+            errors.append(f'the leg 0 hop {qa} -> {qb} passes {d:.1f} yd from group 10 (want {NECK_CLEAR_YD:.0f} or more)')
     return errors
 
 
@@ -1889,7 +1950,13 @@ def test_maraudon_orange_vines_fix():
     larva = os.path.join(world, MARAUDON_LARVA_FIX)
     if not os.path.exists(larva):
         errors.append(f'{MARAUDON_LARVA_FIX} is gone')
-    steps, units, legs = _replay_maraudon_orange(have + [larva] if os.path.exists(larva) else have)
+    leg0fix = os.path.join(world, MARAUDON_LEG0_FIX)
+    if not os.path.exists(leg0fix):
+        errors.append(f'{MARAUDON_LEG0_FIX} is gone')
+    extra = [f for f in (larva, leg0fix) if os.path.exists(f)]
+    steps4, units4, legs4 = _replay_maraudon_orange(have + extra[:1] if os.path.exists(larva) else have)
+    steps, units, legs = _replay_maraudon_orange(have + extra)
+    errors.extend(_maraudon_leg0_live9_errors(steps, units))
     errors.extend(_maraudon_fight_forward_errors(steps))
     errors.extend(_maraudon_vines_errors(steps, units))
     errors.extend(_maraudon_sisters_errors(steps, units))
@@ -1994,14 +2061,29 @@ def test_maraudon_orange_vines_fix():
                 re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code4):
             errors.append('the larva migration writes other rows than maraudon_orange leg 0')
         head4 = header_counts(larva, 'maraudon_orange')
-        want4 = (legs, len(steps), sum(1 for s in steps.values() if s['kind'] == 'pull'), len(units))
+        want4 = (legs4, len(steps4), sum(1 for s in steps4.values() if s['kind'] == 'pull'), len(units4))
         if head4 != want4:
             errors.append(f'the larva migration\'s count header says {head4}, the replayed plan is {want4}')
         again4, again4_units, _ = _replay_maraudon_orange(files + [larva, larva])
-        if again4 != steps or sorted(map(str, again4_units)) != sorted(map(str, units)):
+        if again4 != steps4 or sorted(map(str, again4_units)) != sorted(map(str, units4)):
             errors.append('the larva migration is not idempotent')
-        if {k: s for k, s in steps3.items() if k[0] != 0} != {k: s for k, s in steps.items() if k[0] != 0}:
+        if {k: s for k, s in steps3.items() if k[0] != 0} != {k: s for k, s in steps4.items() if k[0] != 0}:
             errors.append('the larva migration changed a row of another leg')
+    # The leg 0 live-run-9 migration (2026_12_06_05): leg 0 rows only, idempotent, its count header the whole replayed plan.
+    if os.path.exists(leg0fix) and os.path.exists(larva):
+        code5 = re.sub(r'^--.*$', '', open(leg0fix, encoding='utf-8').read(), flags=re.M)
+        if set(re.findall(r"^\('(\w+)', (\d+), \d+,", code5, re.M)) != {('maraudon_orange', '0')} or \
+                re.search(r"(UPDATE|INSERT INTO|DELETE FROM) `ai_dungeon_(plan|leg|boss|leg_need)`", code5):
+            errors.append('the leg 0 migration writes other rows than maraudon_orange leg 0')
+        head5 = header_counts(leg0fix, 'maraudon_orange')
+        want5 = (legs, len(steps), sum(1 for s in steps.values() if s['kind'] == 'pull'), len(units))
+        if head5 != want5:
+            errors.append(f'the leg 0 migration\'s count header says {head5}, the replayed plan is {want5}')
+        again5, again5_units, _ = _replay_maraudon_orange(files + [larva, leg0fix, leg0fix])
+        if again5 != steps or sorted(map(str, again5_units)) != sorted(map(str, units)):
+            errors.append('the leg 0 migration is not idempotent')
+        if {k: s for k, s in steps4.items() if k[0] != 0} != {k: s for k, s in steps.items() if k[0] != 0}:
+            errors.append('the leg 0 migration changed a row of another leg')
     return errors
 
 

@@ -7,7 +7,7 @@
 --   followed by a wait_clear at 917.64 -337.31 (the old point of step 28, 7.2 yd from the lap's second node; radius 8 holds no
 --   living spawn then; timeout 510 s, two laps at 2.5 yd/s): the wait binds the pull's spawn by spawn id wherever its lap took it.
 --   Its patrol row leaves the vines step (one row binds one spawn); the vines step keeps 13533 in its entries for the log.
--- maraudon_orange: map 349, 7 legs, 887 steps, 131 pull groups, 374 unit rows
+-- maraudon_orange: map 349, 7 legs, 890 steps, 131 pull groups, 374 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'maraudon_orange' AND `leg` = 0;

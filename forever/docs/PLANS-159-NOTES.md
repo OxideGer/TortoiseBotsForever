@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `2026_12_06_04` larva patrol | 7 | 887 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 | 7 | 894 | 374 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -201,7 +201,7 @@ join every fight the patroller joins (live runs 5 and 6: 2 x 11793 + 2 x 12220 a
 918 -256, 6.5 yd from the lap's node 5); its pull row finds the pack gone. Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
 
 Maraudon (orange)'s `2026_12_06_03` migration (issue #946, live run 8 of 2026-12-06) replaces the rows of legs 1 and 2 only
-(leg 1: 25 steps with its rests, 8 pulls; leg 2: 314 steps, 44 pulls; the plan carries a count header again: 885 steps, 130 pull groups, 374 unit
+(leg 1: 26 steps with its rests, 8 pulls; leg 2: 316 steps, 44 pulls; the plan carries a count header again: 888 steps, 130 pull groups, 374 unit
 rows). Constrictor Vines 12220 are rooted (their one spell, Entangling Roots 11922, hits a random hostile within 30 yd), so a vine
 pack is fought where it stands. Leg 1 wiped at run step 56 (leg 1 seq 6): the old `path` moves seq 6-11 walked through the middle
 of the room of groups 0-3 (three vines, the lasher, the two sisters, three vines) before any was pulled, nine elites in one fight.
@@ -245,6 +245,16 @@ pack: legs 1 and 2 are 25 and 314 steps. `2026_12_06_04` (leg 0 only) gives the 
 three more (plan: 887 steps, 131 pull groups, 374 unit rows). The run-9 wipes at steps 11 and 16 are leg 0's #929 rows: step 11's fight
 held four sludges (groups 6 and 11, 12.9 yd apart; run 8 drew two), step 16's six vines (the west three and group 10's, where the hunter
 and the rogue died); the aborted first attempt had fought there minutes before, and run 8 passed both.
+
+Round 7 (`2026_12_06_05`, leg 0 only, after `_04`): groups 6 and 11 are stand pulls (flag 8192, working on Forever since TBF #945:
+the tank pulls from the stand with its ranged weapon and the party stays there), from stands in shot of their own pack and 39.5 yd
+from the other (run 9's step 11 held all four sludges); the world DB gives the sludges and vines level 45-46, a 20 yd aggro ring for
+the level-46 party. The cave's only navmesh portal to the west shore is the edge 924.3 -254.9 to 935.5 -249.9; its corner is the
+farthest walkable point from group 10, 23.06 yd (3.06 yd over the ring; no crossing keeps more), and a bypass move now pins the walk
+there. Fight forward's reach is judged with 25 yd of fight drift (55 yd): leg 0 gets a full rest before the stands of groups 6, 11 and
+12 (before, so a stand pull's stand stays right before its pull), legs 1 and 2 three more after theirs (the lower slimes' stand, 58.7 yd
+from the sisters-west pull, stays outside that reach). The larva's wait times out after 750 s, three laps: with the
+larva alive at its timeout the run pauses. Plan: 894 steps, 131 pull groups, 374 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
