@@ -230,16 +230,15 @@ namespace
 }
 
 // A damaging liquid at a point (RunnerLiquidPolicy.h): the point lies in the liquid (or within a jump above its surface, the run
-// liquid rule's level slack) and the liquid is magma, dark water, or one whose type record names a damage spell: the liquids the
+// liquid rule's level slack; the status BITS, as the host's liquid rule reads it) and the liquid is magma, dark water, or one whose type record names a damage spell: the liquids the
 // run's swim rule refuses (RunSwimWaterAt is the complement among the liquids present). Water, ocean and a cave pool stored as
 // slime without a damage spell are no damage.
 static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, float z)
 {
     LiquidData data{};
     ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
-    bool const present = status == LIQUID_MAP_IN_WATER || status == LIQUID_MAP_UNDER_WATER || status == LIQUID_MAP_WATER_WALK ||
-        (status == LIQUID_MAP_ABOVE_WATER && data.level + 0.6f >= z);
-    return present && !RunSwimWaterAt(terrain, x, y, z);
+    // The bits, not the whole status: the core ORs OCEAN_FLOOR in near a pool's floor (RunnerLiquidPolicy.h LiquidPresentAt).
+    return ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z) && !RunSwimWaterAt(terrain, x, y, z);
 }
 
 bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)

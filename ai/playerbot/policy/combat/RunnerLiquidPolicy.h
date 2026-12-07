@@ -18,6 +18,19 @@ namespace ai
     // The line is read at least this often (the run liquid rule's sampling, TbRunLiquid.h kSegmentSampleYd).
     constexpr float kRunnerLiquidSampleYd = 1.5f;
 
+    // Whether a point is in a liquid, as the core's liquid status says it (ZLiquidStatus: ABOVE_WATER 0x01, WATER_WALK 0x02, IN_WATER 0x04,
+    // UNDER_WATER 0x08, OCEAN_FLOOR 0x10): the BITS, whatever else is ORed in (the core ORs OCEAN_FLOOR into the status of a bot on a
+    // pool's floor, so an equality test misses the floor of a damaging pool), or a point within a jump above the surface (the run
+    // liquid rule's level slack, TbRunLiquid.h PointRefused). Status 0: no liquid.
+    constexpr std::uint32_t kLiquidInBits = 0x02 | 0x04 | 0x08;
+    constexpr float kLiquidLevelSlackYd = 0.6f;
+    inline bool LiquidPresentAt(std::uint32_t status, float level, float z)
+    {
+        if (status == 0)
+            return false;
+        return (status & kLiquidInBits) != 0 || ((status & 0x01) != 0 && level + kLiquidLevelSlackYd >= z);
+    }
+
     // How long a runner the chase gave up on is passed over (the "unreachable targets" window the reach action uses).
     constexpr std::uint32_t kRunnerLiquidIgnoreMs = 60000;
 

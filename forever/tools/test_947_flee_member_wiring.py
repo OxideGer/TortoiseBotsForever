@@ -79,6 +79,7 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertLess(veto, REACH.index("const float preferredDist = RangedApproachStopDistance(range);"))
         damaging = body(MOVEMENT, "static bool RunDamagingLiquidAt(", "\n}\n")
         self.assertIn("!RunSwimWaterAt(terrain, x, y, z)", damaging)       # the run's swim rule: damageSpell / magma / dark water
+        self.assertIn("ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z)", damaging)   # the status bits, not equality
         chase = body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n")
         self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", chase)
         self.assertIn("ai::RunnerLookAheadPoint(", chase)                   # the line goes on past the runner

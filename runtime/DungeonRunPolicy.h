@@ -60,6 +60,7 @@
 #include "../ai/playerbot/PullAggroEstimatePolicy.h"
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../ai/playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "../ai/playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "../ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h"
 #include "../ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h"
 #include "../ai/playerbot/policy/dungeon/ReturnHoldPolicy.h"
@@ -640,6 +641,8 @@ constexpr std::uint32_t kRestRepeatMs = 20000;
 // #947 (mara-9): a rest refused because a bot is still in combat (the flags linger some seconds after the last enemy dies) is sent again after this
 // long, not after the full kRestRepeatMs: a 20 s resend left the party standing out of combat for up to 20 s before the first drink.
 constexpr std::uint32_t kRestCombatRetryMs = 3000;
+// #947 (mara-10): a walk out of a damaging liquid (LiquidExitTick) the host refused rests this long before the next try.
+constexpr std::uint32_t kLiquidExitRefusedMs = 6000;
 constexpr std::uint32_t kPartyRezWaitMs = 15000;  // a regroup with a living rezzer (priest, paladin, shaman) waits this
                                                   // long for its resurrection before `revive party` releases the dead
 constexpr std::uint32_t kLootFfaWaitMs = 20000;   // a loot step's free-for-all detour waits this long for a busy carrier
@@ -3297,7 +3300,8 @@ struct Run
     std::uint64_t liquidExitBlockedMs = 0;
     std::uint32_t liquidExitSends = 0;
     std::uint32_t liquidExitTotalMs = 0;
-    std::uint32_t liquidExitSkip = 0;   // dry points a refused walk passed over: the next walk goes to the next candidate
+    std::uint32_t liquidExitSkip = 0;   // dry points a refused lead walk passed over: the next walk goes to the next candidate
+    std::map<std::string, std::uint64_t> liquidExitMemberBlocked; // a member whose walk to the lead the host refused: rests until this runMs
     // The dead lead's recovery (#904): its clock since the death, the corpse walk under way for each living member
     // (the leash's progress rule: a walk carrying its member is left alone), the once-per-death event, and the pause
     // latch. corpseWalksRest: a member whose corpse walk the host refused rests until then. corpseWayPacks: the
@@ -10375,9 +10379,19 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // counted, so a way the host never takes ends in the step's own rules (the pause names the move), not a loop.
     if (!r.liquidExitOrder.empty() && order == r.liquidExitOrder)
     {
-        r.liquidExitBlockedMs = r.runMs ? r.runMs : 1;
         r.liquidExitOrder.clear();
-        ++r.liquidExitSkip; // the next walk goes to another dry point
+        if (order.compare(0, 5, "walk ") == 0)
+        {
+            // A member's walk to the lead bot: that member rests, the others still get theirs.
+            std::size_t const end = order.find(' ', 5);
+            r.liquidExitMemberBlocked[order.substr(5, end == std::string::npos ? end : end - 5)] =
+                (r.runMs ? r.runMs : 1) + kLiquidExitRefusedMs;
+        }
+        else
+        {
+            r.liquidExitBlockedMs = r.runMs ? r.runMs : 1;
+            ++r.liquidExitSkip; // the next walk goes to another dry point
+        }
         r.note = "leaving a damaging liquid: " + order + " was refused (" + answer + "): tried again shortly";
         return;
     }
@@ -29725,7 +29739,21 @@ inline bool FleeFinishable(const Run& r, const UnitFact& u)
 // The unit of the step to finish now: the lowest health of the fight's engaged and the step's own read, then the
 // nearest to the lead bot (FleeFinishable's rules). For a pull or boss row only its own pack (a joiner of another pack
 // that runs is that pack's); on any other step an engaged unit (a fight met on the way). Null for none.
-inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
+// #947 (mara-10): a runner is not chased into a damaging liquid. The chase from the lead bot's spot to the runner (the line goes on
+// past it, kRunnerLiquidLookAheadYd: it flees away) enters or ends in magma, dark water or a liquid that damages: the host's reach
+// action stops there too (ai::ChaseEntersDamagingLiquid), so the run must not hold the fight for a chase the bots have dropped.
+inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
+{
+    if (!f.pointLiquid)
+        return false; // unread: no liquid, the old behaviour
+    float endX = u.x, endY = u.y;
+    ai::RunnerLookAheadPoint(f.leadX, f.leadY, u.x, u.y, ai::kRunnerLiquidLookAheadYd, endX, endY);
+    return ai::ChaseEntersDamagingLiquid(f.leadX, f.leadY, f.leadZ, endX, endY, u.z,
+        [&f](float x, float y, float z) { return PointDamagingLiquid(&f, x, y, z); });
+}
+
+// `liquidVeto` (optional): set when a unit that would be finished was left alone because the chase would enter a damaging liquid.
+inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f, bool* liquidVeto = nullptr)
 {
     const PlanStep* const s = Current(r);
     if (!s || InEvent(r))
@@ -29738,6 +29766,12 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
             return;
         if (ownRow ? !StepOwnEngagedUnit(r, f, u) : !(u.engaged || u.hitsParty || u.partyHits))
             return;
+        if (FleeRunnerInLiquid(f, u))
+        {
+            if (liquidVeto)
+                *liquidVeto = true;
+            return;
+        }
         if (!best)
         {
             best = &u;
@@ -29875,8 +29909,26 @@ inline void SettleFleeRound(Run& r, const Facts& f)
 // open; so does its own ceiling. A read still pending holds the round and sends nothing, but only for kFleeReadWaitMs:
 // a read that never answers (the lead dead, an unloaded grid, a cut list) is no chase either, and a chase already out
 // is withdrawn (`follow`: the bots come back to the lead, the leash centre, and their attack order is dropped).
+inline bool FleeLiquidWithdraw(Run& r, const Facts& f, std::string& order)
+{
+    if (!r.fleeOrderOut)
+        return false;
+    bool vetoed = false;
+    if (FleeFinishTarget(r, f, &vetoed) || !vetoed)
+        return false;
+    // The chase order is out and the runner ran into a damaging liquid: withdrawn (`follow`: the lead stays on its mob, the others
+    // come back to it), the unit is never ordered again (fleeChaseGuid stays) until it is out of the liquid and chased afresh.
+    r.fleeOrderOut = false;
+    r.fleeChaseGuid = 0;
+    r.note = "the chase stops: the runner went into a damaging liquid, the party comes back";
+    order = "follow";
+    return true;
+}
+
 inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
 {
+    if (FleeLiquidWithdraw(r, f, order))
+        return true;
     const UnitFact* const u = FleeFinishTarget(r, f);
     RequestFleeScan(r, u);
     if (!u)
@@ -30498,7 +30550,6 @@ inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt, std::strin
 // (the last dry point it stood on, else a short ring search on the floor around it), a member to the lead bot once the lead is dry.
 // Then the step's own move goes. The host's move judge allows a wet start (TbRunLiquid.h WadePrefix), so this move is not refused for it.
 constexpr std::uint32_t kLiquidExitResendMs = 4000;     // the walk is sent again after this long while a bot still stands in the liquid
-constexpr std::uint32_t kLiquidExitRefusedMs = 6000;    // a refused walk rests this long before the next try
 constexpr std::uint32_t kLiquidExitSends = 6;           // walks a stay: then the old rules go on (the pause names the move)
 constexpr std::uint32_t kLiquidExitCapMs = 60000;       // the stay's own ceiling
 constexpr float kLiquidExitLastDryMaxYd = 40.0f;        // a last dry point farther than this from the lead bot is stale
@@ -30560,15 +30611,20 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
         r.lastDryZ = f.leadZ;
     }
     const MemberFact* wetMember = nullptr;
+    bool memberWet = false; // a member stands in it, whether or not its walk rests after a refusal
     if (f.leadAlive && !leadWet)
         for (const MemberFact& m : f.members)
             if (!m.name.empty() && m.yd < 1000.0f && m.healthPct > 0 && !m.inCombat && !m.held &&
                 PointDamagingLiquid(&f, m.x, m.y, m.z))
             {
+                memberWet = true;
+                auto const blocked = r.liquidExitMemberBlocked.find(m.name);
+                if (blocked != r.liquidExitMemberBlocked.end() && r.runMs < blocked->second)
+                    continue; // its walk was refused a moment ago: the next wet member goes first
                 wetMember = &m;
                 break;
             }
-    if (f.anyInCombat || f.leadInCombat || (!leadWet && !wetMember))
+    if (f.anyInCombat || f.leadInCombat || (!leadWet && !memberWet))
     {
         // Out of the liquid, or a fight is on (its own rules): the stay is over.
         if (!f.anyInCombat && !f.leadInCombat)
@@ -30579,20 +30635,24 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
             r.liquidExitTotalMs = 0;
             r.liquidExitBlockedMs = 0;
             r.liquidExitSkip = 0;
+            r.liquidExitMemberBlocked.clear();
         }
         return false;
     }
     r.liquidExitTotalMs += dt;
-    if (r.liquidExitSends >= kLiquidExitSends || r.liquidExitTotalMs >= kLiquidExitCapMs)
+    if (r.liquidExitSends >= kLiquidExitSends + static_cast<std::uint32_t>(f.members.size()) || r.liquidExitTotalMs >= kLiquidExitCapMs)
     {
         r.note = "a bot stands in a damaging liquid and the walk out was sent " + std::to_string(r.liquidExitSends) +
             " times: the step's own rules go on";
         return false;
     }
     r.liquidExitMs += dt;
-    r.note = std::string("leaving a damaging liquid: ") + (leadWet ? "the lead bot" : wetMember->name) + " stands in it";
-    if (r.liquidExitBlockedMs != 0 && r.runMs - r.liquidExitBlockedMs < kLiquidExitRefusedMs)
+    r.note = std::string("leaving a damaging liquid: ") + (leadWet ? "the lead bot" : wetMember ? wetMember->name : "a member") +
+        " stands in it";
+    if (leadWet && r.liquidExitBlockedMs != 0 && r.runMs - r.liquidExitBlockedMs < kLiquidExitRefusedMs)
         return true;
+    if (!leadWet && !wetMember)
+        return true; // every wet member's walk rests: the step waits for the next try
     if (!r.liquidExitOrder.empty() && r.liquidExitMs < kLiquidExitResendMs)
         return true; // the walk under way carries it
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -32664,6 +32724,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // the read is pending the tick waits, but only for kFleeReadWaitMs: a read that never answers (the lead dead,
         // an unloaded grid, a cut list) must not hold the fight on an empty order every tick. A chase already out that
         // the read now puts a pack by is withdrawn (`follow`: the lead stays on its mob, the others re-pick its target).
+        if (FleeLiquidWithdraw(r, f, order))
+            return order;
         const UnitFact* const flee = FleeFinishTarget(r, f);
         RequestFleeScan(r, flee);
         bool const fleeRead = flee && FleeChaseRead(f, *flee);

@@ -50,6 +50,18 @@ int main()
         std::cout << "  [PASS] the line reads past the runner\n";
     }
 
+    // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is
+    // still liquid; ABOVE_WATER only within a jump of the surface; nothing at status 0.
+    CHECK(ai::LiquidPresentAt(0x04, 10.0f, 10.0f));
+    CHECK(ai::LiquidPresentAt(0x04 | 0x10, 10.0f, 10.0f));                     // BEFORE (whole-status equality): dry
+    CHECK(ai::LiquidPresentAt(0x08 | 0x10, 10.0f, 10.0f));
+    CHECK(ai::LiquidPresentAt(0x02, 10.0f, 10.0f));
+    CHECK(ai::LiquidPresentAt(0x01, 10.0f, 10.4f));                            // within the slack above the surface
+    CHECK(!ai::LiquidPresentAt(0x01, 10.0f, 12.0f));                           // well above it
+    CHECK(!ai::LiquidPresentAt(0x10, 10.0f, 10.0f));                           // OCEAN_FLOOR alone is no liquid at the point
+    CHECK(!ai::LiquidPresentAt(0, 99.0f, 10.0f));
+    std::cout << "  [PASS] the liquid is read by the status bits\n";
+
     // Degenerate line: one point.
     CHECK(ChaseEntersDamagingLiquid(20, 0, 0, 20, 0, 0, Pool));
     CHECK(!ChaseEntersDamagingLiquid(0, 0, 0, 0, 0, 0, Pool));

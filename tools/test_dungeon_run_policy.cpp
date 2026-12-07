@@ -53497,6 +53497,76 @@ static bool ParseMove(std::string const& order, float& x, float& y, float& z)
     return std::sscanf(order.c_str(), "move %f %f %f", &x, &y, &z) == 3;
 }
 
+// #947 (mara-10): the run does not hold the party on a runner that fled into a damaging liquid. Before it, the chase order went out
+// (`attack`) and the run kept the fight's tick for it; now it withdraws the order and the fight goes on without it.
+static void TestFleeingUnitInADamagingLiquidIsNotChased()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30), Step(PlanStepKind::Move, 60)};
+    auto setup = [](Facts& f, float runnerX) {
+        UnitFact runner = Unit(77, 4442, 10);
+        runner.hostile = true;
+        runner.attackable = true;
+        runner.engaged = true;
+        runner.hitsParty = true;
+        runner.fleeing = true;
+        runner.x = runnerX;
+        runner.maxHealth = 100;
+        runner.health = 3;
+        f.units = {runner};
+        f.engagedRead = true;
+        f.engagedUnits = {runner};
+        f.minHealthPct = 70;
+        f.anyInCombat = true;
+        f.fleeReadGuid = 77;
+        f.fleeReach.clear();
+        PoolFacts(f);
+    };
+    // A runner on dry ground 12 yd from the pool is chased as before.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 4);
+        CHECK(Tick(r, f) == "attack 77");
+    }
+    // A runner standing in the pool (x 10..30) is not: no chase order goes out.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 20);
+        CHECK(Tick(r, f) != "attack 77");              // BEFORE: "attack 77"
+        CHECK(!r.fleeOrderOut);
+    }
+    // One chased on the shore that runs into the pool: the order is withdrawn, once.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 4);
+        CHECK(Tick(r, f) == "attack 77");
+        CHECK(r.fleeOrderOut);
+        setup(f, 20);
+        CHECK(Tick(r, f) == "follow");
+        CHECK(r.note.find("damaging liquid") != std::string::npos);
+        CHECK(!r.fleeOrderOut);
+        CHECK(Tick(r, f) != "follow");
+        // Out of the pool again: it is chased afresh.
+        setup(f, 4);
+        CHECK(Tick(r, f) == "attack 77");
+    }
+    // Water the swim rule swims is no damage: the runner in it is chased.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 20);
+        PoolFacts(f, false);
+        CHECK(Tick(r, f) == "attack 77");
+    }
+}
+
 static void TestLiquidExitWalksTheLeadOutBeforeTheStepMoves()
 {
     DungeonPlan plan;
@@ -53572,6 +53642,28 @@ static void TestLiquidExitMemberAndNoDamage()
         m.yd = 15;
         f.members.push_back(m);
         CHECK(Tick(r, f) == "walk Mkmag 5.0 0.0 0.0");
+    }
+    // Two members in the pool: a refused walk of the first rests that member, the second gets its own.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(5);
+        PoolFacts(f);
+        MemberFact a, b;
+        a.name = "Mkmag";
+        a.x = 20;
+        a.yd = 15;
+        b.name = "Mkpri";
+        b.x = 22;
+        b.yd = 17;
+        f.members = {a, b};
+        std::string const first = Tick(r, f);
+        CHECK(first == "walk Mkmag 5.0 0.0 0.0");
+        OrderRefused(r, first, "unreachable: no path", &f);
+        std::string next;
+        for (std::uint32_t ms = 0; ms < 3000 && next.empty(); ms += kTickMs)
+            next = Tick(r, f);
+        CHECK(next == "walk Mkpri 5.0 0.0 0.0");         // BEFORE: the same member again, every send
     }
     // Water the swim rule swims is no damage: the party is not led out of it.
     {
@@ -54505,6 +54597,7 @@ int main()
     TestPullManaGateRestHoldsAboveTheRestLines();
     TestRestRefusedInCombatIsRetriedSoon();
     TestRestRefusedInCombatRepeatsSpacedAndCapped();
+    TestFleeingUnitInADamagingLiquidIsNotChased();
     TestLiquidExitWalksTheLeadOutBeforeTheStepMoves();
     TestLiquidExitRefusalRestsAndIsBounded();
     TestLiquidExitMemberAndNoDamage();
