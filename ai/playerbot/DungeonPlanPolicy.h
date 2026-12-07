@@ -402,20 +402,37 @@ namespace ai
     // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
     // cleared before a restart. Written by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a committed
     // reload), read by the map threads.
-    constexpr std::size_t kSwimPlanMapSlots = 1024;
-    inline std::atomic<bool>* SwimPlanMapMarks()
+    // An append-only list (a handful of maps carry swim rows, the writer is the world thread): a map id of any size, a read with no lock.
+    constexpr std::uint32_t kSwimPlanMapSlots = 64;
+    struct SwimPlanMapList
     {
-        static std::atomic<bool> marks[kSwimPlanMapSlots];
-        return marks;
-    }
-    inline void NoteSwimPlanMap(std::uint32_t map)
+        std::atomic<std::uint32_t> count{0};
+        std::atomic<std::uint32_t> ids[kSwimPlanMapSlots];
+    };
+    inline SwimPlanMapList& SwimPlanMaps()
     {
-        if (map < kSwimPlanMapSlots)
-            SwimPlanMapMarks()[map].store(true, std::memory_order_release);
+        static SwimPlanMapList list;
+        return list;
     }
     inline bool SwimPlanMapNoted(std::uint32_t map)
     {
-        return map < kSwimPlanMapSlots && SwimPlanMapMarks()[map].load(std::memory_order_acquire);
+        SwimPlanMapList& list = SwimPlanMaps();
+        std::uint32_t const n = list.count.load(std::memory_order_acquire);
+        for (std::uint32_t i = 0; i < n; ++i)
+            if (list.ids[i].load(std::memory_order_relaxed) == map)
+                return true;
+        return false;
+    }
+    inline void NoteSwimPlanMap(std::uint32_t map)
+    {
+        if (SwimPlanMapNoted(map))
+            return;
+        SwimPlanMapList& list = SwimPlanMaps();
+        std::uint32_t const n = list.count.load(std::memory_order_relaxed);
+        if (n >= kSwimPlanMapSlots)
+            return;   // 64 maps with swim rows: the current table's own answer still serves them
+        list.ids[n].store(map, std::memory_order_relaxed);
+        list.count.store(n + 1, std::memory_order_release);
     }
 
     struct DungeonPlan

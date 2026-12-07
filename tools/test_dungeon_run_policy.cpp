@@ -3355,6 +3355,10 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     PlanStep tableRow = Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f);   // step 17's row
     tableRow.flags = ai::kPlanFlagSwimOk;
     CHECK(flagged.AddStep("blackfathom_deeps", tableRow) == ai::PlanStepRefusal::None);
+    CHECK(flagged.AddPlan("ruins_like", 2999));   // a map id past any fixed-size table
+    PlanStep highRow = Step(PlanStepKind::Move, 5, 6, 7);
+    highRow.flags = ai::kPlanFlagSwimOk;
+    CHECK(flagged.AddStep("ruins_like", highRow) == ai::PlanStepRefusal::None);
     CHECK(flagged.AddPlan("dry_plan", 36));
     CHECK(flagged.AddStep("dry_plan", Step(PlanStepKind::Move, 1, 2, 3)) == ai::PlanStepRefusal::None);
     CHECK(!flagged.MapHasSwimRows(48));   // not readable before the seal
@@ -3378,6 +3382,7 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     flagged.PublishSwimMaps();
     CHECK(ai::SwimPlanMapNoted(48) && !ai::SwimPlanMapNoted(36));
     CHECK(!reloaded.MapHasSwimRows(48) && ai::SwimModeOn(false, 48, reloaded));
+    CHECK(!reloaded.MapHasSwimRows(2999) && ai::SwimModeOn(false, 2999, reloaded) && !ai::SwimModeOn(false, 36, reloaded));
 
     // A far flagged point goes out in swim legs with the knob off, as the knob-on run does; without the flagged row it does not.
     DungeonPlan plan;
