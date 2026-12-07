@@ -39260,6 +39260,41 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Tick(r, f);
         CHECK(r.state == State::Running && r.step == 1 && r.shotStandFor == 9 && r.note.find("patrol pull") == std::string::npos);
     }
+    // 6b. A NoWalk row whose counter reaches the gate's ceiling without a fallback of the gate's own (a blocker's hold that
+    // ends with the ceiling): one pause before the plain pull; a row without the flag goes on as before.
+    {
+        DungeonPlan plan = noWalkPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        r.standPullStep = r.step;
+        r.standPullMs = kStandPullWaitMs;
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (the gate's wait of 600 s ended with it not "
+            "shot); .bot run resume pulls it as a plain pull");
+        CHECK(Resume(r));
+        std::uint32_t waited = 0;
+        CHECK(!TickUntilOrder(r, f, 5 * kTickMs, waited).empty() && r.state == State::Running); // once only
+        DungeonPlan plain = PatrolPullPlan();
+        Run p = Start(&plain, 1);
+        p.standPullStep = p.step;
+        p.standPullMs = kStandPullWaitMs;
+        CHECK(!TickUntilOrder(p, f, 5 * kTickMs, waited).empty() && p.state == State::Running);
+    }
+    // 6c. An unseen pack point holds the party at the stand for a lap wait past 600 s (the ceiling is Run::standPullCapMs).
+    {
+        DungeonPlan plan = PatrolPullPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        f.seen = false;
+        f.units.clear();
+        f.standPatrols.clear();
+        r.standPullStep = r.step;
+        r.standPullCapMs = 900000;
+        r.standPullMs = 650000;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.note.find("waiting at the stand for the pack to come into shot (651 of 900 s") != std::string::npos);
+    }
     // 7. A NoWalk row with a shot and a unit in shot with sight: the stand pull shoots, no pause.
     {
         DungeonPlan plan = noWalkPlan();

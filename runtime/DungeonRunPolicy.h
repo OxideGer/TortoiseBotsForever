@@ -3278,6 +3278,9 @@ struct Run
     // The gate's ceiling for this step when a patrol's lap wait runs past kStandPullWaitMs (0: kStandPullWaitMs): the wait
     // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step.
     std::uint32_t standPullCapMs = 0;
+    // The gate was spent by one of its own fallbacks (MarkStandPullSpent): a kPlanFlagStandPullNoWalk row has paused for it.
+    // Not set when the counter simply reached the ceiling: the gate then pauses once for such a row before the plain pull.
+    bool standPullNoWalkAsked = false;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
     // this tick (the glue answers for that row only), whether the answer came (holdAheadDone: the glue stops reading
@@ -5455,6 +5458,7 @@ inline void ResetStep(Run& r)
         r.standPullBlockerGuid = 0;
         r.standPullBlockerMs = 0;
         r.standPullCapMs = 0;
+        r.standPullNoWalkAsked = false;
         r.standPullAwayExtraMs = 0;
     }
     r.standPullAwayWhy.clear();
@@ -21800,6 +21804,7 @@ inline std::uint32_t StandPullCapMs(const Run& r)
 inline void MarkStandPullSpent(Run& r)
 {
     r.standPullMs = StandPullCapMs(r);
+    r.standPullNoWalkAsked = true;
 }
 
 // A stand-pull pull row with kPlanFlagStandPullNoWalk: it never falls back to a plain pull by itself. Every fallback pauses
@@ -22011,8 +22016,24 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     std::string& order, bool& held)
 {
     held = false;
-    if (s.kind != PlanStepKind::Pull || f.anyInCombat || r.standPullMs >= StandPullCapMs(r))
+    if (s.kind != PlanStepKind::Pull || f.anyInCombat)
         return nullptr;
+    if (r.standPullMs >= StandPullCapMs(r))
+    {
+        // The counter reached the ceiling without a fallback of the gate's own (a blocker's hold that ended with the ceiling,
+        // a wait that ran out between two ticks): a kPlanFlagStandPullNoWalk row still pauses once before the plain pull.
+        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && StandPullPullRow(r) && f.leadAlive)
+            for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
+                for (const UnitFact& u : *list)
+                    if (!held && Pullable(r, u))
+                    {
+                        held = true;
+                        MarkStandPullSpent(r);
+                        Pause(r, StandPullCannotShootLine(std::to_string(u.entry) + " " + GuidArg(u.guid),
+                            "the gate's wait of " + std::to_string(StandPullCapMs(r) / 1000) + " s ended with it not shot"));
+                    }
+        return nullptr;
+    }
     if (f.leadShotYd <= kShotMarginYd)
     {
         // No ranged opener: the gate has nothing to shoot with and the row pulls as a plain pull. A kPlanFlagStandPullNoWalk
@@ -23137,7 +23158,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // after a resume the row approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
     bool unseenAtStand = false;
     if (!f.seen && s.kind == PlanStepKind::Pull && StandPullPullRow(r) && !f.anyInCombat &&
-        r.standPullMs < kStandPullWaitMs)
+        r.standPullMs < StandPullCapMs(r))
         if (const PlanStep* st = StandPullStand(r, s))
             unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
     if (!f.seen && !unseenAtStand)
@@ -23193,7 +23214,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         float const pointYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
         r.note = "patrol pull: the pack's point is " + Num(pointYd) + " yd off, out of sight of the stand: waiting at the stand "
             "for the pack to come into shot (" + std::to_string(r.standPullMs / 1000) + " of " +
-            std::to_string(kStandPullWaitMs / 1000) + " s, then the row approaches it)";
+            std::to_string(StandPullCapMs(r) / 1000) + " s, then the row approaches it)";
         return;
     }
     if (pick)
