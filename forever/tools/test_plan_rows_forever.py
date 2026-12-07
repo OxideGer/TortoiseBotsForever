@@ -1174,6 +1174,7 @@ def test_plan_migration_strings_fit_their_columns():
 
 DME_LIVE_FIX = '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql'
 DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
+DME_LIVE_GROUPS_FIX = '2026_12_08_01_tortoisebots_plan_dire_maul_east_live_groups.sql'
 # The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
 DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
 
@@ -1427,7 +1428,7 @@ def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
     steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
     units = T.get('ai_dungeon_step_unit', (None, []))[1]
     errors = []
-    round2 = name == DME_CAMP_FIX  # issue #931: the treants are pulled with the tangler, kill_first opens 11462
+    round2 = name in (DME_CAMP_FIX, DME_LIVE_GROUPS_FIX)  # issue #931; #960 keeps the same rows: the treants are pulled with the tangler, kill_first opens 11462
     if 'ai_dungeon_plan' in T:
         errors.append('the live-fix migration inserts a plan row (the plan test would treat it as the plan)')
     legs = sorted({l for (l, _q) in steps})
@@ -1870,6 +1871,204 @@ def test_dire_maul_east_camp_fix():
     return errors
 
 
+# Issue #960: the live-only Dire Maul East creatures of the 2026-12-06 world DB (spawns-map429.tsv, guid < 20000000).
+# Every one within 20 yd of a plan stand (the move row before a pull) or pull point must be owned by a pull row, and so
+# must every member of its social group (same entry, 10 yd). Ownership is a unit row of that entry on a pull step, on the
+# spawn to 0.001 yd. The groups this migration adds: 52 camp 4290353/54/63, 53 phase lasher 4290846, 54 camp
+# 4290351/52/62, 55 whip lashers 4290610/11/12, 56 satyrs 4290262/269, 57 satyrs 4290263/271; groups 19, 40 and 26
+# take their live members.
+DME_LIVE_GROUP_OWNER = {
+    4290353: '52', 4290354: '52', 4290363: '52',
+    4290846: '53',
+    4290351: '54', 4290352: '54', 4290362: '54',
+    4290610: '55', 4290611: '55', 4290612: '55',
+    4290262: '56', 4290269: '56',
+    4290263: '57', 4290271: '57',
+    4290613: '19', 4290615: '19', 4290617: '19', 4290618: '19', 4290619: '19',
+    4290254: '40',
+    4290266: '26', 4290273: '26',
+}
+
+
+def dme_live_group_owner_errors(T, spawns):
+    """Issue #960's rule: every live-only spawn of map 429 within 20 yd of a pull point or its stand is owned by a pull row,
+    and a social group is flagged as a whole. Returns (errors, flagged guids, {guid: (nearest yd, point key, kind, comment)})."""
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T.get('ai_dungeon_step_unit', (None, []))[1]
+    live = [s for s in spawns if int(s['guid']) < 20000000]
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def key_of(r):
+        return (int(r['entry']), round(float(r['x']), 3), round(float(r['y']), 3), round(float(r['z']), 3))
+
+    points = []
+    pull_keys = {k for k, s in steps.items() if s['kind'] == 'pull'}
+    for k in sorted(pull_keys):
+        row = steps[k]
+        points.append((k, 'pull', pos(row), str(row['comment'])))
+        prev = steps.get((k[0], k[1] - 1))
+        if prev is not None and prev['kind'] == 'move':
+            points.append((k, 'stand', pos(prev), str(prev['comment'])))
+    near = {}
+    for s in live:
+        d, k, kind, comment = min(((math.dist(pos(s), p[2]), p[0], p[1], p[3]) for p in points),
+                                  key=lambda t: t[0])
+        if d <= 20.0:
+            near[s['guid']] = (d, k, kind, comment)
+    # A social group: same entry, 10 yd apart (the live camps stand on one point; the whip lashers 3-6 yd).
+    parent = {s['guid']: s['guid'] for s in live}
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for i, a in enumerate(live):
+        for b in live[i + 1:]:
+            if int(a['entry']) == int(b['entry']) and math.dist(pos(a), pos(b)) <= 10.0:
+                ra, rb = find(a['guid']), find(b['guid'])
+                if ra != rb:
+                    parent[rb] = ra
+    comps = {}
+    for s in live:
+        comps.setdefault(find(s['guid']), []).append(s['guid'])
+    flagged = set(near)
+    for comp in comps.values():
+        if flagged.intersection(comp):
+            flagged.update(comp)
+    have, need = {}, {}
+    for s in live:
+        need[key_of(s)] = need.get(key_of(s), 0) + 1
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) in pull_keys:
+            k = key_of(u)
+            have[k] = have.get(k, 0) + 1
+    errors = []
+    for s in live:
+        if s['guid'] not in flagged:
+            continue
+        k = key_of(s)
+        if have.get(k, 0) >= need[k]:
+            continue
+        own = near.get(s['guid'])
+        if own is None:
+            where = ('a member of its social group stands within 20 yd of a plan stand or pull point, and the group'
+                     ' has no pull row')
+        else:
+            where = f'the nearest plan point is {own[1]} {own[2]} ({own[3]}) {own[0]:.1f} yd off'
+        errors.append(f'live-only {s["entry"]} guid {s["guid"]} at {s["x"]:.1f} {s["y"]:.1f} {s["z"]:.1f}: {where}; '
+                      f'{have.get(k, 0)} pull unit row(s) on its spawn, want {need[k]}')
+    return errors, flagged, near
+
+
+def test_dire_maul_east_live_groups():
+    """TBF #960: the live-only Dire Maul East camps that stood near the plan's stands and pulls are pulled.
+
+    spawns-map429.tsv carries the live-only spawns of the 2026-12-06 world DB (guid < 20000000). The 12-06 camp-fix plan
+    owned none of these: camp 4290353/54/63 stood 5.6 yd from the -100 -352 stand, camp 4290351/52/62 13.6 yd from pull
+    group 15, phase lasher 4290846 8.9 yd from the -55 -350 stand, the whip lashers 4290610-12 on the walk east, the
+    satyr 4290254 12.4 yd from group 40, and the lower-floor satyrs around the leg 1 camps. The 12-08 migration adds
+    stand pulls 52-57 and puts the live members on groups 19, 40 and 26."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_LIVE_GROUPS_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_LIVE_GROUPS_FIX} is gone']
+    errors = test_dire_maul_east_live_fix(DME_LIVE_GROUPS_FIX)
+    T = read_plan(path)
+    steps = {(int(s['leg']), int(s['seq'])): s for s in T['ai_dungeon_step'][1]}
+    units = T['ai_dungeon_step_unit'][1]
+    by_step = {}
+    for u in units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    if len(steps) != 378:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(steps)} step rows, want 378')
+    if len(units) != 304:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(units)} unit rows, want 304')
+    if sum(1 for s in steps.values() if s['kind'] == 'pull') != 97:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {sum(1 for s in steps.values() if s["kind"] == "pull")} pull rows, want 97')
+    spawns, paths_429 = P.read_spawns(429)
+    errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
+    errors += dme_named_guids_exist(path, T, spawns, paths_429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    # The rule on this plan and, as a guard against a vacuous rule, on the camp-fix plan it replaces.
+    owner_errors, flagged, _ = dme_live_group_owner_errors(T, spawns)
+    errors += owner_errors
+    old = read_plan(os.path.join(ROOT, 'sql', 'world', DME_CAMP_FIX))
+    old_errors, _, _ = dme_live_group_owner_errors(old, spawns)
+    for guid in (4290353, 4290351, 4290846, 4290254, 4290262, 4290263):
+        if not any(str(guid) in e for e in old_errors):
+            errors.append(f'the live-group rule does not flag guid {guid} on {DME_CAMP_FIX}: it cannot catch this issue')
+
+    # Every live group this issue names is owned by the row the header says, through a unit row on its spawn.
+    by_guid = {s['guid']: s for s in spawns}
+    live_keys = {}
+    for s in spawns:
+        if int(s['guid']) < 20000000:
+            live_keys.setdefault((int(s['entry']), round(float(s['x']), 3), round(float(s['y']), 3),
+                                  round(float(s['z']), 3)), []).append(s['guid'])
+    owners = {}
+    for u in units:
+        k = (int(u['leg']), int(u['seq']))
+        if k not in steps or steps[k]['kind'] != 'pull':
+            continue
+        for guid in live_keys.get((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3),
+                                   round(float(u['z']), 3)), ()):
+            owners.setdefault(guid, set()).add(str(steps[k]['comment']))
+    for guid, group in DME_LIVE_GROUP_OWNER.items():
+        if guid not in by_guid:
+            errors.append(f'live-only guid {guid} is not in spawns-map429.tsv')
+            continue
+        if not any(re.search(rf'pull group {group}\b', c) for c in owners.get(guid, ())):
+            errors.append(f'live-only guid {guid} ({by_guid[guid]["entry"]}) is not owned by pull group {group}: '
+                          f'{sorted(owners.get(guid, ()))}')
+
+    # The six new stand pulls: flag 8192, a pull-stand move right before, own units inside the radius and 19-45 yd off.
+    for group in (52, 53, 54, 55, 56, 57):
+        rows = [(k, s) for k, s in steps.items() if s['kind'] == 'pull'
+                and re.match(rf'pull group {group}\b', str(s['comment']))]
+        if len(rows) != 1:
+            errors.append(f'pull group {group}: {len(rows)} rows, not one')
+            continue
+        k, pull = rows[0]
+        if int(pull['flags']) & 8192 == 0:
+            errors.append(f'pull group {group} is not a stand pull (flag 8192)')
+        stand = steps.get((k[0], k[1] - 1))
+        if stand is None or stand['kind'] != 'move' or str(stand['comment']) != 'pull stand':
+            errors.append(f'pull group {group} has no pull stand right before it')
+            continue
+        own = by_step.get(k, [])
+        if not own:
+            errors.append(f'pull group {group} has no unit rows')
+            continue
+        nearest = min(math.dist(pos(stand), pos(u)) for u in own)
+        if not 19.0 <= nearest <= 45.0:
+            errors.append(f'pull group {group}: the stand is {nearest:.1f} yd from its nearest unit (want 19-45)')
+        for u in own:
+            if math.dist(pos(pull), pos(u)) > float(pull['radius']):
+                errors.append(f'pull group {group}: unit {u["entry"]} stands outside the pull radius')
+    # The three expanded rows take every live member, and their radius covers it.
+    for leg, comment, radius, entries in ((0, 'pull group 19', 24.0, [13022] * 12),
+                                          (0, 'pull group 40', 13.0, [11457, 13276, 11451, 11451]),
+                                          (1, 'pull group 26', 14.3, [11452, 11453, 11452, 11453, 11452, 11453])):
+        row = next((s for k, s in steps.items() if k[0] == leg
+                    and (str(s['comment']).startswith(comment + ';') or str(s['comment']) == comment)), None)
+        if row is None:
+            errors.append(f'leg {leg} {comment} is gone')
+            continue
+        if float(row['radius']) + 0.001 < radius:
+            errors.append(f'{comment} radius is {row["radius"]}, want at least {radius}')
+        k = (int(row['leg']), int(row['seq']))
+        got = sorted(int(u['entry']) for u in by_step.get(k, []))
+        if got != sorted(entries):
+            errors.append(f'{comment} owns {got}, want {sorted(entries)}')
+    return errors
+
+
 # TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
 BFD_SWIM_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_07_00_tortoisebots_plan_blackfathom_deeps_swim_rows.sql')
 BFD_SWIM_FLAG = 524288
@@ -2229,6 +2428,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_live_groups()
+    print('dire_maul_east live groups:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
