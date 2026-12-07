@@ -2241,23 +2241,20 @@ def dmn_pack_points(units, spawns, paths, leg, seq):
     return pts, sorted(ids)
 
 
-def dmn_clearance_problems(rows, units):
-    """plan_clearance.clearance_errors (the shared check of TBF #1004) over leg 0 of dire_maul_north, no waiver: every walk stays 15 yd
-    and every stand 25 yd from every living pack and patrol lane at its row.
+DMN_CLEARANCE_WAIVE = {
+    # leg 0 seq 1 is pull group 0, the fight at the party's arrival: the plan's start point 293.43 22.68 is the instance's entry and the
+    # group's own pack stands 12 yd from it, so the corridor Brute's loop 801972290 (9.8 yd from the entry) cannot be kept off it; the
+    # floor holds the walk where it is
+    (0, 1, 'lane', 801972290): (9.5, 'the arrival fight at the instance entry, 9.8 yd from the corridor Brute loop'),
+}
 
-    The census lists 16 more spawns (guids 20136150-20136166, entries 11441/11444/13036) on the four positions of pull group 0, one
-    per entry per position: alternates of the same spawn point, of which the plan's unit rows hold the one the census saw. They are
-    left out of the check as their position's twin (a spawn no unit row owns, within 0.6 yd of a unit row of the plan); counted
-    as living packs they would put group 0 (pulled first) 2-13 yd from the walk to the entrance stand for the whole plan."""
-    spawns, paths = P.read_spawns(429)
-    owner, _ = PC.owners_of(units, [s for s in spawns if s['guid'] < PC.POOL_GUID])
-    spots = [(float(u['x']), float(u['y'])) for u in units]
-    keep = [s for s in spawns if s['guid'] in owner or not any(math.hypot(s['x'] - x, s['y'] - y) <= PC.OWN_TOL_YD for x, y in spots)]
-    dropped = sorted(s['guid'] for s in spawns if s not in keep)
-    problems = []
-    if [g for g in dropped if not 20136150 <= g <= 20136166]:
-        problems.append(f'spawns left out as twins of a unit row position are not the group 0 alternates: {dropped}')
-    return problems + PC.clearance_errors(rows, units, 429, scope=lambda q: q[0] == 0, spawn_data=(keep, paths))
+
+def dmn_clearance_problems(rows, units):
+    """plan_clearance.clearance_errors (the shared check, TBF #1026) over leg 0 of dire_maul_north: every walk (a plain pull's walk
+    into the pack too) stays 10 yd, every rest and every stand 25 yd from every living pack and patrol lane at its row, except one
+    waiver with a floor (DMN_CLEARANCE_WAIVE). `ahead=0`: no walk is let off a lane or pack that a later row pulls (the corridor
+    Brute's pull is seq 3; a plain pull of group 1 before it walked 7.0 yd from its loop)."""
+    return PC.clearance_errors(rows, units, 429, scope=lambda q: q[0] == 0, ahead=0, waive=DMN_CLEARANCE_WAIVE)
 
 
 def dmn_opening_problems(rows, units):
@@ -2383,10 +2380,11 @@ def dmn_opening_problems(rows, units):
         return errors + [f'leg 0 has {len(g6)} pull rows at 310.69 -12.72 (pull group 6), not one']
     seq6, row6 = g6[0]
     # the corridor Brute 20197229 (leg 1's old pull group 18: it and two Mastiffs walk the loop 801972290 over the entrance rests) is the
-    # third pull, a stand pull from the entrance stand BEFORE the first rest; pull group 6 is the fourth
+    # second pull (after the arrival group 0, before pull group 1 that stands on its lane), a stand pull from the entrance stand BEFORE
+    # the first rest; pull group 6 is the fourth
     brutes = [(seq, r) for seq, r in pulls if math.dist((float(r['x']), float(r['y'])), DMN_BRUTE_C) < 0.1]
-    if len(brutes) != 1 or [seq for seq, _ in pulls].index(brutes[0][0]) != 2:
-        errors.append('leg 0 pull number 3 is not the one pull row on the corridor Brute\'s loop node 300.498 10.813 (20197229)')
+    if len(brutes) != 1 or [seq for seq, _ in pulls].index(brutes[0][0]) != 1:
+        errors.append('leg 0 pull number 2 is not the one pull row on the corridor Brute\'s loop node 300.498 10.813 (20197229)')
         seq_brute = -1
     else:
         seq_brute = brutes[0][0]
@@ -2399,7 +2397,7 @@ def dmn_opening_problems(rows, units):
             errors.append('the unit rows of the corridor Brute pull are not the formation of the loop 801972290')
     if [seq for seq, _ in pulls].index(seq6) != 3:
         errors.append(f'pull group 6 is leg 0 pull number {[s for s, _ in pulls].index(seq6) + 1}, not the fourth '
-                      '(after the two start groups and the corridor Brute): it joins the opening and holds the wipe-return points')
+                      '(after group 0, the corridor Brute and group 1): it joins the opening and holds the wipe-return points')
     if int(row6['flags']) & DMN_STAND_PULL == 0:
         errors.append('pull group 6 is not a stand pull (flag 8192)')
     stand = rows.get((0, seq6 - 1))

@@ -8,7 +8,7 @@
 # Planner.PathTo: all complete, the path ending within the row's off_yd of its point. Regenerate it after any change to a move row.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	293.43	22.677	-3.833	0.27	-3.56
-0	3	move	303.5	11.5	-3.7	0.00	-3.70
+0	2	move	303.5	11.5	-3.7	0.00	-3.70
 0	6	move	303.5	11.5	-3.7	0.00	-3.70
 0	8	move	319.73	10.93	-8.64	0.07	-8.57
 0	10	move	326.5	9.5	-13.1	0.00	-13.10

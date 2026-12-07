@@ -17,7 +17,7 @@
 --   corridor x 300-311 and the corridor east along y 107-121 and back) was in no plan pull: its loop passes 3 yd from the stand
 --   303.5 11.5 and over the rests, so it walked into the party at the stand or at a rest. Its formation (the Brute and the Mastiffs
 --   20199600 and 20199602) is leg 1's pull group 18 (seq 36); it is pulled in leg 0 now (unit rows move with it, leg 1 is renumbered
---   37.. -> 36..), the third pull, a stand pull from the entrance stand BEFORE the first rest, its row centre on its loop node 300.5
+--   37.. -> 36..), the second pull (right after the arrival group 0, before group 1, whose plain pull walked 7 yd from its loop), a stand pull from the entrance stand BEFORE the first rest, its row centre on its loop node 300.5
 --   10.8, so no rest lies on its lane and the party meets it standing at the stand, full. The stand cannot leave its loop (the loop is
 --   the corridor, the only lane from the entrance to the ramp). Its row carries param 22: the default clearance of 40 yd would hold the
 --   pull while pull group 6's Brute stood 25.6 yd from the party at its loop's end.
@@ -28,7 +28,7 @@
 --   census spawns (20136150-20136166, entries 11441/11444/13036) that are alternates on the four positions of pull group 0.
 -- * Step 20 (1-based; leg 0 seq 19, pull group 6: the Gordok Brute 11441 at 310.7 -12.7, the end of its patrol loop 801348020
 --   along the entrance corridor, y -64..-13) joined the opening and held every wipe-return point ("wipe return refused:
---   every recent point is held by hostiles (the pack of step 20)"). It is now the fourth pull (after groups 0 and 1 and the corridor Brute), a stand pull
+--   every recent point is held by hostiles (the pack of step 20)"). It is now the fourth pull (after group 0, the corridor Brute and group 1), a stand pull
 --   from 303.5 11.5 (25.5 yd from the loop's end 311.0 -12.9, inside the ranged shot, outside aggro; a rest to full first),
 --   before anything leaves the entrance.
 -- * Step 45 (343.7 13.1 -15.4, the foot of the north ramp for pull group 16, now used for pull group 17) was 6.1 yd above the mesh
@@ -45,9 +45,9 @@ DELETE FROM `ai_dungeon_step` WHERE `plan` = 'dire_maul_north' AND `leg` = 1;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('dire_maul_north', 0, 0, 'move', 0, 293.430, 22.677, -3.833, 0.000, 0, 0, 0, 0, '', 'to'),
 ('dire_maul_north', 0, 1, 'pull', 0, 290.410, 34.900, -3.500, 13.600, 0, 0, 0, 0, '11441,11444,13036', 'pull group 0'),
-('dire_maul_north', 0, 2, 'pull', 0, 301.620, 48.940, -3.890, 5.000, 0, 0, 0, 0, '11441', 'pull group 1'),
-('dire_maul_north', 0, 3, 'move', 0, 303.500, 11.500, -3.700, 0.000, 0, 0, 0, 0, '', 'pull stand'),
-('dire_maul_north', 0, 4, 'pull', 0, 300.498, 10.813, -3.886, 5.000, 0, 22, 8192, 0, '11441,13036', 'pull group 18 of leg 1 (Brute 20197229 and two Mastiffs, they walk the entrance corridor); stand pull on its loop'),
+('dire_maul_north', 0, 2, 'move', 0, 303.500, 11.500, -3.700, 0.000, 0, 0, 0, 0, '', 'pull stand'),
+('dire_maul_north', 0, 3, 'pull', 0, 300.498, 10.813, -3.886, 5.000, 0, 22, 8192, 0, '11441,13036', 'pull group 18 of leg 1 (Brute 20197229 and two Mastiffs, they walk the entrance corridor); stand pull on its loop'),
+('dire_maul_north', 0, 4, 'pull', 0, 301.620, 48.940, -3.890, 5.000, 0, 0, 0, 0, '11441', 'pull group 1'),
 ('dire_maul_north', 0, 5, 'rest', 0, 303.500, 11.500, -3.700, 0.000, 0, 0, 1048576, 0, '', 'rest to the full lines before the pull (no fight forward past the stand)'),
 ('dire_maul_north', 0, 6, 'move', 0, 303.500, 11.500, -3.700, 0.000, 0, 0, 0, 0, '', 'pull stand'),
 ('dire_maul_north', 0, 7, 'pull', 0, 310.690, -12.720, -3.800, 5.000, 0, 0, 8192, 0, '11441', 'pull group 6; stand pull'),
@@ -164,11 +164,11 @@ INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `
 ('dire_maul_north', 0, 1, 1, 11444, 290.000, 43.937, -3.846, 'pack', ''),
 ('dire_maul_north', 0, 1, 2, 11444, 278.290, 32.931, -2.463, 'pack', ''),
 ('dire_maul_north', 0, 1, 3, 13036, 299.916, 40.065, -3.873, 'pack', ''),
-('dire_maul_north', 0, 2, 0, 11441, 301.618, 48.944, -3.885, 'pack', ''),
-('dire_maul_north', 0, 2, 1, 11441, 299.916, 40.065, -3.873, 'patrol', ''),
-('dire_maul_north', 0, 4, 0, 11441, 352.169, 121.339, -3.887, 'pack', ''),
-('dire_maul_north', 0, 4, 1, 13036, 351.950, 117.669, -3.887, 'pack', ''),
-('dire_maul_north', 0, 4, 2, 13036, 348.331, 119.459, -3.887, 'pack', ''),
+('dire_maul_north', 0, 3, 0, 11441, 352.169, 121.339, -3.887, 'pack', ''),
+('dire_maul_north', 0, 3, 1, 13036, 351.950, 117.669, -3.887, 'pack', ''),
+('dire_maul_north', 0, 3, 2, 13036, 348.331, 119.459, -3.887, 'pack', ''),
+('dire_maul_north', 0, 4, 0, 11441, 301.618, 48.944, -3.885, 'pack', ''),
+('dire_maul_north', 0, 4, 1, 11441, 299.916, 40.065, -3.873, 'patrol', ''),
 ('dire_maul_north', 0, 7, 0, 11441, 310.688, -12.719, -3.801, 'pack', ''),
 ('dire_maul_north', 0, 11, 0, 13036, 371.896, -38.105, -24.884, 'pack', ''),
 ('dire_maul_north', 0, 11, 1, 13036, 371.063, -40.397, -24.986, 'pack', ''),

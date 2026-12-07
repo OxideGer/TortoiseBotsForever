@@ -183,7 +183,7 @@ one point of leg 4. The run's step numbers in a pause line are the 1-based index
 group 6: the Gordok Brute 11441 (guid 20134802) that walks the patrol loop 801348020 down the entrance corridor (x 293-311, y -64
 to -13, z -3.9). It stood at the loop's end, 24-25 yd from the walk's first hop, joined the opening fights (the hunter and the
 rogue fought it on arrival) and held every point the full-wipe return could land on, so the return was refused. It is now the
-third pull, a stand pull (flag 8192) from 303.5 11.5 -3.7 after a rest to full: 25.5 yd from the loop's end, inside a ranged pull's
+fourth pull (after group 0, the corridor Brute and group 1), a stand pull (flag 8192) from 303.5 11.5 -3.7 after a rest to full: 25.5 yd from the loop's end, inside a ranged pull's
 shot and outside the aggro ring, before anything leaves the entrance. The deaths of steps 4 and 5 came from the opening walk
 itself: it went down the north ramp and along the hall floor (z -25) to the east ramp, 6.5 yd from pull group 16's Mage-Lord, 6.9
 yd from pull group 18's Mastiff, 19.5 yd from Guard Mol'dar and across the loops of the two Mastiff packs of pull groups 3 and 10
@@ -201,9 +201,12 @@ two consecutive move rows a complete walk). Considered and not done: the upper f
 the entrance corridor north and east along y 107-121) runs through leg 1's packs (two Mastiffs 0.1-1.9 yd from the walk at 348 119,
 three at 390-396 103-109). The entrance corridor's long-loop Brute 20197229 (loop 801972290, 32 nodes: the whole corridor, over the stand and the rests) is
 not left to wander: its formation (it and the Mastiffs 20199600 and 20199602, leg 1's old pull group 18, leg 1 renumbered) is the
-third pull of leg 0, a stand pull from the entrance stand before the first rest (the stand cannot leave a loop that is the only lane;
+second pull of leg 0 (after the arrival group 0, before group 1), a stand pull from the entrance stand before the first rest (the stand cannot leave a loop that is the only lane;
 param 22, since the default 40 yd clearance would hold it while pull group 6's Brute stands 25.6 yd away at its loop's end), and pull
-group 6 is the fourth. Not changed: pull group 17 at the end is still a plain pull (the run did not reach it) and legs 1-4 are unrun. Pull group 16 stays after the Mastiff packs: it stands 4-9 yd off their lane, and every stand within its shot is under 20 yd from a loop,
+group 6 is the fourth. Known limit: the two Mastiff stand pulls (leg 0 seq 11 and 14) shoot from the ramp 326.5 9.5 -13.1, 28.0 and 28.7 yd (3D) from the
+closest points of their lanes, and the run's in-shot range is the lead's ranged opener less 1.5 yd; a lead with no ranged opener, a shorter one or
+no sight to the lane falls back to the plain pull's walk into the hall. No plan row can forbid that walk yet (a per-row stand-pull
+no-walk flag is proposed on #1010). Not changed: pull group 17 at the end is still a plain pull (the run did not reach it) and legs 1-4 are unrun. Pull group 16 stays after the Mastiff packs: it stands 4-9 yd off their lane, and every stand within its shot is under 20 yd from a loop,
 so its stand (337.0 10.93 -19.4) is used once both loops have no patroller. The plan test is
 `test_dire_maul_north_live_fix`, which also runs forever/tools/plan_clearance.py (the shared walk/stand clearance check) over leg 0
 with no waiver (the 16 alternate spawns on group 0's positions left out as twins).
