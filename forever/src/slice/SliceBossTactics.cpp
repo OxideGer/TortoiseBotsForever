@@ -2240,13 +2240,14 @@ Player* NearestGroupMember(PlayerbotAI* ai,Player* bot,float& ydOut)
     float bestYd=0.0f;
     Group* group=bot?bot->GetGroup():nullptr;
     if (!group) { ydOut=0.0f;return nullptr; }
-    // The spacing is kept from the other members of the row's join set (BossSpreadJoins), not from a healer on its own
-    // seat when the row leaves the healers out.
+    // Mover eligibility is separate from proximity: with_healers rows (Naxx) avoid every living party member,
+    // including melee/tanks that never move to spread. Default AQ rows retain their ranged-only neighbor set
+    // so a healer on its own seat does not pull ranged bots off their spacing.
     bool const healersJoin=BossSpreadHealersJoin(ai,bot);
     for (Player* member:LiveGroupMembers(group))
     {
         if (!member || member==bot || !member->IsAlive() || member->GetMapId()!=bot->GetMapId() ||
-            !BossSpreadJoins(ai->IsRanged(member),PlayerbotAI::IsHeal(member),healersJoin,PlayerbotAI::IsTank(member))) continue;
+            (!healersJoin && !BossSpreadJoins(ai->IsRanged(member),PlayerbotAI::IsHeal(member),false,PlayerbotAI::IsTank(member)))) continue;
         float const yd=bot->GetDistance2d(member);
         if (!best || yd<bestYd) { best=member;bestYd=yd; }
     }
