@@ -244,6 +244,89 @@ class Round4(unittest.TestCase):
         self.assertTrue(any('stand' in e and '20.0 yd' in e for e in errs), errs)
 
 
+class CodexRound(unittest.TestCase):
+    def test_sloped_walk_is_clipped_not_dropped(self):
+        spawns = [dict(guid=1, entry=101, x=10.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): row('move', 10.0, 0.0, z=10.0)}
+        steps[(0, 0)]['z'] = 0.0
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}))
+        self.assertTrue(errs and '2.0 yd' in errs[0], errs)   # at x=8 (z=8) the walk is within 8 yd in height and 2 yd away in XY
+        # a lane crossed on a ramp: height-feasible part only
+        lane = {7: [(5.0, -20.0, 0.0), (5.0, 20.0, 0.0)]}
+        sp = [dict(guid=3, entry=103, x=5.0, y=-20.0, z=0.0, move=1, path=7)]
+        errs, warns = PC.clearance(steps, [], 0, spawn_data=(sp, lane), unpulled_lanes=True)
+        self.assertTrue(any('lane 7' in e for e in errs), errs)
+        high = {(0, 0): row('move', 0.0, 0.0, z=30.0), (0, 1): row('move', 10.0, 0.0, z=40.0)}
+        self.assertEqual(PC.clearance(high, [], 0, spawn_data=(sp, lane), unpulled_lanes=True)[0], [])   # 30+ yd above: another floor
+
+    def test_ownership_is_3d_whatever_the_spawn_order(self):
+        low = dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)
+        up = dict(guid=2, entry=101, x=0.0, y=0.0, z=20.0, move=0, path=0)
+        for spawns in ([low, up], [up, low]):
+            owner, _ = PC.owners_of([unit(3, 0, 101, 0.0, 0.0, z=20.0)], spawns)
+            self.assertEqual(owner, {2: (0, 3)}, spawns)
+
+    def test_patrol_near_the_fight_is_a_joiner(self):
+        # a stand pull 40 yd from the party; an unrelated living patrol passes 10 yd from the target
+        lane = {7: [(100.0, 10.0, 0.0), (140.0, 10.0, 0.0)]}
+        spawns = [dict(guid=1, entry=101, x=100.0, y=0.0, z=0.0, move=0, path=0), dict(guid=3, entry=103, x=100.0, y=10.0, z=0.0, move=1, path=7)]
+        steps = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 0.0, 8192), (0, 5): row('pull', 300.0, 300.0)}
+        units = [unit(1, 0, 101, 100.0, 0.0), unit(5, 0, 103, 120.0, 10.0)]
+        errs, warns = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
+        self.assertTrue(any('seq 1 pull' in e and 'lane 7' in e and 'joins' in e for e in errs), errs)
+        # the lane's own patroller pulled by this row (the last on it): exempt
+        units = [unit(1, 0, 101, 100.0, 0.0), unit(1, 1, 103, 100.0, 10.0)]
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
+        self.assertFalse([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e], errs)
+        # a second living patroller on the same path keeps the coverage
+        spawns.append(dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=1, path=7))
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
+        self.assertTrue([e for e in errs + _ if 'lane 7' in e and 'seq 1 pull' in e], errs)
+
+
+class Scope(unittest.TestCase):
+    def test_scope_rows(self):
+        sc = PC.scope_rows(0, (2, 40, 73))
+        self.assertTrue(sc((0, 5)) and sc((0, 999)) and sc((2, 40)) and sc((2, 73)))
+        self.assertFalse(sc((2, 39)) or sc((2, 74)) or sc((1, 50)))
+        spawns = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', -50.0, 5.0), (0, 1): row('move', 50.0, 5.0), (1, 0): row('move', -50.0, 5.0), (1, 1): row('move', 50.0, 5.0)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}), scope=PC.scope_rows(1))
+        self.assertTrue(errs and all(e.startswith('leg 1 ') for e in errs), errs)
+
+    def test_pins_file_and_unused_pins(self):
+        import tempfile
+        spawns = [dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0), dict(guid=9, entry=109, x=900.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', -50.0, 5.0), (0, 1): row('move', 50.0, 5.0)}
+        with tempfile.NamedTemporaryFile('w', suffix='.tsv', delete=False) as f:
+            f.write('# comment\nleg\tseq\tkind\tid\tfloor_yd\tclass\treason\n0\t1\tpack\t1\t4.0\tdeferred\tpulled later\n'
+                    '0\t1\tpack\t9\t1.0\tdeferred\tno finding needs this\n')
+        pins = PC.load_pins(f.name)
+        os.unlink(f.name)
+        self.assertEqual(pins[(0, 1, 'pack', 1)], (4.0, 'pulled later'))
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=(spawns, {}), waive=pins)
+        self.assertEqual(errs, [])                                      # 5 yd pass held by the 4 yd floor
+        pins[(0, 1, 'pack', 1)] = (6.0, 'floor over the distance')
+        self.assertTrue(PC.clearance(steps, [], 0, spawn_data=(spawns, {}), waive=pins)[0])   # a pin holds only down to its floor
+        pins[(0, 1, 'pack', 1)] = (4.0, 'pulled later')
+        self.assertEqual(PC.unused_pins(pins, steps, [], 0, spawn_data=(spawns, {})), [(0, 1, 'pack', 9)])
+
+    def test_pins_file_needs_a_reason(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', suffix='.tsv', delete=False) as f:
+            f.write('0\t1\tpack\t1\t4.0\tdeferred\t\n')
+        self.assertRaises(ValueError, PC.load_pins, f.name)
+        os.unlink(f.name)
+
+    def test_joiner_pin(self):
+        spawns = [dict(guid=1, entry=101, x=100.0, y=0.0, z=0.0, move=0, path=0), dict(guid=2, entry=102, x=100.0, y=14.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 0.0)}
+        units = [unit(1, 0, 101, 100.0, 0.0)]
+        self.assertTrue(PC.clearance(steps, units, 0, spawn_data=(spawns, {}))[0])
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, {}), waive={(0, 1, 'join', 2): (10.0, 'accepted')})
+        self.assertFalse([e for e in errs if 'joins' in e], errs)
+
+
 def _plan_rows(name):
     """(steps, units, map) of one committed plan migration, by file name (pinned: later rounds change the shipped rows)."""
     import test_plan_rows_forever as T
@@ -268,7 +351,7 @@ class RealCatches(unittest.TestCase):
     def test_dire_maul_north_loop_lane(self):
         steps, units, mp = _plan_rows('2026_11_23_14_tortoisebots_plan_dire_maul_north.sql')
         errs, warns = PC.clearance(steps, units, mp)
-        near = [e for e in errs + warns if 'lane 801972290' in e and float(e.split(': ')[1].split(' ')[0]) < 3.0]
+        near = [e for e in errs + warns if 'lane 801972290' in e and float(__import__('re').search(r'(\d+\.\d) yd', e).group(1)) < 3.0]
         self.assertTrue(near, 'the patrol loop 801972290 (a rest 2.7 yd from it was a real HIGH) is no longer found')
 
 

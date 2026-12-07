@@ -31,9 +31,19 @@ Rules, per row inside `scope`:
     no stand): the point must stay `stand_yd` (25, an error) from every living unit and lane except the pull's own;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull row): a living unit the row does not own within `join_error_yd` (16.5, 3D) of the pull's own units is an
-    ERROR on that row (it joins the fight), within `join_warn_yd` (25) a WARNING.
-`waive` maps (leg, seq, 'pack' or 'lane', spawn guid or path id) to (floor_yd, reason): the finding is accepted while the distance
+    ERROR on that row (it joins the fight), within `join_warn_yd` (25) a WARNING. A living patrol lane counts the same (waive kind
+    `join`, id the path id); the lane of a patroller the row pulls last is exempt, a lane with another living patroller is not;
+    an unpulled lane is a warning only;
+  * heights: a sloped walk is clipped to the part within `dz` (8) of the unit or lane (not judged at its closest XY point alone),
+    and a unit row owns a spawn only on its own floor (3D);
+`waive` maps (leg, seq, 'pack', 'lane' or 'join', spawn guid or path id) to (floor_yd, reason) (`load_pins` reads it from a per-plan pins file): the finding is accepted while the distance
 stays at `floor_yd` or more (a waiver is a recorded exception with a floor, never a blank cheque).
+
+HOW A PLAN PR USES IT. The helper reports RISK, not proven wipes: on the plans proven clean live it still reports hundreds of
+errors (Deadmines 309), so it is NOT a whole-plan gate. A plan PR runs it on the legs and rows it CHANGES
+(`scope=scope_rows(2, (3, 10, 40))`); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a
+reason each; `unused_pins` lists pins no finding needs); warnings are printed (`print_warnings`) and read, not enforced; untouched
+legs and untouched plans are not required to pass.
 
 Tests: test_plan_clearance.py holds synthetic rules and two real catches on the committed rows (stratholme_live round 1: road packs
 3.7-7.1 yd and lanes 6.4-8.5 yd off the approach; the dire_maul_north patrol loop 801972290).
@@ -60,25 +70,74 @@ def _seg_point(p, a, b):
     return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy), a[2] + (b[2] - a[2]) * t
 
 
+def _t_range(za, zb, z, dz):
+    """The part [lo, hi] of t in [0, 1] where the segment's z (za -> zb) is within `dz` of `z` (None when it never is)."""
+    if za == zb:
+        return (0.0, 1.0) if abs(za - z) <= dz else None
+    t0, t1 = sorted(((z - dz - za) / (zb - za), (z + dz - za) / (zb - za)))
+    lo, hi = max(0.0, t0), min(1.0, t1)
+    return (lo, hi) if lo <= hi else None
+
+
+def _seg_point_z(p, a, b, dz):
+    """Smallest 2D distance from point p to the part of segment a-b that is within `dz` in height of p (1e9 when none): the sloped
+    walk is clipped to its height-feasible part, not judged at its closest XY point alone."""
+    rng = _t_range(a[2], b[2], p[2], dz)
+    if rng is None:
+        return 1e9
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ln = dx * dx + dy * dy
+    t = 0.0 if ln == 0 else ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ln
+    t = max(rng[0], min(rng[1], t))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
 def _cross(o, a, b):
     return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
 
 
-def _seg_seg(a, b, c, d, dz):
-    """Smallest 2D distance between segments a-b and c-d at a point pair whose z differ by at most `dz` (1e9 when none)."""
-    best = 1e9
-    for p, q0, q1, flip in ((a, c, d, False), (b, c, d, False), (c, a, b, True), (d, a, b, True)):
+def _seg_seg(a, b, c, d, dz, cutoff=1e9):
+    """Smallest 2D distance between segments a-b and c-d at a point pair whose heights differ by at most `dz` (1e9 when none, or when
+    it is `cutoff` or more). The 2D closest pair is used when it is height-feasible, else the height-feasible minimum is searched."""
+    cands = []
+    for p, q0, q1 in ((a, c, d), (b, c, d), (c, a, b), (d, a, b)):
         dist, z = _seg_point(p, q0, q1)
-        if dist < best and abs(p[2] - z) <= dz:
-            best = dist
+        cands.append((dist, p[2], z))
     d1, d2, d3, d4 = _cross(c, d, a), _cross(c, d, b), _cross(a, b, c), _cross(a, b, d)
-    if d1 * d2 < 0 and d3 * d4 < 0:   # the segments cross: distance 0 at the crossing, if on one storey
+    if d1 * d2 < 0 and d3 * d4 < 0:   # the segments cross
         t = d3 / (d3 - d4)
         u = d1 / (d1 - d2)
-        za, zc = a[2] + (b[2] - a[2]) * u, c[2] + (d[2] - c[2]) * t
-        if abs(za - zc) <= dz:
-            best = 0.0
-    return best
+        cands.append((0.0, a[2] + (b[2] - a[2]) * u, c[2] + (d[2] - c[2]) * t))
+    best2d = min(x[0] for x in cands)
+    if best2d >= cutoff:
+        return 1e9
+    if any(x[0] <= best2d + 1e-9 and abs(x[1] - x[2]) <= dz for x in cands):
+        return best2d
+
+    def g(t):   # the closest feasible point of c-d to the point at t on a-b: (distance, feasible)
+        p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+        rng = _t_range(c[2], d[2], p[2], dz)
+        if rng is None:
+            return 1e9
+        dx, dy = d[0] - c[0], d[1] - c[1]
+        ln = dx * dx + dy * dy
+        u = 0.0 if ln == 0 else ((p[0] - c[0]) * dx + (p[1] - c[1]) * dy) / ln
+        u = max(rng[0], min(rng[1], u))
+        return math.hypot(p[0] - c[0] - u * dx, p[1] - c[1] - u * dy)
+    n = 64
+    vals = [g(i / n) for i in range(n + 1)]
+    i = min(range(n + 1), key=vals.__getitem__)
+    if vals[i] >= 1e9:
+        return 1e9
+    lo, hi = max(0.0, (i - 1) / n), min(1.0, (i + 1) / n)
+    for _ in range(40):   # the minimum over the feasible t is convex: ternary search around the best grid point
+        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        if g(m1) <= g(m2):
+            hi = m2
+        else:
+            lo = m1
+    best = min(vals[i], g((lo + hi) / 2))
+    return best if best < cutoff else 1e9
 
 
 def _segments(poly, closed=False):
@@ -101,18 +160,21 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
     for u in sorted(units, key=lambda u: (int(u['leg']), int(u['seq']), int(u['idx']))):
         ux, uy = float(u['x']), float(u['y'])
         best = None
+        uz = float(u['z'])
         for s in by_entry.get(int(u['entry']), ()):
-            d = math.hypot(s['x'] - ux, s['y'] - uy)
-            if d <= OWN_TOL_YD and (best is None or d < best[0]):
+            d = math.dist((s['x'], s['y'], s['z']), (ux, uy, uz))   # exact ownership is 3D: stacked floors are different spawns
+            if math.hypot(s['x'] - ux, s['y'] - uy) <= OWN_TOL_YD and abs(s['z'] - uz) <= 8.0 and (best is None or d < best[0]):
                 best = (d, s['guid'])
         if best is None and roam_yd > 0:
             for s in by_entry.get(int(u['entry']), ()):
                 if not s['move']:
                     continue
                 if s['path'] in lane_cache:
-                    d = min(_seg_point((ux, uy), a, b)[0] for a, b in lane_cache[s['path']])
-                else:
+                    d = min(_seg_point_z((ux, uy, uz), a, b, 8.0) for a, b in lane_cache[s['path']])
+                elif abs(s['z'] - uz) <= 8.0:
                     d = math.hypot(s['x'] - ux, s['y'] - uy)
+                else:
+                    continue
                 if d <= roam_yd:
                     rank = (s['guid'] in owner, d)
                     if best is None or rank < best[0]:
@@ -129,12 +191,12 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
 def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
               dz=8.0, spawn_data=None, walk_lane_yd=None, walk_lane_error_yd=None, stand_lane_yd=None, roam_yd=15.0,
               unpulled_lanes=False, rest_yd=None, rest_error_yd=None, pull_walk_yd=None, pull_walk_error_yd=None,
-              join_error_yd=16.5, join_warn_yd=25.0):
+              join_error_yd=16.5, join_warn_yd=25.0, used_pins=None):
     """(errors, warnings): lists of strings, see the module text. A walk or rest closer than `walk_error_yd` (10) to a living unit
     or lane is an error, closer than `walk_yd` (15) a warning (`walk_lane_*`, `rest_*`, `pull_walk_*` set other distances); a stand
     closer than `stand_yd` (25) is an error. A joiner (a living unit the pull row does not own) within `join_error_yd` (16.5, 3D) of a
     pull's own units is an error on that row, within `join_warn_yd` (25) a warning. A lane no row pulls is only ever a WARNING unless
-    `unpulled_lanes=True`: print them with `print_warnings`."""
+    `unpulled_lanes=True`: print them with `print_warnings`. `used_pins` (a set, optional) receives the key of every waiver a finding needed."""
     walk_lane_yd = walk_yd if walk_lane_yd is None else walk_lane_yd
     walk_lane_error_yd = walk_error_yd if walk_lane_error_yd is None else walk_lane_error_yd
     stand_lane_yd = stand_yd if stand_lane_yd is None else stand_lane_yd
@@ -171,7 +233,9 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         # a spawn pulled by row `o` is alive for every row before it (its own row holds it as the pull's own unit); no owner: always alive
         return o is None or o > q
 
-    def report(q, what, kind, best, err_limit, warn_limit, ident, floor, force_warning=False):
+    def report(q, what, kind, best, err_limit, warn_limit, ident, floor, force_warning=False, key=None):
+        if used_pins is not None and key in waive and best < warn_limit:
+            used_pins.add(key)
         if best < err_limit and (floor is None or best < floor):
             target, want = (warnings if force_warning else errors), err_limit
         elif best < warn_limit and (floor is None or best < floor):
@@ -195,11 +259,10 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                 continue
             best = 1e9
             for a, b in segs:
-                d, z = _seg_point((s['x'], s['y']), a, b)
-                if d < best and abs(z - s['z']) <= dz:
-                    best = d
+                best = min(best, _seg_point_z((s['x'], s['y'], s['z']), a, b, dz))
             best = max(0.0, best - s.get('wander', 0.0))   # a wanderer roams `wander` yd off its spawn
-            report(q, what, '', best, pe, pw, f"{s['entry']} {s['guid']}", waive.get((q[0], q[1], 'pack', s['guid']), (None,))[0])
+            report(q, what, '', best, pe, pw, f"{s['entry']} {s['guid']}", waive.get((q[0], q[1], 'pack', s['guid']), (None,))[0],
+                   key=(q[0], q[1], 'pack', s['guid']))
         for pid, lsegs in lane_segs.items():
             if pid in skip_lanes or not alive(lane_end.get(pid), q):
                 continue
@@ -210,11 +273,12 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
             best = 1e9
             for a, b in segs:
                 for c, d in lsegs:
-                    v = _seg_seg(a, b, c, d, dz)
+                    v = _seg_seg(a, b, c, d, dz, lw)
                     if v < best:
                         best = v
             unpulled = lane_end.get(pid) is None and not unpulled_lanes
-            report(q, what, 'lane ', best, le, lw, str(pid), waive.get((q[0], q[1], 'lane', pid), (None,))[0], force_warning=unpulled)
+            report(q, what, 'lane ', best, le, lw, str(pid), waive.get((q[0], q[1], 'lane', pid), (None,))[0], force_warning=unpulled,
+                   key=(q[0], q[1], 'lane', pid))
 
     def walk_poly(q, pos, here):
         hop = [tuple(map(float, p)) for p in hops.get(q) or ()]
@@ -289,16 +353,69 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                         continue
                     d = min((math.dist((s['x'], s['y'], s['z']), p) for p in base), default=1e9)
                     d = max(0.0, d - s.get('wander', 0.0))
-                    fl = waive.get((q[0], q[1], 'pack', s['guid']), (None,))[0]
+                    jkey = (q[0], q[1], 'join', s['guid'])
+                    fl = waive.get(jkey, (None,))[0]
+                    if used_pins is not None and jkey in waive and d < join_warn_yd:
+                        used_pins.add(jkey)
                     if d < join_error_yd and (fl is None or d < fl):
                         errors.append(f"leg {q[0]} seq {q[1]} pull: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
                                       f"and joins the fight (want {join_error_yd:g} or more)")
                     elif d < join_warn_yd and (fl is None or d < fl):
                         warnings.append(f"leg {q[0]} seq {q[1]} pull: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
                                         f"and may join the fight (want {join_warn_yd:g} or more)")
+                # a living patrol lane near the pull's own units: its patroller joins the fight (the walk and stand rules measure from
+                # the party). Only the lane of a patroller this row pulls LAST is exempt: another living patroller on it still counts.
+                for pid, lsegs in lane_segs.items():
+                    if (pid in own_lanes and lane_end.get(pid) == q) or not alive(lane_end.get(pid), q):
+                        continue
+                    d = min((_seg_point_z(p, c, e, dz) for p in base for c, e in lsegs), default=1e9)
+                    jkey = (q[0], q[1], 'join', pid)
+                    fl = waive.get(jkey, (None,))[0]
+                    if used_pins is not None and jkey in waive and d < join_warn_yd:
+                        used_pins.add(jkey)
+                    unpulled = lane_end.get(pid) is None and not unpulled_lanes
+                    if d < join_error_yd and (fl is None or d < fl) and not unpulled:
+                        errors.append(f"leg {q[0]} seq {q[1]} pull: the living lane {pid} passes {d:.1f} yd from the pull's own units "
+                                      f"and its patroller joins the fight (want {join_error_yd:g} or more)")
+                    elif d < join_warn_yd and (fl is None or d < fl):
+                        warnings.append(f"leg {q[0]} seq {q[1]} pull: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
+                                        f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
             if not int(r['flags']) & STAND_PULL_FLAG:
                 pos = here
     return errors, warnings
+
+
+def scope_rows(*ranges):
+    """A `scope` that limits the check to the rows a plan PR changes: each range is a leg (`2`) or `(leg, first_seq, last_seq)`,
+    e.g. `scope=scope_rows(0, (2, 40, 73))` is all of leg 0 and seq 40-73 of leg 2."""
+    spans = [(r, 0, 10 ** 9) if isinstance(r, int) else (r[0], r[1], r[2]) for r in ranges]
+    return lambda q: any(leg == q[0] and lo <= q[1] <= hi for leg, lo, hi in spans)
+
+
+def load_pins(path):
+    """The `waive` dict of a per-plan pins file (the format Dire Maul West uses): lines starting with `#` are comments, the header
+    line is `leg seq kind id floor_yd class reason` (tab separated), then one pin per line. `kind` is `pack`, `lane` or `join` (a joiner),
+    `id` the spawn guid or path id, `floor_yd` the distance the pin holds down to (a closer finding is an error again) and `reason`
+    why it is accepted. Returns {(leg, seq, kind, id): (floor_yd, reason)}."""
+    pins = {}
+    with open(path, encoding='utf-8') as f:
+        for n, line in enumerate(f, 1):
+            if line.startswith('#') or not line.strip():
+                continue
+            cols = line.rstrip('\n').split('\t')
+            if cols[0] == 'leg':
+                continue
+            if len(cols) < 7 or cols[2] not in ('pack', 'lane', 'join') or not cols[6].strip():
+                raise ValueError(f'{path}:{n}: want leg, seq, kind (pack|lane|join), id, floor_yd, class, reason')
+            pins[(int(cols[0]), int(cols[1]), cols[2], int(cols[3]))] = (float(cols[4]), cols[6])
+    return pins
+
+
+def unused_pins(pins, steps, units, map_id, **kw):
+    """The pins no finding needs any more (delete them): run `clearance` with `used_pins` and return the rest."""
+    used = set()
+    clearance(steps, units, map_id, waive=pins, used_pins=used, **kw)
+    return sorted(set(pins) - used)
 
 
 def clearance_errors(*args, **kw):
@@ -312,12 +429,22 @@ def print_warnings(warnings, out=None):
         print('WARNING plan_clearance:', w, file=out or sys.stderr)
 
 
-if __name__ == '__main__':   # python3 plan_clearance.py <plan> [plan ...]: the committed rows of each plan, errors and warnings
+if __name__ == '__main__':
+    # python3 plan_clearance.py <plan> [--pins FILE] [--scope 0,2:40-73]: the committed rows of one plan, errors and warnings
     import test_plan_rows_forever as T
-    for name in sys.argv[1:]:
+    argv = sys.argv[1:]
+    opt = {k: argv.pop(argv.index(k) + 1) for k in ('--pins', '--scope') if k in argv}
+    argv = [a for a in argv if a not in ('--pins', '--scope')]
+    ranges = []
+    for part in (opt.get('--scope') or '').split(','):
+        if part:
+            leg, _, span = part.partition(':')
+            ranges.append((int(leg), *map(int, span.split('-'))) if span else int(leg))
+    for name in argv:
         path, mp = T.shipped()[name]
         t = T.read_plan(path)
-        errs, warns = clearance({(int(r['leg']), int(r['seq'])): r for r in t['ai_dungeon_step'][1]}, t.get('ai_dungeon_step_unit', (0, []))[1], mp)
+        errs, warns = clearance({(int(r['leg']), int(r['seq'])): r for r in t['ai_dungeon_step'][1]}, t.get('ai_dungeon_step_unit', (0, []))[1], mp,
+                                waive=load_pins(opt['--pins']) if '--pins' in opt else None, scope=scope_rows(*ranges) if ranges else None)
         print(f'{name}: {len(errs)} errors, {len(warns)} warnings')
         for e in errs:
             print('  ERROR', e)
