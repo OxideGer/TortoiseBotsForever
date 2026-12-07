@@ -3,6 +3,7 @@
 #include "host/TbHostBehaviourFeed.h"
 
 #include "GameTime.h"
+#include "Map.h"
 #include "Player.h"
 #include "Unit.h"
 
@@ -27,7 +28,8 @@ void NoteDamager(Unit* victim, Unit* attacker)
     {
         std::uint32_t const nowMs = GameTime::GetGameTimeMS();
         if (TortoiseBots::run::hurtlog::Active(nowMs) &&
-            TortoiseBots::run::facts::HurtNoteWanted(true, victim && (victim->IsPlayer() || victim->IsPet()), attacker && attacker != victim))
+            TortoiseBots::run::facts::HurtNoteWanted(true, victim && (victim->IsPlayer() || victim->IsPet()), attacker && attacker != victim,
+                victim && victim->GetMap() && (victim->GetMap()->IsDungeon() || victim->GetMap()->IsRaid())))
             TortoiseBots::run::hurtlog::Note(victim->GetInstanceId(), GuidKeyCompat(attacker->GetGUID()), nowMs);
     }
     if (!victim || !victim->IsPlayer())

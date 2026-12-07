@@ -3915,15 +3915,19 @@ static void TestHurtLogIsKeyedOnTheInstanceAndNeedsAWatch()
     CHECK(log.Note(32, guid + 1, 10500) && !log.Within(32, guid, 11000) && log.Within(32, guid + 1, 11000));
     // The arm lapses: a hit noted after kHurtWatchMs without a new facts read is dropped.
     CHECK(!log.Note(31, guid + 2, 9000 + fx::kHurtWatchMs + 1));
-    // Bounded: a log full of fresh hits takes no new attacker, the prune is on a timer and the old ones go with it.
+    // Bounded: at the cap the OLDEST hit goes, a new attacker is never dropped (a new shooter must hold its fight).
     fx::HurtLog full;
     full.Watch(7, 100000);
     for (std::uint64_t i = 0; i < fx::kHurtLogKeep + 50; ++i)
         full.Note(7, i, 100000 + static_cast<std::uint32_t>(i));
-    CHECK(full.size == fx::kHurtLogKeep && !full.Within(7, fx::kHurtLogKeep + 10, 100600));
-    CHECK(full.Note(7, 3, 100700) && full.size == fx::kHurtLogKeep);      // a known attacker is still updated
+    CHECK(full.Size() == fx::kHurtLogKeep);
+    CHECK(full.Within(7, fx::kHurtLogKeep + 49, 100600) && !full.Within(7, 0, 100600) && !full.Within(7, 49, 100600) && full.Within(7, 50, 100600));
+    // A known attacker's new hit refreshes it (it is no longer the oldest) and adds nothing.
+    CHECK(full.Note(7, 50, 100700) && full.Size() == fx::kHurtLogKeep);
+    CHECK(full.Note(7, 99999, 100701) && full.Within(7, 50, 100702) && !full.Within(7, 51, 100702));
+    // The window passed: the timer prune drops the old hits from the old end.
     full.Watch(7, 107000);
-    CHECK(full.Note(7, 9999, 107000 + fx::kHurtPartyWindowMs + 100) && full.size == 1);   // the window passed: the old hits are pruned
+    CHECK(full.Note(7, 9999, 107000 + fx::kHurtPartyWindowMs + 100) && full.Size() == 1);
 }
 
 // r17: with no dungeon run armed the damage hook does nothing, so it takes no lock and touches no map (a hit costs one atomic load);
@@ -3936,10 +3940,11 @@ static void TestHurtHookDoesNothingWithoutARun()
     gate.Arm(5000);
     CHECK(gate.Active(5000) && gate.Active(5000 + fx::kHurtWatchMs - 1));
     CHECK(!gate.Active(5000 + fx::kHurtWatchMs));               // the arm lapses with no facts read
-    CHECK(!fx::HurtNoteWanted(false, true, true));              // no run: no note, whoever was hit
-    CHECK(!fx::HurtNoteWanted(true, false, true));              // a hit on a creature
-    CHECK(!fx::HurtNoteWanted(true, true, false));              // a self hit
-    CHECK(fx::HurtNoteWanted(true, true, true));
+    CHECK(!fx::HurtNoteWanted(false, true, true, true));        // no run: no note, whoever was hit
+    CHECK(!fx::HurtNoteWanted(true, false, true, true));        // a hit on a creature
+    CHECK(!fx::HurtNoteWanted(true, true, false, true));        // a self hit
+    CHECK(!fx::HurtNoteWanted(true, true, true, false));        // a hit in the open world while a run watches elsewhere
+    CHECK(fx::HurtNoteWanted(true, true, true, true));
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return

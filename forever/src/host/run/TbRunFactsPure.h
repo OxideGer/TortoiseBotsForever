@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -1379,10 +1380,11 @@ constexpr std::uint32_t kHurtPruneEveryMs = 1000;
 constexpr std::size_t kHurtLogKeep = 512;
 
 // The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does
-// not take the log's lock otherwise), and only for a victim that is a player or a player's pet that is not the attacker itself.
-inline bool HurtNoteWanted(bool anyWatched, bool victimIsPlayerOrPet, bool attackerIsOther)
+// not take the log's lock otherwise), and only for a victim that is a player or a player's pet that is not the attacker itself and
+// stands in a dungeon instance (an open-world hit stays off the lock even while a run watches).
+inline bool HurtNoteWanted(bool anyWatched, bool victimIsPlayerOrPet, bool attackerIsOther, bool victimInInstance)
 {
-    return anyWatched && victimIsPlayerOrPet && attackerIsOther;
+    return anyWatched && victimIsPlayerOrPet && attackerIsOther && victimInInstance;
 }
 
 // The lock-free gate itself: armed by the run's facts read (Arm), asked by the hook (Active) before anything else.
@@ -1399,68 +1401,71 @@ struct HurtGate
 
 struct HurtLog
 {
-    std::unordered_map<std::uint32_t, std::uint32_t> watched;                                    // instance id -> arm expiry (game ms)
-    std::unordered_map<std::uint32_t, std::unordered_map<std::uint64_t, std::uint32_t>> last;    // instance -> attacker key -> its latest hit
-    std::size_t size = 0;
+    struct Hit
+    {
+        std::uint32_t instance;
+        std::uint64_t attacker;
+        std::uint32_t ms;
+    };
+    struct KeyHash
+    {
+        std::size_t operator()(std::pair<std::uint32_t, std::uint64_t> const& k) const
+        {
+            return std::hash<std::uint64_t>()(k.second ^ (static_cast<std::uint64_t>(k.first) * 0x9E3779B97F4A7C15ull));
+        }
+    };
+    std::unordered_map<std::uint32_t, std::uint32_t> watched;                  // instance id -> arm expiry (game ms)
+    std::list<Hit> order;                                                       // oldest hit first (every hit moves its attacker to the back)
+    std::unordered_map<std::pair<std::uint32_t, std::uint64_t>, std::list<Hit>::iterator, KeyHash> index;   // (instance, attacker) -> its hit
     std::uint32_t lastPruneMs = 0;
 
+    std::size_t Size() const { return index.size(); }
     void Watch(std::uint32_t instance, std::uint32_t nowMs) { watched[instance] = nowMs + kHurtWatchMs; }
     bool Watching(std::uint32_t instance, std::uint32_t nowMs) const
     {
         auto const it = watched.find(instance);
         return it != watched.end() && static_cast<std::int32_t>(it->second - nowMs) > 0;
     }
-    // Drops what the window has passed and the arms that lapsed.
+    // Drops the hits the window has passed (from the old end only) and the arms that lapsed.
     void Prune(std::uint32_t nowMs)
     {
         lastPruneMs = nowMs;
-        for (auto inst = last.begin(); inst != last.end();)
+        while (!order.empty() && static_cast<std::uint32_t>(nowMs - order.front().ms) > kHurtPartyWindowMs)
         {
-            for (auto it = inst->second.begin(); it != inst->second.end();)
-                if (static_cast<std::uint32_t>(nowMs - it->second) > kHurtPartyWindowMs)
-                    it = inst->second.erase(it);
-                else
-                    ++it;
-            inst = inst->second.empty() ? last.erase(inst) : std::next(inst);
+            index.erase({order.front().instance, order.front().attacker});
+            order.pop_front();
         }
         for (auto it = watched.begin(); it != watched.end();)
             it = static_cast<std::int32_t>(it->second - nowMs) > 0 ? std::next(it) : watched.erase(it);
-        size = 0;
-        for (auto const& inst : last)
-            size += inst.second.size();
     }
-    // Notes a hit in a watched instance; false when it did not (an unwatched instance, or the log is full of fresh hits).
-    // The prune runs on a timer (kHurtPruneEveryMs) and at the cap at most as often, never per note.
+    // Notes a hit in a watched instance; false when it did not (an unwatched instance). At the cap the OLDEST hit goes, so a new
+    // attacker is never dropped; the prune of what the window passed runs on a timer (kHurtPruneEveryMs), never per note.
     bool Note(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs)
     {
         if (!Watching(instance, nowMs))
             return false;
-        auto const known = last.find(instance);
-        if (known != last.end())
-        {
-            auto const it = known->second.find(attacker);
-            if (it != known->second.end())
-            {
-                it->second = nowMs;
-                return true;
-            }
-        }
-        if (static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtPruneEveryMs &&
-            (size >= kHurtLogKeep || static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtWatchMs))
+        if (static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtPruneEveryMs)
             Prune(nowMs);
-        if (size >= kHurtLogKeep)
-            return false;
-        last[instance][attacker] = nowMs;
-        ++size;
+        auto const known = index.find({instance, attacker});
+        if (known != index.end())
+        {
+            known->second->ms = nowMs;
+            order.splice(order.end(), order, known->second);
+            return true;
+        }
+        if (index.size() >= kHurtLogKeep)
+        {
+            index.erase({order.front().instance, order.front().attacker});
+            order.pop_front();
+        }
+        order.push_back({instance, attacker, nowMs});
+        index[{instance, attacker}] = std::prev(order.end());
         return true;
     }
     bool Within(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs) const
     {
-        auto const inst = last.find(instance);
-        if (inst == last.end())
-            return false;
-        auto const it = inst->second.find(attacker);
-        return it != inst->second.end() && static_cast<std::uint32_t>(nowMs - it->second) <= kHurtPartyWindowMs;
+        auto const it = index.find({instance, attacker});
+        return it != index.end() && static_cast<std::uint32_t>(nowMs - it->second->ms) <= kHurtPartyWindowMs;
     }
 };
 

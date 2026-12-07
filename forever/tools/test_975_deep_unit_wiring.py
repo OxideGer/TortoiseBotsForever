@@ -28,6 +28,8 @@ class DeepUnitWiring(unittest.TestCase):
         self.assertLess(body.index("hurtlog::Active(nowMs)"), body.index("HurtNoteWanted("))
         self.assertLess(body.index("HurtNoteWanted("), body.index("hurtlog::Note("))
         self.assertNotIn("NoteHurtParty", feed)
+        # An open-world hit stays off the lock: the victim's map must be a dungeon or a raid.
+        self.assertIn("victim->GetMap()->IsDungeon() || victim->GetMap()->IsRaid()", body)
         scripts = read("TbScripts.cpp")
         spell_hook = scripts[scripts.index("void OnDamageSpell("):scripts.index("void OnHealOutcome")]
         self.assertNotIn("hurtlog", spell_hook)
