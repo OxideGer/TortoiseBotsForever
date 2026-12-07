@@ -112,6 +112,14 @@ int main()
     }
     std::cout << "  [PASS] a dry exit point is found around a bot in the liquid (3 yd band, line of sight) and kept while it stays wet\n";
 
+    // A pick leaves a vetoed runner alone, except for a ranged bot already in position (it never moves, so it shoots across the pool).
+    CHECK(ai::RunnerPickVetoed(false, RunnerChase::Stop));
+    CHECK(ai::RunnerPickVetoed(false, RunnerChase::WalkOut));
+    CHECK(!ai::RunnerPickVetoed(false, RunnerChase::Chase));
+    CHECK(!ai::RunnerPickVetoed(true, RunnerChase::Stop));                      // in range and sight from dry ground: picked
+    CHECK(ai::RunnerPickVetoed(false, DecideRunnerChase(true, 0, 0, 0, 20, 0, 0, Pool)));   // out of range across the same pool: not picked
+    std::cout << "  [PASS] a vetoed runner is no pick unless a ranged bot is already in position\n";
+
     // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is
     // still liquid; ABOVE_WATER only within a jump of the surface; nothing at status 0.
     CHECK(ai::LiquidPresentAt(0x04, 10.0f, 10.0f));

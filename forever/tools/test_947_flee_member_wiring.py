@@ -104,7 +104,13 @@ class Flee947WiringTest(unittest.TestCase):
         dps = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
         finish = dps[dps.index("Unit* FinishRunnerTarget("):]
         finish = finish[:finish.index("\n    }\n}")]
-        self.assertIn("facts.chaseVetoed = ai::RunnerChaseNow(bot, unit) != ai::RunnerChase::Chase;", finish)
+        self.assertIn("facts.chaseVetoed = RunnerPickVetoed(ai, bot, unit);", finish)
+        self.assertEqual(dps.count("RunnerPickVetoed(ai, ai->GetBot(), attacker)"), 3)   # the three DPS tournaments
+        self.assertIn("!RunnerPickVetoed(ai, bot, tankTarget)", dps)                      # the tank assist
+        helper = dps[dps.index("bool RunnerPickVetoed(PlayerbotAI*"):]
+        helper = helper[:helper.index("\n    }\n")]
+        self.assertIn("ai::RangedApproachInPosition(", helper)                            # a ranged bot in position is not vetoed
+        self.assertIn("ai::RunnerChaseNow(bot, unit)", helper)
         self.assertLess(finish.index("facts.chaseVetoed"), finish.index("ai::ShouldFinishRunner(facts, chaser)"))
         policy = (ROOT / "ai/playerbot/policy/combat/RunnerFinishPolicy.h").read_text()
         self.assertIn("mob.chaseVetoed", policy[policy.index("inline bool ShouldFinishRunner("):])

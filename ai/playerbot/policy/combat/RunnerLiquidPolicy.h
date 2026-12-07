@@ -91,6 +91,15 @@ namespace ai
         return damagingAt(ax, ay, az) ? RunnerChase::WalkOut : RunnerChase::Stop;
     }
 
+    // A target pick (the finish pick, the tank assist, the DPS tournaments) leaves a runner alone when the reach action would stop at the
+    // liquid's edge and drop the order: the decision is no Chase, and the bot is not already in position to hit it from where it stands
+    // (a ranged bot in range and sight never moves, and the reach action returns before its liquid check, so it shoots across the
+    // pool). Picking it anyway loops attack, stop, drop on the runner and never reaches a mob that hits the healer.
+    inline bool RunnerPickVetoed(bool rangedInPosition, RunnerChase decision)
+    {
+        return !rangedInPosition && decision != RunnerChase::Chase;
+    }
+
     // The nearest dry floor point around a bot that stands in a damaging liquid: rings of 3, 6, ... 21 yd, twelve points each, the first
     // that has a floor within kDryExitBandYd of the bot's height (a ledge above or a pit below is no way out: the route to it
     // would run through more of the pool), is out of the liquid at the floor and just above it, and is in line of sight from the bot
