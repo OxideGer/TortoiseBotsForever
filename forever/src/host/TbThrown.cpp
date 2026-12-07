@@ -16,6 +16,7 @@
 #include "MoveSplineInit.h"
 #include "Player.h"
 #include "Timer.h"
+#include "runtime/policy/movement/TeleportLandingPolicy.h"
 #include "Unit.h"
 
 #include <algorithm>
@@ -37,7 +38,19 @@ struct Record
     // a thrown, it charges the fall from the knockback's apex, and its landing is never grounded again (no chain).
     bool groundFall = false;
     float groundApexZ = 0.0f;
+    // The queued fall starts at the next motion update, not inside LaunchMoveSpline: until the watcher sees it fly it is pending,
+    // and a fall that never starts is replaced by a snap to the floor.
+    bool groundPending = false;
+    uint32 groundLaunchMs = 0;
+    float groundFloorZ = 0.0f;
+    float groundX = 0.0f;
+    float groundY = 0.0f;
+    uint32 groundMapId = 0;
+    int32 groundInstanceId = 0;
 };
+
+// How long a queued fall may take to start flying before the bot is put on the floor instead (ms): a few world ticks.
+constexpr int32 kGroundStartWaitMs = 1500;
 
 std::map<ObjectGuid, Record>& Records()
 {
@@ -101,10 +114,10 @@ kb::Floors ReadFloors(Player* bot)
     return floors;
 }
 
-// Drop the bot from where its knockback ended to `floorZ`: a real fall (the core's falling spline, the same one MoveFall launches
-// for a creature) so a bystander sees it fall and the landing charges the fall damage from the apex. When no spline starts, the bot
-// is put on the floor at once and charged there. True when it was a spline.
-bool GroundBot(Player* bot, float floorZ, float apexZ, uint32& snapDamage)
+// Queue the fall from where the knockback ended to `floorZ`: the core's falling spline (the one MoveFall launches for a creature), so a
+// bystander sees the bot fall and the landing charges the fall damage from the apex. LaunchMoveSpline only queues the generator; it
+// initializes at the next motion update, so the caller waits for the watcher to see it fly (SnapToFloor is the fallback).
+void QueueFall(Player* bot, float floorZ)
 {
     float const x = bot->GetPositionX();
     float const y = bot->GetPositionY();
@@ -114,11 +127,14 @@ bool GroundBot(Player* bot, float floorZ, float apexZ, uint32& snapDamage)
         init.MoveTo(x, y, floorZ + hover, false);
         init.SetFall();
     }, 0, MOTION_PRIORITY_HIGHEST, EFFECT_MOTION_TYPE);
-    if (bot->movespline && !bot->movespline->Finalized())
-        return true;
-    bot->UpdatePosition(x, y, floorZ + hover, bot->GetOrientation(), false);
-    snapDamage = ChargeFall(bot, apexZ);
-    return false;
+}
+
+// The fallback: the queued fall did not start (the spline had no length, or the generator was refused). Put the bot on the floor under
+// it at once and charge the fall from the knockback's apex. Returns the damage.
+uint32 SnapToFloor(Player* bot, Record const& record)
+{
+    bot->UpdatePosition(bot->GetPositionX(), bot->GetPositionY(), record.groundFloorZ + bot->GetHoverOffset(), bot->GetOrientation(), false);
+    return ChargeFall(bot, record.groundApexZ);
 }
 
 Player* BotByName(ChatHandler* handler, std::string const& name)
@@ -161,7 +177,10 @@ void Update(Player* bot, engine::Brain* brain)
     {
         case Kind::Start:
             if (record.groundFall)
+            {
+                record.groundPending = false;
                 record.flight.apexZ = std::max(record.flight.apexZ, record.groundApexZ);   // the fall counts from the knockback's apex
+            }
             else
                 ++record.thrown;
             if (brain)
@@ -191,21 +210,26 @@ void Update(Player* bot, engine::Brain* brain)
                 [bot, x, y](float floorZ) { return DamagingLiquidAt(bot, x, y, floorZ); });
             if (ground.why == kb::Ground::Drop)
             {
-                // A knockback spline ends in the air over a drop and a bot has no client to fall: fall it to the floor now.
+                // A knockback spline ends in the air over a drop and a bot has no client to fall: fall it to the floor.
                 record.groundFall = true;
+                record.groundPending = true;
                 record.groundApexZ = step.apexZ;
-                uint32 snapDamage = 0;
-                bool const spline = GroundBot(bot, ground.groundZ, step.apexZ, snapDamage);
-                if (!spline)
-                {
-                    record.groundFall = false;
-                    record.falldmg = snapDamage;
-                }
-                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}{}", bot->GetName(), step.landZ, ground.groundZ,
-                    spline ? "" : " (snapped)");
+                record.groundFloorZ = ground.groundZ;
+                record.groundLaunchMs = sample.nowMs;
+                record.groundX = x;
+                record.groundY = y;
+                record.groundMapId = sample.mapId;
+                record.groundInstanceId = sample.instanceId;
+                QueueFall(bot, ground.groundZ);
+                // The engine's jump wait covers the whole fall, so its own landing cannot cut the queued spline.
+                if (brain)
+                    engine::NoteThrown(brain, sample.nowMs + ai::TeleportLandingPolicy::SimulatedFallMs(step.landZ - ground.groundZ) +
+                        uint32(kGroundStartWaitMs) + 1000, false);
+                TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f}", bot->GetName(), step.landZ, ground.groundZ);
                 break;
             }
             record.groundFall = false;
+            record.groundPending = false;
             record.falldmg = step.chargesFall ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
@@ -213,6 +237,22 @@ void Update(Player* bot, engine::Brain* brain)
         }
         case Kind::None:
             break;
+    }
+
+    if (record.groundPending && step.kind != Kind::Start && int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs)
+    {
+        // The queued fall never flew. Snap only a bot still where it was grounded: a teleport or a summon in between moved it.
+        float const dx = sample.x - record.groundX;
+        float const dy = sample.y - record.groundY;
+        bool const same = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId && dx * dx + dy * dy <= 4.0f;
+        record.groundPending = false;
+        record.groundFall = false;
+        if (same && bot->IsAlive())
+        {
+            record.falldmg = SnapToFloor(bot, record);
+            TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall did not start)", bot->GetName(),
+                sample.z, record.groundFloorZ);
+        }
     }
 }
 

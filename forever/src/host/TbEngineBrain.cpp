@@ -710,6 +710,9 @@ void NoteThrown(Brain* brain, uint32 jumpUntilMs, bool start)
         pai->SetJumpTime(jumpUntilMs);
 }
 
+// How far the navmesh polygon found by NavFloorUnder may lie from the bot's own x/y (yd).
+constexpr float kNavFloorXyToleranceYd = 1.0f;
+
 bool NavFloorUnder(Player* bot, float& z)
 {
     if (!bot)
@@ -719,6 +722,12 @@ bool NavFloorUnder(Player* bot, float& z)
     ai::WorldPosition feet(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() - ai::TeleportLandingPolicy::kFeetProbeDepth);
     if (!feet.isMmapLoaded(bot->GetInstanceId()) ||
         !feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
+        return false;
+    // The search is 2 yd wide and answers the nearest polygon's own point: a raised walkway beside a drop must not lend its height to
+    // the bot's own spot. Only a polygon under the bot's x/y counts.
+    float const dx = feet.getX() - bot->GetPositionX();
+    float const dy = feet.getY() - bot->GetPositionY();
+    if (dx * dx + dy * dy > kNavFloorXyToleranceYd * kNavFloorXyToleranceYd)
         return false;
     z = std::min(feet.getZ(), bot->GetPositionZ());
     return true;
