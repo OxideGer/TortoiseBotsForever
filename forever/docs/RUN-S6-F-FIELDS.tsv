@@ -279,6 +279,8 @@ routeReturnFightCeilingMs	1797	no	skipped	3	conf DungeonRunRouteReturnFightCeili
 routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
 fleeReadGuid	1933	A	filled	1	the runner the live pack read answers for (the glue asks for it on the tick after the policy wants it)
+fleeReadGaveUp	1933	A	filled	1	the runner whose pack read gave up this tick (grids not loaded, or the list cap): the policy names it once per wait guard (#946)
+fleeReadGaveUpWhy	1933	A	filled	1	why that read gave up ("grids unloaded", "N hostiles"), for the guard-chase-skipped event (#946)
 fleeReach	1934	A	filled	2	the live packs around that runner within kLiveHostileMarginYd of its walk (one grid read, the tick after the policy asks)
 corpseRead	2181	A	filled	1	the corpse regroup's own pack read answered (Run::corpseScanWanted): ReadCorpseFacts (TbRunFacts.cpp) sets it once the scan around the dead lead bot's body ran; the walk waits for it
 corpseReach	2182	A	filled	2	the live, not friendly creatures within kCorpseScanYd of the dead lead bot's body with their aggro reach (ReadCorpseFacts, the flee read's scan keyed to a living member)
