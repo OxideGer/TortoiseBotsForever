@@ -3369,6 +3369,13 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     CHECK(!flagged.MapHasSwimRows(48));   // not readable before the seal
     flagged.Seal();
     CHECK(flagged.MapHasSwimRows(48) && !flagged.MapHasSwimRows(36) && !flagged.MapHasSwimRows(0));
+    // A reload that drops the last flag leaves the mode on for a run still on its retained route: the mark outlives the table.
+    CHECK(ai::SwimPlanMapNoted(48) && !ai::SwimPlanMapNoted(36));
+    ai::DungeonPlanTable reloaded;
+    CHECK(reloaded.AddPlan("blackfathom_deeps", 48));
+    CHECK(reloaded.AddStep("blackfathom_deeps", Step(PlanStepKind::Move, -296.94f, 66.4f, -57.91f)) == ai::PlanStepRefusal::None);
+    reloaded.Seal();
+    CHECK(!reloaded.MapHasSwimRows(48) && ai::SwimPlanMapNoted(48));
 
     // A far flagged point goes out in swim legs with the knob off, as the knob-on run does; without the flagged row it does not.
     DungeonPlan plan;

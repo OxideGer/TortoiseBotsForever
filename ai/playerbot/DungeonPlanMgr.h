@@ -19,7 +19,7 @@ namespace ai
     void LoadDungeonPlans();
 
     // TBF #1032: the swim mode for `mapId` (DungeonRun::SwimModeOn): AiPlayerbot.DungeonRunSwim, or the map has a plan row flagged
-    // as deep water. Cheap (one atomic read and one small set lookup): the breath watch calls it every AI tick.
+    // as deep water (sticky until a restart: a plan reload that drops the last flag leaves a live run's mode on). Cheap (one atomic read and one small set lookup): the breath watch calls it every AI tick.
     bool DungeonRunSwimOn(std::uint32_t mapId);
 
     struct PlanReloadReport

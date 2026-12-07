@@ -398,6 +398,25 @@ namespace ai
         std::string name;
     };
 
+    // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
+    // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
+    // cleared before a restart. Written at a table's seal (a world-thread load or reload), read by the map threads.
+    constexpr std::size_t kSwimPlanMapSlots = 1024;
+    inline std::atomic<bool>* SwimPlanMapMarks()
+    {
+        static std::atomic<bool> marks[kSwimPlanMapSlots];
+        return marks;
+    }
+    inline void NoteSwimPlanMap(std::uint32_t map)
+    {
+        if (map < kSwimPlanMapSlots)
+            SwimPlanMapMarks()[map].store(true, std::memory_order_release);
+    }
+    inline bool SwimPlanMapNoted(std::uint32_t map)
+    {
+        return map < kSwimPlanMapSlots && SwimPlanMapMarks()[map].load(std::memory_order_acquire);
+    }
+
     struct DungeonPlan
     {
         std::string name;
@@ -1065,6 +1084,7 @@ namespace ai
                     if ((step.flags & kPlanFlagSwimOk) != 0)
                     {
                         swimMaps_.insert(entry.second.map);
+                        NoteSwimPlanMap(entry.second.map);
                         break;
                     }
             }
