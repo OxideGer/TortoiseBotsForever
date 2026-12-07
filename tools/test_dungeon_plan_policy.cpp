@@ -1272,9 +1272,32 @@ static void TestWaitForNpcFlag()
     CHECK(NormalizePlanStep(boss) == PlanStepRefusal::BadParam);
 }
 
+// quest_only_ok (8388608, kPlanFlagQuestOnlyOk, #1008): a loot row with no item the plan attests as holding quest items only; refused on
+// a loot row with an item and on every other kind.
+static void TestQuestOnlyOkFlag()
+{
+    CHECK(kPlanFlagQuestOnlyOk == 8388608);
+    PlanStep loot = Step(0, 60, PlanStepKind::Loot, 1.0f, 2.0f, 3.0f);
+    loot.entry = 128403;
+    loot.flags = kPlanFlagQuestOnlyOk | kPlanFlagGoneIsDone;
+    CHECK(NormalizePlanStep(loot) == PlanStepRefusal::None && (loot.flags & kPlanFlagQuestOnlyOk));
+    loot.item = 5000;
+    CHECK(NormalizePlanStep(loot) == PlanStepRefusal::BadParam);
+    PlanStep open = Step(0, 61, PlanStepKind::Open, 1.0f, 2.0f, 3.0f);
+    open.entry = 3705;
+    open.flags = kPlanFlagQuestOnlyOk;
+    CHECK(NormalizePlanStep(open) == PlanStepRefusal::BadParam);
+    PlanStep gossip = Step(0, 62, PlanStepKind::Gossip, 1.0f, 2.0f, 3.0f);
+    gossip.entry = 7607;
+    gossip.param = 1;
+    gossip.flags = kPlanFlagQuestOnlyOk;
+    CHECK(NormalizePlanStep(gossip) == PlanStepRefusal::BadParam);
+}
+
 int main()
 {
     TestPullRowItemIsTheBodiesCeiling();
+    TestQuestOnlyOkFlag();
     TestWaitForNpcFlag();
     TestDoorRowsAndTeamFlags();
     TestLegNeedRowsRefused();

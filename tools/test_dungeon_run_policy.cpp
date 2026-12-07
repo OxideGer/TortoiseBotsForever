@@ -6386,6 +6386,7 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
     DungeonPlan plan;
     PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
     chest.entry = 128403;
+    chest.flags = ai::kPlanFlagQuestOnlyOk; // the plan attests: quest items only
     plan.steps = {chest, Step(PlanStepKind::Move, 9)};
     auto party = []()
     {
@@ -6455,6 +6456,53 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         CHECK(r.note.find("counted as looted") == std::string::npos); // done by the bot that looted, not "nothing for us"
     }
 
+    // A fight cuts the second bot's order: the step is neither done nor handed to a third bot on the first bot's answer; the same bot asks
+    // again after the fight (codex review, #1011 round 4). He loots (no "nothing for us"), or answers quest-only and then the step is done.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)}; // two bots: Tanky has no quest, Healy has it
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = "in-combat: The bot is in combat and stopped.";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        f.taskReply = 0;
+        std::string const again = Tick(r, f); // the fight is over: Healy's order again, not "counted as looted"
+        CHECK(again.compare(0, 5, "loot ") == 0 && again.find(" Healy") != std::string::npos && r.step == 0);
+        f.taskReply = 1;
+        f.taskText = "1|looted";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1 && r.note.find("counted as looted") == std::string::npos);
+
+        // Healy, asked again, has no quest either: both bots confirmed, the step is done.
+        Run q = Start(&plan);
+        Facts g = Party(0);
+        g.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+        Tick(q, g);
+        g.taskReply = 2;
+        g.taskText = quest;
+        Tick(q, g);
+        g.taskReply = 0;
+        Tick(q, g);
+        g.taskReply = 2;
+        g.taskText = "in-combat: The bot is in combat and stopped.";
+        Tick(q, g);
+        g.taskReply = 0;
+        CHECK(Tick(q, g).find(" Healy") != std::string::npos);
+        g.taskReply = 2;
+        g.taskText = quest;
+        Tick(q, g);
+        g.taskReply = 0;
+        Tick(q, g);
+        CHECK(q.state == State::Running && q.step == 1 && q.note.find("2 bot(s)") != std::string::npos);
+    }
+
     // A quest-only answer then another refusal is no "nothing for us": it pauses.
     {
         Run r = Start(&plan);
@@ -6471,26 +6519,44 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         CHECK(r.state == State::Paused && r.step == 0);
     }
 
-    // A step that needs an item is not done by a chest that holds none for the bots: every bot is asked, then the pause stays.
+    // A step that needs an item is never done by a quest-only answer (the plan flag is refused on it at load): it pauses at once.
     PlanStep wanted = Step(PlanStepKind::Loot, 1, 2, 3);
     wanted.entry = 3705;
     wanted.item = 5000;
+    wanted.flags = ai::kPlanFlagQuestOnlyOk;
+    CHECK(ai::NormalizePlanStep(wanted) == ai::PlanStepRefusal::BadParam);
+    wanted.flags = 0;
     DungeonPlan withItem;
     withItem.steps = {wanted, Step(PlanStepKind::Move, 9)};
     {
         Run r = Start(&withItem);
         Facts f = party();
-        for (int i = 0; i < 3; ++i)
-        {
-            f.taskReply = 0;
-            CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
-            f.taskReply = 2;
-            f.taskText = quest;
-            Tick(r, f);
-        }
-        f.taskReply = 0;
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
         Tick(r, f);
         CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // A chest the plan does not attest as quest-only (it may hold ordinary loot too) pauses on the first bot's refusal, as before the
+    // change (codex review, #1011 round 5): nothing is counted as looted on a quest flag alone.
+    {
+        PlanStep mixed = Step(PlanStepKind::Loot, 1, 2, 3);
+        mixed.entry = 128403;
+        DungeonPlan unflagged;
+        unflagged.steps = {mixed, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&unflagged);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && r.lootTried.size() == 1);
+        Run q = Start(&unflagged);
+        Facts g = party();
+        std::string const order = Tick(q, g);
+        OrderRefused(q, order, quest);
+        CHECK(q.state == State::Paused && q.step == 0);
     }
 
     // Real failures of an item-less chest still pause (the container is in use, gone, locked).
@@ -10867,6 +10933,47 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         }
         CHECK(r.state == State::Paused && r.step == 0);
         CHECK(ticks >= 55 && ticks <= 72); // the 60 s timeout, with the 5 s retry granularity
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // One deadline from the first refusal, enforced with no further refusal (codex review, #1011 round 4): (a) the carrier stays busy
+    // after the first refusal, so no retry is ever sent; (b) a retry sent just before the deadline is never answered (the order's own task
+    // timeout would run another 60 s on top).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 300)
+        {
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 55 && ticks <= 66);
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        bool silent = false;
+        while (r.state == State::Running && ticks < 300)
+        {
+            if (!order.empty() && !silent)
+            {
+                if (ticks >= 52)
+                    silent = true; // this retry gets no answer at all
+                else
+                    OrderRefused(r, order, nobody);
+            }
+            f.taskReply = 0;
+            order = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks <= 70);
         CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 
