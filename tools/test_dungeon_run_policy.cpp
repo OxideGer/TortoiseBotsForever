@@ -3307,7 +3307,7 @@ static void TestInReachSwimRefusedFallsBackToTheStandSearch()
     f.moveReachYd = 200.0f; // the facts take the point as within reach; the judge refuses it too-far
     f.approachX = 40;
     std::string const order = Tick(r, f);
-    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimFarStep != r.step);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimSpentStep != r.step);
     // No swim leg (no wet point to end one) and no path: nothing to cut, the refusal reaches OrderRefused.
     Facts dry = f;
     dry.pointSwimWater = [](float x, float, float) { return x > 150.0f; };
@@ -3341,11 +3341,20 @@ static void TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup()
         r.restDue = false;
         Facts f = FarWetFacts();
         std::string const order = FarWetHopsToTheCap(r, f);
-        CHECK(order == "move 158.0 0.0 -10.0" && r.swimFarStep == r.step && r.swimSpentStep != r.step);
+        CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step && r.swimSpentStep != r.step);
         if (how == 0)
         {
-            EnterPhase(r, Phase::Gather); // the gather ceiling's phase: a member far behind holds the party
-            EnterPhase(r, Phase::Begin);
+            // The gather ceiling (GatherCeiling): a member 80 yd behind is summoned and the party holds in the gather phase; once it
+            // is back, the step goes on from its beginning.
+            Facts straggler = f;
+            straggler.members = {Mem("Priest", 80)};
+            std::string gatherOrder;
+            GatherCeiling(r, straggler, gatherOrder, "the party did not gather within 30 s");
+            CHECK(r.phase == Phase::Gather && gatherOrder.find("summon") == 0 && r.state == State::Running);
+            Facts gathered = f;
+            for (int i = 0; i < 20 && r.phase == Phase::Gather; ++i)
+                Tick(r, gathered);
+            CHECK(r.phase != Phase::Gather && r.state == State::Running);
         }
         else if (how == 1)
         {
@@ -3447,20 +3456,20 @@ static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
     r.restDue = false;
     Facts f = FarWetFacts();
     std::string const order = FarWetHopsToTheCap(r, f);
-    CHECK(order == "move 158.0 0.0 -10.0" && r.swimFarStep == r.step);
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep == r.step);
     float lx = 0, ly = 0;
     CHECK(GlueFarMove(r, f, order, &lx, &ly));
     f.leadX = lx;
     f.leadY = ly;
     f.leadZ = r.legZ;
     CHECK(Tick(r, f) == order); // the leg walked, the swim goes on within reach
-    CHECK(r.swimFarStep == r.step);
+    CHECK(r.swimWalkStep == r.step);
     // The boss comes in sight: the swim worked.
     f.seen = true;
     f.leadX = 100;
     f.leadZ = -10;
     Tick(r, f);
-    CHECK(r.note.find("the boss is in sight") == 0 && r.swimFarStep != r.step);
+    CHECK(r.note.find("the boss is in sight") == 0 && r.swimWalkStep != r.step && r.swimSpentStep != r.step);
     // A return to this step from the entrance (a wipe return): the hops, then the swim again, not the pause.
     Facts back = FarWetFacts();
     r.approachHops = 0;

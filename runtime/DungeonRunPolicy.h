@@ -2797,7 +2797,6 @@ struct Run
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
-    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap started the swim walk past ReactDistance (SwimFarWalkWanted): a swim under way; reset with the step (ResetStep), cleared when it works (in sight, arrived)
     std::size_t swimSpentStep = static_cast<std::size_t>(-1); // the step whose swim the executor refused (too-far, a path refusal) or that got stuck (SwimFarWalkRefused, ApproachWalkStuck): no second swim this step, kept over a resume and a regroup (ResetStep leaves it)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
@@ -5146,7 +5145,6 @@ inline void ResetStep(Run& r)
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.swimDirectTried = false;
-    r.swimFarStep = static_cast<std::size_t>(-1); // a swim under way is over with the step's reset (a gather, a resume, a regroup): the next approach starts it again
     // swimSpentStep is NOT reset here: a resume of the same step must not swim a second time after a refused or stuck swim (it
     // hops, then takes the stand search and the pull skip the swim fell back to; SwimFarWalkWanted, SwimFarWalkRefused).
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
@@ -10371,7 +10369,6 @@ inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::stri
         return false;
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
     r.swimSpentStep = r.step; // spent: no second swim this step (SwimMoveWalkPoint's own walk included, ApproachHop)
-    r.swimFarStep = static_cast<std::size_t>(-1);
     r.swimWalkStep = static_cast<std::size_t>(-1);
     EnterPhase(r, Phase::Begin);
     ApproachNoWay(r, *facts, *s,
@@ -15670,10 +15667,7 @@ inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
         return false;
     if (swimFar)
-    {
         r.swimSpentStep = r.step; // the swim got stuck: spent, no second swim this step
-        r.swimFarStep = static_cast<std::size_t>(-1);
-    }
     r.swimWalkStep = static_cast<std::size_t>(-1);
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
     std::string const why = "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
@@ -16171,7 +16165,6 @@ inline bool EndSwimWalkInSight(Run& r, const Facts& f, const PlanStep& s, std::s
         r.walkY != s.y || r.walkZ != s.z)
         return false;
     r.swimWalkStep = static_cast<std::size_t>(-1);
-    r.swimFarStep = static_cast<std::size_t>(-1); // the swim worked: a later return to this step (wipe, regroup) may swim again
     r.hopWalk = false;
     EnterPhase(r, Phase::Begin);
     order = MoveOrder(f.leadX, f.leadY, f.leadZ, false);
@@ -16199,7 +16192,6 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
         {
             r.swimWalkStep = static_cast<std::size_t>(-1);
-            r.swimFarStep = static_cast<std::size_t>(-1); // arrived: the swim worked
             EnterPhase(r, Phase::Begin);
         }
         return;
@@ -16211,7 +16203,6 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             if (r.swimWalkStep == r.step)
             {
                 r.swimWalkStep = static_cast<std::size_t>(-1);
-                r.swimFarStep = static_cast<std::size_t>(-1); // the far swim arrived: it worked
             }
             EnterPhase(r, Phase::Begin);
         }
@@ -16266,14 +16257,12 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         // way the walk's too-far legs go, before the dry stand search and the pause (SwimFarWalkWanted).
         if (SwimFarWalkWanted(r, f, s))
         {
-            r.swimFarStep = r.step;
             r.swimWalkStep = r.step;
             r.approachHops = 0;
             r.note = why + ": the " + what + "'s point is deep water the row flags: swimming to it in legs";
             if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
             {
                 r.swimWalkStep = static_cast<std::size_t>(-1);
-                r.swimFarStep = static_cast<std::size_t>(-1); // arrived at once: it worked
                 EnterPhase(r, Phase::Begin);
             }
             return;
