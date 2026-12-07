@@ -202,8 +202,8 @@ static void TestStubThenKeyframe()
     Limits limits;
     // A delta record that does not fit becomes a stub; the next tick is a
     // keyframe again and fits once the run is smaller. The budget sits above
-    // the empty keyframe (~18 kB) and below the 30-unit delta (~26 kB).
-    limits.recordBytes = 20000;
+    // the empty keyframe (~26 kB) and below the 30-unit delta (~31 kB).
+    limits.recordBytes = 28000;
     Recorder recorder(Header(), limits, sink);
     Run run;
     ai::DungeonPlan plan;
@@ -230,7 +230,7 @@ static void TestStubThenKeyframe()
     MiniJson::Value const stub = ParseLine(sink.lines[2]);
     CHECK(Str(stub, "k") == "stub");
     CHECK(Num(stub, "seq") == 2);
-    CHECK(Num(stub, "bytes") > 18000);
+    CHECK(Num(stub, "bytes") > limits.recordBytes);
     MiniJson::Value const third = ParseLine(sink.lines[3]);
     CHECK(Str(third, "k") == "tick");
     CHECK(Num(third, "seq") == 3);

@@ -31530,8 +31530,8 @@ inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
         bool foreign = LaterStepOwnsEngagedUnit(r, f, u);
         if (!foreign && placed)
         {
-            bool near = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
-            if (!near)
+            bool nearby = ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= kPullRowAliveYd;
+            if (!nearby)
             {
                 // Where the step's fight stands: its anchor once the fight opened on this step, and on the tick that opens it
                 // (the anchor is set after the record) the lead bot's own stand. A row is pulled from where the party
@@ -31542,9 +31542,9 @@ inline bool StepFightRecordsOwn(Run& r, const Facts& f, const UnitFact& u)
                 float const ax = anchored ? r.fightAnchorX : f.leadX;
                 float const ay = anchored ? r.fightAnchorY : f.leadY;
                 float const az = anchored ? r.fightAnchorZ : f.leadZ;
-                near = ai::PlanDistance(u.x, u.y, u.z, ax, ay, az) <= kPullRowAliveYd;
+                nearby = ai::PlanDistance(u.x, u.y, u.z, ax, ay, az) <= kPullRowAliveYd;
             }
-            foreign = !near;
+            foreign = !nearby;
         }
         if (foreign)
             r.stepFightForeign.insert(u.guid);
@@ -34441,9 +34441,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     return;
                 // The row's pack area is its radius on its own floor: a unit of its entries (or an add) overhead or
                 // under it is another spawn, and no pack of this row.
-                bool const near = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
+                bool const nearby = s->radius > 0.0f && (u.x != 0.0f || u.y != 0.0f || u.z != 0.0f) &&
                     ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) <= s->radius;
-                if (!near || std::fabs(u.z - s->z) > kPackFloorDz)
+                if (!nearby || std::fabs(u.z - s->z) > kPackFloorDz)
                     return;
                 r.fightPackGuids.insert(u.guid);
                 r.ownFightGuids.insert(u.guid);
