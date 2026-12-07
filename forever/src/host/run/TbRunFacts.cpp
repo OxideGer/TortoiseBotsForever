@@ -1057,6 +1057,9 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
         e.victimPet = e.hitsParty && !victim->IsPlayer();
+        // It reaches its victim: in melee reach of it, or standing and casting or shooting (an autorepeat shot shows as the autorepeat spell).
+        e.reachesVictim = other->IsWithinMeleeRange(victim) ||
+            (!IsMovingCompat(other) && (other->IsNonMeleeSpellCast(false) || other->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) != nullptr));
     }
     e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);
     e.caster = other->GetMaxPower(POWER_MANA) > 0;

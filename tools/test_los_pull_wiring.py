@@ -47,7 +47,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("<= kArriveYd", fn)
         self.assertNotIn("DetourPointReachable(", fn)                    # no partial path that stops short of the cover
         self.assertIn("PathInLiquid(map, way)", fn)                      # ... that stays dry
-        self.assertIn("!unit->IsInCombat()", fn)                         # another pack: out of combat
+        self.assertIn("unit->IsInCombat()", fn)                          # another pack: out of combat (the pulled one is in it)
         self.assertIn("kLosPullMaxYd", fn)                               # within the stand's reach
         # no sight read for a wet point, a path only for a point that no shooter sees
         self.assertLess(fn.index("c.wet = true;"), fn.index("IsInLineOfSightCompat("))
@@ -56,9 +56,11 @@ class LosPullWiringTest(unittest.TestCase):
     def test_the_move_hold_is_kept_in_the_fight_and_dropped_after_it(self):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
         # the sight pull's hold is skipped before any lift decision, and only the lead bot's
-        self.assertIn("DungeonRun::LosPullKeepsHold(losRec->run)", lift)
-        self.assertIn("losRec->leader == bot->GetGUID()", lift)
-        self.assertLess(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
+        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run)", lift)
+        self.assertIn("runRec->leader == bot->GetGUID()", lift)
+        # ... but only once the lift is due (a fight with a mob on a party member): not on every tick of a held bot
+        self.assertGreater(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
+        self.assertEqual(lift.count("RunOf(bot)"), 1)
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
         drop = resume.index("DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z)")
         self.assertLess(drop, resume.index("h3::QueueOrder("))      # dropped before it can be queued again
@@ -88,6 +90,14 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);", facts)
         self.assertIn("u.victimPet = e.victimPet;", FACTS_PURE)
         self.assertIn("u.immobile = e.immobile;", FACTS_PURE)
+        self.assertIn("e.reachesVictim = other->IsWithinMeleeRange(victim) ||", facts)
+        self.assertIn("CURRENT_AUTOREPEAT_SPELL", facts)
+        self.assertIn("u.reachesVictim = e.reachesVictim;", FACTS_PURE)
+
+    def test_the_search_reads_packs_beside_the_ways_too(self):
+        fn = body(STANDS, "void SearchLosPoint(")
+        self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", fn)
+        self.assertIn("DistLead(lead, ux, uy, uz) <= wayReach", fn)
 
 
 if __name__ == "__main__":

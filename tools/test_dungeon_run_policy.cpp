@@ -43493,6 +43493,7 @@ static Facts LosFightFacts(float shooterX, bool key = true)
     UnitFact u = Unit(77, 4519, shooterX);
     u.x = shooterX;
     u.hitsParty = true;
+    u.reachesVictim = true; // standing and casting at its victim
     u.caster = true;
     u.attackable = true;
     u.health = 900;
@@ -43738,6 +43739,68 @@ static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
     CHECK(!LosPullKeepsHold(v));
     for (int i = 0; i < 12; ++i)
         CHECK(Tick(v, g).compare(0, 5, "move ") != 0);
+}
+
+// A detour is no point, and neither is a way past a pack: the path of a hidden point longer than twice the stand's reach, or passing
+// within kLosPullPathIdleYd of a pack out of combat (a pack that stands far from the point itself), is refused.
+static void TestLosPullRefusesADetourAndAWayPastAPack()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate longWay = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    longWay.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(r, longWay, {}, 0).compare(0, 10, "a detour: ") == 0);
+    LosCandidate fair = LosPoint(-6, 3, kLosPullMaxPathYd);
+    fair.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(r, fair, {}, 0).empty());
+    // A pack 40 yd from the point (far from the ring) but 10 yd off the middle of a path that swings out to it: refused.
+    LosCandidate swing = LosPoint(-6, 3, 28);
+    swing.path = {PathPoint{0, 0, 0}, PathPoint{10, 25, 0}, PathPoint{-6, 3, 0}};
+    std::vector<StandHostile> pack = {StandHostile{20, 28, 0, 55}}; // 10 yd from the second leg's end
+    CHECK(ai::PlanDistance(-6, 3, 0, 20, 28, 0) >= kLosPullIdleYd); // the end point alone would pass
+    CHECK(LosPointReject(r, swing, pack, 0) == "a pack beside its path");
+    CHECK(LosPointReject(r, swing, {StandHostile{20, 60, 0, 55}}, 0).empty()); // control: the same way, the pack far off
+    // The picker falls back to the clean point.
+    LosCandidate clean = LosPoint(-8, 3, 12);
+    clean.path = {PathPoint{0, 0, 0}, PathPoint{-8, 3, 0}};
+    CHECK(PickLosPoint(r, {swing, longWay, clean}, pack, 0) == 2);
+}
+
+// "Targets a bot" is not "hits it": a unit that stands far and still but neither reaches its victim nor hurts a bot never starts it; one
+// that shows no cast (an instant shot) does once a bot is losing health.
+static void TestLosPullNeedsReachOrDamage()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    f.engagedUnits[0].reachesVictim = false;
+    for (int i = 0; i < 12; ++i)
+        Tick(r, f);
+    CHECK(!r.losPullWanted && r.losPhase == LosPullPhase::Watch && r.losShooters.empty());
+    Run q = LosFightRun(plan);
+    int asked = -1;
+    for (int i = 0; i < 12 && asked < 0; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.engagedUnits[0].reachesVictim = false;
+        g.members[0].healthPct = 100 - 5 * i; // the healer loses health every tick
+        Tick(q, g);
+        if (q.losPullWanted)
+            asked = i;
+    }
+    CHECK(asked >= 3);
+    // The damage evidence is bounded: it ends kLosPullHurtMs after the last loss.
+    Run p = LosFightRun(plan);
+    Facts h = LosFightFacts(30);
+    h.engagedUnits[0].reachesVictim = false;
+    h.members[0].healthPct = 80;
+    Tick(p, h);
+    h.members[0].healthPct = 70; // one loss, then none
+    for (int i = 0; i < 12; ++i)
+        Tick(p, h);
+    CHECK(!p.losPullWanted && p.losPhase == LosPullPhase::Watch);
 }
 
 // The fallback: no point passes (all in sight, or all beside a pack): the pull goes on as before, nothing is ordered, held or
@@ -59378,6 +59441,8 @@ int main()
     TestLosPullPicksTheNearestHiddenPoint();
     TestLosPullHoldEndsWhenTheShooterComesIn();
     TestLosPullYieldsToATankInTrouble();
+    TestLosPullRefusesADetourAndAWayPastAPack();
+    TestLosPullNeedsReachOrDamage();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
     TestLosPullFallsBackWhenNoPointIsFound();

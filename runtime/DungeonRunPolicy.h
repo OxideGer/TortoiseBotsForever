@@ -1284,6 +1284,9 @@ struct UnitFact
     bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false); the engaged read too
     // Rooted or stunned (the engaged read): it stands still because it cannot move, not because it shoots from where it is.
     bool immobile = false;
+    // In melee reach of its victim, or standing and casting or shooting at it (the engaged read): it hits, not only targets. An instant
+    // attack with no cast shows only as damage to a member (LosPullShooters reads that too).
+    bool reachesVictim = false;
     // ... `hitting` only by a spell cast from where it stands, not in melee reach of its victim (Facts::partyAttackers),
     bool castingAtRange = false;
     // ... and for such a caster farther than kGuardNoWalkYd from the lead bot: how many living hostile creatures out of
@@ -4051,6 +4054,9 @@ struct Run
     LosPullPhase losPhase = LosPullPhase::Watch;
     std::size_t losStep = static_cast<std::size_t>(-1);
     std::unordered_map<std::uint64_t, LosWatch> losWatch;
+    // Each living bot's health percent last tick and how long ago one of them lost health (the evidence of a hit that shows no cast).
+    std::unordered_map<std::string, std::uint32_t> losMemberHp;
+    std::uint32_t losHurtMs = 0xFFFFFFFFu;
     bool losPullWanted = false;
     std::vector<LosShooter> losShooters;
     float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
@@ -32869,6 +32875,9 @@ constexpr std::uint32_t kLosPullGoMs = 10000;
 constexpr std::uint32_t kLosPullResendMs = 5000;
 constexpr std::uint32_t kLosPullHoldMs = 15000;
 constexpr float kLosPullCloseYd = 8.0f;
+constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
+constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
+constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
@@ -32893,11 +32902,18 @@ inline std::string LosPointReject(const Run& r, const LosCandidate& c, const std
         return "in liquid";
     if (!c.reachable)
         return "no path";
+    if (c.pathYd > kLosPullMaxPathYd)
+        return "a detour: its path is longer than " + Num(kLosPullMaxPathYd) + " yd";
     if (c.seenBy > 0)
         return "in sight of a ranged unit";
     for (const StandHostile& h : idle)
         if (ai::PlanDistance(c.x, c.y, c.z, h.x, h.y, h.z) < kLosPullIdleYd)
             return "another pack close by";
+    // ... and none beside the way there: every stretch of the path, not only its end (a pack not in the plan).
+    for (const StandHostile& h : idle)
+        for (std::size_t k = 1; k < c.path.size(); ++k)
+            if (SegmentDistance(c.path[k - 1], c.path[k], h.x, h.y, h.z) < kLosPullPathIdleYd)
+                return "a pack beside its path";
     std::unordered_set<std::size_t> notCleared = r.notCleared;
     notCleared.erase(r.step);
     if (r.plan && PathCrossesUnclearedPack(*r.plan, LiveFrom(r, false), c.path, team, notCleared))
@@ -32922,6 +32938,8 @@ inline void EndLosPull(Run& r)
 {
     r.losPhase = LosPullPhase::Watch;
     r.losWatch.clear();
+    r.losMemberHp.clear();
+    r.losHurtMs = 0xFFFFFFFFu;
     r.losPullWanted = false;
     r.losShooters.clear();
     r.losMs = 0;
@@ -32989,12 +33007,26 @@ inline std::vector<LosShooter> LosPullShooters(Run& r, const Facts& f, std::uint
     std::vector<LosShooter> out;
     std::unordered_map<std::uint64_t, LosWatch> next;
     stillEnough = false;
+    // A bot that lost health since last tick: the evidence of a hit that shows no cast (an instant shot, a thrown weapon).
+    bool lost = false;
+    for (const MemberFact& m : f.members)
+    {
+        auto const was = r.losMemberHp.find(m.name);
+        lost = lost || (was != r.losMemberHp.end() && m.healthPct < was->second);
+        r.losMemberHp[m.name] = m.healthPct;
+    }
+    r.losHurtMs = lost ? 0u : (r.losHurtMs == 0xFFFFFFFFu ? r.losHurtMs : std::min<std::uint32_t>(r.losHurtMs + dt, 0xFFFFFFFEu));
+    bool const hurt = r.losHurtMs < kLosPullHurtMs;
     for (const UnitFact& u : f.engagedUnits)
     {
         // A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned one stands still
         // because it cannot move: neither is a shooter.
         if (!u.guid || !u.hostile || !u.hitsParty || u.victimPet || u.immobile || u.evading || u.fleeing || u.polymorphed ||
             !u.attackable)
+            continue;
+        // Targeting a bot is not hitting it: the unit reaches its victim (melee reach, or standing and casting or shooting), or a bot is
+        // losing health.
+        if (!u.reachesVictim && !hurt)
             continue;
         float nearest = f.leadAlive ? ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ) : 1000.0f;
         for (const MemberFact& m : f.members)
@@ -33028,7 +33060,7 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
 {
     if (!f.losPull)
     {
-        if (r.losPhase != LosPullPhase::Watch || !r.losWatch.empty() || r.losPullWanted)
+        if (r.losPhase != LosPullPhase::Watch || !r.losWatch.empty() || !r.losMemberHp.empty() || r.losPullWanted)
             EndLosPull(r);
         return false;
     }

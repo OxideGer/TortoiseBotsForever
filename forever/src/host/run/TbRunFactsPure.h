@@ -1403,6 +1403,7 @@ struct EngagedObs
     bool hitsParty = false;         // its victim is a party bot or pet
     bool victimPet = false;         // ... and that victim is a pet (UnitFact::victimPet)
     bool immobile = false;          // rooted or stunned (UnitFact::immobile)
+    bool reachesVictim = false;     // in melee reach of its victim, or standing and casting or shooting at it (UnitFact::reachesVictim)
     bool caster = false;
     bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
@@ -1433,6 +1434,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.hitsParty = e.hitsParty;
     u.victimPet = e.victimPet;
     u.immobile = e.immobile;
+    u.reachesVictim = e.reachesVictim;
     u.caster = e.caster;
     u.creatureType = e.creatureType;
     u.normalRank = e.normalRank;

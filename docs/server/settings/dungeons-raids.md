@@ -625,10 +625,10 @@ When a pull's ranged units stand back and shoot, the party steps out of their si
 <details>
 <summary>How it works in detail</summary>
 
-Casters and archers that stand where they are and shoot make the tank run out to them, often into the next pack. With this on, in a pull step's fight, a unit that hits a party bot, stands still for 3 seconds and is more than 8 yards from every living bot starts the sight pull, once per fight. A unit on a pet and a rooted or stunned unit never count (they stand still because of the pet or the root, not to shoot). The run then reads points around the stand, nearest ring first (the search stops at the first ring with a usable point), (the plan's own stand on a stand-pull row when the lead bot fights from it, else where the lead bot stands) and takes the nearest one that is:
+Casters and archers that stand where they are and shoot make the tank run out to them, often into the next pack. With this on, in a pull step's fight, a unit that hits a party bot (it reaches its victim, or stands and casts or shoots at it, or a bot is losing health), stands still for 3 seconds and is more than 8 yards from every living bot starts the sight pull, once per fight. A unit on a pet and a rooted or stunned unit never count (they stand still because of the pet or the root, not to shoot). The run then reads points around the stand, nearest ring first (the search stops at the first ring with a usable point), (the plan's own stand on a stand-pull row when the lead bot fights from it, else where the lead bot stands) and takes the nearest one that is:
 
 - within 15 yards of the stand;
-- on dry ground, reached by a complete navmesh path that ends on the point and passes no pack not cleared yet;
+- on dry ground, reached by a complete navmesh path that ends on the point, is at most 30 yards long, passes no pack not cleared yet and stays 15 yards from any living hostile that is not in the fight (a pack not in the plan, a patrol), along its whole length;
 - out of the line of sight of every such unit (a ray from the point to each one);
 - at least 20 yards from every living hostile that is not in the fight (another pack not pulled yet).
 

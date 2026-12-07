@@ -669,11 +669,6 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai || !ai->RunHoldActive())
         return;
-    // The sight pull's move and hold (AiPlayerbot.DungeonRunLosPull): the tank stays at the point it hid at until the run's own release
-    // (a shooter in, a unit on the tank, the time), else this lift would let it walk back into their sight.
-    if (run::RunRec* const losRec = RunOf(bot);
-        losRec && losRec->leader == bot->GetGUID() && losRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(losRec->run))
-        return;
     // The attackers read is a value, not a scan, but it is only needed in a fight: a run lead stands held out of combat
     // for most of a run.
     bool const inCombat = bot->IsInCombat();
@@ -682,7 +677,12 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     bool const combatLetGo = inCombat && run::CombatLetGoFor(bot->GetGUID());
     if (!run::RunHoldLifted(true, inCombat, mobOnPartyMember) || combatLetGo)
         return;
+    // The sight pull's move and hold (AiPlayerbot.DungeonRunLosPull): the tank stays at the point it hid at until the run's own release
+    // (a shooter in, a unit on the tank, the time), else this lift would let it walk back into their sight. Asked only once the lift is
+    // due (in a fight with a mob on a party member), never on the ticks of a held bot out of combat.
     run::RunRec* runRec = RunOf(bot);
+    if (runRec && runRec->leader == bot->GetGUID() && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
+        return;
     bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.

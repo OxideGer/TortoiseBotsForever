@@ -205,12 +205,19 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
     Map* const map = lead->GetMap();
     float const refX = run.losRefX, refY = run.losRefY, refZ = run.losRefZ;
     // Living hostile creatures out of combat near the stand: another pack not pulled yet (the pulled one is in combat).
+    // The ring around the stand for the points, and around the lead bot for the ways there (a path is at most kLosPullMaxPathYd long).
     float const reach = kLosPullMaxYd + kLosPullIdleYd;
+    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
     std::list<Unit*> around;
-    HostileCreaturesAround(lead, DistLead(lead, refX, refY, refZ) + reach, around);
+    HostileCreaturesAround(lead, std::max(DistLead(lead, refX, refY, refZ) + reach, wayReach), around);
     for (Unit* unit : around)
-        if (!unit->IsInCombat() && Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), refX, refY, refZ) <= reach)
-            idle.push_back(StandHostile{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), unit->GetEntry()});
+    {
+        if (unit->IsInCombat())
+            continue;
+        float const ux = unit->GetPositionX(), uy = unit->GetPositionY(), uz = unit->GetPositionZ();
+        if (Dist(ux, uy, uz, refX, refY, refZ) <= reach || DistLead(lead, ux, uy, uz) <= wayReach)
+            idle.push_back(StandHostile{ux, uy, uz, unit->GetEntry()});
+    }
     for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
     {
         // Closest first: a ring with a point the run takes ends the search (the farther rings cost rays and paths for nothing).
