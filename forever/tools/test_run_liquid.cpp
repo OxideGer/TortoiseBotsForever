@@ -221,12 +221,36 @@ int main()
         auto swimOrWater = [](float x, float, float) {
             return x >= 10.0f && x <= 30.0f ? L::SwimWay::Refused : x >= 60.0f ? L::SwimWay::Swim : L::SwimWay::Dry;
         };
-        std::vector<P> toWater = { {20, 0, 0}, {40, 0, 0}, {70, 0, 0} };
+        std::vector<P> toWater = { {22, 0, 0}, {40, 0, 0}, {70, 0, 0} };
         L::SwimState wet;
         wet.startPrefixOk = true;
         CHECK(!L::RunMoveToWetRefused(toWater, toWater.size(), wadeRead, swimOrWater, &wet));
         L::SwimState wetOff;
         CHECK(L::RunMoveToWetRefused(toWater, toWater.size(), wadeRead, swimOrWater, &wetOff));
+    }
+
+    {
+        // The wet prefix is the way OUT of the liquid, not a route through it: it is capped (kStartPrefixMaxYd, 10 yd). A lead 9 yd
+        // from the pool's edge walks out; one 15 yd inside it, whose route stays in the liquid across it to a far stand, is refused.
+        CHECK(L::kStartPrefixMaxYd == 10.0f);
+        auto pool2 = [](float x, float, float) { return x >= 10.0f && x <= 30.0f ? L::WadeWay::Refused : L::WadeWay::Dry; };
+        std::vector<P> near = { {21, 0, 0}, {40, 0, 0} };
+        std::vector<P> far = { {15, 0, 0}, {40, 0, 0} };
+        CHECK(!L::PathWadeRefused(near, near.size(), pool2));                        // 9 yd of prefix: walked
+        CHECK(L::PathWadeRefused(far, far.size(), pool2));                           // 15 yd of prefix: refused
+        CHECK(L::SegmentWadeRefused(15, 0, 0, 40, 0, 0, pool2));
+        L::WadeSample cap;
+        for (float x = 15.0f; x <= 40.0f; x += 1.5f)
+            cap.Keep(pool2(x, 0, 0), x <= 30.0f ? 0x04 : 0, 1.0f, x, 0.0f, 0.0f);
+        float cx = 0, cy = 0, cz = 0;
+        cap.prefix.Where(cx, cy, cz);
+        CHECK(cap.prefix.Refused() && cx > 25.0f && cx < 27.0f);                     // decided where the prefix ran past 10 yd
+        auto swimPool = [](float x, float, float) { return x >= 10.0f && x <= 30.0f ? L::SwimWay::Refused : L::SwimWay::Dry; };
+        L::SwimState sNear, sFar;
+        sNear.startPrefixOk = true;
+        sFar.startPrefixOk = true;
+        CHECK(!L::PathSwimRefused(near, near.size(), swimPool, &sNear));
+        CHECK(L::PathSwimRefused(far, far.size(), swimPool, &sFar) && sFar.decided);
     }
 
     // ---- the run's own move: the permission (DR::MoveMayWade: the origin flag and a live plan step), then the wade rule ----

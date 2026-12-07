@@ -707,9 +707,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 liquid::WadeSample trace;
                 liquid::SegmentWadeTraceOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
                     p.x, p.y, ground, trace);
-                wx = trace.x;
-                wy = trace.y;
-                wz = trace.z;
+                trace.prefix.Where(wx, wy, wz);      // the sample that decided, not the deepest one kept
             }
             else
             {

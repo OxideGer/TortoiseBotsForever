@@ -12,6 +12,7 @@
 #include "playerbot/policy/dungeon/LedgeStepDownPolicy.h"
 #include "playerbot/policy/combat/SetBehindPolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include <atomic>
 
 namespace ai
@@ -51,10 +52,11 @@ namespace ai
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
-    // #947 (mara-10): whether the straight way from the bot to the target enters or ends in a damaging liquid (RunnerLiquidPolicy.h:
-    // magma, dark water or a liquid with a damage spell), a wet start being allowed as the way out. The reach action asks it before a
-    // runner is chased.
-    bool ChaseEntersDamagingLiquid(Player* bot, Unit* target);
+    // #947 (mara-10): what the reach action does with a runner this tick (RunnerLiquidPolicy.h DecideRunnerChase): Chase, Stop at the
+    // edge of a damaging liquid (magma, dark water or a damage-spell liquid) the chase would enter, or WalkOut when the bot itself
+    // stands in one (`exit*` then holds the nearest dry floor point; none found reads as Stop). Never remembered: judged every tick.
+    // A target that is not a runner is not even read.
+    RunnerChase DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ);
 
     class MovementAction : public Action
     {

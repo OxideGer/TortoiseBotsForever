@@ -29737,12 +29737,8 @@ inline bool FleeFinishable(const Run& r, const UnitFact& u)
     return ai::PlanDistance(u.x, u.y, u.z, r.fightAnchorX, r.fightAnchorY, r.fightAnchorZ) <= kFleeFinishLeashYd;
 }
 
-// The unit of the step to finish now: the lowest health of the fight's engaged and the step's own read, then the
-// nearest to the lead bot (FleeFinishable's rules). For a pull or boss row only its own pack (a joiner of another pack
-// that runs is that pack's); on any other step an engaged unit (a fight met on the way). Null for none.
-// #947 (mara-10): a runner is not chased into a damaging liquid. The chase from the lead bot's spot to the runner (the line goes on
-// past it, kRunnerLiquidLookAheadYd: it flees away) enters or ends in magma, dark water or a liquid that damages: the host's reach
-// action stops there too (ai::ChaseEntersDamagingLiquid), so the run must not hold the fight for a chase the bots have dropped.
+// #947 (mara-10): a runner is not chased into a damaging liquid. The runner's own spot, or the lead bot's way to it, is in magma, dark water or a liquid that damages: the host's reach
+// action stops there too (ai::DecideRunnerChaseAt), so the run must not hold the fight for a chase the bots have dropped.
 inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
 {
     if (!f.pointLiquid)
@@ -29751,8 +29747,10 @@ inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
         [&f](float x, float y, float z) { return PointDamagingLiquid(&f, x, y, z); });
 }
 
-// `liquidVeto` (optional): set when a unit that would be finished was left alone because the chase would enter a damaging liquid.
-inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f, bool* liquidVeto = nullptr)
+// The unit of the step to finish now: the lowest health of the fight's engaged and the step's own read, then the
+// nearest to the lead bot (FleeFinishable's rules). For a pull or boss row only its own pack (a joiner of another pack
+// that runs is that pack's); on any other step an engaged unit (a fight met on the way). Null for none.
+inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
 {
     const PlanStep* const s = Current(r);
     if (!s || InEvent(r))
@@ -29766,11 +29764,7 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f, bool* liqu
         if (ownRow ? !StepOwnEngagedUnit(r, f, u) : !(u.engaged || u.hitsParty || u.partyHits))
             return;
         if (FleeRunnerInLiquid(f, u))
-        {
-            if (liquidVeto)
-                *liquidVeto = true;
-            return;
-        }
+            return; // a runner in a damaging liquid (or whose way is) is no chase (the host's reach action stops there too)
         if (!best)
         {
             best = &u;
@@ -29926,7 +29920,8 @@ inline bool FleeLiquidWithdraw(Run& r, const Facts& f, std::string& order)
     look(f.packResidue);
     for (const MemberFact& m : f.members)
         look(m.engaged);
-    if (!chased || !FleeRunnerInLiquid(f, *chased))
+    // Only a unit that still runs: one that stopped (and turned on the healer, say) is a normal target and keeps its attack order.
+    if (!chased || !chased->fleeing || !FleeRunnerInLiquid(f, *chased))
         return false;
     // The chase order is out and the runner went into a damaging liquid: withdrawn (`follow`: the lead stays on its mob, the others
     // come back to it), it is chased afresh (a new order) once it is out of the liquid.

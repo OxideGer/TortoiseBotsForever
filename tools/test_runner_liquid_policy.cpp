@@ -1,7 +1,9 @@
 #include "../ai/playerbot/policy/combat/RunnerLiquidPolicy.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -11,10 +13,13 @@
 } while (0)
 
 using ai::ChaseEntersDamagingLiquid;
+using ai::DecideRunnerChase;
+using ai::RunnerChase;
 using ai::RunnerChaseVetoed;
 
 // A damaging pool across x in [10, 30] (the rest is dry): Maraudon's step-28 pool in one dimension.
 static bool Pool(float x, float, float) { return x >= 10.0f && x <= 30.0f; }
+static float Floor(float, float, float) { return 0.0f; }   // a flat floor at z 0
 
 int main()
 {
@@ -32,42 +37,66 @@ int main()
     CHECK(ChaseEntersDamagingLiquid(5, 0, 0, 5, 0, 0, [](float, float, float) { return true; }));
     std::cout << "  [PASS] a way into or through a damaging liquid is read, a wet start is the way out\n";
 
-    // The line goes on past the runner: one on dry ground 2 yd short of the pool, fleeing towards it, is not chased.
+    // Nothing past the runner is read: a runner on dry ground right at the pool's edge is chased up to the water (the old 4 yd
+    // look-ahead vetoed it, and hid it from the party).
+    CHECK(!RunnerChaseVetoed(0, 0, 0, 9, 0, 0, Pool));                  // 1 yd from the pool: chased
+    CHECK(!RunnerChaseVetoed(0, 0, 0, 4, 0, 0, Pool));
+    CHECK(RunnerChaseVetoed(0, 0, 0, 10, 0, 0, Pool));                  // in it: vetoed
+    // The runner's own spot is judged first: bot and runner both in the pool, the runner near the far shore (a wet prefix
+    // that ends on the dry ground past it would pass the line test alone).
+    CHECK(RunnerChaseVetoed(15, 0, 0, 29, 0, 0, Pool));
+    CHECK(!RunnerChaseVetoed(20, 0, 0, 5, 0, 0, Pool));                 // bot in the pool, runner dry on the shore beyond: chased out
+    std::cout << "  [PASS] only the runner's own spot or the way to it is judged\n";
+
+    // The decision (what the reach action does, every tick, with nothing remembered).
+    // 1. Not a runner (it stopped running and cast on the healer, or a mob our priest feared that is no longer fleeing): chased,
+    //    whatever the liquid.
+    CHECK(DecideRunnerChase(false, 0, 0, 0, 20, 0, 0, Pool) == RunnerChase::Chase);
+    CHECK(DecideRunnerChase(false, 20, 0, 0, 22, 0, 0, Pool) == RunnerChase::Chase);
+    // 2. A runner on dry ground, a dry way: chased. A mob our own priest feared (UNIT_STATE_FLEEING reads as a runner) that
+    //    stands on dry ground is NOT held back: it is not hidden from the party.
+    CHECK(DecideRunnerChase(true, 0, 0, 0, 5, 0, 0, Pool) == RunnerChase::Chase);
+    // 3. A runner in the pool, the bot dry: stop at the edge. The same runner next tick, out of the pool (or turned on a party
+    //    member, which makes it no runner): a normal target again at once, nothing was remembered.
+    CHECK(DecideRunnerChase(true, 0, 0, 0, 20, 0, 0, Pool) == RunnerChase::Stop);
+    CHECK(DecideRunnerChase(true, 0, 0, 0, 5, 0, 0, Pool) == RunnerChase::Chase);
+    CHECK(DecideRunnerChase(false, 0, 0, 0, 20, 0, 0, Pool) == RunnerChase::Chase);
+    // 4. The bot itself in the pool and the runner in it: the bot walks out, it does not stop there.
+    CHECK(DecideRunnerChase(true, 20, 0, 0, 25, 0, 0, Pool) == RunnerChase::WalkOut);
+    // ... and one in the pool whose runner is on the shore beyond is chased out of it.
+    CHECK(DecideRunnerChase(true, 20, 0, 0, 5, 0, 0, Pool) == RunnerChase::Chase);
+    std::cout << "  [PASS] the chase decision is judged every tick: stop at the edge, walk out of the liquid, nothing hidden\n";
+
+    // The way out of the liquid: the nearest dry floor point around a bot standing in the pool.
     {
-        float ex = 0, ey = 0;
-        ai::RunnerLookAheadPoint(0, 0, 8, 0, ai::kRunnerLiquidLookAheadYd, ex, ey);
-        CHECK(ex == 12.0f && ey == 0.0f);
-        CHECK(!ChaseEntersDamagingLiquid(0, 0, 0, 8, 0, 0, Pool));                 // the runner's own spot is dry ...
-        CHECK(ChaseEntersDamagingLiquid(0, 0, 0, ex, ey, 0, Pool));                // ... the look-ahead end is in the pool
-        ai::RunnerLookAheadPoint(5, 5, 5, 5, ai::kRunnerLiquidLookAheadYd, ex, ey);
-        CHECK(ex == 5.0f && ey == 5.0f);                                           // on top of it: its own spot
-        std::cout << "  [PASS] the line reads past the runner\n";
+        float x = 0, y = 0, z = 0;
+        CHECK(ai::FindDryExitPoint(20, 0, 0, Floor, Pool, x, y, z));
+        CHECK(!Pool(x, y, z));
+        CHECK(std::sqrt((x - 20) * (x - 20) + y * y) <= 21.0f);
+        CHECK(std::fabs(z) < 0.01f);
+        // No floor anywhere: none found.
+        auto const noFloor = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, noFloor, Pool, x, y, z));
+        // A pool wider than the search: none found (the reach action then stops the bot instead).
+        auto const everywhere = [](float, float, float) { return true; };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, Floor, everywhere, x, y, z));
+        // A floor far above or below is no way out.
+        auto const farFloor = [](float, float, float) { return 30.0f; };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, farFloor, Pool, x, y, z));
     }
+    std::cout << "  [PASS] a dry exit point is found around a bot in the liquid\n";
 
     // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is
     // still liquid; ABOVE_WATER only within a jump of the surface; nothing at status 0.
     CHECK(ai::LiquidPresentAt(0x04, 10.0f, 10.0f));
-    CHECK(ai::LiquidPresentAt(0x04 | 0x10, 10.0f, 10.0f));                     // BEFORE (whole-status equality): dry
+    CHECK(ai::LiquidPresentAt(0x04 | 0x10, 10.0f, 10.0f));
     CHECK(ai::LiquidPresentAt(0x08 | 0x10, 10.0f, 10.0f));
     CHECK(ai::LiquidPresentAt(0x02, 10.0f, 10.0f));
-    CHECK(ai::LiquidPresentAt(0x01, 10.0f, 10.4f));                            // within the slack above the surface
-    CHECK(!ai::LiquidPresentAt(0x01, 10.0f, 12.0f));                           // well above it
-    CHECK(!ai::LiquidPresentAt(0x10, 10.0f, 10.0f));                           // OCEAN_FLOOR alone is no liquid at the point
+    CHECK(ai::LiquidPresentAt(0x01, 10.0f, 10.4f));
+    CHECK(!ai::LiquidPresentAt(0x01, 10.0f, 12.0f));
+    CHECK(!ai::LiquidPresentAt(0x10, 10.0f, 10.0f));
     CHECK(!ai::LiquidPresentAt(0, 99.0f, 10.0f));
     std::cout << "  [PASS] the liquid is read by the status bits\n";
-
-    // The runner's own spot is judged first: the bot and the runner both in the pool (x 10..30), the runner near the far shore and the
-    // point 4 yd past it dry, was a wet prefix that ended on dry ground (BEFORE: chased).
-    {
-        float ex = 0, ey = 0;
-        ai::RunnerLookAheadPoint(15, 0, 29, 0, ai::kRunnerLiquidLookAheadYd, ex, ey);
-        CHECK(!ChaseEntersDamagingLiquid(15, 0, 0, ex, ey, 0, Pool));              // the look-ahead line alone: allowed prefix, dry end
-        CHECK(RunnerChaseVetoed(15, 0, 0, 29, 0, 0, Pool));                        // the runner's own spot is in the pool: vetoed
-        CHECK(RunnerChaseVetoed(0, 0, 0, 8, 0, 0, Pool));                          // dry spot, the look-ahead enters the pool: vetoed
-        CHECK(!RunnerChaseVetoed(0, 0, 0, 4, 0, 0, Pool));                         // dry and 6 yd from the pool: chased
-        CHECK(!RunnerChaseVetoed(20, 0, 0, 5, 0, 0, Pool));                        // bot in the pool, runner dry on the shore beyond: chased out
-        std::cout << "  [PASS] the runner's own spot is judged first\n";
-    }
 
     // Degenerate line: one point.
     CHECK(ChaseEntersDamagingLiquid(20, 0, 0, 20, 0, 0, Pool));

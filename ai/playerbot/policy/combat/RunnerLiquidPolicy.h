@@ -31,30 +31,6 @@ namespace ai
         return (status & kLiquidInBits) != 0 || ((status & 0x01) != 0 && level + kLiquidLevelSlackYd >= z);
     }
 
-    // How long a runner the chase gave up on is passed over (the "unreachable targets" window the reach action uses).
-    constexpr std::uint32_t kRunnerLiquidIgnoreMs = 60000;
-
-    // How far past the runner the line is read: the chase is only checked when the reach action runs, and the core's chase generator
-    // follows a moving target between two checks, so a runner on dry ground at the shore that crosses into the pool during that wait
-    // would carry the bot in with it. The runner flees away from the bot: the line goes on this far in the same direction.
-    constexpr float kRunnerLiquidLookAheadYd = 4.0f;
-
-    // The end of the line to read for a runner at (bx, by) chased from (ax, ay): the runner's own spot moved on, away from the bot,
-    // by `lookAheadYd` (the horizontal direction; a bot on top of the runner reads the runner's spot).
-    inline void RunnerLookAheadPoint(float ax, float ay, float bx, float by, float lookAheadYd, float& ex, float& ey)
-    {
-        float const dx = bx - ax, dy = by - ay;
-        float const length = std::sqrt(dx * dx + dy * dy);
-        if (length < 0.01f)
-        {
-            ex = bx;
-            ey = by;
-            return;
-        }
-        ex = bx + dx / length * lookAheadYd;
-        ey = by + dy / length * lookAheadYd;
-    }
-
     // Whether the way from a to b enters or ends in a damaging liquid. A bot that already stands in it may walk out of it: damaging
     // samples as ONE contiguous prefix from the start are allowed; a damaging sample after a dry one, or a damaging end, is the
     // refusal. `damagingAt(x, y, z)` answers the run liquid rule at a point.
@@ -82,15 +58,64 @@ namespace ai
 
     // Whether a runner at (bx, by, bz) chased from (ax, ay, az) is not to be chased: it stands in a damaging liquid itself (judged first,
     // at its own spot: a bot already in the pool and a runner in it near the far shore would otherwise read as a wet prefix that
-    // ends on the dry ground past it), or the line from the bot to it, going on past it by kRunnerLiquidLookAheadYd, enters or ends
-    // in one. `damagingAt(x, y, z)` answers the run liquid rule at a point.
+    // ends on the dry ground past it), or the bot's way to it enters or ends in one. Nothing past the runner is read: a runner on
+    // dry ground is chased up to the water's edge. `damagingAt(x, y, z)` answers the run liquid rule at a point.
     template <class Damaging>
     inline bool RunnerChaseVetoed(float ax, float ay, float az, float bx, float by, float bz, Damaging&& damagingAt)
     {
         if (damagingAt(bx, by, bz))
             return true;
-        float ex = bx, ey = by;
-        RunnerLookAheadPoint(ax, ay, bx, by, kRunnerLiquidLookAheadYd, ex, ey);
-        return ChaseEntersDamagingLiquid(ax, ay, az, ex, ey, bz, damagingAt);
+        return ChaseEntersDamagingLiquid(ax, ay, az, bx, by, bz, damagingAt);
+    }
+
+    // What the reach action does with a target this tick. Re-judged on every tick and never remembered: the target is a normal one
+    // again the moment it stops running, comes out of the liquid or turns on a party member (a mob our own priest feared is only
+    // held back while the way to it is in the liquid, and is never hidden from the party).
+    //   Chase:   as before.
+    //   Stop:    the bot is dry and the chase would enter the liquid: stop at the edge, drop this attack order, nothing else.
+    //   WalkOut: the bot itself stands in the damaging liquid and the chase would keep it there: it moves to dry ground instead.
+    enum class RunnerChase : std::uint8_t
+    {
+        Chase,
+        Stop,
+        WalkOut,
+    };
+
+    template <class Damaging>
+    inline RunnerChase DecideRunnerChase(bool runner, float ax, float ay, float az, float bx, float by, float bz, Damaging&& damagingAt)
+    {
+        if (!runner)
+            return RunnerChase::Chase;
+        if (!RunnerChaseVetoed(ax, ay, az, bx, by, bz, damagingAt))
+            return RunnerChase::Chase;
+        return damagingAt(ax, ay, az) ? RunnerChase::WalkOut : RunnerChase::Stop;
+    }
+
+    // The nearest dry floor point around a bot that stands in a damaging liquid: rings of 3, 6, ... 21 yd, twelve points each, the first
+    // that has a floor within kDryExitBandYd of the bot's height and is out of the liquid at the floor and just above it.
+    // `floorAt(x, y, zHint)` answers the floor height (NaN: none). False: none found.
+    constexpr float kDryExitBandYd = 8.0f;
+    constexpr float kDryExitSearchUpYd = 5.0f;
+    template <class Floor, class Damaging>
+    inline bool FindDryExitPoint(float ax, float ay, float az, Floor&& floorAt, Damaging&& damagingAt, float& x, float& y, float& z)
+    {
+        constexpr float kPi = 3.14159265f;
+        for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
+            for (int i = 0; i < 12; ++i)
+            {
+                float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
+                float const px = ax + radius * std::cos(angle);
+                float const py = ay + radius * std::sin(angle);
+                float const h = floorAt(px, py, az + kDryExitSearchUpYd);
+                if (h != h || std::fabs(h - az) > kDryExitBandYd)
+                    continue;
+                if (damagingAt(px, py, h) || damagingAt(px, py, h + 0.5f))
+                    continue;
+                x = px;
+                y = py;
+                z = h;
+                return true;
+            }
+        return false;
     }
 }

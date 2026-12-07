@@ -211,19 +211,31 @@ namespace ai
                     }
                 }
 
-                // #947 (mara-10): a runner (fleeing at low health, feared, confused) is not chased into a damaging liquid: the
-                // chase stops at the liquid's edge, the bot's own movement is stopped (the core's chase generator would carry
-                // it on), and the runner is passed over for a minute (the "unreachable targets" window the give-up below
-                // uses). A runner that comes out of the liquid on its own is chased again once the window ends.
-                if (!isFriend && AttackersValue::IsRunningMob(target) && ai::ChaseEntersDamagingLiquid(bot, target))   // the terrain is read for a runner only
+                // #947 (mara-10): a runner (fleeing at low health, feared, confused) is not chased into a damaging liquid: the bot
+                // stops at the liquid's edge and drops this attack order. Nothing is remembered (no "unreachable targets" entry):
+                // the next tick judges the runner afresh, so one that stops running, leaves the liquid or turns on a party member
+                // is a normal target at once. A bot that itself stands in the damaging liquid does not stop there: it walks out to
+                // dry ground (the nearest dry floor point around it).
+                if (!isFriend)
                 {
-                    uint32 const nowMs = WorldTimer::getMSTime();
-                    context->GetValue<std::map<ObjectGuid, uint32>&>("unreachable targets")->Get()[target->GetGUID()] = nowMs + ai::kRunnerLiquidIgnoreMs;
-                    if (!bot->IsStopped())
-                        ai->StopMoving();
-                    DropAttackTarget();
-                    ai->TellDebug(GetMaster(), "Not chasing " + std::string(target->GetName()) + " into a damaging liquid", "debug move");
-                    return false;
+                    float exitX = 0.0f, exitY = 0.0f, exitZ = 0.0f;
+                    ai::RunnerChase const decision = ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ);
+                    if (decision == ai::RunnerChase::WalkOut)
+                    {
+                        if (MoveTo(target->GetMapId(), exitX, exitY, exitZ, false, false, false, false, "move_reach"))
+                        {
+                            ai->TellDebug(GetMaster(), "Walking out of a damaging liquid", "debug move");
+                            return true;
+                        }
+                    }
+                    if (decision != ai::RunnerChase::Chase)
+                    {
+                        if (!bot->IsStopped())
+                            ai->StopMoving();
+                        DropAttackTarget();
+                        ai->TellDebug(GetMaster(), "Not chasing " + std::string(target->GetName()) + " into a damaging liquid", "debug move");
+                        return false;
+                    }
                 }
 
                 if (range > 0.0f)

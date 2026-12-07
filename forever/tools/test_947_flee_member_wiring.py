@@ -71,18 +71,22 @@ class Flee947WiringTest(unittest.TestCase):
 
     def test_runner_is_not_chased_into_a_damaging_liquid(self):
         # mara-10: the tank chased two fleeing units into a damaging pool; the chase stops at the liquid's edge.
-        veto = REACH.index("AttackersValue::IsRunningMob(target) && ai::ChaseEntersDamagingLiquid(bot, target)")
-        self.assertIn("kRunnerLiquidIgnoreMs", REACH[veto:veto + 900])
-        self.assertIn("ai->StopMoving()", REACH[veto:veto + 900])
-        self.assertIn("DropAttackTarget()", REACH[veto:veto + 900])
+        veto = REACH.index("ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ)")
+        block = REACH[veto - 300:veto + 1400]
+        self.assertNotIn("unreachable targets", block)                      # nothing is remembered: judged afresh every tick
+        self.assertIn("ai::RunnerChase::WalkOut", block)                    # a bot in the liquid walks out, it does not stop there
+        self.assertIn("ai->StopMoving()", block)
+        self.assertIn("DropAttackTarget()", block)
         # before the chase distances are worked out, i.e. before any move
         self.assertLess(veto, REACH.index("const float preferredDist = RangedApproachStopDistance(range);"))
         damaging = body(MOVEMENT, "static bool RunDamagingLiquidAt(", "\n}\n")
         self.assertIn("!RunSwimWaterOfData(data)", damaging)               # the run's swim rule: damageSpell / magma / dark water, one read
         self.assertIn("ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z)", damaging)   # the status bits, not equality
-        chase = body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n")
+        chase = body(MOVEMENT, "ai::RunnerChase ai::DecideRunnerChaseAt(", "\n}\n")
         self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", chase)
-        self.assertIn("ai::RunnerChaseVetoed(", chase)                      # the runner's own spot first, then the line past it
+        self.assertIn("ai::FindDryExitPoint(", chase)
+        self.assertIn("ai::DecideRunnerChase(true,", chase)                 # the one pure decision (tools/test_runner_liquid_policy.cpp)
+        self.assertNotIn("LookAhead", chase)                                # nothing past the runner is read
 
     def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
         # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the

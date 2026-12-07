@@ -53530,6 +53530,14 @@ static void TestFleeingUnitInADamagingLiquidIsNotChased()
         setup(f, 4);
         CHECK(Tick(r, f) == "attack 77");
     }
+    // Nothing past the runner is read: one on dry ground 1 yd from the pool is chased (the 4 yd look-ahead held it back).
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 9);
+        CHECK(Tick(r, f) == "attack 77");
+    }
     // A runner standing in the pool (x 10..30) is not: no chase order goes out.
     {
         Run r = Start(&plan);
@@ -53555,6 +53563,20 @@ static void TestFleeingUnitInADamagingLiquidIsNotChased()
         // Out of the pool again: it is chased afresh.
         setup(f, 4);
         CHECK(Tick(r, f) == "attack 77");
+    }
+    // The run remembers nothing: a runner that stopped running in the pool (it turned on the healer) is no flee target at all and
+    // nothing of the veto is left (no withdrawn order, no held guid): the fight's own picks take it like any enemy.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(0);
+        setup(f, 4);
+        CHECK(Tick(r, f) == "attack 77");
+        setup(f, 20);
+        f.units[0].fleeing = false;                     // it stopped and casts on the healer, in the pool
+        f.engagedUnits[0].fleeing = false;
+        CHECK(Tick(r, f) != "follow");                  // nothing to withdraw: it is a normal target
+        CHECK(FleeFinishTarget(r, f) == nullptr);       // and no flee finish holds the party
     }
     // A second runner on dry ground does not mask the chased one's hazard: the order of the first is withdrawn even while the
     // second's pack scan is pending.

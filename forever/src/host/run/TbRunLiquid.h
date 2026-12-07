@@ -88,6 +88,10 @@ inline WadeWay WadePointOf(std::uint32_t status, float level, float depthLevel, 
     return WadeWay::Shallow;
 }
 
+// The longest stretch of a route that may stay in the refused liquid it starts in, the way out: a lead standing at a pool's edge
+// leaves it within a few yards, so a route that stays in it longer (across the pool to a far stand) is no way out and is refused.
+constexpr float kStartPrefixMaxYd = 10.0f;
+
 // The wade rule of a mover that may START in a refused liquid (#947, mara-10: the lead chased a fleeing larva into a damaging pool,
 // and every move of the run out of it was refused because the first sample, its own spot, was in slime). The refused samples are
 // allowed as ONE contiguous prefix from the origin, the way out; after the first Dry or Shallow sample any refused sample refuses
@@ -101,17 +105,23 @@ struct WadePrefix
     bool hasAt = false;                 // the sample that decided: the first refused one after a good one, else the (refused) end
     float atX = 0.0f, atY = 0.0f, atZ = 0.0f;
     float lastX = 0.0f, lastY = 0.0f, lastZ = 0.0f;
+    float prefixYd = 0.0f;              // the length of the refused prefix so far (kStartPrefixMaxYd)
+    bool started = false;
     void Sample(WadeWay way, float x = 0.0f, float y = 0.0f, float z = 0.0f)
     {
         bool const refused = way == WadeWay::Refused;
+        if (started && !seenOk && refused)
+            prefixYd += std::sqrt((x - lastX) * (x - lastX) + (y - lastY) * (y - lastY) + (z - lastZ) * (z - lastZ));
+        started = true;
         lastRefused = refused;
         lastX = x;
         lastY = y;
         lastZ = z;
         if (!refused)
             seenOk = true;
-        else if (seenOk && !bad)
+        else if (!bad && (seenOk || prefixYd > kStartPrefixMaxYd))
         {
+            // A refused sample after a good one, or one past the prefix's length: the hop is refused here.
             bad = true;
             hasAt = true;
             atX = x;
@@ -233,7 +243,8 @@ struct SwimState
     bool seenOk = false;                // a sample that is not refused came
     bool pendingStart = false;          // refused samples seen from the origin on, held until the route leaves them
     float pendX = 0.0f, pendY = 0.0f, pendZ = 0.0f;
-    bool AbsorbStartRefusal(float x, float y, float z)
+    float prefixYd = 0.0f;              // the length of the held start prefix so far (kStartPrefixMaxYd)
+    bool AbsorbStartRefusal(float x, float y, float z, float spacing = 0.0f)
     {
         if (!startPrefixOk || seenOk)
             return false;
@@ -244,7 +255,8 @@ struct SwimState
             pendY = y;
             pendZ = z;
         }
-        return true;
+        prefixYd += spacing;
+        return prefixYd <= kStartPrefixMaxYd; // past the length: not absorbed, the sample refuses
     }
     // The route's end: a start prefix that never left the liquid is the refusal.
     bool Finish()
@@ -270,7 +282,7 @@ struct SwimState
         ++samples;
         if (way == SwimWay::Refused)
         {
-            if (AbsorbStartRefusal(x, y, z))
+            if (AbsorbStartRefusal(x, y, z, spacing))
             {
                 wetYd = 0.0f;
                 return;
@@ -384,7 +396,7 @@ inline bool RunMoveToWetRefused(Points const& p, std::size_t n, WadeRead&& wadeA
         {
             if (wet == SwimWay::Refused || wadeAt(x, y, z) == WadeWay::Refused)
             {
-                if (s.AbsorbStartRefusal(x, y, z))
+                if (s.AbsorbStartRefusal(x, y, z, spacing))
                     return false;               // a start in a damaging liquid: the way out (SwimState::startPrefixOk)
                 s.RefuseAt(x, y, z);
                 if (part)

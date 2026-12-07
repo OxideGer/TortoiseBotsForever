@@ -66,6 +66,7 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
 #include <atomic>
+#include <limits>
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
@@ -249,17 +250,30 @@ static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, fl
     return !RunSwimWaterOfData(data);
 }
 
-bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)
+ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ)
 {
-    if (!bot || !target || !bot->GetMap())
-        return false;
+    if (!runner || !bot || !target || !bot->GetMap())
+        return ai::RunnerChase::Chase;                      // the terrain is read for a runner only
     TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
     if (!terrain)
-        return false;
-    // The runner's own spot first, then the line to it going on past it (kRunnerLiquidLookAheadYd): RunnerChaseVetoed.
-    return ai::RunnerChaseVetoed(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-        [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); });
+        return ai::RunnerChase::Chase;
+    auto const damagingAt = [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); };
+    ai::RunnerChase decision = ai::DecideRunnerChase(true, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), damagingAt);
+    if (decision == ai::RunnerChase::WalkOut)
+    {
+        // The bot itself stands in the liquid: the nearest dry floor point around it (one with no dry point found stops it instead).
+        Map* const map = bot->GetMap();
+        auto const floorAt = [map](float x, float y, float zHint)
+        {
+            float const h = GetHeightCompat(map, x, y, zHint, true, 10.0f);
+            return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
+        };
+        if (!ai::FindDryExitPoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorAt, damagingAt,
+                exitX, exitY, exitZ))
+            decision = ai::RunnerChase::Stop;
+    }
+    return decision;
 }
 
 // Crypt stairs (issue #217): how far UpdateAllowedPositionZ may pull a navmesh
