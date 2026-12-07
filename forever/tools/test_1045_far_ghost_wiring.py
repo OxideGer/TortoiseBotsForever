@@ -1,0 +1,40 @@
+"""Wiring pins for #1045: a released member whose corpse lies far from the lead bot is raised and teleported to it.
+
+tools/test_dungeon_run_policy.cpp (TestFarGhostIsRaisedAndBroughtNotLeftToRunBack) proves the rule. The pins here prove
+the two places no standalone test can run: the policy asks FarGhostRaise before the far return in the tick, and the
+glue carries Run::ghostRescues out for it (raise where the ghost stands, then the one teleport path).
+
+Run: python3 -m unittest forever/tools/test_1045_far_ghost_wiring.py
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def text(rel):
+    return (ROOT / rel).read_text()
+
+
+class FarGhostWiring(unittest.TestCase):
+    def test_the_policy_raises_a_far_ghost_before_the_far_return(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        call = policy.index("    FarGhostRaise(r, f);")
+        self.assertLess(call, policy.index("if (FarReturnTick(r, f, dt, order))", call - 200))
+        start = policy.index("inline bool FarGhostRaise(")
+        rule = policy[start:policy.index("// A full party's wipe (every member dead", start)]
+        self.assertIn("!f.reviveRouteReturn || !f.players.empty()", rule)
+        self.assertIn("corpseYd <= kReviveBringOutYd", rule)
+        self.assertIn("r.ghostRescues.push_back(name)", rule)
+
+    def test_the_glue_raises_and_teleports_the_named_ghosts(self):
+        glue = text("forever/src/host/run/TbRun.cpp")
+        self.assertIn("ApplyGhostRescues(rec, nowMs);", glue)
+        body = glue[glue.index("void ApplyGhostRescues("):glue.index("// Issue #139: the live run of a party.")]
+        self.assertIn("bot->ResurrectPlayer(1.0f, false);", body)
+        self.assertIn("h4::TeleportBotNextTo(bot, lead, false, line, nullptr, false, false, true)", body)
+        self.assertIn("BotMgr::Instance().IsBot(bot->GetGUID())", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

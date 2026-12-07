@@ -12343,6 +12343,104 @@ static void TestWipeReturnWaitsForGhosts()
     CHECK(r2.ghostRescues.empty());
 }
 
+// Issue #1045 (live Razorfen Kraul run, steps 27-166): a member dies 186 yd from the lead bot beside a live pack,
+// releases and runs back to its corpse as a ghost, comes alive ON the corpse in that pack and dies again (a priest 8
+// times, a rogue 9) until the death-loop pause; the revive bring only takes a member that is alive and leaves one in a
+// fight of its own standing. Before: nothing named the ghost, its corpse run went on. Now: a released member whose
+// corpse lies more than kReviveBringOutYd from the lead bot is raised where its ghost stands and teleported to the
+// lead bot (Run::ghostRescues), a bot-only party with the revive return on only; a near body keeps its short corpse run.
+static Facts GhostFarFromLead(float corpseYd)
+{
+    Facts f = Party(0.0f);
+    f.reviveRouteReturn = true;
+    f.dead = 1;
+    f.alive = 4;
+    f.deadNames = {"Cy"};
+    f.ghosts = 1;
+    f.ghostNames = {"Cy"};
+    f.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+    f.maxMemberYd = 5.0f;
+    TortoiseBots::RezHold::Member body;
+    body.dead = true;
+    body.name = "Cy";
+    body.placed = true;
+    body.corpseYd = corpseYd;
+    f.rezMembers = {body};
+    return f;
+}
+
+static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {4442}), Step(PlanStepKind::Move, 170.0f)};
+    // The live case: the corpse 186 yd from the lead bot.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+        // The regroup the death opens judges its own ghosts (StartRegroup clears the tries): the second tick names it
+        // once more, and from then on one try at a time: nothing more until kReviveSummonWaitMs passed.
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        // A raise that does not hold is tried again, kStrandTries tries in all, then the ghost's own run back goes on.
+        std::uint32_t tried = 1;
+        for (std::uint32_t ms = 0; ms <= 5 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+                ++tried;
+        }
+        CHECK(tried == kStrandTries);
+        // Seen alive again (raised and teleported): its next death is a new case with its own tries.
+        Facts up = Party(0.0f);
+        up.reviveRouteReturn = true;
+        up.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Cy", 6.0f), Mem("Di", 5.0f)};
+        up.maxMemberYd = 6.0f;
+        Tick(r, up, kTickMs);
+        CHECK(r.ghostRescueTries.count("Cy") == 0);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    // A body beside the lead bot keeps the short corpse run: nothing is raised.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A real player in the party would see a teleport: the old corpse run stays.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.players.resize(1);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // AiPlayerbot.DungeonRunReviveRouteReturn = 0: the old corpse run (the key off is a no-op).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.reviveRouteReturn = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body not placed (no read): never raised on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.rezMembers[0].placed = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+}
+
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
 // combat." and paused. The flag is the pack that killed the party's left-over one (the bot's and its pet's attacker
 // sets and victim are empty: the glue read them), not a fight: the run names the bot for the glue's drop (#856's
@@ -59359,6 +59457,7 @@ int main()
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
+    TestFarGhostIsRaisedAndBroughtNotLeftToRunBack();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestCombatDropThatDoesNotClearPauses();
     TestWipeReturnReplaysTheLiveGraveyardFight();

@@ -550,8 +550,9 @@ bool PartyFighting(RunRec const& rec)
         rec.run.fighting);
 }
 
-// Run::ghostRescues (the policy's WipeGhostReturn): the released members of a full wipe's return that did not run
-// back on their own within the bound. Each is raised where its ghost stands and put beside the lead bot by the one
+// Run::ghostRescues (the policy's WipeGhostReturn and FarGhostRaise): the released members of a full wipe's return that
+// did not run back on their own within the bound, and a released member whose corpse lies far from the lead bot (#1045:
+// it would come alive in the pack that killed it). Each is raised where its ghost stands and put beside the lead bot by the one
 // teleport path (`h4::TeleportBotNextTo`, the same rules as `.tb tele <bot> to <lead>`), bots only: a run never
 // raises a real player. The lead bot itself is only raised, it is the teleport's own destination. The run's event
 // ring says what was done with each.
@@ -576,7 +577,7 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         }
         if (bot == lead || !lead || !lead->IsAlive())
         {
-            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (the full wipe's return)");
+            Note(rec, nowMs, "revive", int32(at), name + ": raised where its ghost stood (its corpse lay far from the lead bot, or the full wipe's return)");
             continue;
         }
         h3::Rec line("teleport");
@@ -589,7 +590,7 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
                 (moved.code.empty() ? std::string("no answer") : moved.code) + ")");
             continue;
         }
-        Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (the full wipe's return)");
+        Note(rec, nowMs, "revive", int32(at), name + ": raised and teleported to the lead bot (its corpse lay far from the lead bot, or the full wipe's return)");
     }
 }
 
