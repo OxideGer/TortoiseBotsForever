@@ -467,7 +467,8 @@ bool AttachPassengerOnDeck(Player* bot, WorldObject const* platform)
     found.base->AddPassenger(bot, found.base->GetPositionOffsetTo(onDeckPoint));
     // A teleport onto a platform that moved during the port lands yards off the deck: put the hire on the surface it is
     // being boarded on, explicitly, rather than let it stand in the air (the deck moves, a non-passenger does not).
-    if (!onDeck && Map* const map = bot->GetMap())
+    Map* const map = bot->GetMap();
+    if (!onDeck && map)
         map->PlayerRelocation(bot, onDeckPoint.GetPositionX(), onDeckPoint.GetPositionY(), deckZ, bot->GetOrientation());
     TC_LOG_INFO("tortoisebots", "[W5] ride-attach bot={} platform={} local-z={} reseat={}",
         bot->GetName(), found.guid.ToString(), bot->GetTransOffsetZ(), onDeck ? 0 : 1);
