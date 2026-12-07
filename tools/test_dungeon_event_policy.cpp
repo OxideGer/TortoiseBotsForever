@@ -980,6 +980,46 @@ static void TestGuardWaitDoesNotHoldTheEngage()
     CHECK(Tick(r, f) == "attack 2 Tanky");
 }
 
+// A pick-up's wait starts over when the pick-up is gone (the final #979 review, LOW): a tick with no pick-up and a spaced
+// engage returns without an order, and its clock must not carry into the next pick-up's own 4 s wait. The tank stays on
+// its stay here, so the one awake unit is re-sent each kGuardRepeatMs and the engage stays spaced meanwhile.
+static void TestGuardClockRestartsWhenThePickUpIsGone()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.eventData = 0;
+    Tick(r, f); // the ritual
+    f.eventData = 1;
+    f.taskReply = 1;
+    f.anyInCombat = true;
+    Tick(r, f); // ACK: the hold's fight
+    CHECK(r.step == 1 && r.eventOn);
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    UnitFact awake = Keeper(1, true);
+    awake.engaged = true;
+    awake.distLead = 5.0f;
+    UnitFact dps = Keeper(2, true);
+    dps.engaged = true;
+    dps.distLead = 12.0f;
+    dps.hitting = true;
+    dps.distSpot = 17.0f;
+    f.units = {awake};
+    f.partyAttackers = {dps};
+    CHECK(Tick(r, f) == "attack 1 Tanky"); // t1: the engage, the pick-up's clock at 1 s
+    CHECK(r.guardMs == 1000);
+    f.partyAttackers.clear();
+    CHECK(Tick(r, f).empty()); // t2: no pick-up, the engage is spaced: nothing goes out ...
+    CHECK(r.guardMs == 0); // ... and the clock of the pick-up that is gone starts over
+    f.partyAttackers = {dps};
+    CHECK(Tick(r, f) == "attack 1 Tanky"); // t3: the pick-up is back, its clock at 1 s from here
+    CHECK(r.guardMs == 1000);
+}
+
 // Live (events-5, wipe 01:38:23 -> pause 01:45:12): after a wipe inside the
 // keepers hold the run regrouped, walked back to the HOLD step (never to the
 // ritual) and held 30 s for data 2 to leave 0, then paused "event failed (data
@@ -1170,6 +1210,7 @@ int main()
     TestHoldGuardLimits();
     TestHoldEngageKeepsItsTarget();
     TestGuardWaitDoesNotHoldTheEngage();
+    TestGuardClockRestartsWhenThePickUpIsGone();
     TestWipeInTheHoldStartsTheEventAgain();
     TestWipeInTheHoldOnlyRearmsAResetEvent();
     TestFinalWaitObjectIsWaitedOut();

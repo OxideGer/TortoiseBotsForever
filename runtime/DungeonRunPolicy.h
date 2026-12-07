@@ -26185,6 +26185,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // hold the engage back: the engage goes first, and the pick-up's clock keeps running (see the reset below).
     bool const guardWaits = u && !u->victimHealer && r.guardMs + dt < kGuardWaitMs;
     const UnitFact* engage = hold && (!u || guardWaits) ? HoldEngageTarget(r, f) : nullptr;
+    // No pick-up this tick: its clock starts over here, not only on a tick with no engage either. A spaced engage returns
+    // below without an order, and a clock left running would let the next pick-up skip part of its own wait.
+    if (!u)
+        r.guardMs = 0;
     if (!u && !engage)
     {
         r.guardMs = 0;
