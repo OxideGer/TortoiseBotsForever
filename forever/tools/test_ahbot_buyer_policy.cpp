@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace
@@ -238,6 +239,20 @@ int main()
         CHECK(minimumTooHigh.action == ai::AhBotBuyDecision::Skip);
         CHECK(BuyerActFor(minimumTooHigh, true) == BuyerAct::None);
         CHECK(!BidRefusedByConfig(minimumTooHigh, true));
+    }
+
+    // The refusal names the status counts: the first rule a listing fails, none for a market listing.
+    {
+        BuyCandidateFacts facts = APlayerListing();
+        CHECK(MarketListingRefusal(facts, false, 300) == nullptr);
+        facts.ownerKind = OwnerKind::Unknown;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "owner-unknown");
+        facts.ageSeconds = 10;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "too-young");
+        facts = APlayerListing();
+        facts.ownerConnected = true;
+        CHECK(std::string(MarketListingRefusal(facts, false, 300)) == "owner-online");
+        CHECK(MarketListingRefusal(facts, false, 300, /*ownerOnlineOk*/ true) == nullptr);
     }
 
     // A fresh player listing carries its minimum as the amount with no bidder: the first bid goes on top of it. The
