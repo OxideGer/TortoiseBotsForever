@@ -55,8 +55,8 @@ jobs:
   linux:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    # A cold build (dev push seeding the cache, or a PR with no cache yet) takes 65-90 min; a warm one ~15.
-    timeout-minutes: ${{ github.event_name == 'push' && 150 || 90 }}
+    # A cold build (a push or manual run seeding the cache, or a PR with no cache yet) takes 65-90 min; a warm one ~15.
+    timeout-minutes: ${{ github.event_name != 'pull_request' && 150 || 90 }}
     steps:
       - name: Checkout ForeverCore
         uses: actions/checkout@v4
@@ -115,11 +115,17 @@ jobs:
         working-directory: core
         run: cmake --build build -j"$(nproc)"
 
+      # A green run that compiled nothing (every object was a hit) would only save a duplicate of the restored
+      # cache, so it skips the save. If the miss count cannot be read, save anyway.
       - name: ccache statistics
-        run: ccache --show-stats
+        id: ccache-stats
+        run: |
+          ccache --show-stats
+          misses="$(ccache --print-stats | awk -F'\t' '$1=="cache_miss"{print $2}')"
+          echo "misses=${misses:-unknown}" >> "$GITHUB_OUTPUT"
 
       - name: Save ccache
-        if: success()
+        if: success() && steps.ccache-stats.outputs.misses != '0'
         uses: actions/cache/save@v4
         with:
           path: .ccache
