@@ -261,6 +261,26 @@ static void TestShortPauseIsNotAStop()
     CHECK(!b.attemptOn && b.fails == 1);
 }
 
+// #1037: Baelog's Chest. The 5 s Opening cast ran at a spot short of the stay point; the first engine tick after it
+// (6 ms before the cast landed) took the stay walk and broke it, so the loot window never opened. While an opening
+// cast runs the walk is not due and nothing is judged or counted; right after it the walk is due as before.
+static void TestOpeningCastHoldsTheStayWalk()
+{
+    StayWalkBackoff b;
+    std::uint32_t now = 1000;
+    StayWalkTrack(b, 1.0f, 2.0f, 3.0f, 70);
+    CHECK(StayWalkDue(b, false, 5.4f, false, false, false, now));              // no cast: due
+    CHECK(!StayWalkDue(b, false, 5.4f, false, false, false, now, true));       // opening cast: held
+    CHECK(!StayWalkDue(b, false, 5.4f, false, true, false, now, true));        // also in combat
+    CHECK(!b.attemptOn && b.fails == 0 && !StayWalkBackingOff(b, now));        // nothing judged, nothing counted
+    StayWalkDispatched(b, true, 5.4f, false, false, now);                      // a walk under way when the cast starts
+    CHECK(b.attemptOn);
+    now += 2 * kStayAttemptGraceMs;
+    CHECK(!StayWalkDue(b, false, 5.4f, false, false, false, now, true));       // held: the stalled attempt is not failed
+    CHECK(b.attemptOn && b.fails == 0);
+    CHECK(StayWalkDue(b, false, 5.4f, false, false, false, now + 1, false));   // the tick after the cast: judged as before
+}
+
 int main()
 {
     // Crescent Grove r26 step 272: a tauren lead bot (radius about 0.97 yd) 5.67 yd
@@ -297,6 +317,7 @@ int main()
     CHECK(Reached(5.67f, 6.6f, 9.0f));
 
     TestBackoffOnRefusedWalks();
+    TestOpeningCastHoldsTheStayWalk();
     TestAcceptedDispatchThatStopsShortFails();
     TestProgressOrArrivalResets();
     TestCombatFailuresDoNotCount();
