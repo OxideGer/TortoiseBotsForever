@@ -3476,6 +3476,7 @@ struct Run
     std::uint32_t gossipNoNpcMs = 0;
     std::uint32_t gossipRetryMs = 0;
     bool gossipNoNpcWaiting = false;
+    std::string gossipNpcWhere; // #1018: where the module's last no-npc answer says the NPC stands alive (the instance script's words), "" none
     // loot (#940): the step whose loot order a fight cut (its answer was in-combat:), or -1. A chest the order opened can
     // start the fight (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open
     // already. Any "already open" answer of a step with no item is done (LootAlreadyOpenIsDone); this only picks the note
@@ -5351,6 +5352,7 @@ inline void ResetStep(Run& r)
     r.gossipNoNpcMs = 0;
     r.gossipRetryMs = 0;
     r.gossipNoNpcWaiting = false;
+    r.gossipNpcWhere.clear();
     r.taskBot.clear();
     r.lootTried.clear();
     r.lootRefusal.clear();
@@ -10584,6 +10586,16 @@ inline bool GossipNpcNotThereYet(const PlanStep& s, const std::string& answer)
     return (s.flags & ai::kPlanFlagWaitForNpc) && answer.rfind("no-npc:", 0) == 0 && answer.find(kGossipNpcDeadMark) == std::string::npos;
 }
 
+// The module's words on where the instance script holds a living NPC the by-entry search did not find (#1018): "no-npc: No living NPC of
+// entry 7607 is within 40 yd of Tanky. Instance script: Weegli Blastfuse (7607) stands alive 58 yd away at 1883.9 1263.5 41.6." gives
+// "Weegli Blastfuse (7607) stands alive 58 yd away at 1883.9 1263.5 41.6.". "" when the answer carries none.
+inline std::string GossipNpcAliveWhere(const std::string& answer)
+{
+    std::string const key = "Instance script: ";
+    std::size_t const at = answer.find(key);
+    return at == std::string::npos ? std::string() : answer.substr(at + key.size());
+}
+
 // The refusal of a gossip order (the order itself or its task) on a row with kPlanFlagWaitForNpc: the order goes out again every
 // kGossipNpcRetryMs until the row's timeout has passed, then the run pauses naming what it waited for. True when it handled the answer.
 inline bool GossipWaitForNpc(Run& r, const PlanStep& s, const std::string& answer)
@@ -10591,6 +10603,7 @@ inline bool GossipWaitForNpc(Run& r, const PlanStep& s, const std::string& answe
     if (!GossipNpcNotThereYet(s, answer))
         return false;
     r.gossipNoNpcSince = true; // the clock starts at the first refusal (GossipStep ticks it from here on)
+    r.gossipNpcWhere = GossipNpcAliveWhere(answer);
     if (r.gossipNoNpcMs < s.timeoutS * 1000)
     {
         r.gossipNoNpcWaiting = true;
@@ -10603,7 +10616,9 @@ inline bool GossipWaitForNpc(Run& r, const PlanStep& s, const std::string& answe
     }
     Pause(r, "gossip " + std::to_string(s.entry) + " option " + std::to_string(s.param) + " cannot be done: no living NPC of entry " +
         std::to_string(s.entry) + " came within 40 yd in " + std::to_string(s.timeoutS) + " s, and no body of it was found near the bot (it may " +
-        "have died away from the party in the event); .bot run resume tries again, .bot run skip goes on without it (a later step that needs it " +
+        "have died away from the party in the event)" +
+        (r.gossipNpcWhere.empty() ? std::string() : "; the instance script holds it: " + r.gossipNpcWhere) +
+        "; .bot run resume tries again, .bot run skip goes on without it (a later step that needs it " +
         "may fail too), .bot run stop ends the run");
     return true;
 }
@@ -24748,7 +24763,8 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         if (r.gossipRetryMs < kGossipNpcRetryMs)
         {
             r.note = what + ": no living NPC near yet (it may be walking to its point): waiting for it, " +
-                std::to_string((s.timeoutS * 1000 > r.gossipNoNpcMs ? s.timeoutS * 1000 - r.gossipNoNpcMs : 0) / 1000) + " s left";
+                std::to_string((s.timeoutS * 1000 > r.gossipNoNpcMs ? s.timeoutS * 1000 - r.gossipNoNpcMs : 0) / 1000) + " s left" +
+                (r.gossipNpcWhere.empty() ? std::string() : " (the instance script holds it: " + r.gossipNpcWhere + ")");
             return;
         }
         r.gossipNoNpcWaiting = false;

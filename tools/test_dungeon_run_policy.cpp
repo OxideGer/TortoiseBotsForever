@@ -10880,6 +10880,46 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
     }
 
+    // #1018 (zf-13/zf-14: Weegli never came within 40 yd): the host module now names what the map's instance script holds. A body it holds
+    // dead (the pyramid event killed him far from the party) is the dead-NPC wording: the step pauses at once naming him, no 90 s wait.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky. A dead one: Weegli Blastfuse (7607) lies dead "
+            "58 yd away at 1883.9 1263.5 41.6.");
+        CHECK(r.state == State::Paused && r.step == 0 && !r.gossipNoNpcWaiting);
+        CHECK(r.note.find("Weegli Blastfuse (7607)") != std::string::npos && r.note.find("lies nearby") != std::string::npos);
+    }
+
+    // The instance script holds him ALIVE where the search did not reach (more than 40 yd away): the wait goes on, every note and the
+    // pause after the timeout say where the script has him, so a run that stops tells the lead where to look.
+    {
+        char const* far = "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky. Instance script: Weegli Blastfuse (7607) stands alive "
+            "58 yd away at 1883.9 1263.5 41.6.";
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        bool waitNoteNamedHim = false;
+        while (r.state == State::Running && ticks < 200)
+        {
+            if (!order.empty())
+                OrderRefused(r, order, far);
+            f.taskReply = 0;
+            order = Tick(r, f);
+            if (r.note.find("waiting for it") != std::string::npos && r.note.find("stands alive 58 yd away at 1883.9 1263.5 41.6") != std::string::npos)
+                waitNoteNamedHim = true;
+            ++ticks;
+        }
+        CHECK(waitNoteNamedHim);
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 58 && ticks <= 66);
+        CHECK(r.note.find("the instance script holds it: Weegli Blastfuse (7607) stands alive 58 yd away") != std::string::npos);
+        // A resume is a new try: what the last answer said is forgotten until the next refusal names him again.
+        CHECK(Resume(r));
+        CHECK(r.gossipNpcWhere.empty());
+    }
+
     // A row without the flag pauses at once on the same refusal (the plain gossip rows keep today's behaviour).
     {
         DungeonPlan plain;
