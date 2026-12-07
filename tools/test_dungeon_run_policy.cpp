@@ -11962,6 +11962,73 @@ static void TestWipeReturnReadsEveryCandidate()
     CHECK(std::find(read.begin(), read.end(), std::size_t(2)) != read.end());
 }
 
+// Issue #968 r6 (live bfd-976, Blackfathom Deeps, run started at step 273, wiped there): every candidate was refused,
+// "tried, newest first: step 266 at -726.5 -118.3 -36.9: entry 4827 guid 32 hp 100% at 7.0 yd, clear 28.0 yd, in the
+// pack of step 267 by its position". Step 273 (the run's start, its only reached point) lies in the water, and the
+// leg's start (266) is the spot of the leg's first pack (267, 4827), live because the placed run never pulled it.
+// The leg's own route points between the leg's start and the run's start (270-272) were never offered. Now they are,
+// newest first, before the leg's start: step 272 (-707.7 -35.2, dry, clear of every pack) is the return's point.
+static void TestWipeReturnOffersTheLegPointsBeforeAPlacedStart()
+{
+    auto row = [](std::uint8_t leg, PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                   std::vector<std::uint32_t> entries = {})
+    {
+        PlanStep s;
+        s.leg = leg;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan; // blackfathom_deeps rows 262-276 (2026_12_04_00), index = row - 262
+    plan.steps = {
+        row(3, PlanStepKind::Move, -574.266f, -45.378f, -34.615f),                 // 262
+        row(3, PlanStepKind::Pull, -577.200f, -41.210f, -33.850f, 7.0f, {4805}),   // 263
+        row(3, PlanStepKind::Pull, -623.520f, -41.330f, -22.080f, 7.0f, {4805, 4799}), // 264
+        row(3, PlanStepKind::Pull, -622.350f, -10.350f, -22.780f, 7.0f, {12902}),  // 265
+        row(4, PlanStepKind::Move, -726.514f, -118.253f, -36.898f),                // 266: the leg's start
+        row(4, PlanStepKind::Pull, -726.510f, -118.250f, -36.900f, 7.0f, {4827}),  // 267
+        row(4, PlanStepKind::Pull, -721.240f, -105.550f, -30.080f, 7.0f, {4809}),  // 268
+        row(4, PlanStepKind::Pull, -739.070f, -106.350f, -30.030f, 7.0f, {4811, 4810}), // 269
+        row(4, PlanStepKind::Move, -725.333f, -106.667f, -29.831f),                // 270
+        row(4, PlanStepKind::Move, -716.800f, -90.933f, -29.831f),                 // 271
+        row(4, PlanStepKind::Move, -707.733f, -35.200f, -29.831f),                 // 272
+        row(4, PlanStepKind::Move, -733.630f, -64.980f, -36.140f),                 // 273: the run's start, in the water
+        row(4, PlanStepKind::Pull, -753.070f, -87.340f, -40.870f, 7.0f, {4827}),   // 274
+        row(4, PlanStepKind::Move, -709.867f, 0.000f, -31.431f),                   // 275
+        row(4, PlanStepKind::Move, -724.533f, -6.667f, -29.831f),                  // 276
+    };
+    Run r = Start(&plan, 11);
+    r.startStep = 11;
+    r.step = 11; // wiped at its start step
+    r.routeKnown = true;
+    Facts f = Party(-740.0f);
+    f.pointLiquid = [](float x, float y, float) { return std::fabs(x + 733.63f) < 0.5f && std::fabs(y + 64.98f) < 0.5f; };
+    // The glue's read of the leg's start: the live 4827 of pack 267 standing 7 yd from it (20 yd reach, 28 yd clear).
+    f.rescueRead = true;
+    f.rescueReadX = plan.steps[4].x;
+    f.rescueReadY = plan.steps[4].y;
+    f.rescueReadZ = plan.steps[4].z;
+    StandPackReach unit;
+    unit.entry = 4827;
+    unit.guid = 32;
+    unit.x = plan.steps[4].x + 7.0f;
+    unit.y = plan.steps[4].y;
+    unit.z = plan.steps[4].z;
+    unit.reachYd = 20.0f;
+    f.rescueReach = {unit};
+    std::vector<std::size_t> tried;
+    std::size_t const target = WipeReturnTarget(r, f, &tried);
+    CHECK(target == 10); // step 272
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(std::find(all.begin(), all.end(), std::size_t(10)) != all.end() &&
+        std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
+}
+
 // Issue #968 r4 / #937 (live sfk-968b B, Shadowfang Keep steps 276-290): every full wipe at step 281 was refused "no point
 // before the wipe's step is clear of every live pack": Fenrus's authored boss outline (step 290, radius 30 + 10) covers
 // the whole approach path (277-279), and step 278's own read showed no live unit within 80 yd, step 279's only an
@@ -12473,9 +12540,10 @@ static void TestWipeReturnFallsBackToTheLegStart()
     CHECK(!WipeReturnRescue(r, f, &waits));
     CHECK(waits && r.wipeReturnRefused == "no point before the wipe's step is clear of every live pack");
     CHECK(TakeWipeReturnRefusals(r).size() == 1);
-    // The refused return names the points it tried, newest first: the two reached points, then the leg's start.
-    CHECK(r.wipeReturnTried.size() == 3 && r.wipeReturnTried[0] == 11 && r.wipeReturnTried[1] == 10 &&
-        r.wipeReturnTried[2] == 8);
+    // The refused return names the points it tried, newest first: the two reached points, the leg's own point before
+    // the run's start (step 9, #968 r6), then the leg's start.
+    CHECK(r.wipeReturnTried.size() == 4 && r.wipeReturnTried[0] == 11 && r.wipeReturnTried[1] == 10 &&
+        r.wipeReturnTried[2] == 9 && r.wipeReturnTried[3] == 8);
 }
 
 // Issue #828 (live round 9): the refusal was "no point is clear" with no word on what was checked, so the live check
@@ -56058,6 +56126,7 @@ int main()
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
+    TestWipeReturnOffersTheLegPointsBeforeAPlacedStart();
     TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();

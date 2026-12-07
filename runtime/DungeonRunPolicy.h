@@ -18407,6 +18407,7 @@ inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t id
 // own entrance (step 0) is no candidate: it can lie at the graveyard itself (3.5 yd in Shadowfang Keep), inside the
 // pack that wiped the party. npos when none is. `tried`: the candidates a pack held, newest first, for the refusal
 // note (TraceHeldCandidate).
+inline std::vector<std::size_t> WipeReturnFallbacks(const Run& r, std::size_t last); // defined below (#968 r6)
 inline std::size_t WipeReturnTarget(const Run& r, const Facts& f, std::vector<std::size_t>* tried = nullptr)
 {
     std::size_t const last = WipeReturnReached(r);
@@ -18418,31 +18419,56 @@ inline std::size_t WipeReturnTarget(const Run& r, const Facts& f, std::vector<st
     std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f, tried, ownPack, true);
     if (target != static_cast<std::size_t>(-1))
         return target;
-    // #968 r4: no reached point is clear: the run's start point and the leg's start point are the last candidates, the
-    // one nearer the wipe (the later step) first, so the return never pauses while one of them is safe.
-    std::size_t runStart = static_cast<std::size_t>(-1);
-    for (std::size_t i = r.startStep; i < last && i < r.plan->steps.size(); ++i)
-        if (IsRunMovePoint(r, i))
-        {
-            runStart = i;
-            break;
-        }
+    // #968 r4/r6: no reached point is clear: the last candidates (WipeReturnFallbacks), newest first, so the return never
+    // pauses while one of them is safe.
     std::size_t const legStart = WipeReturnLegStart(r);
-    std::size_t candidates[2] = {legStart, runStart};
-    if (runStart != static_cast<std::size_t>(-1) &&
-        (legStart == static_cast<std::size_t>(-1) || runStart > legStart))
-        std::swap(candidates[0], candidates[1]);
-    for (std::size_t const c : candidates)
+    for (std::size_t const c : WipeReturnFallbacks(r, last))
     {
-        if (c == static_cast<std::size_t>(-1) || c >= last)
-            continue;
         bool packHeld = false;
-        if (WipeReturnFallbackClear(r, f, c, &packHeld, ownPack))
+        // The wipe's own pack holds only within its radius on the points the party walked in on (the run's start and
+        // the leg's start, as before); a leg point the placed run never walked gets that pack's whole outline.
+        bool const walked = c >= r.startStep || c == legStart;
+        if (WipeReturnFallbackClear(r, f, c, &packHeld, walked ? ownPack : nullptr))
             return c;
         if (packHeld)
             TraceHeldCandidate(tried, c);
     }
     return static_cast<std::size_t>(-1);
+}
+
+// #968 r6 (live bfd-976, Blackfathom Deeps: a run placed at step 273 wiped there; 273 lies in the water and the leg's
+// start, 266, is the spot of the leg's first pack, live because the placed run never pulled it; the leg's own route
+// points 270-272 between them were never offered). The full wipe's return's last candidates once no reached point is
+// clear, newest first, each once: the run's start point (its first run move point before `last`), the wipe leg's own
+// route points before the run's start step down to the leg's start, and the leg's start. Every one is still judged by
+// the caller's pack and liquid checks and read live before any teleport.
+inline std::vector<std::size_t> WipeReturnFallbacks(const Run& r, std::size_t last)
+{
+    std::vector<std::size_t> out;
+    if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return out;
+    auto add = [&](std::size_t i)
+    {
+        if (i != static_cast<std::size_t>(-1) && i < last && std::find(out.begin(), out.end(), i) == out.end())
+            out.push_back(i);
+    };
+    for (std::size_t i = r.startStep; i < last && i < r.plan->steps.size(); ++i)
+        if (IsRunMovePoint(r, i))
+        {
+            add(i);
+            break;
+        }
+    std::size_t const legStart = WipeReturnLegStart(r);
+    if (legStart != static_cast<std::size_t>(-1) && legStart < r.startStep)
+        for (std::size_t j = std::min(r.startStep, last); j-- > legStart;)
+        {
+            if (r.plan->steps[j].kind == PlanStepKind::MoveDirect)
+                break; // never back over a hole
+            if (IsRunMovePoint(r, j))
+                add(j);
+        }
+    add(legStart);
+    return out;
 }
 
 // A full wipe's return may walk back through the points the party reached: the pack that wiped the party stands on
@@ -18472,8 +18498,18 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
             continue;
         return j;
     }
-    // Every reached point down to the run's start step was tried: the run placed past them goes to the leg's start point.
+    // Every reached point down to the run's start step was tried: the run placed past them goes on through the leg's own
+    // route points before its start step, down to the leg's start point (WipeReturnFallbacks, #968 r6).
     std::size_t const legStart = WipeReturnLegStart(r);
+    if (legStart != static_cast<std::size_t>(-1) && legStart < r.startStep)
+        for (std::size_t j = std::min(from, r.startStep); j-- > legStart;)
+        {
+            const PlanStep& p = r.plan->steps[j];
+            if (p.kind == PlanStepKind::MoveDirect)
+                break;
+            if (IsRunMovePoint(r, j) && !PointInLiquid(&f, p.x, p.y, p.z))
+                return j;
+        }
     if (legStart != static_cast<std::size_t>(-1) && legStart < from && legStart < r.startStep &&
         !PointInLiquid(&f, r.plan->steps[legStart].x, r.plan->steps[legStart].y, r.plan->steps[legStart].z))
         return legStart;
@@ -18565,19 +18601,8 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
             continue;
         add(j);
     }
-    std::size_t runStart = static_cast<std::size_t>(-1);
-    for (std::size_t i = r.startStep; i < last && i < r.plan->steps.size(); ++i)
-        if (IsRunMovePoint(r, i))
-        {
-            runStart = i;
-            break;
-        }
-    std::size_t const legStart = WipeReturnLegStart(r);
-    bool const runFirst = runStart != static_cast<std::size_t>(-1) &&
-        (legStart == static_cast<std::size_t>(-1) || runStart > legStart);
-    for (std::size_t const c : runFirst ? std::vector<std::size_t>{runStart, legStart} : std::vector<std::size_t>{legStart, runStart})
-        if (c == static_cast<std::size_t>(-1) || c < last)
-            add(c);
+    for (std::size_t const c : WipeReturnFallbacks(r, last))
+        add(c);
     return out;
 }
 
