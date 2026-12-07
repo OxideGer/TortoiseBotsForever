@@ -63,10 +63,12 @@
 #include "WorldPacket.h"
 
 #include "playerbot/policy/ah/AhBuyPolicy.h"
+#include "playerbot/policy/travel/IsolatedMapPortalPolicy.h"
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/TravelNode.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "PlayerbotAIStorage.h"
@@ -714,6 +716,21 @@ bool HasBagRoomForItem(Player* bot, uint32_t itemId)
     return false;
 }
 
+// The order's mail leg owns the bot's travel, which keeps the ordinary leave rule (and so the portal exit) off it.
+// The one case it cannot route is an isolated map with mail and no mailbox on it: record it for the portal exit, and
+// clear it as soon as the leg can walk to a mailbox or stops trying.
+static void SetOrderMailBlocked(Player* bot, bool blocked)
+{
+    PlayerbotAI* ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    ai::AiObjectContext* context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context)
+        return;
+
+    if (ai::Value<bool>* value = context->GetValue<bool>("manual bool",
+            ai::isolated_portal::kOrderMailBlockedValue))
+        value->Set(blocked);
+}
+
 class HostGatherCraftProvider final : public IGatherCraftProvider
 {
     struct PendingStep
@@ -789,6 +806,7 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
         }
         if (!anyMatchingMail)
         {
+            SetOrderMailBlocked(bot, false);
             tbhost::guild_order_deliver::ClearTrip(bot);
             if (trackPending)
                 _pendingAhMail.erase(botGuidLow);
@@ -798,6 +816,7 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
         {
             // A player mail sits undelivered for an hour; the caller decides
             // whether to keep waiting on it or use what the bags already hold.
+            SetOrderMailBlocked(bot, false);
             outReason = "mail-in-transit";
             return true;
         }
@@ -812,17 +831,26 @@ class HostGatherCraftProvider final : public IGatherCraftProvider
             // finished delivery instead of refusing the pickup.
             std::optional<OrderRecord> const order = FindOrder(botGuidLow);
             std::string travelReason;
-            if (order && tbhost::guild_order_deliver::StepTravel(bot, botGuidLow, order->guildId, mailItemId,
-                    travelReason, tbhost::guild_order_deliver::TravelMode::MailboxOnly))
+            bool const travelStarted = order && tbhost::guild_order_deliver::StepTravel(bot, botGuidLow, order->guildId,
+                mailItemId, travelReason, tbhost::guild_order_deliver::TravelMode::MailboxOnly);
+            if (travelStarted)
             {
+                SetOrderMailBlocked(bot, false);
                 outReason = "walking";
                 return true;
             }
+            PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+            bool const mapIsolated = sTravelNodeMap.IsMapIsolated(bot->GetMapId());
+            bool const mapHasMailbox = mapIsolated &&
+                tbhost::guild_order_deliver::HasMailboxOnCurrentMap(bot);
+            SetOrderMailBlocked(bot, ai::isolated_portal::MailLegStuckOnIsolatedMap(
+                mapIsolated, mapHasMailbox, tbhost::guild_order_farm::CanDriveFarmTrip(ai), travelStarted));
             if (trackPending)
                 _pendingAhMail.erase(botGuidLow);
             outReason = "cannot: travel";
             return true;
         }
+        SetOrderMailBlocked(bot, false);
         if (!bot->GetGameObjectIfCanInteractWith(mailbox->GetGUID(), GAMEOBJECT_TYPE_MAILBOX))
         {
             bot->GetMotionMaster()->MovePoint(0, mailbox->GetPositionX(), mailbox->GetPositionY(), mailbox->GetPositionZ());
@@ -929,6 +957,7 @@ public:
         _pending.erase(botGuidLow);
         _pendingAhMail.erase(botGuidLow);
         _missingReagent.erase(botGuidLow);
+        SetOrderMailBlocked(FindOnlineBot(botGuidLow), false);
     }
 
     // The craft leg's last "missing-reagents" item, consumed by the order

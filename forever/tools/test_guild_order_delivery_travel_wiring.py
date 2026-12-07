@@ -117,6 +117,27 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn("limit", leg)
         self.assertIn("found.resize(limit)", leg)
 
+    def test_leg_finds_mailboxes_on_the_bots_own_map(self):
+        leg = read(DELIVER)
+        # The boot destination index carries only maps 0/1. A guild order
+        # bot on an open-world custom map must still get a mailbox candidate;
+        # otherwise StepTravel(MailboxOnly) refuses with an empty list while
+        # the map has mailboxes.
+        self.assertIn("void CollectCurrentMapMailboxes(Player* bot", leg)
+        self.assertIn("includeCurrentMapMailboxes && purpose == uint32(ai::TravelDestinationPurpose::Mail)", leg)
+        self.assertIn("CollectCurrentMapMailboxes(bot, limit, found);", leg)
+        self.assertIn("if (data.mapId != mapId)", leg)
+        self.assertIn("info->type != GAMEOBJECT_TYPE_MAILBOX", leg)
+        self.assertIn("bot->GetMapId() <= 1", leg)
+        self.assertIn("map->IsDungeon() || map->IsBattlegroundOrArena()", leg)
+        self.assertIn("bool HasMailboxOnCurrentMap(Player* bot)", leg)
+        self.assertIn("bool MapHasMailboxSpawn(uint32_t mapId)", leg)
+        # The portal exit stays a fallback: it is only marked when the
+        # current map owns no mailbox at all, not merely none within 300 yd.
+        orders = read(ORDERS)
+        self.assertIn("HasMailboxOnCurrentMap(bot)", orders)
+        self.assertIn("mapIsolated, mapHasMailbox,", orders)
+
     def test_leg_picks_the_nearest_safe_point_over_a_capital(self):
         leg = read(DELIVER)
         # A point beside the other faction's town guards is no more usable
