@@ -1497,6 +1497,7 @@ MARAUDON_LEG2_NEW_PACKS = {
 # The patrollers' own pulls (leg, leader, member or None, lap): each is followed by a wait_clear that binds its spawns (a pull row
 # alone is done once a unit walks 40 yd off, and a 'patrol' unit row never holds a pull). The larva is leg 0's (2026_12_06_04).
 MARAUDON_PATROL_PULLS = {'pull larva patroller': (0, 20054127, None, 800541270),
+                         'pull dryad pair': (0, 20054129, 20054128, 800541290),
                          'pull sisters north': (2, 20054566, 20054567, 800545660),
                          'pull slime pair west': (2, 20054580, 20054573, 800545800),
                          'pull slime pair lower': (2, 20054336, 20054341, 800543360)}
@@ -1504,6 +1505,8 @@ MARAUDON_LARVA_FIX = '2026_12_06_04_tortoisebots_plan_maraudon_orange_larva_patr
 MARAUDON_LEG0_FIX = '2026_12_06_05_tortoisebots_plan_maraudon_orange_leg0_live9.sql'
 MARAUDON_LARVA_FIRST = '2026_12_07_01_tortoisebots_plan_maraudon_orange_larva_first.sql'
 LARVA_PATH = 800541270
+STAND_PULL_CLEAR_YD = 40.0     # kStandPullClearYd: a stand pull waits while another waypoint patrol is this near the tank ...
+STAND_PULL_PATH_CLEAR_YD = 30.0  # kStandPullPathClearYd: ... or this near the way its unit runs to the tank
 LARVA_CLEAR_OF_LAP_YD = 20.0   # a pull before the larva's keeps its stand and pack farther than this from the larva's lap
 LARVA_WAIT_LAPS = 3       # the larva's wait outlasts three laps: at its timeout with the larva alive the run pauses
 # Live run 9's step 11: group 6's pull drew group 11 (two sludges each, 12.9 yd apart). Both are stand pulls (flag 8192: the tank
@@ -1537,7 +1540,7 @@ SISTER_LAP_REACH_YD = 15.0   # the wait's spot is this close to a node of the la
 MARAUDON_WAKE_EXEMPT = {20054463: (2, (906.933, -75.2)), 20054464: (2, (906.933, -75.2))}
 # Formation followers of map 349's patrollers on the way (creature_formations of the test server's world DB, read 2026-12-06:
 # leader -> member, groupAI 515): a follower walks its leader's lap.
-MARAUDON_FORMATIONS = {20054326: 20054327, 20054567: 20054566, 20054573: 20054580, 20054341: 20054336}
+MARAUDON_FORMATIONS = {20054128: 20054129, 20054326: 20054327, 20054567: 20054566, 20054573: 20054580, 20054341: 20054336}
 # The patrol unit rows of the new leg 2 pulls: none (a patrol row never holds its pull; the pairs have pulls and waits of their own).
 MARAUDON_LEG2_PATROLS = {}
 # Spawns that never fight the party (creature_template.faction of the test server's world DB: 35 friendly spirits, 188 critters):
@@ -1958,7 +1961,10 @@ def _maraudon_larva_first_errors(steps, units):
     near = lambda p: min(math.dist(p, x) for x in lap)
     for seq in pulls[:-1]:
         s = leg0[seq]
-        pts = [('pack unit', pos(u)) for u in by0.get(seq, []) if u['role'] != 'patrol']
+        # A stand pull is fought at its stand (the tank shoots the unit once it is in shot there): its stand counts, its pack's
+        # spawn points do not (the dryad pair's lap ends by the larva's lap; it is shot on the west shore, 69 yd off).
+        pts = [] if int(s['flags']) & STAND_PULL_FLAG else \
+            [('pack unit', pos(u)) for u in by0.get(seq, []) if u['role'] != 'patrol']
         st = leg0.get(seq - 1)
         if st and st['kind'] == 'move' and str(st['comment']) == 'pull stand':
             pts.append(('stand', pos(st)))
@@ -1971,6 +1977,50 @@ def _maraudon_larva_first_errors(steps, units):
     st = leg0.get(q - 1)
     if not st or st['kind'] != 'move' or str(st['comment']) != 'pull stand' or near(pos(st)) > SISTER_LAP_REACH_YD:
         errors.append('the larva pull has no pull stand by its lap right before it')
+    return errors
+
+
+def _maraudon_larva_gate_errors(steps, units):
+    """The larva's stand pull is not held by another patrol (PatrolStandPullGate): every hostile waypoint patroller (its own path,
+    or the formation member of one) whose spawn or lap comes within STAND_PULL_CLEAR_YD of the larva's stand (the row's `param`
+    when set), or within STAND_PULL_PATH_CLEAR_YD of the way from a larva lap point in shot of the stand to the stand, is a pack row
+    of an earlier pull that a wait_clear follows (dead by then)."""
+    errors = []
+    pos = lambda r: (float(r['x']), float(r['y']), float(r['z']))
+    spawns, paths = P.read_spawns(349)
+    by_guid = {sp['guid']: sp for sp in spawns}
+    leg0 = {k[1]: s for k, s in steps.items() if k[0] == 0}
+    q = [seq for seq, s in leg0.items() if str(s['comment']) == 'pull larva patroller']
+    if len(q) != 1 or leg0.get(q[0] - 1, {}).get('kind') != 'move':
+        return ['no larva stand pull to check']
+    q = q[0]
+    stand = pos(leg0[q - 1])
+    clear = float(leg0[q]['param']) or STAND_PULL_CLEAR_YD
+    lap = paths.get(LARVA_PATH, [])
+    shot = [p for p in lap if math.dist(p[:2], stand[:2]) <= STAND_SHOT_YD]
+    def seg_d(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L2 = dx * dx + dy * dy
+        t_ = 0.0 if not L2 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+        return math.hypot(p[0] - a[0] - t_ * dx, p[1] - a[1] - t_ * dy)
+    dead = set()
+    for seq in sorted(leg0):
+        if seq >= q:
+            break
+        if leg0[seq]['kind'] == 'pull' and leg0.get(seq + 1, {}).get('kind') == 'wait_clear':
+            dead |= {(int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3))
+                     for u in units if (int(u['leg']), int(u['seq'])) == (0, seq) and u['role'] != 'patrol'}
+    for sp in spawns:
+        leader = by_guid.get(MARAUDON_FORMATIONS.get(sp['guid'], 0))
+        pid = sp['path'] or (leader['path'] if leader else 0)
+        if not pid or sp['guid'] == 20054127 or sp['entry'] in MARAUDON_NOT_HOSTILE:
+            continue
+        walk = [(sp['x'], sp['y'], sp['z'])] + paths.get(pid, [])
+        near_lead = min(math.dist(p[:2], stand[:2]) for p in walk) <= clear
+        near_way = any(seg_d(p, a, stand) <= STAND_PULL_PATH_CLEAR_YD for p in walk for a in shot)
+        if (near_lead or near_way) and (int(sp['entry']), round(sp['x'], 3), round(sp['y'], 3)) not in dead:
+            errors.append(f'the {sp["entry"]} patrol {sp["guid"]} (path {pid}) is alive at the larva\'s stand pull (seq {q}) and '
+                          f'walks within its clearance: the gate would hold the pull for it')
     return errors
 
 
@@ -2005,6 +2055,7 @@ def test_maraudon_orange_vines_fix():
     steps, units, legs = _replay_maraudon_orange(have + extra)
     errors.extend(_maraudon_leg0_live9_errors(steps, units))
     errors.extend(_maraudon_larva_first_errors(steps, units))
+    errors.extend(_maraudon_larva_gate_errors(steps, units))
     errors.extend(_maraudon_fight_forward_errors(steps))
     errors.extend(_maraudon_vines_errors(steps, units))
     errors.extend(_maraudon_sisters_errors(steps, units))

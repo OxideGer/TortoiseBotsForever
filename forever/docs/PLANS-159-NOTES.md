@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first | 7 | 896 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first | 7 | 898 | 374 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -261,7 +261,12 @@ tank chased it into the pool by group 12 (a move refused as crossing liquid, fou
 group 14's vines (its second node is 2-6 yd from them), so the larva is now pulled right after them: a full rest, a pull stand at the
 vines' spot (7.1 yd from the lap), a stand pull (flag 8192: the tank waits there while the patroller is out of shot) and the wait_clear
 (750 s). Every leg 0 pull before it but group 14 keeps its stand and pack more than 20 yd from the lap (`_maraudon_larva_first_errors`).
-Plan: 896 steps, 131 pull groups, 374 unit rows.
+The stand pull's gate also holds a pull while another waypoint patrol is within 40 yd of the tank or 30 yd of its unit's way; the only
+one there is the Celebrian Dryad pair (path 800541290, its lap ends 11.5 yd from the larva's stand), so it now gets its own stand pull
+right after the west vines, from the west shore point 895.5 -277.3 (4.0 yd from its lap), and a wait_clear (330 s, three laps); group
+13's row and the vines' patrol row for it go (`_maraudon_larva_gate_errors`). Both waits outlast their stand pull: with the straggler
+pull off a stand pull goes out within one loop; the wait then holds a patrol that walked off for up to three laps and pauses if it
+still lives. Plan: 898 steps, 131 pull groups, 374 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
