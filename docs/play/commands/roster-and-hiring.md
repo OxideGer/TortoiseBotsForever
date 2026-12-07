@@ -157,7 +157,7 @@ Your own alts are never guild bots: they stay yours only.
 - On arrival the bot follows its master: you, when it has none or joined your party at the summon. A `stay`, `guard` or `hold` you give **after** the summon is the later order: the bot keeps holding where it landed.
 - A dead bot is refused `bot-dead` unless the server sets `AiPlayerbot.OwnedBotSummonAllowBotDead = 1` (raised at once with `OwnedBotSummonRevive = 1`); a fight is refused `in-combat` unless `OwnedBotSummonAllowInCombat = 1`, and `OwnedBotSummonRepair = 1` repairs the bot after it arrives. These are the same six switches that govern a summon on a party invite; all are off by default. They open only for a caller who may also `.bot revive` the bot (owner, hirer, guild bot controller, GameMaster): a party member summoning a world bot is refused `bot-dead` and `in-combat` and gets no repair.
 - The wait is `AiPlayerbot.OwnedBotSummonCooldown` (default 300 s, `0` = no wait, capped at 3600). The wait is yours: it counts your own summons of that bot (all characters of your Battle.net account together), so another player's summon never makes you wait. Only a summon whose teleport started counts against it; a GameMaster is not held by it. The same key bounds `.bot revive`, with its own per-bot stamp.
-- Refusals name a code: `not-found`, `not-a-bot`, `not-yours`, `in-battleground`, `teleporting`, `in-flight`, `in-combat`, `bot-dead`, `bot-not-revived`, `master-dead`, `busy`, `bot-unavailable`, `master-unavailable`, `already-on-map`, `in-other-group`, `not-in-group`, `party-full`, `level`, `full`, `locked`, `difficulty`, `other`, `map-cap`, `no-spot`, `teleport-refused`, `on-cooldown`.
+- Refusals name a code: `not-found`, `not-a-bot`, `not-yours`, `in-battleground`, `teleporting`, `in-flight`, `in-combat`, `bot-dead`, `bot-not-revived`, `master-dead`, `busy`, `bot-unavailable`, `master-unavailable`, `already-on-map`, `in-other-group`, `not-in-group`, `party-full`, `level`, `full`, `locked`, `difficulty`, `other`, `map-cap`, `no-spot`, `master-aboard`, `dest-aboard`, `teleport-refused`, `on-cooldown`.
 
 ## Being invited and summoned by the game
 
@@ -194,7 +194,7 @@ A bot takes part in a group the way a player does:
 
 The reverse trip: you are taken to one of your own bots. It uses the same teleport as `.bot summon` and `.tb tele`, with the
 source and destination swapped, so the map, instance rules and refusal codes are the same ones (`dead`, `in-combat`, `in-flight`,
-`teleporting`, `already-on-map`, `not-in-group`, `teleport-refused`, and the instance's own entry answer). Going into a dungeon or
+`teleporting`, `dest-aboard`, `already-on-map`, `not-in-group`, `teleport-refused`, and the instance's own entry answer). Going into a dungeon or
 raid needs the bot to be in your group and the instance's own entry rule to pass; the teleport never bypasses it.
 
 - It is off until the server sets `AiPlayerbot.PlayerGotoOwnBot = 1` (`0` by default), because some servers consider it a free

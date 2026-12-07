@@ -4048,6 +4048,14 @@ bool MovementAction::FollowOnTransport(Unit* target)
     if (!target || !bot->IsInWorld() || !target->IsInWorld() || bot->GetMapId() != target->GetMapId())
         return false;
 
+    // #577 (live 2026-12-07): a passenger whose attach landed while its platform moved (a catch-up teleport onto a
+    // moving lift) carries an offset off the deck (+4.4 / -3.39 yd on the Deeprun Tram) and can neither board nor step
+    // off: the deck check answers "not on the deck", the platform is the same, and the Leave plan asks for a path out of
+    // a position the navmesh has no polygon for. Put it back on the deck surface under it first, or detach it when the
+    // hull has none there, and decide on the corrected state.
+    if (WorldObject* const botPlatformObject = tbhost::ride::PlatformObjectOf(bot))
+        tbhost::ride::ResetPassengerOnDeck(bot, botPlatformObject);
+
     // Either platform implementation counts: a ship or zeppelin, and the Deeprun Tram and the city lifts (animated
     // type-11 game objects) (review of 666975d9f, high 1). A vehicle seat is a TransportBase too: a bot carried by one
     // stays the core's vehicle business, and a master riding one has no deck to step onto.
@@ -4138,27 +4146,37 @@ bool MovementAction::FollowOnTransport(Unit* target)
         }
         case ai::TransportFollowPolicy::TransportFollowStep::Leave:
         {
-            // The master stands on the ground within reach. The way there is
-            // planned FIRST (review of 05d514bec, medium): a complete navmesh
-            // path ending at the master, or the bot stays aboard and looks
-            // again next tick (MoveTo would fall back to a straight line
-            // through a railing or across a gap). Then it stops being a
-            // passenger where it stands, and the core's transport-exit
-            // movement walks exactly that path, as a vehicle seat is left.
-            PathGenerator path(bot);
-            bool const planned = path.CalculatePath(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+            // #577: the deck is not on the navmesh, so a path planned FROM it came back non-normal (PATHFIND_INCOMPLETE
+            // with the nearest dock edge, or PATHFIND_NOPATH) and the bot stayed cargo. The way down is planned from the
+            // master's side instead: ask the navmesh for a path from the master to the bot. An incomplete answer ends at
+            // the nearest walkable point on the master's side (a dock edge or a landing); that one straight step off the
+            // deck is the leave, and ordinary following takes over from there. The plan is made before the detach, so a
+            // refused plan leaves the bot aboard (nothing walks into the shaft, and the next tick retries).
+            PathGenerator path(target);
+            bool const planned = path.CalculatePath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            PathType const pathType = path.GetPathType();
+            bool const noPath = (pathType & (PATHFIND_NOPATH | PATHFIND_NOT_USING_PATH)) != 0;
             Movement::PointsArray const points = path.GetPath();
-            if (!ai::TransportFollowPolicy::ExitPathUsable(planned, path.GetPathType() == PATHFIND_NORMAL, points.size(),
-                    points.empty() ? 1e9f : std::hypot(points.back().x - target->GetPositionX(), points.back().y - target->GetPositionY())))
+            G3D::Vector3 const landing = path.GetActualEndPosition();
+            float const landingYd = std::hypot(landing.x - bot->GetPositionX(), landing.y - bot->GetPositionY());
+            if (!ai::TransportFollowPolicy::ExitLandingUsable(planned, noPath, points.size(), landingYd))
             {
-                // No way off: stay aboard and hold (not ordinary following).
+                // No landing on the master's side (an open shaft): stay aboard and hold. A later tick retries once the
+                // transport stops where the master stands.
                 HoldTransportFollow();
                 return true;
             }
+            // The plan runs master -> bot; the walk runs bot -> landing -> master. A complete path is reversed whole; an
+            // incomplete one is the one straight step to its landing.
+            Movement::PointsArray walk;
+            if (pathType == PATHFIND_NORMAL && points.size() >= 2)
+                walk.assign(points.rbegin(), points.rend());
+            else
+                walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), landing };
             botPlatform->RemovePassenger(bot);
-            bot->GetMotionMaster()->LaunchMoveSpline([points](Movement::MoveSplineInit& init)
+            bot->GetMotionMaster()->LaunchMoveSpline([walk](Movement::MoveSplineInit& init)
             {
-                init.MovebyPath(points);
+                init.MovebyPath(walk);
                 init.SetTransportExit();
             });
             sLog.outDetail("[BOT TRANSPORT] %s steps off with %s", bot->GetName().c_str(), target->GetName().c_str());

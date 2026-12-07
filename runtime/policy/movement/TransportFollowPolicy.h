@@ -15,9 +15,12 @@
 // The gates are the donor's: only a master on a different transport starts
 // anything, only within sight, and only a platform with a deck at the bot's own
 // height is approached - a lift or zeppelin far above or below the bot is
-// waited for, never snapped onto. The step off still asks for a master on the
-// ground within reach in three dimensions.
+// waited for, never snapped onto. The step off (#577) asks for a master on the
+// ground within reach in three dimensions, then plans from the master's side:
+// the deck is off the navmesh, so the incomplete answer's nearest walkable
+// landing is the one straight step off, and ordinary following takes over.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -77,13 +80,33 @@ namespace ai::TransportFollowPolicy
             platformMovedYd < kDeckSampleMoveYd;
     }
 
-    // Whether the planned way off a platform may be walked (review of 05d514bec, medium): the path was calculated, is a
-    // complete navmesh path (not the straight fallback a failed path leaves), has at least two points, and ends within
-    // kExitPathEndYd of the master. Otherwise the bot stays aboard.
-    constexpr float kExitPathEndYd = 2.0f;
-    inline bool ExitPathUsable(bool calculated, bool completePath, std::size_t points, float endToMasterYd)
+    // Whether the planned way off a platform may be walked (#577). The deck is not on the navmesh, so the plan from the
+    // deck is normally PATHFIND_INCOMPLETE: its answer is the nearest walkable point on the master's side (a dock edge
+    // or a landing), and that one straight step is the `Leave`. A path is usable when it was calculated, is not a
+    // no-path/not-on-mesh answer, has at least two points (MovebyPath overwrites point 0 with the bot's position), and
+    // the landing is within kExitLandingReachYd, the same reach the ride boards from; anything farther is the shaft.
+    constexpr float kExitLandingReachYd = 15.0f;
+    inline bool ExitLandingUsable(bool calculated, bool noPath, std::size_t points, float landingYd)
     {
-        return calculated && completePath && points >= 2 && endToMasterYd <= kExitPathEndYd;
+        return calculated && !noPath && points >= 2 && landingYd <= kExitLandingReachYd;
+    }
+
+    // #577 (live 2026-12-07): a passenger whose local offset lies off its platform's deck (a catch-up teleport that
+    // landed while the platform moved: +4.4 / -3.39 yd on the Deeprun Tram lift) is stuck cargo: it can neither board
+    // nor step off. Measured as a delta from the deck's own local z in the platform's frame, so hulls whose deck is not
+    // at local z 0 are not flagged. Pure.
+    inline bool PassengerOffDeck(float localZ, float deckLocalZ, float band = 2.5f)
+    {
+        return std::fabs(localZ - deckLocalZ) > band;
+    }
+
+    // #577 item 4: "already beside the master" for the hire's landing. A 30 yd radius alone swallowed a started
+    // `.bot summon` / hire placement when the bot stood 5 yd below the master on a lift landing: same map and within
+    // 30 yd, but a z gap the follow can never walk. A large z gap is not beside, so the placement happens again.
+    inline bool BesideHirer(bool sameMap, float distanceYd, float zDiffYd,
+                            float maxDistanceYd = 30.0f, float maxZDiffYd = 3.0f)
+    {
+        return sameMap && distanceYd <= maxDistanceYd && std::fabs(zDiffYd) <= maxZDiffYd;
     }
 
     inline TransportFollowStep DecideTransportFollow(TransportFollowInput const& in)

@@ -274,17 +274,44 @@ static void TestNoLeaveToAFallingOrDistantMaster()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 }
 
-// Review of 05d514bec (medium): the way off a platform is walked only along a complete navmesh path ending at the
-// master; a failed or partial path (a railing, a gap) keeps the bot aboard.
-static void TestExitPathMustBeComplete()
+// #577: the deck is off the navmesh, so the plan from the master to the bot is usually PATHFIND_INCOMPLETE; its end is
+// the landing on the master's side and the one straight step to it is the leave. Only a failed/no-mesh plan, a one-point
+// path, or a landing beyond the ride's reach (the open shaft) holds the bot aboard.
+static void TestExitLandingFromADeck()
 {
-    using ai::TransportFollowPolicy::ExitPathUsable;
-    CHECK(ExitPathUsable(true, true, 5, 0.5f));
-    CHECK(ExitPathUsable(true, true, 2, 2.0f));
-    CHECK(!ExitPathUsable(false, true, 5, 0.5f));    // no path calculated
-    CHECK(!ExitPathUsable(true, false, 2, 0.5f));    // the core's straight fallback (not a normal path)
-    CHECK(!ExitPathUsable(true, true, 1, 0.0f));
-    CHECK(!ExitPathUsable(true, true, 6, 2.5f));     // ends short of the master (behind the railing)
+    using ai::TransportFollowPolicy::ExitLandingUsable;
+    CHECK(ExitLandingUsable(true, false, 5, 3.0f));     // incomplete from the deck: the landing it found
+    CHECK(ExitLandingUsable(true, false, 2, 15.0f));    // at the ride's reach
+    CHECK(!ExitLandingUsable(true, false, 2, 15.1f));   // beyond it: the shaft
+    CHECK(!ExitLandingUsable(false, false, 5, 0.5f));   // no path calculated
+    CHECK(!ExitLandingUsable(true, true, 5, 0.5f));     // PATHFIND_NOPATH / NOT_USING_PATH
+    CHECK(!ExitLandingUsable(true, false, 1, 0.0f));    // MovebyPath needs two points
+}
+
+// #577 (live 2026-12-07): a passenger at local z +4.4 / -3.39 on a deck whose own local z is 0.595 is off the deck; a
+// passenger within the band, or on a hull whose deck is not at local z 0, is not.
+static void TestPassengerOffDeck()
+{
+    using ai::TransportFollowPolicy::PassengerOffDeck;
+    CHECK(!PassengerOffDeck(0.595f, 0.595f));
+    CHECK(!PassengerOffDeck(2.9f, 0.595f));             // within the 2.5 yd band
+    CHECK(PassengerOffDeck(4.995f, 0.595f));            // live +4.4 above the deck
+    CHECK(PassengerOffDeck(-2.795f, 0.595f));           // live -3.39 below the deck
+    CHECK(!PassengerOffDeck(-3.39f, -3.39f));           // a deck that is not at local z 0
+    CHECK(PassengerOffDeck(0.0f, 4.0f));                // ... and the same offset measured from it
+}
+
+// #577 item 4: 30 yd on the same map is not "beside" when the bot is yards below the master (a lift landing under the
+// deck): the placement must happen again.
+static void TestBesideHirer()
+{
+    using ai::TransportFollowPolicy::BesideHirer;
+    CHECK(BesideHirer(true, 5.0f, 0.0f));
+    CHECK(BesideHirer(true, 30.0f, -3.0f));
+    CHECK(!BesideHirer(true, 30.1f, 0.0f));             // out of the radius
+    CHECK(!BesideHirer(true, 5.0f, 5.0f));              // 5 yd below: not beside
+    CHECK(!BesideHirer(true, 5.0f, -3.01f));
+    CHECK(!BesideHirer(false, 0.0f, 0.0f));             // another map
 }
 
 int main()
@@ -303,7 +330,9 @@ int main()
     TestDifferentPlatforms();
     TestStaleTransport();
     TestNoLeaveToAFallingOrDistantMaster();
-    TestExitPathMustBeComplete();
+    TestExitLandingFromADeck();
+    TestPassengerOffDeck();
+    TestBesideHirer();
     std::printf("transport_follow_policy: %d checks passed\n", checks);
     return 0;
 }

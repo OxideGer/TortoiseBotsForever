@@ -18,6 +18,7 @@
 
 #include <G3D/Ray.h>
 #include <G3D/Vector3.h>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <unordered_map>
@@ -32,6 +33,7 @@ namespace
 
 constexpr float kMaxBoardReachYd = 30.0f;   // 2D from the transport's origin: a zeppelin or ship deck reaches ~25 yd from it (#215)
 constexpr float kMaxDeckZDiffYd = 2.5f;     // vertical band around the transport's deck surface at (botX, botY)
+constexpr float kMaxAttachReseatYd = 10.0f; // a hire ported onto a platform that moved: how far off the deck it is put back
 constexpr float kDeckSampleRadiusYd = 26.0f; // #215: the deck is sampled on a grid this far around the origin
 constexpr float kDeckSampleStepYd = 2.0f;
 constexpr float kDirectStepYd = 10.0f;      // #215: the last metres onto the deck are a straight move (the deck is off the navmesh)
@@ -256,7 +258,8 @@ bool CheckClassicRoute(uint32_t entry)
 // GameObject::SetGoState skips transports), and GameObjectModel::IntersectRay answers "no hit" for a model with collision off:
 // that is why the old check said has_deck=0 on the Orgrimmar zeppelin every time, also with the bot on the docked deck. The
 // model is switched on for this one query and put back as it was (world thread, the maps are not updating here).
-bool SampleDeckZAt(WorldObject const* transportObj, PhaseShift const& phaseShift, float x, float y, float fromZ, float& outDeckZ)
+bool SampleDeckZAt(WorldObject const* transportObj, PhaseShift const& phaseShift, float x, float y, float fromZ, float& outDeckZ,
+                   float searchYd = 6.0f)
 {
     if (!transportObj)
         return false;
@@ -267,7 +270,7 @@ bool SampleDeckZAt(WorldObject const* transportObj, PhaseShift const& phaseShift
         {
             bool const wasEnabled = go->m_model->IsCollisionEnabled();
             go->m_model->EnableCollision(true);
-            float maxDist = 6.0f;
+            float maxDist = searchYd;
             G3D::Ray const ray(G3D::Vector3(x, y, fromZ), G3D::Vector3(0.0f, 0.0f, -1.0f));
             bool const hit = go->m_model->IntersectRay(ray, maxDist, /*stopAtFirstHit=*/false, phaseShift, VMAP::ModelIgnoreFlags::Nothing);
             go->m_model->EnableCollision(wasEnabled);
@@ -379,6 +382,96 @@ bool StandsOnDeck(Player const* bot, WorldObject const* platform)
     float deckZ = 0.0f;
     bool const hasDeckZ = platform && SampleTransportDeckZ(bot, platform, deckZ);
     return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
+}
+
+// #577: the deck surface under the (x, y) of `bot`, searched from above both the bot and the platform's origin, so a
+// passenger that a moving-platform teleport left yards above or below the deck still finds the surface it belongs on.
+static bool SampleDeckZUnderBot(Player const* bot, WorldObject const* platform, float fromZPad, float& outDeckZ)
+{
+    GameObject const* go = platform->ToGameObject();
+    if (!go || !go->m_model)
+        return false;
+    float const botZ = bot->GetPositionZ();
+    float const platformZ = platform->GetPositionZ();
+    float const top = std::max(botZ, platformZ) + kMaxDeckZDiffYd + fromZPad;
+    float const bottom = std::min(botZ, platformZ) - kMaxDeckZDiffYd - fromZPad;
+    float const searchYd = std::max(6.0f, top - bottom);
+    return SampleDeckZAt(platform, bot->GetPhaseShift(), bot->GetPositionX(), bot->GetPositionY(), top, outDeckZ, searchYd);
+}
+
+bool ResetPassengerOnDeck(Player* bot, WorldObject const* platform)
+{
+    if (!bot || !platform)
+        return false;
+    TransportBase* const base = bot->GetTransport();
+    if (!base || bot->GetTransGUID() != platform->GetGUID())
+        return false;
+
+    // A vehicle seat is not a deck: the ride samplers never answer for one, and Vehicle::AddPassenger aborts.
+    GameObject const* go = platform->ToGameObject();
+    if (!go || !go->m_model)
+        return false;
+
+    // The ride's own sample first: a passenger standing on the surface under its feet is on the deck, whatever else the
+    // hull has further up (a lower deck is not moved onto an upper one).
+    float nearZ = 0.0f;
+    if (SampleTransportDeckZ(bot, platform, nearZ) &&
+        !ai::TransportFollowPolicy::PassengerOffDeck(bot->GetTransOffsetZ(), nearZ - platform->GetPositionZ(), kMaxDeckZDiffYd))
+        return false;
+
+    float deckZ = 0.0f;
+    if (!SampleDeckZUnderBot(bot, platform, 0.5f, deckZ))
+    {
+        // No deck surface under it: it must not stay cargo on a hull it can never walk on. Detach and let the follow
+        // (or the host catch-up) recover it; keeping it attached would hold it at the offset forever.
+        base->RemovePassenger(bot);
+        TC_LOG_INFO("tortoisebots", "[W5] ride-reseat-detached bot={} platform={} local-z={}",
+            bot->GetName(), platform->GetGUID().ToString(), bot->GetTransOffsetZ());
+        return true;
+    }
+
+    float const deckLocalZ = deckZ - platform->GetPositionZ();
+    if (!ai::TransportFollowPolicy::PassengerOffDeck(bot->GetTransOffsetZ(), deckLocalZ, kMaxDeckZDiffYd))
+        return false;
+
+    Position offset = base->GetPositionOffsetTo(bot->GetPosition());
+    offset.Relocate(offset.GetPositionX(), offset.GetPositionY(), deckLocalZ, offset.GetOrientation());
+    base->RemovePassenger(bot);
+    base->AddPassenger(bot, offset);
+    if (Map* const map = bot->GetMap())
+        map->PlayerRelocation(bot, bot->GetPositionX(), bot->GetPositionY(), deckZ, bot->GetOrientation());
+    TC_LOG_INFO("tortoisebots", "[W5] ride-reseat bot={} platform={} local-z={} deck-local-z={}",
+        bot->GetName(), platform->GetGUID().ToString(), bot->GetTransOffsetZ(), deckLocalZ);
+    return true;
+}
+
+bool AttachPassengerOnDeck(Player* bot, WorldObject const* platform)
+{
+    if (!bot || !platform)
+        return false;
+    FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());
+    if (!found.base || !found.obj)
+        return false;
+    if (bot->GetTransport() == found.base)
+        return true;
+    GameObject const* go = found.obj->ToGameObject();
+    if (!go || !go->m_model)
+        return false;
+    float deckZ = 0.0f;
+    if (!SampleDeckZUnderBot(bot, found.obj, 0.5f, deckZ))
+        return false;
+    bool const onDeck = ai::IsOnTransportDeck(true, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
+    if (!onDeck && std::fabs(bot->GetPositionZ() - deckZ) > kMaxAttachReseatYd)
+        return false;
+    Position const onDeckPoint(bot->GetPositionX(), bot->GetPositionY(), deckZ, bot->GetOrientation());
+    found.base->AddPassenger(bot, found.base->GetPositionOffsetTo(onDeckPoint));
+    // A teleport onto a platform that moved during the port lands yards off the deck: put the hire on the surface it is
+    // being boarded on, explicitly, rather than let it stand in the air (the deck moves, a non-passenger does not).
+    if (!onDeck && Map* const map = bot->GetMap())
+        map->PlayerRelocation(bot, onDeckPoint.GetPositionX(), onDeckPoint.GetPositionY(), deckZ, bot->GetOrientation());
+    TC_LOG_INFO("tortoisebots", "[W5] ride-attach bot={} platform={} local-z={} reseat={}",
+        bot->GetName(), found.guid.ToString(), bot->GetTransOffsetZ(), onDeck ? 0 : 1);
+    return true;
 }
 
 bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform)

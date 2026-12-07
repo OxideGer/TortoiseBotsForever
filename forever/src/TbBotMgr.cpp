@@ -3021,6 +3021,8 @@ void BotMgr::Think(Bot& bot, Player* me)
         else if (tbhost::ride::HoldsMovement(me))
             reason = "riding";             // #215: a catch-up would pull it off the dock or the deck
 #endif
+        else if (master->GetTransport())
+            reason = "master aboard";      // #577: a plain teleport would land on the deck (or in the shaft)
         else if (sameMap && inInstance)
         {
             // D4 (slice 4): inside an instance the 100-yd distance catch-up is off. A bot that fell behind WALKS (the engine's own follow); nothing is put in `stuck`.

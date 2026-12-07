@@ -3,7 +3,9 @@
 
 The pure decision has its own standalone test (tools/test_transport_follow_policy.cpp). These checks pin the core-side
 choices that test cannot see (review of 666975d9f): both ForeverCore platform implementations count and a vehicle seat
-does not, and the bot boards and leaves without any relocation or teleport, as the host ride seam does.
+does not, and the bot boards and leaves without any relocation or teleport, as the host ride seam does. #577 also pins
+the seam side around the decision: the step off is planned from the master, an off-deck passenger is re-seated, and
+catch-up/summon/hire never land on a moving platform.
 """
 import pathlib
 import unittest
@@ -42,7 +44,7 @@ class TransportFollowWiring(unittest.TestCase):
         # Boards where it stands, beside the master; leaves where it stands, then walks.
         self.assertIn("masterPlatform->AddPassenger(bot, masterPlatform->GetPositionOffsetTo(bot->GetPosition()));", body)
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MovebyPath(points);"))
+        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MovebyPath(walk);"))
 
     def test_safe_step_off_inputs(self):
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
@@ -76,14 +78,100 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("init.SetTransportExit();", leave)
 
     def test_exit_path_is_planned_before_detaching(self):
-        # Review of 05d514bec (medium): a failed path must not become a straight walk after the bot left the platform.
+        # #577: the deck is off the navmesh, so the way down is planned FROM the master (the reverse direction): the
+        # incomplete answer's landing is the one straight step, and a refused plan must not become a walk after the
+        # detach.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         leave = body[body.index("TransportFollowStep::Leave:"):]
+        self.assertIn("PathGenerator path(target);", leave)
+        self.assertIn("path.CalculatePath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())", leave)
         self.assertLess(leave.index("path.CalculatePath("), leave.index("RemovePassenger(bot);"))
-        self.assertLess(leave.index("ExitPathUsable("), leave.index("RemovePassenger(bot);"))
-        self.assertIn("path.GetPathType() == PATHFIND_NORMAL", leave)
-        self.assertIn("init.MovebyPath(points);", leave)
+        self.assertLess(leave.index("ExitLandingUsable("), leave.index("RemovePassenger(bot);"))
+        self.assertIn("path.GetActualEndPosition()", leave)
+        self.assertNotIn("path.GetPathType() == PATHFIND_NORMAL, points.size()", leave)
+        self.assertIn("init.MovebyPath(walk);", leave)
         self.assertNotIn("init.MoveTo(", leave)
+        # An incomplete plan walks the one straight step to its landing, not the master->bot path it came back with.
+        self.assertIn("walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), landing };", leave)
+        self.assertIn("walk.assign(points.rbegin(), points.rend());", leave)
+
+    def test_an_off_deck_passenger_is_reseated_before_the_decision(self):
+        # #577 (live 2026-12-07): a passenger attached +4.4 / -3.39 yd off the deck (a catch-up teleport that landed
+        # while the lift moved) can neither board nor leave. The seam puts it back on the deck, or detaches it when the
+        # hull has no deck surface there, before the follow decision reads the platform.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn("tbhost::ride::ResetPassengerOnDeck(bot, botPlatformObject);", body)
+        self.assertLess(body.index("ResetPassengerOnDeck("), body.index("DecideTransportFollow(in)"))
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        reset = function(seam, "bool ResetPassengerOnDeck(Player* bot, WorldObject const* platform)")
+        self.assertIn("bot->GetTransGUID() != platform->GetGUID()", reset)
+        self.assertIn("ai::TransportFollowPolicy::PassengerOffDeck(bot->GetTransOffsetZ(), deckLocalZ, kMaxDeckZDiffYd)", reset)
+        self.assertLess(reset.index("PassengerOffDeck("), reset.index("base->AddPassenger(bot, offset);"))
+        self.assertIn("base->AddPassenger(bot, offset);", reset)
+        self.assertIn("map->PlayerRelocation(bot, bot->GetPositionX(), bot->GetPositionY(), deckZ, bot->GetOrientation());", reset)
+        # No deck surface under it: detach (the follow/catch-up recovers), never keep the offset.
+        self.assertIn("ride-reseat-detached", reset)
+        # The sample searches from above the deck, so an attach yards below it still finds the surface it belongs on.
+        self.assertIn("SampleDeckZUnderBot(bot, platform, 0.5f, deckZ)", reset)
+        deck_under = function(seam, "static bool SampleDeckZUnderBot(Player const* bot, WorldObject const* platform, float fromZPad, float& outDeckZ)")
+        self.assertIn("std::max(botZ, platformZ) + kMaxDeckZDiffYd + fromZPad", deck_under)
+
+    def test_the_hire_lands_on_an_aboard_masters_deck(self):
+        # #577 item 3: a hirer on a deck gets the hire as a passenger where it stands, not a plain teleport onto a deck
+        # the navmesh does not know; a vehicle seat waits instead (Vehicle::AddPassenger aborts).
+        hire = (ROOT / "forever/src/host/hire/TbHireProvision.cpp").read_text()
+        body = function(hire, "bool PlaceBesideHirer(Player* bot, Player* master, Pending const& pending)")
+        self.assertIn("if (TransportBase* const deck = master->GetTransport())", body)
+        self.assertIn("tbhost::ride::AttachPassengerOnDeck(bot, platform)", body)
+        self.assertIn("bot->GetTransport() == deck", body)
+        self.assertIn("(no deck)", body)
+        attach = function((ROOT / "forever/src/host/TbHostTransport.cpp").read_text(),
+                          "bool AttachPassengerOnDeck(Player* bot, WorldObject const* platform)")
+        self.assertIn("found.base->AddPassenger(bot, found.base->GetPositionOffsetTo(onDeckPoint));", attach)
+        self.assertIn("kMaxAttachReseatYd", attach)
+        self.assertIn("map->PlayerRelocation(bot, onDeckPoint.GetPositionX(), onDeckPoint.GetPositionY(), deckZ, bot->GetOrientation());", attach)
+        self.assertIn("ai::IsOnTransportDeck(true, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd)", attach)
+
+    def test_beside_is_not_swallowed_by_a_z_gap(self):
+        # #577 item 4: 30 yd on the same map is not "beside" when the bot stands yards below (a lift landing under the
+        # deck); the placement happens again.
+        hire = (ROOT / "forever/src/host/hire/TbHireProvision.cpp").read_text()
+        body = function(hire, "bool PlaceBesideHirer(Player* bot, Player* master, Pending const& pending)")
+        self.assertIn("ai::TransportFollowPolicy::BesideHirer(bot->GetMap() == master->GetMap(),", body)
+        self.assertIn("bot->GetPositionZ() - master->GetPositionZ()", body)
+        self.assertNotIn("bot->IsWithinDist(master, 30.0f)", body)
+
+    def test_a_hire_landing_off_the_masters_level_is_not_used(self):
+        # #577 item 3 (live: hires frozen at z 79.85/80.51 under a hirer at 85.4): a close point over a lift shaft resolves
+        # to the floor below, so a landing more than the deck band off the hirer's level falls back to the hirer's own spot.
+        hire = (ROOT / "forever/src/host/hire/TbHireProvision.cpp").read_text()
+        body = function(hire, "bool PlaceBesideHirer(Player* bot, Player* master, Pending const& pending)")
+        self.assertIn("kHireLandingLevelBandYd", body)
+        self.assertIn("if (std::fabs(z - master->GetPositionZ()) > kHireLandingLevelBandYd)", body)
+        self.assertLess(body.index("kHireLandingLevelBandYd"), body.index("WorldLocation const landing"))
+        self.assertIn("x = master->GetPositionX();", body)
+        self.assertIn("z = master->GetPositionZ();", body)
+
+    def test_a_summon_does_not_land_on_a_moving_platform(self):
+        # #577 item 3: `.bot summon` and the summon service plan a landing from the master's position; a master on a
+        # moving deck has no walkable landing beside it, so the teleport is refused, not made onto the deck or the shaft.
+        h4 = (ROOT / "forever/src/host/TbH4.cpp").read_text()
+        tele = function(h4, "TeleportResult TeleportBotNextTo(Player* source, Player* dest, bool revive, Rec& rec,")
+        self.assertIn("if (dest->GetTransport())", tele)
+        self.assertIn('"dest-aboard"', tele)
+        self.assertLess(tele.index('"dest-aboard"'), tele.index("source->TeleportTo("))
+        summon = (ROOT / "forever/src/host/TbHostSummon.cpp").read_text()
+        request = function(summon, "PlayerConvenience::SummonOutcome PlayerConvenience::Request(")
+        self.assertIn("if (origin->GetTransport())", request)
+        self.assertIn('"master-aboard"', request)
+        self.assertLess(request.index('"master-aboard"'), request.index("TeleportBotNextTo("))
+
+    def test_the_host_catch_up_stands_down_for_an_aboard_master(self):
+        # #577 item 3: the engine catch-up already stands down while the owner rides (PlayerbotAI.cpp `carried`); the
+        # host catch-up's teleport would land on the deck (or in the shaft), so it brakes too.
+        mgr = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
+        self.assertIn('else if (master->GetTransport())\n            reason = "master aboard";', mgr)
+        self.assertLess(mgr.index('reason = "master aboard";'), mgr.index("me->TeleportTo(master->GetWorldLocation())"))
 
     def test_approach_only_in_the_boarding_window(self):
         # Review of 05d514bec (high): no walk toward a deck that has left its stop; a walk under way is stopped.

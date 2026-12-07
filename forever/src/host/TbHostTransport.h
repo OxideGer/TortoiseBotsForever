@@ -59,5 +59,17 @@ bool HasBoardingPoint(Player const* bot, WorldObject const* platform);
 // way is stopped and the answer is false. False too when no deck point is found or no usable path leads there.
 bool ApproachDeck(Player* bot, WorldObject const* platform);
 
+// #577 (live 2026-12-07): a passenger attached off its deck (a catch-up teleport that landed while the platform moved:
+// local z +4.4 / -3.39 on the Deeprun Tram lift) can neither board nor step off. Re-seat it on the deck surface under it,
+// or, when no deck surface is found there, detach it so the follow can recover it. False while the bot is not that
+// platform's passenger, or already stands within the ride's band of the deck.
+bool ResetPassengerOnDeck(Player* bot, WorldObject const* platform);
+
+// #577 item 4: a bot that already stands on that platform's deck (as a hire landing was teleported there) becomes its
+// passenger where it stands, the way the ride boards; a bot ported onto a platform that moved during the port is put on
+// the deck surface (<= 10 yd away) explicitly and boards there. False farther off the deck, on a platform without a
+// collision model, or without a transport base (a vehicle seat).
+bool AttachPassengerOnDeck(Player* bot, WorldObject const* platform);
+
 } // namespace ride
 } // namespace tbhost
