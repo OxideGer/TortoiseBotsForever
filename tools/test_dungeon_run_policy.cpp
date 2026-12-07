@@ -3444,6 +3444,68 @@ static void TestFarSwimLegsArriveThenStallLikeTheLiveRun()
     CHECK(r.swimSpentStep != r.step);
 }
 
+// bfd-976 live run 2 (step 300, Old Serra'kis, the same as bfd-975): the boss point is 158 yd out across pools, the straight line to
+// it crosses rock (no wet leg length), the navmesh path is no use, and the only plan leg was the nearest DRY earlier move row, a ledge
+// the lead bot never reached ('walking a leg of the way first, to -726.9 -26.9 -29.8'); the next pick was the same row ('ends where the
+// last one did') and the swim was refused. The way back is the way the party swam out: the plan's own swim-flagged wet rows are the
+// legs, each pick moves on past a row an earlier leg ended at, and the dry ledge row is only the last resort.
+static void TestFarSwimTakesTheSwumPlanRowsAsLegsBeforeTheDryLedge()
+{
+    DungeonPlan plan;
+    PlanStep ledge = Step(PlanStepKind::Move, 20, 0, -10);               // a dry ledge row near the lead bot
+    PlanStep poolA = Step(PlanStepKind::Move, 70, 40, -10);              // swum rows of the way out
+    poolA.flags = ai::kPlanFlagSwimOk;
+    PlanStep poolB = Step(PlanStepKind::Move, 110, 30, -10);
+    poolB.flags = ai::kPlanFlagSwimOk;
+    PlanStep boss = Step(PlanStepKind::Boss, 158, 0, -10);
+    boss.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {ledge, poolA, poolB, boss};
+    Run r = Start(&plan, 3);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    // Water only from x 60 on (the ledge row at 20 is dry, the line to the boss starts over rock): no straight swim leg of any length.
+    f.pointLiquid = [](float x, float, float) { return x >= 60.0f; };
+    f.pointSwimWater = [](float x, float, float) { return x >= 60.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    std::string const order = FarWetHopsToTheCap(r, f);
+    CHECK(order == "move 158.0 0.0 -10.0");
+    float x = 0, y = 0, z = 0;
+    bool fromPlan = false, swimLeg = false;
+    CHECK(!SwimLegStraight(r, f, {}, TooFarLegMaxYd(150.0f), x, y, z));
+    float lx = 0, ly = 0;
+    // First answer too-far: the last swum row before the boss (110 30), not the dry ledge row (20 0).
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 110.0f && ly == 30.0f);
+    // The lead bot made no way (the same spot): the same row is no new leg, the next swum row (70 40) goes, not a repeat pause.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 70.0f && ly == 40.0f && r.state == State::Running);
+    // Both spent: the dry ledge row is the last resort.
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(lx == 20.0f && ly == 0.0f);
+    (void)fromPlan;
+    (void)swimLeg;
+}
+
+// The same first answer with NO swim walk under way (the walk to the boss point started some other way): a wet straight line still
+// gives the swim leg, not the path's shore leg (the leg pick no longer needs the step's swim walk to be flagged as under way).
+static void TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string order;
+    CHECK(!WalkTo(r, f, 158, 0, -10, false, kTickMs, order));
+    CHECK(order == "move 158.0 0.0 -10.0" && r.swimWalkStep != r.step);
+    std::vector<PathPoint> const shore = {PathPoint{0, 0, 0}, PathPoint{35, 0, 0}};
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly, true, shore));
+    CHECK(lx > 100.0f && r.note.find("swimming a leg over the water first") != std::string::npos);
+}
+
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
 // to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
 static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
@@ -55135,6 +55197,8 @@ int main()
     TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup();
     TestOnlyTooFarOrPathRefusalSpendsTheSwim();
     TestFarSwimLegsArriveThenStallLikeTheLiveRun();
+    TestFarSwimTakesTheSwumPlanRowsAsLegsBeforeTheDryLedge();
+    TestFirstTooFarAnswerGivesTheSwimLegWithNoSwimWalkUnderWay();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();
