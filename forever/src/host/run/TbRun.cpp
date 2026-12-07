@@ -3772,6 +3772,25 @@ ai::DungeonPlan const* PlanOfMember(Player* member)
     return nullptr;
 }
 
+ai::OwnerRunRole RunRoleOf(Player* member)
+{
+    if (!member)
+        return ai::OwnerRunRole::None;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec))
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!IsPlayerLed(*rec))
+            return ai::OwnerRunRole::BotLed;
+        return rec->leader == guid ? ai::OwnerRunRole::PlayerLedLead : ai::OwnerRunRole::PlayerLedMember;
+    }
+    return ai::OwnerRunRole::None;
+}
+
 bool FightAnchorOfMember(Player* member, float& x, float& y, float& z)
 {
     if (!member)
