@@ -3867,6 +3867,39 @@ static void TestDeepUnitsDropTheMembersCombat()
     }
 }
 
+// r16: the glue sets reachesTarget from the melee reach, a current spell (generic, channelled, auto-repeat) at a party member, or the
+// hurt log: a creature that damaged the party in the last kHurtPartyWindowMs. A deep mob shooting a member with instant casts shows in
+// none of the first two (the cast ends inside one update) but its hits reach the log, so its fight is held; the melee-only crab that
+// only targets a bot it cannot reach hurts nobody and is let go.
+static void TestDeepRangedMobHurtingTheMembersHoldsTheFight()
+{
+    namespace fx = TortoiseBots::run::facts;
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-30.4f);
+    std::uint64_t const shooter = 0xF130004811000007ull;
+    std::uint64_t const crab = 0xF130004827000008ull;
+    fx::HurtLog log;
+    log.Note(shooter, 10000);                                  // the shooter's Shoot hit a member at t = 10 s
+    auto fact = [&](std::uint64_t guid, std::uint32_t entry, std::uint32_t nowMs)
+    {
+        UnitFact u = DeepUnit(guid, entry, -37.0f);
+        u.hitsParty = true;                                    // both target a bot: true of every engaged unit
+        u.reachesTarget = fx::UnitReachesTarget(false, false, log.Within(guid, nowMs));
+        return u;
+    };
+    CHECK(!FightLetGoWith(f, fact(shooter, 4811, 12000), plan));       // hit 2 s ago: reaches, the fight is held
+    CHECK(FightLetGoWith(f, fact(crab, 4827, 12000), plan));            // nothing hurt: let go
+    CHECK(FightLetGoWith(f, fact(shooter, 4811, 10000 + fx::kHurtPartyWindowMs + 1), plan));   // its last hit is old: let go
+    CHECK(fx::UnitReachesTarget(true, false, false) && fx::UnitReachesTarget(false, true, false) &&
+        !fx::UnitReachesTarget(false, false, false));
+    // The log forgets old attackers once it is full (the hook runs on every hit).
+    fx::HurtLog full;
+    for (std::uint64_t i = 0; i < fx::kHurtLogKeep + 10; ++i)
+        full.Note(i, static_cast<std::uint32_t>(i) * 100u);
+    CHECK(full.last.size() <= fx::kHurtLogKeep + 1 && full.Within(fx::kHurtLogKeep + 9, (fx::kHurtLogKeep + 9) * 100u));
+}
+
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
 // to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
 static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
@@ -56851,6 +56884,7 @@ int main()
     TestUnitsDeepUnderTheWaterHoldNoFight();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
+    TestDeepRangedMobHurtingTheMembersHoldsTheFight();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

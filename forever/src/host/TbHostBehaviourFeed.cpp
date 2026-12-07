@@ -11,14 +11,24 @@
 
 #include "host/TbUnitHelpers.h"
 #include "host/run/TbRunDeathCause.h"
+#include "host/run/TbRunHurtLog.h"
 
 namespace tbhost
 {
 namespace botai
 {
 
+// The run's hurt log: any hit on a player or a player's pet (the party's bots and pets), melee, ranged, spell or instant cast alike.
+// The engaged read counts a unit that hurt the party in the last few seconds as reaching its target (UnitFact::reachesTarget).
+void NoteHurtParty(Unit* victim, Unit* attacker)
+{
+    if (victim && attacker && attacker != victim && (victim->IsPlayer() || victim->IsPet()))
+        TortoiseBots::run::hurtlog::Note(GuidKeyCompat(attacker->GetGUID()), GameTime::GetGameTimeMS());
+}
+
 void NoteDamager(Unit* victim, Unit* attacker)
 {
+    NoteHurtParty(victim, attacker);
     if (!victim || !victim->IsPlayer())
         return;
     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(victim->ToPlayer()))

@@ -12,6 +12,7 @@
 #include "host/run/TbRun.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
+#include "host/run/TbRunHurtLog.h"
 #include "host/run/TbRunLiquid.h"
 #include "host/run/TbRunWipeNotePure.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
@@ -1023,18 +1024,22 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.health = other->GetHealth();
     e.maxHealth = other->GetMaxHealth();
     e.partyHits = victims.count(other->GetGUID()) != 0;
+    bool inMeleeReach = false;
     if (Unit* victim = other->GetVictim())
     {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
         // It can hurt that victim now: within melee reach of it (a crab under the water stands 7-12 yd below the bot it targets).
-        e.reachesTarget = e.hitsParty && other->IsWithinMeleeRange(victim);
+        inMeleeReach = e.hitsParty && other->IsWithinMeleeRange(victim);
     }
-    // Or it casts at a party bot or pet (a caster in the water hits from where it stands): any generic or channelled cast.
-    if (!e.reachesTarget)
-        for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
-            if (Spell const* cast = other->GetCurrentSpell(type))
-                if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
-                    e.reachesTarget = true;
+    // Or it casts at a party bot or pet (a caster in the water hits from where it stands): any generic, channelled or auto-repeat cast.
+    bool castsAtParty = false;
+    for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})
+        if (Spell const* cast = other->GetCurrentSpell(type))
+            if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
+                castsAtParty = true;
+    // Or it hurt the party in the last kHurtPartyWindowMs: the instant casts (a creature's Shoot or Throw) never show as a current spell.
+    e.reachesTarget = fx::UnitReachesTarget(inMeleeReach, castsAtParty,
+        run::hurtlog::Within(GuidKeyCompat(other->GetGUID()), GameTime::GetGameTimeMS()));
     e.caster = other->GetMaxPower(POWER_MANA) > 0;
     e.creature = other->IsCreature();
     e.creatureType = other->GetCreatureType();

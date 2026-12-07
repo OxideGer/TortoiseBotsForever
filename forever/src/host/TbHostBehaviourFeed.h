@@ -14,6 +14,8 @@ namespace botai
 
 // The last non-self unit that damaged the victim.
 void NoteDamager(Unit* victim, Unit* attacker);
+// The run's hurt log only (the spell-damage hook): a hit on a player or a player's pet by `attacker`.
+void NoteHurtParty(Unit* victim, Unit* attacker);
 // The killing blow, recorded before the death is handled.
 void NoteKiller(Unit* victim, Unit* killer);
 

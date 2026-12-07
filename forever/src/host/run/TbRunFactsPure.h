@@ -1365,6 +1365,42 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     }
 }
 
+// ---- who hurt the party lately (UnitFact::reachesTarget) ----
+// A creature that damaged a party bot or pet within kHurtPartyWindowMs reaches its target, whatever the damage was: an instant cast
+// (a creature's Shoot or Throw finishes inside one update and is never a current spell) or an auto-repeat shot reads as a hit here.
+// The damage hook notes each hit's attacker (host/run/TbRunHurtLog.cpp, locked: the hook runs on map threads); the engaged read asks.
+constexpr std::uint32_t kHurtPartyWindowMs = 5000;
+constexpr std::size_t kHurtLogKeep = 512;
+
+struct HurtLog
+{
+    std::unordered_map<std::uint64_t, std::uint32_t> last;     // attacker guid key -> the game time of its latest hit on the party
+
+    void Note(std::uint64_t attacker, std::uint32_t nowMs)
+    {
+        last[attacker] = nowMs;
+        if (last.size() <= kHurtLogKeep)
+            return;
+        for (auto it = last.begin(); it != last.end();)
+            if (static_cast<std::uint32_t>(nowMs - it->second) > 2 * kHurtPartyWindowMs)
+                it = last.erase(it);
+            else
+                ++it;
+    }
+    bool Within(std::uint64_t attacker, std::uint32_t nowMs) const
+    {
+        auto const it = last.find(attacker);
+        return it != last.end() && static_cast<std::uint32_t>(nowMs - it->second) <= kHurtPartyWindowMs;
+    }
+};
+
+// The rule: it can hurt a party bot or pet now. In melee reach of its victim, casting at a party member (a generic, channelled or
+// auto-repeat current spell), or it hurt the party in the last kHurtPartyWindowMs (the instant casts and shots the first two miss).
+inline bool UnitReachesTarget(bool inMeleeReachOfVictim, bool castsAtParty, bool hurtPartyRecently)
+{
+    return inMeleeReachOfVictim || castsAtParty || hurtPartyRecently;
+}
+
 // ---- the fight reads, shared shape ----
 // A unit hostile to the party that is in a fight with it (the engaged read) as the world gave it; the reader turns it into a UnitFact.
 struct EngagedObs
