@@ -400,7 +400,8 @@ namespace ai
 
     // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
     // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
-    // cleared before a restart. Written at a table's seal (a world-thread load or reload), read by the map threads.
+    // cleared before a restart. Written by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a committed
+    // reload), read by the map threads.
     constexpr std::size_t kSwimPlanMapSlots = 1024;
     inline std::atomic<bool>* SwimPlanMapMarks()
     {
@@ -1084,7 +1085,6 @@ namespace ai
                     if ((step.flags & kPlanFlagSwimOk) != 0)
                     {
                         swimMaps_.insert(entry.second.map);
-                        NoteSwimPlanMap(entry.second.map);
                         break;
                     }
             }
@@ -1168,6 +1168,16 @@ namespace ai
             return Sealed() && swimMaps_.count(map) != 0;
         }
 
+        // Called only for a table the world accepted (the startup load, a reload that committed): marks its swim maps for good
+        // (SwimPlanMapNoted). A candidate table a reload then refuses never marks a map.
+        void PublishSwimMaps() const
+        {
+            if (!Sealed())
+                return;
+            for (std::uint32_t map : swimMaps_)
+                NoteSwimPlanMap(map);
+        }
+
         // The names of the plans on one map, sorted. Empty before the seal.
         std::vector<std::string> PlansOnMap(std::uint32_t map) const
         {
@@ -1219,6 +1229,16 @@ namespace ai
         std::size_t steps_ = 0;
         std::atomic<bool> sealed_{false};
     };
+
+    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (the current
+    // table's, or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
+    // default 0: its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch of the mode
+    // was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
+    // lowering, breath watch, revive rescue); a map with no flagged row follows the key alone, so the key off stays a no-op there.
+    inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
+    {
+        return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);
+    }
 
     // Distance in 3D.
     inline float PlanDistance(float ax, float ay, float az, float bx, float by, float bz)

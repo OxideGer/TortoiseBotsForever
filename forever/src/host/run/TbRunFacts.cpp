@@ -2770,7 +2770,7 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     fx::ApplyConfig(f, cfg);
     // TBF #1032: a plan that flags a row as deep water turns the swim mode on for its map, whatever the knob says.
     if (rec.run.plan)
-        f.swim = f.swim || ai::GetDungeonPlans().MapHasSwimRows(rec.run.plan->map);
+        f.swim = ai::DungeonRunSwimOn(rec.run.plan->map);
     c.lead = ObjectAccessor::FindPlayer(rec.leader);
     if (!InWorldPlayer(c.lead) || !rec.run.plan)
     {
