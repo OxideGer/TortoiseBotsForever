@@ -15,8 +15,10 @@ Liveness (plan order, legs ascending, seq ascending):
     A spawn within `mate_yd` (25) of a spawn the row pulls is a pack-mate and is pulled with it (the rows list only what the
     capture matched). A patrol lane is alive until the row that pulls its last patroller;
   * UNOWNED units are ALWAYS alive: a spawn no row owns (not in any pull, not a mate) is alive for the whole plan. An unowned
-    lane (a patroller no row pulls, or a lane with no spawn row) is NOT checked unless `unpulled_lanes=True` (the run waits for and
-    handles patrols the plan does not pull, and many proven-clean plans walk the patrol corridor); every lane a row pulls is checked;
+    lane (a patroller no row pulls, or a lane with no spawn row) is a WARNING, not an error (many proven-clean plans walk a
+    patrol corridor), but never hidden: `clearance` returns (errors, warnings) and `print_warnings` shows lane id, distance and
+    row (dire_maul_north's corridor Brute was such a patrol and wiped a run); `unpulled_lanes=True` makes them errors;
+    every lane a row pulls is an error;
   * a walk does not count a spawn or lane that a row within `ahead` (20) rows later (plan order, across legs) pulls: that walk
     is the approach to it. Pool alternates (guid >= 25000000) share a twin's position and are left out. `neutral` entries are in no
     pull and ignored. A wanderer's `wander` (yd, an optional 9th column of the spawns lists; the committed lists do not carry it
@@ -139,10 +141,11 @@ def owners_of(units, spawns, mate_yd=0.0, dz=8.0, paths=None, roam_yd=0.0):
     return owner, per_row
 
 
-def clearance_errors(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
+def clearance(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
                      dz=8.0, spawn_data=None, walk_lane_yd=None, stand_lane_yd=None, mate_yd=25.0, roam_yd=15.0, ahead=20, unpulled_lanes=False, rest_yd=None,
                      pull_walk_yd=None, pull_walk_lane_yd=None, step_yd=None):
-    """Every finding (a list of strings) of the walk, rest and stand rules, see the module text. `walk_lane_yd` and `stand_lane_yd`
+    """(errors, warnings): the findings (lists of strings) of the walk, rest and stand rules, see the module text. A lane no row pulls
+    is a WARNING, not an error, unless `unpulled_lanes=True` (then it is an error): print them with `print_warnings`. `walk_lane_yd` and `stand_lane_yd`
     (default: `walk_yd`, `stand_yd`) set the lane distances apart from the packs' when a plan's lanes cannot all be given the pack
     distance. `step_yd` is accepted and ignored (round 1 sampled the walks; distances are exact now)."""
     walk_lane_yd = walk_yd if walk_lane_yd is None else walk_lane_yd
@@ -171,7 +174,7 @@ def clearance_errors(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=Non
         elif lane_end[pid] is not None:
             lane_end[pid] = None if o is None else max(lane_end[pid], o)
     index = {k: i for i, k in enumerate(sorted(steps))}   # plan order, every leg: `ahead` counts rows in it
-    errors = []
+    errors, warnings = [], []
 
     def alive(o, q):
         # a spawn pulled by row `o` is alive for every row before it (its own row holds it as the pull's own unit); no owner: always alive
@@ -201,8 +204,9 @@ def clearance_errors(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=Non
             if best < limit and (floor is None or best < floor):
                 errors.append(f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the living {s['entry']} {s['guid']} (want {limit:.0f} or more)")
         for pid, lsegs in lane_segs.items():
-            if pid in skip_lanes or (lane_end.get(pid) is None and not unpulled_lanes) or not alive(lane_end.get(pid), q) or approach(lane_end.get(pid), q, what):
+            if pid in skip_lanes or not alive(lane_end.get(pid), q) or approach(lane_end.get(pid), q, what):
                 continue
+            unpulled = lane_end.get(pid) is None and not unpulled_lanes
             llo = [min(min(a[i], b[i]) for a, b in lsegs) for i in (0, 1)]
             lhi = [max(max(a[i], b[i]) for a, b in lsegs) for i in (0, 1)]
             if llo[0] > hi[0] or lhi[0] < lo[0] or llo[1] > hi[1] or lhi[1] < lo[1]:
@@ -215,7 +219,8 @@ def clearance_errors(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=Non
                         best = v
             floor = waive.get((q[0], q[1], 'lane', pid), (None,))[0]
             if best < lane_limit and (floor is None or best < floor):
-                errors.append(f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the living lane {pid} (want {lane_limit:.0f} or more)")
+                (warnings if unpulled else errors).append(
+                    f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the {'UNPULLED ' if unpulled else 'living '}lane {pid} (want {lane_limit:.0f} or more)")
 
     def walk_poly(q, pos, here):
         hop = [tuple(map(float, p)) for p in hops.get(q) or ()]
@@ -266,4 +271,27 @@ def clearance_errors(steps, units, map_id, walk_yd=10.0, stand_yd=25.0, hops=Non
                 own, own_lanes = own_of(q)
                 check(q, walk_poly(q, pos, here), pull_walk_yd, pull_walk_lane_yd, own, own_lanes, 'walk into pull')
             pos = here
-    return errors
+    return errors, warnings
+
+
+def clearance_errors(*args, **kw):
+    """The errors of `clearance` (the warnings are dropped: call `clearance` and `print_warnings` to see them)."""
+    return clearance(*args, **kw)[0]
+
+
+def print_warnings(warnings, out=None):
+    """Print every warning (an unpulled patrol lane near a walk, rest or stand: lane id, distance, row) so the plan's author sees it."""
+    for w in warnings:
+        print('WARNING plan_clearance:', w, file=out or sys.stderr)
+
+
+if __name__ == '__main__':   # python3 plan_clearance.py <plan> [plan ...]: the committed rows of each plan, errors and warnings
+    import test_plan_rows_forever as T
+    for name in sys.argv[1:]:
+        path, mp = T.shipped()[name]
+        t = T.read_plan(path)
+        errs, warns = clearance({(int(r['leg']), int(r['seq'])): r for r in t['ai_dungeon_step'][1]}, t.get('ai_dungeon_step_unit', (0, []))[1], mp)
+        print(f'{name}: {len(errs)} errors, {len(warns)} warnings')
+        for e in errs:
+            print('  ERROR', e)
+        print_warnings(warns)

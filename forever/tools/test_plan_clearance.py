@@ -92,11 +92,26 @@ class Rules(unittest.TestCase):
     def test_unpulled_lanes_only_when_asked(self):
         steps = {(0, 0): row('move', 40.0, 0.0), (0, 1): row('move', 60.0, 0.0)}
         self.assertTrue(run(steps, [], unpulled_lanes=True))
-        self.assertEqual(run(steps, [], unpulled_lanes=False), [])
+        self.assertEqual(run(steps, [], unpulled_lanes=False), [])   # no error, but see the warning test below
         # a lane whose patroller a row pulls is always checked
         steps = {(0, 0): row('move', 40.0, 0.0), (0, 1): row('move', 60.0, 0.0), (0, 30): row('pull', 50.0, -30.0)}
         errs = run(steps, [unit(30, 0, 103, 50.0, -30.0)], unpulled_lanes=False, ahead=0)
         self.assertTrue(any('seq 1 walk' in e and 'lane 7' in e for e in errs), errs)
+
+    def test_unpulled_lane_near_a_rest_is_a_warning(self):
+        # the dire_maul_north case: a patrol no row pulls, a rest 2.7 yd from its lane: no error, one warning
+        spawns = [dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
+        steps = {(0, 0): row('move', 52.7, 0.0), (0, 1): row('rest', 52.7, 0.0, 1048576)}
+        errs, warns = PC.clearance(steps, [], 0, spawn_data=(spawns, PATHS), ahead=0)
+        self.assertEqual(errs, [])
+        self.assertTrue(any('seq 1 rest' in w and 'lane 7' in w and '2.7 yd' in w and 'UNPULLED' in w for w in warns), warns)
+        self.assertEqual(PC.clearance_errors(steps, [], 0, spawn_data=(spawns, PATHS), ahead=0), [])
+        errs, warns = PC.clearance(steps, [], 0, spawn_data=(spawns, PATHS), ahead=0, unpulled_lanes=True)
+        self.assertTrue(errs and not warns)
+        import io
+        out = io.StringIO()
+        PC.print_warnings(['x lane 7'], out)
+        self.assertIn('WARNING plan_clearance: x lane 7', out.getvalue())
 
     def test_death_row_boundary(self):
         # spawn 1 is pulled by row 5: a walk at row 3 counts it (row 4 leads into the pull: its own unit), walks at 6 and 7 do not
@@ -202,8 +217,8 @@ class RealCatches(unittest.TestCase):
 
     def test_dire_maul_north_loop_lane(self):
         steps, units, mp = _plan_rows('2026_11_23_14_tortoisebots_plan_dire_maul_north.sql')
-        errs = PC.clearance_errors(steps, units, mp)
-        near = [e for e in errs if 'lane 801972290' in e and float(e.split(': ')[1].split(' ')[0]) < 3.0]
+        errs, warns = PC.clearance(steps, units, mp)
+        near = [e for e in errs + warns if 'lane 801972290' in e and float(e.split(': ')[1].split(' ')[0]) < 3.0]
         self.assertTrue(near, 'the patrol loop 801972290 (a rest 2.7 yd from it was a real HIGH) is no longer found')
 
 
