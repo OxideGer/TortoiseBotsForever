@@ -649,8 +649,35 @@ static void TestAFlickeringPatrolPausesAtTheCap()
     CHECK(GatePause(r) && r.note.find("live pack") != std::string::npos);
 }
 
-// A cleared point whose walk never starts (a gather or join wait that runs on) pauses at the cap too, with its own message.
-static void TestALongGatherWaitIsBoundedByTheCap()
+// Round 7 (medium): the 30 s cap counts only while the gate is HOLDING. A point that has cleared and whose walk is long (hops of a walk back, an
+// exact-launch walk, a gather for a straggler) is not paused by it.
+static void TestALongWalkAfterTheClearanceIsNotCapped()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    ReadFor(f, plan.steps[1], {});
+    EnterPhase(r, Phase::Gather);
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // cleared
+    // A 120 s walk back in hops toward other points, then a gather: the gate is called each tick, the clock runs, the glue reads every 2 s.
+    for (int i = 0; i < 120; ++i)
+    {
+        r.runMs += kTickMs;
+        bool const stale = r.runMs - r.resumeGateClearAtMs >= 2000;
+        Facts g = stale && !r.rescueScanWanted ? Far() : f;
+        if (r.rescueScanWanted)
+            g = f; // the glue answered the request
+        ResumeLiveGateTick(r, g, plan.steps[1], 1, kTickMs);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.resumeGateOn);
+}
+
+// Round 7 (medium): a cleared point's read ages on the RUN's clock: a fight or rest between the clear read and the launch (the gate is not called
+// meanwhile) makes the read too old, and the move holds for a fresh one before it goes out.
+static void TestAFightBetweenClearanceAndLaunchForcesAFreshRead()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
@@ -658,18 +685,27 @@ static void TestALongGatherWaitIsBoundedByTheCap()
     Facts f = Far();
     EnterPhase(r, Phase::Gather);
     ReadFor(f, plan.steps[1], {});
-    int calls = 0;
-    while (r.state == State::Running && calls < 60)
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // cleared
+    Facts none = Far();
+    r.rescueScanWanted = false;
+    r.runMs += kTickMs;
+    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // a second later: the read stands
+    CHECK(!r.rescueScanWanted);
+    r.runMs += 60000; // a fight and a rest ran: the gate was not called
+    CHECK(ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // too old: the move holds and asks
+    CHECK(r.rescueScanWanted);
+    ReadFor(f, plan.steps[1], {5.0f}); // a pack now stands on the point
+    bool paused = false;
+    for (int i = 0; i < 12 && !paused; ++i)
     {
         ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
-        ++calls;
+        paused = r.state == State::Paused;
     }
-    CHECK(r.state == State::Paused && calls >= 30 && calls <= 32);
-    CHECK(r.note.find("30 s") != std::string::npos);
+    CHECK(paused && r.note.find("live pack") != std::string::npos);
 }
 
-// Codex r5 (medium): once cleared, a point is read again every kResumeGateRereadMs while the walk waits, and a re-read that does not come takes the
-// clearance away (the move holds and reads again).
+// Codex r5 (medium): a re-read that does not come takes the clearance away (the move holds and reads again).
 static void TestAFailedRereadTakesTheClearanceAway()
 {
     DungeonPlan plan;
@@ -678,17 +714,14 @@ static void TestAFailedRereadTakesTheClearanceAway()
     Facts f = Far();
     EnterPhase(r, Phase::Gather);
     ReadFor(f, plan.steps[1], {});
-    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));  // first clear read
-    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // second: cleared
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // cleared
     Facts none = Far(); // the glue's answers stop (an unloaded grid)
     r.rescueScanWanted = false;
-    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // within the re-read interval: the last read stands
-    CHECK(!r.rescueScanWanted);
-    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // still inside it (2 s of age)
-    CHECK(!r.rescueScanWanted);
-    CHECK(!ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // interval over: a re-read is asked, the move still waits on the last one
+    r.runMs += 5000;
+    CHECK(ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // old: asked, holds
     CHECK(r.rescueScanWanted);
-    CHECK(ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // it did not come: held, reading again
+    CHECK(ResumeLiveGateTick(r, none, plan.steps[1], 1, kTickMs)); // it did not come: the clearance is gone, reading again
     CHECK(r.resumeGateClearReads == 0 && r.rescueScanWanted);
 }
 
@@ -759,7 +792,8 @@ int main()
     TestAnUnlistedNonEliteCampHoldsThePoint();
     TestASpreadCampHoldsThePoint();
     TestAFlickeringPatrolPausesAtTheCap();
-    TestALongGatherWaitIsBoundedByTheCap();
+    TestALongWalkAfterTheClearanceIsNotCapped();
+    TestAFightBetweenClearanceAndLaunchForcesAFreshRead();
     TestAFailedRereadTakesTheClearanceAway();
     TestEveryReplayPointIsReadBeforeItsWalk();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();

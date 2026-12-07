@@ -3621,12 +3621,13 @@ struct Run
     bool resumeGateStandOn = false;                                   // the party stood on the move's point: that move walked nowhere
     std::size_t resumeGateIdx = static_cast<std::size_t>(-1);         // the step whose point the gate is judging (its reads start over for another)
     std::uint32_t resumeGateTotalMs = 0;                              // the gate's whole time on this point (kResumeGateCapMs): flicker and long waits end in a pause
-    std::uint32_t resumeGateAgeMs = 0;                                // since the last read of the point, once it has cleared (kResumeGateRereadMs)
+    std::uint64_t resumeGateClearAtMs = 0;                            // r.runMs at the read that cleared the point (kResumeGateRereadMs: a fight or rest in between ages it)
     bool resumeGateRereadAsked = false;                               // a re-read of a cleared point was asked and has not come
     std::string resumeGateHeldBy;                                     // the last pack that held the point (the cap's pause names it)
     void ResumeGateClear()
     {
-        resumeGateMs = resumeGateHeldMs = resumeGateClearReads = resumeGateTotalMs = resumeGateAgeMs = 0;
+        resumeGateMs = resumeGateHeldMs = resumeGateClearReads = resumeGateTotalMs = 0;
+        resumeGateClearAtMs = 0;
         resumeGateRereadAsked = false;
         resumeGateHeldBy.clear();
     }
@@ -7078,8 +7079,10 @@ constexpr std::uint32_t kResumeGateRecheckMs = 6000;
 // #1013: the gate walks only on this many consecutive clear reads of the point, so a patrol just stepping out of reach at one read does not
 // let the move walk into it.
 constexpr std::uint32_t kResumeGateClearReads = 2;
-// The gate's whole time on one point: a patrol that flickers in and out of reach (each clear read zeroes the held timer, each held read the clear
-// count) or a gather that never ends pauses here. Once the point has cleared it is read again this often until the walk starts.
+// The gate's time on one point while it is HOLDING (the read pending or held, or flickering between held and clear: each clear read zeroes the
+// held timer, each held read the clear count): a patrol that flickers pauses here. Not counted once the point has cleared: a long walk back,
+// an exact-launch walk or a gather for a straggler have their own bounds. A cleared point is read again when its read is this old (run clock:
+// a fight, a rest or a wait in between ages it) before the walk goes out.
 constexpr std::uint32_t kResumeGateCapMs = 30000;
 constexpr std::uint32_t kResumeGateRereadMs = 2000;
 // A rescue with no safe point (live hostiles) and no out-of-combat member group to join holds this long, then pauses
@@ -23641,7 +23644,8 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     }
     std::string const point = Num(s.x) + " " + Num(s.y) + " " + Num(s.z);
     std::string const which = "step " + std::to_string(idx + 1);
-    r.resumeGateTotalMs += dt;
+    if (r.resumeGateClearReads < kResumeGateClearReads)
+        r.resumeGateTotalMs += dt;
     if (r.resumeGateTotalMs > kResumeGateCapMs)
     {
         std::string const heldBy = r.resumeGateHeldBy;
@@ -23661,16 +23665,14 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     {
         if (r.resumeGateClearReads >= kResumeGateClearReads)
         {
-            if (!r.resumeGateRereadAsked && r.resumeGateAgeMs < kResumeGateRereadMs)
-            {
-                r.resumeGateAgeMs += dt; // cleared a moment ago: the walk may go on this read
-                return false;
-            }
+            if (!r.resumeGateRereadAsked && r.runMs - r.resumeGateClearAtMs < kResumeGateRereadMs)
+                return false; // cleared a moment ago: the walk may go on this read
             if (!r.resumeGateRereadAsked)
             {
-                r.resumeGateRereadAsked = true; // time for a fresh read; the walk goes on this one tick
+                r.resumeGateRereadAsked = true; // the read is too old for a move to go out on: a fresh one first, the move holds
                 RequestRescueScan(r, idx);
-                return false;
+                r.note = "resumed: reading the point of " + which + " again before the walk";
+                return true;
             }
             r.resumeGateClearReads = 0; // the re-read did not come: the clearance is no longer a read's
             r.resumeGateRereadAsked = false;
@@ -23693,7 +23695,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         return true;
     }
     r.resumeGateMs = 0;
-    r.resumeGateAgeMs = 0;
+    r.resumeGateClearAtMs = r.runMs;
     r.resumeGateRereadAsked = false;
     PackHold hold;
     std::string entries;
