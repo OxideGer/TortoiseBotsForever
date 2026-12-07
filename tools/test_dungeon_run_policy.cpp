@@ -10834,6 +10834,42 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         CHECK(r.state == State::Running && !r.orderSent);
     }
 
+    // The clock is real elapsed time from the first refusal: the order stays unanswered for 3 ticks (in flight) before each refusal, so a
+    // clock that counted only the waits between the orders would pause after about 96 s (five waits of 5 s per 8 s round) instead of 60 s.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        unsigned ticks = 0; // ticks since the first refusal
+        bool refused = false;
+        unsigned inFlight = 0;
+        while (r.state == State::Running && ticks < 300)
+        {
+            if (!order.empty())
+            {
+                inFlight = 0; // a new order: unanswered for 3 ticks
+                f.taskReply = 0;
+                f.carrierBusy = true;
+            }
+            else if (r.orderSent && f.taskReply == 0 && ++inFlight == 3)
+            {
+                f.taskReply = 2; // the answer: no-npc
+                f.taskText = "no-npc: The NPC died or despawned.";
+                f.carrierBusy = false;
+                refused = true;
+            }
+            else if (f.taskReply == 2)
+                f.taskReply = 0;
+            order = Tick(r, f);
+            if (refused)
+                ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(ticks >= 55 && ticks <= 72); // the 60 s timeout, with the 5 s retry granularity
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
     // The dead-NPC wording is the module's proof: it pauses at once, as before.
     {
         Run r = Start(&plan);
