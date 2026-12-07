@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 | 7 | 925 | 387 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 + `2026_12_08_01` leg 2 live 13 | 7 | 925 | 387 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -280,6 +280,11 @@ comes back whole; no plan row could make that a kill, so the run leader now fini
 the wait's spot (#946 round 11). Review of round 10: the slimes east get their own stand 864.0 -159.0 (25.5 yd from the nearest
 slime, 65 yd from any other live pack), and the walk to the 12223 corridor stand bends through 848.0 -150.0 to stay 26 yd off them.
 Plan: 925 steps, 137 pull groups, 387 unit rows.
+
+Round 15 (`2026_12_08_01`, live run 13: legs 0 and 1 cleared again; leg 2 wiped at the south vines): the party rested 19.9 yd from
+the nearest south vine and the tank walked round the vines into the south-west vines' ring (a fourth vine held the fight). The south
+vines are now a stand pull from 893.8 -202.8 (28.0-34.3 yd from them, 30 yd or more from the south-west vines), with the rest on the
+stand. Plan unchanged in size: 925 steps, 137 pull groups, 387 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
