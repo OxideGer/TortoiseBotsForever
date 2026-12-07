@@ -3,6 +3,7 @@
 //
 // A memory sink records every line; the recorder's segment, keyframe, stub and
 // gap rules are read back from the JSON.
+#include <cstdio>
 #include "../runtime/DecisionCaptureRecorder.h"
 
 #include <algorithm>
@@ -215,6 +216,11 @@ static void TestStubThenKeyframe()
         Tick(probe, probeRun, probeFacts, 2000);
         CHECK(probeSink.lines.size() == 2);
         keyframeBytes = probeSink.lines[1].size();
+        // A hard ceiling: the budget below follows the keyframe's growth, so only this catches a blow-up before the
+        // production cap (512 KiB). Raise it on purpose if the growth is intended.
+        if (keyframeBytes > 64 * 1024)
+            std::fprintf(stderr, "the empty keyframe is %zu bytes, over the 64 KiB ceiling: raise the ceiling in this test if the growth is intended\n", keyframeBytes);
+        CHECK(keyframeBytes <= 64 * 1024);
     }
     std::size_t const margin = 2000;
     MemSink sink;
