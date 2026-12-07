@@ -1194,14 +1194,19 @@ private:
     bool UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned);
     void UpdateFaceTarget(uint32 elapsed, bool minimal);
     void UpdateLeadTrail();
+    void UpdateOwnerSteps();
     void UpdatePortalFollow(Player* master, Group* group);
     void UpdatePartyFlight(Player* master, Group* group);
 public:
     bool PortalFollowActive() const { return !m_portalFollowGuid.IsEmpty(); }
     void StartPartyFlight();
     bool PartyFlightActive() const;
+    // The player's way with his jumps and this bot's walk on it (FollowAction::FollowOwnerSteps drives it).
+    OwnerStepsState& GetOwnerSteps() { return ownerSteps; }
+    bool OwnerStepsWalking() const { return ownerSteps.walk.active; }
 private:
     std::vector<FollowTrailPoint> leadTrail;
+    OwnerStepsState ownerSteps;
 
 protected:
 	Player* bot;

@@ -30,6 +30,16 @@
 namespace ai
 {
     bool PatchwerkDpsOpeningHold(PlayerbotAI* ai);
+    // #945: the stand-pull leash (StandPullLeashPolicy.h) on this member's reach toward a hostile, in the fight a
+    // stand-pull row's pullback from the stand opened (the tank is never leashed). 0: the reach moves as before; 1: it
+    // issues no walk this tick (only its own chase of this target is ended); 2: a point move to (wx, wy, wz) on the
+    // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
+    // in between).
+    int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
+    // #945 r5: the per-tick supervision of the same leash (StandPullLeashWalkBack): true when the member (never the tank) is past
+    // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
+    // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
+    bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {
@@ -951,6 +961,13 @@ namespace ai
         {
             if (BossOwnerHoldsMeleeReach(ai, bot, GetTarget()))
                 return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 
@@ -994,6 +1011,13 @@ namespace ai
         {
             if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
                 return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), range, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 

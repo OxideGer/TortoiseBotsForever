@@ -814,6 +814,12 @@ public:
     // Inside an instance, a group follows in a 150 degree wedge behind the leader
     // (RaidFollowWedgePolicy.h), with far stragglers walking the leader's trail.
     bool raidFollowWedge;
+    // A follower of a real player repeats his jumps where the navmesh has no route to him (the chains up to Upper Blackrock Spire, ledges):
+    // OwnerTrailPolicy.h, PlayerbotAI::UpdateOwnerSteps, FollowAction::FollowOwnerSteps.
+    bool followOwnerSteps;
+    // A follower that has had no way closer to its player for 15 s while he is well away or on another level is set down beside him
+    // (OwnerCatchUpPolicy.h, PlayerbotAI::UpdateOwnerSteps).
+    bool catchUpToOwner;
     // Dungeon follow holds short of unpulled packs when the leader is far ahead (audit fix 127).
     bool dungeonFollowHoldBeforePacks;
     // Warlock summons the demon that fits its spec in PvE instead of the Voidwalker (opt-in).
