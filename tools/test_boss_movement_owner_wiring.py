@@ -44,6 +44,11 @@ class BossMovementOwnerWiring(unittest.TestCase):
             with self.subTest(signature):
                 self.assertIn("MoverYields(ai,bot,%s)" % mover, body(SLICE, signature))
 
+    def test_the_gather_claim_finds_the_cloud_on_the_grid(self):
+        read = body(SLICE, "SeekTask FindBossSeekRead(")
+        self.assertIn("BossSeekCloud(ai,bot,row->spellId,", read)
+        self.assertNotIn("bot->GetDynObject(", read)
+
     def test_a_settled_tank_post_hold_gives_the_tick_back(self):
         # Codex final review of 4b60f34b6: the walk guard skips a relaunch only while the spline runs, so a tank on its
         # spot launched a zero-length move every tick and the success ended the turn. Dev returned false on a repeat.
@@ -63,7 +68,7 @@ class BossMovementOwnerWiring(unittest.TestCase):
         for read in ("FreezeAuraOnBot(ai,bot,fight)", "FleeRowClaims(ai,bot,fight)", "FindBossCastDanger(ai,bot,fight)",
                      "FindBossFrontDanger(ai,bot,fight)", "FindBossTankPost(ai,bot,fight).valid",
                      "FindTankPostHealDuty(ai,bot).holder", "FindBossSeekRead(ai,bot,true).valid",
-                     "FindBossStand(ai,bot)", "KillPickOutOfSeatReach(ai,bot,fight,seat)", "NearestGroupMember(bot,yd)"):
+                     "FindBossStand(ai,bot)", "KillPickOutOfSeatReach(ai,bot,fight,seat)", "NearestGroupMember(ai,bot,yd)"):
             self.assertIn(read, claims)
         # In the policy's order, so the read can stop at the first claim.
         order = [claims.index(k) for k in ("c.survival=", "c.tankPost=", "c.dutyHealer=", "c.gather=",
@@ -115,17 +120,13 @@ class BossMovementOwnerWiring(unittest.TestCase):
         self.assertIn("return FindBossSeekRead(ai,bot,false);", body(SLICE, "SeekTask FindBossSeek(PlayerbotAI* ai,Player* bot)"))
 
     def test_the_spread_claim_has_the_walkers_eligibility(self):
-        # #537 round 11: the spread walker refuses melee; a claim it cannot act on would hold a melee bot off its reach.
+        # #538: the spread walker takes the row's join set (BossSpreadJoinsBot); the claim reads the same predicate, so it
+        # never holds a melee bot, a left-out healer or a seeker the walker refuses.
         claims = body(SLICE, "BossMoverClaims ReadBossMoverClaims(")
-        self.assertIn("(PlayerbotAI::IsHeal(bot) || ai->IsRanged(bot))", claims)
+        self.assertIn("c.spread=BossSpreadSlotApplies(BossSpreadJoinsBot(ai,bot),BossSeeking(ai,bot),", claims)
+        self.assertIn("NearestGroupMember(ai,bot,yd)", claims)
         for sig in ("bool BossTacticsSpreadSlotAction::isUseful(", "bool BossTacticsSpreadSlotTrigger::IsActive("):
-            self.assertIn("if (!PlayerbotAI::IsHeal(bot) && !ai->IsRanged(bot)) return false;", body(SLICE, sig), sig)
-
-    def test_the_gather_claim_finds_the_cloud_on_the_grid(self):
-        # #537 round 12: a spore cloud is bound to the spore, never to the bot (bot->GetDynObject cannot see it).
-        read = body(SLICE, "SeekTask FindBossSeekRead(")
-        self.assertIn("BossSeekCloud(ai,bot,row->spellId,", read)
-        self.assertNotIn("bot->GetDynObject(", read)
+            self.assertIn("BossSpreadSlotApplies(BossSpreadJoinsBot(ai,bot),BossSeeking(ai,bot),", body(SLICE, sig), sig)
 
     def test_kill_pick_reach_is_measured_from_the_seat(self):
         pick = body(SLICE, "bool KillPickOutOfSeatReach(")

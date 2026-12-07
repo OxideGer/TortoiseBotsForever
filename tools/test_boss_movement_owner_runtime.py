@@ -24,7 +24,10 @@ struct Unit { float x=0,y=0,z=0; bool alive=true,cc=false; unsigned entry=1;
 float GetPositionX(){return x;} float GetPositionY(){return y;} float GetPositionZ(){return z;}
 float GetCombatReach(){return 1;} bool IsAlive(){return alive;}
 bool HasBreakableByDamageCrowdControlAura(){return cc;} unsigned GetEntry(){return entry;} };
-struct Player:Unit{};
+struct InstanceScript { unsigned states[9]{}; unsigned GetData(unsigned i){return states[i];} };
+struct Player:Unit {InstanceScript* instance=nullptr; InstanceScript* GetInstanceScript(){return instance;} };
+constexpr unsigned IN_PROGRESS=1;
+
 struct Value { time_t Get(){return 0;} };
 struct Context { Value value; template<class T> Value* GetValue(const char*,const char*){return &value;} };
 struct PlayerbotAI { Context context; bool IsRanged(Player*){return true;} float GetRange(const char*){return 30;}
@@ -63,9 +66,16 @@ bool BossSpreadSlotApplies(bool joins,bool seeks,bool crowded){return joins&&!se
 bool SpreadSlotClear(float yd,float limit){return yd>=limit;}
 bool OwnershipOn(){return on;} bool Ready(PlayerbotAI*,Player*){return true;} bool ScanScopeOpen(){return true;}
 """
+pre += "constexpr unsigned kViscidusEncounterType="+re.search(r"kViscidusEncounterType\s*=\s*(\d+)",source)[1]+";\n"
 main=r"""
 int main(){
  PlayerbotAI ai; Player bot;
+ InstanceScript instance;bot.instance=&instance;
+ assert(!ViscidusEncounterActive(nullptr));assert(!ViscidusEncounterActive(&bot));
+ instance.states[8]=IN_PROGRESS;assert(!ViscidusEncounterActive(&bot));
+ instance.states[7]=IN_PROGRESS;assert(ViscidusEncounterActive(&bot));
+ instance.states[7]=0;assert(!ViscidusEncounterActive(&bot));
+
  auto check=[&](BossMover expected){
    int before=reads;
    for(int repeat=0;repeat<4;++repeat){
@@ -101,7 +111,7 @@ int main(){
 """
 with tempfile.TemporaryDirectory(prefix='boss-owner-') as tmp:
     cpp=pathlib.Path(tmp)/'test.cpp'; exe=pathlib.Path(tmp)/'test'
-    cpp.write_text(pre+'\n'.join(function(n) for n in ['KillFirstListed','KillPickOutOfSeatReach','ReadBossMoverClaims','BossMovementOwnerOf'])+main)
+    cpp.write_text(pre+'\n'.join(function(n) for n in ['ViscidusEncounterActive','KillFirstListed','KillPickOutOfSeatReach','ReadBossMoverClaims','BossMovementOwnerOf'])+main)
     subprocess.run(['g++','-std=c++17','-O0','-Wall','-Wextra','-I',str(ROOT),str(cpp),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 print('PASS actual claim reader: repeated updates, seat/reach/spread, rerank, hazard, memo, bot isolation, priorities, disabled')
