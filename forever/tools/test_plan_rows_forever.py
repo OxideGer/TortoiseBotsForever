@@ -32,6 +32,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plan_rows_forever as P  # noqa: E402
+import plan_clearance as PC  # noqa: E402
 
 ROOT = os.path.dirname(HERE)                  # .../forever
 REPO = os.path.dirname(ROOT)                  # the checkout
@@ -2151,8 +2152,6 @@ DMN_CLEAR_YD = 25.0           # the opening's walk stays this far (3D) from ever
 DMN_REST_WALK_YD = 12.0       # a patrol whose loop passes this close (flat, one floor) to a rest row must be pulled before it
 DMN_LANE_PATH = 801972290     # the long-loop Brute 20197229's loop: the whole entrance corridor
 DMN_BRUTE_C = (300.498, 10.813)  # its node 16, where the corridor Brute's pull row sits
-DMN_GATED_STAND_YD = 14.0     # a stand pull gated against the patrols (param within DMN_GATE_MAX_PARAM) is at least this far from their lanes
-DMN_GATE_MAX_PARAM = 60       # the gate's largest clearance (kPlanMaxStandPullClear)
 DMN_P1_PATH = 801348020       # the entrance corridor's patrolling Brute (pull group 6, "step 20" of the run's 1-based count)
 DMN_STAND_MIN_YD = 22.0       # a stand is no closer than this to the pack's spawns (aggro ring; the Dire Maul East bar)
 DMN_PATROL_STAND_MIN_YD = 25.0  # ... and to any segment of a patrolling pack's loop (the pack spreads about 5 yd off its lane)
@@ -2241,6 +2240,25 @@ def dmn_pack_points(units, spawns, paths, leg, seq):
     return pts, sorted(ids)
 
 
+def dmn_clearance_problems(rows, units):
+    """plan_clearance.clearance_errors (the shared check of TBF #1004) over leg 0 of dire_maul_north, no waiver: every walk stays 15 yd
+    and every stand 25 yd from every living pack and patrol lane at its row.
+
+    The census lists 16 more spawns (guids 20136150-20136166, entries 11441/11444/13036) on the four positions of pull group 0, one
+    per entry per position: alternates of the same spawn point, of which the plan's unit rows hold the one the census saw. They are
+    left out of the check as their position's twin (a spawn no unit row owns, within 0.6 yd of a unit row of the plan); counted
+    as living packs they would put group 0 (pulled first) 2-13 yd from the walk to the entrance stand for the whole plan."""
+    spawns, paths = P.read_spawns(429)
+    owner, _ = PC.owners_of(units, [s for s in spawns if s['guid'] < PC.POOL_GUID])
+    spots = [(float(u['x']), float(u['y'])) for u in units]
+    keep = [s for s in spawns if s['guid'] in owner or not any(math.hypot(s['x'] - x, s['y'] - y) <= PC.OWN_TOL_YD for x, y in spots)]
+    dropped = sorted(s['guid'] for s in spawns if s not in keep)
+    problems = []
+    if [g for g in dropped if not 20136150 <= g <= 20136166]:
+        problems.append(f'spawns left out as twins of a unit row position are not the group 0 alternates: {dropped}')
+    return problems + PC.clearance_errors(rows, units, 429, scope=lambda q: q[0] == 0, spawn_data=(keep, paths))
+
+
 def dmn_opening_problems(rows, units):
     """Leg 0 before pull group 2 (the first pack on the upper floor east): the hall under the entrance is cleared from stands, the
     two patrolling Mastiff packs (pull groups 3 and 10) first, then pull groups 16 and 18, and pull group 6 (the entrance
@@ -2277,8 +2295,8 @@ def dmn_opening_problems(rows, units):
             return nxt if by_seq[nxt]['kind'] == 'pull' and int(by_seq[nxt]['flags']) & DMN_STAND_PULL else None
         return None
 
-    def pending(after, target=None, patrols=True):
-        return [p for seq, pts in hall.items() if seq > after and seq != target and (patrols or seq not in patrol) for p in pts]
+    def pending(after, target=None):
+        return [p for seq, pts in hall.items() if seq > after and seq != target for p in pts]
 
     moves = [(seq, r) for seq, r in leg0 if seq < g2 and r['kind'] == 'move']
     stand_rows = {}
@@ -2286,22 +2304,10 @@ def dmn_opening_problems(rows, units):
         tgt = standing_for(seq)
         if tgt is not None and dmn_xyz(by_seq[tgt - 1]) == dmn_xyz(r) and by_seq[tgt - 1]['kind'] == 'move':
             stand_rows[seq] = tgt
-    def gated(seq):
-        """A stand row of a pack that is no patrol: the stand pull gate holds its pull while a patrol is near the lead bot, so the
-        patrols' lanes only need DMN_GATED_STAND_YD from it (the party lingers on it only for the pull, the rest is on the ramp)."""
-        return stand_rows.get(seq) is not None and stand_rows[seq] not in patrol and \
-            int(by_seq[stand_rows[seq]]['param']) <= DMN_GATE_MAX_PARAM
-
     for seq, r in moves:
         tgt = stand_rows.get(seq)
-        others = pending(seq, tgt, patrols=not gated(seq))
+        others = pending(seq, tgt)
         d = min((math.dist(dmn_xyz(r), p) for p in others), default=float('inf'))
-        if gated(seq):
-            dp = min((math.dist(dmn_xyz(r), p) for q, pts in hall.items() if q in patrol and q > seq for p in pts),
-                     default=float('inf'))
-            if dp < DMN_GATED_STAND_YD:
-                errors.append(f'the gated stand at leg 0 seq {seq} is {dp:.1f} yd (3D) from a patrol loop not pulled yet '
-                              f'(under {DMN_GATED_STAND_YD:.0f})')
         if d < DMN_CLEAR_YD:
             errors.append(f'leg 0 seq {seq} {dmn_xyz(r)} is {d:.1f} yd (3D) from a hall point not pulled yet (under {DMN_CLEAR_YD:.0f})')
         if tgt is not None and tgt in hall:
@@ -2312,7 +2318,7 @@ def dmn_opening_problems(rows, units):
                 errors.append(f'the stand at leg 0 seq {seq} is {flat:.1f} yd flat / {d3:.1f} yd from the pack of seq {tgt} '
                               f'(over {floor:.0f} flat and within {DMN_STAND_MAX_YD:.0f} wanted)')
     for (sa, ra), (sb, rb) in zip(moves, moves[1:]):
-        others = pending(sb, stand_rows.get(sb), patrols=not (gated(sa) or gated(sb)))
+        others = pending(sb, stand_rows.get(sb))
         worst = min((math.dist(p, q) for p in dmn_walk_samples(dmn_xyz(ra), dmn_xyz(rb)) for q in others),
                     default=float('inf'))
         if worst < DMN_CLEAR_YD:
@@ -2350,19 +2356,8 @@ def dmn_opening_problems(rows, units):
         stand, rest = by_seq.get(seq - 1), by_seq.get(seq - 2)
         if not stand or stand['kind'] != 'move':
             errors.append(f'{name} has no move row right before it (its stand)')
-        elif not rest or rest['kind'] != 'rest' or not int(rest['flags']) & DMN_REST_FULL:
-            errors.append(f'{name} has no rest-to-full row before its stand')
-        elif dmn_xyz(rest) != dmn_xyz(stand) and (seq - 1) not in stand_rows or (
-                dmn_xyz(rest) != dmn_xyz(stand) and not gated(seq - 1)):
+        elif not rest or rest['kind'] != 'rest' or not int(rest['flags']) & DMN_REST_FULL or dmn_xyz(rest) != dmn_xyz(stand):
             errors.append(f'{name} has no rest-to-full row on its stand before it')
-        elif dmn_xyz(rest) != dmn_xyz(stand):
-            # a gated stand within a patrol's reach rests off it, on the ramp: every patrol segment not pulled yet is
-            # DMN_PATROL_STAND_MIN_YD (flat) from the rest
-            near = min((math.dist(dmn_xyz(rest)[:2], p[:2]) for q, pts in hall.items() if q in patrol and q > seq for p in pts),
-                       default=float('inf'))
-            if near < DMN_PATROL_STAND_MIN_YD:
-                errors.append(f'the rest before {name} is {near:.1f} yd (flat) from a patrol loop not pulled yet '
-                              f'(over {DMN_PATROL_STAND_MIN_YD:.0f} wanted)')
         elif math.dist(dmn_xyz(stand)[:2], (float(r['x']), float(r['y']))) > 55.0:
             errors.append(f'the centre of {name} is over 55 yd from its stand (the run reads a stand pull row within 60)')
         if 'Mastiff' in name:
@@ -2372,12 +2367,10 @@ def dmn_opening_problems(rows, units):
                 errors.append(f'the centre of {name} is not on a node of its own loop')
     if len(packs) == 4:
         order = [packs['pull group 3 (Mastiff patrol)'], packs['pull group 10 (Mastiff patrol)']]
-        # pull group 16 (two Brutes and two Mage-Lords at 356-376 17-37, 4-9 yd off the Mastiffs' lane x 352) joined the Mastiff pull
-        # on the first live run of the second design (a tank chasing the patrol to 359 19), so it is pulled first, gated
-        if packs['pull group 16'] > min(order):
-            errors.append('pull group 16 is pulled after a Mastiff patrol pack: it stands on their lane and joins their fight')
-        if max(order) > packs['pull group 18']:
-            errors.append('a Mastiff patrol pack is pulled after pull group 18: the patrols come first')
+        if max(order) > min(packs['pull group 16'], packs['pull group 18']):
+            errors.append('a Mastiff patrol pack is pulled after pull group 16 or 18: the patrols come first')
+        if packs['pull group 16'] > packs['pull group 18']:
+            errors.append('pull group 16 is pulled after pull group 18')
     # pull group 6: the patrolling Brute of the loop 801348020 is the pack of "step 20" (1-based) of the run
     loop = dmn_loop_points(paths[DMN_P1_PATH])
     pulls = [(seq, r) for seq, r in leg0 if r['kind'] == 'pull']
@@ -2528,6 +2521,7 @@ def test_dire_maul_north_live_fix(fix=DMN_FIX):
             problems.append(f'leg 0 seq {sa} to {sb} is {math.dist(dmn_xyz(ra), dmn_xyz(rb)):.0f} yd (over {DMN_MAX_MOVE_HOP_YD:.0f})')
     # (2) the opening and pull group 6.
     problems += dmn_opening_problems(rows, units)
+    problems += dmn_clearance_problems(rows, units)
     # (3) the mesh list.
     probe = dmn_mesh_probe()
     if probe is None:

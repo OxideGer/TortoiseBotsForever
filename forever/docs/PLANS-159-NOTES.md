@@ -188,13 +188,10 @@ shot and outside the aggro ring, before anything leaves the entrance. The deaths
 itself: it went down the north ramp and along the hall floor (z -25) to the east ramp, 6.5 yd from pull group 16's Mage-Lord, 6.9
 yd from pull group 18's Mastiff, 19.5 yd from Guard Mol'dar and across the loops of the two Mastiff packs of pull groups 3 and 10
 (paths 801890540 and 801894480, 13036 formations 20189054 and 20189448; every loop point inside x 340-433, y -57 to 63, both loops
-pass 343-352 16-37 at the ramp's foot). The hall is now cleared from stands before the walk crosses it: pull group 16 first (it stands 4-9 yd off the Mastiffs' lane x 352; a
-Mastiff fight that reaches the lane wakes it, and the third live run's Mastiff pull drew its Brutes and wiped at step 11), from the ramp
-foot at 337.0 10.93 -19.4 (25.7 yd from its nearest unit, 15 yd from the lanes: the stand pull gate holds it while a patrol is near) after a
-rest on the ramp, then both
+pass 343-352 16-37 at the ramp's foot). The hall is now cleared from stands before the walk crosses it, patrols first: both
 Mastiff packs from the ramp at 326.5 9.5 -13.1 (25.3-26.0 yd flat from every segment of both loops, 3D 27.9-28.7 from the loop nodes 351.7 16.3 and 352.0 19.0; their pull
 rows keep the old radius but sit on those two loop nodes, within the 55 yd the run reads, and their unit rows stay on the spawns,
-like Dire Maul East's tangler), and pull group
+like Dire Maul East's tangler), pull group 16 from the ramp foot at 337.0 10.93 -19.4 (25.7 yd from its nearest unit) and pull group
 18 from 384.0 22.0 -25.83 (26.8 yd from its nearest unit, 33 yd from Guard Mol'dar), each after a rest to full; the lane east then runs
 30 yd or more from Guard Mol'dar. Their old pull rows (old seq 11, 32, 46, 49) are gone. The hop beyond (up the east ramp to pull group
 2 and back along the old rows) is unchanged. Step 45 (343.7 13.1 -15.4, now the foot of the north ramp for pull group 17) was 6.1 yd above
@@ -206,8 +203,10 @@ three at 390-396 103-109). The entrance corridor's long-loop Brute 20197229 (loo
 not left to wander: its formation (it and the Mastiffs 20199600 and 20199602, leg 1's old pull group 18, leg 1 renumbered) is the
 third pull of leg 0, a stand pull from the entrance stand before the first rest (the stand cannot leave a loop that is the only lane;
 param 22, since the default 40 yd clearance would hold it while pull group 6's Brute stands 25.6 yd away at its loop's end), and pull
-group 6 is the fourth. Not changed: pull group 17 at the end is still a plain pull (the run did not reach it) and legs 1-4 are unrun. The plan test is
-`test_dire_maul_north_live_fix`.
+group 6 is the fourth. Not changed: pull group 17 at the end is still a plain pull (the run did not reach it) and legs 1-4 are unrun. Pull group 16 stays after the Mastiff packs: it stands 4-9 yd off their lane, and every stand within its shot is under 20 yd from a loop,
+so its stand (337.0 10.93 -19.4) is used once both loops have no patroller. The plan test is
+`test_dire_maul_north_live_fix`, which also runs forever/tools/plan_clearance.py (the shared walk/stand clearance check) over leg 0
+with no waiver (the 16 alternate spawns on group 0's positions left out as twins).
 
 ### Historical November export evidence
 
