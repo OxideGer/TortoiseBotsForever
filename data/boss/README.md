@@ -129,6 +129,24 @@ kick that its AI casts untriggered must carry `int`, so the page labels it
 `KICK`. A row that stays without the flag on purpose is listed in the test's
 `TRASH_INT_OMISSIONS` with its reason.
 
+### Karrz trash import
+
+The Gnomeregan, Blackrock Depths, Wailing Caverns and Ragefire Chasm rows are
+the kick and dispel facts of Karrz's `DungeonTacticsData_{gnomer,brd,wc,rfc}.cpp`
+(ForeverCore branch `forever-bots`, `c34ff4b395`, GPL-2.0-or-later, used with
+credit; data and mapping only, no donor C++). `karrz_trash_import.csv` lists
+every candidate (`map,entry,creature,spell,spell_name,counter,forever_smartai_line,status,reason`):
+`kept` rows are in `trash_abilities.csv`, `dropped` rows carry the reason. A row
+is kept only when Karrz does not mark the spell unverified, the creature casts it
+in the Forever world SmartAI (`forever_smartai_line` is the cast action's line in
+`sql/custom/world/2026_09_28_15_world_vanilla_smartai.sql`), the core's kick rule
+accepts a kick, and the creature is no boss or boss add. The ability rows cite
+that SmartAI line next to the spell's `spell_template` line; the check skips a
+citation whose file the `--core-dir` checkout does not hold.
+The bots read the same facts from `ai_boss_tactic` (migration `forever/sql/world/2026_12_06_03_tortoisebots_trash_tactics_karrz.sql`: an `interrupt` row per kept kick not already shipped, a `dispel_priority` row per dispel of severity 2 or more). `KarrzTrashImportTest` in `tools/test_boss_data.py` pins the table and the migration to the list; `tools/test_trash_tactics_karrz.cpp` runs the loader's rules over the migration.
+Karrz's step-out, purge and crowd-control columns are not imported: the crowd
+control he advises is quoted in the mob's note.
+
 On the page, an elite's cast label takes the table's word (`KICK` for an `int`
 row, `AoE` for an area one), a danger-3 elite carries a badge on the map while
 the boss-mark layer is on, and the Live card's boss section shows a
