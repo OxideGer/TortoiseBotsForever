@@ -40177,6 +40177,13 @@ static void TestStandPullTankWalksBackToTheStandOnceEngaged()
     for (int i = 0; i < 80; ++i)
         walks += Tick(cap, fight).compare(0, 5, "walk ") == 0 ? 1 : 0;
     CHECK(walks == kStandHoldWalkMax);
+    // The walks spent with the tank still off the stand: the hold is released with a line, not held for ever (and nothing more is sent).
+    CHECK(cap.standHoldReleased && !StandTankHoldKeeps(cap) && CountEvents(cap, "stand-pull-tank-hold-lifted") == 1);
+    bool spentOk = false;
+    for (const Run::EventNote& e : cap.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            spentOk = e.why.find("stand hold released: walks spent") != std::string::npos;
+    CHECK(spentOk);
     // Nobody of the pack on a party member yet: nothing to hold for.
     Run quiet = Start(&plan, 1);
     CHECK(Tick(quiet, calm) == "pullback 9");
@@ -40417,6 +40424,55 @@ static void TestStandPullTankWalkWaitsForTheParty()
     tankOnly.members[0].inCombat = true;
     tankOnly.members[1].inCombat = false;
     CHECK(Tick(alone, tankOnly).empty() && !StandTankHoldKeeps(alone));
+}
+
+// #1016 round 5 (adversarial review), MEDIUM: a healer in combat from healing the tank earlier (or a pet) while the DPS still wait in the
+// pull's join window (MemberFact::pullHeld) is no join: no walk, no kept hold. Fail-before: the walk went out on the first such tick.
+static void TestStandPullTankWalkWaitsForTheJoinWindow()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    fight.members.push_back(StandMember("Magey", -3.0f));
+    fight.members[2].pullHeld = true; // a dps still in the pull's join window; the healer (members[1]) is in combat from its heals
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, fight).empty() && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldWalkCount == 0);
+    fight.members[2].pullHeld = false; // the window is over
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8" && StandTankHoldKeeps(r));
+}
+
+// #1016 round 5 (adversarial review), HIGH: the host refuses the tank's walk back (no path from where it fights): never a pause. The hold is
+// released with a line and the fight goes on. Fail-before: the refusal fell to the generic path (a note about a straggler's walk to the
+// lead, the hold kept and the walk sent again).
+static void TestStandPullTankWalkRefusedReleasesTheHold()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const order = Tick(r, fight);
+    CHECK(order == "walk Tanky -12250.0 -1497.5 132.8");
+    OrderRefused(r, order, "no-path: no path to the point");
+    CHECK(r.state == State::Running && r.standHoldReleased && !StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
+    bool lineOk = false;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "stand-pull-tank-hold-lifted")
+            lineOk = e.why.find("the walk back to the stand was refused (no-path: no path to the point)") != std::string::npos;
+    CHECK(lineOk);
+    for (int i = 0; i < 12; ++i)
+        CHECK(Tick(r, fight).empty());
+    CHECK(r.standHoldWalkCount == 1 && r.state == State::Running);
 }
 
 // #1016 round 4 (adversarial review), MEDIUM: every walk is an ordinary `come` (a reset of the tank's AI and targets). A tank that is making
@@ -60492,6 +60548,8 @@ int main()
     TestStandPullTankWalkKeepsTheRestOfTheTick();
     TestStandPullTankHoldSurvivesTheHostLift();
     TestStandPullTankWalkWaitsForTheParty();
+    TestStandPullTankWalkWaitsForTheJoinWindow();
+    TestStandPullTankWalkRefusedReleasesTheHold();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();

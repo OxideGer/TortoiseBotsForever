@@ -1711,6 +1711,9 @@ struct MemberFact
     float yd = 0.0f;        // from the lead bot (1000 on another map)
     bool polymorph = false; // a mage that knows Polymorph (kPolymorphSpells): the run's crowd control
     bool inCombat = false;  // the bot or its living pet is in combat (the glue's MemberInCombat)
+    // The bot still waits in the lead's pull window (PlayerbotAI::HasPullWindow: the join delay the pull's end starts) and has not joined the fight
+    // yet, whatever its combat flag says (a healer's first heal or a pet puts it in combat before). Read for the stand hold's walk back (#1016).
+    bool pullHeld = false;
     // Its hit points in whole percent (the glue: GetHealth over GetMaxHealth). Read for the route return's fight pause, which
     // says whether the member is losing the fight it is in. Unread: 100.
     std::uint32_t healthPct = 100;
@@ -3340,6 +3343,7 @@ struct Run
     // This tick's walk back, built by StandTankHoldTick and sent by StandHoldWalkCommit once nothing else of the tick sent an order.
     std::string standHoldWalkOrder;
     std::string standHoldWalkWhy;
+    std::string standHoldSentWalk; // the walk back the stand hold last sent: its refusal releases the hold (OrderRefused)
     // #1016: the stand-pull row's pull units the run told the party about once (no line of sight from the stand), per step: after
     // the pause and a resume the pull goes out as before (StandPullNoLosCheck).
     std::size_t standNoLosStep = static_cast<std::size_t>(-1);
@@ -5520,6 +5524,7 @@ inline void ResetStep(Run& r)
     r.standHoldMemberHitMs = 0;
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
+    r.standHoldSentWalk.clear();
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -11263,6 +11268,23 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             r.raidSwarmPendingMs = 0;
         }
     }
+    // The stand hold's walk of the tank back to its stand (#1016) the host refused (no path from where the tank fights): the optional
+    // positioning is dropped, never a pause: the tank is let go of the stand and the fight goes on.
+    if (!r.standHoldSentWalk.empty() && order == r.standHoldSentWalk)
+    {
+        r.standHoldSentWalk.clear();
+        if (r.standHoldStep != static_cast<std::size_t>(-1) && !r.standHoldReleased)
+        {
+            r.standHoldReleased = true;
+            r.standHoldKeeps = false;
+            Run::EventNote event;
+            event.name = "stand-pull-tank-hold-lifted";
+            event.why = "stand hold released: the walk back to the stand was refused (" + answer + ")";
+            r.runEvents.push_back(event);
+        }
+        r.note = "the walk of the tank back to its stand was refused (" + answer + "): the tank is let go of the stand";
+        return;
+    }
     // The run leader's walk of one bot (the straggler ladder, a rogue back from a failed Sap): help, never a pause.
     if (StragglerWalkRefused(r, order, answer, facts))
         return;
@@ -14421,7 +14443,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
 //   and held there (the host keeps its run hold in the fight, StandTankHoldKeeps), until it is hurt (kStandHoldTankHurtPct), a healer
 //   is hit out of heal range (kPullHealerMaxYd of the tank), any other member has had attackers for kStandHoldMemberHitMs or is under
 //   kStandHoldMemberHurtPct hp (the held tank leaves the adds on them), the engaged fight has run kStandHoldFightMaxMs, or the fight
-//   went past kStandHoldBackMaxYd (the tank was dragged away: that fight is not the stand's).
+//   went past kStandHoldBackMaxYd or the kStandHoldWalkMax walks are spent (the tank was dragged away: that fight is not the stand's).
 constexpr std::uint32_t kStandHoldTankHurtPct = 50;      // the tank under this many percent hp is let go: it taunts and moves
 constexpr std::uint32_t kStandHoldFightMaxMs = 90000;    // the hold's own fight timeout, from the pack's first engage
 constexpr float kStandHoldBackMaxYd = 50.0f;             // the tank farther than this from the stand: let go (no walk back that far)
@@ -14446,12 +14468,15 @@ inline bool StandHoldPackEngaged(const Run& r, const Facts& f)
 
 // The tank's pullback is over and the party has joined the fight: the lead bot's pull strategy has ended (Facts::leadPullRead and not
 // leadPullActive: the pull's end hands the target to the tank's combat rotation, and a `come` before it skips that handoff) AND a member
-// other than the tank (or its pet) is in combat. A member's combat alone is no proof (a healer's first heal on the pulling tank, a pet or
+// other than the tank (or its pet) is in combat and none of them is still held in the pull's join window (MemberFact::pullHeld). A member's combat alone is no proof (a healer's first heal on the pulling tank, a pet or
 // a stray add puts it in combat mid-pullback). Before both, the stand hold neither walks the tank nor keeps its run hold.
 inline bool StandHoldPartyJoined(const Facts& f)
 {
     if (!f.leadPullRead || f.leadPullActive)
         return false;
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.name != f.carrier && m.pullHeld)
+            return false; // a member still in the pull's join delay: the party has not joined
     for (const MemberFact& m : f.members)
         if (!m.name.empty() && m.name != f.carrier && m.inCombat)
             return true;
@@ -14491,6 +14516,7 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldMemberHitMs = 0;
     r.standHoldWalkOrder.clear();
     r.standHoldWalkWhy.clear();
+    r.standHoldSentWalk.clear();
 }
 
 inline std::string StandHoldPoint(float x, float y, float z)
@@ -14633,7 +14659,18 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     }
     if (r.standHoldWalkCount >= kStandHoldWalkMax)
+    {
+        // The walks are spent and the tank still stands off the stand: it is let go (the host's lift is as before), not held off the stand
+        // until another release fires.
+        r.standHoldReleased = true;
+        r.standHoldKeeps = false;
+        Run::EventNote event;
+        event.name = "stand-pull-tank-hold-lifted";
+        event.why = "stand hold released: walks spent (" + std::to_string(r.standHoldWalkCount) + " walks, the tank stands " + Num(away) +
+            " yd from the stand)";
+        r.runEvents.push_back(event);
         return;
+    }
     // The walk is only built here: StandHoldWalkCommit sends it when nothing else of the tick sent an order, so the rest of the tick runs.
     r.standHoldWalkOrder = WalkOrder(f.carrier, st->x, st->y, st->z);
     r.standHoldWalkOrderAwayYd = away;
@@ -14653,6 +14690,7 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
     if (!order.empty() || r.state != State::Running || !StandTankHoldKeeps(r))
         return;
     order = walk;
+    r.standHoldSentWalk = walk;
     ++r.standHoldWalkCount;
     r.standHoldWalked = true;
     r.standHoldWalkMs = r.runMs;

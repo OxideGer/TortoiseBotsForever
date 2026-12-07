@@ -357,6 +357,7 @@ struct MemberFact
   yd: float
   polymorph: bool
   inCombat: bool
+  pullHeld: bool
   healthPct: std::uint32_t
   dz: float
   resting: bool
@@ -734,6 +735,7 @@ struct Run
   standHoldYield: bool
   standHoldWalkOrder: std::string
   standHoldWalkWhy: std::string
+  standHoldSentWalk: std::string
   standNoLosStep: std::size_t
   standNoLosSeen: std::unordered_set<std::uint64_t>
   standPullOwn: std::unordered_set<std::uint64_t>

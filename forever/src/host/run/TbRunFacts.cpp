@@ -838,6 +838,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
         m.inCombat = e.inCombat;
+        m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
         m.healthPct = e.healthPct;
         m.x = bot->GetPositionX();
         m.y = bot->GetPositionY();

@@ -609,12 +609,12 @@ Once a stand-pull row's pack is engaged the tank is walked back to the stand and
 
 On a plan row with the stand-pull flag (8192) the party waits on the stand (the move row right before it) and the pull goes out from there. The tank's opening
 shot can still make it walk off the stand to get line of sight, and the fight then follows it down the stairs or the ramp: Maraudon step 118 (the slimes' ramp)
-killed the party 25-60 yd from its stand twice. With the key on, once a unit of the pulled pack has a party member as its victim and the tank's pullback is over (the lead bot's pull strategy has ended) and the party has joined the fight (a member other than the tank is in combat: until both, the pull
+killed the party 25-60 yd from its stand twice. With the key on, once a unit of the pulled pack has a party member as its victim and the tank's pullback is over (the lead bot's pull strategy has ended) and the party has joined the fight (a member other than the tank is in combat and none is still waiting in the pull's join delay: until both, the pull
 is the tank's own, and a walk would cut it off before the party takes over), the run walks the tank back to the
 stand (one walk, sent again after 5 s only while the tank is still more than 8 yd off and has not come 3 yd nearer, at most six times a fight) and the host keeps the tank's run hold there for the fight
 (the rule that lifts a run hold while a mob is on a party member does not apply to it). The hold ends with the fight, and is released earlier, once, when the
 tank is under 50% health, when a healer is hit while more than 30 yd from the tank, when any other member has had attackers for 3 s in a row or drops under 50% health
-(the held tank would leave the adds on them), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's).
+(the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's).
 While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
 
