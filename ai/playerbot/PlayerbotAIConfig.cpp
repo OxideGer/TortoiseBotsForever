@@ -848,6 +848,10 @@ bool PlayerbotAIConfig::Initialize()
     LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.RandomBotSpellIds", ""), randomBotSpellIds);
 	LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.PvpProhibitedZoneIds", "2255,656,2361,2362,2363,976,35,2268,3425,392,541,1446,3828,3712,3738,3565,3539,3623,4152,3988,4658,4284,4418,4436,4275,4323"), pvpProhibitedZoneIds);
 	LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.ExtraTownGuardEntries", "5996,5997,5998,5999,6000,6001,6002,6003"), extraTownGuardEntries);
+    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.ExcludedZoneIds", "16593"), excludedZoneIds);
+    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.AllowedCustomTransportEntries", "900002"), allowedCustomTransportEntries);
+    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.TravelWalkBridgeZones", "16591"), travelWalkBridgeZones);
+    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.TravelWalkBridgeAnchorZones", "44"), travelWalkBridgeAnchorZones);
     randomBotForcePvp = config.GetBoolDefault("AiPlayerbot.RandomBotForcePvp", true);
     randomBotForcePvpPercent = std::min<uint32>(config.GetIntDefault("AiPlayerbot.RandomBotForcePvpPercent", 50), 100);
     worldPvpSeek = config.GetIntDefault("AiPlayerbot.WorldPvpSeek", 2);
@@ -1443,8 +1447,9 @@ bool PlayerbotAIConfig::Initialize()
     guildOrderAlwaysActive = config.GetBoolDefault("AiPlayerbot.GuildOrderAlwaysActive", true);
     guildOrderBankWithdraw = config.GetBoolDefault("AiPlayerbot.GuildOrderBankWithdraw", true);
     craftToolsAlways = config.GetBoolDefault("AiPlayerbot.CraftToolsAlways", true);
-    guildOrderBankGold = config.GetBoolDefault("AiPlayerbot.GuildOrderBankGold", false);
+    guildOrderBankGold = config.GetBoolDefault("AiPlayerbot.GuildOrderBankGold", true);
     guildOrderPlayerBuy = config.GetBoolDefault("AiPlayerbot.GuildOrderPlayerBuy", false);
+    guildOrderPlayerFarm = static_cast<uint32_t>(config.GetIntDefault("AiPlayerbot.GuildOrderPlayerFarm", 1));
     guildOrderSubOrders = config.GetBoolDefault("AiPlayerbot.GuildOrderSubOrders", true);
     uint32_t depth = static_cast<uint32_t>(config.GetIntDefault("AiPlayerbot.GuildOrderSubOrderDepth", 3));
     guildOrderSubOrderDepth = (depth < 1 || depth > 16) ? 3 : depth;
