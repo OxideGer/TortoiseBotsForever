@@ -3681,6 +3681,7 @@ struct Run
     bool deathRoundWipeSeen = false;   // partyWipe was already active on the previous tick
     bool deathRoundCleanFight = false; // a fight ended cleanly since the last death/wipe round in this area
     bool wipeFullRestDue = false;      // a wipe happened in this area: rest to full before the re-pull
+    bool fullRestCapShort = false;     // a full-flag rest row's cap ended its rest under the ordinary lines: the row pauses (or advances once the party is back at them) even when a hold spent the cap tick
     std::size_t wipeFullRestKeepStep = static_cast<std::size_t>(-1); // the full-rest row whose cap paused the run with wipeFullRestDue standing: the resume gives the flag back
     // The full wipe's return put the run on an earlier point (WipeReturnLanded): the area's death and wipe rounds, the
     // owed full rest and the wipe loop stay while the run walks forward to the area again (SyncDeathRoundArea).
@@ -5312,6 +5313,7 @@ inline void ResetStep(Run& r)
     r.restDue = true;
     r.eatWaitMs = 0;
     r.restRowMs = 0;
+    r.fullRestCapShort = false;
     r.restForEating = false;
     r.restForPullMana = false;
     r.pullManaHoldMs = 0;
@@ -35209,7 +35211,6 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // healer mana, 60 % other mana): the row pauses with the readings instead of walking the party into the pull it was
     // meant to rest for (TBF #941). Between the ordinary lines and the full ones the row goes on with its note, so a slow
     // regenerator (casters drinking from half mana) never stops an unattended run at a row that always worked (Gnomeregan's wall).
-    bool fullRestCapShort = false;
     auto const partyReadings = [&f]()
     {
         return "party at " + std::to_string(f.minHealthPct) + " % health, " + std::to_string(f.minHealerManaPct) +
@@ -35256,12 +35257,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            fullRestCapShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
+            bool const capShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
+            r.fullRestCapShort = capShort;
             r.restForEating = false;
             r.restForPullMana = false;
             r.restLight = false;
             // A cap that pauses the row keeps the wipe's full-rest requirement: the resume rests again to the full lines.
-            if (Rested(f, lines) || (capHit && !fullRestCapShort))
+            if (Rested(f, lines) || (capHit && !capShort))
                 r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
             if (escortHolds)
@@ -35626,15 +35628,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         }
         case PlanStepKind::Rest:
-            if (fullRestCapShort)
+            // The short-at-cap outcome is the run's (Run::fullRestCapShort), not the tick's: a player hold that returned
+            // before this case on the cap tick, or a recovery that spent it, still pauses the row when the party is under
+            // the ordinary lines on the tick that reaches it; a party back at them goes on.
+            if (r.fullRestCapShort && !Rested(f, lines))
             {
                 if (r.wipeFullRestDue)
                     r.wipeFullRestKeepStep = r.step;
-                Pause(r, restEndNote + ": the full rest's 60 s ran out under the ordinary rest lines (90 % health, 80 % healer mana, 60 % mana); let the party recover, then "
-                         ".bot run resume (rests again), or .bot run skip");
+                Pause(r, "rest cap, the party still short (" + partyReadings() + "): the full rest's 60 s ran out under the ordinary rest "
+                         "lines (90 % health, 80 % healer mana, 60 % mana); let the party recover, then .bot run resume (rests again), "
+                         "or .bot run skip");
             }
             else
+            {
+                r.fullRestCapShort = false;
                 NextStep(r, restEndNote.empty() ? "rested" : restEndNote);
+            }
             break;
         case PlanStepKind::Ritual:
             RitualStep(r, f, *s, dt, order);

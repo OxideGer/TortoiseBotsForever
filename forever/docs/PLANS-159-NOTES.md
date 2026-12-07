@@ -290,7 +290,7 @@ the ordinary lines first and cleared it (kills 2, party minimum 61 %). The stand
 26 yd from pull group 1's Blood Drinker and 35 yd from Velratha's room, so the fight ran on into the next pack. The 12-06 zf-2 run that "looped" at this step started by teleport at step 85 with legs 0-7 uncleared, so
 every walk-back from the entrance pulled the packs of those legs: it is not a plan result. The ids: 5648 is the Sandfury
 Shadowcaster, 5649 the Blood Drinker, 5650 the Witch Doctor. Fixed by `2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql`:
-the pack is pulled from the leg's own route point 1604.267 1103.2 (32 yd from the nearest unit, 65 yd from pull group 1, 74 yd from Velratha's room), after a
+the pack is pulled from a stand 1612.5 1109 on the walk to the old stand (24 yd from the nearest unit, inside a 30 yd opener's reach less the run's 5 yd margin, so stand discipline does not search a closer stand; 56 yd from the next pack, 65 yd from Velratha's room; the walk to it from the route point before is complete on the server's navmesh query and the point is 0.08 yd off the mesh), after a
 `rest` row with the full flag (1048576) on the route point before it (1599.2 1097.067, 38 yd from the pack; the stand stays the move right before the pull, so the stand discipline still finds it); a full rest that runs out its 60 s under the ordinary end lines pauses the run (`DungeonRunPolicy.h`, tested in `test_dungeon_run_policy.cpp`); the old stand is the move after the pull, so no hop is over 60 yd. Rows after
 pull group 0 move up by one (pull group 1 seq 8, pull group 2 seq 11, the boss seq 12); pinned by
 `test_zulfarrak_leg8_pull_group0` in `forever/tools/test_plan_rows_forever.py`. Not done, on purpose: the run has no line-of-sight

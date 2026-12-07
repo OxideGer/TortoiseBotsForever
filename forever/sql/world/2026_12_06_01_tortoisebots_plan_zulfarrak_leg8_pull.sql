@@ -10,10 +10,13 @@
 -- teleport with legs 0-7 uncleared, so its walk-back from the entrance pulled every pack on the way: not a plan result.)
 --
 -- Leg 8 is written again with three changes, nothing else:
---   * the pack is pulled from the cleared ground at the end of leg 7's route (1604.267 1103.2, the leg's own route point, 32 yd
---     from the nearest unit of the pack, 65 yd from pull group 1 and 74 yd from Velratha's room; the old and the new stand both
---     lie 4-9 yd from the same patrol lanes, which run along the whole route, so the lanes do not decide it);
---   * a `rest` row with the full flag (1048576) on the route point before the stand (7 yd short of it, 38 yd from the pack): the
+--   * the pack is pulled from the cleared ground 24 yd west of it (1612.5 1109, 18 yd past the leg's own route point 1599.2 1097.067 on
+--     the straight walk to the old stand, complete on the server's own navmesh query, 0.08 yd off the mesh), 56 yd from the next
+--     pack and 65 yd from Velratha's room. The stand is inside the opening shot's reach the run's stand discipline asks for (the
+--     range less a 5 yd margin: a 30 yd opener shoots from 25 yd), so a tank with a ranged opener fires from it without the
+--     20 s no-line-of-sight search for a closer stand; the old and the new stand both lie 4-9 yd from the same patrol lanes, which
+--     run along the whole route, so the lanes do not decide it;
+--   * a `rest` row with the full flag (1048576) on the route point before the stand (18 yd short of it, 38 yd from the pack): the
 --     party starts the pack at 95 % health and mana, not at the ordinary lines (the Gnomeregan wall rest, the same row kind).
 --     The stand stays the move right before the pull, so the run's stand discipline (AuthoredApproach) still finds it; a full
 --     rest that runs out its 60 s under the lines pauses the run with the readings (the run's rest gate);
@@ -34,7 +37,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('zulfarrak', 8, 2, 'move', 0, 1593.600, 1089.867, 9.289, 0, 0, 0, 0, 0, '', 'path'),
 ('zulfarrak', 8, 3, 'move', 0, 1599.200, 1097.067, 8.889, 0, 0, 0, 0, 0, '', 'path'),
 ('zulfarrak', 8, 4, 'rest', 0, 1599.200, 1097.067, 8.889, 0, 0, 0, 1048576, 0, '', 'rest to the full lines before pull group 0 (3 Blood Drinkers, a Witch Doctor and a Shadowhunter)'),
-('zulfarrak', 8, 5, 'move', 0, 1604.267, 1103.200, 8.933, 0, 0, 0, 0, 0, '', 'pull stand for pull group 0: the cleared ground 32 yd west of the pack, 65 yd from the next pack'),
+('zulfarrak', 8, 5, 'move', 0, 1612.500, 1109.000, 8.900, 0, 0, 0, 0, 0, '', 'pull stand for pull group 0: the cleared ground 24 yd west of the pack, 56 yd from the next pack'),
 ('zulfarrak', 8, 6, 'pull', 0, 1639.440, 1106.820, 9.040, 15.000, 0, 0, 0, 0, '5649,5650,7246', 'pull group 0'),
 ('zulfarrak', 8, 7, 'move', 0, 1633.600, 1130.700, 9.900, 0, 0, 0, 0, 0, '', 'to'),
 ('zulfarrak', 8, 8, 'pull', 0, 1649.330, 1157, 9.030, 30.000, 0, 0, 0, 0, '5649', 'pull group 1'),

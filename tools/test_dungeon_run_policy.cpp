@@ -2013,6 +2013,47 @@ static void TestRestEndNote()
         CHECK(r.step == 1);
         CHECK(r.note == "rest cap, the party still short (party at 92 % health, 82 % healer mana, 62 % mana)");
     }
+    // A player hold that spends the cap tick (a dead player the run waits for) does not lose the outcome: when the hold clears
+    // with the bots still under the ordinary lines, the row does not walk them on depleted (it pauses, or rests again).
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        PlayerFact dead;
+        dead.name = "Ana";
+        dead.online = true;
+        dead.onMap = true;
+        dead.alive = false;
+        f.players = {dead};
+        Tick(r, f, kRestCapMs);                 // the cap tick: the hold answers first
+        CHECK(r.step == 0);
+        f.players.clear();                      // the hold clears with the bots still depleted
+        for (int i = 0; i < 8; ++i)
+        {
+            if (r.state == State::Paused)
+                Resume(r);
+            Tick(r, f);
+        }
+        CHECK(r.step == 0);                     // never walked on depleted
+        f.minHealthPct = 96;
+        f.minHealerManaPct = 96;
+        f.minManaPct = 96;
+        for (int i = 0; i < 4 && r.step == 0; ++i)
+        {
+            if (r.state == State::Paused)
+                Resume(r);
+            Tick(r, f);
+        }
+        CHECK(r.step == 1);                     // recovered: the row goes on
+    }
     // A cap that pauses keeps the wipe's full-rest requirement: the resume rests again to the full lines, and only a party at
     // the ordinary lines or a cap that advances clears it.
     {

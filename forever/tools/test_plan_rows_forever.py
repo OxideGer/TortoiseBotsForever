@@ -2013,7 +2013,8 @@ def test_blackfathom_swim_rows():
 # TBF #941: leg 8 pull group 0 (3 Blood Drinkers 5649, a Witch Doctor 5650 and a Shadowhunter 7246) wiped the party in the live runs.
 ZF_LEG8_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql')
 ZF_REST_FULL = 1048576         # kPlanFlagRestFull (ai/playerbot/DungeonPlanPolicy.h): a rest row to 95 % health and mana
-ZF_PACK0_STAND_YD = (25.0, 40.0)   # the stand's distance to the nearest unit of its own pack (the run approaches to 30 yd)
+ZF_PACK0_STAND_YD = (20.0, 25.0)   # the stand's distance to the nearest unit of its own pack: within a 30 yd opener's reach less the run's 5 yd margin
+ZF_REST_PACK0_YD = 25.0        # the rest's distance to the nearest unit of the pack: out of its reach
 ZF_NEXT_PACK_YD = 40.0         # ... and its distance to every unit of the packs after it and to the boss (old stand: 26 yd)
 
 
@@ -2072,12 +2073,12 @@ def test_zulfarrak_leg8_pull_group0():
         prev_move = rows.get((8, q0 - 3))
         if prev_move is None or prev_move['kind'] != 'move' or math.dist(zf_xyz(prev_move), zf_xyz(rest)) > 1.0:
             problems.append('the rest is not at the route point before the stand')
-        elif math.dist(zf_xyz(stand), zf_xyz(rest)) > 15.0:
-            problems.append('the rest is more than 15 yd from the stand')
+        elif math.dist(zf_xyz(stand), zf_xyz(rest)) > 20.0:
+            problems.append('the rest is more than 20 yd from the stand')
         else:
             near_rest = min(math.dist(zf_xyz(rest)[:2], (float(u['x']), float(u['y']))) for u in pack)
-            if near_rest < ZF_PACK0_STAND_YD[0]:
-                problems.append(f'the rest is {near_rest:.1f} yd from the nearest unit of its pack (want {ZF_PACK0_STAND_YD[0]:.0f}+)')
+            if near_rest < ZF_REST_PACK0_YD:
+                problems.append(f'the rest is {near_rest:.1f} yd from the nearest unit of its pack (want {ZF_REST_PACK0_YD:.0f}+)')
     if stand is not None:
         near = min(math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y']))) for u in pack)
         if not ZF_PACK0_STAND_YD[0] <= near <= ZF_PACK0_STAND_YD[1]:
