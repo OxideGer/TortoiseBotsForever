@@ -104,10 +104,10 @@ class Flee947WiringTest(unittest.TestCase):
         dps = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
         finish = dps[dps.index("Unit* FinishRunnerTarget("):]
         finish = finish[:finish.index("\n    }\n}")]
-        self.assertIn("facts.chaseVetoed = RunnerPickVetoed(ai, bot, unit);", finish)
-        self.assertEqual(dps.count("RunnerPickVetoed(ai, ai->GetBot(), attacker)"), 3)   # the three DPS tournaments
-        self.assertIn("!RunnerPickVetoed(ai, bot, tankTarget)", dps)                      # the tank assist
-        helper = dps[dps.index("bool RunnerPickVetoed(PlayerbotAI*"):]
+        self.assertIn("facts.chaseVetoed = RunnerNotPicked(ai, bot, unit);", finish)
+        self.assertEqual(dps.count("RunnerNotPicked(ai, ai->GetBot(), attacker)"), 3)   # the three DPS tournaments
+        self.assertIn("!RunnerNotPicked(ai, bot, tankTarget)", dps)                      # the tank assist
+        helper = dps[dps.index("bool RunnerNotPicked(PlayerbotAI*"):]
         helper = helper[:helper.index("\n    }\n")]
         self.assertIn("ai::RangedApproachInPosition(", helper)                            # a ranged bot in position is not vetoed
         self.assertIn("bot->IsWithinMeleeRange(unit)", helper)                            # nor a melee bot in melee range and sight

@@ -89,7 +89,7 @@ namespace
     // reach action stops the bot at the edge and drops the order, and the next pick would take the same unit again, so a mob that hits
     // the healer was never reached. A bot already in position (ranged in range and sight, melee in melee range and sight) is not vetoed (the reach action does
     // not move it, and it hits the unit across or at the edge of the pool). Terrain is read for a running unit only.
-    bool RunnerPickVetoed(PlayerbotAI* ai, Player* bot, Unit* unit)
+    bool RunnerNotPicked(PlayerbotAI* ai, Player* bot, Unit* unit)
     {
         if (!bot || !unit || !AttackersValue::IsRunningMob(unit))
             return false;
@@ -283,7 +283,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerPickVetoed(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -323,7 +323,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerPickVetoed(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -355,7 +355,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
-                RunnerPickVetoed(ai, ai->GetBot(), attacker))
+                RunnerNotPicked(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
                 return;
@@ -572,9 +572,9 @@ namespace
             // A live unpulled pack by its way: no chase (the run's own flee guard, the same rule and the same read).
             if (runBound)
                 facts.besidePack = RunPackBlocksRunner(ai, bot, unit);
-            // #947 (liquid r2): no pick for a runner the reach action would not chase (RunnerPickVetoed), asked only for one that
+            // #947 (liquid r2): no pick for a runner the reach action would not chase (RunnerNotPicked), asked only for one that
             // passed every other test.
-            facts.chaseVetoed = RunnerPickVetoed(ai, bot, unit);
+            facts.chaseVetoed = RunnerNotPicked(ai, bot, unit);
             if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||
@@ -701,7 +701,7 @@ Unit* DpsTargetValue::Calculate()
     {
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
-            !RunnerPickVetoed(ai, bot, tankTarget) &&
+            !RunnerNotPicked(ai, bot, tankTarget) &&
             !(linked && LinkedDeathHoldsMember(linkedScan.param, linkedScan.members,
                                                TortoiseBots::guid::Key(tankTarget->GetGUID()))))
             return tankTarget;
