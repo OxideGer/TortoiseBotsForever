@@ -17590,25 +17590,10 @@ inline const PlanStep* PackFootprintAt(const Run& r, std::uint32_t team, float x
 // units are (ZG walk 32: step 573 lay "clear" of the 574 pack and the lead bot was engaged 0.6 yd after the teleport).
 // `hold` (optional): the nearest thing that holds it, for the refusal note. `ownPack` (optional): the wipe step's own
 // pack (PackFootprintAt).
-// #968 r4 (#937, live Shadowfang Keep sfk-968b): whether a plan pack's own units stand alive in a live read: a unit of the
-// read whose entry is one of the pack's (its pull entries, or the boss's own entry; any unit when the step names none),
-// on the pack's floor and within the pack's footprint (`clearYd`) of its point.
-inline bool PackUnitsAliveInRead(const PlanStep& g, const std::vector<StandPackReach>& read, float clearYd)
-{
-    for (const StandPackReach& u : read)
-    {
-        bool const own = (g.entries.empty() && !g.entry) ||
-            std::find(g.entries.begin(), g.entries.end(), u.entry) != g.entries.end() || (g.entry && u.entry == g.entry);
-        if (own && std::fabs(u.z - g.z) <= ai::kAggroFloorDz && ai::PlanDistance(u.x, u.y, u.z, g.x, g.y, g.z) <= clearYd)
-            return true;
-    }
-    return false;
-}
-
-// `wipeLiveOnly` (the full wipe's return, #968 r4): with a live read of the point, a plan pack other than the wipe's own
-// holds it only when its own units stand alive in that read (PackUnitsAliveInRead), and a live unit only within its own
-// aggro reach plus kLiveHostileMarginYd; with no read the authored footprint holds as before, and the return asks for the
-// held points' reads one a tick (WipeReturnWhy) so the next tick judges them live. Live
+// `wipeLiveOnly` (the full wipe's return, #968 r4/r8): with a live read of the point only live units hold it, each within
+// its own aggro reach plus kLiveHostileMarginYd; a plan pack other than the wipe's own holds nothing there, its units
+// alive in its outline or not. With no read the authored footprint holds as before, and the return asks for the held
+// points' reads one a tick (WipeReturnWhy) so the next tick judges them live. Live
 // Shadowfang Keep: Fenrus's authored boss outline (step 290, 40 yd) held every point of the approach path (277-279),
 // one of them with no live unit within 80 yd, and the return paused on every wipe.
 inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y, float z,
@@ -17652,7 +17637,10 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
             float const clear = g.radius + (&g == ownPack ? 0.0f : kPackClearanceYd);
             if (ai::PlanDistance(x, y, z, g.x, g.y, g.z) > clear)
                 continue;
-            if (&g != ownPack && pointRead && !PackUnitsAliveInRead(g, *pointRead, clear))
+            // #968 r8 (live bfd-977): on a read point another pack's outline decides nothing: its live units were judged
+            // above by their own reach plus kLiveHostileMarginYd (a unit standing in the outline but beyond that reach
+            // does not wake on the point). The outline holds only an unread point, until its read comes.
+            if (&g != ownPack && pointRead)
                 continue;
             if (hold)
             {

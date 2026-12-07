@@ -11953,7 +11953,7 @@ static void TestWipeReturnReadsEveryCandidate()
             fenrus.entry = 4274;
             fenrus.x = 50.0f;
             fenrus.y = 5.0f;
-            fenrus.reachYd = 5.0f;
+            fenrus.reachYd = 45.0f; // his reach covers every point (r8: live units decide a read point)
             f.rescueReach = {fenrus};
         }
         read.push_back(static_cast<std::size_t>(r.rescueScanX / 10.0f + 0.5f));
@@ -12027,6 +12027,102 @@ static void TestWipeReturnOffersTheLegPointsBeforeAPlacedStart()
     std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
     CHECK(std::find(all.begin(), all.end(), std::size_t(10)) != all.end() &&
         std::find(all.begin(), all.end(), std::size_t(4)) != all.end());
+}
+
+// Issue #968 r8 (live bfd-977, Blackfathom Deeps rows 266-282, run placed at 273, wiped at 274): the refusal tried 273
+// ("entry 4810 guid 17 hp 100% at 9.7 yd, clear 29.0 yd, in the pack of step 279 by its position") and 272 ("entry
+// 6047 guid 222 hp 100% at 12.9 yd, clear 25.0 yd, in the pack of step 282 by its position"). Both are held by a LIVE
+// unit inside its own aggro reach plus 8 yd (9.7 <= 29, 12.9 <= 25); "by its position" only names the plan pack the
+// unit stands in, the outline rule decides nothing on a read point. The leg's points 271 and 270 and the leg's start
+// 266 are offered after them (a placed run never pulled 267-282, so their live units hold those too on a real read),
+// and a point whose read shows no unit within reach is the return's.
+static void TestWipeReturnBlackfathomPlacedRunLiveUnitsDecide()
+{
+    auto row = [](PlanStepKind kind, float x, float y, float z, float radius = 0.0f,
+                   std::vector<std::uint32_t> entries = {})
+    {
+        PlanStep s;
+        s.leg = 4;
+        s.kind = kind;
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.radius = radius;
+        s.entries = std::move(entries);
+        ai::NormalizePlanStep(s);
+        return s;
+    };
+    DungeonPlan plan; // blackfathom_deeps rows 266-282 (2026_12_04_00), index = row - 266, plus a leg-3 row first
+    plan.steps = {
+        row(PlanStepKind::Move, -726.514f, -118.253f, -36.898f),                     // 266: the leg's start
+        row(PlanStepKind::Pull, -726.510f, -118.250f, -36.900f, 7.0f, {4827}),       // 267
+        row(PlanStepKind::Pull, -721.240f, -105.550f, -30.080f, 7.0f, {4809}),       // 268
+        row(PlanStepKind::Pull, -739.070f, -106.350f, -30.030f, 7.0f, {4811, 4810}), // 269
+        row(PlanStepKind::Move, -725.333f, -106.667f, -29.831f),                     // 270
+        row(PlanStepKind::Move, -716.800f, -90.933f, -29.831f),                      // 271
+        row(PlanStepKind::Move, -707.733f, -35.200f, -29.831f),                      // 272
+        row(PlanStepKind::Move, -733.630f, -64.980f, -36.140f),                      // 273: the run's start
+        row(PlanStepKind::Pull, -753.070f, -87.340f, -40.870f, 7.0f, {4827}),        // 274: the wipe
+        row(PlanStepKind::Move, -709.867f, 0.000f, -31.431f),                        // 275
+        row(PlanStepKind::Move, -724.533f, -6.667f, -29.831f),                       // 276
+        row(PlanStepKind::Move, -726.933f, -26.933f, -29.831f),                      // 277
+        row(PlanStepKind::Pull, -754.310f, -58.170f, -29.930f, 7.0f, {4810}),        // 278
+        row(PlanStepKind::Pull, -723.690f, -58.330f, -37.650f, 7.0f, {4810}),        // 279
+        row(PlanStepKind::Pull, -721.460f, -80.000f, -37.700f, 7.0f, {4812}),        // 280
+        row(PlanStepKind::Pull, -700.740f, -77.350f, -38.340f, 7.0f, {4827}),        // 281
+        row(PlanStepKind::Pull, -694.210f, -38.780f, -29.950f, 10.0f, {4809, 4811, 4812}), // 282
+    };
+    Run r = Start(&plan, 7);
+    r.startStep = 7;
+    r.step = 8;
+    r.checkpoint = 7;
+    r.routeKnown = true;
+    Facts f = Party(-726.5f);
+    f.pointLiquid = [](float, float, float) { return false; }; // the 274 swim row is past the candidates
+    // Every candidate is offered, newest first: 273, then the leg's points 272, 271, 270, then the leg's start 266.
+    std::vector<std::size_t> const all = WipeReturnCandidates(r, f);
+    CHECK(all.size() == 5 && all[0] == 7 && all[1] == 6 && all[2] == 5 && all[3] == 4 && all[4] == 0);
+    auto readAt = [&](std::size_t idx, float unitYd, float reachYd, std::uint32_t entry)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = plan.steps[idx].x;
+        f.rescueReadY = plan.steps[idx].y;
+        f.rescueReadZ = plan.steps[idx].z;
+        f.rescueReach.clear();
+        if (unitYd > 0.0f)
+        {
+            StandPackReach u;
+            u.entry = entry;
+            u.x = plan.steps[idx].x + unitYd;
+            u.y = plan.steps[idx].y;
+            u.z = plan.steps[idx].z;
+            u.reachYd = reachYd;
+            f.rescueReach = {u};
+        }
+    };
+    // The logged reads: 273 and 272 are held by live units within their reach.
+    readAt(7, 9.7f, 21.0f, 4810);
+    CHECK(PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    readAt(6, 12.9f, 17.0f, 6047);
+    CHECK(PointNearLivePack(r, f.team, plan.steps[6].x, plan.steps[6].y, plan.steps[6].z, &f, nullptr, nullptr, true));
+    // The same units beyond their reach plus 8 yd hold nothing, whatever outline they stand in.
+    readAt(7, 29.5f, 21.0f, 4810);
+    CHECK(!PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    // A live Twilight Reaver of the later pack 279 inside that pack's outline (15 yd from its point) but 27 yd from 273,
+    // beyond its 13 yd reach plus 8: the read point is clear. The live units decide, never a later pack's outline.
+    readAt(7, 0.0f, 0.0f, 0);
+    StandPackReach far;
+    far.entry = 4810;
+    far.x = -711.3f;
+    far.y = -50.0f;
+    far.z = -37.65f;
+    far.reachYd = 13.0f;
+    f.rescueReach = {far};
+    CHECK(!PointNearLivePack(r, f.team, plan.steps[7].x, plan.steps[7].y, plan.steps[7].z, &f, nullptr, nullptr, true));
+    CHECK(WipeReturnTarget(r, f) == 7);
+    // 271 read with no unit within reach: the return lands there (272 and 273 unread: their outlines hold them).
+    readAt(5, 0.0f, 0.0f, 0);
+    CHECK(WipeReturnTarget(r, f) == 5);
 }
 
 // Issue #968 r7 (review of r6): the last candidates go newest first by step, and a direct step does not end the search
@@ -12134,9 +12230,10 @@ static void TestWipeReturnLaterPackOutlineNeedsItsUnits()
         voidwalker.reachYd = 13.0f;
         readAt(4, {voidwalker});
         CHECK(WipeReturnTarget(r, f) == 4);
-        // Fenrus himself standing in his outline holds it.
+        // Fenrus himself at his point, his reach (25 yd + 8) covering 279 (29.5 yd), holds it (r8: by his own reach).
         StandPackReach fenrus = voidwalker;
         fenrus.entry = 4274;
+        fenrus.reachYd = 25.0f;
         fenrus.x = plan.steps[7].x;
         fenrus.y = plan.steps[7].y;
         fenrus.z = plan.steps[7].z;
@@ -56158,6 +56255,7 @@ int main()
     TestWipeReturnReadsEveryCandidate();
     TestWipeReturnOffersTheLegPointsBeforeAPlacedStart();
     TestWipeReturnFallbacksNewestFirstOverAHole();
+    TestWipeReturnBlackfathomPlacedRunLiveUnitsDecide();
     TestNearWipeSurvivorBesideTheBodyIsRescuedToo();
     TestWipeReturnAwaitsAQuietParty();
     TestWipeReturnNoteOnlyNamesADroppedReturn();
