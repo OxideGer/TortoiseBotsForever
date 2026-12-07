@@ -1253,6 +1253,39 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         else
             std::printf("critter engaged read: excluded, its combat alone is no fight: ok\n");
     }
+    {
+        // TBF #977: a phase-counter data hold with entries (Zul'Farrak's pyramid waves, radius 14) reads its units out to 50 yd;
+        // the same row without the at-least flag, and a smaller radius row of another kind, keep the radius.
+        ai::PlanStep step;
+        step.kind = ai::PlanStepKind::Hold;
+        step.entry = 1;
+        step.param = 7;
+        step.flags = ai::kPlanFlagDoneData | ai::kPlanFlagDoneDataAtLeast;
+        step.x = 1887.0f;
+        step.y = 1284.0f;
+        step.z = 43.7f;
+        step.radius = 14.0f;
+        step.entries = { 7787, 7788 };
+        fx::CreatureObs near, mid, far, dead;
+        near.handle = 1; near.entry = 7787; near.x = 1887.0f; near.y = 1274.0f; near.z = 42.0f;
+        mid.handle = 2; mid.entry = 7788; mid.x = 1887.0f; mid.y = 1264.0f; mid.z = 41.5f;   // 20 yd: the landing's far end
+        far.handle = 3; far.entry = 7787; far.x = 1887.0f; far.y = 1246.0f; far.z = 28.0f;   // on the ramp, 38 yd off
+        dead.handle = 4; dead.entry = 7787; dead.alive = false; dead.x = 1887.0f; dead.y = 1266.0f; dead.z = 41.5f;
+        fx::CreatureObs base;
+        base.handle = 5; base.entry = 7788; base.x = 1887.0f; base.y = 1205.0f; base.z = 9.0f;   // at the stairs' foot, beyond 50 yd
+        Facts f;
+        fx::ReadHoldUnits(f, step, { near, mid, far, dead, base });
+        bool ok = f.units.size() == 3 && f.eventDown == 1;
+        ai::PlanStep exact = step;
+        exact.flags = ai::kPlanFlagDoneData;
+        Facts g;
+        fx::ReadHoldUnits(g, exact, { near, mid, far, dead, base });
+        ok = ok && g.units.size() == 1 && g.eventDown == 0;
+        if (!ok)
+            failures.push_back("a phase-counter data hold reads its units out to 50 yd, an exact one keeps its radius");
+        else
+            std::printf("hold read radius: at-least data holds read 50 yd, others their radius: ok\n");
+    }
 }
 
 // #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the
