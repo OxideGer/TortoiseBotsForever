@@ -9928,11 +9928,11 @@ inline bool LootAlreadyOpenText(const std::string& text)
     return text.find(kLootChestOpenText) != std::string::npos;
 }
 
-// #1008 (zf-13, Zul'Farrak leg 11: 31 chest steps paused): the module refuses a loot order on a chest whose contents are
-// quest items only that THIS bot has no use for (BeginLootAct -> TbRunTasksPure.h LootRefusalText; the loot code's own
-// ActivateToQuest(bot) is per bot, so another party bot that holds the quest may still take them). Matched on the stable refusal
-// code the text ends with ("(refused: not-for-quest)" or "(refused: no-quest-items)"), not on the readable sentence. Every
-// other refusal (bags-full, in-use, key-missing, no-skill, no-object ...) has another code.
+// #1008 (zf-13, Zul'Farrak leg 11: 31 chest steps paused): the module refuses a loot order on a quest-flagged chest when THIS bot lacks
+// the quest (BeginLootAct -> TbRunTasksPure.h LootRefusalText; the loot code's own ActivateToQuest(bot) is per bot, so another party bot
+// that holds the quest may still take it). That answer says nothing about the other contents of the chest, so only a row the plan marks
+// as quest-only (ai::kPlanFlagQuestOnlyOk, no item) acts on it; every other loot row pauses on it as before. Matched on the stable
+// refusal code the text ends with ("(refused: not-for-quest)" or "(refused: no-quest-items)"), not on the readable sentence.
 constexpr const char* kLootQuestOnlyCodes[] = {"(refused: not-for-quest)", "(refused: no-quest-items)"};
 inline bool LootQuestOnlyText(const std::string& text)
 {
@@ -9942,12 +9942,18 @@ inline bool LootQuestOnlyText(const std::string& text)
     return false;
 }
 
+// A quest-only refusal the row attests: the bot asked next, the step done when all answered so (LootQuestOnlyAllAnswered).
+inline bool LootQuestOnlyRefusal(const PlanStep& s, const std::string& text)
+{
+    return s.kind == PlanStepKind::Loot && (s.flags & ai::kPlanFlagQuestOnlyOk) && !s.item && LootQuestOnlyText(text);
+}
+
 // A quest-only answer is one bot's. LootRefused asks the next living bot (NextLootBot, lootTried); the step is done, with a
 // note, only when every one of them has answered quest-only and the step names no item (a step that needs an item pauses
 // naming it as before, after every bot was asked).
 inline bool LootQuestOnlyAllAnswered(const Run& r, const PlanStep& s)
 {
-    if (s.kind != PlanStepKind::Loot || s.item || !r.lootQuestOnly || r.lootTried.empty())
+    if (s.kind != PlanStepKind::Loot || s.item || !(s.flags & ai::kPlanFlagQuestOnlyOk) || !r.lootQuestOnly || r.lootTried.empty())
         return false;
     for (const std::string& name : r.lootTried) // every bot asked gave a confirmed quest-only answer (none was cut by a fight)
         if (std::find(r.lootQuestRefused.begin(), r.lootQuestRefused.end(), name) == r.lootQuestRefused.end())
@@ -11532,7 +11538,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     }
     if (s && (s->kind == PlanStepKind::Loot || s->kind == PlanStepKind::UseItem) && s->item)
         r.pendingMissing = s->item;
-    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 && (LootRefusalOpen(answer) || LootQuestOnlyText(answer)))
+    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 && (LootRefusalOpen(answer) || LootQuestOnlyRefusal(*s, answer)))
     {
         LootRefused(r, "cmd " + order + " refused: " + answer);
         return;
@@ -24576,7 +24582,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         }
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
-        if (s.kind == PlanStepKind::Loot && (LootRefusalOpen(f.taskText) || LootQuestOnlyText(f.taskText)))
+        if (s.kind == PlanStepKind::Loot && (LootRefusalOpen(f.taskText) || LootQuestOnlyRefusal(s, f.taskText)))
         {
             LootRefused(r, kind + " failed: " + f.taskText);
             return;

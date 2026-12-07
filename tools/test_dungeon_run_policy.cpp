@@ -6386,6 +6386,7 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
     DungeonPlan plan;
     PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
     chest.entry = 128403;
+    chest.flags = ai::kPlanFlagQuestOnlyOk; // the plan attests: quest items only
     plan.steps = {chest, Step(PlanStepKind::Move, 9)};
     auto party = []()
     {
@@ -6518,26 +6519,44 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         CHECK(r.state == State::Paused && r.step == 0);
     }
 
-    // A step that needs an item is not done by a chest that holds none for the bots: every bot is asked, then the pause stays.
+    // A step that needs an item is never done by a quest-only answer (the plan flag is refused on it at load): it pauses at once.
     PlanStep wanted = Step(PlanStepKind::Loot, 1, 2, 3);
     wanted.entry = 3705;
     wanted.item = 5000;
+    wanted.flags = ai::kPlanFlagQuestOnlyOk;
+    CHECK(ai::NormalizePlanStep(wanted) == ai::PlanStepRefusal::BadParam);
+    wanted.flags = 0;
     DungeonPlan withItem;
     withItem.steps = {wanted, Step(PlanStepKind::Move, 9)};
     {
         Run r = Start(&withItem);
         Facts f = party();
-        for (int i = 0; i < 3; ++i)
-        {
-            f.taskReply = 0;
-            CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
-            f.taskReply = 2;
-            f.taskText = quest;
-            Tick(r, f);
-        }
-        f.taskReply = 0;
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
         Tick(r, f);
         CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // A chest the plan does not attest as quest-only (it may hold ordinary loot too) pauses on the first bot's refusal, as before the
+    // change (codex review, #1011 round 5): nothing is counted as looted on a quest flag alone.
+    {
+        PlanStep mixed = Step(PlanStepKind::Loot, 1, 2, 3);
+        mixed.entry = 128403;
+        DungeonPlan unflagged;
+        unflagged.steps = {mixed, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&unflagged);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && r.lootTried.size() == 1);
+        Run q = Start(&unflagged);
+        Facts g = party();
+        std::string const order = Tick(q, g);
+        OrderRefused(q, order, quest);
+        CHECK(q.state == State::Paused && q.step == 0);
     }
 
     // Real failures of an item-less chest still pause (the container is in use, gone, locked).

@@ -1133,6 +1133,41 @@ def test_zulfarrak_weegli_wait():
     return problems
 
 
+ZF_QUEST_ONLY_CHESTS = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_quest_only_chests.sql')
+ZF_QUEST_ONLY_OK = 8388608       # ai::kPlanFlagQuestOnlyOk (ai/playerbot/DungeonPlanPolicy.h)
+ZF_GONE_IS_DONE = 256
+
+
+def test_zulfarrak_quest_only_chests():
+    """TBF #1008 round 5: the run acts on a quest-only refusal only for a row the plan attests. Every chest step of leg 11 (entry 128403)
+    carries the flag next to flag 256 and no item, no other loot row carries it, and the migration writes those 31 rows only."""
+    problems = []
+    if not os.path.exists(ZF_QUEST_ONLY_CHESTS):
+        return [f'{os.path.basename(ZF_QUEST_ONLY_CHESTS)} is missing']
+    text = open(ZF_QUEST_ONLY_CHESTS, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the quest-only migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the quest-only migration is not idempotent')
+    chests = {k for k, v in before.items() if v['kind'] == 'loot' and int(v['entry']) == 128403}
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != chests or len(chests) != 31:
+        problems.append(f'the quest-only migration writes {len(touched)} rows, the plan has {len(chests)} chest steps (31 expected)')
+    for key, row in rows.items():
+        flagged = bool(int(row['flags']) & ZF_QUEST_ONLY_OK)
+        if key in chests:
+            if not flagged or not int(row['flags']) & ZF_GONE_IS_DONE or int(row['item']) != 0:
+                problems.append(f'chest step leg {key[0]} seq {key[1]} lacks flag 8388608 with 256, or names an item (flags {row["flags"]}, item {row["item"]})')
+        elif flagged:
+            problems.append(f'leg {key[0]} seq {key[1]} carries the quest-only flag but is no chest step of entry 128403')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagQuestOnlyOk = {ZF_QUEST_ONLY_OK};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagQuestOnlyOk = 8388608')
+    return problems
+
+
 def sql_row_strings(row):
     """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
     (numbers, NULL, expressions)."""
@@ -2258,6 +2293,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_weegli_wait()
     print('zulfarrak weegli wait:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_quest_only_chests()
+    print('zulfarrak quest-only chests:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

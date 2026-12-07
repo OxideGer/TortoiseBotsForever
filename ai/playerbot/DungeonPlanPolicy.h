@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 8388608 (4194304 is kPlanFlagWaitForNpc; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 16777216 (8388608 is kPlanFlagQuestOnlyOk; 4194304 is kPlanFlagWaitForNpc; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -220,6 +220,12 @@ namespace ai
     // pyramid phase reads 8, a walk at walking speed that starts the moment the run's hold ends). Any other kind with this flag is
     // refused (BadParam), and so is the flag together with kPlanFlagSkipUnreachable.
     constexpr std::uint32_t kPlanFlagWaitForNpc = 4194304;
+    // loot only (#1008 round 5): the plan attests that this chest holds quest items only, so a bot with no use for them being refused
+    // "not-for-quest" is no reason to pause: the step is offered to each living party bot in turn and counts as looted when every one
+    // answered so. The module's refusal says only that the object is quest-flagged and this bot lacks the quest, not that no ordinary item
+    // lies in it, so a row without this flag pauses on that answer as before. A loot row with an item (item != 0) and any other kind
+    // with this flag are refused (BadParam).
+    constexpr std::uint32_t kPlanFlagQuestOnlyOk = 8388608;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -635,6 +641,8 @@ namespace ai
             step.kind != PlanStepKind::Gossip)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWaitForNpc) && step.kind != PlanStepKind::Gossip)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagQuestOnlyOk) && (step.kind != PlanStepKind::Loot || step.item != 0))
             return PlanStepRefusal::BadParam;
         // The wait pauses when its timeout runs out, before a door row's own skip could end the step: the two do not combine.
         if ((step.flags & kPlanFlagWaitForNpc) && (step.flags & kPlanFlagSkipUnreachable))
