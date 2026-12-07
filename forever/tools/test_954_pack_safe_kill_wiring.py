@@ -34,6 +34,10 @@ class PackSafeKillGlue(unittest.TestCase):
         # the caster, general and combo tournaments, and the tank-assist pick
         self.assertEqual(dps.count("KillWakesPack(ai, ai->GetBot(), attacker)"), 3)
         self.assertEqual(dps.count("!KillWakesPack(ai, bot, tankTarget)"), 1)
+        # the last-CC fallback is guarded too
+        fallback = block(dps, "target = FindLastCcTarget();", "// Nobody attacks a held entry")
+        self.assertIn("KillWakesPack(ai, bot, target)", fallback)
+        self.assertIn("target = nullptr", fallback)
 
     def test_the_helper_bounds_only_a_melee_dps_bot_of_a_dungeon_group(self):
         dps = repo("ai/playerbot/strategy/values/DpsTargetValue.cpp")

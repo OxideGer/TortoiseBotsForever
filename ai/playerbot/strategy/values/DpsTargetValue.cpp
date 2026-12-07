@@ -830,7 +830,12 @@ Unit* DpsTargetValue::Calculate()
         target = TargetValue::FindTarget(&strategy);
     }
     if (!target)
+    {
         target = FindLastCcTarget();
+        // The last-CC fallback is a pick like the others: a melee bot does not walk to it through an idle pack.
+        if (target && KillWakesPack(ai, bot, target))
+            target = nullptr;
+    }
     // Nobody attacks a held entry: with nothing unheld left the value returns null and the bot waits for the blocker.
     // The same for a held linked_death member (a latch with no order, or a member above param % out of reach): the
     // bot stops instead of nuking it, which would start the raise the hold exists to prevent.
