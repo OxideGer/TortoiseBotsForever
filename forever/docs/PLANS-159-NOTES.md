@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 + `2026_12_08_01` leg 2 live 13 + `2026_12_08_02` leg 2 live 14 | 7 | 925 | 387 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `_04` larva patrol + `_05` leg 0 live 9 + `2026_12_07_01` larva first + `2026_12_07_02` leg 2 live 11 + `2026_12_08_01` leg 2 live 13 + `2026_12_08_02` leg 2 live 14 + `2026_12_08_03` leg 2 live 15 | 7 | 939 | 401 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -292,6 +292,17 @@ to the Cavern Shambler below. It is now a stand pull from 802.3 -240.3 -62.2 on 
 with the rest on the stand. The arrival wipe at leg 2's first point was the start at leg 2: every pack there is a leg 1 pull row
 (groups 8 and 9), killed before leg 2 in a run from step 0. A run started at leg 2 should start from leg 1's start (step 60) or have
 those packs cleared. Five elite slimes level 46-47 at once stay hard for a level-46 party: level 47-48 is the safer level for this leg.
+
+Round 18 (`2026_12_08_03`, live run 15 from leg 1's start, level 46): the south vines' stand pull held again. The slimes ramp
+wiped the party once more, now from the stand pull: the deaths lie at 770-791 -182..-226 on the ramp and below, so the fight
+did not stay at the upper stand (the tank's pull walks in for its shot and the stand's leash lets the tank go past 20 yd), and a
+member died 5 yd from the slime pair west, so that pair joined; no slime died in either run. Five elite slimes at once are more
+than a level-46 party wins: leg 2 wants level 48 (47 at the least), and the ramp row stays a stand pull. The wipe at leg 1's
+first pull was the start at step 60: leg 0's seq 52-56 (larvae, lashers, vines by leg 1's opening walk) were never pulled in
+that run; a run from step 0 kills them (pinned by a test). The north sisters never came within 60 yd of their pull in 840 s
+(as in run 11): their pull is plain again, with no wait. The approach walk before group 14 (run 15's back-off at its step 290)
+now pulls each pack beside it: two sludge formations (stand pulls), the trickster formation and two Cavern Lurkers. Plan: 939
+steps, 142 pull groups, 401 unit rows.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
