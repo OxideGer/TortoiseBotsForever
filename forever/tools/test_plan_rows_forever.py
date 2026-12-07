@@ -2146,6 +2146,10 @@ ZF_OWN_TOL_YD = 0.6            # a unit row owns a spawn it stands on this close
 ZF_ROAM_YD = 15.0              # a mover (random or waypoint movement) is matched where the capture saw it, within this of its spawn
 ZF_GUARD_TOL_YD = 1.0          # kSpawnOwnTolYd (DungeonRunPolicy.h): a spawn this close to the radius still belongs to the wait
 ZF_GUARD_Z_YD = 8.0            # kWaitGuardZYd: the guarded spawn is on the wait's floor
+ZF_LATE_START = (12, 0)        # the zf-15 run began at step 240 = leg 12 seq 2: no row before leg 12 ran (legs 0-11 uncleared)
+# The wait's other guarded spawns that a run begun past leg 10 does not pull: zf-15's four pauses named 20081543 ALONE as still alive
+# at the spawn, so these were dead by then (killed in the fights at the foot of the stairs: Nekrum's, the event's three waves).
+ZF_LATE_START_ACCOUNTED = {20081546: 'Witch Doctor 31.6 yd east', 20081548: 'Shadowhunter 14 yd east', 20081551: 'Blood Drinker 7.5 yd north'}
 
 
 def zf_final_plan(skip=None):
@@ -2167,10 +2171,11 @@ def zf_final_plan(skip=None):
     return rows, units
 
 
-def zf_wait_guard_problems(rows, units, wait_key):
+def zf_wait_guard_problems(rows, units, wait_key, accounted=()):
     """One problem per spawn the wait_clear row at `wait_key` guards that no pull or boss row before it owns. Guarded: a creature
     spawn of map 209 inside the wait's radius + 1 yd and on its floor, not on a waypoint path (the host never lets a patroller guard
-    a wait). A row owns a spawn when a unit row of its entry stands on it (a mover: within ZF_ROAM_YD, where the capture saw it)."""
+    a wait). A row owns a spawn when a unit row of its entry stands on it (a mover: within ZF_ROAM_YD, where the capture saw it).
+    `accounted` spawn guids are left out (the caller says why)."""
     wait = rows.get(wait_key)
     if wait is None or wait['kind'] != 'wait_clear':
         return [f'leg {wait_key[0]} seq {wait_key[1]} is not a wait_clear row']
@@ -2180,7 +2185,7 @@ def zf_wait_guard_problems(rows, units, wait_key):
               and rows[(int(u['leg']), int(u['seq']))]['kind'] in ('pull', 'boss')]
     problems = []
     for s in spawns:
-        if s['path'] or math.hypot(s['x'] - wx, s['y'] - wy) > radius + ZF_GUARD_TOL_YD or abs(s['z'] - wz) > ZF_GUARD_Z_YD:
+        if s['path'] or s['guid'] in accounted or math.hypot(s['x'] - wx, s['y'] - wy) > radius + ZF_GUARD_TOL_YD or abs(s['z'] - wz) > ZF_GUARD_Z_YD:
             continue
         reach = ZF_ROAM_YD if s['move'] else ZF_OWN_TOL_YD
         if not any(int(u['entry']) == s['entry'] and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= reach
@@ -2219,11 +2224,18 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
             problems.append(f'the pull point is farther than its radius from spawn {ZF_WAIT_SPAWN}')
         if not any((int(u['leg']), int(u['seq'])) == ZF_WAIT_PULL and int(u['entry']) == 5650 for u in units):
             problems.append('the new pull row has no unit row for the Witch Doctor')
+        if not any((int(u['leg']), int(u['seq'])) == ZF_WAIT_PULL and int(u['entry']) == spawn['entry']
+                   and math.hypot(float(u['x']) - spawn['x'], float(u['y']) - spawn['y']) <= ZF_OWN_TOL_YD for u in units):
+            problems.append(f'the new pull row has no unit row standing on spawn {ZF_WAIT_SPAWN} (the unit row of another spawn would pass)')
+    # the whole plan: every spawn the wait guards is owned by a row before it ...
     problems += zf_wait_guard_problems(rows, units, ZF_WAIT)
-    # the check finds an unowned spawn: the plan before the migration, from step 240 on (legs 0-11 not run), names 20081543
-    cut = [u for u in units if (int(u['leg']), int(u['seq'])) >= (12, 0)]
-    if not any(str(ZF_WAIT_SPAWN) in p for p in zf_wait_guard_problems(old_rows, cut, (14, 2))):
-        problems.append(f'the guard check does not name spawn {ZF_WAIT_SPAWN} for the plan without the new pull row')
+    # ... and in a run begun past leg 10 (no row before leg 12 ran), by a row from leg 12 on, bar the spawns the live run accounts for
+    cut = [u for u in units if (int(u['leg']), int(u['seq'])) >= ZF_LATE_START]
+    problems += ['late start: ' + p for p in zf_wait_guard_problems(rows, cut, ZF_WAIT, ZF_LATE_START_ACCOUNTED)]
+    # the check finds an unowned spawn: the plan before the migration, in a late start, names 20081543 (and only it)
+    named = zf_wait_guard_problems(old_rows, cut, (14, 2), ZF_LATE_START_ACCOUNTED)
+    if len(named) != 1 or str(ZF_WAIT_SPAWN) not in named[0]:
+        problems.append(f'the guard check does not name spawn {ZF_WAIT_SPAWN} alone for the plan without the new pull row: {named}')
     return problems
 
 
