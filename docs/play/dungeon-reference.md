@@ -50,7 +50,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Sunken Temple | 109 | `sunken_temple` | Jammal'an the Prophet (5710), Weaver (5720), Dreamscythe (5721), Morphaz (5719), Shade of Eranikus (5709); Atal'alarion (8580) is a statue event hold | Draft (not live-checked) |
 | Dire Maul (West) | 429 | `dire_maul_west` | Tendris Warpwood (11489), Illyanna Ravenoak (11488), Magister Kalendris (11487), Immol'thar (11496), Prince Tortheldrin (11486) | Draft (not live-checked) |
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |
-| Scarlet Monastery (Cathedral) | 189 | `scarlet_cathedral` | High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold | Draft (not live-checked) |
+| Scarlet Monastery (Cathedral) | 189 | `scarlet_cathedral` | High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold; the nave's packs that leg 0's route passes are pulled on the way in, one pack at a time | Draft (not live-checked) |
 | Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Draft (not live-checked) |
 
 A plan also carries its own walk points, pull groups, doors, loot, object use and waits. The [dungeon run leader](dungeon-run-leader.md) explains which steps the run can perform.

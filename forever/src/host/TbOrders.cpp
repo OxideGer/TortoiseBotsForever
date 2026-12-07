@@ -368,7 +368,9 @@ void WriteStay(PlayerbotAI* ai, float x, float y, float z, uint32 map)
 // (the healer's six deaths were its solo walk back, not this pull). ai::PausePartyPullHold starts every member's pull window (heals only) and puts
 // the damage bots on the tank's anchor, but a healer gets no stay; this holds it on its OWN spot, the stand the review's truth allows, under the same
 // "pull hold" marker and window release. A healer farther than the pull healer's reach (kPullHealerMaxYd) or without sight of the tank is not held,
-// and one held is let go early by SuperviseRunPullHealer the moment either fails (a healer left farther away cannot heal from there).
+// and one held is let go early by SuperviseRunPullHealer once the pull has landed (an attacker within the tank's melee range) and either fails (a
+// healer left farther away cannot heal from there); while the tank is still walking in to the pack, or has only tagged it at range, the healer stays
+// on its spot (#947: it trailed the tank off the stand).
 // AiPlayerbot.DungeonRunPullHoldHealer = 0: the old free healer.
 std::map<ObjectGuid, ObjectGuid>& RunPullHolds()
 {
@@ -423,8 +425,10 @@ void HoldRunPullHealers(Player* tank)
     }
 }
 
-// Every engine tick of a held healer: let it go the moment the tank leaves the pull healer's reach or its sight, so a healer never stands on an
-// anchor the fight has walked away from. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
+// Every engine tick of a held healer: once the pull has LANDED (a living attacker of the tank within its melee range) let it go
+// the moment the tank is beyond the pull healer's reach or out of its sight, so a healer never stands on an anchor the fight has walked away from.
+// Before the pull lands (the tank walking in, or tagging the pack at range) the healer stays on its spot (#947: it trailed the tank off the stand).
+// The hit, the party-add and the window's expiry release it as for every member. The release is the window's own (EndPullWindow: the "pull hold", the wait-for-attack gates and the pet
 // stance all go back), the same one every pull member gets when its pull ends.
 void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
 {
@@ -440,7 +444,16 @@ void SuperviseRunPullHealer(Player* bot, PlayerbotAI* ai)
         float const yd = ai::PlanDistance(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
             bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
         bool const sight = TankInHealerSight(tank, bot);
-        keep = DungeonRun::PullHoldHealerStillHeld(yd, sight);
+        // The pull has landed when a living attacker of the tank is within the tank's melee range (the core's predicate, as the pull window's
+        // own trigger reads it): the tank in combat is not enough, it is in combat from the first tag at the farthest point (#947).
+        bool pullLanded = false;
+        for (Unit* attacker : tank->getAttackers())
+            if (attacker && attacker->IsAlive() && tank->IsWithinMeleeRange(attacker))
+            {
+                pullLanded = true;
+                break;
+            }
+        keep = DungeonRun::PullHoldHealerKeep(yd, sight, pullLanded);
         if (!keep)
             sLog.outString("TortoiseBots: the run's pull lets healer %s go (%.1f yd from tank %s, sight %s)", bot->GetName().c_str(), yd,
                 tank->GetName().c_str(), sight ? "yes" : "no");
@@ -1302,7 +1315,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     if (o.verb == "rest")
     {
         // OrderRest (commands/BotCommandContext.cpp:124): drink when the mana is short, eat when the health is, "rest to full" so the resume triggers go on
-        // to 100 %, and the bot sits out the meal (30 s). Nothing short = nothing to do = ok. The actions refuse in a fight (isUseful): fail:rest.
+        // to 100 %, and the bot sits out the meal (30 s). Nothing short = nothing to do = ok. The actions refuse in a fight (isUseful): fail:rest-in-combat:<condition>.
         bool const needMana = bot->GetPowerType() == POWER_MANA && bot->GetPower(POWER_MANA) < bot->GetMaxPower(POWER_MANA);
         bool const needHealth = bot->GetHealth() < bot->GetMaxHealth();
         if (!needMana && !needHealth)
@@ -1326,10 +1339,17 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             restToFull->Set(false);
         // N6: no meal was started. In a fight that is a real refusal (the actions refuse in combat). Out of combat the bot has nothing to eat or drink (no item,
         // or below the bot's own "should drink/eat" floors): it rests by regeneration, which the engine does for a bot that stands out of combat, and the order
-        // is "ok" (it ends by the policy's own health and mana floors or its rest cap, not by an action). Before N6 this was fail:rest and the run logged a
+        // is "ok" (it ends by the policy's own health and mana floors or its rest cap, not by an action). Before N6 this was a bare fail:rest and the run logged a
         // late failure for every rest of a bot without food.
-        bool const fighting = bot->IsInCombat() || ai->IsGroupMemberNearInCombat() || ai->GetAiObjectContext()->GetValue<bool>("has attackers")->Get();
-        return fighting ? "fail:rest" : "ok";
+        // Named (#947, mara-9): the policy sends the rest again within seconds (the combat flags linger after the last enemy dies) instead of
+        // after its full 20 s resend. The suffix says which condition fired (the run note quotes it); "rest-in-combat" stays the policy's match.
+        if (bot->IsInCombat())
+            return "fail:rest-in-combat:self";
+        if (ai->IsGroupMemberNearInCombat())
+            return "fail:rest-in-combat:member";
+        if (ai->GetAiObjectContext()->GetValue<bool>("has attackers")->Get())
+            return "fail:rest-in-combat:attackers";
+        return "ok";
     }
     if (tactics::IsTacticalVerb(o.verb))
         return tactics::Run(bot, ai, o.verb, o.arg, o.unit, owner, o.seq);

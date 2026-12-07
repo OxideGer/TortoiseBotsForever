@@ -3578,8 +3578,10 @@ SkipOutcome SkipRun(RunRec& rec, uint32 nowMs, Player* commander)
     // A bare combat flag holds no skip (a pet's alone included, #806); the run's counted fight and a fighting member
     // or pet do (PartyFighting). A fight the run let go is no fight to the skip (DungeonRun::CombatLetGoAllowsSkip).
     // A run paused on a death or wipe back-off skips its pack out even while that fight goes on: the pause is there
-    // because the pack is not clearing, so the fight must not hold the skip.
-    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)) && !DungeonRun::BackOffSkipAllowed(rec.run))
+    // because the pack is not clearing, so the fight must not hold the skip. The same for a fight of units the run itself
+    // judged unkillable (a script holds them at 1 hp), or a pause that named the skip for such a unit (#959: Mograine).
+    if (!DungeonRun::CombatLetGoAllowsSkip(rec.run, PartyFighting(rec)) && !DungeonRun::BackOffSkipAllowed(rec.run) &&
+        !DungeonRun::HeldFightSkipAllowed(rec.run))
     {
         out.code = "in-fight";
         out.detail = "the party is in a fight: skip once it is over";

@@ -5,6 +5,8 @@
 #include "playerbot/GuildOrderSources.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "MovementActions.h"
+#include "playerbot/strategy/values/AttackersValue.h"
+#include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/CastCancelLog.h"
 #include "BossTacticsActions.h"
 #include "playerbot/BossStandPolicy.h"
@@ -34,6 +36,7 @@
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"
 #include "playerbot/PoolFleePolicy.h"
+#include <optional>
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
@@ -63,8 +66,10 @@
 #include "DB2Stores.h"
 #include "PetPackets.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
 #include <atomic>
+#include <limits>
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
@@ -105,18 +110,24 @@ namespace
     // The run swim rule's water at a point (TbRunLiquid.h SwimWaterOf, with DungeonRunSwim on): a liquid present there that is
     // no magma and no dark water and whose type record names no damage spell. Water, ocean, a cave pool the game stores as slime
     // without damage and an untyped liquid pass; a damaging one does not.
-    bool RunSwimWaterAt(TerrainInfo const* terrain, float x, float y, float z)
+    // The swim rule's kind test over one liquid read (a liquid is present in `data`).
+    bool RunSwimWaterOfData(LiquidData const& data)
     {
-        LiquidData data{};
-        ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
-        if (status == LIQUID_MAP_NO_WATER)
-            return false;
         if (data.type_flags.HasFlag(map_liquidHeaderTypeFlags::Magma) ||
             data.type_flags.HasFlag(map_liquidHeaderTypeFlags::DarkWater))
             return false;
         if (LiquidTypeEntry const* type = sLiquidTypeStore.LookupEntry(data.entry))
             return type->SpellID == 0;
         return true;
+    }
+
+    bool RunSwimWaterAt(TerrainInfo const* terrain, float x, float y, float z)
+    {
+        LiquidData data{};
+        ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
+        if (status == LIQUID_MAP_NO_WATER)
+            return false;
+        return RunSwimWaterOfData(data);
     }
 
     // Whether every sample of the line from -> to lies in the run's swim water (at most 1.5 yd apart, both ends included): the
@@ -226,6 +237,79 @@ namespace
             return unit->GetBoundingRadius();
         return DEFAULT_PLAYER_BOUNDING_RADIUS;
     }
+}
+
+// A damaging liquid at a point (RunnerLiquidPolicy.h): the point lies in the liquid (or within a jump above its surface, the run
+// liquid rule's level slack; the status BITS, as the host's liquid rule reads it) and the liquid is magma, dark water, or one whose type record names a damage spell: the liquids the
+// run's swim rule refuses (RunSwimWaterAt is the complement among the liquids present). Water, ocean and a cave pool stored as
+// slime without a damage spell are no damage.
+// Eye height for the exit point's line of sight, yards.
+static constexpr float kExitSightHeightYd = 1.5f;
+
+static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, float z)
+{
+    // ONE terrain read: presence by the status bits (the core ORs OCEAN_FLOOR in near a pool's floor), then the liquid's own kind.
+    LiquidData data{};
+    ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
+    if (!ai::LiquidPresentAt(static_cast<uint32>(status), data.level, z))
+        return false;
+    return !RunSwimWaterOfData(data);
+}
+
+ai::RunnerChase ai::RunnerChaseNow(Player* bot, Unit* target)
+{
+    if (!bot || !target || !bot->GetMap())
+        return ai::RunnerChase::Chase;
+    TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
+    if (!terrain)
+        return ai::RunnerChase::Chase;
+    auto const damagingAt = [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); };
+    return ai::DecideRunnerChase(true, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), damagingAt);
+}
+
+ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ,
+    ai::DryExitCache& cache)
+{
+    ai::RunnerChase decision = runner ? ai::RunnerChaseNow(bot, target) : ai::RunnerChase::Chase;   // the terrain is read for a runner only
+    if (decision != ai::RunnerChase::WalkOut)
+    {
+        ai::DryExitCacheDrop(cache);                        // out of the liquid (or no runner): the next wet spell searches afresh
+        return decision;
+    }
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (ai::DryExitCacheNoneHeld(cache, nowMs))
+        return ai::RunnerChase::Stop;                       // no exit a moment ago (or its walk was refused): no search this tick
+    if (ai::DryExitCacheUsable(cache, nowMs, bot->GetPositionX(), bot->GetPositionY()))
+    {
+        exitX = cache.x;
+        exitY = cache.y;
+        exitZ = cache.z;
+        return decision;
+    }
+    // The bot itself stands in the liquid: the nearest dry floor point around it, with line of sight from the bot (one with no
+    // dry point found stops it instead). Kept while the bot stays wet (ai::DryExitCache).
+    Map* const map = bot->GetMap();
+    TerrainInfo const* const terrain = map->GetTerrain();
+    auto const damagingAt = [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); };
+    auto const floorAt = [map](float x, float y, float zHint)
+    {
+        float const h = GetHeightCompat(map, x, y, zHint, true, 10.0f);
+        return h > INVALID_HEIGHT ? h : std::numeric_limits<float>::quiet_NaN();
+    };
+    float const eyeX = bot->GetPositionX(), eyeY = bot->GetPositionY(), eyeZ = bot->GetPositionZ() + kExitSightHeightYd;
+    auto const visible = [map, eyeX, eyeY, eyeZ](float x, float y, float z)
+    {
+        return MapLineOfSight(map, eyeX, eyeY, eyeZ, x, y, z + kExitSightHeightYd);
+    };
+    if (!ai::FindDryExitPoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorAt, damagingAt, visible,
+            exitX, exitY, exitZ))
+    {
+        ai::DryExitCacheHoldNone(cache, nowMs);
+        return ai::RunnerChase::Stop;
+    }
+    ai::DryExitCacheSet(cache, exitX, exitY, exitZ, nowMs);
+    return decision;
 }
 
 // Crypt stairs (issue #217): how far UpdateAllowedPositionZ may pull a navmesh
@@ -681,7 +765,7 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
 }
 
 
-bool MovementAction::MoveNear(WorldObject* target, float distance)
+bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)
 {
     if (!target)
         return false;
@@ -706,6 +790,9 @@ bool MovementAction::MoveNear(WorldObject* target, float distance)
              z = target->GetPositionZ();
 #endif
         if (!bot->IsWithinLOS(x, y, z + bot->GetCollisionHeight(), LINEOFSIGHT_ALL_CHECKS))
+            continue;
+        // #947: the flee to a member lands only on a point that wakes no unpulled pack.
+        if (veto && veto->Wakes(x, y))
             continue;
         bool moved = MoveTo(target->GetMapId(), x, y, z);
         if (moved)
@@ -4113,10 +4200,52 @@ bool MovementAction::Flee(Unit *target)
         }
     }
 
+    // #947: a member hit in a dungeon runs to a group member only where neither the way there nor the spot it lands
+    // on wakes a pack nobody has pulled (an unpulled mob's aggro radius, the same veto the step-away and the lead trail
+    // use). `IsDungeon()` is every dungeon or raid map and every group, not only a run's: a real player's bots in a
+    // dungeon get the same protection. A member standing inside such a pack's reach (a tank fighting at its edge, a
+    // healer that ran ahead) is no refuge, nor is one behind a sleeping pack: the flee goes on to the step-away below,
+    // which refuses those landings too.
+    IdleMobVeto const* memberVeto = nullptr;
+    std::optional<IdleMobVeto> memberVetoStore;
+    if (fleeTarget && instanceMap && instanceMap->IsDungeon())
+    {
+        if (ai::PoolFleeMemberBackedOff(fleeMovement.memberFleeRefusedMs, nowMs, fleeMovement.memberFleeRefusedKey,
+                tbhost::GuidKey(fleeTarget->GetGUID())))
+        {
+            // A flee to a member the veto refused a moment ago is not read again: no path query every tick while the bot is hit and the
+            // step-away finds nothing either.
+            fleeTarget = nullptr;
+        }
+        else
+        {
+            // The walk the bot takes is the navmesh path to the member (it can bend round terrain, and an incomplete one stops short of the
+            // member), so that path is read; with no path the straight line is. The sleeping mobs are picked by that walk's length, not by
+            // the straight distance: a bend takes the far points beyond it.
+            float const memberX = fleeTarget->GetPositionX(), memberY = fleeTarget->GetPositionY();
+            std::vector<std::pair<float, float>> pathPoints;
+            for (WorldPosition const& step : WorldPosition(fleeTarget->GetMapId(), memberX, memberY, fleeTarget->GetPositionZ())
+                     .getPathStepFrom(WorldPosition(bot), bot))
+                pathPoints.emplace_back(step.getX(), step.getY());
+            float const walkYd = ai::PoolFleeWalkLength(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY);
+            memberVetoStore.emplace(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, walkYd);
+            memberVeto = &*memberVetoStore;
+            // The veto keeps the 16 nearest sleepers; a relevant one cut beyond them (Saturated) means nothing found is no proof of a clear
+            // way, which refuses it.
+            if (memberVeto->Saturated() || ai::PoolFleePathWakes(pathPoints, bot->GetPositionX(), bot->GetPositionY(), memberX, memberY,
+                    [memberVeto](float x, float y) { return memberVeto->Wakes(x, y); }))
+            {
+                fleeMovement.memberFleeRefusedMs = nowMs ? nowMs : 1;
+                fleeMovement.memberFleeRefusedKey = tbhost::GuidKey(fleeTarget->GetGUID());
+                fleeTarget = nullptr;
+            }
+        }
+    }
+
     bool succeeded = false;
     if (fleeTarget)
     {
-        succeeded = MoveNear(fleeTarget);
+        succeeded = MoveNear(fleeTarget, sPlayerbotAIConfig.contactDistance, memberVeto);
     }
 
     if (!ai->HasRealPlayerMaster() && !ai->IsRealPlayer(target))
@@ -6708,4 +6837,21 @@ bool AvoidEliteAction::Execute(Event& event)
             return true;
     }
     return false;
+}
+
+// #947 (liquid r2/r3): a running unit the reach action would not chase (ai::RunnerChaseNow, the reach action's own read; it answers Stop:
+// a bot in the liquid itself is walked out by the reach action and keeps the target) is no pick, in the finish pick, the tank's own
+// pick, the tank assist and the DPS tournaments alike: the reach action stops the bot at the edge and drops the order, and the next pick
+// would take the same unit again, so a mob that hits the healer was never reached (and the tank built no threat on its other mobs). A bot
+// already in position (ranged in range and sight, melee in melee range and sight) is not vetoed: the reach action does not move it, and
+// it hits the unit across or at the edge of the pool. Terrain is read for a running unit only.
+bool ai::RunnerNotPicked(PlayerbotAI* ai, Player* bot, Unit* unit)
+{
+    if (!ai || !bot || !unit || !AttackersValue::IsRunningMob(unit))
+        return false;
+    bool const inLos = bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS);
+    bool const inPosition = ai->IsRanged(bot)
+        ? ai::RangedApproachInPosition(bot->GetDistance(unit), ai->GetRange("spell"), inLos)
+        : (inLos && bot->IsWithinMeleeRange(unit));
+    return ai::RunnerPickVetoed(inPosition, ai::RunnerChaseNow(bot, unit));
 }

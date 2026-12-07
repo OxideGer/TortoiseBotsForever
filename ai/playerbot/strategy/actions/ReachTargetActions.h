@@ -20,7 +20,9 @@
 #include "playerbot/HunterSwitchPolicy.h"
 #include "host/bg/TbBgObjective.h"
 #include "playerbot/policy/combat/EvadeChasePolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/BossTacticsStand.h"
 #include "CreatureAI.h"
@@ -54,6 +56,9 @@ namespace ai
         float noLosStartX = 0.0f;
         float noLosStartY = 0.0f;
         uint32 lastGiveUpMs = 0;
+
+        // #947: the dry exit point of a bot walking out of a damaging liquid, kept while it stays wet (RunnerLiquidPolicy.h).
+        ai::DryExitCache dryExit;
         uint32 giveUpsInARow = 0;
 
         // Second give-up clock, anchored on the bot's own position instead of the target's
@@ -217,6 +222,34 @@ namespace ai
                         state.combatStartDistanceYd = creature->GetDistance2d(combatStartX, combatStartY);
                         if (ai::ShouldDropDraggedTarget(state))
                             DropAttackTarget();
+                        return false;
+                    }
+                }
+
+                // #947 (mara-10): a runner (fleeing at low health, feared, confused) is not chased into a damaging liquid: the bot
+                // stops at the liquid's edge and drops this attack order. Nothing is remembered (no "unreachable targets" entry):
+                // the next tick judges the runner afresh, so one that stops running, leaves the liquid or turns on a party member
+                // is a normal target at once. A bot that itself stands in the damaging liquid does not stop there: it walks out to
+                // dry ground (the nearest dry floor point around it).
+                if (!isFriend)
+                {
+                    float exitX = 0.0f, exitY = 0.0f, exitZ = 0.0f;
+                    ai::RunnerChase const decision = ai::DecideRunnerChaseAt(bot, target, AttackersValue::IsRunningMob(target), exitX, exitY, exitZ, dryExit);
+                    if (decision == ai::RunnerChase::WalkOut)
+                    {
+                        if (MoveTo(target->GetMapId(), exitX, exitY, exitZ, false, false, false, false, "move_reach"))
+                        {
+                            ai->TellDebug(GetMaster(), "Walking out of a damaging liquid", "debug move");
+                            return true;
+                        }
+                        ai::DryExitCacheHoldNone(dryExit, WorldTimer::getMSTime());   // refused: no search for a second
+                    }
+                    if (decision != ai::RunnerChase::Chase)
+                    {
+                        if (!bot->IsStopped())
+                            ai->StopMoving();
+                        DropAttackTarget();
+                        ai->TellDebug(GetMaster(), "Not chasing " + std::string(target->GetName()) + " into a damaging liquid", "debug move");
                         return false;
                     }
                 }
