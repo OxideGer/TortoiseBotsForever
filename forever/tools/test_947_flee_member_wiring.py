@@ -60,7 +60,8 @@ class Flee947WiringTest(unittest.TestCase):
 
     def test_rest_refusal_in_combat_is_named(self):
         # mara-9: a rest refused for a bot still in combat is named, so the policy sends it again shortly (kRestCombatRetryMs).
-        self.assertIn('return fighting ? "fail:rest-in-combat" : "ok";', ORDERS)
+        for cond in ("self", "member", "attackers"):
+            self.assertIn('return "fail:rest-in-combat:%s";' % cond, ORDERS)
         self.assertIn('answer.find("rest-in-combat")', POLICY)
         self.assertIn("kRestCombatRetryMs", POLICY)
 

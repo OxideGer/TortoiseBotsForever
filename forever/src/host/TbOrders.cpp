@@ -1278,7 +1278,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     if (o.verb == "rest")
     {
         // OrderRest (commands/BotCommandContext.cpp:124): drink when the mana is short, eat when the health is, "rest to full" so the resume triggers go on
-        // to 100 %, and the bot sits out the meal (30 s). Nothing short = nothing to do = ok. The actions refuse in a fight (isUseful): fail:rest.
+        // to 100 %, and the bot sits out the meal (30 s). Nothing short = nothing to do = ok. The actions refuse in a fight (isUseful): fail:rest-in-combat:<condition>.
         bool const needMana = bot->GetPowerType() == POWER_MANA && bot->GetPower(POWER_MANA) < bot->GetMaxPower(POWER_MANA);
         bool const needHealth = bot->GetHealth() < bot->GetMaxHealth();
         if (!needMana && !needHealth)
@@ -1302,12 +1302,17 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             restToFull->Set(false);
         // N6: no meal was started. In a fight that is a real refusal (the actions refuse in combat). Out of combat the bot has nothing to eat or drink (no item,
         // or below the bot's own "should drink/eat" floors): it rests by regeneration, which the engine does for a bot that stands out of combat, and the order
-        // is "ok" (it ends by the policy's own health and mana floors or its rest cap, not by an action). Before N6 this was fail:rest and the run logged a
+        // is "ok" (it ends by the policy's own health and mana floors or its rest cap, not by an action). Before N6 this was a bare fail:rest and the run logged a
         // late failure for every rest of a bot without food.
-        bool const fighting = bot->IsInCombat() || ai->IsGroupMemberNearInCombat() || ai->GetAiObjectContext()->GetValue<bool>("has attackers")->Get();
         // Named (#947, mara-9): the policy sends the rest again within seconds (the combat flags linger after the last enemy dies) instead of
-        // after its full 20 s resend.
-        return fighting ? "fail:rest-in-combat" : "ok";
+        // after its full 20 s resend. The suffix says which condition fired (the run note quotes it); "rest-in-combat" stays the policy's match.
+        if (bot->IsInCombat())
+            return "fail:rest-in-combat:self";
+        if (ai->IsGroupMemberNearInCombat())
+            return "fail:rest-in-combat:member";
+        if (ai->GetAiObjectContext()->GetValue<bool>("has attackers")->Get())
+            return "fail:rest-in-combat:attackers";
+        return "ok";
     }
     if (tactics::IsTacticalVerb(o.verb))
         return tactics::Run(bot, ai, o.verb, o.arg, o.unit, owner, o.seq);

@@ -10733,13 +10733,25 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         r.note = order + " refused: " + answer;
         return;
     }
-    // The host's rest refusal for a bot still in combat (TbOrders.cpp, fail:rest-in-combat): the combat flags drop a few seconds after
+    // The host's rest refusal for a bot still in combat (TbOrders.cpp, fail:rest-in-combat:self|member|attackers): the combat flags drop a few seconds after
     // the last enemy, so the rest goes out again soon and the note says why it waits (it kept "rest refused" for the whole 20 s).
     if (order == "rest" && answer.find("rest-in-combat") != std::string::npos)
     {
         if (r.phase == Phase::Rest && r.restRepeatMs + kRestCombatRetryMs < kRestRepeatMs)
             r.restRepeatMs = kRestRepeatMs - kRestCombatRetryMs;
-        r.note = "resting: a bot is still in combat (the flags linger after the fight), the rest goes out again shortly";
+        // The host names the condition that fired (fail:rest-in-combat:self / :member / :attackers): the note quotes it.
+        std::string cond;
+        std::size_t const at = answer.find("rest-in-combat:");
+        if (at != std::string::npos)
+        {
+            std::size_t const from = at + 15;
+            std::size_t to = from;
+            while (to < answer.size() && answer[to] >= 'a' && answer[to] <= 'z')
+                ++to;
+            cond = answer.substr(from, to - from);
+        }
+        r.note = "resting: a bot is still in combat" + (cond.empty() ? std::string() : " (" + cond + ")") +
+                 " (the flags linger after the fight), the rest goes out again shortly";
         return;
     }
     if (order == "rest" || order.compare(0, 7, "summon ") == 0 ||

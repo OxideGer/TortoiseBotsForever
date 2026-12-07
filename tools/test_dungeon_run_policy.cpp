@@ -53437,6 +53437,48 @@ static void TestRestRefusedInCombatIsRetriedSoon()
     // Any other refusal keeps the old text and cadence.
     OrderRefused(r, "rest", "failed: No bot of the group accepted the order.");
     CHECK(r.note.find("rest refused") == 0);
+    // The named condition is quoted in the note.
+    for (char const* cond : {"self", "member", "attackers"})
+    {
+        OrderRefused(r, "rest", std::string("failed: the bot's engine could not carry the order out (fail:rest-in-combat:") + cond + ")");
+        CHECK(r.note.find(std::string("(") + cond + ")") != std::string::npos && r.note.find("still in combat") != std::string::npos);
+    }
+}
+
+// Repeated in-combat refusals: the rest goes out no more than once per kRestCombatRetryMs, and the 60 s rest cap still ends the phase
+// with its own named note.
+static void TestRestRefusedInCombatRepeatsSpacedAndCapped()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.flags = ai::kPlanFlagRestFull;
+    plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.minHealthPct = 50;
+    f.minHealerManaPct = 40;
+    f.minManaPct = 30;
+    std::vector<std::uint32_t> sentAt;
+    std::uint32_t now = 0;
+    bool capNote = false;
+    for (; now < 120000 && !capNote; now += kTickMs)
+    {
+        std::string const out = Tick(r, f);
+        if (out == "rest")
+        {
+            sentAt.push_back(now);
+            OrderRefused(r, "rest", "failed: the bot's engine could not carry the order out (fail:rest-in-combat:member)");
+        }
+        capNote = r.note.find("rest cap, the party still short") != std::string::npos;
+    }
+    CHECK(sentAt.size() >= 4);
+    for (std::size_t i = 1; i < sentAt.size(); ++i)
+        CHECK(sentAt[i] - sentAt[i - 1] >= kRestCombatRetryMs);     // spaced, never every tick
+    CHECK(capNote);                                                  // the cap ends the rest
+    CHECK(now <= kRestCapMs + 4 * kTickMs);
+    CHECK(r.step == 1);                                              // and the plan walks on
+    CHECK(sentAt.size() <= kRestCapMs / kRestCombatRetryMs + 1);
 }
 
 static void TestPullHealerSightWalk()
@@ -54339,6 +54381,7 @@ int main()
     TestPullManaGateRestDoesNotHitTheStepCeiling();
     TestPullManaGateRestHoldsAboveTheRestLines();
     TestRestRefusedInCombatIsRetriedSoon();
+    TestRestRefusedInCombatRepeatsSpacedAndCapped();
     TestPullHealerSightWalk();
     TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();
