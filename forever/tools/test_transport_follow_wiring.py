@@ -64,7 +64,36 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd)", on_deck)
         approach = function(seam, "bool ApproachDeck(Player* bot, WorldObject const* platform)")
         self.assertIn("FindBoardingPoint(bot, platform, p)", approach)
-        self.assertIn("ai::IsApproachPathUsable(", approach)
+        # #577: far, the walk ends on the floor edge next to the deck, never on the navmesh answer for
+        # the off-mesh deck point (which can be the polygon under the deck, or an approach point in the shaft).
+        self.assertIn("FindDeckEdge(bot, p, edge)", approach)
+        self.assertNotIn("PathGenerator", approach)
+        self.assertIn("MovePoint(0, edge.x, edge.y, edge.z, /*generatePath=*/true)", approach)
+        self.assertIn("MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false)", approach)
+
+    def test_the_walk_ends_on_the_floor_edge_next_to_the_deck(self):
+        # #577: a path to a deck point at station-floor height can end on the polygon below (the tram
+        # over its track trench, the lift over the shaft): bots walked off the floor and under it (z 2.6 / -0.7 / -11.5,
+        # and z -2.5 under the Ironforge floor). The edge search walks toward the bot and stops at the first ground at
+        # the deck's level.
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        edge = function(seam, "bool FindDeckEdge(Player const* bot, ai::DeckPoint const& deckPoint, ai::DeckPoint& out)")
+        self.assertIn("ai::FindDeckEdgePoint(deckPoint.x, deckPoint.y, deckPoint.z,", edge)
+        self.assertIn("kMaxDeckZDiffYd, floorAt, out", edge)
+        self.assertIn("map->GetStaticHeight(bot->GetPhaseShift(), x, y, searchTop)", edge)
+        self.assertIn("deckPoint.z + kMaxDeckZDiffYd + 0.5f", edge)
+        self.assertIn("z <= INVALID_HEIGHT", edge)
+        # The ride seam's own approach walks the same edge, and a refused edge fails the order as "no-path".
+        tick = function(seam, "void TickRide(Player* bot, uint32_t diffMs)")
+        self.assertIn("FindDeckEdge(bot, p, edge)", tick)
+        self.assertIn('rs.outcome = ai::RideOrderResult(false, false, false, false, "no-path");', tick)
+        self.assertNotIn("PathGenerator", seam)
+        # The search itself (level band, ray misses, no floor in line) is pure and unit-tested in
+        # tools/test_transport_follow_policy.cpp (TestDeckEdgePoint).
+        policy = (ROOT / "ai/playerbot/policy/travel/TransportWaitPolicy.h").read_text()
+        find = function(policy, "inline bool FindDeckEdgePoint(float deckX, float deckY, float deckZ, float botX, float botY, float band, FloorAt floorAt,")
+        self.assertIn("std::fabs(floorZ - deckZ) <= band", find)
+        self.assertIn("out.z = floorZ;", find)
 
     def test_clients_are_told_on_enter_and_exit(self):
         # Review of 1139adb93 (high 3): the core's transport enter and exit movement, as a vehicle seat is entered and left.
@@ -87,6 +116,13 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("path.CalculatePath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())", leave)
         self.assertLess(leave.index("path.CalculatePath("), leave.index("RemovePassenger(bot);"))
         self.assertLess(leave.index("ExitLandingUsable("), leave.index("RemovePassenger(bot);"))
+        # #577: the landing is also level with the master and with the deck; off the level, the
+        # master's own spot is the straight step when he is within reach and level, else the bot holds aboard.
+        self.assertIn("ExitLandingUsable(planned, noPath, points.size(),", leave)
+        self.assertIn("landing.z - target->GetPositionZ(), landing.z - bot->GetPositionZ()", leave)
+        self.assertLess(leave.index("ExitStepToMasterUsable("), leave.index("RemovePassenger(bot);"))
+        self.assertIn("target->GetPositionZ() - bot->GetPositionZ()", leave)
+        self.assertIn("HoldTransportFollow();", leave[leave.index("ExitStepToMasterUsable("):])
         self.assertIn("path.GetActualEndPosition()", leave)
         self.assertNotIn("path.GetPathType() == PATHFIND_NORMAL, points.size()", leave)
         self.assertIn("init.MovebyPath(walk);", leave)
@@ -96,7 +132,7 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("walk.assign(points.rbegin(), points.rend());", leave)
 
     def test_an_off_deck_passenger_is_reseated_before_the_decision(self):
-        # #577 (live 2026-12-07): a passenger attached +4.4 / -3.39 yd off the deck (a catch-up teleport that landed
+        # #577: a passenger attached +4.4 / -3.39 yd off the deck (a catch-up teleport that landed
         # while the lift moved) can neither board nor leave. The seam puts it back on the deck, or detaches it when the
         # hull has no deck surface there, before the follow decision reads the platform.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")

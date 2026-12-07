@@ -4,10 +4,10 @@
 #include "GameObject.h"
 #include "GameObjectModel.h"
 #include "GameTime.h"
+#include "GridDefines.h"
 #include "Log.h"
 #include "Map.h"
 #include "MotionMaster.h"
-#include "PathGenerator.h"
 #include "Player.h"
 #include "Transport.h"
 #include "TransportMgr.h"
@@ -362,6 +362,30 @@ bool FindBoardingPoint(Player const* bot, WorldObject const* transportObj, ai::D
     return memo.found;
 }
 
+// #577: the deck point is off the navmesh, and a path to it can end on the polygon BELOW a deck that
+// stands at station-floor height over its trench, the sea or a shaft (the tram car, the lift, a ship): the bot then
+// walks off the floor and under it. The last navmesh point is the first ground point at the deck's level on the line
+// from the deck point toward the bot (the station floor or pier next to the deck); the deck is one straight step from
+// there. Static ground only: the platform's own model is dynamic and, with its collision on, answers its roof above the
+// deck. No such ground (a deck over open water with no pier in line) refuses the approach.
+bool FindDeckEdge(Player const* bot, ai::DeckPoint const& deckPoint, ai::DeckPoint& out)
+{
+    Map* const map = bot ? bot->GetMap() : nullptr;
+    if (!map)
+        return false;
+    float const searchTop = deckPoint.z + kMaxDeckZDiffYd + 0.5f;
+    auto const floorAt = [map, bot, searchTop](float x, float y, float& floorZ)
+    {
+        float const z = map->GetStaticHeight(bot->GetPhaseShift(), x, y, searchTop);
+        if (z <= INVALID_HEIGHT)
+            return false;
+        floorZ = z;
+        return true;
+    };
+    return ai::FindDeckEdgePoint(deckPoint.x, deckPoint.y, deckPoint.z, bot->GetPositionX(), bot->GetPositionY(),
+        kMaxDeckZDiffYd, floorAt, out);
+}
+
 } // namespace
 
 WorldObject* PlatformObjectOf(Unit const* unit)
@@ -528,16 +552,16 @@ bool ApproachDeck(Player* bot, WorldObject const* platform)
         bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
         return true;
     }
-    PathGenerator path(bot);
-    path.CalculatePath(p.x, p.y, p.z, false);
-    if (!ai::IsApproachPathUsable(static_cast<uint32_t>(path.GetPathType()), path.GetPath().size()))
+    // #577: far, walk the navmesh to the floor edge NEXT TO the deck, never to the deck point itself:
+    // the path's answer for that off-mesh point can be the polygon under the deck (the tram trench, the shaft), and the
+    // bot walked off the floor and under it. From the edge the deck is one straight step at the deck's own z.
+    ai::DeckPoint edge;
+    if (!FindDeckEdge(bot, p, edge))
         return false;
-    // The navmesh path ends at the dock edge nearest the deck point; standing there already, the rest is the straight step.
-    G3D::Vector3 const& end = path.GetPath().back();
-    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), end.x, end.y) < 2.0f)
+    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), edge.x, edge.y) < 2.0f)
         bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
     else
-        bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, /*generatePath=*/true);
+        bot->GetMotionMaster()->MovePoint(0, edge.x, edge.y, edge.z, /*generatePath=*/true);
     return true;
 }
 
@@ -750,9 +774,11 @@ void TickRide(Player* bot, uint32_t diffMs)
                     bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
                 else
                 {
-                    PathGenerator path(bot);
-                    path.CalculatePath(p.x, p.y, p.z, false);
-                    if (!ai::IsApproachPathUsable(static_cast<uint32_t>(path.GetPathType()), path.GetPath().size()))
+                    // #577: the walk ends on the floor edge next to the deck, never on the navmesh
+                    // answer for the deck point itself, which can be the polygon under the deck. From the edge, the
+                    // deck is the same straight step at its own z.
+                    ai::DeckPoint edge;
+                    if (!FindDeckEdge(bot, p, edge))
                     {
                         rs.approachPathFailed = true;
                         rs.active = false;
@@ -761,13 +787,10 @@ void TickRide(Player* bot, uint32_t diffMs)
                             bot->GetName(), rs.entry, map->GetId());
                         break;
                     }
-                    // the end of the navmesh path: the dock edge nearest the deck point. Standing there already, the rest is the
-                    // straight step (the gap from the edge to the deck point can be more than kDirectStepYd).
-                    G3D::Vector3 const& end = path.GetPath().back();
-                    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), end.x, end.y) < 2.0f)
+                    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), edge.x, edge.y) < 2.0f)
                         bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
                     else
-                        bot->GetMotionMaster()->MovePoint(0, end.x, end.y, end.z, /*generatePath=*/true);
+                        bot->GetMotionMaster()->MovePoint(0, edge.x, edge.y, edge.z, /*generatePath=*/true);
                 }
             }
             rs.outcome = ai::RideOrderResult(rs.active, rs.boarded, rs.arrived, rs.offDeckRefused, "");

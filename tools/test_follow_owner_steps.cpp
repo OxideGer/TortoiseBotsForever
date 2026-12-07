@@ -325,6 +325,12 @@ static void TestLiveCheckNumbers()
     CHECK(!OwnerBesideSpotSane(64.f, 64.f, true, 64.f, false));      // behind collision
     CHECK(!OwnerBesideSpotSane(64.f, 31.f, true, 31.f, true));       // far below him
     CHECK(!OwnerBesideSpotSane(64.f, 97.f, true, 97.f, true));       // far above him
+    // #577 (live Menethil): the near point on the water's bed 4 yd below the pier passes the 6 yd "near his level" rule;
+    // the catch-up's own gate keeps it to his level, off by more his own spot is used.
+    CHECK(OwnerCatchUpLevelOk(5.3f, 5.3f));
+    CHECK(OwnerCatchUpLevelOk(5.3f, 3.0f));
+    CHECK(!OwnerCatchUpLevelOk(5.3f, 1.08f));                        // the live bot in the sea
+    CHECK(!OwnerCatchUpLevelOk(5.3f, 8.0f));
 }
 
 static void TestProbeNeedsAReason()

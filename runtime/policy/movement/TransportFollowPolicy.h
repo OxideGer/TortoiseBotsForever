@@ -85,13 +85,28 @@ namespace ai::TransportFollowPolicy
     // or a landing), and that one straight step is the `Leave`. A path is usable when it was calculated, is not a
     // no-path/not-on-mesh answer, has at least two points (MovebyPath overwrites point 0 with the bot's position), and
     // the landing is within kExitLandingReachYd, the same reach the ride boards from; anything farther is the shaft.
+    // #577: the landing also needs a level check. The incomplete answer can end on the mesa 29 yd above
+    // the lift's top stop (live: landed at z 114.2-114.4 on a deck at 85.4) or 2 yd below the bottom one; walking it
+    // climbs off the deck onto another floor. A landing on the master's own level and on the deck's is that one step.
     constexpr float kExitLandingReachYd = 15.0f;
-    inline bool ExitLandingUsable(bool calculated, bool noPath, std::size_t points, float landingYd)
+    constexpr float kExitLandingLevelYd = 3.0f;
+    inline bool ExitLandingUsable(bool calculated, bool noPath, std::size_t points, float landingYd,
+                                  float landingFromMasterZ, float landingFromDeckZ)
     {
-        return calculated && !noPath && points >= 2 && landingYd <= kExitLandingReachYd;
+        return calculated && !noPath && points >= 2 && landingYd <= kExitLandingReachYd &&
+            std::fabs(landingFromMasterZ) <= kExitLandingLevelYd && std::fabs(landingFromDeckZ) <= kExitLandingLevelYd;
     }
 
-    // #577 (live 2026-12-07): a passenger whose local offset lies off its platform's deck (a catch-up teleport that
+    // #577: no landing on the master's side is off the deck's level (the mesa above the lift's top
+    // stop, the floor below its bottom one); the straight step is then the master's own spot, provided he stands within
+    // the ride's reach of the deck and on its level. Otherwise the bot holds aboard and the next tick retries.
+    inline bool ExitStepToMasterUsable(float masterDist2d, float masterFromDeckZ,
+                                       float reachYd = kExitLandingReachYd, float levelYd = kExitLandingLevelYd)
+    {
+        return masterDist2d <= reachYd && std::fabs(masterFromDeckZ) <= levelYd;
+    }
+
+    // #577: a passenger whose local offset lies off its platform's deck (a catch-up teleport that
     // landed while the platform moved: +4.4 / -3.39 yd on the Deeprun Tram lift) is stuck cargo: it can neither board
     // nor step off. Measured as a delta from the deck's own local z in the platform's frame, so hulls whose deck is not
     // at local z 0 are not flagged. Pure.

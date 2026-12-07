@@ -226,6 +226,16 @@ namespace ai
         return hasFloor && inSight && abs(spotZ - ownerZ) <= kOwnerBesideMaxDzYd && abs(spotZ - floorZ) <= kOwnerBesideFloorYd;
     }
 
+    // #577 (Menethil): the near point can sit on the floor BELOW a pier edge (the core's search finds the water's
+    // bed 4 yd down, `OwnerBesideSpotSane` allows a 6 yd level gap and the floor is right under it), and the catch-up then ports the
+    // bot into the sea (z 1.08 against the pier at 5.3). The point is used only at his own level; off by more, his own spot is.
+    constexpr float kOwnerCatchUpLevelYd = 2.5f;
+    inline bool OwnerCatchUpLevelOk(float ownerZ, float spotZ)
+    {
+        float const dz = spotZ - ownerZ;
+        return dz <= kOwnerCatchUpLevelYd && dz >= -kOwnerCatchUpLevelYd;
+    }
+
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
     // a bot that keeps setting a new best gap is walking fine and is left alone, and a follower of a player-led run in a dungeon is never
     // brought over such a distance (the teleport would skip the corridor and its packs between pulls). "Setting a new best gap" means getting

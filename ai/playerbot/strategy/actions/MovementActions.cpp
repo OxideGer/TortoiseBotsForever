@@ -4048,7 +4048,7 @@ bool MovementAction::FollowOnTransport(Unit* target)
     if (!target || !bot->IsInWorld() || !target->IsInWorld() || bot->GetMapId() != target->GetMapId())
         return false;
 
-    // #577 (live 2026-12-07): a passenger whose attach landed while its platform moved (a catch-up teleport onto a
+    // #577: a passenger whose attach landed while its platform moved (a catch-up teleport onto a
     // moving lift) carries an offset off the deck (+4.4 / -3.39 yd on the Deeprun Tram) and can neither board nor step
     // off: the deck check answers "not on the deck", the platform is the same, and the Leave plan asks for a path out of
     // a position the navmesh has no polygon for. Put it back on the deck surface under it first, or detach it when the
@@ -4159,20 +4159,33 @@ bool MovementAction::FollowOnTransport(Unit* target)
             Movement::PointsArray const points = path.GetPath();
             G3D::Vector3 const landing = path.GetActualEndPosition();
             float const landingYd = std::hypot(landing.x - bot->GetPositionX(), landing.y - bot->GetPositionY());
-            if (!ai::TransportFollowPolicy::ExitLandingUsable(planned, noPath, points.size(), landingYd))
+            // #577: the landing is level with the master and with the deck (the bot's own deck
+            // surface). An answer 29 yd above the lift's top stop, or below the bottom one, is another floor: the
+            // straight step to it would climb off the deck or drop, never leave it.
+            bool const landingUsable = ai::TransportFollowPolicy::ExitLandingUsable(planned, noPath, points.size(),
+                landingYd, landing.z - target->GetPositionZ(), landing.z - bot->GetPositionZ());
+            // No usable landing: the master's own spot is the straight step when he stands at the deck's level within
+            // the ride's reach; off its level (the mesa above, the shaft below) the bot stays aboard and retries.
+            bool const stepToMaster = !landingUsable && ai::TransportFollowPolicy::ExitStepToMasterUsable(
+                bot->GetExactDist2d(target), target->GetPositionZ() - bot->GetPositionZ());
+            if (!landingUsable && !stepToMaster)
             {
-                // No landing on the master's side (an open shaft): stay aboard and hold. A later tick retries once the
-                // transport stops where the master stands.
+                // No landing on the master's side at his and the deck's level (an open shaft): stay aboard and hold. A
+                // later tick retries once the transport stops where the master stands.
                 HoldTransportFollow();
                 return true;
             }
             // The plan runs master -> bot; the walk runs bot -> landing -> master. A complete path is reversed whole; an
-            // incomplete one is the one straight step to its landing.
+            // incomplete one is the one straight step to its landing; a landing off the level is replaced by the master's
+            // own spot.
             Movement::PointsArray walk;
-            if (pathType == PATHFIND_NORMAL && points.size() >= 2)
+            if (landingUsable && pathType == PATHFIND_NORMAL && points.size() >= 2)
                 walk.assign(points.rbegin(), points.rend());
-            else
+            else if (landingUsable)
                 walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), landing };
+            else
+                walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),
+                    G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) };
             botPlatform->RemovePassenger(bot);
             bot->GetMotionMaster()->LaunchMoveSpline([walk](Movement::MoveSplineInit& init)
             {

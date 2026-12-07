@@ -70,6 +70,11 @@ class FollowOwnerStepsWiringTest(unittest.TestCase):
         # the spot beside him is the core's own near-point search, never a slice stand-in
         self.assertIn("GetNearPointCompat(owner, bot, nx, ny, nz,", step)
         self.assertIn("OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight)", step)
+        # #577 (live Menethil): the near point 4 yd below a pier edge resolves to the water's bed; the beside spot is
+        # used only at his own level, else his own spot is.
+        self.assertIn("OwnerCatchUpLevelOk(owner->GetPositionZ(), nz)", step)
+        self.assertLess(step.index("OwnerCatchUpLevelOk(owner->GetPositionZ(), nz)"), step.index("x = nx, y = ny, z = nz;"))
+        self.assertIn("constexpr float kOwnerCatchUpLevelYd = 2.5f;", TRAIL)
         self.assertIn("map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), nx, ny, nz + 2.0f)", step)
         self.assertIn("owner->IsWithinLOS(nx, ny, nz, LINEOFSIGHT_ALL_CHECKS)", step)
         # only an order (the manual follow target) keeps the bot off the master; a formation's target (another bot) does not
