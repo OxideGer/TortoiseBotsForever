@@ -11250,7 +11250,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // no navmesh route for it (`unreachable`: the mage stood 50.4 yd out, off every path to the lead bot). Nothing else would
         // move it and the gather paused four times on it: the far bring (`bring`, the teleport, with its own gates, tries and
         // step caps) owns it from here, as for a summon refused beyond ReactDistance.
-        if (answer.compare(0, 11, "unreachable") == 0 && !busy)
+        // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
+        // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
+        // disconnected floor): the lead bot's walk to the party comes first, and a teleport of the party onto a stranded lead
+        // bot is no recovery. Without the facts at hand nothing is handed over.
+        if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && !facts->raid.on &&
+            !ReadFarBot(*facts).leadStray)
         {
             r.farBringDue.insert(name);
             r.note = order + " refused (" + answer + "): no walk reaches the lead bot for it: the teleport brings it";
@@ -33605,6 +33610,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.eventOn)
         r.eventMs += dt; // an event's clock runs in its fights too
     r.gatherOrder.clear(); // only this tick's gather can be refused next
+    r.leadToPartyOrder.clear(); // ... and only this tick's walk of the lead bot to the party (#1031)
     if (f.anchorPathRead)
         r.anchorPathWanted = false;
     UpdateStill(r, f, dt);

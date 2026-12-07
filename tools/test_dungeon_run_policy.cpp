@@ -30032,6 +30032,62 @@ static void TestFarLeadWalksToTheParty()
     h.maxMemberYd = 4.0f;
     (void)Tick(g, h);
     CHECK(g.state != State::Paused);
+    // A later refusal of the same text is no refusal of the walk (only the tick's own order is): it reaches the move's own handler.
+    Run stale = Start(&p);
+    stale.step = 1;
+    std::string again;
+    for (int i = 0; i < 400 && again.empty(); ++i)
+    {
+        std::string const order = Tick(stale, f);
+        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
+            again = order;
+    }
+    CHECK(!again.empty());
+    (void)Tick(stale, f);
+    OrderRefused(stale, again, "unreachable: no path", &f);
+    CHECK(stale.note.find("the lead bot's walk to the party was refused") == std::string::npos);
+}
+
+// Issue #1031 (review): a summon refused `unreachable` is no far bring when the lead bot is the far one (the party stands together:
+// the lead bot may be the one on a disconnected floor, and a teleport of the party onto it recovers nothing), nor in a raid, nor
+// with the facts not at hand.
+static void TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f)};
+    stray.maxMemberYd = 52.0f;
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdpri", "unreachable: no path", &stray);
+    CHECK(r.farBringDue.empty());
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    Run q = Start(&p);
+    q.step = 1;
+    Facts raid = lone;
+    raid.raid.on = true;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &raid);
+    CHECK(q.farBringDue.empty());
+    Facts players = lone;
+    players.players.push_back(PlayerFact());
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &players);
+    CHECK(q.farBringDue.empty());
+    OrderRefused(q, "summon Rdmag", "unreachable: no path");
+    CHECK(q.farBringDue.empty());
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(q.farBringDue.count("Rdmag") == 1);
 }
 
 // ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
@@ -60052,6 +60108,7 @@ int main()
     TestRegroupSummonRefusedUnreachableIsBrought();
     TestGatherPauseNamesTheFarBotAndWhere();
     TestFarLeadWalksToTheParty();
+    TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
     TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
