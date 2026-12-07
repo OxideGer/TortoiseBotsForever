@@ -4,6 +4,8 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "MovementActions.h"
+#include "playerbot/strategy/values/AttackersValue.h"
+#include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/CastCancelLog.h"
 #include "BossTacticsActions.h"
 #include "playerbot/BossStandPolicy.h"
@@ -275,6 +277,8 @@ ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, 
         return decision;
     }
     uint32 const nowMs = WorldTimer::getMSTime();
+    if (ai::DryExitCacheNoneHeld(cache, nowMs))
+        return ai::RunnerChase::Stop;                       // no exit a moment ago (or its walk was refused): no search this tick
     if (ai::DryExitCacheUsable(cache, nowMs, bot->GetPositionX(), bot->GetPositionY()))
     {
         exitX = cache.x;
@@ -300,7 +304,7 @@ ai::RunnerChase ai::DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, 
     if (!ai::FindDryExitPoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), floorAt, damagingAt, visible,
             exitX, exitY, exitZ))
     {
-        ai::DryExitCacheDrop(cache);
+        ai::DryExitCacheHoldNone(cache, nowMs);
         return ai::RunnerChase::Stop;
     }
     ai::DryExitCacheSet(cache, exitX, exitY, exitZ, nowMs);
@@ -6828,4 +6832,21 @@ bool AvoidEliteAction::Execute(Event& event)
             return true;
     }
     return false;
+}
+
+// #947 (liquid r2/r3): a running unit the reach action would not chase (ai::RunnerChaseNow, the reach action's own read; it answers Stop:
+// a bot in the liquid itself is walked out by the reach action and keeps the target) is no pick, in the finish pick, the tank's own
+// pick, the tank assist and the DPS tournaments alike: the reach action stops the bot at the edge and drops the order, and the next pick
+// would take the same unit again, so a mob that hits the healer was never reached (and the tank built no threat on its other mobs). A bot
+// already in position (ranged in range and sight, melee in melee range and sight) is not vetoed: the reach action does not move it, and
+// it hits the unit across or at the edge of the pool. Terrain is read for a running unit only.
+bool ai::RunnerNotPicked(PlayerbotAI* ai, Player* bot, Unit* unit)
+{
+    if (!ai || !bot || !unit || !AttackersValue::IsRunningMob(unit))
+        return false;
+    bool const inLos = bot->IsWithinLOSInMap(unit, LINEOFSIGHT_ALL_CHECKS);
+    bool const inPosition = ai->IsRanged(bot)
+        ? ai::RangedApproachInPosition(bot->GetDistance(unit), ai->GetRange("spell"), inLos)
+        : (inLos && bot->IsWithinMeleeRange(unit));
+    return ai::RunnerPickVetoed(inPosition, ai::RunnerChaseNow(bot, unit));
 }

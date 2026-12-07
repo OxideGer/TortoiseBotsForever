@@ -148,14 +148,31 @@ namespace ai
         bool valid = false;
         float x = 0.0f, y = 0.0f, z = 0.0f;
         std::uint32_t setMs = 0;
+        bool none = false;                  // the last search found no exit, or the walk to it was refused: held for kDryExitNoneMs
+        std::uint32_t noneMs = 0;
     };
+    // That "none" is held about a second, so a bot in the liquid whose walk-out is refused (or has no exit) does not repeat the full ring
+    // search and its line-of-sight reads on every tick: it stops meanwhile, as the reach action does for any Stop.
+    constexpr std::uint32_t kDryExitNoneMs = 1000;
     inline void DryExitCacheDrop(DryExitCache& cache)
     {
         cache.valid = false;
+        cache.none = false;
+    }
+    inline void DryExitCacheHoldNone(DryExitCache& cache, std::uint32_t nowMs)
+    {
+        cache.valid = false;
+        cache.none = true;
+        cache.noneMs = nowMs;
+    }
+    inline bool DryExitCacheNoneHeld(DryExitCache const& cache, std::uint32_t nowMs)
+    {
+        return cache.none && nowMs - cache.noneMs < kDryExitNoneMs;
     }
     inline void DryExitCacheSet(DryExitCache& cache, float x, float y, float z, std::uint32_t nowMs)
     {
         cache.valid = true;
+        cache.none = false;
         cache.x = x;
         cache.y = y;
         cache.z = z;

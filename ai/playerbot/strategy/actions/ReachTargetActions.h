@@ -230,7 +230,7 @@ namespace ai
                             ai->TellDebug(GetMaster(), "Walking out of a damaging liquid", "debug move");
                             return true;
                         }
-                        ai::DryExitCacheDrop(dryExit);              // refused: search afresh next tick
+                        ai::DryExitCacheHoldNone(dryExit, WorldTimer::getMSTime());   // refused: no search for a second
                     }
                     if (decision != ai::RunnerChase::Chase)
                     {

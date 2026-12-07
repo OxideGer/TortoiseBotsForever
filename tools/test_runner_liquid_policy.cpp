@@ -115,6 +115,18 @@ int main()
         CHECK(ai::DryExitCacheUsable(cache, 4294967295u, 15, 0) == false);      // clock wrapped: aged out, never a stale hit
         ai::DryExitCacheDrop(cache);                                            // refused or dry
         CHECK(!ai::DryExitCacheUsable(cache, 1000, 20, 0));
+        // A refused walk-out, or a search that found none, is held a second: no search on those ticks, then a fresh one.
+        CHECK(!ai::DryExitCacheNoneHeld(cache, 1000));
+        ai::DryExitCacheHoldNone(cache, 2000);
+        CHECK(ai::DryExitCacheNoneHeld(cache, 2000));
+        CHECK(ai::DryExitCacheNoneHeld(cache, 2999));
+        CHECK(!ai::DryExitCacheNoneHeld(cache, 3000));
+        CHECK(!ai::DryExitCacheUsable(cache, 2500, 20, 0));                       // none held is no exit point
+        ai::DryExitCacheDrop(cache);                                              // the bot is dry again: forgotten
+        CHECK(!ai::DryExitCacheNoneHeld(cache, 2500));
+        ai::DryExitCacheHoldNone(cache, 2000);
+        ai::DryExitCacheSet(cache, 10, 0, 0, 2100);                               // a later search found one: it replaces the none
+        CHECK(!ai::DryExitCacheNoneHeld(cache, 2200) && ai::DryExitCacheUsable(cache, 2200, 20, 0));
     }
     std::cout << "  [PASS] a dry exit point is found around a bot in the liquid (3 yd band, line of sight) and kept while it stays wet\n";
 
@@ -126,6 +138,26 @@ int main()
     CHECK(!ai::RunnerPickVetoed(true, RunnerChase::Stop));                      // in position from dry ground: picked
     CHECK(ai::RunnerPickVetoed(false, DecideRunnerChase(true, 0, 0, 0, 20, 0, 0, Pool)));   // out of reach across the same pool: not picked
     CHECK(!ai::RunnerPickVetoed(false, DecideRunnerChase(true, 20, 0, 0, 25, 0, 0, Pool)));  // the bot itself in the pool: keeps it, walks out
+    // The tank's own pick (TankTargetValue FindTankTargetSmartStrategy::CheckAttacker): candidates are visited in turn, a vetoed runner is
+    // skipped, so with a runner in the pool and another mob on the party the tank takes the mob (it does not loop on the runner).
+    {
+        struct Cand { float x; bool runner; int id; };
+        Cand const cands[] = {{20, true, 1}, {5, false, 2}};                      // the runner in the pool, a mob on the party
+        auto const pick = [&](bool filter) {
+            int result = 0;
+            for (Cand const& c : cands)
+            {
+                RunnerChase const d = DecideRunnerChase(c.runner, 0, 0, 0, c.x, 0, 0, Pool);
+                if (filter && ai::RunnerPickVetoed(false, d))
+                    continue;
+                if (!result)
+                    result = c.id;                                                  // the first candidate wins here: the runner, unfiltered
+            }
+            return result;
+        };
+        CHECK(pick(false) == 1);
+        CHECK(pick(true) == 2);
+    }
     std::cout << "  [PASS] a Stop runner is no pick unless the bot is in position; a bot in the liquid keeps its target to walk out\n";
 
     // The liquid is read by the status BITS: IN_WATER or UNDER_WATER with OCEAN_FLOOR ORed in (a bot on a damaging pool's floor) is

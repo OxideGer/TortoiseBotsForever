@@ -59,6 +59,8 @@ namespace ai
     // A target that is not a runner is not even read.
     // The decision alone (no exit point search): a runner a normal pick should skip is one this does not answer Chase for.
     RunnerChase RunnerChaseNow(Player* bot, Unit* target);
+    // No pick for a runner the reach action would stop at the liquid's edge (see MovementActions.cpp).
+    bool RunnerNotPicked(PlayerbotAI* ai, Player* bot, Unit* unit);
     RunnerChase DecideRunnerChaseAt(Player* bot, Unit* target, bool runner, float& exitX, float& exitY, float& exitZ, DryExitCache& cache);
 
     class MovementAction : public Action

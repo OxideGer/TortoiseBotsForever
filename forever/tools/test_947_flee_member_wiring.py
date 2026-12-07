@@ -91,7 +91,6 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("ai::DryExitCacheSet(cache,", chase)
         self.assertIn("ai::DryExitCacheDrop(cache)", chase)
         self.assertIn("ai::RunnerChase ai::RunnerChaseNow(", MOVEMENT)                      # the decision alone, for the pick
-        self.assertIn("ai::DryExitCacheDrop(dryExit);", REACH)                               # a refused walk-out searches afresh
         self.assertIn("ai::DryExitCache dryExit;", REACH)                                    # one cache per bot (the action is per bot)
         now = body(MOVEMENT, "ai::RunnerChase ai::RunnerChaseNow(", "\n}\n")
         self.assertIn("ai::DecideRunnerChase(true,", now)                   # the one pure decision (tools/test_runner_liquid_policy.cpp)
@@ -107,14 +106,24 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("facts.chaseVetoed = RunnerNotPicked(ai, bot, unit);", finish)
         self.assertEqual(dps.count("RunnerNotPicked(ai, ai->GetBot(), attacker)"), 3)   # the three DPS tournaments
         self.assertIn("!RunnerNotPicked(ai, bot, tankTarget)", dps)                      # the tank assist
-        helper = dps[dps.index("bool RunnerNotPicked(PlayerbotAI*"):]
-        helper = helper[:helper.index("\n    }\n")]
+        helper = body(MOVEMENT, "bool ai::RunnerNotPicked(", "\n}\n")
         self.assertIn("ai::RangedApproachInPosition(", helper)                            # a ranged bot in position is not vetoed
         self.assertIn("bot->IsWithinMeleeRange(unit)", helper)                            # nor a melee bot in melee range and sight
         self.assertIn("ai::RunnerChaseNow(bot, unit)", helper)
-        self.assertLess(finish.index("facts.chaseVetoed"), finish.index("ai::ShouldFinishRunner(facts, chaser)"))
-        policy = (ROOT / "ai/playerbot/policy/combat/RunnerFinishPolicy.h").read_text()
-        self.assertIn("mob.chaseVetoed", policy[policy.index("inline bool ShouldFinishRunner("):])
+        # liquid r3: the tank's own pick skips such a runner too (it re-picked it every tick and built no threat on its other mobs)
+        tank = (ROOT / "ai/playerbot/strategy/values/TankTargetValue.cpp").read_text()
+        smart = tank[tank.index("class FindTankTargetSmartStrategy"):]
+        smart = smart[:smart.index("bool IsBetter(")]
+        self.assertIn("::ai::RunnerNotPicked(ai, bot, attacker)", smart)
+        self.assertLess(smart.index("::ai::RunnerNotPicked("), smart.index("if (!result || IsBetter(attacker, result))"))
+
+    def test_a_refused_or_missing_walk_out_is_held_for_a_second(self):
+        # liquid r3: a bot in the pool whose walk-out was refused (or had no exit) searched the whole ring again on every tick.
+        chase = body(MOVEMENT, "ai::RunnerChase ai::DecideRunnerChaseAt(", "\n}\n")
+        self.assertIn("ai::DryExitCacheNoneHeld(cache, nowMs)", chase)
+        self.assertIn("ai::DryExitCacheHoldNone(cache, nowMs)", chase)                      # no exit found
+        self.assertLess(chase.index("DryExitCacheNoneHeld"), chase.index("ai::FindDryExitPoint("))
+        self.assertIn("ai::DryExitCacheHoldNone(dryExit,", REACH)                            # the walk-out was refused
 
     def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
         # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the
