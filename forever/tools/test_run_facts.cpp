@@ -1460,6 +1460,25 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (old.note.find("not waiting for units that walk no patrol") == std::string::npos)
             failures.push_back("#942 r2: the unfilled read must judge the patroller static (the b96b006d8 symptom): " + old.note);
     }
+    // 1b. #1016: the read's nearest unit left (the away-patrol re-pull's unit) gets the stand's sight too, by its distance from the lead bot.
+    world = {{9, Seen{true, false}}, {77, Seen{false, false}}};
+    {
+        Facts f = pullFacts(60.0f, false);
+        f.packNearestLeft.guid = 77;
+        f.packNearestLeft.entry = 14750;
+        f.packNearestLeft.x = f.leadX + 15.0f;
+        f.packNearestLeft.y = f.leadY;
+        f.packNearestLeft.z = f.leadZ;
+        fx::FillStandPullUnits(f, read);
+        Facts far = pullFacts(60.0f, false);
+        far.packNearestLeft.guid = 77;
+        far.packNearestLeft.x = far.leadX + 60.0f;
+        far.packNearestLeft.y = far.leadY;
+        far.packNearestLeft.z = far.leadZ;
+        fx::FillStandPullUnits(far, read);
+        if (!f.packNearestLeft.losStandKnown || f.packNearestLeft.losStand || f.packNearestLeft.losLead || far.packNearestLeft.losStandKnown)
+            failures.push_back("#1016: the nearest unit left must be asked for the stand's sight within the shot only (and no tank sight)");
+    }
     // 2. A static unit in shot with sight: fires at once (the unfilled read names it static first).
     world = {{9, Seen{false, true}}};
     {

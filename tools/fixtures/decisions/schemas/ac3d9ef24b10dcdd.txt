@@ -736,6 +736,7 @@ struct Run
   standHoldWalkOrder: std::string
   standHoldWalkWhy: std::string
   standHoldSentWalk: std::string
+  standHoldGen: std::uint32_t
   standNoLosStep: std::size_t
   standNoLosSeen: std::unordered_set<std::uint64_t>
   standPullOwn: std::unordered_set<std::uint64_t>

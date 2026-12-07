@@ -126,6 +126,7 @@ struct Order
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
+    uint32 standHoldToken = 0;  // come: the run's stand-pull tank walk back (DungeonRun::StandHoldWalkToken); 0 = any other come
 };
 
 struct BotRec
@@ -804,6 +805,14 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             NoteRunHold(bot, ai, o);
         return stayed ? "ok" : "fail:stay";
     }
+    if (o.verb == "come" && o.standHoldToken)
+    {
+        // #1016: the run's stand-pull tank walk back runs only while its hold is still the run's live one (released, cleared, a new step or a
+        // newer walk of the hold since it was queued: dropped, so a delayed `come` never resets the tank after the run let go of the stand).
+        run::RunRec* const holdRec = RunOf(bot);
+        if (!holdRec || holdRec->leader != bot->GetGUID() || !DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken))
+            return "fail:cancelled";
+    }
     if (o.verb == "come")
     {
         // The stay position is the spot (PullActions.cpp:128-133 writes it the same way); the stay strategy's own trigger
@@ -821,8 +830,25 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             if (Pet* pet = bot->GetPet())
                 pet->AttackStop();
         }
+        // The stand hold's walk back (#1016) keeps the tank's pull handoff across the reset: PullEndAction handed the mob to the tank's rotation as
+        // its current target, attack target and selection, and the reset clears all three (the tank then has to reacquire the pack in the fight).
+        bool const keepHandoff = come.reset && o.standHoldToken && bot->IsInCombat();
+        Unit* handoffTarget = nullptr;
+        ObjectGuid handoffAttack, handoffSelection;
+        if (keepHandoff)
+        {
+            handoffTarget = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+            handoffAttack = ai->GetAiObjectContext()->GetValue<ObjectGuid>("attack target")->Get();
+            handoffSelection = bot->GetTarget();
+        }
         if (come.reset)
             ai->Reset();
+        if (keepHandoff && handoffTarget && handoffTarget->IsAlive() && bot->IsValidAttackTarget(handoffTarget))
+        {
+            ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(handoffTarget);
+            ai->GetAiObjectContext()->GetValue<ObjectGuid>("attack target")->Set(handoffAttack);
+            bot->SetSelection(handoffSelection);
+        }
         ai::PositionMap& positions = ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
         ai::PositionEntry stay = positions["stay"];
         stay.Set(o.x, o.y, o.z, o.map);
@@ -2071,6 +2097,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.disengage = spec.disengage;
     order.placed = spec.placed;
     order.passiveToken = spec.passiveToken;
+    order.standHoldToken = spec.standHoldToken;
     Player* commander = CommanderOf(bot);
     order.owner = (commander && !spec.fromRun) ? commander->GetGUID() : bot->GetGUID();
     bool const queued = Enqueue(bot, std::move(order), code, detail, seq);

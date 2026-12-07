@@ -3344,6 +3344,9 @@ struct Run
     std::string standHoldWalkOrder;
     std::string standHoldWalkWhy;
     std::string standHoldSentWalk; // the walk back the stand hold last sent: its refusal releases the hold (OrderRefused)
+    // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
+    // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
+    std::uint32_t standHoldGen = 0;
     // #1016: the stand-pull row's pull units the run told the party about once (no line of sight from the stand), per step: after
     // the pause and a resume the pull goes out as before (StandPullNoLosCheck).
     std::size_t standNoLosStep = static_cast<std::size_t>(-1);
@@ -14519,6 +14522,19 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldSentWalk.clear();
 }
 
+// The token the host's queued walk back carries (TbRunOrders.cpp DoWalk): the hold's generation and the number of the walk. The host drops a
+// queued walk at execution when its hold was released or cleared, the step moved on, or a newer walk of the hold went out (one outstanding
+// walk per hold), so a delayed `come` never resets the tank after the run let go of the stand.
+inline std::uint32_t StandHoldWalkToken(const Run& r)
+{
+    return (r.standHoldGen << 4) | std::min<std::uint32_t>(r.standHoldWalkCount, 15u);
+}
+
+inline bool StandHoldWalkLive(const Run& r, std::uint32_t token)
+{
+    return token != 0 && StandTankHoldKeeps(r) && token == StandHoldWalkToken(r);
+}
+
 inline std::string StandHoldPoint(float x, float y, float z)
 {
     return Num(x) + " " + Num(y) + " " + Num(z);
@@ -14538,6 +14554,7 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
         return; // a re-pull of the same fight
     ClearStandTankHold(r);
     r.standHoldStep = r.step;
+    ++r.standHoldGen;
     Run::EventNote event;
     event.name = "stand-pull-order";
     event.why = "stand pull: the pullback goes out with the tank at " + StandHoldPoint(f.leadX, f.leadY, f.leadZ) + ", " +
@@ -22269,6 +22286,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     u.attackable = true;
     auto const before = r.pulls;
     PullUnit(r, f, u, *order, nullptr, false, dt);
+    if (r.state != State::Running)
+        return true; // the pull paused the run (the stand cannot see the unit, #1016): its line is the note
     if (r.pulls != before)
     {
         r.residuePullGuid = u.guid;

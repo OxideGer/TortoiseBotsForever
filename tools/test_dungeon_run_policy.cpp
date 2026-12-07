@@ -40475,6 +40475,55 @@ static void TestStandPullTankWalkRefusedReleasesTheHold()
     CHECK(r.standHoldWalkCount == 1 && r.state == State::Running);
 }
 
+// #1016 round 6 (adversarial review), MEDIUM: the host queues the walk and may run it later. The walk carries the hold's token
+// (StandHoldWalkToken): live while the hold is the run's, dropped once the hold is released, cleared or re-armed, or a newer walk of the hold
+// went out (one outstanding walk per hold). Fail-before: no token, a delayed walk reset the tank after the run let go of the stand.
+static void TestStandPullQueuedWalkIsDroppedWhenTheHoldIsGone()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    CHECK(!StandHoldWalkLive(r, StandHoldWalkToken(r)));  // nothing sent yet
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8");
+    std::uint32_t const first = StandHoldWalkToken(r);
+    CHECK(first != 0 && StandHoldWalkLive(r, first) && r.standHoldSentWalk == "walk Tanky -12250.0 -1497.5 132.8");
+    // A stalled tank is walked again: the first walk (still queued) is superseded, only the newest is live.
+    for (int i = 0; i < 4; ++i)
+        CHECK(Tick(r, fight).empty());
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8");
+    std::uint32_t const second = StandHoldWalkToken(r);
+    CHECK(second != first && !StandHoldWalkLive(r, first) && StandHoldWalkLive(r, second));
+    // The release (the tank is hurt): the queued walk is dropped.
+    Facts hurt = fight;
+    hurt.members[0].healthPct = 30;
+    Tick(r, hurt);
+    CHECK(r.standHoldReleased && !StandHoldWalkLive(r, second));
+    // The fight over (the hold cleared), a paused run and a new hold: never the old walk.
+    Run over = Start(&plan, 1);
+    CHECK(Tick(over, calm) == "pullback 9");
+    CHECK(Tick(over, fight) == "walk Tanky -12250.0 -1497.5 132.8");
+    std::uint32_t const tok = StandHoldWalkToken(over);
+    CHECK(StandHoldWalkLive(over, tok));
+    Pause(over, "paused");
+    CHECK(!StandHoldWalkLive(over, tok));
+    over.state = State::Running;
+    CHECK(StandHoldWalkLive(over, tok)); // the hold itself stands: only the paused run is not live
+    Facts after = calm;
+    after.standPullLeash = true;
+    StandTankHoldTick(over, after, kTickMs);
+    CHECK(!StandHoldWalkLive(over, tok) && over.standHoldStep == static_cast<std::size_t>(-1));
+    std::uint32_t const gen = over.standHoldGen;
+    // A token of another generation is never live (a re-armed hold numbers its walks from its own generation).
+    CHECK((tok >> 4) == gen && (StandHoldWalkToken(over) >> 4) == gen);
+    ++over.standHoldGen;
+    CHECK(StandHoldWalkToken(over) != tok);
+}
+
 // #1016 round 4 (adversarial review), MEDIUM: every walk is an ordinary `come` (a reset of the tank's AI and targets). A tank that is making
 // way back to the stand (nearer by kStandHoldProgressYd since the last walk) is not walked again every kRunWalkStallMs; a stalled one is.
 // Fail-before (834f86f76): a second walk after 5 s whatever the tank's progress.
@@ -40677,6 +40726,43 @@ static Facts DmeSeq8Facts(bool ownAlive)
     if (ownAlive)
         f.standPullOwnAlive = {0x30};
     return f;
+}
+
+// #1016 round 6 (adversarial review), MEDIUM: the away-patrol re-pull (StandPullAwayWait pulling the nearest unit left, after its bounded wait)
+// goes through the same sight check from the stand: an in-range patrol behind a wall is paused on, not pulled from a tank that would walk off.
+// Fail-before: the re-pull went out ("pullback 68") whatever the stand saw.
+static void TestStandPullAwayRepullHonoursTheSightPause()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    std::string order;
+    std::uint32_t ms = 0;
+    while (order.empty() && r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs)
+    {
+        Facts f = DmeSeq22Facts(true);
+        f.standPullLosPause = true;
+        f.packNearestLeft.losStandKnown = true; // the glue asked: the stand cannot see it
+        f.packNearestLeft.losStand = false;
+        ScopeStandPullFacts(r, f);
+        order = Tick(r, f);
+        ms += kTickMs;
+    }
+    CHECK(order.empty() && r.state == State::Paused && r.step == 1);
+    CHECK(r.note.find("has no line of sight to 11464") != std::string::npos);
+    CHECK(CountEvents(r, "stand-pull-no-los") == 1);
+    // Sight from the stand: the re-pull goes out as before.
+    Run seen = Start(&plan, 1);
+    std::string pulled;
+    for (std::uint32_t t = 0; pulled.empty() && seen.step == 1 && seen.state == State::Running && t < kStandPullWaitMs; t += kTickMs)
+    {
+        Facts f = DmeSeq22Facts(true);
+        f.standPullLosPause = true;
+        f.packNearestLeft.losStandKnown = true;
+        f.packNearestLeft.losStand = true;
+        ScopeStandPullFacts(seen, f);
+        pulled = Tick(seen, f);
+    }
+    CHECK(pulled == "pullback 68" && CountEvents(seen, "stand-pull-no-los") == 0);
 }
 
 static void TestStandPullOwnFormationAliveFarNeverClears()
@@ -60548,6 +60634,8 @@ int main()
     TestStandPullTankWalkKeepsTheRestOfTheTick();
     TestStandPullTankHoldSurvivesTheHostLift();
     TestStandPullTankWalkWaitsForTheParty();
+    TestStandPullQueuedWalkIsDroppedWhenTheHoldIsGone();
+    TestStandPullAwayRepullHonoursTheSightPause();
     TestStandPullTankWalkWaitsForTheJoinWindow();
     TestStandPullTankWalkRefusedReleasesTheHold();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();

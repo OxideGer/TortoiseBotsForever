@@ -615,7 +615,7 @@ stand (one walk, sent again after 5 s only while the tank is still more than 8 y
 (the rule that lifts a run hold while a mob is on a party member does not apply to it). The hold ends with the fight, and is released earlier, once, when the
 tank is under 50% health, when a healer is hit while more than 30 yd from the tank, when any other member has had attackers for 3 s in a row or drops under 50% health
 (the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's).
-While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
+While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. It keeps the tank's pull handoff (its current target, attack target and selection survive the reset the walk makes), and the host drops a queued walk at execution when the hold was released, the step moved on or a newer walk of the hold went out. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
 
 The opening is logged whatever the key says: `stand-pull-order` when the pullback goes out (where the tank stands and its distance from the stand) and
@@ -632,7 +632,7 @@ A stand-pull row whose stand cannot see the pull's unit pauses instead of the ta
 When the pullback of a stand-pull row is about to go out, the tank stands within 8 yd of the stand, the unit is within the tank's shot and the game's line-of-sight check from the
 stand's point (at eye height) to the unit says no, the tank would walk off the stand to get a line of sight. The run says `stand <point> has no line of sight to <unit>` once for that unit and
 step (a `stand-pull-no-los` event), and with the key at `1` it pauses with that line: pull the unit from the stand, then `.bot run resume` (the pull then goes out as it did
-before, without a second pause), or `.bot run skip`. With the key at `0` (the default) the line is still logged and the pull goes out at once. The gate's own pick (a unit the tank sees from up to 8 yd off the stand) is judged the same way, from the stand's point. A unit past the tank's shot is not
+before, without a second pause), or `.bot run skip`. With the key at `0` (the default) the line is still logged and the pull goes out at once. The gate's own pick (a unit the tank sees from up to 8 yd off the stand) is judged the same way, from the stand's point. The away-patrol re-pull (after the bounded wait the row pulls the nearest unit left where it walks) is judged the same way. A unit past the tank's shot is not
 judged (the range, not the sight, walks the tank), nor is a hop or body pull, or a row without the stand-pull flag.
 </details>
 

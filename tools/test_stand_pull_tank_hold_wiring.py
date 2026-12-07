@@ -10,6 +10,7 @@ CONF_DIST = (ROOT / "forever/conf/aiplayerbot.conf.dist").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
 FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
 
 
@@ -65,6 +66,30 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         fn = body(POLICY, "inline bool StandTankHoldKeeps(const Run& r)")
         for part in ("State::Running", "r.standHoldKeeps", "!r.standHoldReleased", "r.standHoldStep == r.step"):
             self.assertIn(part, fn)
+
+    def test_the_walk_back_carries_the_holds_token_and_keeps_the_pull_handoff(self):
+        # the walk the stand hold sent is tagged in DoWalk with the hold's token ...
+        walk = body(RUN_ORDERS, "OrderAnswer DoWalk(")
+        self.assertIn("order == ctx.runRec->run.standHoldSentWalk", walk)
+        self.assertIn("batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);", walk)
+        # ... and the host drops it at execution when the hold is no longer the run's live one, before it resets anything
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", run)
+        self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
+        self.assertLess(run.index("DungeonRun::StandHoldWalkLive("), run.index("ai->Reset();"))
+        # the reset keeps the tank's pull handoff (current target, attack target, selection) for that walk only
+        self.assertIn("keepHandoff = come.reset && o.standHoldToken && bot->IsInCombat()", run)
+        self.assertLess(run.index("handoffTarget = "), run.index("ai->Reset();"))
+        self.assertLess(run.index("ai->Reset();"), run.index("->Set(handoffTarget)"))
+        self.assertIn("bot->SetSelection(handoffSelection)", run)
+        self.assertIn("order.standHoldToken = spec.standHoldToken;", ORDERS)
+
+    def test_the_nearest_left_unit_is_asked_for_the_stands_sight_too(self):
+        fn = body(FACTS_PURE, "inline std::size_t FillStandPullUnits(")
+        self.assertIn("asks.push_back(nearestLeft);", fn)
+        # only the stand's sight is written for it: its patrol read and the tank's sight stay as the step read left them
+        self.assertIn("if (!left)\n            u.losLead", fn)
+        self.assertIn("if (!left)\n            u.patrols", fn)
 
 
 if __name__ == "__main__":
