@@ -148,9 +148,9 @@ float ThreatMultiplier::GetValue(Action* action)
     if (sPlayerbotAIConfig.dungeonRunThreatResetWindow)
     {
         Unit* const resetTarget = AI_VALUE(Unit*, "current target");
-        if (!ThreatCapExempt(dynamic_cast<CastHealingSpellAction*>(action) != nullptr,
-                             dynamic_cast<CurePartyMemberAction*>(action) != nullptr,
-                             sPlayerbotAIConfig.dungeonRunCureIgnoresThreat, PlayerbotAI::IsHeal(bot)) &&
+        bool const resetCure = dynamic_cast<CurePartyMemberAction*>(action) != nullptr;
+        if (!ThreatCapExempt(dynamic_cast<CastHealingSpellAction*>(action) != nullptr, resetCure,
+                             sPlayerbotAIConfig.dungeonRunCureIgnoresThreat, resetCure && PlayerbotAI::IsHeal(bot)) &&
             (AutoAttackAction(action) || action->GetThreatType() != ActionThreatType::ACTION_THREAT_NONE) &&
             (!action->GetTarget() || action->GetTarget() == resetTarget) &&
             ThreatResetHolds(ai, bot, resetTarget))
