@@ -3120,6 +3120,15 @@ struct Run
     // owed once it is over (the WaitClear step walks it before it counts again).
     std::uint64_t guardChaseGuid = 0;
     bool guardChaseBack = false;
+    // Where the lead bot stood when the first chase of a series went out (the walk back ends there, not at the spot's
+    // centre, which may stand by guards still alive at their spawns), and the wait's own elapsed time kept across the
+    // walk back (WalkTo's phases must not start the wait's timeout over): the Wait phase's ms when the walk began, and
+    // the run clock then. guardWaitSaved: those two hold a wait to restore.
+    bool guardChaseFromKnown = false;
+    float guardChaseFromX = 0.0f, guardChaseFromY = 0.0f, guardChaseFromZ = 0.0f;
+    bool guardWaitSaved = false;
+    std::uint32_t guardWaitMs = 0;
+    std::uint64_t guardWaitAtMs = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -5237,6 +5246,10 @@ inline void ResetStep(Run& r)
     r.fleeOrderOut = false;
     r.guardChaseGuid = 0;
     r.guardChaseBack = false;
+    r.guardChaseFromKnown = false;
+    r.guardWaitSaved = false;
+    r.guardWaitMs = 0;
+    r.guardWaitAtMs = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -30151,9 +30164,13 @@ inline bool WaitGuardUnit(const Run& r, const Facts& f, std::uint64_t guid)
     const PlanStep* const s = Current(r);
     if (!s || s->kind != PlanStepKind::WaitClear || !guid)
         return false;
+    // The same exclusions as WaitClearSpawnHolds: a spawn the run gave up on (unreachable, or left for the step by its
+    // re-pulls) gets no chase either, and neither does a dead, friendly or unattackable one.
+    if (r.unreachable.count(guid) || r.residueOutOfReach.count(guid))
+        return false;
     for (const PackSpawnFact& w : f.waitClearSpawns)
         if (w.guid == guid)
-            return true;
+            return w.alive && w.hostile && w.attackable;
     return false;
 }
 
@@ -30279,16 +30296,6 @@ inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid)
     return false;
 }
 
-// Whether a live, unpulled pack stands within its aggro reach plus kLiveHostileMarginYd of the runner: chasing it
-// would walk the party into that pack (the skip guard's read, Facts::fleeReach). The runner itself, the pack this
-// fight pulled (Run::joinerPack) and the units already engaged are this fight's, not another pack's. The rule itself
-// is ai::RunnerBesidePack's, the one the bots' own chase reads (DpsTargetValue.cpp).
-inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
-{
-    auto const pulled = [&r, &f](std::uint64_t guid) { return FightPackPulled(r, f, guid); };
-    return ai::RunnerBesidePack(u.guid, u.x, u.y, u.z, f.fleeReach, pulled, kLiveHostileMarginYd);
-}
-
 // Whether a live, unpulled pack of `reach` stands within its aggro reach of the point (toX, toY, toZ) or of the
 // straight line from (fromX, fromY, fromZ) to it: ai::RunnerBesidePack (the flee chase's rule) over the caller's own
 // read, sampled every kLiveHostileMarginYd along the line. The units this fight pulled are its own, not another
@@ -30308,6 +30315,21 @@ inline bool PackOnTheWay(const Run& r, const Facts& f, const std::vector<StandPa
             return true;
     }
     return false;
+}
+
+// Whether a live, unpulled pack stands within its aggro reach plus kLiveHostileMarginYd of the runner: chasing it
+// would walk the party into that pack (the skip guard's read, Facts::fleeReach). The runner itself, the pack this
+// fight pulled (Run::joinerPack) and the units already engaged are this fight's, not another pack's. The rule itself
+// is ai::RunnerBesidePack's, the one the bots' own chase reads (DpsTargetValue.cpp).
+inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
+{
+    auto const pulled = [&r, &f](std::uint64_t guid) { return FightPackPulled(r, f, guid); };
+    if (ai::RunnerBesidePack(u.guid, u.x, u.y, u.z, f.fleeReach, pulled, kLiveHostileMarginYd))
+        return true;
+    // #946: a wait guard's chase goes up to kGuardChaseMaxYd: a live unpulled pack beside the way from the lead bot to the
+    // runner stops it as well, not only one beside the runner.
+    return WaitGuardUnit(r, f, u.guid) &&
+        PackOnTheWay(r, f, f.fleeReach, f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
 }
 
 // Whether the glue's own read proves the chased unit dead (Run::fleeRoundGuid): the chase's round is a killed one
@@ -30336,6 +30358,18 @@ inline void SettleFleeRound(Run& r, const Facts& f)
     else
         ++r.fruitlessFights;
     r.fleeRoundGuid = 0;
+}
+
+// #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
+inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
+{
+    r.guardChaseGuid = guid;
+    if (r.guardChaseFromKnown)
+        return;
+    r.guardChaseFromKnown = true;
+    r.guardChaseFromX = f.leadX;
+    r.guardChaseFromY = f.leadY;
+    r.guardChaseFromZ = f.leadZ;
 }
 
 // #946: a chase of a wait_clear guard (Run::guardChaseGuid) that is over this tick (no runner, or another one): the guard
@@ -30420,7 +30454,7 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
     r.fleeChaseGuid = u->guid;
     r.fleeOrderOut = true;
     if (WaitGuardUnit(r, f, u->guid))
-        r.guardChaseGuid = u->guid;
+        GuardChaseStarts(r, f, u->guid);
     r.note = "chasing " + std::to_string(u->entry) + ": it is running at " +
         std::to_string(u->health * 100u / u->maxHealth) + "%";
     order = "attack " + std::to_string(u->guid);
@@ -33084,7 +33118,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fleeChaseGuid = flee->guid;
                 r.fleeOrderOut = true;
                 if (WaitGuardUnit(r, f, flee->guid))
-                    r.guardChaseGuid = flee->guid;
+                    GuardChaseStarts(r, f, flee->guid);
                 r.note = "fighting: finish " + std::to_string(flee->entry) + " first, it is running at " +
                     std::to_string(flee->health * 100u / flee->maxHealth) + "%";
                 order = "attack " + std::to_string(flee->guid);
@@ -33875,16 +33909,33 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // #946: after a chase of its guard (GuardChaseOver) the party walks back to the wait's spot before it counts.
             if (r.guardChaseBack && !f.anyInCombat)
             {
-                if (!WalkTo(r, f, s->x, s->y, s->z, false, dt, order))
+                // The wait's own clock is kept across the walk (WalkTo's phases start phaseMs over): the timeout of a
+                // guard that keeps running and coming back still comes.
+                if (!r.guardWaitSaved)
+                {
+                    r.guardWaitSaved = true;
+                    r.guardWaitMs = r.phase == Phase::Wait ? r.phaseMs : 0;
+                    r.guardWaitAtMs = r.runMs;
+                }
+                float const bx = r.guardChaseFromKnown ? r.guardChaseFromX : s->x;
+                float const by = r.guardChaseFromKnown ? r.guardChaseFromY : s->y;
+                float const bz = r.guardChaseFromKnown ? r.guardChaseFromZ : s->z;
+                if (!WalkTo(r, f, bx, by, bz, false, dt, order))
                 {
                     if (r.state == State::Running)
-                        r.note = "back to the wait spot after chasing its guard";
+                        r.note = "back to where the wait stood before chasing its guard";
                     break;
                 }
                 r.guardChaseBack = false;
+                r.guardChaseFromKnown = false;
             }
             if (r.phase != Phase::Wait)
+            {
                 EnterPhase(r, Phase::Wait);
+                if (r.guardWaitSaved)
+                    r.phaseMs = r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs);
+            }
+            r.guardWaitSaved = false;
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             if (nearCount == 0 && spawnLeft == 0)
