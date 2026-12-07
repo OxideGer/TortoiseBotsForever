@@ -5314,6 +5314,7 @@ inline void ResetStep(Run& r)
     r.eatWaitMs = 0;
     r.restRowMs = 0;
     r.fullRestCapShort = false;
+    r.wipeFullRestKeepStep = static_cast<std::size_t>(-1); // a step entered again (a skip, a resume that used it) keeps no full-rest owed from a cap pause
     r.restForEating = false;
     r.restForPullMana = false;
     r.pullManaHoldMs = 0;

@@ -2013,6 +2013,32 @@ static void TestRestEndNote()
         CHECK(r.step == 1);
         CHECK(r.note == "rest cap, the party still short (party at 92 % health, 82 % healer mana, 62 % mana)");
     }
+    // A skip of the paused row drops the full-rest requirement the cap pause was holding for its resume: a later, unrelated
+    // resume that lands on the same step index (a wipe return) must not give the flag back.
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        r.wipeFullRestDue = true;
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, kRestCapMs);
+        CHECK(r.state == State::Paused);
+        CHECK(r.wipeFullRestKeepStep == 0);
+        CHECK(Skip(r));
+        CHECK(r.wipeFullRestKeepStep == static_cast<std::size_t>(-1));
+        r.wipeFullRestDue = false;
+        r.step = 0;                              // a later wipe return lands on the same step index
+        r.state = State::Paused;
+        CHECK(Resume(r));
+        CHECK(!r.wipeFullRestDue);
+    }
     // A player hold that spends the cap tick (a dead player the run waits for) does not lose the outcome: when the hold clears
     // with the bots still under the ordinary lines, the row does not walk them on depleted (it pauses, or rests again).
     {
