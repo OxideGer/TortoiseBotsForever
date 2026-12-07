@@ -23219,9 +23219,19 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     {
         // An active straggler try goes on (the tank walks off the stand to the patrol's loop point, so the distance says
         // nothing): it is served by the gate below, never cut by the approach (#1028).
+        // An own formation alive out of sight whose wait is ending (the cap tick returned 'waiting'; a lap wait past 600 s
+        // ends exactly there): the pull of its known unit, or the no-walk / never-in-shot pause, is StandPullAwayWait's to
+        // give on this tick, never an approach walk toward the live patrol. Asked of a copy of the run (no side effects).
+        bool awayDue = false;
+        if (!r.stragglerGuid && r.standPullMs >= StandPullCapMs(r) && !f.standPullOwnAlive.empty())
+        {
+            Run probe = r;
+            std::string probeOrder;
+            awayDue = StandPullAwayWait(probe, f, 0, &probeOrder);
+        }
         if (r.stragglerGuid)
             unseenAtStand = true;
-        else if (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue)
+        else if (r.standPullMs < StandPullCapMs(r) || noWalkCeilingDue || awayDue)
             if (const PlanStep* st = StandPullStand(r, s))
                 unseenAtStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= kHoldReturnYd;
     }

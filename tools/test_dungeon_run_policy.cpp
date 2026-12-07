@@ -39515,6 +39515,40 @@ static void TestLongLapReviewCases()
         CHECK(order == "pullback 9" && r.state == State::Running);
         CHECK(ms <= kStandPullWaitMs + kTickMs);
     }
+    // (d) The pack's point UNSEEN and its own formation alive out of sight (known unit's lap 700 s: wait 850 s, the gate's ceiling
+    // is that wait): the tick after the wait ends gives the pull of the known unit (key on), or the no-walk pause, never an
+    // approach walk toward the live patrol.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan p2 = PatrolPullPlan();
+        if (k)
+            p2.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&p2, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.seen = false;
+        f.standPullPlainFallback = true;
+        f.packClearRepulls = 3;
+        f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        f.packNearestLeft.x = -12236.3f;
+        f.packNearestLeft.y = -1487.0f;
+        f.packNearestLeft.cycleMs = 700000;
+        f.standPullOwnAlive = {100};
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < 2 * kStandPullWaitMs)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(ms >= 850000 && ms <= 850000 + 2 * kTickMs);
+        CHECK(r.step == 1);
+        if (k)
+            CHECK(order.empty() && r.state == State::Paused && r.note.find("cannot be shot from the stand") != std::string::npos);
+        else
+            CHECK(order == "pullback 68" && r.state == State::Running);
+    }
     // (c) The long-lap straggler try on an UNSEEN pack point: served across the ceiling, no approach movement.
     {
         Run r = Start(&plan, 1);
