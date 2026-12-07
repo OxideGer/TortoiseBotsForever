@@ -950,7 +950,8 @@ constexpr std::uint32_t kGuardWaitMs = 4000;      // ... once mobs were hitting 
 constexpr std::uint32_t kGuardHealerWaitMs = 0;   // ... a mob hitting a healer at once: at pull 100 two Maulers
                                                   // took the healer from 73 % to dead in 4 s
 constexpr std::uint32_t kGuardRepeatMs = 2000;    // a further pick-up no sooner than this after the last one
-constexpr std::uint32_t kGuardOrdersPerFight = 3; // pick-up orders one fight may send (per budget: see below)
+constexpr std::uint32_t kGuardOrdersPerFight = 3; // engage orders a hold may send per budget (refilled on each event-down); outside a hold, the pick-up orders
+constexpr std::uint32_t kGuardPicksPerFight = 3;  // a hold's pick-up orders one fight may send (guardPicks: never refilled by an event unit's death)
 constexpr std::uint32_t kRaidAssistWaitMs = 8000; // a main tank on stay with no mob of its own
                                                   // helps on an off-tank's mob after this (the off-tank takes it first)
 // ... and in a raid's walk (#1368): the main tank parks at the walk's end and a pack that breaks out behind it is out of
@@ -4223,7 +4224,8 @@ struct Run
     // has been hit with the tank idle on stay, the pick-up orders this fight
     // sent, and the walk back to the stand point after the fight.
     std::uint32_t guardMs = 0;
-    std::uint32_t guardOrders = 0;
+    std::uint32_t guardOrders = 0;      // engage orders of a hold (refilled on each event-down); the pick-up orders outside one
+    std::uint32_t guardPicks = 0;       // pick-up orders a hold sent this fight (kGuardPicksPerFight; no engage counts here)
     std::uint32_t guardSinceOrderMs = 0; // fight time since the last pick-up
     bool guardReturn = false;
     // The off-tank a raid trash pick-up goes to next (RaidTrashFight): round-robin over RaidFacts::offTanksAlive.
@@ -5390,6 +5392,7 @@ inline void ResetStep(Run& r)
     r.holdFarTicks = 0;
     r.guardMs = 0;
     r.guardOrders = 0;
+    r.guardPicks = 0;
     r.engageGuid = 0;
     r.engageOrders = 0;
     r.guardSeen.clear();
@@ -25518,7 +25521,7 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // Watching: fightOrders too, so a refill (guardOrders and engageOrders back
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
-        !(f.leadStaying || r.guardOrders > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
+        !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
             r.focusUnstayed) ||
         f.carrier.empty() || InEvent(r))
         return nullptr;
@@ -25596,7 +25599,7 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // Watching: on stay, or taken off it by a hold order (holdUnstayed) this
     // fight; guardOrders starts over with each death, holdUnstayed does not.
     const PlanStep* s = InHoldArea(r, f);
-    if (!s || !(f.leadStaying || r.guardOrders > 0 || r.holdUnstayed))
+    if (!s || !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.holdUnstayed))
         return nullptr;
     // With the escort's NPC as the hold's anchor (HoldStep follows him) the units are bounded by the tank's own reach, not
     // by the old point's radius: the places are around the NPC now.
@@ -26518,6 +26521,10 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     else if (trashGuardOn && u && u->victimHealer)
         if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true))
             u = loose;
+    // A hold's pick-ups have their own budget (guardPicks): with it spent, a unit on a party member is no pick for the hold,
+    // and the engage (its own budget, guardOrders) still goes on.
+    if (hold && r.guardPicks >= kGuardPicksPerFight)
+        u = nullptr;
     // The hold's engage: the tank takes an awake unit of the event off its stay (HoldEngageTarget never picks an escort
     // NPC's attacker; those are the escort block above). A non-healer pick-up still waiting out its kGuardWaitMs does not
     // hold the engage back: the engage goes first, and the pick-up's clock keeps running (see the reset below).
@@ -26583,10 +26590,14 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
         r.healerGuardLooseMs >= kRaidHealerGuardLastResortMs && HealerGuardMainTankMayTake(r, f) &&
         r.healerGuardLastResortGuids.count(u->guid) == 0 &&
         r.healerGuardLastResortGuids.size() < kRaidHealerGuardLastResortsPerFight;
-    bool const capped = r.guardOrders >= kGuardOrdersPerFight || (!hold && r.fightOrders >= kGuardOrdersFightCap);
-    // A hold's engage sets no budget counter: holdEngageGuid stands in for "an order went out" there, so an escort order and
-    // a pick-up pace each other in both directions.
-    bool const ordered = r.guardOrders > 0 || (!hold && r.fightOrders > 0) || r.healerGuardOrders > 0 ||
+    // The budgets are separate: an engage counts in guardOrders (kGuardOrdersPerFight, refilled on each event-down), a
+    // pick-up in guardPicks (checked above). Outside a hold the pick-ups keep the ordinary budget (guardOrders, fightOrders).
+    bool const capped = engage ? r.guardOrders >= kGuardOrdersPerFight
+        : hold ? false
+        : (r.guardOrders >= kGuardOrdersPerFight || r.fightOrders >= kGuardOrdersFightCap);
+    // Every hold order (engage or pick-up) counts as "an order went out" for the spacing: holdEngageGuid stands in for an
+    // engage, guardPicks for a pick-up, and both pace each other through guardSinceOrderMs (kGuardRepeatMs).
+    bool const ordered = r.guardOrders > 0 || r.guardPicks > 0 || (!hold && r.fightOrders > 0) || r.healerGuardOrders > 0 ||
         (hold && r.holdEngageGuid != 0);
     bool const spaced = ordered && r.guardSinceOrderMs < kGuardRepeatMs;
     if ((u && r.guardMs < wait) || (!mainTankLastResort && (spaced || capped)))
@@ -26603,12 +26614,16 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // healerGuardLastResortGuids (one an add, kRaidHealerGuardLastResortsPerFight a fight).
     if (!mainTankLastResort)
     {
-        ++r.guardOrders;
         if (!hold)
         {
+            ++r.guardOrders;
             ++r.fightOrders;
             ++r.guardUnitOrders[u->guid];
         }
+        else if (engage)
+            ++r.guardOrders; // a hold's engage: the engage budget
+        else
+            ++r.guardPicks; // a hold's pick-up: its own budget
     }
     if (trashOffTank && !free.empty())
     {
@@ -32720,6 +32735,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.focusUnstayed = false;
         r.guardMs = 0;
         r.guardOrders = 0;
+        r.guardPicks = 0;
         r.engageGuid = 0;
         r.engageOrders = 0;
         r.guardSeen.clear();

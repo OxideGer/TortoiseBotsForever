@@ -1020,6 +1020,69 @@ static void TestGuardClockRestartsWhenThePickUpIsGone()
     CHECK(r.guardMs == 1000);
 }
 
+// A hold's pick-ups have their own budget (guardPicks, kGuardPicksPerFight), apart from the engage budget (guardOrders):
+// a long event fight with two awake units (an engage about every 2 s) must not stop a healer's pick-up that comes after
+// 10 s of engages; the picks stop at kGuardPicksPerFight per fight while the engages go on, and an event unit's death
+// does not refill the picks.
+static void TestHoldPicksHaveTheirOwnBudget()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual(), KeepersHold()};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.eventData = 0;
+    Tick(r, f); // the ritual
+    f.eventData = 1;
+    f.taskReply = 1;
+    f.anyInCombat = true;
+    Tick(r, f); // ACK: the hold's fight
+    CHECK(r.step == 1 && r.eventOn);
+    f.eventData = 1;
+    f.anyInCombat = true;
+    f.leadIsTank = true;
+    f.leadStaying = true; // on its stay until the first engage takes it off (the attack ends the stay, as live)
+    UnitFact a1 = Keeper(1, true);
+    a1.engaged = true;
+    a1.distLead = 5.0f;
+    UnitFact a3 = Keeper(3, true);
+    a3.engaged = true;
+    a3.distLead = 6.0f;
+    f.units = {a1, a3};
+    UnitFact healer = Keeper(9, true);
+    healer.engaged = true;
+    healer.distLead = 9.0f;
+    healer.hitting = true;
+    healer.victimHealer = true;
+    healer.distSpot = 17.0f;
+    int picks = 0;
+    int firstPick = 0;
+    int engages = 0;
+    for (int t = 1; t <= 40; ++t)
+    {
+        if (t == 2)
+            f.leadStaying = false; // off its stay after the first engage: each engage excludes the unit it was last sent at
+        if (t == 11)
+            f.partyAttackers = {healer}; // ten seconds of engages in, a healer's attacker
+        std::string const o = Tick(r, f);
+        if (o == "attack 9 Tanky")
+        {
+            ++picks;
+            if (firstPick == 0)
+                firstPick = t;
+        }
+        else if (o == "attack 1 Tanky" || o == "attack 3 Tanky")
+            ++engages;
+    }
+    CHECK(firstPick == 11);
+    CHECK(picks == 3); // kGuardPicksPerFight: the engages do not spend the picks' budget
+    CHECK(engages == 3); // kGuardOrdersPerFight: the engages keep their own budget (until an event unit dies)
+    f.eventDown = 1; // an event unit died: the engage budget refills, the picks' does not
+    bool picked = false;
+    for (int t = 0; t < 4; ++t)
+        picked = picked || Tick(r, f) == "attack 9 Tanky";
+    CHECK(!picked);
+}
+
 // Live (events-5, wipe 01:38:23 -> pause 01:45:12): after a wipe inside the
 // keepers hold the run regrouped, walked back to the HOLD step (never to the
 // ritual) and held 30 s for data 2 to leave 0, then paused "event failed (data
@@ -1211,6 +1274,7 @@ int main()
     TestHoldEngageKeepsItsTarget();
     TestGuardWaitDoesNotHoldTheEngage();
     TestGuardClockRestartsWhenThePickUpIsGone();
+    TestHoldPicksHaveTheirOwnBudget();
     TestWipeInTheHoldStartsTheEventAgain();
     TestWipeInTheHoldOnlyRearmsAResetEvent();
     TestFinalWaitObjectIsWaitedOut();
