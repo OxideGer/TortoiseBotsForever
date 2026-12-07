@@ -2350,8 +2350,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     {
         StandCost cost;
         SearchLosPoint(rec, run, facts.team, &cost);
-        sLog.outString("TortoiseBots run: %s line-of-sight pull search: %s (%u points, %u paths, %u rays, %u us)", rec.leaderName.c_str(),
-            run.losPhase == DungeonRun::LosPullPhase::Go ? "found" : "none", cost.candidates, cost.pathQueries, cost.losQueries, cost.costUs);
+        bool const found = run.losPhase == DungeonRun::LosPullPhase::Go;
+        sLog.outString("TortoiseBots run: %s line-of-sight pull search: %s (%u points, %u paths, %u rays, %u us)%s%s", rec.leaderName.c_str(),
+            found ? "found" : "none", cost.candidates, cost.pathQueries, cost.losQueries, cost.costUs,
+            found ? "" : "; rejected: ", found ? "" : run.losRejects.c_str());
     }
     (void)DungeonRun::SpeedRateNow(run, facts, dt);     // test speed is off (1.0): this touches nothing, the policy keeps its own clock
     // What the policy leaves for the glue to do, and this host does not: dropped with the reason (a flag left set would only repeat).

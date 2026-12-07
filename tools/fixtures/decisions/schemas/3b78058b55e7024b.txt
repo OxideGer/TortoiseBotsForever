@@ -1068,7 +1068,8 @@ struct Run
   losStep: std::size_t
   losWatch: std::unordered_map<std::uint64_t, LosWatch>
   losMemberHp: std::unordered_map<std::string, std::uint32_t>
-  losHurtMs: std::uint32_t
+  losRejects: std::string
+  losHurtMs: std::unordered_map<std::string, std::uint32_t>
   losPullWanted: bool
   losShooters: std::vector<LosShooter>
   losRefX: float
@@ -1547,6 +1548,7 @@ struct UnitFact
   victimTank: bool
   victimName: std::string
   hitting: bool
+  victimBot: std::string
   victimPet: bool
   immobile: bool
   reachesVictim: bool

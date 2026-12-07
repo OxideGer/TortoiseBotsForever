@@ -181,6 +181,11 @@ static void TestLosPullFactsWiring()
     Facts f;
     fx::ApplyConfig(f, c);
     CHECK(f.losPull == true);
+    // The engaged read's victim bot reaches the unit fact (the sight pull ties a hit it cannot see to that bot's health).
+    fx::EngagedObs e;
+    e.victimBot = "Healer";
+    CHECK(fx::EngagedFact(e).victimBot == "Healer");
+    CHECK(fx::EngagedFact(fx::EngagedObs()).victimBot.empty());
 }
 
 int main()

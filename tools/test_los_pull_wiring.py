@@ -77,6 +77,11 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("(type & PATHFIND_NORMAL)", fn)                   # the path is read again
         self.assertIn("PathInLiquid(", fn)
 
+    def test_the_search_log_names_why_no_point_was_found(self):
+        run = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
+        self.assertIn("run.losRejects.c_str()", run)
+        self.assertIn('found ? "" : "; rejected: "', run)
+
     def test_the_search_stops_at_the_first_ring_with_a_point(self):
         fn = body(STANDS, "void SearchLosPoint(")
         ring = fn.index("for (float ring = 3.0f")
@@ -89,6 +94,8 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("e.victimPet = e.hitsParty && !victim->IsPlayer();", facts)
         self.assertIn("e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);", facts)
         self.assertIn("u.victimPet = e.victimPet;", FACTS_PURE)
+        self.assertIn("e.victimBot = victim->GetName();", facts)
+        self.assertIn("u.victimBot = e.victimBot;", FACTS_PURE)
         self.assertIn("u.immobile = e.immobile;", FACTS_PURE)
         self.assertIn("e.reachesVictim = other->IsWithinMeleeRange(victim) ||", facts)
         self.assertIn("CURRENT_AUTOREPEAT_SPELL", facts)

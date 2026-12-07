@@ -1306,6 +1306,9 @@ struct UnitFact
     std::string victimName;
     // Facts::partyAttackers only:
     bool hitting = false;      // it hits its victim now: in melee reach of it, or standing and casting (not running in)
+    // The engaged read: the name of its victim when that is a party bot (empty for a pet or nobody). The line-of-sight pull ties a
+    // hit it cannot see (an instant shot) to that bot's own health.
+    std::string victimBot;
     bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false); the engaged read too
     // Rooted or stunned (the engaged read): it stands still because it cannot move, not because it shoots from where it is.
     bool immobile = false;
@@ -4081,7 +4084,8 @@ struct Run
     std::unordered_map<std::uint64_t, LosWatch> losWatch;
     // Each living bot's health percent last tick and how long ago one of them lost health (the evidence of a hit that shows no cast).
     std::unordered_map<std::string, std::uint32_t> losMemberHp;
-    std::uint32_t losHurtMs = 0xFFFFFFFFu;
+    std::string losRejects;   // the last search that found no point: its rejected points by kind (LosRejectCounts), for the glue's log line
+    std::unordered_map<std::string, std::uint32_t> losHurtMs;   // bot name -> ms since it last lost health (absent: not seen losing any)
     bool losPullWanted = false;
     std::vector<LosShooter> losShooters;
     float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
@@ -33080,33 +33084,71 @@ struct LosCandidate
     std::vector<PathPoint> path;
 };
 
-// Why a point is no line-of-sight point ("" when it is one).
-inline std::string LosPointReject(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
+// Why a point is no line-of-sight point, by kind (None: it is one). The order is the order the checks run in; a point seen by a
+// shooter has no path read (the glue skips it), so sight comes before the path.
+enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, BesideWay, UnclearedPack, Count };
+
+inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
     std::uint32_t team)
 {
     if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + 0.5f)
-        return "too far from the stand";
+        return LosReject::TooFar;
     if (c.wet)
-        return "in liquid";
-    if (!c.reachable)
-        return "no path";
-    if (c.pathYd > kLosPullMaxPathYd)
-        return "a detour: its path is longer than " + Num(kLosPullMaxPathYd) + " yd";
+        return LosReject::Wet;
     if (c.seenBy > 0)
-        return "in sight of a ranged unit";
+        return LosReject::Seen;
+    if (!c.reachable)
+        return LosReject::NoPath;
+    if (c.pathYd > kLosPullMaxPathYd)
+        return LosReject::Detour;
     for (const StandHostile& h : idle)
         if (ai::PlanDistance(c.x, c.y, c.z, h.x, h.y, h.z) < kLosPullIdleYd)
-            return "another pack close by";
+            return LosReject::IdleNear;
     // ... and none beside the way there: every stretch of the path, not only its end (a pack not in the plan).
     for (const StandHostile& h : idle)
         for (std::size_t k = 1; k < c.path.size(); ++k)
             if (SegmentDistance(c.path[k - 1], c.path[k], h.x, h.y, h.z) < kLosPullPathIdleYd)
-                return "a pack beside its path";
+                return LosReject::BesideWay;
     std::unordered_set<std::size_t> notCleared = r.notCleared;
     notCleared.erase(r.step);
     if (r.plan && PathCrossesUnclearedPack(*r.plan, LiveFrom(r, false), c.path, team, notCleared))
-        return "its path passes an uncleared pack";
-    return std::string();
+        return LosReject::UnclearedPack;
+    return LosReject::None;
+}
+
+// Why a point is no line-of-sight point ("" when it is one).
+inline std::string LosPointReject(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
+    std::uint32_t team)
+{
+    switch (LosPointRejectKind(r, c, idle, team))
+    {
+        case LosReject::TooFar: return "too far from the stand";
+        case LosReject::Wet: return "in liquid";
+        case LosReject::Seen: return "in sight of a ranged unit";
+        case LosReject::NoPath: return "no path";
+        case LosReject::Detour: return "a detour: its path is longer than " + Num(kLosPullMaxPathYd) + " yd";
+        case LosReject::IdleNear: return "another pack close by";
+        case LosReject::BesideWay: return "a pack beside its path";
+        case LosReject::UnclearedPack: return "its path passes an uncleared pack";
+        default: return std::string();
+    }
+}
+
+// The rejected points of a search by kind, for the run log: "12 seen by a shooter, 4 no or partial path, ..." (only the kinds
+// with a count; "none read" for no point read at all), so a live A/B shows why the pull never fired.
+inline std::string LosRejectCounts(const Run& r, const std::vector<LosCandidate>& candidates,
+    const std::vector<StandHostile>& idle, std::uint32_t team)
+{
+    std::uint32_t n[static_cast<std::size_t>(LosReject::Count)] = {};
+    for (const LosCandidate& c : candidates)
+        ++n[static_cast<std::size_t>(LosPointRejectKind(r, c, idle, team))];
+    static const char* const names[] = {"", "too far from the stand", "wet", "seen by a shooter", "no or partial path",
+        "detour", "too near idle hostiles", "beside its path", "past an uncleared pack"};
+    std::string out;
+    for (std::size_t k = 1; k < static_cast<std::size_t>(LosReject::Count); ++k)
+        if (n[k])
+            out += (out.empty() ? "" : ", ") + std::to_string(n[k]) + " " + names[k];
+    return out.empty() ? std::string("none read") : out;
 }
 
 // The nearest (shortest path) point that passes LosPointReject; -1 for none.
@@ -33127,7 +33169,8 @@ inline void EndLosPull(Run& r)
     r.losPhase = LosPullPhase::Watch;
     r.losWatch.clear();
     r.losMemberHp.clear();
-    r.losHurtMs = 0xFFFFFFFFu;
+    r.losHurtMs.clear();
+    r.losRejects.clear();
     r.losPullWanted = false;
     r.losShooters.clear();
     r.losMs = 0;
@@ -33171,10 +33214,12 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losMs = 0;
     if (pick < 0)
     {
+        r.losRejects = LosRejectCounts(r, candidates, idle, team);
         LosPullEnd(r, "line-of-sight pull: no point out of their sight within " + Num(kLosPullMaxYd) + " yd of the stand (" +
-            std::to_string(candidates.size()) + " read): fighting as before");
+            std::to_string(candidates.size()) + " read; rejected: " + r.losRejects + "): fighting as before");
         return;
     }
+    r.losRejects.clear();
     const LosCandidate& c = candidates[static_cast<std::size_t>(pick)];
     r.losX = c.x;
     r.losY = c.y;
@@ -33195,16 +33240,17 @@ inline std::vector<LosShooter> LosPullShooters(Run& r, const Facts& f, std::uint
     std::vector<LosShooter> out;
     std::unordered_map<std::uint64_t, LosWatch> next;
     stillEnough = false;
-    // A bot that lost health since last tick: the evidence of a hit that shows no cast (an instant shot, a thrown weapon).
-    bool lost = false;
+    // A bot that lost health since last tick: the evidence of a hit that shows no cast (an instant shot, a thrown weapon). Kept per
+    // bot: a unit counts as hurting only through its own victim.
+    for (auto& h : r.losHurtMs)
+        h.second = std::min<std::uint32_t>(h.second + dt, 0xFFFFFFFEu);
     for (const MemberFact& m : f.members)
     {
         auto const was = r.losMemberHp.find(m.name);
-        lost = lost || (was != r.losMemberHp.end() && m.healthPct < was->second);
+        if (was != r.losMemberHp.end() && m.healthPct < was->second)
+            r.losHurtMs[m.name] = 0u;
         r.losMemberHp[m.name] = m.healthPct;
     }
-    r.losHurtMs = lost ? 0u : (r.losHurtMs == 0xFFFFFFFFu ? r.losHurtMs : std::min<std::uint32_t>(r.losHurtMs + dt, 0xFFFFFFFEu));
-    bool const hurt = r.losHurtMs < kLosPullHurtMs;
     for (const UnitFact& u : f.engagedUnits)
     {
         // A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned one stands still
@@ -33212,10 +33258,14 @@ inline std::vector<LosShooter> LosPullShooters(Run& r, const Facts& f, std::uint
         if (!u.guid || !u.hostile || !u.hitsParty || u.victimPet || u.immobile || u.evading || u.fleeing || u.polymorphed ||
             !u.attackable)
             continue;
-        // Targeting a bot is not hitting it: the unit reaches its victim (melee reach, or standing and casting or shooting), or a bot is
-        // losing health.
-        if (!u.reachesVictim && !hurt)
-            continue;
+        // Targeting a bot is not hitting it: the unit reaches its victim (melee reach, or standing and casting or shooting), or its own
+        // victim lost health in the last kLosPullHurtMs (another bot's loss says nothing about this unit).
+        if (!u.reachesVictim)
+        {
+            auto const h = u.victimBot.empty() ? r.losHurtMs.end() : r.losHurtMs.find(u.victimBot);
+            if (h == r.losHurtMs.end() || h->second >= kLosPullHurtMs)
+                continue;
+        }
         float nearest = f.leadAlive ? ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ) : 1000.0f;
         for (const MemberFact& m : f.members)
             nearest = std::min(nearest, ai::PlanDistance(u.x, u.y, u.z, m.x, m.y, m.z));

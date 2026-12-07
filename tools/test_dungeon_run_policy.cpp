@@ -43494,6 +43494,7 @@ static Facts LosFightFacts(float shooterX, bool key = true)
     u.x = shooterX;
     u.hitsParty = true;
     u.reachesVictim = true; // standing and casting at its victim
+    u.victimBot = "Healer";
     u.caster = true;
     u.attackable = true;
     u.health = 900;
@@ -43801,6 +43802,57 @@ static void TestLosPullNeedsReachOrDamage()
     for (int i = 0; i < 12; ++i)
         Tick(p, h);
     CHECK(!p.losPullWanted && p.losPhase == LosPullPhase::Watch);
+    // The evidence is the unit's own victim's: another bot losing health says nothing about a still unit hitting no one.
+    Run o = LosFightRun(plan);
+    for (int i = 0; i < 12; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.members = {Mem("Healer", 2), Mem("Ranger", 3)};
+        g.engagedUnits[0].reachesVictim = false;   // its victim is the Healer, which loses nothing
+        g.members[1].healthPct = 100 - 5 * i;      // ... the Ranger loses health every tick
+        Tick(o, g);
+        CHECK(!o.losPullWanted && o.losShooters.empty());
+    }
+    CHECK(o.losPhase == LosPullPhase::Watch);
+    // A victim that is no bot (empty name) never counts as hurt.
+    Run n = LosFightRun(plan);
+    for (int i = 0; i < 12; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.engagedUnits[0].reachesVictim = false;
+        g.engagedUnits[0].victimBot.clear();
+        g.members[0].healthPct = 100 - 5 * i;
+        Tick(n, g);
+        CHECK(!n.losPullWanted);
+    }
+}
+
+// The log line says why no point was found: every rejected point counted under its kind.
+static void TestLosPullCountsWhyNoPointIsFound()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate detour = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    detour.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate beside = LosPoint(-6, -3, 28);
+    beside.path = {PathPoint{0, 0, 0}, PathPoint{10, 25, 0}, PathPoint{-6, -3, 0}};
+    std::vector<LosCandidate> c = {
+        LosPoint(3, 0, 2, 1, false), LosPoint(0, 3, 2, 1, false),   // seen (twice): the glue reads no path for a seen point
+        LosPoint(4, 0, 2, 0, true, true),             // wet
+        LosPoint(5, 0, 2, 0, false),                  // no or partial path
+        LosPoint(16, 0, 3),                           // too far from the stand
+        LosPoint(0, 9, 4),                            // too near an idle pack
+        detour, beside,
+    };
+    std::vector<StandHostile> idle = {StandHostile{0, 25, 0, 1234}, StandHostile{20, 28, 0, 55}};
+    CHECK(LosRejectCounts(r, c, idle, 0) == "1 too far from the stand, 1 wet, 2 seen by a shooter, 1 no or partial path, "
+        "1 detour, 1 too near idle hostiles, 1 beside its path");
+    CHECK(LosRejectCounts(r, {}, {}, 0) == "none read");
+    LosPullPicked(r, c, idle, 0);
+    CHECK(r.losPhase == LosPullPhase::Spent && r.losRejects.find("1 beside its path") != std::string::npos);
+    CHECK(LosEnd(r).find("(8 read; rejected: 1 too far from the stand,") != std::string::npos);
 }
 
 // The fallback: no point passes (all in sight, or all beside a pack): the pull goes on as before, nothing is ordered, held or
@@ -43811,8 +43863,11 @@ static void TestLosPullFallsBackWhenNoPointIsFound()
     Run r = LosFightRun(plan);
     Facts f = LosFightFacts(30);
     CHECK(LosTicksToSearch(r, f) > 0);
-    LosPullPicked(r, {LosPoint(3, 0, 2, 1), LosPoint(-6, 3, 9, 2)}, {}, 0);
+    LosPullPicked(r, {LosPoint(3, 0, 2, 1, false), LosPoint(-6, 3, 9, 2, false)}, {}, 0);
     CHECK(r.losPhase == LosPullPhase::Spent && LosEnd(r).find("line-of-sight pull: no point out of their sight") == 0);
+    // The log says why: the rejected points by kind (a seen point has no path read, so it counts as seen, not as no path).
+    CHECK(r.losRejects == "2 seen by a shooter");
+    CHECK(LosEnd(r).find("rejected: " + r.losRejects) != std::string::npos);
     for (int i = 0; i < 30; ++i)
         CHECK(Tick(r, f).compare(0, 5, "move ") != 0 && !r.losPullWanted);
     // No answer at all (the glue never read): the search times out the same way.
@@ -59443,6 +59498,7 @@ int main()
     TestLosPullYieldsToATankInTrouble();
     TestLosPullRefusesADetourAndAWayPastAPack();
     TestLosPullNeedsReachOrDamage();
+    TestLosPullCountsWhyNoPointIsFound();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
     TestLosPullFallsBackWhenNoPointIsFound();
