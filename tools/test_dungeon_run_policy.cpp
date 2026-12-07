@@ -29853,6 +29853,205 @@ static Facts GraveyardParty()
     return f;
 }
 
+// Issue #1031 (live Razorfen Downs rfd-dev-1-2003, step 94): the pack at the pull is down, the mage stands 50.4 yd from the lead
+// bot where the navmesh has no way to it, and the gather's summon of it (a walk to the lead bot on this host) is refused
+// `unreachable`. Before: the refusal ended the summon, no teleport followed, and the run paused "a bot is 50.4 yd from the
+// lead bot" four times with nobody named. Now: the refusal hands the member to the far bring (`bring`, the teleport) and the
+// gather waits for it, no pause.
+static void TestSummonRefusedUnreachableIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    f.members = {Mem("Rdwar", 0), mage};
+    f.maxMemberYd = 50.4f;
+    std::string order;
+    GatherCeiling(r, f, order, "the party did not gather within 30 s");
+    CHECK(order == "summon Rdmag");
+    OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    CHECK(r.state != State::Paused);
+    order = Tick(r, f);
+    CHECK(order == "bring Rdmag");
+    // It lands beside the lead bot: the gather completes and nothing pauses.
+    f.members[1] = Mem("Rdmag", 3.0f);
+    f.maxMemberYd = 3.0f;
+    (void)Tick(r, f);
+    CHECK(r.state != State::Paused);
+    CHECK(r.farBringDue.count("Rdmag") == 0);
+}
+
+// ... the same in a regroup (a resume of the pause): the regroup's own summon is refused `unreachable` and the far bring takes it,
+// instead of the 60 s pause the live run took four times.
+static void TestRegroupSummonRefusedUnreachableIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    BeginRegroup(r);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    f.members = {Mem("Rdwar", 0), mage};
+    f.maxMemberYd = 50.4f;
+    bool brought = false;
+    for (int i = 0; i < 400 && r.state == State::Running && !brought; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order == "summon Rdmag")
+            OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
+        brought = order == "bring Rdmag";
+    }
+    CHECK(brought && r.state == State::Running);
+}
+
+// Issue #1031: the pause names the bot that is far and where it stands, not only the distance. The far bring off (the revive
+// return off), the member stays out and the 30 s gather pause (a pull) and the 60 s regroup pause both say who and where.
+static void TestGatherPauseNamesTheFarBotAndWhere()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    mage.z = 1.5f;
+    auto facts = [&]()
+    {
+        Facts f = Party(0);
+        f.members = {Mem("Rdwar", 0), mage};
+        f.maxMemberYd = 50.4f;
+        f.units = {Unit(7, 7347, 50)};
+        return f;
+    };
+    // The pull's gather ceiling (the straggler is summoned once, then waited on; the refused summon ends it).
+    Run r = Start(&p);
+    r.step = 1;
+    Facts f = facts();
+    for (int i = 0; i < 600 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(r, order, "unreachable: no path", &f);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the party did not gather within") != std::string::npos);
+    CHECK(r.note.find("Rdmag is 50.4 yd from the lead bot, at 40.0 30.6 1.5") != std::string::npos);
+    CHECK(r.note.find("a bot is") == std::string::npos);
+    // The regroup's ceiling.
+    Run g = Start(&p);
+    g.step = 1;
+    BeginRegroup(g);
+    for (int i = 0; i < 1200 && g.state == State::Running; ++i)
+    {
+        std::string const order = Tick(g, f);
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(g, order, "unreachable: no path", &f);
+    }
+    CHECK(g.state == State::Paused);
+    CHECK(g.note.find("regroup: the party did not gather within 60 s (Rdmag is 50.4 yd from the lead bot, at 40.0 30.6 1.5)") == 0);
+}
+
+// Issue #1031: the far bot is the LEAD itself. The whole party stands together 50 yd away and the lead bot is the one that
+// went off (it stood at the entrance corridor while the party was at the pack): the gather's ceiling says so and walks the lead
+// bot to the party (a `move` to where they stand) instead of waiting or pausing; it lands, the gather completes. A walk the host
+// refuses is tried again once, then the pause names the lead bot.
+static void TestFarLeadWalksToTheParty()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    Facts f = Party(0);
+    f.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f), spot("Rdmag", 53.0f, 9.0f)};
+    f.maxMemberYd = 54.0f;
+    f.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    std::string moved;
+    for (int i = 0; i < 400 && moved.empty() && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
+            moved = order;
+        CHECK(order.compare(0, 7, "summon ") != 0); // nobody is summoned to a lead bot that is the stray one
+    }
+    CHECK(!moved.empty() && r.state == State::Running);
+    CHECK(r.note.find("the lead bot is ") != std::string::npos && r.note.find("from the party") != std::string::npos);
+    CHECK(r.note.find("Rdpri") != std::string::npos);
+    // The host refuses the walk: tried once more, then the pause says it is the lead bot.
+    OrderRefused(r, moved, "unreachable: no path", &f);
+    CHECK(r.state == State::Running);
+    std::string second;
+    for (int i = 0; i < 400 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
+        {
+            second = order;
+            OrderRefused(r, order, "unreachable: no path", &f);
+        }
+    }
+    CHECK(!second.empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the lead bot is ") != std::string::npos && r.note.find("from the party") != std::string::npos);
+    // A walk that lands: the lead bot stands with the party, nothing pauses.
+    Run g = Start(&p);
+    g.step = 1;
+    Facts h = f;
+    std::string walk;
+    for (int i = 0; i < 400 && walk.empty(); ++i)
+    {
+        std::string const order = Tick(g, h);
+        if (order.compare(0, 5, "move ") == 0 && order != "move 0.0 0.0 0.0")
+            walk = order;
+    }
+    CHECK(!walk.empty());
+    h.leadX = 50.0f;
+    h.leadY = 9.0f;
+    for (MemberFact& m : h.members)
+    {
+        m.yd = 4.0f;
+        m.dz = 0.0f;
+    }
+    h.maxMemberYd = 4.0f;
+    (void)Tick(g, h);
+    CHECK(g.state != State::Paused);
+}
+
+// ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
+static void TestOneFarBotIsNotTheFarLead()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts f = Party(0);
+    f.members = {Mem("Rdwar", 0), Mem("Rdpri", 3.0f), Mem("Rdrog", 4.0f), Mem("Rdmag", 50.4f)};
+    f.maxMemberYd = 50.4f;
+    f.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    for (int i = 0; i < 600 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "move ") != 0 || order == "move 0.0 0.0 0.0");
+    }
+}
+
 // #898 SFK: a party death at the Fenrus approach revives the party at the entrance graveyard. The revived priest drinks
 // where it stands, then the run brings it to the lead bot by `bring` (the existing teleport): it never walks the plan's
 // way back through the courtyard packs. The lead bot stands out of combat through it.
@@ -59849,6 +60048,11 @@ int main()
     TestFailedRouteStrandSummonsThenBrings();
     TestRouteReturnReachIsThreeDimensionalAndTooFarIsNoPause();
     TestSummonRefusedOutOfReachIsBrought();
+    TestSummonRefusedUnreachableIsBrought();
+    TestRegroupSummonRefusedUnreachableIsBrought();
+    TestGatherPauseNamesTheFarBotAndWhere();
+    TestFarLeadWalksToTheParty();
+    TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
     TestReviveBringWaitsOutTheLeadBotsFight();
