@@ -21987,6 +21987,19 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             std::to_string(f.packClearRepulls) + " pulls of " + what + " did not bring it: pull it, then .bot run resume, or .bot run skip");
         return true;
     }
+    // A patrol that stayed out of sight for the whole wait is what walks into the party later: unless the plain-pull key is on
+    // the run pauses first, once (a resume pulls it where it walks); a kPlanFlagStandPullNoWalk row pauses whatever the key says
+    // (#1028). Run::standPullNoWalkAsked remembers the pause across the resume.
+    if (s && !r.standPullNoWalkAsked && (StandPullNoWalk(*s) || !f.standPullPlainFallback))
+    {
+        r.standPullNoWalkAsked = true;
+        std::string const waited = std::to_string(waitMs / 1000);
+        Pause(r, StandPullNoWalk(*s)
+            ? StandPullCannotShootLine(what, "its formation " + GuidArg(away) + " stayed out of sight of the stand for " + waited + " s")
+            : "stand pull: patroller " + what + " never came into shot after " + waited + " s (its formation " + GuidArg(away) +
+                " stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or .bot run skip");
+        return true;
+    }
     UnitFact u = *known;
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
     u.hostile = true;
@@ -22038,7 +22051,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     held = false;
     if (s.kind != PlanStepKind::Pull || f.anyInCombat)
         return nullptr;
-    if (r.standPullMs >= StandPullCapMs(r))
+    // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
+    if (r.standPullMs >= StandPullCapMs(r) && !r.stragglerGuid)
     {
         // The counter reached the ceiling without a fallback of the gate's own (a blocker's hold that ended with the ceiling,
         // a wait that ran out between two ticks): a kPlanFlagStandPullNoWalk row still pauses once before the plain pull.

@@ -38582,6 +38582,30 @@ static void TestStragglerPullWaitsOnePatrolCycleThenPullsAtItsLoopPoint()
 // The patrol is on the far side of its loop when the tank reaches the point: no attack goes out until it comes
 // within reach of the point (bounded by the try's 45 s budget). Before, the tank attacked at once and ran the whole
 // loop, through packs the way check never saw.
+// #1028: a lap wait past 600 s (a 900 s lap: 1090 s) raises the gate's ceiling to that wait; the straggler try the wait
+// starts is served on the next tick, not cut off by the spent gate.
+static void TestStragglerPullAfterALongLapWaitIsServed()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(40.0f);
+    f.stragglerPull = true;
+    f.leadIsTank = true;
+    f.units.front().entry = 11368; // not the plan's kill_first
+    f.units.front().cycleMs = 900000;
+    f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ},
+        ai::ApproachPoint{-12220.0f, -1480.0f, kPatrolPullFloorZ}};
+    f.standPatrols = {f.units.front()};
+    CHECK(PatrolCycleWaitMs(f.units.front()) == 1090000);
+    for (int i = 0; i < 1089; ++i)
+        CHECK(Tick(r, f).empty());
+    CHECK(r.state == State::Running && r.stragglerPathWanted == 0);
+    CHECK(Tick(r, f).empty()); // the wait is over: the way to its nearest point is read
+    CHECK(r.state == State::Running && r.stragglerPathWanted == 9 && r.standPullMs == 1090000);
+    StragglerWayClear(f, 9, "Tanky");
+    CHECK(Tick(r, f) == "move -12240.0 -1490.0 130.9"); // the try goes on (the spent gate did not end it)
+}
+
 static void TestStragglerPullWaitsAtTheLoopPointForThePatrolToComeNear()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -40562,6 +40586,7 @@ static Facts DmeSeq22Facts(bool filled)
     f.standPatrols.clear();
     f.packClearMarginYd = 14.5f;
     f.packClearRepulls = 3;
+    f.standPullPlainFallback = true; // these tests time the old plain pull of the away formation's unit; the pause: its own test
     f.packNearestLeft = PatrolUnit(68, 11464, 30.0f, filled ? 0x3e : 0);
     f.packNearestLeft.x = -12236.3f; // 22.7 yd east of the row's centre (-12259 -1487)
     f.packNearestLeft.y = -1487.0f;
@@ -40689,6 +40714,37 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
         CHECK(r.packRepulls == 1 && r.pulls == 1);
         CHECK(r.note.find("did not come within sight of the stand in 180 s: pulling 11464 0x0000000000000044") != std::string::npos);
     }
+    // #1028: with the plain-pull key off (the default) the row pauses at that point instead, naming the patroller, once; a
+    // resume pulls it where it walks. A kPlanFlagStandPullNoWalk row pauses whatever the key says.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan pausePlan = PatrolPullPlan();
+        if (k)
+            pausePlan.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&pausePlan, 1);
+        auto facts = [&]() { Facts g = DmeSeq22Facts(true); g.standPullPlainFallback = k == 1; ScopeStandPullFacts(r, g); return g; };
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.step == 1 && r.state == State::Running && ms < kStandPullWaitMs)
+        {
+            Facts g = facts();
+            order = Tick(r, g);
+            ms += kTickMs;
+        }
+        CHECK(order.empty() && r.state == State::Paused && r.step == 1 && r.pulls == 0);
+        CHECK(r.note == (k ? "stand pull: 11464 0x0000000000000044 cannot be shot from the stand (its formation 0x000000000000003e "
+                             "stayed out of sight of the stand for 180 s); .bot run resume pulls it as a plain pull"
+                           : "stand pull: patroller 11464 0x0000000000000044 never came into shot after 180 s (its formation "
+                             "0x000000000000003e stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or "
+                             ".bot run skip"));
+        CHECK(Resume(r));
+        for (int i = 0; i < 5 && order.empty() && r.state == State::Running; ++i)
+        {
+            Facts g = facts();
+            order = Tick(r, g);
+        }
+        CHECK(order == "pullback 68" && r.state == State::Running); // once only: then the pull goes out
+    }
     // Filled: the group comes round into shot with sight: the stand pull fires on it.
     {
         Run r = Start(&plan, 1);
@@ -40805,6 +40861,7 @@ static void TestStandPullUnseenPointHoldsAtTheStand()
     // it walks; no pause.
     {
         Facts known = f;
+        known.standPullPlainFallback = true; // the old plain pull (off: the pause, TestStandPullPausesInsteadOfAPlainPull's sibling)
         known.packClearRepulls = 3;
         known.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
         known.packNearestLeft.x = -12236.3f;
@@ -60439,6 +60496,7 @@ int main()
     TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
     TestPatrolWaitIsTheLapReadFromThePath();
     TestStandPullPausesInsteadOfAPlainPull();
+    TestStragglerPullAfterALongLapWaitIsServed();
     TestNoWalkRowPausesWhereAPlainRowSkips();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
