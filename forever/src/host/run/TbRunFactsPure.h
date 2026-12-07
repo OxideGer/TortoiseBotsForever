@@ -1241,8 +1241,10 @@ struct StandPatrolObs
     bool followsWaypointLeader = false; // ... or it follows a living WAYPOINT formation leader (ObserveCreature's two reads)
     bool attackable = true;             // the party may attack it (PlayerbotAI's IsValidAttackTarget, as ReadStep reads it)
     std::uint64_t formation = 0;        // the formation it walks in (CreatureObs::formation; 0: not read)
-    std::uint32_t cycleMs = 0;          // one lap of its waypoint path (StandPullUnitObs::cycleMs; 0: not read)
 };
+
+// One full lap of a patrol's waypoint path by its handle (0: not read), asked by FillStandPatrols for the patrols it keeps.
+using StandPatrolLapFn = std::function<std::uint32_t(std::uint64_t handle)>;
 
 // Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
 // the list) with a shot (fx::LeadShotYd past the margin), the lead bot alive, nobody fighting (the gate returns at once).
@@ -1265,7 +1267,8 @@ inline float StandPatrolScanYd(const Facts& f)
 // residue, patrollers, any creature of their formations or of the pack's spawns' formations: the pack is not its own
 // other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The kMaxStandPatrols nearest,
 // nearest first. Returns how many.
-inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen)
+inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen,
+    StandPatrolLapFn const& lapOf = StandPatrolLapFn())
 {
     f.standPatrols.clear();
     if (!StandPatrolsWanted(f, r))
@@ -1307,7 +1310,7 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         u.attackable = true;
         u.patrols = true;
         u.formation = o->formation;
-        u.cycleMs = o->cycleMs;
+        u.cycleMs = lapOf ? lapOf(o->handle) : 0; // asked of the kept patrols only: the read is not free (#1028)
         f.standPatrols.push_back(u);
     }
     return f.standPatrols.size();

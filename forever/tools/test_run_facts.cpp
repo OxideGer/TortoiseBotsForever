@@ -1549,11 +1549,17 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         lane.hostile = true;
         lane.alive = true;
         lane.ownWaypoint = true;
-        lane.cycleMs = 220000;
         Run sr = Start(&pullPlan, 1);
         Facts sf = pullFacts(22.0f, true);
-        fx::FillStandPatrols(sf, sr, pull.z, {lane});
-        if (sf.standPatrols.size() != 1 || sf.standPatrols.front().cycleMs != 220000)
+        std::size_t laps = 0;
+        std::vector<fx::StandPatrolObs> const two = {lane, [&] { auto o = lane; o.handle = 31; o.z = stand.z + 40.0f; return o; }()};
+        fx::FillStandPatrols(sf, sr, pull.z, two, [&laps](std::uint64_t handle) -> std::uint32_t
+        {
+            ++laps;
+            return handle == 30 ? 220000 : 1;
+        });
+        // the patrol on another floor is dropped before its lap is read
+        if (sf.standPatrols.size() != 1 || sf.standPatrols.front().cycleMs != 220000 || laps != 1)
             failures.push_back("#1028: Facts::standPatrols must carry the other patrol's lap (UnitFact::cycleMs)");
     }
     // No shot (a plain row, or no ranged pull): the read asks nothing and leaves the defaults.

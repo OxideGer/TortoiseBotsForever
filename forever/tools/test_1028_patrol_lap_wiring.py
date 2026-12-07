@@ -50,18 +50,28 @@ class PatrolLapGlue(unittest.TestCase):
         self.assertIn("group->GetLeader()", lap)
         self.assertIn("leader->IsAlive()", lap)
         self.assertIn("PathCycleMs(walker->GetSpawnId(), walker->GetEntry(), walker, cycleMs)", lap)
+        # read once per spawn per run, not every tick
+        self.assertIn("state->patrolLaps.find(walker->GetSpawnId())", lap)
+
+    def test_a_path_that_mixes_walk_and_run_is_sized_at_its_slowest_speed(self):
+        helper = block(self.glue, "bool PathCycleMs(", "// A listed patroller's lap")
+        self.assertIn("node.MoveType.value_or(path->MoveType)", helper)
+        self.assertIn("usesWalk", helper)
+        self.assertIn("usesRun", helper)
 
     def test_both_stand_pull_reads_carry_the_lap(self):
         # the row's own units, residue and patrollers (FillStandPullUnits' read) ...
         units = block(self.glue, "fx::FillStandPullUnits(f, [&c]", "if (wantLos)")
-        self.assertIn("o.cycleMs = PatrolLapMs(creature)", units)
+        self.assertIn("o.cycleMs = PatrolLapMs(c.state, creature)", units)
         self.assertIn("o.ownWaypoint || o.followsWaypointLeader", units)
         # ... and the other patrols' scan (FillStandPatrols' read)
         scan = block(self.glue, "fx::StandPatrolObs o;", "seen.push_back(o);")
-        self.assertIn("o.cycleMs = PatrolLapMs(creature)", scan)
+        self.assertNotIn("PatrolLapMs", scan)  # the lap is read for the kept patrols only, not for every creature scanned
+        fill = block(self.glue, "fx::FillStandPatrols(f, rec.run, row->z, seen,", "fx::AnswerShotStandUnread")
+        self.assertIn("PatrolLapMs(c.state, ObjectAccessor::GetCreature(*c.lead, guid))", fill)
         pure = repo("forever/src/host/run/TbRunFactsPure.h")
         self.assertIn("u.cycleMs = o.cycleMs;", block(pure, "inline std::size_t FillStandPullUnits(", "// ---- the stand pull's other patrols"))
-        self.assertIn("u.cycleMs = o->cycleMs;", block(pure, "inline std::size_t FillStandPatrols(", "// ---- a stand-pull pull row's own formations"))
+        self.assertIn("u.cycleMs = lapOf ? lapOf(o->handle) : 0;", block(pure, "inline std::size_t FillStandPatrols(", "// ---- a stand-pull pull row's own formations"))
 
 
 if __name__ == "__main__":
