@@ -17,6 +17,8 @@
 #include "host/TbPerfGuard.h"
 #include "host/TbSpellHelpers.h"
 #include "host/TbItemTemplateHelpers.h"
+#include "host/TbGridHelpers.h"
+#include "playerbot/policy/combat/CombatIdlePolicy.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "../../runtime/CommandedGroupQuery.h"
 #include <stdarg.h>
@@ -1361,12 +1363,13 @@ bool PlayerbotAI::CanEnterArea(const AreaTrigger* area)
     if (bot->GetMapId() == mapId)
         return true;
 
+    // The instance's own admission answers: the capacity the config may have raised (Instance.MaxPlayers.Dungeon/Raid),
+    // and the encounter check that also asks the scripts (OnInstanceEncounterCheck).
     InstanceMap* instance = map->ToInstanceMap();
-    if (instance->GetPlayersCountExceptGMs() >= instance->GetMaxPlayers())
+    if (instance->GetPlayersCountExceptGMs() >= instance->GetPlayerCapacity())
         return false;
 
-    // An encounter in progress closes the instance.
-    if (InstanceScript* script = instance->GetInstanceScript(); script && script->IsEncounterInProgress())
+    if (instance->IsEncounterInProgress())
         return false;
 
     // A player locked to another instance of the same map may not join this one.
@@ -1918,6 +1921,180 @@ void PlayerbotAI::NoteDamager(Unit* damager)
     lastDamager_.time = WorldTimer::getMSTime();
     lastDamager_.entry = damager->IsCreature() ? damager->GetEntry() : 0;
     lastDamager_.healthPct = damager->GetHealthPct();
+
+    // Self-defence memory: the hit itself, not an attacker scan, is what proves
+    // the unit is fighting the bot. The core drops an evading/unreachable
+    // creature from getAttackers() (combat stop) long before it stops hurting the
+    // bot, and every "attackers" read then comes back empty while the bot dies.
+    RecentDamager& slot = recentDamagers_[recentDamagerNext_];
+    slot.guid = damager->GetGUID();
+    slot.ms = lastDamager_.time;
+    recentDamagerNext_ = (recentDamagerNext_ + 1) % kRecentDamagerSlots;
+}
+
+void PlayerbotAI::ClearRecentDamagers()
+{
+    for (RecentDamager& damager : recentDamagers_)
+        damager = RecentDamager();
+    recentDamagerNext_ = 0;
+    noAnswerLogGuid_ = ObjectGuid();
+    noAnswerLogMs_ = 0;
+    noAnswerSeenGuid_ = ObjectGuid();
+    noAnswerSeenMs_ = 0;
+}
+
+bool PlayerbotAI::WasRecentlyDamagedBy(Unit* unit)
+{
+    if (!unit || !unit->IsInWorld() || !unit->IsAlive())
+        return false;
+    uint32 const now = WorldTimer::getMSTime();
+    for (RecentDamager const& damager : recentDamagers_)
+    {
+        if (!damager.guid.IsEmpty() && damager.guid == unit->GetGUID() &&
+            ai::AttackedBotRecently(WorldTimer::getMSTimeDiff(damager.ms, now)))
+            return true;
+    }
+    return false;
+}
+
+Unit* PlayerbotAI::RecentHostileDamager()
+{
+    if (!bot || !bot->IsInWorld())
+        return nullptr;
+    uint32 const now = WorldTimer::getMSTime();
+    // Newest slot first: the ring is filled in damage order, so walk backwards
+    // from the last written slot.
+    for (uint8 i = 0; i < kRecentDamagerSlots; ++i)
+    {
+        uint8 const index = (recentDamagerNext_ + kRecentDamagerSlots - 1 - i) % kRecentDamagerSlots;
+        RecentDamager const& damager = recentDamagers_[index];
+        if (damager.guid.IsEmpty() || !ai::AttackedBotRecently(WorldTimer::getMSTimeDiff(damager.ms, now)))
+            continue;
+        Unit* unit = GetUnit(damager.guid);
+        if (!unit || unit == bot || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId() ||
+            !unit->IsAlive() || sServerFacade.IsFriendlyTo(bot, unit))
+            continue;
+        return unit;
+    }
+    return nullptr;
+}
+
+Unit* PlayerbotAI::SelfDefenceTarget()
+{
+    if (!bot || !bot->IsInWorld())
+        return nullptr;
+
+    // A unit that holds the bot as its victim is attacking it right now; prefer
+    // that over the damage memory (a second attacker that hit seconds ago).
+    for (Unit* attacker : bot->getAttackers())
+    {
+        if (!attacker || attacker == bot || !attacker->IsInWorld() ||
+            attacker->GetMapId() != bot->GetMapId() || !attacker->IsAlive() ||
+            sServerFacade.IsFriendlyTo(bot, attacker))
+            continue;
+        if (attacker->GetVictim() == bot)
+            return attacker;
+    }
+    if (Unit* damager = RecentHostileDamager())
+        return damager;
+
+    // A hostile fighting a unit the bot controls is fighting the bot's fight,
+    // but it is in neither getAttackers() nor the damage memory: a mob chews a
+    // totem while the owner stands flagged, targetless and idle. Answer it
+    // only from where the bot stands - a totem left behind on a travel must
+    // not walk the bot back.
+    Unit* controlledFight = nullptr;
+    TortoiseBots::units::ForEachControlledUnit(bot, [&](Unit* controlled)
+    {
+        if (controlledFight || !controlled || controlled == bot || !controlled->IsInWorld() ||
+            !controlled->IsAlive() || controlled->GetMapId() != bot->GetMapId())
+            return;
+        for (Unit* attacker : controlled->getAttackers())
+        {
+            if (!attacker || attacker == bot || attacker == controlled || !attacker->IsInWorld() ||
+                attacker->GetMapId() != bot->GetMapId() || !attacker->IsAlive() ||
+                !attacker->IsCreature() || sServerFacade.IsFriendlyTo(bot, attacker))
+                continue;
+            Creature* creature = static_cast<Creature*>(attacker);
+            if (creature->IsInEvadeMode() || creature->CanNotReachTarget())
+                continue;
+            if (!bot->IsWithinDistInMap(attacker, sPlayerbotAIConfig.reactDistance))
+                continue;
+            controlledFight = attacker;
+            return;
+        }
+    });
+    return controlledFight;
+}
+
+void PlayerbotAI::NoteNoAnswer(Unit* attacker, char const* gate)
+{
+    if (!bot || !attacker || !gate)
+        return;
+    uint32 const now = WorldTimer::getMSTime();
+    ObjectGuid const guid = attacker->GetGUID();
+    if (guid == noAnswerLogGuid_ && WorldTimer::getMSTimeDiff(noAnswerLogMs_, now) < 10000)
+        return;
+    noAnswerLogGuid_ = guid;
+    noAnswerLogMs_ = now;
+    // bot_events.csv row: this TU sees the module's BotLog as sLog, not the core logger.
+    sPlayerbotAIConfig.logEvent(this, "NoAnswer", gate,
+        std::to_string(attacker->IsCreature() ? attacker->GetEntry() : 0));
+}
+
+// Observation only: the damage hook proves the bot was hit; after the engine has
+// had its tick, if the bot still has neither attacker as victim nor target, name
+// the state that blocks it. Two seconds of sustained non-answer keeps the one-tick
+// engine flip (reaction -> combat engine) out of the log.
+void PlayerbotAI::UpdateSelfDefenceProbe()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive())
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    uint32 const now = WorldTimer::getMSTime();
+    if (lastSelfDefenceProbeMs_ && WorldTimer::getMSTimeDiff(lastSelfDefenceProbeMs_, now) < 2000)
+        return;
+    lastSelfDefenceProbeMs_ = now;
+
+    Unit* attacker = RecentHostileDamager();
+    if (!attacker)
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    if (bot->GetVictim() == attacker || bot->GetTarget() == attacker->GetGUID())
+    {
+        noAnswerSeenGuid_ = ObjectGuid();
+        return;
+    }
+
+    if (noAnswerSeenGuid_ != attacker->GetGUID())
+    {
+        noAnswerSeenGuid_ = attacker->GetGUID();
+        noAnswerSeenMs_ = now;
+        return;
+    }
+    if (WorldTimer::getMSTimeDiff(noAnswerSeenMs_, now) < 2000)
+        return;
+
+    char const* gate = "unanswered";
+    if (IsStateActive(BotState::BOT_STATE_DEAD))
+        gate = "engine-dead";
+    else if (attacker->IsCreature() && static_cast<Creature*>(attacker)->IsInEvadeMode())
+        gate = "evading";
+    else if (attacker->IsCreature() && static_cast<Creature*>(attacker)->CanNotReachTarget())
+        gate = "unreachable";
+    else if (!IsStateActive(BotState::BOT_STATE_COMBAT))
+        gate = "no-combat";
+    else if (AiObjectContext* context = GetAiObjectContext();
+        context && AI_VALUE(Unit*, "current target") != attacker &&
+        AI_VALUE(ObjectGuid, "attack target") != attacker->GetGUID())
+        gate = "no-target";
+    NoteNoAnswer(attacker, gate);
 }
 
 void PlayerbotAI::SetLastKiller(Unit* killer)
@@ -2028,6 +2205,15 @@ bool PlayerbotAI::IsDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowM
     return ai::IsDeathPositionAvoided(mapId, x, y, nowMs, deathAvoidSpots_, ai::kDeathAvoidSpots);
 }
 
+void PlayerbotAI::MarkDeathSpotAvoided(uint32 mapId, float x, float y, uint32 nowMs)
+{
+    if (!bot)
+        return;
+    uint32 const botLevel = bot->GetLevel();
+    ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, mapId, x, y, nowMs,
+        ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
+}
+
 // Death-cluster escape (OnDeath): how many deaths inside one hunting ground,
 // within how long, before the bot leaves it, and for how long the
 // destination/kind stays blacklisted. Calibrated on the cycle-3 pool's 769
@@ -2131,7 +2317,12 @@ void PlayerbotAI::OnDeath()
                 TravelDestination* errandDest = errandTarget ? errandTarget->GetDestination() : nullptr;
                 uint32 const errandPurpose = errandDest ? (uint32)errandDest->GetPurpose() : 0;
                 int32 const errandEntry = errandDest ? errandDest->GetEntry() : 0;
-                if (errandDest && !errandTarget->IsForced() && errandEntry != 0 &&
+                // An explicit guild order owns its own trip: its leg counts
+                // its own zone deaths and moves on, so a death on the way
+                // must not park the destination for half an hour and leave
+                // the order without the walk it re-armed.
+                bool const orderErrand = errandTarget && errandTarget->IsGuildOrderTrip();
+                if (errandDest && !orderErrand && !errandTarget->IsForced() && errandEntry != 0 &&
                     errandPurpose != (uint32)TravelDestinationPurpose::None &&
                     errandPurpose != (uint32)TravelDestinationPurpose::Grind &&
                     typeid(*errandDest) != typeid(NullTravelDestination))
@@ -2202,45 +2393,47 @@ void PlayerbotAI::OnDeath()
                         context->GetValue<std::map<uint32, uint32>&>("unreachable entries")->Get()[clusterEntry] = nowClusterMs + kDeathClusterBlacklistMs;
                         sPlayerbotAIConfig.logEvent(this, "DeathClusterEscape", std::to_string(clusterEntry), WorldPosition(bot).GetAreaName());
                         TellDebug(GetMaster(), "Leaving this hunting ground for a while - it killed me " + std::to_string(kDeathClusterDeaths) + " times", "debug move");
-                        // Rotating killers defeat the kind blacklist above (issue
-                        // #398: median 7 killer kinds per loop bot), so the escape
-                        // escalates to the spot itself at once: grind and
-                        // quest-objective picks inside the camp are refused for
-                        // a while and the bot walks elsewhere. Lowbies (<= 5,
-                        // stuck in their starter valley) avoid a smaller camp
-                        // for a shorter while; a ding clears the list. Owned
-                        // bots and bots with a real player master stay out -
-                        // their player decides where to hunt.
-                        if (!HasRealPlayerMaster())
+                    }
+                    // Rotating killers defeat the kind blacklist above (issue
+                    // #398: median 7 killer kinds per loop bot), so the escape
+                    // escalates to the spot itself at once: grind and
+                    // quest-objective picks inside the camp are refused for
+                    // a while and the bot walks elsewhere. The spot needs no
+                    // killer kind - an Environment death loop has none to
+                    // name - so it is avoided even when clusterEntry is 0.
+                    // Lowbies (<= 5, stuck in their starter valley) avoid a
+                    // smaller camp for a shorter while; a ding clears the
+                    // list. Owned bots and bots with a real player master
+                    // stay out - their player decides where to hunt.
+                    if (!HasRealPlayerMaster())
+                    {
+                        deathEscapeCount_ = ai::NextDeathEscapeCount(deathEscapeCount_, nowClusterMs, deathLastEscapeMs_);
+                        deathLastEscapeMs_ = nowClusterMs;
+                        if (ai::DeathAvoidanceEscalated(deathEscapeCount_))
                         {
-                            deathEscapeCount_ = ai::NextDeathEscapeCount(deathEscapeCount_, nowClusterMs, deathLastEscapeMs_);
-                            deathLastEscapeMs_ = nowClusterMs;
-                            if (ai::DeathAvoidanceEscalated(deathEscapeCount_))
+                            uint32 const botLevel = bot->GetLevel();
+                            ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, bot->GetMapId(),
+                                bot->GetPositionX(), bot->GetPositionY(), nowClusterMs,
+                                ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
+                            sPlayerbotAIConfig.logEvent(this, "DeathSpotAvoided", WorldPosition(bot).GetAreaName());
+                            // The bot is standing in the camp it must leave:
+                            // drop the current target now so the corpse run
+                            // and the next pick start from a clean slate
+                            // instead of walking back to the same point.
+                            // SetBestTarget's per-point filter (not the
+                            // whole-destination IsActive gates) decides
+                            // where the next pick lands.
+                            TravelTarget* escapeTarget = AI_VALUE(TravelTarget*, "travel target");
+                            if (escapeTarget && escapeTarget->GetDestination() &&
+                                typeid(*escapeTarget->GetDestination()) != typeid(NullTravelDestination))
                             {
-                                uint32 const botLevel = bot->GetLevel();
-                                ai::AddDeathAvoidSpot(deathAvoidSpots_, ai::kDeathAvoidSpots, bot->GetMapId(),
-                                    bot->GetPositionX(), bot->GetPositionY(), nowClusterMs,
-                                    ai::DeathAvoidDurationMs(botLevel), ai::DeathAvoidRadiusYd(botLevel));
-                                sPlayerbotAIConfig.logEvent(this, "DeathSpotAvoided", WorldPosition(bot).GetAreaName());
-                                // The bot is standing in the camp it must leave:
-                                // drop the current target now so the corpse run
-                                // and the next pick start from a clean slate
-                                // instead of walking back to the same point.
-                                // SetBestTarget's per-point filter (not the
-                                // whole-destination IsActive gates) decides
-                                // where the next pick lands.
-                                TravelTarget* escapeTarget = AI_VALUE(TravelTarget*, "travel target");
-                                if (escapeTarget && escapeTarget->GetDestination() &&
-                                    typeid(*escapeTarget->GetDestination()) != typeid(NullTravelDestination))
+                                WorldPosition* escapePoint = escapeTarget->getPosition();
+                                if (escapePoint && IsDeathSpotAvoided(escapePoint->GetMapId(), escapePoint->getX(),
+                                    escapePoint->getY(), nowClusterMs))
                                 {
-                                    WorldPosition* escapePoint = escapeTarget->getPosition();
-                                    if (escapePoint && IsDeathSpotAvoided(escapePoint->GetMapId(), escapePoint->getX(),
-                                        escapePoint->getY(), nowClusterMs))
-                                    {
-                                        sTravelMgr.SetNullTravelTarget(escapeTarget);
-                                        escapeTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
-                                        escapeTarget->SetExpireIn(1000);
-                                    }
+                                    sTravelMgr.SetNullTravelTarget(escapeTarget);
+                                    escapeTarget->SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+                                    escapeTarget->SetExpireIn(1000);
                                 }
                             }
                         }
@@ -2574,6 +2767,9 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName().c_str() : "(null)");
 	DoNextAction(minimal);
+    // After the engine has had its tick: a damaged bot that still is not
+    // answering gets the throttled `NoAnswer` bot_events row (diagnostics only).
+    UpdateSelfDefenceProbe();
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName().c_str() : "(null)");
 }
 
@@ -3313,9 +3509,39 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             aiObjectContext->GetValue<ObjectGuid>("explicit attack target")->Get() != ObjectGuid() ||
             aiObjectContext->GetValue<Unit*>("dps target")->Get() != NULL)
         {
+            staleCombatSinceMs_ = 0;
             Reset();
         }
+        else
+        {
+            // Nothing is fighting the bot but the core flag still stands: a
+            // mob only holds it on its threat list, or fights its totem. Every
+            // IsInCombat waiter (travel, host order, movement) then parks the
+            // bot. A live attacker is answered by self defence; past the
+            // window the stale flag is ended the way a normal combat end does.
+            bool const realFight = bot->GetVictim() != nullptr || SelfDefenceTarget() != nullptr ||
+                IsGroupMemberNearInCombat();
+            bool const combatHeld = bot->IsInFlight() || bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) ||
+                (bot->GetMap() && bot->GetMap()->IsDungeon()) ||
+                bot->InBattleground() || (bot->duel && bot->duel->Opponent);
+            uint32 const now = WorldTimer::getMSTime();
+            if (realFight || combatHeld)
+                staleCombatSinceMs_ = 0;
+            else if (!staleCombatSinceMs_)
+                staleCombatSinceMs_ = now;
+            uint32 const staleSeconds = staleCombatSinceMs_
+                ? WorldTimer::getMSTimeDiff(staleCombatSinceMs_, now) / 1000
+                : 0;
+            if (ai::StaleCombatFlagDropDue(sServerFacade.IsInCombat(bot),
+                    IsStateActive(BotState::BOT_STATE_COMBAT), realFight, combatHeld, staleSeconds))
+            {
+                bot->CombatStop();
+                staleCombatSinceMs_ = 0;
+            }
+        }
     }
+    else
+        staleCombatSinceMs_ = 0;
 
     bool minimal = !AllowActivity();
 

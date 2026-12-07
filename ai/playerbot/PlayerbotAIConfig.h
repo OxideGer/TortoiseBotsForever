@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include "host/TbCoreGlue.h"
 #include "host/TbLegacyConfig.h"
 #include "Talentspec.h"
@@ -11,6 +12,7 @@
 #include "WorldBuffPolicy.h"
 #include "SharedDefines.h"
 #include "GitRevision.h"
+#include "policy/travel/TravelZonePolicy.h"
 
 class Player;
 class ChatHandler;
@@ -1337,6 +1339,34 @@ public:
     bool shareTargets;
 	std::list<uint32> pvpProhibitedZoneIds;
 	std::list<uint32> extraTownGuardEntries;
+    // Zones and areas no destination, farm plan, delivery or travel route may
+    // pick. One list: Zephras Isle (16593) by default, and an operator can
+    // drop another custom zone in without a code change. A bot already inside
+    // an excluded zone may still route out of it.
+    std::vector<uint32> excludedZoneIds;
+    // Custom transports (gameobject entry >= 900000) a route may board.
+    // Vanilla transports are always allowed. Default: the Tanaris -
+    // Riverglades boat; the Zephras airships (900000/900001) stay out.
+    std::vector<uint32> allowedCustomTransportEntries;
+    // Zones whose land nodes must be joined to the walk graph at startup even
+    // when first-boot generation could not reach them (a custom zone added
+    // after the graph was saved). Default: Riverglades (16591), the zone the
+    // owner reaches on foot through Redridge Mountains.
+    std::vector<uint32> travelWalkBridgeZones;
+    // The mainland side of that bridge. Riverglades' graph nodes carry only
+    // flight links, and the walk graph is a set of small local components, so
+    // "the biggest component" is not the continent. Redridge Mountains (44)
+    // holds the flight master, innkeeper and spirithealer the owner walks
+    // through. Empty restores the old biggest-component choice.
+    std::vector<uint32> travelWalkBridgeAnchorZones;
+    bool IsExcludedZone(uint32 zoneOrAreaId) const
+    {
+        return ai::travel_zone::IsExcluded(zoneOrAreaId, excludedZoneIds);
+    }
+    bool IsTransportEntryAllowed(uint64 entry) const
+    {
+        return ai::travel_zone::TransportAllowed(entry, allowedCustomTransportEntries);
+    }
     bool randomBotForcePvp;
     uint32 randomBotForcePvpPercent;
     uint32 worldPvpSeek;
@@ -1371,6 +1401,7 @@ public:
     bool craftToolsAlways;
     bool guildOrderBankGold;
     bool guildOrderPlayerBuy;
+    uint32_t guildOrderPlayerFarm;
     bool guildOrderSubOrders;
     uint32_t guildOrderSubOrderDepth;
     // Guild bank access for guild bots: every bot in a guild with a real

@@ -734,7 +734,49 @@ bool InvalidTargetTrigger::IsActive()
 
 bool NoTargetTrigger::IsActive()
 {
-	return !AI_VALUE(Unit*, "current target") || AI_VALUE2(bool, "invalid target", "current target");
+	// A unit that damaged the bot inside ai::AttackerAnswerWindowMs is a target of
+	// its own even while a live "current target" exists: without this the only
+	// non-combat attack row ("attack anything" under this trigger) never ran, and
+	// the bot kept its back turned to the mob hitting it.
+	return !AI_VALUE(Unit*, "current target") || AI_VALUE2(bool, "invalid target", "current target") ||
+		ai->RecentHostileDamager() != nullptr;
+}
+
+bool SelfDefenceNeededTrigger::IsActive()
+{
+    if (!bot || !bot->IsInWorld() || !bot->IsAlive())
+        return false;
+
+    Unit* damager = ai->SelfDefenceTarget();
+    if (!damager)
+        return false;
+
+    // A bot already fighting somebody else keeps that fight: switching between
+    // two attackers spreads the damage and kills neither. The core victim is
+    // the fight actually in progress; a held "current target" the bot cannot
+    // act on (the unreachable/LoS anomaly, or a mob walking home in evade) is
+    // not one, so it must not veto the answer. A live attack order elsewhere
+    // does count - it is a deliberate order the bot is walking to.
+    auto fightingElsewhere = [&](Unit* unit)
+    {
+        if (!unit || unit == bot || unit == damager || !unit->IsInWorld() || !unit->IsAlive() ||
+            sServerFacade.IsFriendlyTo(bot, unit))
+            return false;
+        if (unit->IsCreature())
+        {
+            Creature* creature = static_cast<Creature*>(unit);
+            if (creature->IsInEvadeMode() || creature->CanNotReachTarget())
+                return false;
+        }
+        return true;
+    };
+
+    Unit* victim = bot->GetVictim();
+    ObjectGuid attackGuid = AI_VALUE(ObjectGuid, "attack target");
+    Unit* attackTarget = attackGuid.IsEmpty() ? nullptr : ai->GetUnit(attackGuid);
+    bool const fightingSomebodyElse = fightingElsewhere(victim) || fightingElsewhere(attackTarget);
+
+    return ai::SelfDefenceOrderDue(true, damager->IsPlayer(), victim == damager, fightingSomebodyElse);
 }
 
 bool MasterTargetActiveTrigger::IsActive()
