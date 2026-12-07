@@ -54587,6 +54587,44 @@ static void TestFleeFinishTakesALowJoinerOfAPullFight()
     f.fleeReach = {pack};
     f.fleeReadGuid = 0x77;
     CHECK(FleeChaseIntoPack(r, f, f.engagedUnits[0]));
+    f.fleeReach.clear();
+    // Past the 30 yd leash from where the fight started: no finish, joiner or not.
+    f.engagedUnits[0].x = 40.0f;
+    CHECK(FleeFinishTarget(r, f) == nullptr);
+    f.engagedUnits[0].x = 12.0f;
+
+    // A boss row finishes a low running joiner too (the same own-row rule as a pull row).
+    {
+        DungeonPlan bossPlan;
+        PlanStep boss = PullStep(30.0f, {4442});
+        boss.kind = PlanStepKind::Boss;
+        bossPlan.steps = {boss};
+        Run b = Start(&bossPlan);
+        b.fightAnchorKnown = true;
+        b.fightAnchorStep = 0;
+        const UnitFact* const bossPick = FleeFinishTarget(b, f);
+        CHECK(bossPick && bossPick->guid == 0x77);
+    }
+
+    // The order itself: in the pull's fight, once the pack read answers with nothing by its way, `attack 119` goes out.
+    {
+        Run o = Start(&plan);
+        o.restDue = false;
+        Facts g = Party(0);
+        g.units = {f.engagedUnits[0]};
+        g.engagedRead = true;
+        g.engagedUnits = {f.engagedUnits[0]};
+        g.anyInCombat = true;
+        g.minHealthPct = 90;
+        std::string order;
+        for (int i = 0; i < 4 && order != "attack 119"; ++i)
+        {
+            order = Tick(o, g);
+            g.fleeReadGuid = 0x77;                    // the read answers from the tick after the first
+        }
+        CHECK(order == "attack 119");
+        CHECK(o.fleeChaseGuid == 0x77);
+    }
 }
 
 // A unit of the step that runs at low health is finished, not left: it is the party's first target (a party-wide
