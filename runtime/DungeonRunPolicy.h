@@ -2626,6 +2626,14 @@ inline bool PointSwimWater(const Facts* f, float x, float y, float z)
     return f && f->pointSwimWater && f->pointSwimWater(x, y, z);
 }
 
+// A damaging liquid at a point: the point is in liquid and the liquid is not one the run's swim rule swims (magma, dark water, or a
+// type record that names a damage spell: PointSwimWater is false there). Water, ocean and a cave pool stored as slime without damage
+// are no damage, so a party standing in them is not led out. Unread (no callbacks): none.
+inline bool PointDamagingLiquid(const Facts* f, float x, float y, float z)
+{
+    return PointInLiquid(f, x, y, z) && !PointSwimWater(f, x, y, z);
+}
+
 // The skip's landing in the swim mode (AiPlayerbot.DungeonRunSwim): a stand on its floor that is water may be landed in, so a
 // pull approach to a pack standing in a pool ends at a wet stand instead of the water's edge. Magma, dark water and a damaging liquid are
 // no landing (PointSwimWater is false there), and the landing height the teleport puts the lead bot on is judged the same way.
@@ -3279,6 +3287,16 @@ struct Run
     float healerLeashToPointYd = 0.0f;
     std::uint32_t healerLeashStallMs = 0;
     std::uint64_t healerLeashBlockedMs = 0;
+    // #947 (mara-10): a damaging liquid the party stands in out of combat is left before any step goes on (LiquidExitTick). The last
+    // dry point the lead bot stood on (the way out it walked in by), the order under way, the clock of its resend, the rest after a
+    // refusal, the sends of this stay and its total time (a stay that does not end is left to the old rules).
+    bool lastDryValid = false;
+    float lastDryX = 0.0f, lastDryY = 0.0f, lastDryZ = 0.0f;
+    std::string liquidExitOrder;
+    std::uint32_t liquidExitMs = 0;
+    std::uint64_t liquidExitBlockedMs = 0;
+    std::uint32_t liquidExitSends = 0;
+    std::uint32_t liquidExitTotalMs = 0;
     // The dead lead's recovery (#904): its clock since the death, the corpse walk under way for each living member
     // (the leash's progress rule: a walk carrying its member is left alone), the once-per-death event, and the pause
     // latch. corpseWalksRest: a member whose corpse walk the host refused rests until then. corpseWayPacks: the
@@ -10352,6 +10370,15 @@ inline bool MoveUnreachablePauseDue(Run& r, const std::string& order, const std:
 // one keeps the old answer (a pause).
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
+    // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
+    // counted, so a way the host never takes ends in the step's own rules (the pause names the move), not a loop.
+    if (!r.liquidExitOrder.empty() && order == r.liquidExitOrder)
+    {
+        r.liquidExitBlockedMs = r.runMs ? r.runMs : 1;
+        r.liquidExitOrder.clear();
+        r.note = "leaving a damaging liquid: " + order + " was refused (" + answer + "): tried again shortly";
+        return;
+    }
     // The healer leash's walk (HealerLeashTick) the host refused: it rests before the next try, so a path it cannot
     // make is not retried on the next tick (and the healer's engine is not reset again for it).
     if (!r.healerLeashOrder.empty() && order == r.healerLeashOrder)
@@ -30462,6 +30489,127 @@ inline bool HealerLeashHold(Run& r, const Facts& f, std::uint32_t dt, std::strin
     return true;
 }
 
+// ---- leaving a damaging liquid (#947, mara-10, Maraudon leg 0 step 28) ----
+// The lead bot chased two fleeing units into a damaging pool; out of combat the run's move to the stand on the shore was refused
+// because the lead stood in liquid, the skip then put the party back into the same pool, and four bots died to the environment.
+// Out of combat, the lead bot or a member standing in a damaging liquid is led out first: the lead bot walks to the nearest dry point
+// (the last dry point it stood on, else a short ring search on the floor around it), a member to the lead bot once the lead is dry.
+// Then the step's own move goes. The host's move judge allows a wet start (TbRunLiquid.h WadePrefix), so this move is not refused for it.
+constexpr std::uint32_t kLiquidExitResendMs = 4000;     // the walk is sent again after this long while a bot still stands in the liquid
+constexpr std::uint32_t kLiquidExitRefusedMs = 6000;    // a refused walk rests this long before the next try
+constexpr std::uint32_t kLiquidExitSends = 6;           // walks a stay: then the old rules go on (the pause names the move)
+constexpr std::uint32_t kLiquidExitCapMs = 60000;       // the stay's own ceiling
+constexpr float kLiquidExitLastDryMaxYd = 40.0f;        // a last dry point farther than this from the lead bot is stale
+constexpr float kLiquidExitSearchUpYd = 5.0f;           // the ring search reads the floor from this far above the lead bot's height ...
+constexpr float kLiquidExitSearchBandYd = 8.0f;         // ... and takes a floor within this of it
+
+// The nearest dry point to leave the liquid by: the last dry point the lead bot stood on (not stale), else the nearest dry floor
+// point on rings around it. False: none found (the old rules go on).
+inline bool LiquidExitPoint(const Run& r, const Facts& f, float& x, float& y, float& z)
+{
+    if (r.lastDryValid && ai::PlanDistance(r.lastDryX, r.lastDryY, r.lastDryZ, f.leadX, f.leadY, f.leadZ) <= kLiquidExitLastDryMaxYd &&
+        !PointInLiquid(&f, r.lastDryX, r.lastDryY, r.lastDryZ))
+    {
+        x = r.lastDryX;
+        y = r.lastDryY;
+        z = r.lastDryZ;
+        return true;
+    }
+    if (!f.pointFloorZ)
+        return false;
+    constexpr float kPi = 3.14159265f;
+    for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
+        for (int i = 0; i < 12; ++i)
+        {
+            float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
+            float const px = f.leadX + radius * std::cos(angle);
+            float const py = f.leadY + radius * std::sin(angle);
+            float const h = f.pointFloorZ(px, py, f.leadZ + kLiquidExitSearchUpYd);
+            if (h != h || std::fabs(h - f.leadZ) > kLiquidExitSearchBandYd)
+                continue;
+            if (PointInLiquid(&f, px, py, h) || PointInLiquid(&f, px, py, h + kSkipFloorAboveYd))
+                continue;
+            x = px;
+            y = py;
+            z = h;
+            return true;
+        }
+    return false;
+}
+
+// One tick: records the lead bot's last dry point, and leads the party out of a damaging liquid. True: the tick is the exit's
+// (the step waits; `order` holds the walk when one goes out this tick).
+inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    bool const leadWet = f.leadAlive && PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ);
+    if (f.leadAlive && !PointInLiquid(&f, f.leadX, f.leadY, f.leadZ) && !f.leadOffFloor)
+    {
+        r.lastDryValid = true;
+        r.lastDryX = f.leadX;
+        r.lastDryY = f.leadY;
+        r.lastDryZ = f.leadZ;
+    }
+    const MemberFact* wetMember = nullptr;
+    if (f.leadAlive && !leadWet)
+        for (const MemberFact& m : f.members)
+            if (!m.name.empty() && m.yd < 1000.0f && m.healthPct > 0 && !m.inCombat && !m.held &&
+                PointDamagingLiquid(&f, m.x, m.y, m.z))
+            {
+                wetMember = &m;
+                break;
+            }
+    if (f.anyInCombat || f.leadInCombat || (!leadWet && !wetMember))
+    {
+        // Out of the liquid, or a fight is on (its own rules): the stay is over.
+        if (!f.anyInCombat && !f.leadInCombat)
+        {
+            r.liquidExitOrder.clear();
+            r.liquidExitMs = 0;
+            r.liquidExitSends = 0;
+            r.liquidExitTotalMs = 0;
+            r.liquidExitBlockedMs = 0;
+        }
+        return false;
+    }
+    r.liquidExitTotalMs += dt;
+    if (r.liquidExitSends >= kLiquidExitSends || r.liquidExitTotalMs >= kLiquidExitCapMs)
+    {
+        r.note = "a bot stands in a damaging liquid and the walk out was sent " + std::to_string(r.liquidExitSends) +
+            " times: the step's own rules go on";
+        return false;
+    }
+    r.liquidExitMs += dt;
+    r.note = std::string("leaving a damaging liquid: ") + (leadWet ? "the lead bot" : wetMember->name) + " stands in it";
+    if (r.liquidExitBlockedMs != 0 && r.runMs - r.liquidExitBlockedMs < kLiquidExitRefusedMs)
+        return true;
+    if (!r.liquidExitOrder.empty() && r.liquidExitMs < kLiquidExitResendMs)
+        return true; // the walk under way carries it
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    if (leadWet)
+    {
+        if (!LiquidExitPoint(r, f, x, y, z))
+        {
+            r.note = "the lead bot stands in a damaging liquid and no dry point is known near it: the step's own rules go on";
+            return false;
+        }
+        order = MoveOrder(x, y, z, false);
+        r.note = "leaving a damaging liquid: the lead bot walks out to " + Num(x) + " " + Num(y) + " " + Num(z);
+    }
+    else
+    {
+        order = WalkOrder(wetMember->name, f.leadX, f.leadY, f.leadZ);
+        r.note = "leaving a damaging liquid: " + wetMember->name + " walks out to the lead bot";
+    }
+    r.liquidExitBlockedMs = 0;
+    // The step's walk under way (or refused) is not the lead bot's now: once it is out, the step starts its move afresh.
+    if (r.phase == Phase::Walk)
+        EnterPhase(r, Phase::Begin);
+    r.liquidExitOrder = order;
+    r.liquidExitMs = 0;
+    ++r.liquidExitSends;
+    return true;
+}
+
 // The lead bot's body is a gather point for the living: a member stands within kSeeYd of it. The floor band is not
 // part of the test: a body a flight of stairs above or below the party is still reached by walking there (live #911:
 // the lead bot died on a ledge 18 yd above the party), and a walk the navmesh cannot make is refused by the order
@@ -31311,6 +31459,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (RouteReturnTick(r, f, dt, order))
         return order;
     if (FarBringTick(r, f, dt, order))
+        return order;
+    // A damaging liquid the party stands in is left first, out of combat (#947, mara-10): before the step's own move, which the host
+    // would judge from inside the pool.
+    if (LiquidExitTick(r, f, dt, order))
         return order;
     NoteLeadPath(r, f);
     if (FactStep(r) == s)

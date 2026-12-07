@@ -159,6 +159,37 @@ int main()
     trace.Keep(L::WadeWay::Refused, 0x04, 1.9f, 13.0f, 0.0f, 0.0f);
     CHECK(trace.refused && trace.depth == 2.0f && trace.x == 12.0f);            // a shallower refusal does not replace it
 
+    // #947 (mara-10): the lead stood in a damaging pool (slime with a damage spell: Refused at every sample of the pool, however
+    // shallow) after chasing a fleeing larva into it, and the run's move to the stand on the shore was refused "crosses or ends in
+    // liquid" because the START was in liquid. The refused samples are the way OUT of it only: one contiguous prefix from the
+    // origin, then dry or shallow samples to the end.
+    std::vector<P> outOfPool = { {20, 0, 0}, {40, 0, 0} };                      // the lead at x=20, in the pool x 10..30
+    auto damagingPool = [](float x, float, float) { return x >= 10.0f && x <= 30.0f ? L::WadeWay::Refused : L::WadeWay::Dry; };
+    CHECK(!L::PathWadeRefused(outOfPool, outOfPool.size(), damagingPool));               // a wet start walking out to a dry end: walked
+    CHECK(!L::SegmentWadeRefused(20, 0, 0, 40, 0, 0, damagingPool));                     // the same for the move-direct line
+    std::vector<P> deeperIn = { {20, 0, 0}, {25, 0, 0} };
+    CHECK(L::PathWadeRefused(deeperIn, deeperIn.size(), damagingPool));                  // ending in the pool: refused
+    std::vector<P> outAndIn = { {20, 0, 0}, {40, 0, 0}, {20, 0, 0} };
+    CHECK(L::PathWadeRefused(outAndIn, outAndIn.size(), damagingPool));                  // out and back in: refused
+    std::vector<P> acrossPool = { {0, 0, 0}, {40, 0, 0} };
+    CHECK(L::PathWadeRefused(acrossPool, acrossPool.size(), damagingPool));              // a dry start across the pool: still refused
+    CHECK(L::SegmentWadeRefused(0, 0, 0, 40, 0, 0, damagingPool));
+    {
+        // The trace the executor keeps says the same, and names the sample that decided.
+        L::WadeSample trace2;
+        for (float x = 20.0f; x <= 40.0f; x += 1.5f)
+            trace2.Keep(damagingPool(x, 0, 0), x <= 30.0f ? 0x04 : 0, 1.0f, x, 0.0f, 0.0f);
+        CHECK(!trace2.prefix.Refused());                                          // out of the pool: no refusal (the kept sample stays refused)
+        CHECK(trace2.refused);
+        L::WadeSample trace3;
+        for (float x = 0.0f; x <= 40.0f; x += 1.5f)
+            trace3.Keep(damagingPool(x, 0, 0), x >= 10.0f && x <= 30.0f ? 0x04 : 0, 1.0f, x, 0.0f, 0.0f);
+        CHECK(trace3.prefix.Refused());
+        float wx = 0, wy = 0, wz = 0;
+        trace3.prefix.Where(wx, wy, wz);
+        CHECK(wx >= 10.0f && wx <= 11.6f);                                        // the first refused sample after the dry ones
+    }
+
     // ---- the run's own move: the permission (DR::MoveMayWade: the origin flag and a live plan step), then the wade rule ----
     // Live run 4, step 60 of leg 6: the run's move to -30.3 133.5 was refused over a 0.2 yd cell at -28.5 135.4, on a
     // leg whose rows carry no wet bit, with the lead dry at -8.7 157.1. Live run 3: the run's cross-leg regroup at

@@ -53481,6 +53481,126 @@ static void TestRestRefusedInCombatRepeatsSpacedAndCapped()
     CHECK(sentAt.size() <= kRestCapMs / kRestCombatRetryMs + 1);
 }
 
+// #947 (mara-10, Maraudon leg 0 step 28): the lead bot chased fleeing units into a damaging pool. Out of combat the run first walks
+// it to the nearest dry point (the last dry point it stood on), then sends the step's own move; a member in the pool walks to the
+// lead bot; a non-damaging liquid, a fight, and a walk the host refused each have their rule.
+static void PoolFacts(Facts& f, bool damaging = true)
+{
+    // A pool across x in [10, 30]: liquid there, damaging unless the test says it is water the swim rule swims.
+    f.pointLiquid = [](float x, float, float) { return x >= 10.0f && x <= 30.0f; };
+    f.pointSwimWater = [damaging](float x, float, float) { return !damaging && x >= 10.0f && x <= 30.0f; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+}
+
+static bool ParseMove(std::string const& order, float& x, float& y, float& z)
+{
+    return std::sscanf(order.c_str(), "move %f %f %f", &x, &y, &z) == 3;
+}
+
+static void TestLiquidExitWalksTheLeadOutBeforeTheStepMoves()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, 0)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(5);
+    PoolFacts(f);
+    CHECK(Tick(r, f) == "move 50.0 0.0 0.0");          // dry: the step's own move, and 5 0 0 is the last dry point
+    // The chase carried the lead bot into the pool; the fight is over.
+    f.leadX = 20;
+    std::string const out = Tick(r, f);
+    CHECK(out == "move 5.0 0.0 0.0");                  // BEFORE: "move 50.0 0.0 0.0", judged from inside the pool and refused
+    CHECK(r.note.find("leaving a damaging liquid") == 0);
+    CHECK(Tick(r, f).empty());                         // the walk under way carries it: no second order a second later
+    bool again = false;
+    for (std::uint32_t ms = 0; ms < 2 * kLiquidExitResendMs && !again; ms += kTickMs)
+        again = Tick(r, f) == "move 5.0 0.0 0.0";
+    CHECK(again);                                      // still in the pool: sent again after kLiquidExitResendMs
+    // Out of the pool: the step's own move goes.
+    f.leadX = 6;
+    CHECK(Tick(r, f) == "move 50.0 0.0 0.0");
+}
+
+static void TestLiquidExitRefusalRestsAndIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, 0)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = Party(5);
+    PoolFacts(f);
+    CHECK(Tick(r, f) == "move 50.0 0.0 0.0");
+    f.leadX = 20;
+    std::string const out = Tick(r, f);
+    CHECK(out == "move 5.0 0.0 0.0");
+    OrderRefused(r, out, "unreachable: no path", &f);
+    CHECK(r.state == State::Running);                  // not a pause: the run keeps its state
+    for (std::uint32_t ms = 0; ms + kTickMs < kLiquidExitRefusedMs; ms += kTickMs)
+        CHECK(Tick(r, f).empty());                     // the refused walk rests
+    std::uint32_t sends = 1;
+    bool stepMoved = false;
+    for (std::uint32_t ms = 0; ms < 120000; ms += kTickMs)
+    {
+        std::string const o = Tick(r, f);
+        if (o == "move 5.0 0.0 0.0")
+        {
+            ++sends;
+            OrderRefused(r, o, "unreachable: no path", &f);
+        }
+        stepMoved = stepMoved || o == "move 50.0 0.0 0.0";
+    }
+    CHECK(sends >= 2 && sends <= kLiquidExitSends);    // retried, then the step's own rules go on (no endless loop)
+    CHECK(stepMoved);
+}
+
+static void TestLiquidExitMemberAndNoDamage()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, 0)};
+    // A member in the pool, the lead bot dry: the member walks to the lead bot.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(5);
+        PoolFacts(f);
+        MemberFact m;
+        m.name = "Mkmag";
+        m.x = 20;
+        m.yd = 15;
+        f.members.push_back(m);
+        CHECK(Tick(r, f) == "walk Mkmag 5.0 0.0 0.0");
+    }
+    // Water the swim rule swims is no damage: the party is not led out of it.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(20);
+        PoolFacts(f, false);
+        CHECK(Tick(r, f) == "move 50.0 0.0 0.0");
+    }
+    // In a fight the fight's own rules hold the tick.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(20);
+        PoolFacts(f);
+        f.leadInCombat = true;
+        f.anyInCombat = true;
+        CHECK(Tick(r, f).compare(0, 5, "move ") != 0 || r.note.find("leaving a damaging liquid") != 0);
+    }
+    // No last dry point (the run began in the pool): the nearest dry floor point on a ring around the lead bot.
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = Party(20);
+        PoolFacts(f);
+        float x = 0, y = 0, z = 0;
+        CHECK(ParseMove(Tick(r, f), x, y, z));
+        CHECK(x < 10.0f || x > 30.0f);                 // a dry point, outside the pool
+        CHECK(ai::PlanDistance(x, y, z, 20.0f, 0.0f, 0.0f) <= 21.0f);
+    }
+}
+
 static void TestPullHealerSightWalk()
 {
     DungeonPlan plan;
@@ -54382,6 +54502,9 @@ int main()
     TestPullManaGateRestHoldsAboveTheRestLines();
     TestRestRefusedInCombatIsRetriedSoon();
     TestRestRefusedInCombatRepeatsSpacedAndCapped();
+    TestLiquidExitWalksTheLeadOutBeforeTheStepMoves();
+    TestLiquidExitRefusalRestsAndIsBounded();
+    TestLiquidExitMemberAndNoDamage();
     TestPullHealerSightWalk();
     TestPullManaGateAndResumes();
     TestPullManaGatePassesARestedParty();

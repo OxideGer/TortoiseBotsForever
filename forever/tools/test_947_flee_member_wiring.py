@@ -17,6 +17,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
 MOVEMENT = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
+LIQUID_H = (ROOT / "forever/src/host/run/TbRunLiquid.h").read_text()
+LIQUID_CPP = (ROOT / "forever/src/host/run/TbRunLiquid.cpp").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 
 
 def body(text, start, end):
@@ -64,6 +68,34 @@ class Flee947WiringTest(unittest.TestCase):
             self.assertIn('return "fail:rest-in-combat:%s";' % cond, ORDERS)
         self.assertIn('answer.find("rest-in-combat")', POLICY)
         self.assertIn("kRestCombatRetryMs", POLICY)
+
+    def test_runner_is_not_chased_into_a_damaging_liquid(self):
+        # mara-10: the tank chased two fleeing units into a damaging pool; the chase stops at the liquid's edge.
+        veto = REACH.index("ai::ShouldNotChaseRunnerIntoLiquid(AttackersValue::IsRunningMob(target), ai::ChaseEntersDamagingLiquid(bot, target))")
+        self.assertIn("kRunnerLiquidIgnoreMs", REACH[veto:veto + 900])
+        self.assertIn("ai->StopMoving()", REACH[veto:veto + 900])
+        self.assertIn("DropAttackTarget()", REACH[veto:veto + 900])
+        # before the chase distances are worked out, i.e. before any move
+        self.assertLess(veto, REACH.index("const float preferredDist = RangedApproachStopDistance(range);"))
+        damaging = body(MOVEMENT, "static bool RunDamagingLiquidAt(", "\n}\n")
+        self.assertIn("!RunSwimWaterAt(terrain, x, y, z)", damaging)       # the run's swim rule: damageSpell / magma / dark water
+        self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n"))
+
+    def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
+        # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the
+        # refused samples as the prefix from the origin; the executor, the move-direct line and the log read the one rule.
+        self.assertIn("struct WadePrefix", LIQUID_H)
+        self.assertIn("prefix.Sample(way, px, py, pz);", LIQUID_H)
+        self.assertIn("return out.prefix.Refused();", LIQUID_CPP)
+        self.assertIn("check.wadeTrace.prefix.Refused()", RUN_ORDERS)
+        self.assertNotIn("check.wadeTrace.refused", RUN_ORDERS)
+
+    def test_the_run_leads_a_party_out_of_a_damaging_liquid_first(self):
+        tick = body(POLICY, "inline bool LiquidExitTick(", "\n}\n")
+        self.assertIn("PointDamagingLiquid(&f, f.leadX, f.leadY, f.leadZ)", tick)
+        self.assertIn("EnterPhase(r, Phase::Begin)", tick)
+        self.assertIn("if (LiquidExitTick(r, f, dt, order))", POLICY)
+        self.assertLess(POLICY.index("if (LiquidExitTick(r, f, dt, order))"), POLICY.index("    NoteLeadPath(r, f);\n    if (FactStep(r) == s)"))
 
 
 if __name__ == "__main__":

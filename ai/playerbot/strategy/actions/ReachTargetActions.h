@@ -20,7 +20,9 @@
 #include "playerbot/HunterSwitchPolicy.h"
 #include "host/bg/TbBgObjective.h"
 #include "playerbot/policy/combat/EvadeChasePolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/strategy/values/NearestGameObjects.h"
 #include "playerbot/BossTacticsStand.h"
 #include "CreatureAI.h"
@@ -207,6 +209,21 @@ namespace ai
                             DropAttackTarget();
                         return false;
                     }
+                }
+
+                // #947 (mara-10): a runner (fleeing at low health, feared, confused) is not chased into a damaging liquid: the
+                // chase stops at the liquid's edge, the bot's own movement is stopped (the core's chase generator would carry
+                // it on), and the runner is passed over for a minute (the "unreachable targets" window the give-up below
+                // uses). A runner that comes out of the liquid on its own is chased again once the window ends.
+                if (!isFriend && ai::ShouldNotChaseRunnerIntoLiquid(AttackersValue::IsRunningMob(target), ai::ChaseEntersDamagingLiquid(bot, target)))
+                {
+                    uint32 const nowMs = WorldTimer::getMSTime();
+                    context->GetValue<std::map<ObjectGuid, uint32>&>("unreachable targets")->Get()[target->GetGUID()] = nowMs + ai::kRunnerLiquidIgnoreMs;
+                    if (!bot->IsStopped())
+                        ai->StopMoving();
+                    DropAttackTarget();
+                    ai->TellDebug(GetMaster(), "Not chasing " + std::string(target->GetName()) + " into a damaging liquid", "debug move");
+                    return false;
                 }
 
                 if (range > 0.0f)

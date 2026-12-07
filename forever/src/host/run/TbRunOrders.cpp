@@ -405,11 +405,10 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
             check.liquidY = check.swimTrace.atY;
             check.liquidZ = check.swimTrace.atZ;
         }
-        else if (wade && check.wadeTrace.refused)
+        else if (wade && check.wadeTrace.prefix.Refused())
         {
-            check.liquidX = check.wadeTrace.x;
-            check.liquidY = check.wadeTrace.y;
-            check.liquidZ = check.wadeTrace.z;
+            // The sample that decided (the first refused one after a good one, else the refused end), not the deepest kept one.
+            check.wadeTrace.prefix.Where(check.liquidX, check.liquidY, check.liquidZ);
         }
         else if (check.liquidAt.empty())
         {
@@ -789,7 +788,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         sLog.outString("TortoiseBots run: %s wade hop step=%u leg=%u: depth=%.1f yd status=0x%02x at %.1f %.1f %.1f "
                        "(%u of %u samples wet, %s)", NameOf(lead).c_str(), unsigned(ctx.runRec->run.step), unsigned(row.leg),
             wet.depth, wet.status, wet.x, wet.y, wet.z, wet.wetSamples, wet.samples,
-            wet.refused ? "refused" : "waded");
+            wet.prefix.Refused() ? "refused" : "waded");
     }
     answer.movePathRead = check.pathRead;
     answer.movePathType = check.facts.pathType;

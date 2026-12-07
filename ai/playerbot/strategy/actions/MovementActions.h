@@ -51,6 +51,11 @@ namespace ai
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
+    // #947 (mara-10): whether the straight way from the bot to the target enters or ends in a damaging liquid (RunnerLiquidPolicy.h:
+    // magma, dark water or a liquid with a damage spell), a wet start being allowed as the way out. The reach action asks it before a
+    // runner is chased.
+    bool ChaseEntersDamagingLiquid(Player* bot, Unit* target);
+
     class MovementAction : public Action
     {
     public:

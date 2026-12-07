@@ -88,10 +88,50 @@ inline WadeWay WadePointOf(std::uint32_t status, float level, float depthLevel, 
     return WadeWay::Shallow;
 }
 
-// A wade hop's line a -> b, sampled like SegmentRefused: every sample must be Dry or Shallow (one Refused refuses) and the
-// destination must not be under water (it may stand in a shallows). `read(x, y, z)` answers WadePointOf for a point.
+// The wade rule of a mover that may START in a refused liquid (#947, mara-10: the lead chased a fleeing larva into a damaging pool,
+// and every move of the run out of it was refused because the first sample, its own spot, was in slime). The refused samples are
+// allowed as ONE contiguous prefix from the origin, the way out; after the first Dry or Shallow sample any refused sample refuses
+// the hop, and a refused END (the destination, or a route that never leaves it) always refuses. The same shape as PrefixState (the
+// RFC rule below), over the wade verdicts: a mover standing dry or shallow sees no change from the old every-sample rule.
+struct WadePrefix
+{
+    bool seenOk = false;                // a Dry or Shallow sample came
+    bool bad = false;                   // a refused sample after one
+    bool lastRefused = false;
+    bool hasAt = false;                 // the sample that decided: the first refused one after a good one, else the (refused) end
+    float atX = 0.0f, atY = 0.0f, atZ = 0.0f;
+    float lastX = 0.0f, lastY = 0.0f, lastZ = 0.0f;
+    void Sample(WadeWay way, float x = 0.0f, float y = 0.0f, float z = 0.0f)
+    {
+        bool const refused = way == WadeWay::Refused;
+        lastRefused = refused;
+        lastX = x;
+        lastY = y;
+        lastZ = z;
+        if (!refused)
+            seenOk = true;
+        else if (seenOk && !bad)
+        {
+            bad = true;
+            hasAt = true;
+            atX = x;
+            atY = y;
+            atZ = z;
+        }
+    }
+    bool Refused() const { return bad || lastRefused; }
+    void Where(float& x, float& y, float& z) const
+    {
+        x = hasAt ? atX : lastX;
+        y = hasAt ? atY : lastY;
+        z = hasAt ? atZ : lastZ;
+    }
+};
+
+// A wade hop's line a -> b, sampled like SegmentRefused (every <= kSegmentSampleYd, both ends), in order from a, into `state`.
+// `read(x, y, z)` answers WadePointOf for a point.
 template <class Read>
-inline bool SegmentWadeRefused(float ax, float ay, float az, float bx, float by, float bz, Read&& read)
+inline void SegmentWadeSamples(WadePrefix& state, float ax, float ay, float az, float bx, float by, float bz, Read&& read)
 {
     float const dx = bx - ax, dy = by - ay, dz = bz - az;
     float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -99,10 +139,17 @@ inline bool SegmentWadeRefused(float ax, float ay, float az, float bx, float by,
     for (std::size_t i = 0; i <= steps; ++i)
     {
         float const t = static_cast<float>(i) / static_cast<float>(steps);
-        if (read(ax + t * dx, ay + t * dy, az + t * dz) == WadeWay::Refused)
-            return true;
+        float const px = ax + t * dx, py = ay + t * dy, pz = az + t * dz;
+        state.Sample(read(px, py, pz), px, py, pz);
     }
-    return false;
+}
+
+template <class Read>
+inline bool SegmentWadeRefused(float ax, float ay, float az, float bx, float by, float bz, Read&& read)
+{
+    WadePrefix state;
+    SegmentWadeSamples(state, ax, ay, az, bx, by, bz, read);
+    return state.Refused();
 }
 
 // A wade hop's path p[0..n) walked in order (vertices and legs).
@@ -111,12 +158,12 @@ inline bool PathWadeRefused(Points const& p, std::size_t n, Read&& read)
 {
     if (n == 0)
         return false;
+    WadePrefix state;
     if (n == 1)
-        return read(p[0].x, p[0].y, p[0].z) == WadeWay::Refused;
+        state.Sample(read(p[0].x, p[0].y, p[0].z), p[0].x, p[0].y, p[0].z);
     for (std::size_t i = 1; i < n; ++i)
-        if (SegmentWadeRefused(p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read))
-            return true;
-    return false;
+        SegmentWadeSamples(state, p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read);
+    return state.Refused();
 }
 
 // ---- swimming (AiPlayerbot.DungeonRunSwim: a run-issued move may cross and end in deep water) ----
@@ -357,6 +404,7 @@ struct WadeSample
     std::uint32_t samples = 0;          // every point sampled
     std::uint32_t wetSamples = 0;       // the samples with liquid at the walked height
     bool refused = false;               // kept is a refused sample (swimming or deeper than kSwimDepthYd)
+    WadePrefix prefix;                  // the move rule over the samples in order: Refused() is the hop's verdict (a wet start is the way out)
     std::uint32_t status = 0;           // the core's status at the kept sample
     float depth = 0.0f;                 // its surface minus the ground under it: the water the bot would stand in
     float x = 0.0f, y = 0.0f, z = 0.0f; // the kept sample
@@ -364,6 +412,7 @@ struct WadeSample
     void Keep(WadeWay way, std::uint32_t statusAt, float depthAt, float px, float py, float pz)
     {
         ++samples;
+        prefix.Sample(way, px, py, pz);
         if (way == WadeWay::Dry)
             return;
         ++wetSamples;
@@ -381,7 +430,8 @@ struct WadeSample
     }
 };
 
-// A wade hop's line a -> b, sampled like SegmentWadeRefused, accumulating into `out`: true when it refuses.
+// A wade hop's line a -> b, sampled like SegmentWadeRefused, accumulating into `out`: true when the hop so far refuses (the wade
+// prefix rule: a refused start that the route leaves is no refusal).
 bool SegmentWadeTraceOnMap(Map* map, float ax, float ay, float az, float bx, float by, float bz, WadeSample& out);
 
 // A wade hop's path p[0..n) walked in order (vertices and legs).
@@ -395,12 +445,11 @@ inline bool PathWadeTraceOnMap(Map* map, Points const& p, std::size_t n, WadeSam
         WadeSample one;
         SegmentWadeTraceOnMap(map, p[0].x, p[0].y, p[0].z, p[0].x, p[0].y, p[0].z, one);
         out = one;
-        return one.refused;
+        return one.prefix.Refused();
     }
-    bool refused = false;
     for (std::size_t i = 1; i < n; ++i)
-        refused = SegmentWadeTraceOnMap(map, p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, out) || refused;
-    return refused;
+        SegmentWadeTraceOnMap(map, p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, out);
+    return out.prefix.Refused();
 }
 
 // The samples of a line a -> b: ceil(length / kSegmentSampleYd) + 1 points, both ends included. `refused(x, y, z)` is the point rule.

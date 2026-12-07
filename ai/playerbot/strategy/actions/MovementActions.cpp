@@ -63,6 +63,7 @@
 #include "DB2Stores.h"
 #include "PetPackets.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
 #include <atomic>
 #include "Phasing/PhasingHandler.h"
@@ -226,6 +227,31 @@ namespace
             return unit->GetBoundingRadius();
         return DEFAULT_PLAYER_BOUNDING_RADIUS;
     }
+}
+
+// A damaging liquid at a point (RunnerLiquidPolicy.h): the point lies in the liquid (or within a jump above its surface, the run
+// liquid rule's level slack) and the liquid is magma, dark water, or one whose type record names a damage spell: the liquids the
+// run's swim rule refuses (RunSwimWaterAt is the complement among the liquids present). Water, ocean and a cave pool stored as
+// slime without a damage spell are no damage.
+static bool RunDamagingLiquidAt(TerrainInfo const* terrain, float x, float y, float z)
+{
+    LiquidData data{};
+    ZLiquidStatus const status = TerrainLiquidStatus(terrain, x, y, z, &data);
+    bool const present = status == LIQUID_MAP_IN_WATER || status == LIQUID_MAP_UNDER_WATER || status == LIQUID_MAP_WATER_WALK ||
+        (status == LIQUID_MAP_ABOVE_WATER && data.level + 0.6f >= z);
+    return present && !RunSwimWaterAt(terrain, x, y, z);
+}
+
+bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)
+{
+    if (!bot || !target || !bot->GetMap())
+        return false;
+    TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
+    if (!terrain)
+        return false;
+    return ai::ChaseEntersDamagingLiquid(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+        [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); });
 }
 
 // Crypt stairs (issue #217): how far UpdateAllowedPositionZ may pull a navmesh
