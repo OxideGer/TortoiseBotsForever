@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 8388608 (4194304 is kPlanFlagStandPullNoWalk; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bit: 33554432 (16777216 is kPlanFlagStandPullNoWalk; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -172,7 +172,7 @@ namespace ai
     // `.bot run resume` pulls it as a plain pull; a stall that would end the row "skipped, not cleared" or deferred pauses
     // too. Any other kind with this flag, and a pull without kPlanFlagStandPull, is
     // refused (BadParam).
-    constexpr std::uint32_t kPlanFlagStandPullNoWalk = 4194304;
+    constexpr std::uint32_t kPlanFlagStandPullNoWalk = 16777216;
     // hold only, a units hold (no done flag): the script can reset the event, and the hold then goes back to the
     // gossip step that started it (runtime/DungeonRunPolicy.h UnitsHoldResetSeen) instead of waiting out its timeout.
     // Only a hold whose event the script resets on a wipe or an evade sets it (Zul'Farrak's Farraki Arena). Without

@@ -131,8 +131,8 @@ static void TestNormalize()
     own.timeoutS = 240;
     CHECK(NormalizePlanStep(own) == PlanStepRefusal::None && own.timeoutS == 240 && !own.timeoutDefaulted);
 
-    // #1028: kPlanFlagStandPullNoWalk (4194304) only on a pull row that is also a stand pull (8192).
-    CHECK(kPlanFlagStandPullNoWalk == 4194304);
+    // #1028: kPlanFlagStandPullNoWalk (16777216) only on a pull row that is also a stand pull (8192).
+    CHECK(kPlanFlagStandPullNoWalk == 16777216);
     PlanStep noWalk = Step(0, 8, PlanStepKind::Pull);
     noWalk.entries = {4851};
     noWalk.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk;
