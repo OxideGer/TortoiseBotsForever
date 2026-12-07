@@ -15,9 +15,11 @@
 #include "runtime/RaidLayoutPolicy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -901,6 +903,9 @@ inline void ReadHopUnits(Facts& f, DungeonRun::Run const& run, float cx, float c
         u.guid = h.handle;
         u.entry = h.entry;
         u.distLead = h.distLead;
+        u.x = h.x;   // where it stands: HopUnitsAtReach leaves out the ones deep under the lead bot (bfd-978)
+        u.y = h.y;
+        u.z = h.z;
         u.stealthed = h.stealthed;
         u.evading = h.evading;
         u.attackable = h.attackable;
@@ -1384,6 +1389,115 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
     }
 }
 
+// ---- who hurt the party lately (UnitFact::reachesTarget) ----
+// A creature that damaged a party bot or pet within kHurtPartyWindowMs reaches its target, whatever the damage was: an instant cast
+// (a creature's Shoot or Throw finishes inside one update and is never a current spell) or an auto-repeat shot reads as a hit here.
+// The damage hook notes each hit's attacker (host/run/TbRunHurtLog.cpp, locked: the hook runs on map threads); the engaged read asks.
+// The hook runs on every hit of the world, so it does nothing (no lock, no map) unless a dungeon run is watching the victim's
+// instance: the run's facts read arms the instance (Watch) on every tick and the arm lapses after kHurtWatchMs. The log is keyed on
+// (instance id, creature guid): creature guids are per map, so two copies of a dungeon share them.
+constexpr std::uint32_t kHurtPartyWindowMs = 5000;
+constexpr std::uint32_t kHurtWatchMs = 10000;
+constexpr std::uint32_t kHurtPruneEveryMs = 1000;
+constexpr std::size_t kHurtLogKeep = 512;
+
+// The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does
+// not take the log's lock otherwise), and only for a victim that is a player or a player's pet that is not the attacker itself and
+// stands in a dungeon instance (an open-world hit stays off the lock even while a run watches).
+inline bool HurtNoteWanted(bool anyWatched, bool victimIsPlayerOrPet, bool attackerIsOther, bool victimInInstance)
+{
+    return anyWatched && victimIsPlayerOrPet && attackerIsOther && victimInInstance;
+}
+
+// The lock-free gate itself: armed by the run's facts read (Arm), asked by the hook (Active) before anything else.
+struct HurtGate
+{
+    std::atomic<std::uint32_t> until{0};     // 0: never armed
+    void Arm(std::uint32_t nowMs) { until.store(nowMs + kHurtWatchMs, std::memory_order_relaxed); }
+    bool Active(std::uint32_t nowMs) const
+    {
+        std::uint32_t const u = until.load(std::memory_order_relaxed);
+        return u != 0 && static_cast<std::int32_t>(u - nowMs) > 0;
+    }
+};
+
+struct HurtLog
+{
+    struct Hit
+    {
+        std::uint32_t instance;
+        std::uint64_t attacker;
+        std::uint32_t ms;
+    };
+    struct KeyHash
+    {
+        std::size_t operator()(std::pair<std::uint32_t, std::uint64_t> const& k) const
+        {
+            return std::hash<std::uint64_t>()(k.second ^ (static_cast<std::uint64_t>(k.first) * 0x9E3779B97F4A7C15ull));
+        }
+    };
+    std::unordered_map<std::uint32_t, std::uint32_t> watched;                  // instance id -> arm expiry (game ms)
+    std::list<Hit> order;                                                       // oldest hit first (every hit moves its attacker to the back)
+    std::unordered_map<std::pair<std::uint32_t, std::uint64_t>, std::list<Hit>::iterator, KeyHash> index;   // (instance, attacker) -> its hit
+    std::uint32_t lastPruneMs = 0;
+
+    std::size_t Size() const { return index.size(); }
+    void Watch(std::uint32_t instance, std::uint32_t nowMs) { watched[instance] = nowMs + kHurtWatchMs; }
+    bool Watching(std::uint32_t instance, std::uint32_t nowMs) const
+    {
+        auto const it = watched.find(instance);
+        return it != watched.end() && static_cast<std::int32_t>(it->second - nowMs) > 0;
+    }
+    // Drops the hits the window has passed (from the old end only) and the arms that lapsed.
+    void Prune(std::uint32_t nowMs)
+    {
+        lastPruneMs = nowMs;
+        while (!order.empty() && static_cast<std::uint32_t>(nowMs - order.front().ms) > kHurtPartyWindowMs)
+        {
+            index.erase({order.front().instance, order.front().attacker});
+            order.pop_front();
+        }
+        for (auto it = watched.begin(); it != watched.end();)
+            it = static_cast<std::int32_t>(it->second - nowMs) > 0 ? std::next(it) : watched.erase(it);
+    }
+    // Notes a hit in a watched instance; false when it did not (an unwatched instance). At the cap the OLDEST hit goes, so a new
+    // attacker is never dropped; the prune of what the window passed runs on a timer (kHurtPruneEveryMs), never per note.
+    bool Note(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs)
+    {
+        if (!Watching(instance, nowMs))
+            return false;
+        if (static_cast<std::uint32_t>(nowMs - lastPruneMs) >= kHurtPruneEveryMs)
+            Prune(nowMs);
+        auto const known = index.find({instance, attacker});
+        if (known != index.end())
+        {
+            known->second->ms = nowMs;
+            order.splice(order.end(), order, known->second);
+            return true;
+        }
+        if (index.size() >= kHurtLogKeep)
+        {
+            index.erase({order.front().instance, order.front().attacker});
+            order.pop_front();
+        }
+        order.push_back({instance, attacker, nowMs});
+        index[{instance, attacker}] = std::prev(order.end());
+        return true;
+    }
+    bool Within(std::uint32_t instance, std::uint64_t attacker, std::uint32_t nowMs) const
+    {
+        auto const it = index.find({instance, attacker});
+        return it != index.end() && static_cast<std::uint32_t>(nowMs - it->second->ms) <= kHurtPartyWindowMs;
+    }
+};
+
+// The rule: it can hurt a party bot or pet now. In melee reach of its victim, casting at a party member (a generic, channelled or
+// auto-repeat current spell), or it hurt the party in the last kHurtPartyWindowMs (the instant casts and shots the first two miss).
+inline bool UnitReachesTarget(bool inMeleeReachOfVictim, bool castsAtParty, bool hurtPartyRecently)
+{
+    return inMeleeReachOfVictim || castsAtParty || hurtPartyRecently;
+}
+
 // ---- the fight reads, shared shape ----
 // A unit hostile to the party that is in a fight with it (the engaged read) as the world gave it; the reader turns it into a UnitFact.
 struct EngagedObs
@@ -1399,6 +1513,7 @@ struct EngagedObs
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
+    bool reachesTarget = false;     // it is within melee reach of that victim, or casts a spell at a party bot or pet (UnitFact::reachesTarget)
     bool caster = false;
     bool creature = false;          // a creature (not a player)
     std::uint32_t creatureType = 0;
@@ -1427,6 +1542,7 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
     u.hitsParty = e.hitsParty;
+    u.reachesTarget = e.reachesTarget;
     u.caster = e.caster;
     u.creatureType = e.creatureType;
     u.normalRank = e.normalRank;
@@ -1745,13 +1861,16 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
 {
     using namespace DungeonRun;
     bool const npc = f.eventNpcGuid != 0 && f.eventNpcAlive;
+    // A data hold with entries reads out to kHoldReadYd even with a smaller radius (HoldReadRadius): the policy fights and
+    // idle-pulls inside the radius and sweeps the rest after the data stood still.
+    float const readYd = HoldReadRadius(step);
     for (CreatureObs const& c : creatures)
     {
         bool const onNpc = npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius;
         // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
         // both centers): it keeps the hold open, not just the row's units around the spot or of the NPC.
         bool const attacker = npc && c.victim == f.eventNpcGuid;
-        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > step.radius && !onNpc && !attacker)
+        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > readYd && !onNpc && !attacker)
             continue;
         if (!c.alive)
         {
@@ -2286,7 +2405,8 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // awake event units even when instance data decides when the hold ends.
             if (byObject || (byData && step->entries.empty()))
                 break;
-            float range = std::min(toPoint + step->radius + kPatrolSeeYd, 2.0f * kSeeYd);
+            float const holdReadYd = DungeonRun::HoldReadRadius(*step);
+            float range = std::min(toPoint + holdReadYd + kPatrolSeeYd, 2.0f * kSeeYd);
             // An escort hold's units count around the spot OR around the NPC (ReadHoldUnits): the one scan centered on
             // the lead bot has to reach both, or a wave unit left at the spot (a pet pull) is out of the scan once the
             // party followed him away, and an empty list would end the hold as if the wave were dead.
@@ -2319,7 +2439,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             float const npcReach = (step->flags & ai::kPlanFlagEscortNpc) && f.eventNpcGuid && f.eventNpcAlive
                 ? Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) + step->radius
                 : 0.0f;
-            f.holdUnitsRead = range + 0.01f >= npcReach && range + 0.01f >= toPoint + step->radius;
+            f.holdUnitsRead = range + 0.01f >= npcReach && range + 0.01f >= toPoint + holdReadYd;
             break;
         }
         default:
