@@ -4200,6 +4200,11 @@ struct Run
     // The held units a skip let go (HpHeldTick's pause named the skip): not an event's fight any more for the leg
     // (EngagedPlanBossOrHold, HpHeldTick), cleared with hpWatch. Skip fills it, so the next step is not paused on the same unit.
     std::unordered_set<std::uint64_t> heldWaived;
+    // The units engaged with the party on the last tick that read them (CannotDieTick), and, taken from it at a skip that
+    // waived held units, the fight that skip left (KeepsNoFightOn: only these units may be let go as "nobody fights them",
+    // and only until that combat ends). A later pull's units are never in it.
+    std::unordered_set<std::uint64_t> lastEngaged;
+    std::unordered_set<std::uint64_t> heldSkipFight;
     // Per engaged unit (guid): the run clock (runMs) it was last fought at (a party member on it, or it on a party member),
     // for HpHeldTick's "can still be hurt" (a unit nobody fights does not keep an event unit's pause quiet). Cleared with hpWatch.
     std::unordered_map<std::uint64_t, std::uint64_t> unitFoughtMs;
@@ -5141,6 +5146,16 @@ inline void DropStaleFocusIcon(Run& r)
 // Clears what belongs to one step (also on resume, so a resumed step gets
 // fresh tries and ceilings).
 inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
+// The evidence read of a held event unit stops (a step changed, the run ended, a skip let the unit go, nothing is held).
+inline void ClearHeldProbe(Run& r)
+{
+    r.heldProbeWanted = false;
+    r.heldProbeDue = false;
+    r.heldProbeNow = false;
+    r.heldProbeEvaded = false;
+    r.heldProbeEmitMs = 0;
+}
+
 inline void ResetStep(Run& r)
 {
     ++r.stepPass;
@@ -5294,6 +5309,7 @@ inline void ResetStep(Run& r)
     {
         r.hpWatch.clear();
         r.heldWaived.clear();
+        r.heldSkipFight.clear();
         r.unitFoughtMs.clear();
         r.heldPartnerWaitNoted = false;
         r.hpWatchLeg = 0xFF;
@@ -5431,6 +5447,7 @@ inline void ResetStep(Run& r)
     r.resendIdx = static_cast<std::size_t>(-1);
     r.resends = 0;
     r.eventOn = false;
+    ClearHeldProbe(r);      // the wait's evidence is read on the step that waits
     r.unitFoughtMs.clear(); // read afresh on the next tick (UnitFought)
     r.eventResetWaitMs = 0;
     r.eventMs = 0;
@@ -7949,8 +7966,11 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.wipeReturnDue = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
     r.heldWaived.clear();
+    r.heldSkipFight.clear();
+    r.lastEngaged.clear();
     r.unitFoughtMs.clear();
     r.heldPartnerWaitNoted = false;
+    ClearHeldProbe(r);
     r.heldOnlyFight = false;
     r.heldPauseStep = static_cast<std::size_t>(-1);
     r.hpWatchLeg = 0xFF;
@@ -9000,9 +9020,13 @@ inline bool Skip(Run& r)
     // such units, HeldFightSkipAllowed) lets those units go for the leg: they are no event fight, so the next step does
     // not pause on them again (the watch stays, CannotDieNow still reads them held).
     if (HeldFightSkipAllowed(r))
+    {
         for (const auto& [guid, w] : r.hpWatch)
             if (w.ms >= kHpHeldMs)
                 r.heldWaived.insert(guid);
+        r.heldSkipFight = r.lastEngaged; // the fight this skip leaves: the only one whose idle units are let go
+        ClearHeldProbe(r);
+    }
     r.heldPauseStep = static_cast<std::size_t>(-1);
     // A skip from the door hold walks the party past the still-closed door by
     // hand: the leg's door is decided (no hold on it again this run).
@@ -28485,12 +28509,13 @@ inline bool UnitFought(const Run& r, const UnitFact& u)
 }
 
 // A unit that keeps no fight on: one the group cannot attack, one that cannot die now, and, once a skip let held units go
-// (heldWaived), one nobody fights (an add idling out of reach): the fight of such units alone is let go on a step that lets it go.
+// (heldWaived), one of THAT skip's fight (heldSkipFight, until its combat ends) that nobody fights (an add idling out of
+// reach): the fight of such units alone is let go on a step that lets it go. A later pull's units are never let go this way.
 inline bool KeepsNoFightOn(const Run& r, const UnitFact& u)
 {
     if (!u.attackable || CannotDieNow(r, u.guid))
         return true;
-    return !r.heldWaived.empty() && !UnitFought(r, u);
+    return !r.heldWaived.empty() && r.heldSkipFight.count(u.guid) != 0 && !UnitFought(r, u);
 }
 
 // The party is in combat (Facts::anyInCombat) and every unit engaged with it is one the group cannot attack
@@ -29520,8 +29545,13 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     // are read): the watch stands for the leg rather than dying with the fight, or the unit's next attack would
     // start the 60 s over. ResetStep clears it at the leg's end, EndRunEarly with the run.
     r.heldOnlyFight = false;
+    if (!f.anyInCombat)
+        r.heldSkipFight.clear(); // the combat the skip left is over
     if (!f.anyInCombat || !f.engagedRead)
         return std::string();
+    r.lastEngaged.clear();
+    for (const UnitFact& u : f.engagedUnits)
+        r.lastEngaged.insert(u.guid);
     for (const UnitFact& u : f.engagedUnits)
     {
         if (u.partyHits || u.hitsParty)
@@ -29571,11 +29601,7 @@ inline std::string CannotDieTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!anyHeld)
     {
         r.heldPartnerWaitNoted = false; // a watch that restarts names its wait again
-        r.heldProbeWanted = false;
-        r.heldProbeDue = false;
-        r.heldProbeNow = false;
-        r.heldProbeEvaded = false;
-        r.heldProbeEmitMs = 0;
+        ClearHeldProbe(r);
     }
     return note;
 }
@@ -29722,6 +29748,8 @@ inline std::string HeldProbeNote(const Run& r, const HeldProbe& p)
 // event, and decides whether the next facts carry one (every 5 s, at once after the pause).
 inline void HeldProbeTick(Run& r, const Facts& f)
 {
+    if (r.heldProbeWanted && !HeldProbeHold(r))
+        ClearHeldProbe(r); // no held event unit any more (a drop, a skip, a regroup): no read, no line
     if (!r.heldProbeWanted)
     {
         r.heldProbeDue = false;

@@ -38615,6 +38615,71 @@ static void TestHeldEventUnitSkipRound2()
     CHECK(asked && pr.state == State::Paused && lines.size() >= 2);
     CHECK(!lines.empty() && lines[0].find("instance data 1 = 2; entry 3977 alive at 1202.1 1399.1 29.1 (70.0 yd from the lead bot), "
         "not attackable, hp 100.0 %, evading; door 104600 state 0; a hold unit evaded since the watch began: yes") != std::string::npos);
+    // Round 4: the unfought-add let-go belongs to the skipped fight only. Mograine waived, then a later pull's mob at 15 % hp
+    // (a runner, a feared or crowd-controlled mob) that nobody hits: the fight is NOT let go and the run stays on it.
+    Run lp = Start(&plan);
+    lp.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(lp, f);
+    CHECK(Skip(lp) && lp.heldWaived.count(0x66ull) == 1 && lp.heldSkipFight.count(0x66ull) == 1);
+    Facts later = f;
+    UnitFact runner = Engaged(Unit(0x91ull, 4300, 5));
+    runner.health = 150;
+    runner.maxHealth = 1000;
+    runner.partyHits = false;
+    runner.hitsParty = false;
+    later.engagedUnits = {mograine(), runner};
+    bool letGoLater = false;
+    for (int i = 0; i < 80; ++i)
+    {
+        Tick(lp, later);
+        letGoLater = letGoLater || CombatLetGo(lp);
+    }
+    CHECK(!letGoLater && lp.heldSkipFight.count(0x91ull) == 0);
+    // The skipped fight's set ends with its combat: out of combat it is empty, and a unit engaged afterwards is not in it.
+    Facts outOfCombat = Party(0);
+    outOfCombat.units = f.units;
+    Tick(lp, outOfCombat);
+    CHECK(lp.heldSkipFight.empty());
+    // The un-waive: Whitemane raises Mograine (his hp is back up), and he is fought like any unit again.
+    Run up = Start(&plan);
+    up.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(up, f);
+    CHECK(Skip(up) && up.heldWaived.count(0x66ull) == 1 && CannotDieNow(up, 0x66ull));
+    Facts raised = f;
+    UnitFact up66 = mograine();
+    up66.health = 1000;
+    raised.engagedUnits = {up66};
+    Tick(up, raised);
+    CHECK(up.heldWaived.empty() && !CannotDieNow(up, 0x66ull) && !HeldFightSkipAllowed(up));
+    // The probe stops with the skip, with a step change and with the run's end: no read asked, no line written.
+    Run ps = Start(&plan);
+    ps.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(ps, f);
+    CHECK(ps.heldProbeWanted);
+    CHECK(Skip(ps) && !ps.heldProbeWanted && !ps.heldProbeDue);
+    Facts probeRead = f;
+    probeRead.heldProbe.read = true;
+    for (int i = 0; i < 200; ++i)
+        Tick(ps, probeRead);
+    bool anyProbeLine = false;
+    for (const Run::EventNote& n : TakeRunEvents(ps))
+        anyProbeLine = anyProbeLine || n.name == "event-probe";
+    CHECK(!anyProbeLine && !ps.heldProbeWanted);
+    Run st = Start(&plan);
+    st.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(st, f);
+    CHECK(st.heldProbeWanted);
+    ResetStep(st);
+    CHECK(!st.heldProbeWanted && !st.heldProbeDue);
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(st, f);
+    CHECK(st.heldProbeWanted);
+    EndRunEarly(st, "test");
+    CHECK(!st.heldProbeWanted && !st.heldProbeDue);
     // L5: an ordinary pack keeps the rule after something was held earlier in the run, and a leg change clears the waived units.
     Run g = Start(&plan);
     g.fighting = true;
