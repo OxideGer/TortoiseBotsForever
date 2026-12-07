@@ -316,7 +316,7 @@ Round 21 (`2026_12_08_05`, live run 17 from step 0 at level 48: Celebras killed)
 approach sludges (formation 20054587, four Creeping Sludges, about 6 200 health each, a 5 yd poison cloud every 22-26 s) wiped the
 party once at the stand pull and fell on the third try: they cannot be split (formation AI 3: they assist each other) and cannot
 be walked round (no navmesh point 24 yd or more from them between y -160 and -139: the passage runs through them), and the stand
-pull and the rest before it are already there. They want crowd control (AiPlayerbot.DungeonRunAutoCc) or a level above 48.
+pull and the rest before it are already there. Recommended level 50 for this plan (Maraudon's range is 45-55); crowd control (AiPlayerbot.DungeonRunAutoCc) is the alternative at a lower level.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,

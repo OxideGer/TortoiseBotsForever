@@ -3,6 +3,9 @@
 -- pack are complete): the old stand was 22.8 yd from a node of the lower slime pair's lap (800543360, 820.6 -235.0 -74.7, 12 yd
 -- lower), and run 17 lost the tank at 805.1 -252.6 and the healer at 797.3 -229.3 to Noxious Slimes on that pull. The new stand is
 -- 27 yd from that lap and 27.9 yd from the nearest ramp slime (in shot).
+-- Recommended level 50 for this plan (Maraudon's range is 45-55); at 48 the four approach sludges at step 285 (formation
+-- 20054587, one pack, no way round them) can wipe the party (run 17 cleared them on the third try). Crowd control
+-- (AiPlayerbot.DungeonRunAutoCc) is the alternative at a lower level.
 -- maraudon_orange: map 349, 7 legs, 944 steps, 143 pull groups, 402 unit rows
 START TRANSACTION;
 DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'maraudon_orange' AND `leg` = 2;
