@@ -2136,6 +2136,97 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# TBF #1034: the zf-15 live run (begun at step 240) paused four times at leg 14's wait_clear: "5650 spawn 20081543 still alive at the
+# spawn this wait guards". A wait_clear never pulls what it guards, so every spawn it guards must be owned by a pull or boss row before it.
+ZF_WAIT_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_leg14_wait_pull.sql')
+ZF_WAIT = (14, 3)              # the stairs-base wait_clear (it was leg 14 seq 2, step 259 of the zf-15 run)
+ZF_WAIT_SPAWN = 20081543       # the Witch Doctor (5650) at 1863.11 1199.95, random movement, 27 yd from the wait's spot
+ZF_WAIT_PULL = (14, 2)         # the pull row right before the wait that owns it (a run begun past leg 10 never met leg 10 seq 17)
+ZF_OWN_TOL_YD = 0.6            # a unit row owns a spawn it stands on this close (the plan check's one-to-one match)
+ZF_ROAM_YD = 15.0              # a mover (random or waypoint movement) is matched where the capture saw it, within this of its spawn
+ZF_GUARD_TOL_YD = 1.0          # kSpawnOwnTolYd (DungeonRunPolicy.h): a spawn this close to the radius still belongs to the wait
+ZF_GUARD_Z_YD = 8.0            # kWaitGuardZYd: the guarded spawn is on the wait's floor
+
+
+def zf_final_plan(skip=None):
+    """(steps {(leg, seq): row}, units [row]) of zulfarrak after the plan file and every later zulfarrak migration in filename
+    order (like zf_final_rows, with the unit rows too); `skip` leaves one migration out: the plan as it was before it."""
+    rows, units, later = None, None, []
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
+        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
+            table = read_plan(path)
+            rows = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
+            units = list(table['ai_dungeon_step_unit'][1])
+            later = []
+        elif path != skip:
+            later.append(path)
+    for path in later:
+        text = open(path, encoding='utf-8').read()
+        rows, units = zf_apply_fix(rows, units, text)
+        rows = zf_apply_updates(rows, text)
+    return rows, units
+
+
+def zf_wait_guard_problems(rows, units, wait_key):
+    """One problem per spawn the wait_clear row at `wait_key` guards that no pull or boss row before it owns. Guarded: a creature
+    spawn of map 209 inside the wait's radius + 1 yd and on its floor, not on a waypoint path (the host never lets a patroller guard
+    a wait). A row owns a spawn when a unit row of its entry stands on it (a mover: within ZF_ROAM_YD, where the capture saw it)."""
+    wait = rows.get(wait_key)
+    if wait is None or wait['kind'] != 'wait_clear':
+        return [f'leg {wait_key[0]} seq {wait_key[1]} is not a wait_clear row']
+    spawns, _paths = P.read_spawns(209)
+    wx, wy, wz, radius = float(wait['x']), float(wait['y']), float(wait['z']), float(wait['radius'])
+    owners = [u for u in units if (int(u['leg']), int(u['seq'])) < wait_key
+              and rows[(int(u['leg']), int(u['seq']))]['kind'] in ('pull', 'boss')]
+    problems = []
+    for s in spawns:
+        if s['path'] or math.hypot(s['x'] - wx, s['y'] - wy) > radius + ZF_GUARD_TOL_YD or abs(s['z'] - wz) > ZF_GUARD_Z_YD:
+            continue
+        reach = ZF_ROAM_YD if s['move'] else ZF_OWN_TOL_YD
+        if not any(int(u['entry']) == s['entry'] and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= reach
+                   for u in owners):
+            problems.append(f'spawn {s["guid"]} (entry {s["entry"]}, {s["x"]:g} {s["y"]:g}) lies in the wait\'s radius and no pull or '
+                            f'boss row before leg {wait_key[0]} seq {wait_key[1]} owns it: the wait would pause on it')
+    return problems
+
+
+def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
+    """TBF #1034: Zul'Farrak's stairs-base wait_clear (leg 14, radius 35) guards no spawn that no earlier row pulls, and the Witch
+    Doctor spawn 20081543 that stalled the zf-15 run (begun at step 240, legs 0-11 never cleared) is pulled by the row right before
+    the wait. The migration writes leg 14 only (so it merges with the leg 8, chest and Weegli migrations of other branches by
+    leg/seq), keeps the wait row as it was bar its seq, and is idempotent."""
+    if not os.path.exists(ZF_WAIT_FIX):
+        return [f'{os.path.basename(ZF_WAIT_FIX)} is missing']
+    problems = []
+    text = open(ZF_WAIT_FIX, encoding='utf-8').read()
+    legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('zulfarrak', (\d+),", text, re.M))
+    if legs != {'14'}:
+        problems.append(f'the migration writes legs {sorted(legs)}, not leg 14 only')
+    rows, units = zf_final_plan()
+    again_rows, again_units = zf_apply_fix(rows, units, text)
+    if again_rows != rows or again_units != units:
+        problems.append('the migration is not idempotent: applied a second time it changes the plan')
+    old_rows, _old_units = zf_final_plan(skip=ZF_WAIT_FIX)
+    wait, was = rows.get(ZF_WAIT), old_rows[(14, 2)]
+    if wait is None or {k: v for k, v in wait.items() if k != 'seq'} != {k: v for k, v in was.items() if k != 'seq'}:
+        problems.append('the wait_clear row changed besides its seq')
+    pull = rows.get(ZF_WAIT_PULL)
+    if pull is None or pull['kind'] != 'pull' or '5650' not in pull['entries'].split(','):
+        problems.append('the row right before the wait is not a pull of the Witch Doctor 5650')
+    else:
+        spawn = next(s for s in P.read_spawns(209)[0] if s['guid'] == ZF_WAIT_SPAWN)
+        if math.hypot(float(pull['x']) - spawn['x'], float(pull['y']) - spawn['y']) > float(pull['radius']):
+            problems.append(f'the pull point is farther than its radius from spawn {ZF_WAIT_SPAWN}')
+        if not any((int(u['leg']), int(u['seq'])) == ZF_WAIT_PULL and int(u['entry']) == 5650 for u in units):
+            problems.append('the new pull row has no unit row for the Witch Doctor')
+    problems += zf_wait_guard_problems(rows, units, ZF_WAIT)
+    # the check finds an unowned spawn: the plan before the migration, from step 240 on (legs 0-11 not run), names 20081543
+    cut = [u for u in units if (int(u['leg']), int(u['seq'])) >= (12, 0)]
+    if not any(str(ZF_WAIT_SPAWN) in p for p in zf_wait_guard_problems(old_rows, cut, (14, 2))):
+        problems.append(f'the guard check does not name spawn {ZF_WAIT_SPAWN} for the plan without the new pull row')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2214,6 +2305,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns()
+    print('zulfarrak stairs base wait guards:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
