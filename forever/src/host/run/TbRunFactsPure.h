@@ -55,6 +55,26 @@ constexpr std::size_t kStepFightLookups = 64;
 // visits every reference of every bot, so the tick grows with the pack instead of the group.
 constexpr std::size_t kMaxCombatVisits = 4 * kMaxListed;
 
+// #1013: the rescue read of a plan point (ReadRescueFacts) is a read only when every grid its scan box touches is loaded: Map::Visit skips an
+// unloaded grid without a word, and an empty answer from it used to read as "no hostile here" (live Stratholme: the wipe return judged the
+// camp's point clear while the party stood far away). The flee and corpse reads already refuse such a scan; this is their rule for the rescue.
+inline bool RescueScanIsRead(bool gridsLoaded)
+{
+    return gridsLoaded;
+}
+
+// #1013: where a creature holds a point the rescue read judges. A creature running home (evade mode) is invulnerable and walks to its home
+// position, where it wakes on whoever stands there: it is read at its home, not on the way (the old read dropped it, and the wipe's killers
+// stand in evade mode right after the wipe, so the return's read saw an empty camp). Every other creature holds where it stands.
+struct HoldSpot
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+inline HoldSpot RescueHoldSpot(bool evading, HoldSpot const& now, HoldSpot const& home)
+{
+    return evading ? home : now;
+}
+
 // One fight read's visit budget: `Take` once per candidate the glue is about to look at; false = the budget is spent, and the read is incomplete this
 // tick (`cut` counts the candidates it did not reach). A candidate never visited may be an engaged unit, so an incomplete read never claims nothing
 // is engaged.
@@ -104,6 +124,7 @@ struct Config
     bool standDiscipline = false;
     bool walkBackRescue = true;
     bool stallGuards = false;
+    bool resumeLiveGate = true; // AiPlayerbot.DungeonRunResumeLiveGate (#1013)
     bool aggroEstimate = false;
     std::uint32_t aggroCeiling = 0;
     bool aggroWalkRing = false;
@@ -168,6 +189,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.standDiscipline = c.standDiscipline;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
+    f.resumeLiveGate = c.resumeLiveGate;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
     f.aggroWalkRing = c.aggroEstimate && c.aggroWalkRing;
     f.autoCc = c.autoCc;

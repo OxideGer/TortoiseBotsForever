@@ -62,6 +62,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `60` | A walking-back member with no progress toward the lead bot for this long is brought to it by teleport (bots only). |
 | [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
+| [`AiPlayerbot.DungeonRunResumeLiveGate`](#aiplayerbotdungeonrunresumelivegate) | `1` | The first move after a resume or a wipe return does not walk the party into a live pack: it pauses and names the pack. A safety fix, on by default. |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
 | [`AiPlayerbot.DungeonRunThreatSuccessorKeepsAway`](#aiplayerbotdungeonrunthreatsuccessorkeepsaway) | `0` | A cursed tank still counts as on the boss for the threat line. |
@@ -614,6 +615,23 @@ the plan. Either pause is an ordinary pause: `.tb run resume` goes on and sends 
 counted (a hold is not a move). The guards judge the lead bot's walk to the next point; a member's walk back has its own no-progress pause, and a direct
 step or exact hop is not a partial route. With the key on, the run's tank also writes one `[tank_still]` line every 30 seconds of standing out of combat in
 the instance, naming what it is waiting for; with the key off that line is written only at debug log level.
+
+</details>
+
+### `AiPlayerbot.DungeonRunResumeLiveGate`
+The first move after a `.tb run resume` or a wipe return does not walk the party into a live pack: the run pauses and names the pack and the point.
+**Default:** `1` (a safety fix, on by default) · **Values:** `0` off (the old walk: the move goes out with no check), `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+After a resume, or after a wipe return has landed the party, the next plain move reads the live hostiles around its own point (not around the lead bot, so a
+pack far from the lead is seen) and judges the point the way the wipe return does: a live creature within its own aggro reach plus 8 yd of the point holds it.
+A held point pauses the run with `resume would walk into a live pack at <point>`, naming the creature and the step, and the operator pulls the pack or skips the
+step (`.tb run skip`, or `.tb run stop`); a `.tb run resume` that finds it held again pauses again. A pack that belongs to the pulls the plan itself takes next in
+the same leg is no refusal: the pull takes it from there. A point whose read does not come (a grid around it is not loaded) pauses once, and the resume after
+that walks. Only the first move after the resume or the return is checked, so the cost is one read. Off (`0`) is the old behaviour. The wipe return's own read
+of a point now also refuses a scan over an unloaded grid (no read, never an empty one) and counts a creature running home in evade mode at its home position.
 
 </details>
 

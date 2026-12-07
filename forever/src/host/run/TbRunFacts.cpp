@@ -204,21 +204,38 @@ struct FleeRoomHostileNear
     }
 };
 
-// The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living, not
-// evading creatures hostile to the lead bot within kRescueScanYd of the point, with their aggro reach at the party's lowest level.
-// A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport while rescueRead is false.
+// Where a creature holds a point of the rescue read (#1013, fx::RescueHoldSpot): its own position, or its home position while it
+// runs home in evade mode (the wipe's killers do, right after the wipe, and their home is the camp the return would land in).
+fx::HoldSpot CreatureHoldSpot(Creature const* creature)
+{
+    fx::HoldSpot now;
+    now.x = creature->GetPositionX();
+    now.y = creature->GetPositionY();
+    now.z = creature->GetPositionZ();
+    Position const& homePos = creature->GetHomePosition();
+    fx::HoldSpot home;
+    home.x = homePos.GetPositionX();
+    home.y = homePos.GetPositionY();
+    home.z = homePos.GetPositionZ();
+    return fx::RescueHoldSpot(creature->IsInEvadeMode(), now, home);
+}
+
+// The rescue teleport's read of a plan point (Run::rescueScanWanted, DungeonRunPolicy.h StrandedTeleportTick): the living creatures
+// hostile to the lead bot within kRescueScanYd of the point (a creature running home in evade mode counts at its home, #1013), with their
+// aggro reach at the party's lowest level. A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport
+// while rescueRead is false, and so does a scan that spans an unloaded grid (ReadRescueFacts: no read, never an empty one).
 struct RescueHostileNear
 {
     Unit const* lead = nullptr;
     float x = 0.0f, y = 0.0f, z = 0.0f, range = 0.0f;
     bool operator()(Unit* unit) const
     {
-        if (!unit || !unit->IsCreature() || !unit->IsAlive() || static_cast<Creature*>(unit)->IsInEvadeMode() ||
-            !lead->IsHostileTo(unit))
+        if (!unit || !unit->IsCreature() || !unit->IsAlive() || !lead->IsHostileTo(unit))
             return false;
-        float const dx = unit->GetPositionX() - x;
-        float const dy = unit->GetPositionY() - y;
-        float const dz = unit->GetPositionZ() - z;
+        fx::HoldSpot const at = CreatureHoldSpot(static_cast<Creature*>(unit));
+        float const dx = at.x - x;
+        float const dy = at.y - y;
+        float const dz = at.z - z;
         return dx * dx + dy * dy + dz * dz <= range * range;
     }
 };
@@ -228,6 +245,9 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     Player* const lead = c.lead;
     Map* const map = lead->FindMap();
     if (!map)
+        return;
+    // #1013: a scan over an unloaded grid is no read (Map::Visit skips it without a word): the point stays unread and the policy refuses it.
+    if (!fx::RescueScanIsRead(GridsLoadedAround(map, x, y, DungeonRun::kRescueScanYd)))
         return;
     uint32 lowest = lead->GetLevel();
     for (Player* bot : c.bots)
@@ -243,12 +263,13 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
         ai::AggroMob mob;
         mob.level = creature->GetLevel();
         mob.detectionYd = ai::kAggroDetectionYd;
+        fx::HoldSpot const at = CreatureHoldSpot(creature);
         DungeonRun::StandPackReach reach;
         reach.guid = c.H(creature->GetGUID()); // the same handle UnitFact::guid carries: the policy tells the step's own pack by it
         reach.entry = creature->GetEntry();
-        reach.x = creature->GetPositionX();
-        reach.y = creature->GetPositionY();
-        reach.z = creature->GetPositionZ();
+        reach.x = at.x;
+        reach.y = at.y;
+        reach.z = at.z;
         reach.reachYd = ai::AggroRadius(mob, lowest, rate);
         f.rescueReach.push_back(reach);
     }
@@ -400,6 +421,7 @@ fx::Config ReadConfig()
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
     c.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing;
     c.stallGuards = sPlayerbotAIConfig.dungeonRunStallGuards;
+    c.resumeLiveGate = sPlayerbotAIConfig.dungeonRunResumeLiveGate;
     c.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
     c.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
     c.autoCcRisky = sPlayerbotAIConfig.dungeonRunAutoCcRisky;
@@ -2397,16 +2419,17 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
         float const ownReach = ai::AggroRadius(mob, lowest, rate);
         // The hold's own storey rule (LiveHostileHoldsPoint): a floor between the unit and the point is no aggro,
         // however close it stands in 2D, so the note never names a unit that cannot wake on the point.
-        if (std::fabs(creature->GetPositionZ() - z) > ai::kAggroFloorDz)
+        fx::HoldSpot const at = CreatureHoldSpot(creature); // #1013: the read's own spot (an evading unit at its home)
+        if (std::fabs(at.z - z) > ai::kAggroFloorDz)
             continue;
-        float const d = DistanceTo(creature, x, y, z);
+        float const d = ai::PlanDistance(at.x, at.y, at.z, x, y, z);
         PointHostileFact fact;
         fact.entry = creature->GetEntry();
         fact.guidLow = creature->GetGUID().GetCounter();
         fact.hpPct = uint32(creature->GetHealthPct());
-        fact.x = creature->GetPositionX();
-        fact.y = creature->GetPositionY();
-        fact.z = creature->GetPositionZ();
+        fact.x = at.x;
+        fact.y = at.y;
+        fact.z = at.z;
         fact.distanceYd = d;
         fact.reachYd = ownReach;
         rows.push_back(fact);

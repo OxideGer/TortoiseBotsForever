@@ -2186,6 +2186,10 @@ struct Facts
     // AiPlayerbot.DungeonRunStallGuards (default 0): the walk to the next step abandons a goal re-sent without motion (and a partial route
     // re-driven without closing in) with a `stall:` pause note. Off: the walk keeps its own retry rule and nothing else changes.
     bool stallGuards = false;
+    // AiPlayerbot.DungeonRunResumeLiveGate (default 1, a safety fix, #1013): the first plain move after a resume or a wipe return reads
+    // the live hostiles at its point (ResumeLiveGateTick) and pauses, naming the pack, when a live pack not yet pulled holds it. Off: the
+    // move walks as before. The Facts default is off so a bare Facts() is the old behaviour; the glue copies the conf key (default 1).
+    bool resumeLiveGate = false;
     // AiPlayerbot.DungeonRunFightWalkerWaitSec (default 600; 0: off, #921): the fight's ceiling (the fight, boss and raid boss caps, the
     // event hold cap, and the hard cap past it: whichever `cap` the fight is on) does not count the time a member that came
     // back alive is still walking back to the party (Run::waitFor and the revive, route and far-bring returns), at most this long a fight (Run::fightWalkerMs); fightMs itself keeps running. Not at wipe level,
@@ -3607,6 +3611,12 @@ struct Run
     std::set<std::string> fetchGaveUp;
     bool fetchOn = false;
     bool fetchReadWanted = false;
+    // #1013 (AiPlayerbot.DungeonRunResumeLiveGate): set by Resume and by a landed wipe return; the first plain move after it reads the live
+    // hostiles at its point before the walk (ResumeLiveGateTick) and pauses, naming the pack, when a live pack not yet pulled holds it. Used
+    // by that move, or dropped when the run goes on to a step that is no move (NextStep). Not a per-step state: ResetStep keeps it.
+    bool resumeGateOn = false;
+    std::uint32_t resumeGateMs = 0;                                   // waited for the point's read
+    std::size_t resumeGateUnreadStep = static_cast<std::size_t>(-1);  // the step whose unread point already paused once (the next resume walks)
     // The rescue teleport's read of the point it is armed for (a rescue never sends the lead bot alone onto a point
     // live hostiles hold): the glue reads the living hostiles around (rescueScanX/Y/Z) on the tick after the request,
     // Facts::rescueRead, and StrandedTeleportTick refuses the point then. Cleared when the rescue is sent or reset.
@@ -8232,6 +8242,11 @@ inline void NextStep(Run& r, const std::string& note)
     ClearApproachStand(r);
     std::string full = note;
     r.step = StepAfter(r, full);
+    // #1013: the resume's live gate belongs to the first move after it; a run that goes on to a pull, a boss or a hold has used it up.
+    r.resumeGateMs = 0;
+    if (r.resumeGateOn && !(r.plan && r.step < r.plan->steps.size() &&
+        (r.plan->steps[r.step].kind == PlanStepKind::Move || r.plan->steps[r.step].kind == PlanStepKind::MoveDirect)))
+        r.resumeGateOn = false;
     SyncDeathRoundArea(r);
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
@@ -9109,6 +9124,8 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     }
     BeginRegroup(r);
     r.walkBackDue = true; // a party revived at the entrance walks back the plan's way
+    r.resumeGateOn = true; // #1013: the first move after this resume reads its point for a live pack (ResumeLiveGateTick)
+    r.resumeGateMs = 0;
     r.note = "resumed: regrouping";
     return true;
 }
@@ -19598,6 +19615,8 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.fightWalkerMs = 0;
     r.fightMs = 0;
     ResetStep(r);
+    r.resumeGateOn = true; // #1013: the first move forward from the landing reads its point for a live pack (ResumeLiveGateTick)
+    r.resumeGateMs = 0;
     ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
     ForgetRewoundRoute(r);
     r.note = note;
@@ -23515,6 +23534,59 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
     return false;
 }
 
+// #1013 (AiPlayerbot.DungeonRunResumeLiveGate): the first move after a resume or a wipe return does not walk the party into a live pack. The
+// point is judged on the glue's live read of exactly that point (RescueLiveReach, requested here), by the rule the wipe's return uses
+// (PointNearLivePack with wipeLiveOnly: a live unit within its own aggro reach plus kLiveHostileMarginYd, an outline holds nothing on a read
+// point). A pack the plan's own next pulls cover (OwnNextPullsHoldPoint) is no refusal: the pull takes it from there. A held point pauses
+// the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step). A point
+// that stays unread past kRescueScanWaitMs pauses once, the next resume of that step walks. True: the move holds this tick.
+inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt)
+{
+    if (!r.resumeGateOn)
+        return false;
+    if (!f.resumeLiveGate || f.raid.on || (s.kind != PlanStepKind::Move && s.kind != PlanStepKind::MoveDirect) || EscortEventStep(r))
+    {
+        r.resumeGateOn = false; // the key is off (the old walk), or no plain move: nothing to read
+        return false;
+    }
+    // The party already stands on the point: this move walks nowhere; the gate waits for the first move that does.
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kArriveYd)
+        return false;
+    std::string const point = Num(s.x) + " " + Num(s.y) + " " + Num(s.z);
+    const std::vector<StandPackReach>* const read = RescueLiveReach(f, s.x, s.y, s.z);
+    if (!read)
+    {
+        if (r.resumeGateMs < kRescueScanWaitMs)
+        {
+            r.resumeGateMs += dt;
+            RequestRescueScan(r, r.step);
+            r.note = "resumed: reading the point of step " + std::to_string(r.step + 1) + " for a live pack before the walk";
+            return true;
+        }
+        r.resumeGateOn = false;
+        r.resumeGateMs = 0;
+        r.rescueScanWanted = false;
+        if (r.resumeGateUnreadStep == r.step)
+            return false; // it paused once for this point; the resume that came after it walks
+        r.resumeGateUnreadStep = r.step;
+        Pause(r, "resume would walk to " + point + " (step " + std::to_string(r.step + 1) +
+            ") and its live hostiles could not be read: resume again to walk it, or .tb run skip leaves the step out");
+        return true;
+    }
+    r.resumeGateOn = false;
+    r.resumeGateMs = 0;
+    r.rescueScanWanted = false;
+    PackHold hold;
+    if (!PointNearLivePack(r, f.team, s.x, s.y, s.z, &f, &hold, nullptr, true))
+        return false;
+    std::string entries;
+    if (OwnNextPullsHoldPoint(r, f, r.step, *read, s.x, s.y, s.z, entries))
+        return false;
+    Pause(r, "resume would walk into a live pack at " + point + " (step " + std::to_string(r.step + 1) + ", held by " +
+        WipeReturnHeldBy(r, f, f.team) + "): pull it or skip (.tb run skip), or .tb run stop ends the run");
+    return true;
+}
+
 inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
 {
     // The look-ahead estimate (Facts::aheadBodies): the last move row before the pull says once what
@@ -23546,6 +23618,9 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    // #1013: the first move after a resume or a wipe return reads its point for a live pack before any walk.
+    if (ResumeLiveGateTick(r, f, s, dt))
+        return;
     // An event's road is cleared ahead: the pack of a pull step just past these walk rows is pulled before the escort
     // walks into it, not beside him (EscortClearAheadTick), and never while a unit is on him (TickBody's guard runs
     // first on every phase of the event).
