@@ -1737,7 +1737,8 @@ static PlanStep ZfDaisHold()
 }
 
 // A hold run on its spot with one awake wave unit `yd` east of it; returns the tick of the first order (-1: none in `ticks`).
-static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1)
+static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1, float shotYd = 0.0f, bool los = false,
+    std::string* orderOut = nullptr)
 {
     DungeonPlan plan;
     plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
@@ -1752,8 +1753,15 @@ static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1)
         if (dataAtTick60 >= 0 && i == 60)
             f.eventData = dataAtTick60;
         f.units[0].distLead = yd;
-        if (!Tick(r, f).empty())
+        f.units[0].losLead = los;
+        f.leadShotYd = shotYd;
+        std::string const order = Tick(r, f);
+        if (!order.empty())
+        {
+            if (orderOut)
+                *orderOut = order;
             return i;
+        }
         if (r.state != State::Running || r.step != 1)
             return -2;
     }
@@ -1775,8 +1783,18 @@ static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
     CHECK(FirstOrderTick(20.0f, 119) == -1);
     int const far = FirstOrderTick(20.0f, 200);
     CHECK(far >= 118 && far <= 123);
-    // One 25 yd off (the ramp, beyond the reach) is never swept: the tank is not sent down the ramp into the wave (zf-6).
-    CHECK(FirstOrderTick(25.0f, 400) == -1);
+    // One 25 yd off (the ramp, beyond the reach) is not swept at 120 s when the tank cannot shoot it (zf-6: the tank was sent down the
+    // ramp into the wave); it is the last resort at a second 120 s of calm (zf-7: such units held the event for 400 s).
+    CHECK(FirstOrderTick(25.0f, 239) == -1);
+    int const last = FirstOrderTick(25.0f, 400);
+    CHECK(last >= 238 && last <= 243);
+    // The same unit in the tank's shot from the spot (in sight, within the shot less the margin): a ranged `pullback` at 120 s,
+    // the tank stays on the dais (the order is the pull, never a move). Out of sight, or beyond the shot: the last resort.
+    std::string pullOrder;
+    int const ranged = FirstOrderTick(25.0f, 200, -1, 32.0f, true, &pullOrder);
+    CHECK(ranged >= 118 && ranged <= 123 && pullOrder.compare(0, 9, "pullback ") == 0);
+    CHECK(FirstOrderTick(25.0f, 200, -1, 32.0f, false) == -1);
+    CHECK(FirstOrderTick(25.0f, 200, -1, 28.0f, true) == -1);
     // The same unit while the data rises every minute: the sweep clock starts again, nothing is pulled in 179 s.
     DungeonPlan plan;
     plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
@@ -1939,6 +1957,28 @@ static void TestEscortHoldRestsBesideTheNpcOffThePoint()
     CHECK(rested && r.phase == Phase::Rest);
 }
 
+// The hold's status line names the awake units off the circle and where they stand, and the sweep's wait (zf-7: the four awake
+// units of an idle hold were never logged).
+static void TestHoldNoteNamesTheUnitsOffTheCircle()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 25.0f, 0.0f, true)};
+    f.units[0].z = -4.0f;
+    for (int i = 0; i < 12; ++i)
+        Tick(r, f);
+    CHECK(Has(r.note, "off the circle: 7787 at 25 0 -4 (25 yd from the spot)"));
+    CHECK(Has(r.note, "sweep waits 10 s"));
+    f.units.push_back(Unit(7788, 10.0f, 0, true)); // inside the circle: not listed
+    Tick(r, f);
+    CHECK(!Has(r.note, "7788 at"));
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -1984,6 +2024,7 @@ int main()
     TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
     TestHoldSweepWaitsForCalmAfterAFight();
     TestHoldWalksBackBeforeRestingAfterAFight();
+    TestHoldNoteNamesTheUnitsOffTheCircle();
     TestEscortHoldRestsBesideTheNpcOffThePoint();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;

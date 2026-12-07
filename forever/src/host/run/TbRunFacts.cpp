@@ -2465,9 +2465,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (rec.run.corpseScanWanted && c.lead->IsInWorld())
         ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
     // The stand pull's shot (#942, Commander.cpp ReadPullStand): the lead bot's ranged opening range from its own pull
-    // strategy, on an authored stand-pull step only (fx::LeadShotYd); 0 everywhere else, so plain pulls are unchanged.
+    // strategy, on an authored stand-pull step and a sweeping data hold's step (DungeonRun::HoldSweepStep: its ranged sweep pull,
+    // TBF #977) only (fx::LeadShotYd); 0 everywhere else, so plain pulls are unchanged.
     // No firing-stand reader on ForeverCore: a stand request reads as none found (fx::AnswerShotStandUnread).
-    if (DungeonRun::AuthoredStandStep(rec.run) && c.lead->IsAlive() && c.lead->IsInWorld())
+    if ((DungeonRun::AuthoredStandStep(rec.run) || DungeonRun::HoldSweepStep(rec.run)) && c.lead->IsAlive() && c.lead->IsInWorld())
     {
         PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
         ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;

@@ -309,6 +309,15 @@ again with every fight, the sweep reaches only 8 yd beyond the radius (the landi
 spot walks back before it rests (the rest is taken on the spot). Tests: `TestHoldSweepWaitsForCalmAfterAFight`,
 `TestHoldWalksBackBeforeRestingAfterAFight`, the reach check in `TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill`.
 
+**Zul'Farrak: seventh live run (zf-7, 2026-12-07, TBF #977).** With the round 5-6 policy the party stayed on the dais the whole time (0 deaths,
+min z 43.0), but the event data stood at 3 and the hold sat at "0 of 4 down, 4 awake" for about 400 s until the 600 s pause: the four
+awake units were inside the 30 yd read but past the sweep's reach (radius + 8 = 22 yd), so nothing was pulled, and their positions were not
+logged. The sweep now has three tiers after 120 s of calm with flat data: a unit on the landing; else one the tank can shoot from the spot
+(`pullback`, in sight and within its shot less the margin: the glue reads the lead bot's shot and the units' sight on a sweeping hold's step,
+the stand-pull rules stay off in an event); else, after a second 120 s, any unit of the read (a walk, the party walks back before it rests).
+The hold's status line lists up to three awake units off the circle with their positions and the sweep's wait. Tests:
+`TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill` (25 yd: shot, no sight, beyond the shot), `TestHoldNoteNamesTheUnitsOffTheCircle`.
+
 ## 6. The protection warrior's shield (kits)
 
 Both RFC kits gave the protection warrior a two-hander in the off hand (level 18: Big Bad Basher 276887, level 22: Bronze

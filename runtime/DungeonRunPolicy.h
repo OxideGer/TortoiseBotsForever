@@ -23973,6 +23973,12 @@ inline bool HoldSweeps(const ai::PlanStep& s)
     return s.kind == ai::PlanStepKind::Hold && (s.flags & ai::kPlanFlagDoneData) != 0 &&
         (s.flags & ai::kPlanFlagDoneDataAtLeast) != 0 && !s.entries.empty();
 }
+// The run stands on a sweeping hold's step (the glue reads the lead bot's shot and the units' sight there: the sweep's ranged pull).
+inline bool HoldSweepStep(const Run& r)
+{
+    const ai::PlanStep* const s = Current(r);
+    return s && HoldSweeps(*s);
+}
 // The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and HoldGuardTarget bounds its pick to.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
@@ -24417,13 +24423,27 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             idle = StepUnit(f, near->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
         {
+            // Three tiers, each only when the one before has no unit: (1) a unit on the landing (radius + kHoldSweepReachYd);
+            // (2) one the tank can shoot from the spot (in sight and in its shot: `pullback` shoots, the tank stays on the
+            // dais and the unit comes up to the party; zf-7: four awake units 22-30 yd off, on the ramp, held the event for
+            // 400 s); (3) after a second kHoldSweepMs of calm, any unit of the read (the tank walks to it; HoldStep walks
+            // the party back before it rests).
             std::vector<UnitFact> reach;
+            std::vector<UnitFact> shot;
             for (const UnitFact& u : f.units)
+            {
                 if (HoldUnitInSweepReach(s, u))
                     reach.push_back(u);
-            const UnitFact* const swept = PickPull(r, reach, 0);
+                else if (ShootableFromLead(f, u))
+                    shot.push_back(u);
+            }
+            const UnitFact* swept = PickPull(r, reach, 0);
+            if (!swept)
+                swept = PickPull(r, shot, 0);
+            if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
+                swept = PickPull(r, f.units, 0);
             if (swept)
-                idle = StepUnit(f, swept->guid);
+                idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
             hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
         }
     }
@@ -24436,7 +24456,27 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         PullUnit(r, f, *idle, order);
         return;
     }
-    std::string const read = (s.flags & ai::kPlanFlagDoneObject) ? "; " + HoldObjectRead(f, s) : std::string();
+    std::string read = (s.flags & ai::kPlanFlagDoneObject) ? "; " + HoldObjectRead(f, s) : std::string();
+    if (HoldSweeps(s))
+    {
+        // The awake units off the circle, where they stand (whole yards; at most three) and how long the sweep has waited, so a
+        // hold that sits idle names what it waits for (zf-7: "0 of 4 down, 4 awake" for 400 s, the positions were not logged).
+        std::string off;
+        std::size_t offCount = 0;
+        for (const UnitFact& u : f.units)
+        {
+            if (!u.hostile || HoldUnitInside(s, u))
+                continue;
+            if (offCount < 3)
+                off += (offCount ? ", " : "") + std::to_string(u.entry) + " at " + std::to_string(static_cast<int>(std::lround(u.x))) +
+                    " " + std::to_string(static_cast<int>(std::lround(u.y))) + " " + std::to_string(static_cast<int>(std::lround(u.z))) + " (" +
+                    std::to_string(static_cast<int>(std::lround(ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z)))) + " yd from the spot)";
+            ++offCount;
+        }
+        if (offCount)
+            read += "; off the circle: " + off + (offCount > 3 ? " and " + std::to_string(offCount - 3) + " more" : std::string()) +
+                "; sweep waits " + std::to_string(r.holdSweepMs / 10000u * 10u) + " s";
+    }
     r.note = std::string(npcAnchor ? "event: with the escort" : "event: holding the spot") + tail + read;
 }
 
