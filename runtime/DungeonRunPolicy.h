@@ -22149,7 +22149,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
         r.standPullOtherMs += dt;
-        if (hold.bounded && r.standPullMs >= hold.waitMs)
+        if (hold.bounded && r.standPullOtherMs >= hold.waitMs)
         {
             // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
             r.standPullMs = kStandPullWaitMs;
@@ -22228,18 +22228,20 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         : canPull || plainAfterLoop             ? PatrolWaitSource(*pick, waitMs)
                                                 : std::string();
     std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
-    // The picked patrol's own wait runs while no other patrol holds the row: a blocker that stood 310 s and left just after
-    // the target's lap passed must not spend the target's wait (the plain pull would go out at once, the early pull
-    // #1028 is about). The gate's 600 s ceiling (standPullMs, blocker time included) still ends every wait.
-    std::uint32_t const elapsedMs = !other && (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs
-        ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
-        : r.standPullMs;
-    if (pullAnyway && r.standPullMs >= waitMs)
+    // Two clocks, so neither patrol spends the other's wait (#1028): a blocker's bounded hold counts the time another patrol
+    // held the row (standPullOtherMs), the picked patrol's own lap wait the time none did. A blocker that stood 310 s and
+    // left just after the target's lap passed must not leave the target no wait (the plain pull would go out at once, the
+    // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
+    // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
+    std::uint32_t const elapsedMs = hold.bounded                           ? r.standPullOtherMs
+        : (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
+                                                                          : r.standPullMs;
+    if (pullAnyway && elapsedMs >= waitMs)
     {
         // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
         // (the wait is not reset, so a pull that does not start the fight runs into the gate's own 600 s, which turns
         // the gate off: a plain pull, never a pause).
-        if (r.standPullMs < waitMs + dt)
+        if (elapsedMs < waitMs + dt)
         {
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             r.note = "patrol pull: " + what + " is in shot; patrol " + std::to_string(other->entry) + " " +
@@ -22250,7 +22252,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.standPullShotGuid = pick->guid;
         return pick;
     }
-    if (plainAnyway && r.standPullMs >= waitMs)
+    if (plainAnyway && elapsedMs >= waitMs)
     {
         // One tick of the note naming the patrol, then the gate is spent: the next tick pulls as a plain pull.
         r.standPullMs = kStandPullWaitMs;

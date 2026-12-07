@@ -39065,6 +39065,40 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
         CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 130 s: plain pull "
             "[patrol wait 130 s (lap 100 s)]");
     }
+    {
+        // A blocker that arrives late has its own allowance from the tick it arrives (a 20 s lap: 2 x 34 s = 68 s), not what
+        // the target's wait already ran: the plain pull must not go out on its first tick.
+        Run r = Start(&plan, 1);
+        Facts f = forever(248000);
+        f.standClearance = true;
+        for (int i = 0; i < 100; ++i)
+            CHECK(Tick(r, f).empty());
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        f.standPatrols.back().cycleMs = 20000;
+        for (int i = 0; i < 67; ++i)
+            CHECK(Tick(r, f).empty() && r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 is out of shot; patrol 11368 0x0000000000000014 never left in "
+            "68 s: plain pull [patrol wait 68 s (2 x lap 20 s)]");
+    }
+    {
+        // Straggler pull on and a blocker standing there from the start: the picked patrol's wait (46 s for a 30 s lap) runs
+        // on unblocked time only, so no straggler try starts while the blocker holds the row.
+        Run r = Start(&plan, 1);
+        Facts f = forever(30000);
+        f.stragglerPull = true;
+        f.leadIsTank = true;
+        f.standClearance = true;
+        f.units.front().entry = 11368; // not the plan's kill_first
+        f.standPatrols.push_back(PatrolUnit(20, 10471, 30.0f, 200));
+        for (int i = 0; i < 100; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.stragglerPathWanted == 0 && r.stragglerGuid == 0);
+        f.standPatrols.clear(); // it walks off: the target's own 46 s starts now
+        for (int i = 0; i < 40; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.stragglerPathWanted == 0 && r.stragglerGuid == 0);
+    }
 }
 
 // #943, Forever (StragglerPull=0, StandClearance off): Scholomance's first room. The pack's unit is in shot (22 yd, in sight)
