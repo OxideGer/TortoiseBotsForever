@@ -19111,8 +19111,11 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // - One try a kReviveSummonWaitMs, kStrandTries tries a bot (Run::ghostRescuedAt / ghostRescueTries, shared with the
 //   wipe return); a member seen alive again starts over. A raise whose teleport the host refused (a fight) leaves the
 //   member alive at the entrance, which is the revive bring's: it waits there and is brought when the fight is over.
-// - A body beside the lead bot (or one whose place is unknown) keeps its short corpse run.
+// - A body beside the lead bot (or one whose place is unknown, or in another copy of the dungeon) keeps its short corpse run.
+// - The revive bring's gates (a plan boss engaged, the lead bot in combat or off its floor) and a full wipe's return (it owns its
+//   ghosts) hold the rescue: the ghost's own corpse run goes on, and the next quiet tick names it.
 // Returns true when a rescue was named this tick.
+constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a body outside the lead's map object
 inline bool FarGhostRaise(Run& r, const Facts& f)
 {
     if (!f.reviveRouteReturn || !f.players.empty() || r.state != State::Running)
@@ -19130,6 +19133,10 @@ inline bool FarGhostRaise(Run& r, const Facts& f)
     }
     if (!f.leadAlive || f.ghostNames.empty())
         return false;
+    // The revive bring's own gates: a raised member lands beside the lead bot at once, so never into a plan boss's fight, a
+    // lead bot in combat or off its floor; and never during a full wipe's return, which owns its ghosts (WipeGhostReturn).
+    if (f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f) || r.wipeReturnOwed || r.wipeReturnDue)
+        return false;
     bool named = false;
     for (std::string const& name : f.ghostNames)
     {
@@ -19139,7 +19146,9 @@ inline bool FarGhostRaise(Run& r, const Facts& f)
         for (auto const& body : f.rezMembers)
             if (body.dead && body.placed && body.name == name)
                 corpseYd = body.corpseYd;
-        if (corpseYd <= kReviveBringOutYd)
+        // The sentinel (ReadRezRoster gives 1000): the body lies in another copy of the dungeon, which no teleport of the lead's
+        // instance reaches (TeleportBotNextTo refuses it after the raise): the body is left alone.
+        if (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd)
             continue;
         auto const last = r.ghostRescuedAt.find(name);
         if (last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs)

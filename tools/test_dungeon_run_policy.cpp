@@ -12439,6 +12439,60 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         Tick(r, f, kTickMs);
         CHECK(r.ghostRescues.empty());
     }
+    // The revive bring's gates hold it (a raised member lands beside the lead bot at once): the lead bot in combat or off
+    // its floor, a plan boss engaged with the lead's own flag clear. The next quiet tick names it.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadInCombat = true;
+        for (int i = 0; i < 4; ++i)
+            Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        f.leadInCombat = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadOffFloor = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    {
+        DungeonPlan bossPlan = plan;
+        PlanStep boss = Step(PlanStepKind::Boss, 130.0f);
+        boss.entry = 4421;
+        bossPlan.steps[3] = boss;
+        Run r = Start(&bossPlan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.engagedRead = true;
+        UnitFact u = Unit(7, 4421, 10.0f);
+        u.attackable = true;
+        f.engagedUnits = {u};
+        CHECK(EngagedPlanBoss(r, f));
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty()); // never raised beside a lead bot whose flag is clear in a plan boss's fight
+    }
+    // A full wipe's return owns its ghosts: nothing is raised here while it is owed or armed.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        r.wipeReturnOwed = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        r.wipeReturnOwed = false;
+        r.wipeReturnDue = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body in another copy of the dungeon (the roster's 1000 yd sentinel) is no distance: it keeps its corpse.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(1000.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
 }
 
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in

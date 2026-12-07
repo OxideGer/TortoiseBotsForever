@@ -568,6 +568,10 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         Player* bot = ObjectAccessor::FindPlayerByName(name.c_str());
         if (!bot || !bot->IsInWorld() || !BotMgr::Instance().IsBot(bot->GetGUID()) || bot->IsAlive() || bot->IsBeingTeleported())
             continue;
+        // A ghost standing in another copy of the lead bot's dungeon: the teleport is refused for it after the raise, which
+        // would leave it alive there with its corpse gone. It keeps its corpse run.
+        if (lead && bot != lead && bot->GetMapId() == lead->GetMapId() && bot->GetInstanceId() != lead->GetInstanceId())
+            continue;
         bot->ResurrectPlayer(1.0f, false);
         bot->SpawnCorpseBones();
         if (!bot->IsAlive())
