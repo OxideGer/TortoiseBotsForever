@@ -21,6 +21,7 @@
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
 #include "host/TbAutogear.h"
+#include "host/TbTalents.h"   // #927: a spec word re-spends the talents (talents::RespecForSpec)
 #include "host/TbOrdersApi.h"
 #include "host/TbLuaBotsOrdersPure.h"
 #include "host/TbOrderQueuePure.h"
@@ -2119,6 +2120,11 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     }
     else if (hostBot && specChanged)
         ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());
+
+    // #927: a spec word re-spends the talents into its tree, after the forced tab above is saved (a spec change, or points
+    // spent outside the word's tree). A bare role (specTab -1) never respecs here.
+    if (write.specTab >= 0)
+        TortoiseBots::talents::RespecForSpec(bot, write.specTab, specChanged);
 
     code.clear();
     detail.clear();
