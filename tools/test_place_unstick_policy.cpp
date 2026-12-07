@@ -409,6 +409,35 @@ static void WorldTimerWrap()
     CHECK(PlaceUnstickDecide(IslandPriest(s, t0 + 10000u)) == PlaceUnstickVerdict::Teleport);
 }
 
+// Issue #982: the landing spot. The summon helper the teleport used to ask is a stand-in on Forever that always answers "no spot", so the
+// teleport never fired. The spot is now the core's near point beside the master (when it is sane), else the master's own spot, and is
+// refused when it is in liquid or farther than kPlaceUnstickLandMaxYd from the master.
+static void LandingSpotIsNeverLiquidNorFarFromTheMaster()
+{
+    // Beside spot fine: used.
+    CHECK(PlaceUnstickLandingOk(true, false, 4.0f));
+    CHECK(PlaceUnstickLandingOk(true, false, kPlaceUnstickLandMaxYd));
+    // Not sane (no floor, behind a wall, a ledge): refused.
+    CHECK(!PlaceUnstickLandingOk(false, false, 4.0f));
+    // In liquid: refused.
+    CHECK(!PlaceUnstickLandingOk(true, true, 4.0f));
+    // Far from the master: refused.
+    CHECK(!PlaceUnstickLandingOk(true, false, kPlaceUnstickLandMaxYd + 0.5f));
+    CHECK(kPlaceUnstickLandMaxYd <= 10.0f);
+
+    // The choice: the beside spot first, the master's own spot next, otherwise no teleport at all.
+    CHECK(PlaceUnstickChooseLanding(true, true) == PlaceUnstickLanding::Beside);
+    CHECK(PlaceUnstickChooseLanding(true, false) == PlaceUnstickLanding::Beside);
+    CHECK(PlaceUnstickChooseLanding(false, true) == PlaceUnstickLanding::MasterSpot);
+    CHECK(PlaceUnstickChooseLanding(false, false) == PlaceUnstickLanding::None);
+
+    // A stand-in's "no spot" no longer ends the rescue: a sane master's own spot still lands the bot (the old answer was None for all).
+    PlaceUnstickInputs in;
+    in.flagOn = true; in.inInstance = true; in.hasMaster = true; in.masterYd = 40.0f; in.masterInSight = true; in.botAlive = true;
+    in.streakMs = kPlaceUnstickStreakMs; in.startIsolated = true;
+    CHECK(PlaceUnstickDecide(in) == PlaceUnstickVerdict::Teleport);
+}
+
 int main()
 {
     SeatOnePointTwoPriestOnIslandTeleportsToMaster();
@@ -435,6 +464,7 @@ int main()
     MasterOnTransportNoTeleport();
     OwnPetOrEnslavedDemonIsNotCharming();
     WorldTimerWrap();
+    LandingSpotIsNeverLiquidNorFarFromTheMaster();
     std::cout << "test_place_unstick_policy: all checks passed\n";
     return 0;
 }

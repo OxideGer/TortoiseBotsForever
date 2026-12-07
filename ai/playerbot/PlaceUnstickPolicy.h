@@ -61,6 +61,8 @@ namespace ai
     constexpr float kPlaceUnstickRegionEdgeYd = 14.0f;
     // ...and at most this many polygons (a fuller answer is truncated: not enclosed).
     constexpr int kPlaceUnstickRegionCap = 128;
+    // The landing spot is never farther than this from the master (the near point is at most the follow range, 5 yd, from him).
+    constexpr float kPlaceUnstickLandMaxYd = 8.0f;
 
     struct PlaceUnstickState
     {
@@ -292,6 +294,27 @@ namespace ai
     inline bool PlaceUnstickMovesPet(bool petLive, float petFromStartYd, bool petIsolated)
     {
         return petLive && (petFromStartYd <= kPlaceUnstickPetNearYd || petIsolated);
+    }
+
+    // Where the bot lands (issue #982). `sane` is the spot-beside-him rule (OwnerBesideSpotSane: floor within 2 yd, line of sight, level within
+    // 6 yd of him); on top of it the spot must be out of liquid and within kPlaceUnstickLandMaxYd of the master.
+    inline bool PlaceUnstickLandingOk(bool sane, bool inLiquid, float fromMasterYd)
+    {
+        return sane && !inLiquid && fromMasterYd <= kPlaceUnstickLandMaxYd;
+    }
+
+    enum class PlaceUnstickLanding
+    {
+        Beside,      // the core's near point beside the master
+        MasterSpot,  // the near point failed a check: the master's own spot, when that one passes
+        None,        // neither passes: no teleport, the attempt is stamped (the cooldown still applies)
+    };
+
+    inline PlaceUnstickLanding PlaceUnstickChooseLanding(bool besideOk, bool masterSpotOk)
+    {
+        if (besideOk)
+            return PlaceUnstickLanding::Beside;
+        return masterSpotOk ? PlaceUnstickLanding::MasterSpot : PlaceUnstickLanding::None;
     }
 
     // Whether the bot controls another unit (Mind Control, Eyes of the Beast, Eye of Kilrogg):
