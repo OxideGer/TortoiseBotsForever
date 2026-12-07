@@ -1979,6 +1979,32 @@ static void TestHoldNoteNamesTheUnitsOffTheCircle()
     CHECK(!Has(r.note, "7788 at"));
 }
 
+// zf-7 (data 3 for 400 s, the roster 1 of 3 up to 5 of 19): a wave group coming up the ramp is an arrival, not a straggler. A unit the
+// read did not list on the last tick starts the sweep clock again, so the last-resort walk (a second 120 s) never fires while a group
+// is still coming.
+static void TestHoldSweepClockRestartsWhenAUnitArrives()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    int first = -1;
+    for (int i = 0; i < 600 && first < 0; ++i)
+    {
+        f.units = {Unit(7787, 25.0f, 0, true)};
+        if (i >= 200)
+            f.units.push_back(Unit(7788, 26.0f, 0, true)); // a second unit comes into the read at 200 s
+        for (UnitFact& u : f.units)
+            u.distLead = u.x;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    CHECK(first >= 438 && first <= 445); // 240 s of no arrival after tick 200, not 240 s after the hold's start
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2025,6 +2051,7 @@ int main()
     TestHoldSweepWaitsForCalmAfterAFight();
     TestHoldWalksBackBeforeRestingAfterAFight();
     TestHoldNoteNamesTheUnitsOffTheCircle();
+    TestHoldSweepClockRestartsWhenAUnitArrives();
     TestEscortHoldRestsBesideTheNpcOffThePoint();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;

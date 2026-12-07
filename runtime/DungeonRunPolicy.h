@@ -4209,6 +4209,7 @@ struct Run
     std::uint32_t eventIdleMs = 0; // out of a fight with an awake event unit standing
     std::uint32_t holdSweepMs = 0; // a data hold with entries: how long its data has stood still (kHoldSweepMs: a unit beyond the radius is then pulled)
     long long holdSweepData = -1;  // ... and the data it stood still at
+    std::vector<std::uint64_t> holdSweepGuids; // ... and the units the read listed on the last tick (a new one starts the clock again)
     std::uint32_t eventUp = 0, eventDown = 0, eventTotal = 0; // the event's units now: awake, dead, all seen
     // Run-wide counts for the report.
     std::uint32_t wipes = 0;     // the whole party dead, counted once each time
@@ -5400,6 +5401,7 @@ inline void ResetStep(Run& r)
     r.eventIdleMs = 0;
     r.holdSweepMs = 0;
     r.holdSweepData = -1;
+    r.holdSweepGuids.clear();
     r.eventUp = r.eventDown = r.eventTotal = 0;
     r.holdStands.clear();
     r.holdPlaced = false;
@@ -23979,6 +23981,11 @@ inline bool HoldSweepStep(const Run& r)
     const ai::PlanStep* const s = Current(r);
     return s && HoldSweeps(*s);
 }
+// ... and the sweep is due within a few ticks (the per-unit sight read is asked only then).
+inline bool HoldSweepNearDue(const Run& r)
+{
+    return HoldSweepStep(r) && r.holdSweepMs + 5 * kTickMs >= kHoldSweepMs;
+}
 // The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd) and HoldGuardTarget bounds its pick to.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
@@ -24407,7 +24414,16 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     {
         // The data hold's units are read out to kHoldReadYd (HoldReadRadius): the idle pull takes only a unit inside the radius.
         // A unit beyond it waits for the sweep: kHoldSweepMs with the data unchanged (it starts again when the data rises).
-        if (f.eventData != r.holdSweepData)
+        // A unit the last tick's read did not list (a wave group coming up the ramp: the roster grows while the data stays flat,
+        // zf-7 1 of 3 to 5 of 19 at data 3) is an arrival, not a straggler: the clock starts again with it.
+        bool arrival = false;
+        for (const UnitFact& u : f.units)
+            if (std::find(r.holdSweepGuids.begin(), r.holdSweepGuids.end(), u.guid) == r.holdSweepGuids.end())
+                arrival = true;
+        r.holdSweepGuids.clear();
+        for (const UnitFact& u : f.units)
+            r.holdSweepGuids.push_back(u.guid);
+        if (f.eventData != r.holdSweepData || arrival)
         {
             r.holdSweepData = f.eventData;
             r.holdSweepMs = 0;
