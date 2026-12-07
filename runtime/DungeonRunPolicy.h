@@ -13437,10 +13437,22 @@ inline bool MoveMayWade(bool runIssued, bool liveStep)
     return runIssued && liveStep;
 }
 
+// The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water
+// (ai::kPlanFlagSwimOk, DungeonPlanTable::MapHasSwimRows). Blackfathom Deeps' live run of 12-07 ran with the knob at its default 0:
+// its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch that is part of the mode
+// was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
+// lowering, breath watch, revive rescue); a map with no flagged row follows the knob alone, so the knob off stays a no-op there.
+inline bool SwimModeOn(bool knob, bool mapHasSwimRows)
+{
+    return knob || mapHasSwimRows;
+}
+
 // The swim permission of an order (TbRunOrders.cpp SwimOrder): with AiPlayerbot.DungeonRunSwim on, a move the run issues for itself
 // and a live plan step may cross and end in deep water: the goal is lowered to the surface (BotSwimPolicy.h SwimGoalZ) and the route
 // is judged by the swim rule (TbRunLiquid.h SwimPointOf: water and ocean pass, lava, dark water and a damaging liquid still refuse). A player's
 // `.tb cmd move` and a run with no live step keep the dry rule, and the knob off keeps it everywhere.
+//
+// TBF #1032: `swimOn` is SwimModeOn, not the bare knob.
 inline bool MoveMaySwim(bool runIssued, bool liveStep, bool swimOn)
 {
     return swimOn && runIssued && liveStep;

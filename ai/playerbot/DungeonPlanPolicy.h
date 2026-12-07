@@ -1060,6 +1060,13 @@ namespace ai
                 for (const PlanStep& step : steps)
                     if (step.kind == PlanStepKind::Boss && step.entry)
                         bossEntries_.insert(BossKey(entry.second.map, step.entry));
+                // TBF #1032: a map whose plan flags a row as deep water (kPlanFlagSwimOk) is a map the swim mode serves.
+                for (const PlanStep& step : steps)
+                    if ((step.flags & kPlanFlagSwimOk) != 0)
+                    {
+                        swimMaps_.insert(entry.second.map);
+                        break;
+                    }
             }
             // Steps were sorted in place: a plan hash cached before the seal (unsorted) must not be served after it.
             DungeonPlanTableGeneration().fetch_add(1, std::memory_order_acq_rel);
@@ -1132,6 +1139,15 @@ namespace ai
             return false;
         }
 
+        // TBF #1032: whether a plan on `map` carries a row with the deep-water flag (kPlanFlagSwimOk). False before the seal.
+        // The swim mode (DungeonRun::SwimModeOn) is on for such a map whatever AiPlayerbot.DungeonRunSwim says: a flagged
+        // row must never meet the dry liquid rule, and the breath watch that keeps the party alive in that water is part
+        // of the same mode.
+        bool MapHasSwimRows(std::uint32_t map) const
+        {
+            return Sealed() && swimMaps_.count(map) != 0;
+        }
+
         // The names of the plans on one map, sorted. Empty before the seal.
         std::vector<std::string> PlansOnMap(std::uint32_t map) const
         {
@@ -1177,6 +1193,7 @@ namespace ai
         }
 
         std::unordered_set<std::uint64_t> bossEntries_;
+        std::unordered_set<std::uint32_t> swimMaps_;   // maps with a swim-flagged row, set by the seal
         std::unordered_map<std::string, DungeonPlan> plans_;
         std::unordered_map<std::string, std::unordered_set<std::uint32_t>> stepKeys_;
         std::size_t steps_ = 0;
