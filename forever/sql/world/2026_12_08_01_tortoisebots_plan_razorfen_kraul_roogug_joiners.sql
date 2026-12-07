@@ -1,4 +1,4 @@
--- Razorfen Kraul leg 0 (roogug), run steps 29-41 (TBF #1045, dev run rfk-dev-1-2003): plan_clearance's joiner rule found the packs
+-- Razorfen Kraul leg 0 (roogug), run steps 25-41 (TBF #1045, dev run rfk-dev-1-2003): plan_clearance's joiner rule found the packs
 --   of this stretch standing 12-18 yd from each other, so a pull of one of them brought its neighbour (7 joiner findings in 6 rows). Each such
 --   cluster is now ONE pull row that owns every unit that would join, instead of rows that fought in a chain:
 --   * group 10 (4442, 4519, 4516 x2) now owns the 4516 20087336 that stood 12.7 yd from its east unit and the 4442 patroller
@@ -7,17 +7,23 @@
 --   * group 23 (4440) owns the 4525 20087384 13.7 yd from it (leg 3 pull group 8 keeps its row);
 --   * groups 25, 26, 27 (4523 x2, 4442) are one fight; groups 28 and 29 (4442 x2) are one fight and own the 4515 patroller
 --     20087379 (lane 800873790, 9.8 yd from them; no row pulled it).
+--   * group 17 (row 25, 4512) now owns the 4514 patroller 20087392 of lane 800873920 (a loop through the corridor of rows 25-27, 0-5 yd
+--     from all three pulls; no row owned it, so the dev run's party chased the 4514 left alive down the lower floor). No stand pull is
+--     possible here: the lane covers the whole corridor, so no stand point is 25 yd from it. Rows 25-27 keep their other columns.
 --   Rows 28, 33 (the approach point), group 24 (4623) and group 30 (4442, 4515) are unchanged; rows 28-41 become 28-36, so leg 0 now
 --   ends at seq 36. The remaining findings (the 4516 20087363 on lane 800873630, whose
 --   owner is leg 1 pull group 39, and the 4442 20087377 on lane 800873770) are pinned with reasons in forever/data/plans/pins-razorfen_kraul.tsv.
 -- Not live-checked. The reason the dev run paused at steps 29 and 38 is run-side (a member revived away from the party walks back
 --   through the lower floor's packs, TBF #1045 part 2); this migration only removes the rows' own joiners.
--- Idempotent: it deletes leg 0's rows from seq 28 on (units child first) and inserts them again.
+-- Idempotent: it deletes leg 0's rows from seq 25 on (units child first) and inserts them again.
 
 START TRANSACTION;
-DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 28;
-DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 28;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 25;
+DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 25;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
+('razorfen_kraul', 0, 25, 'pull', 0, 2068.100, 1660.410, 61.250, 10.000, 0, 0, 0, 0, '4512,4514', 'pull group 17, with the 4514 patroller of lane 800873920 that walks this whole corridor (no row owned it)'),
+('razorfen_kraul', 0, 26, 'pull', 0, 2080.520, 1674.640, 61.270, 10.000, 0, 0, 0, 0, '4514', 'pull group 18'),
+('razorfen_kraul', 0, 27, 'pull', 0, 2115.270, 1665.870, 59.480, 10.000, 0, 0, 0, 0, '4511', 'pull group 19'),
 ('razorfen_kraul', 0, 28, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 20 approach'),
 ('razorfen_kraul', 0, 29, 'pull', 0, 2110.652, 1593.788, 80.859, 27.300, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, with the 4516 12.7 yd from its east unit and the 4442 patroller (lane 800873450) that walks through the camp: both joined the fight'),
 ('razorfen_kraul', 0, 30, 'pull', 0, 2136.310, 1619.693, 81.730, 12.400, 0, 0, 0, 0, '4532,4518', 'pull groups 20, 21 and 22 as one fight: the 4532 and the 4518 pair stand 13-18 yd from each other, so each pulled alone brought the rest'),
@@ -28,6 +34,10 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('razorfen_kraul', 0, 35, 'pull', 0, 2175.940, 1524.485, 71.400, 17.900, 0, 0, 0, 0, '4442,4515', 'pull groups 28 and 29 as one fight: the two 4442 stand 12.7 yd apart, and the 4515 patroller (lane 800873790) walks 9.8 yd from them (no row owned it)'),
 ('razorfen_kraul', 0, 36, 'pull', 0, 2193.310, 1500.150, 73.380, 12.200, 0, 0, 0, 0, '4442,4515', 'pull group 30');
 INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`, `role`, `comment`) VALUES
+('razorfen_kraul', 0, 25, 0, 4512, 2068.100, 1660.410, 61.255, 'pack', ''),
+('razorfen_kraul', 0, 25, 1, 4514, 2065.990, 1657.290, 61.234, 'pack', ''),
+('razorfen_kraul', 0, 26, 0, 4514, 2080.520, 1674.640, 61.267, 'pack', ''),
+('razorfen_kraul', 0, 27, 0, 4511, 2115.270, 1665.870, 59.484, 'pack', ''),
 ('razorfen_kraul', 0, 29, 0, 4442, 2101.380, 1594.220, 80.493, 'pack', ''),
 ('razorfen_kraul', 0, 29, 1, 4516, 2115.270, 1580.910, 81.446, 'pack', ''),
 ('razorfen_kraul', 0, 29, 2, 4519, 2103.360, 1601.370, 80.879, 'pack', ''),
