@@ -850,6 +850,7 @@ public:
     bool raidHealerSeatsByClass = false;
     // A layout tank healer's second seat on its tank helps the raid while the tank is quiet (default off).
     bool raidTankHealerAssist = false;
+    bool tankFaceAway = true; // Generic tank facing; never moves a run-held tank.
     bool substituteTank = true;
     // The reaction engine's universal raid rows (environmental hazard step-away, raid bomb runout, Four Horsemen
     // mark rotation, dragon flank, ranged raid spread): on, the `react` strategy carries them (ReactionRowsPolicy.h)
