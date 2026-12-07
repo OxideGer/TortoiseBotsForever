@@ -123,6 +123,13 @@ static void TestNormalize()
     CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None);
     CHECK(pull.radius == kPlanDefaultPackRadius);
     CHECK(pull.timeoutS == kPlanDefaultTimeoutS);
+    // #1028: a timeout_s the row left at 0 is marked as the loader's default (no cap on a patrol wait); an authored one is not.
+    CHECK(pull.timeoutDefaulted);
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None && pull.timeoutDefaulted); // a second pass keeps the mark
+    PlanStep own = Step(0, 7, PlanStepKind::Pull);
+    own.entries = {4851};
+    own.timeoutS = 240;
+    CHECK(NormalizePlanStep(own) == PlanStepRefusal::None && own.timeoutS == 240 && !own.timeoutDefaulted);
 
     PlanStep boss = Step(0, 2, PlanStepKind::Boss);
     CHECK(NormalizePlanStep(boss) == PlanStepRefusal::MissingEntry);

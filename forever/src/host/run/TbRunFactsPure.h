@@ -1174,6 +1174,9 @@ struct StandPullUnitObs
     bool los = false;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
+    // One full lap of the patrol it walks, read from its waypoint path (its own, or its formation leader's): see
+    // DungeonRun::WaypointCycleMs. 0: no path read.
+    std::uint32_t cycleMs = 0;
 };
 using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLos, StandPullUnitObs& out)>;
 
@@ -1182,7 +1185,8 @@ using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLo
 // margin: fx::LeadShotYd sets it on an authored stand-pull step with a ranged pull alone), so every other row keeps the
 // defaults and pays no sight query. The sight is asked only for a unit within the shot (a unit farther out is out of
 // shot whatever it sees). A handle the world cannot resolve keeps the defaults. Returns the sight queries asked.
-// UnitFact::cycleMs stays 0: the gate then waits kPatrolPullCycleMs (PatrolCycleWaitMs), capped at its own 600 s.
+// UnitFact::cycleMs is the patrol's lap from its waypoint path (StandPullUnitObs::cycleMs, #1028): the gate then waits a
+// full lap and a margin (PatrolCycleWaitMs). A lap the glue could not read stays 0: kPatrolPullCycleMs, as before.
 // Nothing is read while the party fights (Facts::anyInCombat: both gates return at once then), and a unit listed twice
 // (in two lists) is read once a tick, its first answer reused.
 inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
@@ -1211,6 +1215,7 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
                 continue;
             u.losLead = wantLos && o.los;
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+            u.cycleMs = o.cycleMs;
         }
     return asked;
 }
@@ -1236,6 +1241,7 @@ struct StandPatrolObs
     bool followsWaypointLeader = false; // ... or it follows a living WAYPOINT formation leader (ObserveCreature's two reads)
     bool attackable = true;             // the party may attack it (PlayerbotAI's IsValidAttackTarget, as ReadStep reads it)
     std::uint64_t formation = 0;        // the formation it walks in (CreatureObs::formation; 0: not read)
+    std::uint32_t cycleMs = 0;          // one lap of its waypoint path (StandPullUnitObs::cycleMs; 0: not read)
 };
 
 // Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
@@ -1301,6 +1307,7 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         u.attackable = true;
         u.patrols = true;
         u.formation = o->formation;
+        u.cycleMs = o->cycleMs;
         f.standPatrols.push_back(u);
     }
     return f.standPatrols.size();

@@ -38552,10 +38552,12 @@ static void TestStragglerPullWaitsOnePatrolCycleThenPullsAtItsLoopPoint()
     f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ},
         ai::ApproachPoint{-12220.0f, -1480.0f, kPatrolPullFloorZ}};
     f.standPatrols = {f.units.front()};
-    for (int i = 0; i < 29; ++i)
+    // One loop (30 s) and its margin (#1028: 1.2 laps + 10 s = 46 s): the wait runs 46 s, then the way is read.
+    CHECK(PatrolCycleWaitMs(f.units.front()) == 46000);
+    for (int i = 0; i < 45; ++i)
         CHECK(Tick(r, f).empty());
-    CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 29000);
-    CHECK(Tick(r, f).empty()); // one loop (30 s) is over: the way to its nearest point is read
+    CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 45000);
+    CHECK(Tick(r, f).empty()); // the wait is over: the way to its nearest point is read
     CHECK(r.state == State::Running && r.stragglerPathWanted == 9 && !r.stragglerAttackPath);
     StragglerWayClear(f, 9, "Tanky");
     CHECK(Tick(r, f) == "move -12240.0 -1490.0 130.9");
@@ -38591,7 +38593,7 @@ static void TestStragglerPullWaitsAtTheLoopPointForThePatrolToComeNear()
     f.units.front().cycleMs = 30000;
     f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ}};
     f.standPatrols = {f.units.front()};
-    for (int i = 0; i < 30; ++i)
+    for (int i = 0; i < 46; ++i) // the 30 s lap's wait: 1.2 laps + 10 s
         CHECK(Tick(r, f).empty());
     CHECK(r.stragglerPathWanted == 9 && !r.stragglerAttackPath);
     StragglerWayClear(f, 9, "Tanky");
@@ -38930,6 +38932,119 @@ static void TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever()
         Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("in 600 s") != std::string::npos);
+    }
+}
+
+// #1028: a stand pull on a non-boss patrol waits for the patrol's full lap, read from its waypoint path (UnitFact::cycleMs),
+// not the fixed 90 s (Dire Maul West: the Protectors walk 248 s and 220 s laps and were pulled plainly from 73.5 yd). The
+// wait is 1.2 laps + 10 s, capped by a timeout_s the row authored (a loader default is no cap) and by the gate's 600 s;
+// a lap not read keeps the 90 s. The notes name the wait and its lap.
+static void TestPatrolWaitIsTheLapReadFromThePath()
+{
+    // The rule itself.
+    CHECK(PatrolLapWaitMs(248000) == 307600);
+    CHECK(PatrolLapWaitMs(220000) == 274000);
+    CHECK(PatrolLapWaitMs(600000) == kStandPullWaitMs); // never past the gate's own 600 s
+    UnitFact unread;
+    CHECK(PatrolCycleWaitMs(unread) == kPatrolPullCycleMs); // no lap read: today's default
+    UnitFact lap;
+    lap.cycleMs = 248000;
+    CHECK(PatrolCycleWaitMs(lap) == 307600);
+    PlanStep authored = PullStep(0, {11368}, ai::kPlanFlagStandPull);
+    CHECK(authored.timeoutDefaulted && authored.timeoutS == ai::kPlanDefaultTimeoutS);
+    CHECK(PatrolCycleWaitMs(lap, &authored) == 307600);  // the loader's default timeout_s caps nothing
+    CHECK(PatrolCycleWaitMs(unread, &authored) == kPatrolPullCycleMs);
+    PlanStep capped = authored;
+    capped.timeoutS = 120;
+    capped.timeoutDefaulted = false; // the row's own timeout_s
+    CHECK(PatrolCycleWaitMs(lap, &capped) == 120000);
+    CHECK(PatrolCycleWaitMs(unread, &capped) == kPatrolPullCycleMs); // a lap not read keeps today's default
+    UnitFact tiny;
+    tiny.cycleMs = 30000;
+    CHECK(PatrolCycleWaitMs(tiny, &capped) == 46000); // a short lap is under the cap
+    CHECK(PatrolWaitSource(lap, 307600) == "patrol wait 307 s (lap 248 s)");
+    CHECK(PatrolWaitSource(lap, 600000, 2) == "patrol wait 600 s (2 x lap 248 s)");
+    CHECK(PatrolWaitSource(unread, 90000).empty());
+
+    DungeonPlan plan = PatrolPullPlan();
+    auto forever = [](std::uint32_t cycleMs)
+    {
+        Facts f = PatrolPullFacts(60.0f, false); // out of shot, out of sight: it never comes in
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        f.leadShotYd = 30.0f;
+        f.standPatrols.clear();
+        f.units.front().formation = 0;
+        f.units.front().cycleMs = cycleMs;
+        return f;
+    };
+    std::string const source = "patrol wait 307 s (lap 248 s)";
+    {
+        // A 248 s lap: the row is still waiting past the old 90 s and 180 s, and pulls plainly at the lap's wait.
+        Run r = Start(&plan, 1);
+        Facts f = forever(248000);
+        std::uint32_t const waitMs = PatrolCycleWaitMs(f.units.front());
+        CHECK(waitMs == 307600);
+        for (std::uint32_t i = 0; i < waitMs / kTickMs && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.standPullMs == 307000);
+        CHECK(r.note.find("waiting at the stand for 14750") != std::string::npos);
+        CHECK(r.note.find("[" + source + "]") != std::string::npos);
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty()); // 308 s: one tick of the note
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 307 s: plain pull [" +
+            source + "]");
+        CHECK(r.standPullMs == kStandPullWaitMs);
+    }
+    {
+        // The row's own timeout_s caps it: 120 s.
+        DungeonPlan cappedPlan = PatrolPullPlan();
+        cappedPlan.steps[1].timeoutS = 120;
+        cappedPlan.steps[1].timeoutDefaulted = false;
+        Run r = Start(&cappedPlan, 1);
+        Facts f = forever(248000);
+        for (std::uint32_t i = 0; i < 119 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 120 s: plain pull "
+            "[patrol wait 120 s (lap 248 s)]");
+    }
+    {
+        // Hard cap: a lap of 900 s waits the gate's 600 s at most.
+        Run r = Start(&plan, 1);
+        Facts f = forever(900000);
+        CHECK(PatrolCycleWaitMs(f.units.front()) == kStandPullWaitMs);
+        for (std::uint32_t i = 0; i < 599 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note.find("in 600 s: plain pull") != std::string::npos);
+    }
+    {
+        // A lap not read keeps today's 90 s, and the note says nothing new.
+        Run r = Start(&plan, 1);
+        Facts f = forever(0);
+        for (std::uint32_t i = 0; i < 90 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 never came into shot (29.0 yd) in 90 s: plain pull");
+    }
+    {
+        // Another patrol in the way holds the row two of ITS laps (2 x 130 s here), not the fixed 180 s.
+        Run r = Start(&plan, 1);
+        Facts f = forever(0);
+        f.standClearance = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        f.standPatrols.back().cycleMs = 100000; // 2 x 130 s = 260 s
+        for (std::uint32_t i = 0; i < 259 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1 && r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note == "patrol pull: 14750 0x0000000000000009 is out of shot; patrol 11368 0x0000000000000014 never left in "
+            "260 s: plain pull [patrol wait 260 s (2 x lap 100 s)]");
     }
 }
 
@@ -59977,6 +60092,7 @@ int main()
     TestPatrolStandPullForeverShapedFacts();
     TestPatrolStandPullNeverInShotFallsBackOnForever();
     TestPatrolStandPullOtherPatrolHoldsOutOfShotOnForever();
+    TestPatrolWaitIsTheLapReadFromThePath();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
     TestPatrolStandPullCeilingPauses();
     TestPatrolStandPullSkipsAStaticUnitOutOfShot();

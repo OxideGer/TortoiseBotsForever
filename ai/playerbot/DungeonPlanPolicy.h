@@ -276,6 +276,9 @@ namespace ai
         std::uint32_t door = 0;
         std::uint32_t flags = 0;
         std::uint32_t timeoutS = 0;
+        // NormalizePlanStep replaced a timeout_s of 0 by kPlanDefaultTimeoutS: the row set no timeout of its own. A wait
+        // that is only capped by a timeout the row authored (a stand pull's patrol wait, #1028) reads this.
+        bool timeoutDefaulted = false;
         std::vector<std::uint32_t> entries;
         // The row's kind was "move_hop_exact" (kPlanKindMoveHopExact):
         // a MoveDirect whose launch point is the exact move right before it.
@@ -764,7 +767,10 @@ namespace ai
         if (step.kind == PlanStepKind::Ritual && step.param == 0)
             step.param = kPlanDefaultRitualBots;
         if (step.timeoutS == 0)
+        {
             step.timeoutS = kPlanDefaultTimeoutS;
+            step.timeoutDefaulted = true;
+        }
         step.label = PlanStepLabel(step.label);
         return PlanStepRefusal::None;
     }
