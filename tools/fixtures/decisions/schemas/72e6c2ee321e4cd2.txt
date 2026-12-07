@@ -1253,6 +1253,11 @@ struct Run
   leadBackResumedStep: std::size_t
   playerHoldResumedStep: std::size_t
   eventIdleMs: std::uint32_t
+  holdSweepMs: std::uint32_t
+  holdSweepData: long long
+  holdSweepFightMs: std::uint32_t
+  holdLeashMs: std::uint32_t
+  holdSweepGuids: std::vector<std::uint64_t>
   eventUp: std::uint32_t
   eventDown: std::uint32_t
   eventTotal: std::uint32_t
