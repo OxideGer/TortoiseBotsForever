@@ -2797,7 +2797,8 @@ struct Run
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
-    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap took the swim walk past ReactDistance (SwimFarWalkWanted): once per step, kept over a resume (ResetStep) and after a refused or stuck swim, cleared when the swim works (in sight, arrived)
+    std::size_t swimFarStep = static_cast<std::size_t>(-1); // the step whose hop cap started the swim walk past ReactDistance (SwimFarWalkWanted): a swim under way; reset with the step (ResetStep), cleared when it works (in sight, arrived)
+    std::size_t swimSpentStep = static_cast<std::size_t>(-1); // the step whose swim the executor refused (too-far, a path refusal) or that got stuck (SwimFarWalkRefused, ApproachWalkStuck): no second swim this step, kept over a resume and a regroup (ResetStep leaves it)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -5145,8 +5146,9 @@ inline void ResetStep(Run& r)
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.swimDirectTried = false;
-    // swimFarStep is NOT reset here: a resume of the same step must not swim a second time (it hops, then takes the stand
-    // search and the pull skip the first swim fell back to; SwimFarWalkWanted).
+    r.swimFarStep = static_cast<std::size_t>(-1); // a swim under way is over with the step's reset (a gather, a resume, a regroup): the next approach starts it again
+    // swimSpentStep is NOT reset here: a resume of the same step must not swim a second time after a refused or stuck swim (it
+    // hops, then takes the stand search and the pull skip the swim fell back to; SwimFarWalkWanted, SwimFarWalkRefused).
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -10353,18 +10355,23 @@ inline bool MoveUnreachablePauseDue(Run& r, const std::string& order, const std:
 inline void ApproachNoWay(Run& r, const Facts& f, const PlanStep& s, const std::string& why);
 // The far swim walk (SwimFarWalkWanted) refused by the executor, its too-far legs included: not the pause, the approach's own
 // way out (ApproachNoWay: the stand search, a pull's stand skip, the deferral), as before the swim walk was tried. The step's
-// swim is spent (Run::swimFarStep), also over a resume. True: handled.
+// swim is spent (Run::swimSpentStep), also over a resume. True: handled.
 inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts)
 {
     const PlanStep* s = Current(r);
     // Any swim walk of the step's own point (the hop cap's far swim, or the swim a point within reach takes at once: the live
     // Old Serra'kis run, bfd-975 #55, took the second and paused plain), not only the one the hop cap started.
+    // Only an answer that says the swim cannot be done spends it: too-far or a path refusal. A passing one (the lead bot unavailable, busy)
+    // is the generic refusal as before and leaves the swim to be tried again.
+    if (!ReactTooFarAnswer(answer) && !IsPathRefusal(answer))
+        return false;
     if (!facts || !s || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkBack ||
         (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss) || r.walkX != s->x || r.walkY != s->y ||
         r.walkZ != s->z || order != MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false))
         return false;
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
-    r.swimFarStep = r.step; // spent: no second swim this step (SwimMoveWalkPoint's own walk included, ApproachHop)
+    r.swimSpentStep = r.step; // spent: no second swim this step (SwimMoveWalkPoint's own walk included, ApproachHop)
+    r.swimFarStep = static_cast<std::size_t>(-1);
     r.swimWalkStep = static_cast<std::size_t>(-1);
     EnterPhase(r, Phase::Begin);
     ApproachNoWay(r, *facts, *s,
@@ -15663,7 +15670,10 @@ inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
         return false;
     if (swimFar)
-        r.swimFarStep = r.step; // the swim got stuck: spent, no second swim this step
+    {
+        r.swimSpentStep = r.step; // the swim got stuck: spent, no second swim this step
+        r.swimFarStep = static_cast<std::size_t>(-1);
+    }
     r.swimWalkStep = static_cast<std::size_t>(-1);
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
     std::string const why = "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
@@ -16138,7 +16148,7 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
 }
 
 // A pull or boss row's wet point past one move's reach (AiPlayerbot.ReactDistance, Facts::moveReachYd) that the navmesh hops
-// got no nearer to (the hop cap): the swim walk goes out anyway, once a step (also over a resume), and the glue's too-far legs
+// got no nearer to (the hop cap): the swim walk goes out anyway, until a refusal or a stall spends it for the step (Run::swimSpentStep, kept over a resume), and the glue's too-far legs
 // carry the way (TakeTooFarLeg: a straight leg over the water first, SwimLegStraight, then the navmesh path's leg, then the plan's own
 // earlier dry points; every leg goes through the swim rule). A swim the executor refuses or that gets stuck falls back to the
 // stand search, a pull's stand skip and the deferral (SwimFarWalkRefused, ApproachWalkStuck: ApproachNoWay), not the pause. Blackfathom Deeps Old Serra'kis (TBF #975, run 6): the boss point
@@ -16147,7 +16157,7 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
 // own skip teleport) are unchanged.
 inline bool SwimFarWalkWanted(const Run& r, const Facts& f, const PlanStep& s)
 {
-    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.swimFarStep != r.step &&
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.swimSpentStep != r.step &&
         SwimFlaggedWetPoint(f, s);
 }
 
@@ -16181,9 +16191,9 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     r.note = "approaching the " + what;
     // A swim-flagged wet move point is walked and swum straight to: the navmesh path to it runs along the shore
     // (ApproachHop's hops), and the glue's own move judge swims a run-issued move whose destination is in water.
-    // Not once the step's swim was refused or got stuck (Run::swimFarStep, SwimFarWalkRefused): the stand search and the rest of the
+    // Not once the step's swim was refused or got stuck (Run::swimSpentStep, SwimFarWalkRefused): the stand search and the rest of the
     // old way follow, and a swim started by the hop cap goes on through the walk phase below.
-    if (r.swimFarStep != r.step && SwimMoveWalkPoint(f, s, skipByTele))
+    if (r.swimSpentStep != r.step && SwimMoveWalkPoint(f, s, skipByTele))
     {
         r.swimWalkStep = r.step;
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))

@@ -3327,6 +3327,114 @@ static void TestInReachSwimRefusedFallsBackToTheStandSearch()
     CHECK(Tick(q, g) != order);
 }
 
+// #975 round 6 (M2): a swim under way is not a spent swim. A gather in the middle of it, a resume and a regroup (ResetStep) all end
+// the walk; the next approach hops and swims again. Only a refused or stuck swim spends the step's swim.
+static void TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    for (int how = 0; how < 3; ++how)
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = FarWetFacts();
+        std::string const order = FarWetHopsToTheCap(r, f);
+        CHECK(order == "move 158.0 0.0 -10.0" && r.swimFarStep == r.step && r.swimSpentStep != r.step);
+        if (how == 0)
+        {
+            EnterPhase(r, Phase::Gather); // the gather ceiling's phase: a member far behind holds the party
+            EnterPhase(r, Phase::Begin);
+        }
+        else if (how == 1)
+        {
+            Pause(r, "the party did not gather within 30 s");
+            CHECK(Resume(r));
+        }
+        else
+            ResetStep(r); // the regroup after a wipe (AutoRegroup)
+        CHECK(r.swimSpentStep != r.step);
+        r.approachHops = 0;
+        r.approachBestYd = 0.0f;
+        Facts back = FarWetFacts();
+        CHECK(FarWetHopsToTheCap(r, back) == order);
+        CHECK(r.state == State::Running && !r.approachStandWanted);
+    }
+}
+
+// L1: only an answer that says the swim cannot be done spends it (too-far, or a path refusal); a passing refusal (busy, the lead
+// bot unavailable) is the generic pause as before and leaves the swim to be tried again after the resume.
+static void TestOnlyTooFarOrPathRefusalSpendsTheSwim()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 158, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    struct Case { char const* answer; bool spends; };
+    for (Case const c : {Case{"busy: The lead bot is busy.", false}, Case{"not-available: The lead bot is not in the world.", false},
+             Case{"unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", true},
+             Case{"too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. Move in shorter legs.", true}})
+    {
+        Run r = Start(&plan);
+        r.restDue = false;
+        Facts f = FarWetFacts();
+        std::string const order = FarWetHopsToTheCap(r, f);
+        CHECK(order == "move 158.0 0.0 -10.0");
+        OrderRefused(r, order, c.answer, &f);
+        CHECK((r.swimSpentStep == r.step) == c.spends);
+        if (c.spends)
+            CHECK(r.state == State::Running && r.approachStandWanted);
+        else
+            CHECK(r.state == State::Paused && r.note.find("refused") != std::string::npos);
+    }
+}
+
+// L2: the live sequence with the walk ticked between the legs: a boss 300 yd out is swum to in two legs, the lead bot arrives at
+// the first (the walk's point goes out again from there, 180 yd off: refused again, the second leg), stalls part-way on it (a leg
+// stalled after 5 yd of way counts as walked) and the point then goes out once more, within reach.
+static void TestFarSwimLegsArriveThenStallLikeTheLiveRun()
+{
+    DungeonPlan plan;
+    PlanStep b = Step(PlanStepKind::Boss, 300, 0, -10);
+    b.flags = ai::kPlanFlagSwimOk;
+    plan.steps = {b};
+    Run r = Start(&plan);
+    r.restDue = false;
+    Facts f = FarWetFacts();
+    std::string const order = "move 300.0 0.0 -10.0";
+    for (int i = 0; i < 100 && r.state == State::Running && r.swimWalkStep != r.step; ++i)
+    {
+        f.approachX = 0;
+        f.approachY = 40;
+        f.leadY = 0;
+        if (Tick(r, f) == order)
+            break;
+        f.leadY = 40;
+        Tick(r, f);
+    }
+    f.leadY = 0;
+    CHECK(r.swimWalkStep == r.step);
+    float lx = 0, ly = 0;
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(r.legOn && r.walkLegs == 1 && lx > 100.0f && lx <= 120.5f);
+    // Arrive at the first leg: the point goes out again, still beyond reach.
+    f.leadX = lx;
+    f.leadY = ly;
+    f.leadZ = r.legZ;
+    CHECK(Tick(r, f) == order && !r.legOn);
+    CHECK(GlueFarMove(r, f, order, &lx, &ly));
+    CHECK(r.walkLegs == 2 && lx > f.leadX + 100.0f);
+    // Walk 20 yd of the second leg and stall: after kShortStallMs standing, the leg counts as walked and the point goes out again.
+    f.leadX += 20.0f;
+    f.leadZ = r.legZ;
+    std::string o;
+    for (int i = 0; i < 20 && o != order; ++i)
+        o = Tick(r, f);
+    CHECK(o == order && !r.legOn && r.state == State::Running);
+    CHECK(r.swimSpentStep != r.step);
+}
+
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
 // to the same step the approach hops, then swims again; only a refused or stuck swim stays spent.
 static void TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep()
@@ -55015,6 +55123,9 @@ int main()
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
     TestFarSwimLegComesBeforeTheShoreWalkLeg();
     TestInReachSwimRefusedFallsBackToTheStandSearch();
+    TestFarSwimCutShortSwimsAgainAfterAGatherAResumeOrARegroup();
+    TestOnlyTooFarOrPathRefusalSpendsTheSwim();
+    TestFarSwimLegsArriveThenStallLikeTheLiveRun();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

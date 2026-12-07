@@ -59,7 +59,7 @@ class TooFarLegWiring(unittest.TestCase):
                        "DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd,",
                        "DungeonRun::TooFarLegRepeats(run, lx, ly, lz)",
                        "Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs)",
-                       "DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan)",
+                       "DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan, swimLeg)",
                        "DungeonRun::NoteMovePathType(run, DungeonRun::MoveOrder(lx, ly, lz, false), leg.movePathType)"):
             self.assertIn(needle, body)
         # a refused path leg is retried once as the plan's own point (path cleared), a refused plan leg pauses
