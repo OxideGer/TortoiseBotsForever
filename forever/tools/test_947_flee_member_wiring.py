@@ -116,6 +116,7 @@ class Flee947WiringTest(unittest.TestCase):
         smart = smart[:smart.index("bool IsBetter(")]
         self.assertIn("::ai::RunnerNotPicked(ai, bot, attacker)", smart)
         self.assertLess(smart.index("::ai::RunnerNotPicked("), smart.index("if (!result || IsBetter(attacker, result))"))
+        self.assertIn("if (rti && ::ai::RunnerNotPicked(ai, bot, rti))", tank)                    # a marked runner is no pick either
 
     def test_a_refused_or_missing_walk_out_is_held_for_a_second(self):
         # liquid r3: a bot in the pool whose walk-out was refused (or had no exit) searched the whole ring again on every tick.

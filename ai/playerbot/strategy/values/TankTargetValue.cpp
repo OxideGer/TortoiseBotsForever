@@ -376,6 +376,10 @@ Unit* TankTargetValue::Calculate()
         if (MarkYieldsToNearerPickup(ai, bot, rti))
             rti = nullptr;
     }
+    // #947 (liquid r3): a marked runner the reach action would stop at a damaging liquid's edge is no pick either (the same read as the
+    // tournament below): the mark stays, the tank takes its next normal target. An explicit attack order is read above and is kept.
+    if (rti && ::ai::RunnerNotPicked(ai, bot, rti))
+        rti = nullptr;
     if (rti)
     {
         Unit* victim = rti->GetVictim();
