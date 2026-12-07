@@ -103,35 +103,38 @@ namespace ai
     }
 
     // The nearest dry floor point around a bot that stands in a damaging liquid: rings of 3, 6, ... 21 yd, twelve points each, the first
-    // that has a floor within kDryExitBandYd of the bot's height (a ledge above or a pit below is no way out: the route to it
-    // would run through more of the pool), is out of the liquid at the floor and just above it, and is in line of sight from the bot
-    // (a point behind a wall is reached by a route that may lead through the pool).
-    // `floorAt(x, y, zHint)` answers the floor height (NaN: none); `visible(x, y, z)` answers line of sight from the bot to a floor point.
-    // False: none found.
+    // that has a floor within a height band of the bot's (a ledge above or a pit below is no way out: the route to it would run through
+    // more of the pool), is out of the liquid at the floor and just above it, and is in line of sight from the bot (a point behind a
+    // wall is reached by a route that may lead through the pool). The band is kDryExitBandYd first; a gradual bank that rises past it
+    // before its first dry point is found by a second pass at kDryExitWideBandYd (still in sight, still dry), so the bot is not left
+    // standing in the liquid. `floorAt(x, y, zHint)` answers the floor height (NaN: none); `visible(x, y, z)` answers line of sight
+    // from the bot to a floor point. False: none found.
     constexpr float kDryExitBandYd = 3.0f;
+    constexpr float kDryExitWideBandYd = 8.0f;
     constexpr float kDryExitSearchUpYd = 5.0f;
     template <class Floor, class Damaging, class Visible>
     inline bool FindDryExitPoint(float ax, float ay, float az, Floor&& floorAt, Damaging&& damagingAt, Visible&& visible, float& x, float& y, float& z)
     {
         constexpr float kPi = 3.14159265f;
-        for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
-            for (int i = 0; i < 12; ++i)
-            {
-                float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
-                float const px = ax + radius * std::cos(angle);
-                float const py = ay + radius * std::sin(angle);
-                float const h = floorAt(px, py, az + kDryExitSearchUpYd);
-                if (h != h || std::fabs(h - az) > kDryExitBandYd)
-                    continue;
-                if (damagingAt(px, py, h) || damagingAt(px, py, h + 0.5f))
-                    continue;
-                if (!visible(px, py, h))
-                    continue;
-                x = px;
-                y = py;
-                z = h;
-                return true;
-            }
+        for (float band : {kDryExitBandYd, kDryExitWideBandYd})
+            for (float radius = 3.0f; radius <= 21.0f; radius += 3.0f)
+                for (int i = 0; i < 12; ++i)
+                {
+                    float const angle = 2.0f * kPi * static_cast<float>(i) / 12.0f;
+                    float const px = ax + radius * std::cos(angle);
+                    float const py = ay + radius * std::sin(angle);
+                    float const h = floorAt(px, py, az + kDryExitSearchUpYd);
+                    if (h != h || std::fabs(h - az) > band)
+                        continue;
+                    if (damagingAt(px, py, h) || damagingAt(px, py, h + 0.5f))
+                        continue;
+                    if (!visible(px, py, h))
+                        continue;
+                    x = px;
+                    y = py;
+                    z = h;
+                    return true;
+                }
         return false;
     }
 

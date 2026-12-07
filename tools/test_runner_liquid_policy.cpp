@@ -84,8 +84,14 @@ int main()
         // A floor far above or below is no way out; so is a ledge 4 yd above (outside the 3 yd band), whose route runs on through the pool.
         auto const farFloor = [](float, float, float) { return 30.0f; };
         CHECK(!ai::FindDryExitPoint(20, 0, 0, farFloor, Pool, seen, x, y, z));
+        // A floor 4 yd up everywhere is a ledge past the 3 yd band: only the wide second pass (8 yd) takes it, and only when nothing
+        // nearer in height is dry. A bank that rises 3 yd to its first dry point is taken in the first pass, at that point.
         auto const ledge = [](float, float, float) { return 4.0f; };
-        CHECK(!ai::FindDryExitPoint(20, 0, 0, ledge, Pool, seen, x, y, z));
+        CHECK(ai::FindDryExitPoint(20, 0, 0, ledge, Pool, seen, x, y, z) && std::fabs(z - 4.0f) < 0.01f);
+        auto const bank = [](float px, float, float) { return px < 10.0f ? 2.0f : 6.0f; };
+        CHECK(ai::FindDryExitPoint(20, 0, 0, bank, Pool, seen, x, y, z) && std::fabs(z - 2.0f) < 0.01f);   // the 3 yd pass wins over a higher shore
+        auto const farLedge = [](float, float, float) { return 9.0f; };
+        CHECK(!ai::FindDryExitPoint(20, 0, 0, farLedge, Pool, seen, x, y, z));
         auto const step = [](float, float, float) { return 2.5f; };
         CHECK(ai::FindDryExitPoint(20, 0, 0, step, Pool, seen, x, y, z));
         // A point out of the bot's line of sight (behind a wall) is skipped: with the near shore walled off, the first visible point is taken.
