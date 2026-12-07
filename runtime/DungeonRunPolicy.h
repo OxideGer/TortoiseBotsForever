@@ -849,6 +849,31 @@ constexpr float kHoldReturnYd = 8.0f;             // out of a fight, a lead bot 
 constexpr float kHoldFollowRangedYd = 30.0f;
 constexpr std::uint32_t kHoldFollowTicks = 2;
 constexpr std::uint32_t kHoldIdlePullMs = 10000;  // an awake event unit that has not come for this long is pulled
+// A phase-counter data hold with unit entries (HoldSweeps: Zul'Farrak's pyramid waves) reads its units out to kHoldReadYd of its spot even when its radius
+// is smaller: the radius is where the party fights and idle-pulls (a unit inside it is pulled after kHoldIdlePullMs), the read
+// is what the hold can see. A unit beyond the radius (a straggler, a unit that left the fight for home, units fighting the freed
+// crew 18-21 yd off the spot) is pulled only after the data has stood still for kHoldSweepMs (Run::holdSweepMs; it starts again
+// when the data rises), so the party is never walked down the ramp into a wave that is still coming (TBF #977).
+// The read reaches 50 yd (was 30; TBF #977 zf-10): the stuck wave units stand on the ramp at 28-30 yd and, in zf-10, a wave-2 straggler out of
+// every read held the data at 5 for ~3 min after "8 of 8 down, 0 awake" (the script waits for every unit of its wave, alive anywhere).
+constexpr float kHoldReadYd = 50.0f;
+constexpr std::uint32_t kHoldSweepMs = 120000;
+// The sweep reaches kHoldSweepReachYd beyond the radius (the landing in front of the dais), not the whole read: a unit farther out
+// is on the ramp or below it, and the tank sent there stands at the ramp head with the wave coming up (zf-6: the sweep pull took
+// the tank 23 yd off the dais and the party died there). The sweep clock also starts again with every fight (Run::holdSweepMs):
+// a wave still being fought is no straggler.
+constexpr float kHoldSweepReachYd = 8.0f;
+// The fight leash of a sweeping hold (HoldLeashTick, TBF #977 zf-9): the tank and the guard's pick-ups stay within radius +
+// kHoldLeashOverYd of the spot (the guard's own bound is the same, HoldGuardTarget). A tank taken beyond it in a fight is ordered back
+// to the spot, again every kHoldLeashRepeatMs; the sweep's own pull and the fight it starts (kHoldSweepFightMs) are exempt. Before
+// this the wave's stream never let a fight end, HoldStep's walk back never ran, and the tank chased the wave down to the ramp head
+// with the party behind it.
+constexpr float kHoldLeashOverYd = 6.0f;
+constexpr float kHoldGuardInsideYd = 2.0f; // the guard's bound is this much inside the leash's edge, so a pick-up never sits on it
+constexpr float kHoldLeashMaxYd = 60.0f;   // no leash past this: a lead bot this far off is not in the event's fight
+constexpr std::uint32_t kHoldLeashRepeatMs = 4000;
+constexpr std::uint32_t kHoldSweepFightMs = 60000;
+constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold remembers having seen (Run::holdSweepGuids)
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
@@ -1250,6 +1275,9 @@ struct UnitFact
     // It attacks a party bot or a party pet now (its victim is one): read for the engaged units. A nest unit that
     // does is a real fight whatever its respawn (NestLeavable).
     bool hitsParty = false;
+    // It can hurt a party bot or pet now: within melee reach of its victim, or casting at one (read for the engaged units). hitsParty alone
+    // is true of a crab 10 yd under the water that only targets a bot it cannot reach; UnitDeepUnderWater lets a unit go only without it.
+    bool reachesTarget = false;
     // Kill-first candidates (Facts::killFirst): in combat with a party member,
     // or summoned / owned (a healing ward) by a unit that is.
     bool engaged = false;
@@ -2638,6 +2666,9 @@ struct Facts
     // point), NaN when none. PointOnFloor takes it only inside kSkipFloorBelowYd / kSkipFloorAboveYd of the point's z.
     // Unread (no callback): no point is on a floor, so no skip.
     std::function<float(float, float, float)> pointFloorZ;
+    // The glue's liquid surface read at a point (the core's liquid level at the point's x, y: LiquidProbe::level): the surface z where the point
+    // is in or under liquid, NaN on dry ground and when unread. UnitDeepUnderWater measures a creature's depth from it.
+    std::function<float(float, float, float)> pointLiquidSurfaceZ;
     // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
     // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
     std::uint32_t unreadMemberSlots = 0;
@@ -2860,6 +2891,7 @@ struct Run
     // in sight (EndSwimWalkInSight) and tell that walk from the in-sight walk through a pack.
     std::size_t swimWalkStep = static_cast<std::size_t>(-1);
     bool swimDirectTried = false; // the swim walk's one straight `direct` move after the lead bot left the water (SwimWalkWentAway)
+    std::size_t swimSpentStep = static_cast<std::size_t>(-1); // the step whose swim the executor refused (too-far, a path refusal) or that got stuck (SwimFarWalkRefused, ApproachWalkStuck): no second swim this step, kept over a resume and a regroup (ResetStep leaves it)
     std::uint32_t approachHops = 0;     // approach hops since the party last got nearer to the step's point
     float approachBestYd = 0.0f;        // the nearest the lead bot has been to it (0: not set yet)
     // The approach cap's teleport skips taken in this run: counted when sent (StrandedTeleportTick), given back when refused
@@ -3043,6 +3075,7 @@ struct Run
     // legs (TooFarLegTaken): the leg under way and how many this walk sent. A fresh walk
     // clears them.
     bool legOn = false;
+    bool legSwim = false; // the leg under way is a swum one (TooFarLegTaken swimLeg): its distance is read in 2D, the executor lifts its goal to the surface
     float legX = 0.0f, legY = 0.0f, legZ = 0.0f;
     std::vector<float> legEnds; // x, y, z of every leg this walk sent (TooFarLegRepeats), three floats a leg
     float legBestYd = 0.0f;
@@ -4354,6 +4387,11 @@ struct Run
     std::size_t leadBackResumedStep = static_cast<std::size_t>(-1); // the step that has used its one lead-back self-resume (ResetStep keeps it)
     std::size_t playerHoldResumedStep = static_cast<std::size_t>(-1); // the step that has used its one player-hold self-resume (ResetStep keeps it)
     std::uint32_t eventIdleMs = 0; // out of a fight with an awake event unit standing
+    std::uint32_t holdSweepMs = 0; // a data hold with entries: how long its data has stood still (kHoldSweepMs: a unit beyond the radius is then pulled)
+    long long holdSweepData = -1;  // ... and the data it stood still at
+    std::uint32_t holdSweepFightMs = 0; // the sweep's own pull was ordered this long ago or less: the fight leash waits (kHoldSweepFightMs)
+    std::uint32_t holdLeashMs = 0;      // time since the fight leash last sent the tank back
+    std::vector<std::uint64_t> holdSweepGuids; // ... and every unit the read listed in this hold (kHoldSweepGuidCap; a new one starts the clock again)
     std::uint32_t eventUp = 0, eventDown = 0, eventTotal = 0; // the event's units now: awake, dead, all seen
     // Run-wide counts for the report.
     std::uint32_t wipes = 0;     // the whole party dead, counted once each time
@@ -5319,6 +5357,8 @@ inline void ResetStep(Run& r)
     r.walkX = r.walkY = r.walkZ = r.walkGoalZ = 0.0f;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.swimDirectTried = false;
+    // swimSpentStep is NOT reset here: a resume of the same step must not swim a second time after a refused or stuck swim (it
+    // hops, then takes the stand search and the pull skip the swim fell back to; SwimFarWalkWanted, SwimFarWalkRefused).
     // A fresh step (or a resume, which resets the step) starts the walk's stall guards over: a spent partial budget or
     // a dropped goal belongs to the walk that paused, not to the one that goes out now.
     r.noMotion = ai::stall::NoMotionGuard{};
@@ -5578,6 +5618,11 @@ inline void ResetStep(Run& r)
     r.unitsResetMs = 0;
     r.holdArrived = false;
     r.eventIdleMs = 0;
+    r.holdSweepMs = 0;
+    r.holdSweepData = -1;
+    r.holdSweepGuids.clear();
+    r.holdSweepFightMs = 0;
+    r.holdLeashMs = 0;
     r.eventUp = r.eventDown = r.eventTotal = 0;
     r.holdStands.clear();
     r.holdPlaced = false;
@@ -10740,6 +10785,32 @@ inline bool MoveUnreachablePauseDue(Run& r, const std::string& order, const std:
 // facts: the tick's read, for the refusals whose outcome depends on the party (a route walk refused beyond the walk's
 // reach: the far bring's gates and the stall clock). The glue passes the read it sent the order with; a caller without
 // one keeps the old answer (a pause).
+inline void ApproachNoWay(Run& r, const Facts& f, const PlanStep& s, const std::string& why);
+// The far swim walk (SwimFarWalkWanted) refused by the executor, its too-far legs included: not the pause, the approach's own
+// way out (ApproachNoWay: the stand search, a pull's stand skip, the deferral), as before the swim walk was tried. The step's
+// swim is spent (Run::swimSpentStep), also over a resume. True: handled.
+inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts)
+{
+    const PlanStep* s = Current(r);
+    // Any swim walk of the step's own point (the hop cap's far swim, or the swim a point within reach takes at once: the live
+    // Old Serra'kis run, bfd-975 #55, took the second and paused plain), not only the one the hop cap started.
+    // Only an answer that says the swim cannot be done spends it: too-far or a path refusal. A passing one (the lead bot unavailable, busy)
+    // is the generic refusal as before and leaves the swim to be tried again.
+    if (!ReactTooFarAnswer(answer) && !IsPathRefusal(answer))
+        return false;
+    if (!facts || !s || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkBack ||
+        (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss) || r.walkX != s->x || r.walkY != s->y ||
+        r.walkZ != s->z || order != MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false))
+        return false;
+    std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
+    r.swimSpentStep = r.step; // spent: no second swim this step (SwimMoveWalkPoint's own walk included, ApproachHop)
+    r.swimWalkStep = static_cast<std::size_t>(-1);
+    EnterPhase(r, Phase::Begin);
+    ApproachNoWay(r, *facts, *s,
+        "the swim to the " + what + "'s point " + Num(s->x) + " " + Num(s->y) + " " + Num(s->z) + " was refused (" + answer + ")");
+    return true;
+}
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -11288,6 +11359,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
 
     // The step's own pull refused for the tank's firing position: the approach's way out, not the pause below.
     if (PullbackRefusedUnreachable(r, order, answer))
+        return;
+
+    // The far swim walk refused (the too-far legs spent or none cut): the approach's way out, not the pause.
+    if (SwimFarWalkRefused(r, order, answer, facts))
         return;
 
     if (r.walkBack && r.plan && r.walkBackIdx < r.step)
@@ -12203,6 +12278,16 @@ inline const MemberFact* SpeedLeashStraggler(const Facts& f)
     return farthest;
 }
 
+// The lead bot's distance to the leg under way. A swum leg is read in 2D while the lead bot is in the water: a swum plan row keeps its
+// pool-floor z while the executor lifts the goal to the surface (a swimming body floats there), so the 3D distance never fell under
+// kArriveYd and the walk never moved on from it. Not for a lead bot above the water (a bridge or ledge over the leg's point): it is
+// not there until it is within the 3D distance.
+inline float LegYd(const Run& r, const Facts& f)
+{
+    return r.legSwim && f.leadInWater ? ai::PlanDistance(f.leadX, f.leadY, 0.0f, r.legX, r.legY, 0.0f)
+                                      : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
+}
+
 // One tick of the leash inside WalkTo, the walk's point x y z and the lead bot `dist` from it. True: this tick is the
 // leash's (the hold order, the resume order or nothing went out): WalkTo returns false at once.
 inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bool direct, float dist,
@@ -12226,7 +12311,7 @@ inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bo
             r.walkMoveY = f.leadY;
             r.walkMoveZ = f.leadZ;
             if (r.legOn)
-                r.legBestYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ);
+                r.legBestYd = LegYd(r, f);
             order = r.legOn ? MoveOrder(r.legX, r.legY, r.legZ, false) : MoveOrder(x, y, z, direct);
             r.note = capped ? "test speed: the party did not close up within " + std::to_string(kGatherCapMs / 1000) +
                     " s (" + who + "): walking on"
@@ -12417,7 +12502,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     // any other: the stall fallback, the retries and the pause below (the Codex review of
     // f1fdeb67: a stalled leg counted as done re-sent the far point, skipped StallFallback
     // and spent the leg budget in place).
-    float const toLeg = r.legOn ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.legX, r.legY, r.legZ) : 0.0f;
+    float const toLeg = r.legOn ? LegYd(r, f) : 0.0f;
     if (r.legOn && toLeg < r.legBestYd - kWalkProgressYd)
     {
         r.legBestYd = toLeg;
@@ -12658,6 +12743,33 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
     order = MoveOrder(p.x, p.y, p.z, false);
     r.note = "walking onto " + what + " again (" + Num(dist) + " yd away)";
     return false;
+}
+
+// A creature that stands in water this far under the liquid surface, and this far under the lead bot, is out of the party's reach: the
+// party fights from the surface (the run never asks a bot to dive: a bot under water surfaces for breath, BreathWatch, and the melee
+// cannot hit it). bfd-978: the mid pool's 4827 (z -37..-43 under a surface at -31.8) held a fight for minutes while nobody could hit
+// it, and a hop pull of the underwater 4823 (-36.9) at step 308 woke the ledge packs of the route. Melee reach 5 yd. The depth is
+// read from the liquid surface at the unit's own spot (Facts::pointLiquidSurfaceZ; unread: never deep), not from the lead bot's
+// height: a unit at the surface is never deep, however high the lead bot stands (a ledge over the pool). One that hits a party bot
+// or pet from where it stands (UnitFact::reachesTarget: in melee reach of its victim, or casting at a party member; not merely targeting one it cannot
+// reach, which is true of every engaged unit) is a real fight whatever its depth (the Aquamancers of step 308 killed two members from the water).
+constexpr float kDeepUnitYd = 5.0f;
+inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
+{
+    if (u.reachesTarget || !f.pointLiquidSurfaceZ)
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;
+}
+
+// Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
+inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
+{
+    std::vector<UnitFact> out;
+    for (const UnitFact& u : f.hopUnits)
+        if (!UnitDeepUnderWater(f, u))
+            out.push_back(u);
+    return out;
 }
 
 // The unit to pull now: hostile, attackable by the group (UnitFact::attackable), not evading, not passed, not
@@ -16485,11 +16597,16 @@ inline void ApproachNoWay(Run& r, const Facts& f, const PlanStep& s, const std::
 // True when it took the stall.
 inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float y, float z)
 {
-    if (r.walkBack || !r.hopWalk || x != r.hopX || y != r.hopY || z != r.hopZ)
-        return false;
     const PlanStep* s = Current(r);
+    // The far swim walk (SwimFarWalkWanted) stuck takes the same way out: it was the swim's one try for the step.
+    bool const swimFar = s && r.swimWalkStep == r.step && x == s->x && y == s->y && z == s->z;
+    if (r.walkBack || !((r.hopWalk && x == r.hopX && y == r.hopY && z == r.hopZ) || swimFar))
+        return false;
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss))
         return false;
+    if (swimFar)
+        r.swimSpentStep = r.step; // the swim got stuck: spent, no second swim this step
+    r.swimWalkStep = static_cast<std::size_t>(-1);
     std::string const what = s->kind == PlanStepKind::Boss ? "boss" : "pack";
     std::string const why = "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
         StuckNote(r, f) + " on the way toward the " + what + " at " + Num(s->x) + " " + Num(s->y) + " " + Num(s->z);
@@ -16937,16 +17054,24 @@ inline bool MoveSkipTeleWanted(const Run& r, const Facts& f, const PlanStep& s)
     return r.approachSkips < kMaxApproachSkips && MoveSkipAllowed(r, f, s);
 }
 
-// A move or pull step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
+// A move, pull or boss step's own point whose row carries the swim flag (ai::kPlanFlagSwimOk) and that lies in swimming
+// water, with the swim mode on: the point a swim walk may go to (SwimMoveWalkPoint, SwimFarWalkWanted).
+inline bool SwimFlaggedWetPoint(const Facts& f, const PlanStep& s)
+{
+    return f.swim && (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) &&
+        (s.flags & ai::kPlanFlagSwimOk) != 0 && PointInLiquid(&f, s.x, s.y, s.z) && PointSwimWater(&f, s.x, s.y, s.z);
+}
+
+// A move, pull or boss step's own point more than kSeeYd away whose row carries the swim flag (ai::kPlanFlagSwimOk) and that
 // lies in liquid: with the swim mode on, the step walks and swims straight to it (the glue's swim move) instead of
 // following the navmesh hops, whose route to an underwater point follows the shore around the pool and gets nowhere. A
-// move's own approach passes skipByTele (its skip machinery); a pull row's approach reaches the pack's wet point the
-// same way, so a pack standing in the pool is swum to rather than hopped around.
+// move's own approach passes skipByTele (its skip machinery); a pull or boss row's approach reaches the wet point the
+// same way, so a pack or boss standing in the pool is swum to rather than hopped around (a boss row's flag was inert
+// before TBF #975: Old Serra'kis, Blackfathom Deeps).
 inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele)
 {
     bool const move = s.kind == PlanStepKind::Move;
-    if (!f.swim || (!move && s.kind != PlanStepKind::Pull) || (move && !skipByTele) ||
-        (s.flags & ai::kPlanFlagSwimOk) == 0 || !PointInLiquid(&f, s.x, s.y, s.z) || !PointSwimWater(&f, s.x, s.y, s.z))
+    if ((move && !skipByTele) || !SwimFlaggedWetPoint(f, s))
         return false;
     // One move order carries the walk this far (AiPlayerbot.ReactDistance); a wet point beyond it keeps the hop walk,
     // whose cap still offers the skip teleport.
@@ -16954,20 +17079,47 @@ inline bool SwimMoveWalkPoint(const Facts& f, const PlanStep& s, bool skipByTele
         ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= f.moveReachYd;
 }
 
-// A pull row's swim walk (SwimMoveWalkPoint) ends the tick its pack comes in sight: its one move order would
+// A pull or boss row's wet point past one move's reach (AiPlayerbot.ReactDistance, Facts::moveReachYd) that the navmesh hops
+// got no nearer to (the hop cap): the swim walk goes out anyway, until a refusal or a stall spends it for the step (Run::swimSpentStep, kept over a resume), and the glue's too-far legs
+// carry the way (TakeTooFarLeg: a straight leg over the water first, SwimLegStraight, then the navmesh path's leg, then the plan's own
+// earlier dry points; every leg goes through the swim rule). A swim the executor refuses or that gets stuck falls back to the
+// stand search, a pull's stand skip and the deferral (SwimFarWalkRefused, ApproachWalkStuck: ApproachNoWay), not the pause. Blackfathom Deeps Old Serra'kis (TBF #975, run 6): the boss point
+// 158 yd from the pool exit, 8 hops stuck at the shore, the dry stand search found none and the boss row (never deferred)
+// paused 'not reachable from this floor'. A row without the flag, a point that is not swimming water and a move row (its
+// own skip teleport) are unchanged.
+inline bool SwimFarWalkWanted(const Run& r, const Facts& f, const PlanStep& s)
+{
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.swimSpentStep != r.step &&
+        SwimFlaggedWetPoint(f, s);
+}
+
+// The walk is toward the step's own swim-flagged wet pull or boss point and the step's swim is not spent: the walk whose too-far legs go over
+// the water (SwimLegStraight, the swum plan rows of PlanLegBack). No swim walk needs to be under way (Run::swimWalkStep): the first too-far
+// answer comes before any hop-cap swim, and the in-reach swim is under way only as the order the executor then refuses.
+inline bool SwimLegWalk(const Run& r, const Facts& f)
+{
+    if (!r.plan || r.step >= r.plan->steps.size() || r.swimSpentStep == r.step)
+        return false;
+    const PlanStep& s = r.plan->steps[r.step];
+    return (s.kind == PlanStepKind::Pull || s.kind == PlanStepKind::Boss) && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z &&
+        SwimFlaggedWetPoint(f, s);
+}
+
+// A pull or boss row's swim walk (SwimMoveWalkPoint) ends the tick its target comes in sight: its one move order would
 // otherwise carry the party on onto the pack, since an in-sight hold (a patrol stand, the big pack's walk) sends no
 // order of its own. The lead bot is held where it stands, and the in-sight approach and pull gates decide from the
 // next tick. True: the tick is spent.
 inline bool EndSwimWalkInSight(Run& r, const Facts& f, const PlanStep& s, std::string& order)
 {
-    if (s.kind != PlanStepKind::Pull || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkX != s.x ||
+    if ((s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss) || r.swimWalkStep != r.step || r.phase != Phase::Walk || r.walkX != s.x ||
         r.walkY != s.y || r.walkZ != s.z)
         return false;
     r.swimWalkStep = static_cast<std::size_t>(-1);
     r.hopWalk = false;
     EnterPhase(r, Phase::Begin);
     order = MoveOrder(f.leadX, f.leadY, f.leadZ, false);
-    r.note = "the pack is in sight: holding where it stands, the pull goes from here";
+    r.note = std::string("the ") + (s.kind == PlanStepKind::Boss ? "boss" : "pack") +
+        " is in sight: holding where it stands, the pull goes from here";
     return true;
 }
 
@@ -16982,7 +17134,9 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     r.note = "approaching the " + what;
     // A swim-flagged wet move point is walked and swum straight to: the navmesh path to it runs along the shore
     // (ApproachHop's hops), and the glue's own move judge swims a run-issued move whose destination is in water.
-    if (SwimMoveWalkPoint(f, s, skipByTele))
+    // Not once the step's swim was refused or got stuck (Run::swimSpentStep, SwimFarWalkRefused): the stand search and the rest of the
+    // old way follow, and a swim started by the hop cap goes on through the walk phase below.
+    if (r.swimSpentStep != r.step && SwimMoveWalkPoint(f, s, skipByTele))
     {
         r.swimWalkStep = r.step;
         if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
@@ -16995,7 +17149,13 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     if (r.phase == Phase::Walk)
     {
         if (WalkTo(r, f, r.walkX, r.walkY, r.walkZ, false, dt, order))
+        {
+            if (r.swimWalkStep == r.step)
+            {
+                r.swimWalkStep = static_cast<std::size_t>(-1);
+            }
             EnterPhase(r, Phase::Begin);
+        }
         return;
     }
     if (ApproachStand(r, s, dt, f, order, what))
@@ -17043,6 +17203,20 @@ inline void ApproachHop(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         }
         std::string const why = std::to_string(kMaxApproachHops) + " approach hops did not bring the party within " +
             Num(kSeeYd) + " yd of the " + what + " (nearest it got: " + Num(r.approachBestYd) + " yd)";
+        // A swim-flagged wet pack or boss point past one move's reach (SwimMoveWalkPoint's own limit): swum to now, the
+        // way the walk's too-far legs go, before the dry stand search and the pause (SwimFarWalkWanted).
+        if (SwimFarWalkWanted(r, f, s))
+        {
+            r.swimWalkStep = r.step;
+            r.approachHops = 0;
+            r.note = why + ": the " + what + "'s point is deep water the row flags: swimming to it in legs";
+            if (WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
+            {
+                r.swimWalkStep = static_cast<std::size_t>(-1);
+                EnterPhase(r, Phase::Begin);
+            }
+            return;
+        }
         if (ApproachStandWanted(r, s))
         {
             r.approachStandStep = r.step;
@@ -17262,13 +17436,14 @@ inline bool DryLegPick(const std::vector<PathPoint>& dry, CoreWetTo&& wetTo, Pat
 
 // The leg start a walk's leg shares (TooFarLegTaken, DryLegTaken): the leg is under way from the lead bot's
 // spot, its distance is the leg's best, and the walk's stillness clock starts over.
-inline void StartLeg(Run& r, const Facts& f, float lx, float ly, float lz)
+inline void StartLeg(Run& r, const Facts& f, float lx, float ly, float lz, bool swim = false)
 {
     r.legOn = true;
+    r.legSwim = swim;
     r.legX = lx;
     r.legY = ly;
     r.legZ = lz;
-    r.legBestYd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, lx, ly, lz);
+    r.legBestYd = LegYd(r, f);
     r.legStartYd = r.legBestYd;
     r.legEnds.insert(r.legEnds.end(), {lx, ly, lz});
     r.walkStillMs = 0;
@@ -17346,7 +17521,7 @@ inline bool DryWalkOrder(const Run& r, const Facts& f, const std::string& order,
 // stands at the leg (or stalls on its way) WalkTo sends that point again. True: taken
 // (the refusal is handled); false: the refusal goes on as before (OrderRefused).
 inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz, bool accepted,
-    const std::string& legAnswer, bool fromPlan = false)
+    const std::string& legAnswer, bool fromPlan = false, bool swimLeg = false)
 {
     if (!accepted)
     {
@@ -17354,14 +17529,14 @@ inline bool TooFarLegTaken(Run& r, const Facts& f, float lx, float ly, float lz,
             legAnswer + ")";
         return false;
     }
-    StartLeg(r, f, lx, ly, lz);
+    StartLeg(r, f, lx, ly, lz, swimLeg);
     if (r.walkLegs == 0)
         r.walkPlanLegs = 0;
     ++r.walkLegs;
     if (fromPlan)
         ++r.walkPlanLegs;
     r.note = "the move to " + Num(r.walkX) + " " + Num(r.walkY) + " " + Num(r.walkZ) +
-        " is beyond the lead bot's reach: walking a leg of the way first, to " + Num(lx) + " " + Num(ly) + " " + Num(lz) +
+        " is beyond the lead bot's reach: " + (swimLeg ? "swimming a leg over the water first, to " : "walking a leg of the way first, to ") + Num(lx) + " " + Num(ly) + " " + Num(lz) +
         " (leg " + std::to_string(r.walkLegs) + ")";
     return true;
 }
@@ -17548,10 +17723,18 @@ inline float TooFarLegMaxYd(float reactDistance)
 // kLegProgressYd, on dry ground (a row in liquid is skipped), with no living hostile within kHopPullYd of it (as PickSafeLeg for a path's leg). The leg is a point the run
 // has already walked or is about to walk, never a hostile's pull point: move rows only. False when no row qualifies.
 inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y,
-    float& z)
+    float& z, bool swumRows = false)
 {
     if (!r.plan || maxYd <= 0.0f)
         return false;
+    // swumRows: the swim walk's own pick (SwimLegWalk), the plan's earlier rows in water a bot may swim (PointSwimWater: no minimum depth,
+    // a row at wading depth is a leg too and harmless: the lifted goal puts no one under), the way the party swam out; the
+    // executor lifts such a leg to the surface (TbRunOrders.cpp CheckLeadMove). They are swum legs (TooFarLegPick says so). In both live
+    // runs (bfd-975/976, Old Serra'kis) the nearest dry row (a ledge) and the navmesh path's shore leg were dead ends the lead bot never
+    // got past, and the repeat ended the walk. Not by the row's swim flag: the plan flags only 6 rows of that leg, the party swam many more.
+    if (swumRows && !SwimLegWalk(r, f))
+        return false;
+    bool const swimWalk = SwimLegWalk(r, f);
     float const toGoal = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkGoalZ);
     std::size_t i = r.step < r.plan->steps.size() ? r.step : r.plan->steps.size();
     std::size_t scanned = 0;
@@ -17567,10 +17750,15 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
             continue;
         if (ai::PlanDistance(s.x, s.y, s.z, r.walkX, r.walkY, r.walkGoalZ) > toGoal - kLegProgressYd)
             continue;
-        // In the swim mode a wet row is no leg: its z is the pool floor, and a leg there would send the lead bot diving to it
+        // In the swim mode a wet row is no dry leg: its z is the pool floor, and a leg there would send the lead bot diving to it
         // (the walk lifts a swim point to the surface, a plan leg does not); the leg ends on dry ground and the walk's own point
         // goes out from there. Without the swim mode the lead bot never swims, so a wet row (wading depth) is a leg like any.
-        if (f.swim && PointInLiquid(&f, s.x, s.y, s.z))
+        bool const wet = f.swim && PointInLiquid(&f, s.x, s.y, s.z);
+        if (swumRows ? !(wet && PointSwimWater(&f, s.x, s.y, s.z)) : wet)
+            continue;
+        // The swim walk's pick: a row where an earlier leg of this walk ended is no new leg (the pick moves on to the next row back
+        // instead of ending the walk on its repeat; any other walk keeps the repeat's pause).
+        if (swimWalk && TooFarLegRepeats(r, s.x, s.y, s.z))
             continue;
         bool clear = true;
         for (const StandHostile& h : hostiles)
@@ -17585,16 +17773,87 @@ inline bool PlanLegBack(const Run& r, const Facts& f, const std::vector<StandHos
     return false;
 }
 
-// The glue's whole leg pick for a move refused too-far: a point at most maxYd (TooFarLegMaxYd) from the lead bot
-// along its navmesh path to the walk's point, clear of hostiles (PickSafeLeg; `path` empty when the navmesh gave no
-// usable path), else the plan's earlier move points walked back (PlanLegBack). `fromPlan` says which one. False: no
-// leg (the refusal pauses, saying so).
+// A straight leg over the water for the far swim walk (SwimFarWalkWanted, TBF #975): the navmesh gives no complete path to a wet
+// boss or pack point (the Old Serra'kis pool: the hops stall at the shore), and the plan's own earlier points are dry or
+// off the line, so the leg is a point along the straight line to the walk's point: the farthest of maxYd, 3/4, 1/2 and 1/4 of
+// it whose own spot and the three points along the leg are swimming water (the glue's read, at the line's height there; the move judge swims
+// it at the surface) with no living hostile within kHopPullYd of any of them. Only while the swim walk of the current pull or boss step is under way. False: none.
+inline bool SwimLegStraight(const Run& r, const Facts& f, const std::vector<StandHostile>& hostiles, float maxYd, float& x,
+    float& y, float& z)
+{
+    if (!r.plan || maxYd <= 0.0f || r.step >= r.plan->steps.size())
+        return false;
+    if (!SwimLegWalk(r, f)) // also: not once the step's swim was refused or got stuck (Run::swimSpentStep)
+        return false;
+    float const total = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkGoalZ);
+    if (total <= kArriveYd)
+        return false;
+    for (float part : {1.0f, 0.75f, 0.5f, 0.25f})
+    {
+        float const len = maxYd * part;
+        if (len < kLegProgressYd || len >= total)
+            continue;
+        // The leg's end and three points along it (1/4, 1/2, 3/4 of its length) must all be swimming water with no living
+        // hostile within kHopPullYd: a line over a dry stretch or past a pack is no leg.
+        float const t = len / total;
+        bool ok = true;
+        for (float mark : {0.25f, 0.5f, 0.75f, 1.0f})
+        {
+            float const u = t * mark;
+            float const qx = f.leadX + (r.walkX - f.leadX) * u;
+            float const qy = f.leadY + (r.walkY - f.leadY) * u;
+            // Read at the lower of the line's height and the walk's goal height: a shore standing above the pool's surface
+            // would put the first samples of the line above the water, and every leg would fail.
+            float const qz = std::min(f.leadZ + (r.walkGoalZ - f.leadZ) * u, r.walkGoalZ);
+            if (!PointInLiquid(&f, qx, qy, qz) || !PointSwimWater(&f, qx, qy, qz))
+                ok = false;
+            for (const StandHostile& h : hostiles)
+                if (ai::PlanDistance(qx, qy, qz, h.x, h.y, h.z) <= kHopPullYd)
+                    ok = false;
+        }
+        if (!ok)
+            continue;
+        x = f.leadX + (r.walkX - f.leadX) * t;
+        y = f.leadY + (r.walkY - f.leadY) * t;
+        z = f.leadZ + (r.walkGoalZ - f.leadZ) * t;
+        return true;
+    }
+    return false;
+}
+
+// The glue's whole leg pick for a move refused too-far: for the far swim walk FIRST a straight leg over the water
+// (SwimLegStraight; `swimLeg` says so; not when `skipSwimLeg`, the glue's later try after the executor refused one), else a
+// point at most maxYd (TooFarLegMaxYd) from the lead bot along its navmesh path to the walk's point, clear of hostiles
+// (PickSafeLeg; `path` empty when the navmesh gave no usable path), else the plan's earlier move points walked back
+// (PlanLegBack). `fromPlan` says which one. False: no leg (the refusal falls back or pauses, saying so).
 inline bool TooFarLegPick(const Run& r, const Facts& f, const std::vector<PathPoint>& path,
-    const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan)
+    const std::vector<StandHostile>& hostiles, float maxYd, float& x, float& y, float& z, bool& fromPlan,
+    bool* swimLeg = nullptr, bool skipSwimLeg = false)
 {
     fromPlan = false;
+    if (swimLeg)
+        *swimLeg = false;
     if (maxYd <= 0.0f)
         return false;
+    // The far swim walk's straight leg over the water FIRST: the navmesh path to a wet point ends at the shore (bfd-975 run 3: a path
+    // leg 35 yd to the shore, the next leg ended where it did, 'the lead bot made no way toward it', the pause), so a path leg is
+    // the fallback, not the first choice.
+    if (!skipSwimLeg && SwimLegStraight(r, f, hostiles, maxYd, x, y, z))
+    {
+        if (swimLeg)
+            *swimLeg = true;
+        return true;
+    }
+    // Then the plan's own earlier rows in swimming water (the way the party swam out), before the navmesh path's shore leg: bfd-976
+    // took the shore leg, then paused on its repeat with the swum rows never tried (they came after it).
+    // They are the plan's own points too: they count against kMaxPlanLegs (fromPlan), and a refused one goes on to the next kind.
+    if (!skipSwimLeg && !(r.walkLegs > 0 && r.walkPlanLegs >= kMaxPlanLegs) && PlanLegBack(r, f, hostiles, maxYd, x, y, z, true))
+    {
+        fromPlan = true;
+        if (swimLeg)
+            *swimLeg = true;
+        return true;
+    }
     if (PickSafeLeg(path, maxYd, hostiles, x, y, z))
         return true;
     fromPlan = true;
@@ -20333,7 +20592,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         if (r.phase == Phase::AwaitPull)
             return true;
     }
-    if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
+    std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
+    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, true, dt);
         if (r.state == State::Running)
@@ -23291,7 +23551,8 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     // first on every phase of the event).
     if (EscortClearAheadTick(r, f))
         return;
-    if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
+    std::vector<UnitFact> const hopAtReach = HopUnitsAtReach(f);
+    if (const UnitFact* hopUnit = PickPull(r, hopAtReach, 0, true))
     {
         PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
         return;
@@ -24971,6 +25232,42 @@ inline bool HoldDoneWhilePaused(Run& r, const Facts& f)
     return true;
 }
 
+// Whether `s` is such a hold: a data hold with unit entries whose data is a phase counter the script only raises
+// (kPlanFlagDoneDataAtLeast). An encounter hold's data is a state that stands still through a long fight, and a hold
+// that waits for an exact value keeps the radius it has.
+inline bool HoldSweeps(const ai::PlanStep& s)
+{
+    return s.kind == ai::PlanStepKind::Hold && (s.flags & ai::kPlanFlagDoneData) != 0 &&
+        (s.flags & ai::kPlanFlagDoneDataAtLeast) != 0 && !s.entries.empty();
+}
+// The run stands on a sweeping hold's step (the glue reads the lead bot's shot and the units' sight there: the sweep's ranged pull).
+inline bool HoldSweepStep(const Run& r)
+{
+    const ai::PlanStep* const s = Current(r);
+    return s && HoldSweeps(*s);
+}
+// ... and the sweep is due within a few ticks (the per-unit sight read is asked only then).
+inline bool HoldSweepNearDue(const Run& r)
+{
+    return HoldSweepStep(r) && r.holdSweepMs + 5 * kTickMs >= kHoldSweepMs;
+}
+// The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd). HoldGuardTarget bounds its pick tighter: radius + kHoldLeashOverYd - kHoldGuardInsideYd.
+inline float HoldReadRadius(const ai::PlanStep& s)
+{
+    return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
+}
+// Whether the unit stands within the radius of the hold's spot (a unit beyond it is the sweep's).
+inline bool HoldUnitInside(const ai::PlanStep& s, const UnitFact& u)
+{
+    return ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius;
+}
+
+// A unit the sweep may pull: inside the radius and the sweep reach (kHoldSweepReachYd).
+inline bool HoldUnitInSweepReach(const ai::PlanStep& s, const UnitFact& u)
+{
+    return ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kHoldSweepReachYd;
+}
+
 // The places of the party on a hold spot (kHoldBehindYd): every living ranged
 // bot (a healer too) but the lead bot, in a row kHoldBehindYd behind the spot
 // on the side away from the event's mobs (the middle of its named mobs, the
@@ -25108,6 +25405,8 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    if (!f.anyInCombat)
+        r.holdSweepFightMs = 0; // the sweep's fight is over: the next fight is the leash's (kHoldSweepFightMs)
     if (!f.seen)
     {
         // An escort hold whose NPC walked off the point is held around the NPC: the point's window does not stop it (the facts
@@ -25378,7 +25677,66 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                     break;
                 }
     }
-    if (!idle)
+    if (!idle && HoldSweeps(s))
+    {
+        // The data hold's units are read out to kHoldReadYd (HoldReadRadius): the idle pull takes only a unit inside the radius.
+        // A unit beyond it waits for the sweep: kHoldSweepMs with the data unchanged (it starts again when the data rises).
+        // A unit this hold's read never listed before (a wave group coming up the ramp: the roster grows while the data stays flat,
+        // zf-7 1 of 3 to 5 of 19 at data 3) is an arrival, not a straggler: the clock starts again with it.
+        bool arrival = false;
+        for (const UnitFact& u : f.units)
+            if (std::find(r.holdSweepGuids.begin(), r.holdSweepGuids.end(), u.guid) == r.holdSweepGuids.end())
+                arrival = true;
+        // The roster is every unit seen in this hold (bounded), not last tick's list: a unit walking in and out of the read starts
+        // the clock only the first time it is seen.
+        for (const UnitFact& u : f.units)
+            if (r.holdSweepGuids.size() < kHoldSweepGuidCap &&
+                std::find(r.holdSweepGuids.begin(), r.holdSweepGuids.end(), u.guid) == r.holdSweepGuids.end())
+                r.holdSweepGuids.push_back(u.guid);
+        if (f.eventData != r.holdSweepData || arrival)
+        {
+            r.holdSweepData = f.eventData;
+            r.holdSweepMs = 0;
+        }
+        else
+            r.holdSweepMs += dt;
+        std::vector<UnitFact> inside;
+        for (const UnitFact& u : f.units)
+            if (HoldUnitInside(s, u))
+                inside.push_back(u);
+        const UnitFact* const near = PickPull(r, inside, 0);
+        if (near)
+            idle = StepUnit(f, near->guid);
+        else if (r.holdSweepMs >= kHoldSweepMs)
+        {
+            // Three tiers, each only when the one before has no unit: (1) a unit on the landing (radius + kHoldSweepReachYd);
+            // (2) one the tank can shoot from the spot (in sight and in its shot: `pullback` shoots, the tank stays on the
+            // dais and the unit comes up to the party; zf-7: four awake units 22-30 yd off, on the ramp, held the event for
+            // 400 s); (3) after a second kHoldSweepMs of calm, any unit of the read (the tank walks to it; HoldStep walks
+            // the party back before it rests).
+            std::vector<UnitFact> reach;
+            std::vector<UnitFact> shot;
+            for (const UnitFact& u : f.units)
+            {
+                if (HoldUnitInSweepReach(s, u))
+                    reach.push_back(u);
+                else if (ShootableFromLead(f, u))
+                    shot.push_back(u);
+            }
+            const UnitFact* swept = PickPull(r, reach, 0);
+            if (!swept)
+                swept = PickPull(r, shot, 0);
+            if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
+                swept = PickPull(r, f.units, 0);
+            if (swept)
+            {
+                idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
+                r.holdSweepFightMs = kHoldSweepFightMs;
+            }
+            hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
+        }
+    }
+    else if (!idle)
         idle = PickPull(r, f.units, 0);
     r.eventIdleMs = idle ? r.eventIdleMs + dt : 0;
     if (idle && (hurry || r.eventIdleMs >= kHoldIdlePullMs))
@@ -25387,7 +25745,28 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         PullUnit(r, f, *idle, order);
         return;
     }
-    std::string const read = (s.flags & ai::kPlanFlagDoneObject) ? "; " + HoldObjectRead(f, s) : std::string();
+    std::string read = (s.flags & ai::kPlanFlagDoneObject) ? "; " + HoldObjectRead(f, s) : std::string();
+    if (HoldSweeps(s))
+    {
+        // The awake units off the circle, where they stand (whole yards; at most three) and how long the sweep has waited, so a
+        // hold that sits idle names what it waits for (zf-7: "0 of 4 down, 4 awake" for 400 s, the positions were not logged).
+        read += "; data " + std::to_string(f.eventData); // zf-10: the data the hold waits on was never in the log
+        std::string off;
+        std::size_t offCount = 0;
+        for (const UnitFact& u : f.units)
+        {
+            if (!u.hostile || HoldUnitInside(s, u))
+                continue;
+            if (offCount < 3)
+                off += (offCount ? ", " : "") + std::to_string(u.entry) + " at " + std::to_string(static_cast<int>(std::lround(u.x))) +
+                    " " + std::to_string(static_cast<int>(std::lround(u.y))) + " " + std::to_string(static_cast<int>(std::lround(u.z))) + " (" +
+                    std::to_string(static_cast<int>(std::lround(ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z)))) + " yd from the spot)";
+            ++offCount;
+        }
+        if (offCount)
+            read += "; off the circle: " + off + (offCount > 3 ? " and " + std::to_string(offCount - 3) + " more" : std::string()) +
+                "; sweep waits " + std::to_string(r.holdSweepMs / 10000u * 10u) + " s";
+    }
     r.note = std::string(npcAnchor ? "event: with the escort" : "event: holding the spot") + tail + read;
 }
 
@@ -26636,7 +27015,38 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // by the old point's radius: the places are around the NPC now.
     bool const npcAnchor = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
         ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
-    return GuardPick(f, npcAnchor ? 0.0f : s->radius, nullptr, &r);
+    // A data hold with unit entries (HoldSweeps) bounds the pick at radius + kHoldLeashOverYd - kHoldGuardInsideYd (inside the fight leash's edge): a mob on a
+    // party bot a few yards past the circle (on a radius-14 dais, the landing) is the tank's to take off it, one on the ramp is not
+    // (zf-9: pick-ups out to 30 yd took the tank down to the ramp head, partyAttackers carry distSpot since TBF #979).
+    return GuardPick(f, npcAnchor ? 0.0f : (HoldSweeps(*s) ? s->radius + kHoldLeashOverYd - kHoldGuardInsideYd : s->radius), nullptr, &r);
+}
+
+// The fight leash of a sweeping hold: false for nothing to do, true with `order` set (the tank back to the spot). See kHoldLeashOverYd.
+inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::uint32_t dt, std::string& order)
+{
+    // Only in the event's own fight: the hold reached (a trash fight on the walk to the spot, or after a wipe, is never pulled
+    // apart), the event on, a tank for a lead, and the sweep's fight over (holdSweepFightMs runs down in the fight branch).
+    if (s.kind != ai::PlanStepKind::Hold || !HoldSweeps(s) || !f.leadAlive || !f.leadIsTank || !r.holdArrived || !r.eventOn ||
+        r.holdSweepFightMs > 0)
+        return false;
+    float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+    if (away > kHoldLeashMaxYd)
+        return false;
+    if (away <= s.radius + kHoldLeashOverYd)
+    {
+        r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
+        return false;
+    }
+    if (r.holdLeashMs < kHoldLeashRepeatMs)
+    {
+        r.holdLeashMs += dt;
+        return false;
+    }
+    r.holdLeashMs = 0;
+    r.holdUnstayed = false; // the move puts the tank on stay on the spot again
+    order = MoveOrder(s.x, s.y, s.z, false);
+    r.note = "event: the tank back to the hold spot (" + Num(away) + " yd off in the fight)";
+    return true;
 }
 
 // The tank on "stay" on the hold spot does not fight at all: an attack
@@ -26658,11 +27068,15 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
 // rule sent it A, B, A every 2 s.
 inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
 {
-    if (!(f.leadStaying || r.holdUnstayed) || !InHoldArea(r, f))
+    const PlanStep* const hold = InHoldArea(r, f);
+    if (!(f.leadStaying || r.holdUnstayed) || !hold)
         return nullptr;
-    auto const awake = [](const UnitFact& u)
+    // The units a data hold reads beyond its radius (HoldSweeps) are the sweep's: the tank is not sent at them from the spot.
+    bool const sweeps = HoldSweeps(*hold);
+    auto const awake = [hold, sweeps](const UnitFact& u)
     {
-        return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd;
+        return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd &&
+            (!sweeps || HoldUnitInside(*hold, u));
     };
     bool holding = f.leadHit;
     for (const UnitFact& u : f.units)
@@ -29694,7 +30108,7 @@ inline bool UnattackableOnlyFightOrHeld(const Run& r, const Facts& f)
     if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
-        if (!KeepsNoFightOn(r, u))
+        if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u))
             return false;
     return true;
 }
@@ -29881,7 +30295,7 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             if (!m.inCombat || !m.engagedRead)
                 continue;
             for (const UnitFact& u : m.engaged)
-                if (!KeepsNoFightOn(r, u))
+                if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u))
                     allHeld = false;
         }
     if (!allHeld)
@@ -30381,24 +30795,24 @@ inline bool FightOn(Run& r, const Facts& f, std::uint32_t dt)
 // band. The glue re-reads the bot's engaged units itself before it drops a bot the run named; the run names one
 // only for a unit the watch proved held (HeldByNoKill), so a bare 1-hp target at that point is a fight the bot is
 // about to finish.
-inline bool HeldByUnattackable(const MemberFact& m)
+inline bool HeldByUnattackable(const MemberFact& m, const Facts* f = nullptr)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !HpHeldLow(u))
+        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)))
             return false;
     return true;
 }
 
 // CombatDropTick's read of the same: every unit engaged with the bot or its pet is one the group cannot attack, or
 // one CannotDieNow holds (the watch, never a bare 1 hp: a low target is a fight until the watch proves it held).
-inline bool HeldByNoKill(const Run& r, const MemberFact& m)
+inline bool HeldByNoKill(const Run& r, const MemberFact& m, const Facts& f)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (!KeepsNoFightOn(r, u))
+        if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u))
             return false;
     return true;
 }
@@ -30557,7 +30971,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         for (const UnitFact& u : m.engaged)
             if (PlanBossOrHoldEntry(r, u.entry))
                 planUnit = true;
-        bool const unattackable = letGo && !planUnit && HeldByNoKill(r, m);
+        bool const unattackable = letGo && !planUnit && HeldByNoKill(r, m, f);
         bool const farHeld = !unattackable && !planUnit && farOff && HeldByFarUnitsOnly(m);
         std::uint32_t stillMs = 0;
         auto const still = r.still.find(m.name);
@@ -30690,7 +31104,7 @@ inline std::vector<std::string> DropCombatNames(const Run& r, const Facts& f)
                 break;
             case Run::CombatDropKind::Unattackable:
             default:
-                held = HeldByUnattackable(*member);
+                held = HeldByUnattackable(*member, &f);
                 break;
         }
         if (held)
@@ -31791,7 +32205,7 @@ inline std::string PlayerHoldNote(const Run& r, const Facts& f, const PlanStep& 
                 (p.onMap ? Num(p.yd) + " yd from the lead bot" : std::string("not in the instance")) + "): " +
                 (p.ghost ? "back to the body (or a resurrection) first" : "a resurrection in the party or a release first");
     // A walk whose next point has hostiles near it pulls them first (Facts::hopUnits): that is a pull too.
-    bool const hopPull = (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) && !f.hopUnits.empty();
+    bool const hopPull = (s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect) && !HopUnitsAtReach(f).empty();
     if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss && !hopPull)
         return std::string();
     for (const PlayerFact& p : f.players)
@@ -34305,6 +34719,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (s->kind == PlanStepKind::Hold && holdRead && !(s->flags & ai::kPlanFlagDoneObject) &&
             (!(s->flags & ai::kPlanFlagDoneData) || f.seen))
             r.eventOn = true;
+        if (s->kind == PlanStepKind::Hold && HoldSweeps(*s))
+        {
+            r.holdSweepMs = 0; // a wave being fought is no straggler: the sweep's 120 s start again (kHoldSweepReachYd)
+            // The sweep's own fight is exempt from the leash for kHoldSweepFightMs at most: counted down on every fight tick
+            // (whichever branch below claims it); the first tick out of the fight clears it (HoldStep).
+            r.holdSweepFightMs = dt >= r.holdSweepFightMs ? 0 : r.holdSweepFightMs - dt;
+        }
         if (s->kind == PlanStepKind::Hold && r.eventOn && f.holdUnitsRead)
         {
             CountEvent(r, f, *s);
@@ -34384,6 +34805,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // An escort whose NPC walked off comes before the guard: the follow moves the lead (and the party behind
         // him) until a unit on the NPC is within reach; then the guard's escort order has the tick.
         if (EscortFollowTick(r, f, dt, order))
+            return order;
+        if (HoldLeashTick(r, f, *s, dt, order))
             return order;
         if (CheckGuard(r, f, dt, order))
             return order;
@@ -34889,7 +35312,21 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         order = "rest";
         return order;
     }
-    if (r.phase == Phase::Begin && !wipeReturnComing &&
+    // A hold's rest after a fight is taken on the spot, never where the fight left the party (zf-6: the tank rested at the
+    // ramp head, 23 yd off the dais, and the next wave found the party there). Off the spot the rest stays owed and HoldStep
+    // walks the party back; on the spot again (phase Hold, no fight) the owed rest starts.
+    // An escort hold whose NPC walked off the point is anchored on the NPC (HoldStep follows him): the point is no anchor then,
+    // and the rest keeps its own rule (EscortRestHolds: it waits for the NPC's stand).
+    bool const holdNpcAnchor = s->kind == PlanStepKind::Hold && (s->flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead &&
+        f.eventNpcAlive && ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
+    // Out of the point's window (Facts::seen false: the sweep's walk took the tank 30 yd off, zf-8b) counts as away too: HoldStep
+    // walks the party back from there.
+    bool const holdRestAway = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.holdArrived && r.restDue &&
+        !r.holdUnstayed &&
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > kHoldReturnYd;
+    bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.phase == Phase::Hold && r.holdArrived &&
+        r.restDue && !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;
+    if ((r.phase == Phase::Begin || holdRestOnSpot) && !holdRestAway && !wipeReturnComing &&
         (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
