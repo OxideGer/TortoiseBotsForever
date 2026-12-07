@@ -290,6 +290,59 @@ and leg 13 seq 0 carry the new flag 2097152 (done at the value or more); leg 15'
 `forever/data/zulfarrak-mesh-points.tsv` (probed offline on map 209's tiles, none over 3 yd) and `test_zulfarrak_stairs_fix` holds
 the plan to it.
 
+**Zul'Farrak: fourth and fifth live runs (2026-12-07, TBF #977).** The whole party died in wave 1 of the pyramid event at step 257
+(leg 13 seq 0), in both runs. The hold stood on the landing (1887 1274 42) with radius 30. The script (classic_instance_zulfarrak)
+sends the wave up the ramp to the landing in groups of 2, 3, 4 ... every 10 s, and a hold pulls any awake unit of its row inside its
+radius that has not come within 10 s, so the tank and the party were walked down the 16 yd wide ramp into the stream, away from Bly's
+crew (the freed crew stands at 1883-1891 1263-1273): five deaths with the killers at z 22-41, y 1243-1263, 12 awake and 8 of 20 down
+60 s into the wave. Both holds (leg 12 seq 17 and leg 13 seq 0) now stand on the dais' foot at (1887 1284 43.7), on the navmesh, 10 yd
+behind the arrival points and behind the crew, with radius 14: the circle ends at the landing (y 1270), so no unit on the ramp is read
+or pulled. `2026_12_07_01_tortoisebots_plan_zulfarrak_stairs_event.sql`; `test_zulfarrak_stairs_event` holds the rows to it and
+`forever/data/zulfarrak-mesh-points.tsv` lists the spot. The 6.7 minute `holding the spot` of zf-4 after the wipe: the hold ends on data 1 reading 7, the script raises it only when every unit of the wave is dead, and a hold read only the units inside its radius, so a unit that went home to the foot of the stairs (the killers 7789 and 7788 were not among the four kills after the revive) kept the wave open while nothing was in sight. The run leader now reads a phase-counter data hold with unit entries (flag 2097152) out to 30 yd, idle-pulls only inside the radius, and pulls a unit beyond it once the data has stood still for 120 s (`HoldSweeps`, `kHoldSweepMs`; the clock starts again when the data rises), The hold's guard picks up a mob on a party bot only within radius + 4 yd of the spot (radius + 6 yd less the 2 yd it keeps inside the fight leash's edge; live since #979 set `distSpot` on the party's attackers). Later rounds: a fight or a unit new to the read starts the sweep clock again (the sweep never meets a wave still coming), the sweep is a ranged pull from the spot first and a walk only after a second 120 s, and a fight leash keeps the tank within radius + 6 yd (see the zf-9 paragraph). Leg 12 seq 17 and leg 13 seq 0 time out after 240 s and 600 s, past the sweep. Open until a live run shows whether wave 1 is survivable now.
+
+**Zul'Farrak: sixth live run (zf-6, 2026-12-07, TBF #977).** With the dais hold the party stood still for 2 min 25 s with no death and
+killed 11 of wave 1's 23 units. The 120 s sweep then fired (the data had stood at 3 since the hold began; the fights did not restart
+its clock) on a unit down the ramp, the tank walked to the ramp head (1886 1261, z 40, 23 yd off the dais), and after the fight the run
+rested there: the hold's walk back runs only after the post-fight rest. The ranged followed the tank, the next groups of the wave
+came up the ramp onto a party resting off the dais, and five bots died at y 1254-1269, two of them at z 36-38 on the ramp. Now the sweep clock starts
+again with every fight, the sweep reaches only 8 yd beyond the radius (the landing, not the ramp), and a hold whose tank is more than 8 yd off the
+spot walks back before it rests (the rest is taken on the spot). Tests: `TestHoldSweepWaitsForCalmAfterAFight`,
+`TestHoldWalksBackBeforeRestingAfterAFight`, the reach check in `TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill`.
+
+**Zul'Farrak: seventh live run (zf-7, 2026-12-07, TBF #977).** With the round 5-6 policy the party stayed on the dais the whole time (0 deaths,
+min z 43.0), but the event data stood at 3 and the hold sat at "0 of 4 down, 4 awake" for about 400 s until the 600 s pause: the four
+awake units were inside the 30 yd read but past the sweep's reach (radius + 8 = 22 yd), so nothing was pulled, and their positions were not
+logged. The sweep now has three tiers after 120 s of calm with flat data: a unit on the landing; else one the tank can shoot from the spot
+(`pullback`, in sight and within its shot less the margin: the glue reads the lead bot's shot and the units' sight on a sweeping hold's step,
+the stand-pull rules stay off in an event); else, after a second 120 s, any unit of the read (a walk, the party walks back before it rests).
+The hold's status line lists up to three awake units off the circle with their positions and the sweep's wait. Tests:
+`TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill` (25 yd: shot, no sight, beyond the shot), `TestHoldNoteNamesTheUnitsOffTheCircle`. A unit new to the read (a wave group coming up while the data stays flat: zf-7 went 1 of 3 to 5 of 19 at data 3) starts the sweep clock again, so the walk tier never meets a group still coming (`TestHoldSweepClockRestartsWhenAUnitArrives`); the glue asks the per-unit sight only within 5 s of the sweep being due.
+
+**Zul'Farrak: eighth live run (zf-8b, 2026-12-08, TBF #977).** The status line showed the four stuck units (7787 x2, 8876 and one more, 29-30 yd off at
+1883-1888 1256, z 35-36, on the stairs; just inside the 30 yd read, so no shot reaches them: the tank's opener is 25-30 yd less the 5 yd margin) and the
+walk tier pulled them after 240 s of calm (t=353, fight-end t=396, kills 6). The fight took the tank to (1857 1297), 30 yd west of the spot, outside the
+point's window (Facts::seen false), and the post-fight rest was taken there for about 35 s (`holdRestAway` required `seen`); the party was out of place when
+wave 2 (24 units, released by the data change when wave 1 died) came up, and all five died around the dais (z 41-47; t=483-504, Acolyte 8876, Zealot
+8877, Drudge 7788) with full hp at the wave's start. `holdRestAway` no longer needs the spot in sight (`TestHoldWalksBackBeforeRestingFromOutOfSight`). Strength:
+every run so far was level 46 with `gearup 46`; wave 2 alone is 24 units on an open plaza.
+
+**Zul'Farrak: ninth live run (zf-9, 2026-12-08, TBF #977; level 50, `gearup 50`; the wave mobs are level 42-45).** The arrival wave peaked at 23 units and the party
+killed 10, then eight 7787 stood at 1884-1888 1255-1256, z 35-36 (29-30 yd off, on the ramp below the lip: out of the tank's shot and, from the dais, probably out of
+sight, since the ramp falls away past the landing's edge at y 1262), idle until the walk tier pulled them after 240 s (12 kills, party min 36%). Wave 2 came up
+during the rest and the fight never ended again (30+ units in 90 s), so HoldStep's walk back never ran; the tank, sent by guard pick-ups bounded at 30 yd (live since #979),
+chased down to (1894 1262, z 43) with the whole party at y 1260-1271; deaths 08:25:31-08:27:05, the rogue at z 22.8 and the mage at 1915 1271 z 39.9. Fix: the guard bounds at
+radius + 4 yd and a fight leash (`HoldLeashTick`) orders the tank back to the spot every 4 s when a fight has it beyond radius + 6 yd, except the 60 s after the sweep's own
+pull. Tests: `TestHoldLeashSendsTheTankBackInAFight`, `TestHoldLeashWaitsAfterTheSweepsOwnPull`, `TestHoldLeashExemptionEndsWithTheSweepsFight` (the exemption ends with the sweep's fight: it is cleared on the first tick out of the fight and counted down on every fight tick), `TestHoldLeashIsOnlyForTheEventsFight` (the hold reached, the event on, a tank for a lead, the lead within 60 yd of the spot). The hold spot is unchanged: a spot 8-10 yd nearer the stairs is the landing
+(the crew's ground, where zf-3/4 wiped), and the units sit below the lip.
+
+**Zul'Farrak: tenth live run (zf-10, 2026-12-08, TBF #977; level 50).** The party held the dais (0 deaths, no leash needed), killed waves 1 and 2 on the spot and the hold paused at its
+600 s ceiling with "8 of 8 down, 0 awake": the script (`classic_instance_zulfarrak`: WAVE_1 3, PRE_WAVE_2 4, WAVE_2 5, PRE_WAVE_3 6, WAVE_3 7, KILLED_ALL 8) raises the
+phase only when `IsWaveAllDead` (every summoned unit of the wave, alive anywhere), and the hold read 30 yd. The crew vanishing from the 60 yd creature dumps after t=555 suggests
+the script reached its next phase, but no log carries the data value (now in the hold line), so which phase it stopped in, and where the straggler stood, is not known;
+every stuck cluster seen so far stood at 28-30 yd, right at the old read edge. The read is now 50 yd (`kHoldReadYd`; the ranged and walk sweeps pull what it lists), leg 13 seq 0 gets
+1200 s (`2026_12_08_00_tortoisebots_plan_zulfarrak_event_timeout.sql`, `test_zulfarrak_stairs_event` holds it to ten sweeps) and the hold line ends `; data N`. A straggler beyond 50 yd (the
+stair base, y 1200-1226) is still unread: if the next run shows `data` flat with no unit listed, the next step is a scout walk.
+
 ## 6. The protection warrior's shield (kits)
 
 Both RFC kits gave the protection warrior a two-hander in the off hand (level 18: Big Bad Basher 276887, level 22: Bronze
