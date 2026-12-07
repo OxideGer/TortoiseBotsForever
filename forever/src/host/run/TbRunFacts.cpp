@@ -12,6 +12,7 @@
 #include "host/run/TbRun.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
+#include "host/run/TbRunHurtLog.h"
 #include "host/run/TbRunLiquid.h"
 #include "host/run/TbRunWipeNotePure.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
@@ -286,6 +287,7 @@ struct RunnerPackObs
     uint32 entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
+    bool inert = false;
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
@@ -310,6 +312,11 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
         pack.y = creature->GetPositionY();
         pack.z = creature->GetPositionZ();
         pack.reachYd = creature->GetAttackDistance(lead);
+        // The pack-safe kill pick (#954) leaves these out: a unit that already fights or has a victim is a pulled unit,
+        // a passive or unattackable one never aggros.
+        pack.inert = creature->IsInCombat() || creature->GetVictim() || creature->GetReactState() == REACT_PASSIVE ||
+            creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
+            creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
         out.push_back(pack);
     }
     return true;
@@ -1052,8 +1059,22 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     e.health = other->GetHealth();
     e.maxHealth = other->GetMaxHealth();
     e.partyHits = victims.count(other->GetGUID()) != 0;
+    bool inMeleeReach = false;
     if (Unit* victim = other->GetVictim())
+    {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        // It can hurt that victim now: within melee reach of it (a crab under the water stands 7-12 yd below the bot it targets).
+        inMeleeReach = e.hitsParty && other->IsWithinMeleeRange(victim);
+    }
+    // Or it casts at a party bot or pet (a caster in the water hits from where it stands): any generic, channelled or auto-repeat cast.
+    bool castsAtParty = false;
+    for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})
+        if (Spell const* cast = other->GetCurrentSpell(type))
+            if (c.partyGuids.count(SpellUnitTargetGuidCompat(cast)))
+                castsAtParty = true;
+    // Or it hurt the party in the last kHurtPartyWindowMs: the instant casts (a creature's Shoot or Throw) never show as a current spell.
+    e.reachesTarget = fx::UnitReachesTarget(inMeleeReach, castsAtParty,
+        run::hurtlog::Within(c.lead->GetInstanceId(), GuidKeyCompat(other->GetGUID()), GameTime::GetGameTimeMS()));
     e.caster = other->GetMaxPower(POWER_MANA) > 0;
     e.creature = other->IsCreature();
     e.creatureType = other->GetCreatureType();
@@ -1519,6 +1540,13 @@ void ReadLead(Ctx& c, Facts& f)
     {
         Map* const m = sMapMgr->FindMap(mapId, instanceId);
         return m && run::liquid::SwimPointOnMap(m, x, y, z) == run::liquid::SwimWay::Swim;
+    };
+    // The liquid surface at a point (Facts::pointLiquidSurfaceZ): the core's level where the point is in or under liquid, NaN otherwise.
+    f.pointLiquidSurfaceZ = [mapId, instanceId](float x, float y, float z)
+    {
+        Map* const m = sMapMgr->FindMap(mapId, instanceId);
+        run::liquid::LiquidProbe const probe = m ? run::liquid::ProbeOnMap(m, x, y, z) : run::liquid::LiquidProbe();
+        return probe.known && probe.status != 0 ? probe.level : std::numeric_limits<float>::quiet_NaN();
     };
     // The approach skip's floor read (DungeonRunPolicy: PointOnFloor): the floor under the point as GetHeightCompat reads it (the
     // search starts just above the point and goes down; past 4 yd it goes to any floor, which PointOnFloor's band refuses). NaN: no
@@ -2336,6 +2364,7 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
         fact.y = p.y;
         fact.z = p.z;
         fact.reachYd = p.reachYd;
+        fact.inert = p.inert;
         out.push_back(fact);
     }
     return true;
@@ -2448,6 +2477,8 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     }
     c.map = c.lead->GetMap();
     c.autoCc = f.autoCc;
+    // A run reads this instance: the damage hook notes hits there from now on (UnitFact::reachesTarget, TbRunHurtLog.h).
+    run::hurtlog::Watch(c.lead->GetInstanceId(), nowMs);
     bool playerInGroup = false;
     ReadParty(c, f, playerInGroup, cfg);
     if (f.dead > 0)

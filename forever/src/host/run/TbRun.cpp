@@ -67,6 +67,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace TortoiseBots
@@ -1934,12 +1935,16 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
     std::vector<DungeonRun::PathPoint> path;
     std::vector<DungeonRun::StandHostile> hostiles;
     ReadTooFarLegWay(rec, maxYd, path, hostiles);
-    // Two tries: the path's leg (or the plan's, when the path has none), then, if the executor refused a path leg, the plan's own point.
-    for (int attempt = 0; attempt < 2; ++attempt)
+    // Up to three tries: the far swim walk's straight leg over the water (first), the navmesh path's leg, the plan's own earlier point. A leg the
+    // executor refuses (or a swim leg that ends where an earlier leg of this walk did) is not the end: the next kind is tried; a refused or repeated
+    // path or plan leg ends it as before (the bfd-975 run took a path leg to the shore first, then paused on its repeat with no swim leg tried).
+    bool swimTried = false;
+    for (int attempt = 0; attempt < 3; ++attempt)
     {
         float lx = 0.0f, ly = 0.0f, lz = 0.0f;
         bool fromPlan = false;
-        if (!DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd, lx, ly, lz, fromPlan))
+        bool swimLeg = false;
+        if (!DungeonRun::TooFarLegPick(run, facts, path, hostiles, maxYd, lx, ly, lz, fromPlan, &swimLeg, swimTried))
         {
             if (legNote.empty())
                 legNote = " (no leg of the way within " + std::to_string(int(maxYd)) + " yd: no complete navmesh path clear of hostiles, and no earlier move point of the plan nearer to it)";
@@ -1948,10 +1953,17 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
         if (DungeonRun::TooFarLegRepeats(run, lx, ly, lz))
         {
             legNote = DungeonRun::TooFarLegRepeatNote(run, lx, ly, lz);
-            return false;
+            // The far swim walk goes on to the next kind (the swim legs came first: the path's leg, then the plan's dry points); any other
+            // walk pauses on a repeated leg as before.
+            if (!swimLeg && !DungeonRun::SwimLegWalk(run, facts))
+                return false;
+            if (!swimLeg)
+                path.clear();   // the path's leg ends where an earlier one did: the plan's dry points are the next try
+            swimTried = true;   // the swim legs are spent for this answer
+            continue;
         }
         OrderAnswer const leg = Issue(rec, DungeonRun::MoveOrder(lx, ly, lz, false), nowMs);
-        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan))
+        if (DungeonRun::TooFarLegTaken(run, facts, lx, ly, lz, leg.accepted, leg.text, fromPlan, swimLeg))
         {
             if (leg.movePathRead)
                 DungeonRun::NoteMovePathType(run, DungeonRun::MoveOrder(lx, ly, lz, false), leg.movePathType);
@@ -1959,9 +1971,11 @@ bool TakeTooFarLeg(RunRec& rec, Player* lead, DungeonRun::Facts const& facts, st
             return true;
         }
         legNote = " (a leg of the way was refused too: " + leg.text + ")";
-        if (fromPlan)
+        if (fromPlan && !swimLeg)   // a refused swum plan row goes on to the next kind like a refused straight swim leg
             return false;
-        path.clear();       // the path's leg was refused: the plan's own points are the next try
+        swimTried = swimTried || swimLeg;
+        if (!swimLeg)
+            path.clear();   // the path's leg was refused: the plan's own points are the next try
     }
     return false;
 }
@@ -3865,14 +3879,18 @@ std::mutex& RunnerPackCacheMutex()
     return mutex;
 }
 
-std::map<std::uint64_t, RunnerPackCacheEntry>& RunnerPackCache()
+// Keyed by the runner's guid key, the instance copy it stands in (two copies of a dungeon share guids), and the asking
+// member's level and whether it is in a run: the read's aggro reach is the member's, and a run's own pack is left out.
+using RunnerPackKey = std::tuple<std::uint64_t, std::uint32_t, std::uint32_t>;
+
+std::map<RunnerPackKey, RunnerPackCacheEntry>& RunnerPackCache()
 {
-    static std::map<std::uint64_t, RunnerPackCacheEntry> cache;
+    static std::map<RunnerPackKey, RunnerPackCacheEntry> cache;
     return cache;
 }
 }
 
-bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out)
+bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPackReach>& out, bool runOnly)
 {
     out.clear();
     if (!member || !runner || !member->IsInWorld() || !runner->IsInWorld() ||
@@ -3890,46 +3908,57 @@ bool RunnerPacksOfMember(Player* member, Unit* runner, std::vector<ai::RunnerPac
         runRec = rec;
         break;
     }
-    if (!runRec)
+    if (!runRec && runOnly)
         return false; // no running run: the leash and its pack guard are the run's rules, not every group's
     float const rx = runner->GetPositionX();
     float const ry = runner->GetPositionY();
     float const rz = runner->GetPositionZ();
-    std::uint64_t const key = GuidKeyCompat(runner->GetGUID());
+    RunnerPackKey const key{GuidKeyCompat(runner->GetGUID()), static_cast<std::uint32_t>(runner->GetInstanceId()),
+        static_cast<std::uint32_t>(member->GetLevel()) | (runRec ? 0x100u : 0u)};
     uint32 const now = GameTime::GetGameTimeMS();
-    std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
-    std::map<std::uint64_t, RunnerPackCacheEntry>& cache = RunnerPackCache();
-    auto const hit = cache.find(key);
-    if (hit != cache.end())
     {
-        RunnerPackCacheEntry const& entry = hit->second;
-        float const dx = entry.x - rx;
-        float const dy = entry.y - ry;
-        float const dz = entry.z - rz;
-        if (entry.read && now < entry.untilMs &&
-            dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
+        // The cache lock covers the lookup and the store only: the grid scan below runs outside it, so the scans of
+        // different maps do not queue behind one another (#954).
+        std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
+        std::map<RunnerPackKey, RunnerPackCacheEntry>& cache = RunnerPackCache();
+        auto const hit = cache.find(key);
+        if (hit != cache.end())
         {
-            out = entry.packs;
-            return true;
+            RunnerPackCacheEntry const& entry = hit->second;
+            float const dx = entry.x - rx;
+            float const dy = entry.y - ry;
+            float const dz = entry.z - rz;
+            if (now < entry.untilMs && dx * dx + dy * dy + dz * dz <= kRunnerPackCacheMoveYd * kRunnerPackCacheMoveYd)
+            {
+                // A read that failed (an unloaded grid, a cut list) is held as long as one that answered, so the bots
+                // and candidates of one party do not repeat the same scan every tick.
+                out = entry.packs;
+                return entry.read;
+            }
         }
     }
     std::vector<RunnerPackFact> packs;
     bool const read = ReadRunnerPacks(member, runner->GetGUID(), rx, ry, rz, packs);
-    RunnerPackCacheEntry& entry = cache[key];
-    entry.untilMs = now + kRunnerPackCacheMs;
-    entry.x = rx;
-    entry.y = ry;
-    entry.z = rz;
-    entry.read = read;
-    entry.packs.clear();
+    std::vector<ai::RunnerPackReach> kept;
     if (read)
         for (RunnerPackFact const& p : packs)
-            if (!runRec->run.joinerPack.count(p.guid))
-                entry.packs.push_back(ai::RunnerPackReach{p.guid, p.x, p.y, p.z, p.reachYd});
-    out = entry.packs;
-    if (cache.size() > kRunnerPackCacheCap)
-        for (auto it = cache.begin(); it != cache.end();)
-            it = (it->first != key && it->second.untilMs <= now) ? cache.erase(it) : std::next(it);
+            if (!runRec || !runRec->run.joinerPack.count(p.guid))
+                kept.push_back(ai::RunnerPackReach{p.guid, p.x, p.y, p.z, p.reachYd, p.inert});
+    {
+        std::lock_guard<std::mutex> lock(RunnerPackCacheMutex());
+        std::map<RunnerPackKey, RunnerPackCacheEntry>& cache = RunnerPackCache();
+        RunnerPackCacheEntry& entry = cache[key];
+        entry.untilMs = now + kRunnerPackCacheMs;
+        entry.x = rx;
+        entry.y = ry;
+        entry.z = rz;
+        entry.read = read;
+        entry.packs = kept;
+        if (cache.size() > kRunnerPackCacheCap)
+            for (auto it = cache.begin(); it != cache.end();)
+                it = (it->first != key && it->second.untilMs <= now) ? cache.erase(it) : std::next(it);
+    }
+    out = std::move(kept);
     return read;
 }
 
