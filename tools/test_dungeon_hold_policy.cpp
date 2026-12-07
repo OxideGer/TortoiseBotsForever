@@ -1770,9 +1770,9 @@ static int FirstOrderTick(float yd, int ticks, long long dataAtTick60 = -1, floa
 
 static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
 {
-    CHECK(HoldReadRadius(ZfDaisHold()) == 30.0f && HoldSweeps(ZfDaisHold()));
+    CHECK(HoldReadRadius(ZfDaisHold()) == 50.0f && HoldSweeps(ZfDaisHold()));
     CHECK(HoldReadRadius(ArchaedasHold(14.0f)) == 14.0f && !HoldSweeps(ArchaedasHold(14.0f)));
-    CHECK(!HoldSweeps(ZfPyramidWaveHold(false)) && HoldReadRadius(ZfPyramidWaveHold(false)) == 30.0f);
+    CHECK(!HoldSweeps(ZfPyramidWaveHold(false)) && HoldReadRadius(ZfPyramidWaveHold(false)) == 30.0f); // radius 30 and no sweep: its own radius
     PlanStep narrowExact = ZfPyramidWaveHold(false);
     narrowExact.radius = 14.0f;
     CHECK(HoldReadRadius(narrowExact) == 14.0f);
@@ -1788,6 +1788,9 @@ static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
     CHECK(FirstOrderTick(25.0f, 239) == -1);
     int const last = FirstOrderTick(25.0f, 400);
     CHECK(last >= 238 && last <= 243);
+    // The read now reaches 50 yd (zf-10): a unit 45 yd off, on the ramp, is the same last resort.
+    int const ramp = FirstOrderTick(45.0f, 400);
+    CHECK(ramp >= 238 && ramp <= 243);
     // The same unit in the tank's shot from the spot (in sight, within the shot less the margin): a ranged `pullback` at 120 s,
     // the tank stays on the dais (the order is the pull, never a move). Out of sight, or beyond the shot: the last resort.
     std::string pullOrder;
@@ -1973,7 +1976,7 @@ static void TestHoldNoteNamesTheUnitsOffTheCircle()
     for (int i = 0; i < 12; ++i)
         Tick(r, f);
     CHECK(Has(r.note, "off the circle: 7787 at 25 0 -4 (25 yd from the spot)"));
-    CHECK(Has(r.note, "sweep waits 10 s"));
+    CHECK(Has(r.note, "sweep waits 10 s") && Has(r.note, "; data 5"));
     f.units.push_back(Unit(7788, 10.0f, 0, true)); // inside the circle: not listed
     Tick(r, f);
     CHECK(!Has(r.note, "7788 at"));

@@ -844,7 +844,9 @@ constexpr std::uint32_t kHoldIdlePullMs = 10000;  // an awake event unit that ha
 // is what the hold can see. A unit beyond the radius (a straggler, a unit that left the fight for home, units fighting the freed
 // crew 18-21 yd off the spot) is pulled only after the data has stood still for kHoldSweepMs (Run::holdSweepMs; it starts again
 // when the data rises), so the party is never walked down the ramp into a wave that is still coming (TBF #977).
-constexpr float kHoldReadYd = 30.0f;
+// The read reaches 50 yd (was 30; TBF #977 zf-10): the stuck wave units stand on the ramp at 28-30 yd and, in zf-10, a wave-2 straggler out of
+// every read held the data at 5 for ~3 min after "8 of 8 down, 0 awake" (the script waits for every unit of its wave, alive anywhere).
+constexpr float kHoldReadYd = 50.0f;
 constexpr std::uint32_t kHoldSweepMs = 120000;
 // The sweep reaches kHoldSweepReachYd beyond the radius (the landing in front of the dais), not the whole read: a unit farther out
 // is on the ramp or below it, and the tank sent there stands at the ramp head with the wave coming up (zf-6: the sweep pull took
@@ -24941,6 +24943,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     {
         // The awake units off the circle, where they stand (whole yards; at most three) and how long the sweep has waited, so a
         // hold that sits idle names what it waits for (zf-7: "0 of 4 down, 4 awake" for 400 s, the positions were not logged).
+        read += "; data " + std::to_string(f.eventData); // zf-10: the data the hold waits on was never in the log
         std::string off;
         std::size_t offCount = 0;
         for (const UnitFact& u : f.units)

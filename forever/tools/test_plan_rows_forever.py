@@ -990,6 +990,10 @@ def test_zulfarrak_stairs_event():
             wave = rows[key]
             if int(wave['timeout_s']) < 2 * sweep_s:
                 problems.append(f'leg {key[0]} seq {key[1]} times out after {wave["timeout_s"]} s, under twice the {sweep_s} s straggler sweep')
+            # zf-10: wave 1's and wave 2's stragglers each wait out a sweep (120 s, or 240 s for a walk) with the data flat; the row that
+            # waits for wave 3 must outlast both, with the fights between them (2026_12_08_00 raises it to 1200 s).
+            if key == (13, 0) and int(wave['timeout_s']) < 10 * sweep_s:
+                problems.append(f'leg 13 seq 0 times out after {wave["timeout_s"]} s, under ten times the {sweep_s} s sweep: two straggler sweeps and the waves do not fit')
             if not str(wave['entries']).strip():
                 problems.append(f'leg {key[0]} seq {key[1]} lists no wave units: the sweep needs the hold\'s entries')
     return problems
