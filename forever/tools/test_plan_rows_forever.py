@@ -1190,7 +1190,9 @@ DME_SEEN_YD = 55.0       # a stand-pull row's centre is at most this far from it
 DME_IN_SHOT_UNIT_YD = 25.0  # no unit that is not pulled earlier within this of the own lane's in-shot points
 # (row, guid) pairs exempt from the in-shot rule: the phase lasher 20300907 stands 17.3 yd from the turnaround (node 12) of
 # the formation 803009430, 44.7 yd from the tank; it cannot be pulled earlier (its stand -110 -200 is on that turnaround).
-DME_IN_SHOT_WAIVER = {((0, 25), 20300907)}
+# The camp 4290351/52/62 (camp B) stands 15.7 yd from the lane's in-shot stretch of the phase lasher + formation pull (0, 55)
+# from -60 -380: 28 yd from the tank and 17 yd from loop node 8, where the formation is pulled; it is pulled next from the same stand.
+DME_IN_SHOT_WAIVER = {((0, 25), 20300907), ((0, 55), 4290351), ((0, 55), 4290352), ((0, 55), 4290362)}
 
 
 def seg_dist(p, a, b):
@@ -1883,7 +1885,7 @@ DME_LIVE_GROUP_OWNER = {
     4290351: '54', 4290352: '54', 4290362: '54',
     4290610: '55', 4290611: '55', 4290612: '55',
     4290262: '56', 4290269: '56',
-    4290263: '57', 4290271: '57',
+    4290263: '28', 4290271: '28',
     4290613: '19', 4290615: '19', 4290617: '19', 4290618: '19', 4290619: '19',
     4290254: '40',
     4290266: '26', 4290273: '26',
@@ -1971,7 +1973,8 @@ def test_dire_maul_east_live_groups():
     owned none of these: camp 4290353/54/63 stood 5.6 yd from the -100 -352 stand, camp 4290351/52/62 13.6 yd from pull
     group 15, phase lasher 4290846 8.9 yd from the -55 -350 stand, the whip lashers 4290610-12 on the walk east, the
     satyr 4290254 12.4 yd from group 40, and the lower-floor satyrs around the leg 1 camps. The 12-08 migration adds
-    stand pulls 52-57 and puts the live members on groups 19, 40 and 26."""
+    stand pulls 52-56, merges the satyrs 4290263/271 into group 28, pulls the phase lasher with its tangler
+    formation (group 53) and puts the live members on groups 19, 40, 26 and 28."""
     path = os.path.join(ROOT, 'sql', 'world', DME_LIVE_GROUPS_FIX)
     if not os.path.exists(path):
         return [f'{DME_LIVE_GROUPS_FIX} is gone']
@@ -1982,12 +1985,12 @@ def test_dire_maul_east_live_groups():
     by_step = {}
     for u in units:
         by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
-    if len(steps) != 378:
-        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(steps)} step rows, want 378')
+    if len(steps) != 376:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(steps)} step rows, want 376')
     if len(units) != 304:
         errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(units)} unit rows, want 304')
-    if sum(1 for s in steps.values() if s['kind'] == 'pull') != 97:
-        errors.append(f'{DME_LIVE_GROUPS_FIX} has {sum(1 for s in steps.values() if s["kind"] == "pull")} pull rows, want 97')
+    if sum(1 for s in steps.values() if s['kind'] == 'pull') != 95:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {sum(1 for s in steps.values() if s["kind"] == "pull")} pull rows, want 95')
     spawns, paths_429 = P.read_spawns(429)
     errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
     errors += dme_named_guids_exist(path, T, spawns, paths_429)
@@ -2027,9 +2030,10 @@ def test_dire_maul_east_live_groups():
             errors.append(f'live-only guid {guid} ({by_guid[guid]["entry"]}) is not owned by pull group {group}: '
                           f'{sorted(owners.get(guid, ()))}')
 
-    # The six new stand pulls: flag 8192, a pull-stand move right before, own units inside the radius and 19-45 yd off.
-    for group in (52, 53, 54, 55, 56, 57):
-        rows = [(k, s) for k, s in steps.items() if s['kind'] == 'pull'
+    # The stand pulls: flag 8192, a pull-stand move right before, own units inside the radius and 19-45 yd off. Group 53's
+    # tangler formation stands on its own spawn (its loop passes the centre), like the opening's 803009440 pull.
+    for group in (52, 53, 54, 55, 56, 28):
+        rows = [(k, s) for k, s in steps.items() if s['kind'] == 'pull' and (group != 28 or k[0] == 1)
                 and re.match(rf'pull group {group}\b', str(s['comment']))]
         if len(rows) != 1:
             errors.append(f'pull group {group}: {len(rows)} rows, not one')
@@ -2045,6 +2049,10 @@ def test_dire_maul_east_live_groups():
         if not own:
             errors.append(f'pull group {group} has no unit rows')
             continue
+        if group == 53:
+            if sorted(int(u['entry']) for u in own) != [11462, 11462, 11464, 13196]:
+                errors.append('pull group 53 does not own the phase lasher and the tangler formation (13196, 11464, 11462 x2)')
+            own = [u for u in own if int(u['entry']) == 13196]
         nearest = min(math.dist(pos(stand), pos(u)) for u in own)
         if not 19.0 <= nearest <= 45.0:
             errors.append(f'pull group {group}: the stand is {nearest:.1f} yd from its nearest unit (want 19-45)')
@@ -2054,7 +2062,8 @@ def test_dire_maul_east_live_groups():
     # The three expanded rows take every live member, and their radius covers it.
     for leg, comment, radius, entries in ((0, 'pull group 19', 24.0, [13022] * 12),
                                           (0, 'pull group 40', 13.0, [11457, 13276, 11451, 11451]),
-                                          (1, 'pull group 26', 14.3, [11452, 11453, 11452, 11453, 11452, 11453])):
+                                          (1, 'pull group 26', 14.3, [11452, 11453, 11452, 11453, 11452, 11453]),
+                                          (1, 'pull group 28', 12.5, [11452, 11453, 13276, 11457, 11452, 11453])):
         row = next((s for k, s in steps.items() if k[0] == leg
                     and (str(s['comment']).startswith(comment + ';') or str(s['comment']) == comment)), None)
         if row is None:
