@@ -126,7 +126,7 @@ historical match/navmesh results do **not** certify the changed routes.
 | sunken_temple | `2026_12_03_95` | 8 | 4328 | 342 |
 | blackrock_depths | `2026_12_03_96` | 10 | 928 | 937 |
 | lower_blackrock_spire | `2026_12_03_97` | 8 | 438 | 358 |
-| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix | 7 | 876 | 374 |
+| maraudon_orange | `2026_12_03_98` + `2026_12_06_02` sludge fix + `2026_12_06_03` vines fix + `2026_12_06_04` larva patrol | 7 | 887 | 374 |
 
 Maraudon (orange)'s `2026_12_06_02` migration (issue #929, the 2026-12-06 level-46 runs: two wipes and a back-off pause at run
 steps 10 and 11, the run's step number being the 1-based index across the legs, so leg 0 seq 9 and 10) replaces leg 0's rows
@@ -201,7 +201,7 @@ join every fight the patroller joins (live runs 5 and 6: 2 x 11793 + 2 x 12220 a
 918 -256, 6.5 yd from the lap's node 5); its pull row finds the pack gone. Not live-proved: whether group 13 stays asleep; the whole stretch past step 22 needs a live check.
 
 Maraudon (orange)'s `2026_12_06_03` migration (issue #946, live run 8 of 2026-12-06) replaces the rows of legs 1 and 2 only
-(leg 1: 23 steps, 8 pulls; leg 2: 307 steps, 44 pulls; the plan carries a count header again: 876 steps, 130 pull groups, 374 unit
+(leg 1: 25 steps with its rests, 8 pulls; leg 2: 314 steps, 44 pulls; the plan carries a count header again: 885 steps, 130 pull groups, 374 unit
 rows). Constrictor Vines 12220 are rooted (their one spell, Entangling Roots 11922, hits a random hostile within 30 yd), so a vine
 pack is fought where it stands. Leg 1 wiped at run step 56 (leg 1 seq 6): the old `path` moves seq 6-11 walked through the middle
 of the room of groups 0-3 (three vines, the lasher, the two sisters, three vines) before any was pulled, nine elites in one fight.
@@ -232,6 +232,19 @@ than 8 yd above or below is another storey), up to the 218 yd hop of leg 2. The 
 vine and no stand on it keeps the living vines 25 yd off before group 3 dies: whether they join group 3 is the first live watch
 point; the three vines west of
 the junction (16.9 yd from the old point 906.9 -75.2, walked with no fight in live runs 1 and 8) are its one named exception.
+
+Live run 9 (2026-12-06, rows of `2026_12_06_03` at cc4ef5bbe): leg 1's room went one pack at a time with no death and leg 2's vine
+pulls up to the west ledge with none, but fight forward (after a won fight the run skips up to four plain moves to a pull within
+30 yd of the tank) left out the stand of the south vines after the west ledge fight (party minimum 12 %): the south vines were
+pulled from the ledge with an unrested party, two wipes and a back-off pause at step 91. Every pull stand of legs 1 and 2 that fight
+forward could leave out (the last pull 45 yd or less away, plain moves between) is now followed by a `rest` row with the full-rest flag
+(a rest row ends fight forward's run of moves; the party pulls at 95 %), and one comes between the junction vines and the west ledge
+pack: legs 1 and 2 are 25 and 314 steps. `2026_12_06_04` (leg 0 only) gives the Spewed Larva patroller 13533 (spawn 20054127, path
+800541270, 617 yd to the Noxxion room) a pull of its own after group 15 and a `wait_clear` at 917.64 -337.31 (radius 8, 510 s): it was a
+`patrol` row of the vines step, never held a pull, and in run 9 fled from two fights, killed the hunter at 927.7 -362.3 and joined
+three more (plan: 887 steps, 131 pull groups, 374 unit rows). The run-9 wipes at steps 11 and 16 are leg 0's #929 rows: step 11's fight
+held four sludges (groups 6 and 11, 12.9 yd apart; run 8 drew two), step 16's six vines (the west three and group 10's, where the hunter
+and the rogue died); the aborted first attempt had fought there minutes before, and run 8 passed both.
 
 Dire Maul East's `2026_12_06_00` migration is rows-only (the `2026_12_03_92` bytes stay): the spawn-point group is
 pulled in parts from the start stand, the treant/crusher and satyr packs get a stand out of the next live pack's reach,
