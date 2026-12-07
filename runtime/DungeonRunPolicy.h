@@ -845,6 +845,11 @@ constexpr std::uint32_t kHoldIdlePullMs = 10000;  // an awake event unit that ha
 // when the data rises), so the party is never walked down the ramp into a wave that is still coming (TBF #977).
 constexpr float kHoldReadYd = 30.0f;
 constexpr std::uint32_t kHoldSweepMs = 120000;
+// The sweep reaches kHoldSweepReachYd beyond the radius (the landing in front of the dais), not the whole read: a unit farther out
+// is on the ramp or below it, and the tank sent there stands at the ramp head with the wave coming up (zf-6: the sweep pull took
+// the tank 23 yd off the dais and the party died there). The sweep clock also starts again with every fight (Run::holdSweepMs):
+// a wave still being fought is no straggler.
+constexpr float kHoldSweepReachYd = 8.0f;
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
@@ -23979,6 +23984,12 @@ inline bool HoldUnitInside(const ai::PlanStep& s, const UnitFact& u)
     return ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius;
 }
 
+// A unit the sweep may pull: inside the radius and the sweep reach (kHoldSweepReachYd).
+inline bool HoldUnitInSweepReach(const ai::PlanStep& s, const UnitFact& u)
+{
+    return ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kHoldSweepReachYd;
+}
+
 // The places of the party on a hold spot (kHoldBehindYd): every living ranged
 // bot (a healer too) but the lead bot, in a row kHoldBehindYd behind the spot
 // on the side away from the event's mobs (the middle of its named mobs, the
@@ -24406,7 +24417,13 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             idle = StepUnit(f, near->guid);
         else if (r.holdSweepMs >= kHoldSweepMs)
         {
-            idle = PickPull(r, f.units, 0);
+            std::vector<UnitFact> reach;
+            for (const UnitFact& u : f.units)
+                if (HoldUnitInSweepReach(s, u))
+                    reach.push_back(u);
+            const UnitFact* const swept = PickPull(r, reach, 0);
+            if (swept)
+                idle = StepUnit(f, swept->guid);
             hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
         }
     }
@@ -32506,6 +32523,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (s->kind == PlanStepKind::Hold && holdRead && !(s->flags & ai::kPlanFlagDoneObject) &&
             (!(s->flags & ai::kPlanFlagDoneData) || f.seen))
             r.eventOn = true;
+        if (s->kind == PlanStepKind::Hold && HoldSweeps(*s))
+            r.holdSweepMs = 0; // a wave being fought is no straggler: the sweep's 120 s start again (kHoldSweepReachYd)
         if (s->kind == PlanStepKind::Hold && r.eventOn && f.holdUnitsRead)
         {
             CountEvent(r, f, *s);
@@ -33087,7 +33106,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         order = "rest";
         return order;
     }
-    if (r.phase == Phase::Begin && !wipeReturnComing &&
+    // A hold's rest after a fight is taken on the spot, never where the fight left the party (zf-6: the tank rested at the
+    // ramp head, 23 yd off the dais, and the next wave found the party there). Off the spot the rest stays owed and HoldStep
+    // walks the party back; on the spot again (phase Hold, no fight) the owed rest starts.
+    bool const holdRestAway = s->kind == PlanStepKind::Hold && r.holdArrived && r.restDue && !r.holdUnstayed && f.seen &&
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > kHoldReturnYd;
+    bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && r.phase == Phase::Hold && r.holdArrived && r.restDue &&
+        !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;
+    if ((r.phase == Phase::Begin || holdRestOnSpot) && !holdRestAway && !wipeReturnComing &&
         (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;

@@ -1771,10 +1771,12 @@ static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
     // A unit inside the radius: pulled after the idle 10 s.
     int const near = FirstOrderTick(10.0f, 40);
     CHECK(near >= 8 && near <= 14);
-    // A straggler at 25 yd with the data flat: nothing for 119 s, the pull at 120 s.
-    CHECK(FirstOrderTick(25.0f, 119) == -1);
-    int const far = FirstOrderTick(25.0f, 200);
+    // A straggler 20 yd off (the landing, inside the sweep reach of radius + 8) with the data flat: nothing for 119 s, the pull at 120 s.
+    CHECK(FirstOrderTick(20.0f, 119) == -1);
+    int const far = FirstOrderTick(20.0f, 200);
     CHECK(far >= 118 && far <= 123);
+    // One 25 yd off (the ramp, beyond the reach) is never swept: the tank is not sent down the ramp into the wave (zf-6).
+    CHECK(FirstOrderTick(25.0f, 400) == -1);
     // The same unit while the data rises every minute: the sweep clock starts again, nothing is pulled in 179 s.
     DungeonPlan plan;
     plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
@@ -1782,8 +1784,8 @@ static void TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill()
     Facts f = Party();
     f.leadIsTank = true;
     f.leadStaying = true;
-    f.units = {Unit(7787, 25.0f, 0, true)};
-    f.units[0].distLead = 25.0f;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    f.units[0].distLead = 20.0f;
     for (int i = 0; i < 179; ++i)
     {
         f.eventData = 4 + (i / 60); // 4, 5, 6 (7 would end the hold)
@@ -1830,6 +1832,73 @@ static void TestHoldGuardsAUnitOnTheCrewBeyondTheRadius()
     CHECK(k.phase == Phase::Hold && HoldGuardTarget(k, g) == nullptr);
 }
 
+// zf-6 (e066e29bf): the sweep fired in the middle of a wave, the tank chased the unit to the ramp head 23 yd off the dais,
+// and the post-fight rest was taken there: the next wave found the party off the dais and wiped it. Now (a) a fight starts
+// the sweep clock again, (b) after a fight that left the lead off the spot the hold walks back first and the rest is taken
+// on the spot.
+static void TestHoldSweepWaitsForCalmAfterAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    int first = -1;
+    for (int i = 0; i < 400 && first < 0; ++i)
+    {
+        f.anyInCombat = i >= 100 && i < 110; // a fight at 100-109
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            first = i;
+    }
+    // 120 s of calm after the fight, not after the hold's start (which would be tick ~120).
+    CHECK(first >= 228 && first <= 235);
+}
+
+static void TestHoldWalksBackBeforeRestingAfterAFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    // The fight took the lead 23 yd off the spot; the party is hurt (the rest is wanted).
+    f.anyInCombat = true;
+    f.leadX = 23.0f;
+    f.units[0].engaged = true;
+    f.units[0].distLead = 3.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.units.clear();
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    std::string const back = Tick(r, f);
+    CHECK(back.compare(0, 5, "move ") == 0); // the walk to the spot, not "rest" at 23 yd
+    CHECK(r.phase != Phase::Rest && Has(r.note, "back to the hold spot"));
+    for (int i = 0; i < 10; ++i)
+        CHECK(Tick(r, f) != "rest");
+    // Back on the spot: the owed rest starts there.
+    f.leadX = 0.0f;
+    bool rested = false;
+    for (int i = 0; i < 6 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -1873,6 +1942,8 @@ int main()
     TestPausedHoldDoneLeavesADoorHold();
     TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill();
     TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
+    TestHoldSweepWaitsForCalmAfterAFight();
+    TestHoldWalksBackBeforeRestingAfterAFight();
     std::cout << "test_dungeon_hold_policy: ok\n";
     return 0;
 }
