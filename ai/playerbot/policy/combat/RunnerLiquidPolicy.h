@@ -21,6 +21,27 @@ namespace ai
     // How long a runner the chase gave up on is passed over (the "unreachable targets" window the reach action uses).
     constexpr std::uint32_t kRunnerLiquidIgnoreMs = 60000;
 
+    // How far past the runner the line is read: the chase is only checked when the reach action runs, and the core's chase generator
+    // follows a moving target between two checks, so a runner on dry ground at the shore that crosses into the pool during that wait
+    // would carry the bot in with it. The runner flees away from the bot: the line goes on this far in the same direction.
+    constexpr float kRunnerLiquidLookAheadYd = 4.0f;
+
+    // The end of the line to read for a runner at (bx, by) chased from (ax, ay): the runner's own spot moved on, away from the bot,
+    // by `lookAheadYd` (the horizontal direction; a bot on top of the runner reads the runner's spot).
+    inline void RunnerLookAheadPoint(float ax, float ay, float bx, float by, float lookAheadYd, float& ex, float& ey)
+    {
+        float const dx = bx - ax, dy = by - ay;
+        float const length = std::sqrt(dx * dx + dy * dy);
+        if (length < 0.01f)
+        {
+            ex = bx;
+            ey = by;
+            return;
+        }
+        ex = bx + dx / length * lookAheadYd;
+        ey = by + dy / length * lookAheadYd;
+    }
+
     // Whether the way from a to b enters or ends in a damaging liquid. A bot that already stands in it may walk out of it: damaging
     // samples as ONE contiguous prefix from the start are allowed; a damaging sample after a dry one, or a damaging end, is the
     // refusal. `damagingAt(x, y, z)` answers the run liquid rule at a point.

@@ -3297,6 +3297,7 @@ struct Run
     std::uint64_t liquidExitBlockedMs = 0;
     std::uint32_t liquidExitSends = 0;
     std::uint32_t liquidExitTotalMs = 0;
+    std::uint32_t liquidExitSkip = 0;   // dry points a refused walk passed over: the next walk goes to the next candidate
     // The dead lead's recovery (#904): its clock since the death, the corpse walk under way for each living member
     // (the leash's progress rule: a walk carrying its member is left alone), the once-per-death event, and the pause
     // latch. corpseWalksRest: a member whose corpse walk the host refused rests until then. corpseWayPacks: the
@@ -10376,6 +10377,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     {
         r.liquidExitBlockedMs = r.runMs ? r.runMs : 1;
         r.liquidExitOrder.clear();
+        ++r.liquidExitSkip; // the next walk goes to another dry point
         r.note = "leaving a damaging liquid: " + order + " was refused (" + answer + "): tried again shortly";
         return;
     }
@@ -30503,17 +30505,22 @@ constexpr float kLiquidExitLastDryMaxYd = 40.0f;        // a last dry point fart
 constexpr float kLiquidExitSearchUpYd = 5.0f;           // the ring search reads the floor from this far above the lead bot's height ...
 constexpr float kLiquidExitSearchBandYd = 8.0f;         // ... and takes a floor within this of it
 
-// The nearest dry point to leave the liquid by: the last dry point the lead bot stood on (not stale), else the nearest dry floor
-// point on rings around it. False: none found (the old rules go on).
-inline bool LiquidExitPoint(const Run& r, const Facts& f, float& x, float& y, float& z)
+// The dry points to leave the liquid by, nearest first: the last dry point the lead bot stood on (not stale), then the dry floor
+// points on rings around it. `skip` passes over that many (the walks the host refused: a point across a wall or on a ledge is not
+// tried again). False: no such candidate (the old rules go on).
+inline bool LiquidExitPoint(const Run& r, const Facts& f, std::uint32_t skip, float& x, float& y, float& z)
 {
+    std::uint32_t seen = 0;
     if (r.lastDryValid && ai::PlanDistance(r.lastDryX, r.lastDryY, r.lastDryZ, f.leadX, f.leadY, f.leadZ) <= kLiquidExitLastDryMaxYd &&
         !PointInLiquid(&f, r.lastDryX, r.lastDryY, r.lastDryZ))
     {
-        x = r.lastDryX;
-        y = r.lastDryY;
-        z = r.lastDryZ;
-        return true;
+        if (seen++ == skip)
+        {
+            x = r.lastDryX;
+            y = r.lastDryY;
+            z = r.lastDryZ;
+            return true;
+        }
     }
     if (!f.pointFloorZ)
         return false;
@@ -30529,10 +30536,13 @@ inline bool LiquidExitPoint(const Run& r, const Facts& f, float& x, float& y, fl
                 continue;
             if (PointInLiquid(&f, px, py, h) || PointInLiquid(&f, px, py, h + kSkipFloorAboveYd))
                 continue;
-            x = px;
-            y = py;
-            z = h;
-            return true;
+            if (seen++ == skip)
+            {
+                x = px;
+                y = py;
+                z = h;
+                return true;
+            }
         }
     return false;
 }
@@ -30568,6 +30578,7 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
             r.liquidExitSends = 0;
             r.liquidExitTotalMs = 0;
             r.liquidExitBlockedMs = 0;
+            r.liquidExitSkip = 0;
         }
         return false;
     }
@@ -30587,7 +30598,7 @@ inline bool LiquidExitTick(Run& r, const Facts& f, std::uint32_t dt, std::string
     float x = 0.0f, y = 0.0f, z = 0.0f;
     if (leadWet)
     {
-        if (!LiquidExitPoint(r, f, x, y, z))
+        if (!LiquidExitPoint(r, f, r.liquidExitSkip, x, y, z))
         {
             r.note = "the lead bot stands in a damaging liquid and no dry point is known near it: the step's own rules go on";
             return false;

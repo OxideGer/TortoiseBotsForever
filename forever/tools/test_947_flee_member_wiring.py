@@ -79,7 +79,9 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertLess(veto, REACH.index("const float preferredDist = RangedApproachStopDistance(range);"))
         damaging = body(MOVEMENT, "static bool RunDamagingLiquidAt(", "\n}\n")
         self.assertIn("!RunSwimWaterAt(terrain, x, y, z)", damaging)       # the run's swim rule: damageSpell / magma / dark water
-        self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n"))
+        chase = body(MOVEMENT, "bool ai::ChaseEntersDamagingLiquid(", "\n}\n")
+        self.assertIn("RunDamagingLiquidAt(terrain, x, y, z)", chase)
+        self.assertIn("ai::RunnerLookAheadPoint(", chase)                   # the line goes on past the runner
 
     def test_a_wet_start_is_no_liquid_refusal_for_a_run_move(self):
         # mara-10: the lead stood in the pool, so "crosses or ends in liquid" refused every move out of it. The wade rule allows the
@@ -88,6 +90,8 @@ class Flee947WiringTest(unittest.TestCase):
         self.assertIn("prefix.Sample(way, px, py, pz);", LIQUID_H)
         self.assertIn("return out.prefix.Refused();", LIQUID_CPP)
         self.assertIn("check.wadeTrace.prefix.Refused()", RUN_ORDERS)
+        self.assertIn("check.swimTrace.startPrefixOk = true;", RUN_ORDERS)      # the swim mode reads the same way out
+        self.assertIn("swimTrace.startPrefixOk = true;", RUN_ORDERS[RUN_ORDERS.index("liquid::SwimState swimTrace;\n        swimTrace") :])
         self.assertNotIn("check.wadeTrace.refused", RUN_ORDERS)
 
     def test_the_run_leads_a_party_out_of_a_damaging_liquid_first(self):

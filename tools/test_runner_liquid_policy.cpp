@@ -38,6 +38,18 @@ int main()
     CHECK(!ShouldNotChaseRunnerIntoLiquid(false, true));
     std::cout << "  [PASS] only a runner is not chased\n";
 
+    // The line goes on past the runner: one on dry ground 2 yd short of the pool, fleeing towards it, is not chased.
+    {
+        float ex = 0, ey = 0;
+        ai::RunnerLookAheadPoint(0, 0, 8, 0, ai::kRunnerLiquidLookAheadYd, ex, ey);
+        CHECK(ex == 12.0f && ey == 0.0f);
+        CHECK(!ChaseEntersDamagingLiquid(0, 0, 0, 8, 0, 0, Pool));                 // the runner's own spot is dry ...
+        CHECK(ChaseEntersDamagingLiquid(0, 0, 0, ex, ey, 0, Pool));                // ... the look-ahead end is in the pool
+        ai::RunnerLookAheadPoint(5, 5, 5, 5, ai::kRunnerLiquidLookAheadYd, ex, ey);
+        CHECK(ex == 5.0f && ey == 5.0f);                                           // on top of it: its own spot
+        std::cout << "  [PASS] the line reads past the runner\n";
+    }
+
     // Degenerate line: one point.
     CHECK(ChaseEntersDamagingLiquid(20, 0, 0, 20, 0, 0, Pool));
     CHECK(!ChaseEntersDamagingLiquid(0, 0, 0, 0, 0, 0, Pool));

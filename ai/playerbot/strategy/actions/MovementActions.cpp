@@ -249,8 +249,12 @@ bool ai::ChaseEntersDamagingLiquid(Player* bot, Unit* target)
     TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
     if (!terrain)
         return false;
+    // The line goes on past the runner (kRunnerLiquidLookAheadYd): it may cross into the liquid before the next reach check.
+    float endX = target->GetPositionX(), endY = target->GetPositionY();
+    ai::RunnerLookAheadPoint(bot->GetPositionX(), bot->GetPositionY(), target->GetPositionX(), target->GetPositionY(),
+        ai::kRunnerLiquidLookAheadYd, endX, endY);
     return ai::ChaseEntersDamagingLiquid(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-        target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+        endX, endY, target->GetPositionZ(),
         [terrain](float x, float y, float z) { return RunDamagingLiquidAt(terrain, x, y, z); });
 }
 

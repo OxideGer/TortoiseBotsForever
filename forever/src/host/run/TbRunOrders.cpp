@@ -335,6 +335,9 @@ MoveCheck CheckLeadMove(Player* mover, MovePoint point, bool fromRun, bool gathe
         if (keepWay)
             check.way.assign(way.begin(), way.end());
         auto const wet = [map](float x, float y, float z) { return liquid::PointRefusedOnMap(map, x, y, z); };
+        // A run move of a bot standing in a damaging liquid may start there: the refused samples are the way out, as the
+        // wade rule below reads them (#947, mara-10).
+        check.swimTrace.startPrefixOk = true;
         if (swim)
         {
             // A swim move (SwimOrder): water and ocean pass at any depth (the destination included), the route is refused by
@@ -685,6 +688,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         // With the swim mode on the run's own direct step swims the line instead (the swim rule: water at any depth, the end too;
         // magma, dark water, a damaging liquid and a wet stretch over 80 yd still refuse).
         liquid::SwimState swimTrace;
+        swimTrace.startPrefixOk = true;     // a direct step of a bot standing in a damaging liquid starts there (#947): the way out
         bool const wetLine = swim
             ? liquid::SegmentSwimRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground, &swimTrace)
             : wade ? liquid::SegmentWadeRefusedOnMap(lead->GetMap(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.x, p.y, ground)

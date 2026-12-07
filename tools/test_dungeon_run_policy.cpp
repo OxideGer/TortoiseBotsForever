@@ -53538,18 +53538,21 @@ static void TestLiquidExitRefusalRestsAndIsBounded()
     for (std::uint32_t ms = 0; ms + kTickMs < kLiquidExitRefusedMs; ms += kTickMs)
         CHECK(Tick(r, f).empty());                     // the refused walk rests
     std::uint32_t sends = 1;
+    std::vector<std::string> targets = {out};
     bool stepMoved = false;
     for (std::uint32_t ms = 0; ms < 120000; ms += kTickMs)
     {
         std::string const o = Tick(r, f);
-        if (o == "move 5.0 0.0 0.0")
+        if (o.compare(0, 5, "move ") == 0 && o != "move 50.0 0.0 0.0")
         {
             ++sends;
+            targets.push_back(o);
             OrderRefused(r, o, "unreachable: no path", &f);
         }
         stepMoved = stepMoved || o == "move 50.0 0.0 0.0";
     }
     CHECK(sends >= 2 && sends <= kLiquidExitSends);    // retried, then the step's own rules go on (no endless loop)
+    CHECK(targets.size() >= 2 && targets[0] != targets[1]);  // a refused point is not tried again: the next walk goes to another
     CHECK(stepMoved);
 }
 

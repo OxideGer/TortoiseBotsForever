@@ -225,6 +225,34 @@ struct SwimState
     std::uint32_t samples = 0;
     // A run move to a wet point follows the plan's own route, bounded by the order's distance cap, so its swim part sets 0.
     float capYd = kSwimMaxLineYd;
+    // #947 (mara-10): a run MOVE of a bot that stands in a damaging liquid (the lead chased a fleeing unit into it) may start there:
+    // the refused samples are the way out as ONE contiguous prefix from the origin (like WadePrefix), the route must then leave it
+    // and stay out, and a route that never leaves it refuses at Finish(). Off (the default): every refused sample refuses, as a
+    // stand's route does.
+    bool startPrefixOk = false;
+    bool seenOk = false;                // a sample that is not refused came
+    bool pendingStart = false;          // refused samples seen from the origin on, held until the route leaves them
+    float pendX = 0.0f, pendY = 0.0f, pendZ = 0.0f;
+    bool AbsorbStartRefusal(float x, float y, float z)
+    {
+        if (!startPrefixOk || seenOk)
+            return false;
+        if (!pendingStart)
+        {
+            pendingStart = true;
+            pendX = x;
+            pendY = y;
+            pendZ = z;
+        }
+        return true;
+    }
+    // The route's end: a start prefix that never left the liquid is the refusal.
+    bool Finish()
+    {
+        if (pendingStart && !seenOk)
+            RefuseAt(pendX, pendY, pendZ);
+        return refused;
+    }
     void RefuseAt(float x, float y, float z)
     {
         if (!decided)
@@ -242,9 +270,15 @@ struct SwimState
         ++samples;
         if (way == SwimWay::Refused)
         {
+            if (AbsorbStartRefusal(x, y, z))
+            {
+                wetYd = 0.0f;
+                return;
+            }
             RefuseAt(x, y, z);
             return;
         }
+        seenOk = true;
         if (way == SwimWay::Dry)
         {
             wetYd = 0.0f;
@@ -257,15 +291,13 @@ struct SwimState
     }
 };
 
-// A straight line a -> b, sampled like SegmentRefused (every <= kSegmentSampleYd, both ends, in order).
+// A straight line a -> b, sampled like SegmentRefused (every <= kSegmentSampleYd, both ends, in order), into `s`.
 template <class Read>
-inline bool SegmentSwimRefused(float ax, float ay, float az, float bx, float by, float bz, Read&& read, SwimState* state = nullptr)
+inline void SegmentSwimSamples(SwimState& s, float ax, float ay, float az, float bx, float by, float bz, Read&& read)
 {
     float const dx = bx - ax, dy = by - ay, dz = bz - az;
     float const length = std::sqrt(dx * dx + dy * dy + dz * dz);
     std::size_t const steps = length > kSegmentSampleYd ? static_cast<std::size_t>(std::ceil(length / kSegmentSampleYd)) : 1;
-    SwimState local;
-    SwimState& s = state ? *state : local;
     float prevX = ax, prevY = ay, prevZ = az;
     for (std::size_t i = 0; i <= steps; ++i)
     {
@@ -278,7 +310,15 @@ inline bool SegmentSwimRefused(float ax, float ay, float az, float bx, float by,
         prevY = py;
         prevZ = pz;
     }
-    return s.refused;
+}
+
+template <class Read>
+inline bool SegmentSwimRefused(float ax, float ay, float az, float bx, float by, float bz, Read&& read, SwimState* state = nullptr)
+{
+    SwimState local;
+    SwimState& s = state ? *state : local;
+    SegmentSwimSamples(s, ax, ay, az, bx, by, bz, read);
+    return s.Finish();
 }
 
 // A swim path p[0..n) walked in order (vertices and legs), sampled into one state so a wet stretch that spans vertices is
@@ -293,8 +333,8 @@ inline bool PathSwimRefused(Points const& p, std::size_t n, Read&& read, SwimSta
     if (n == 1)
         s.Sample(read(p[0].x, p[0].y, p[0].z), 0.0f, p[0].x, p[0].y, p[0].z);
     for (std::size_t i = 1; i < n; ++i)
-        SegmentSwimRefused(p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read, &s);
-    return s.refused;
+        SegmentSwimSamples(s, p[i - 1].x, p[i - 1].y, p[i - 1].z, p[i].x, p[i].y, p[i].z, read);
+    return s.Finish();
 }
 
 // Deep water at a point: a liquid SwimWaterOf (water, ocean, a slime without a damage spell, or no type flag when the core
@@ -344,6 +384,8 @@ inline bool RunMoveToWetRefused(Points const& p, std::size_t n, WadeRead&& wadeA
         {
             if (wet == SwimWay::Refused || wadeAt(x, y, z) == WadeWay::Refused)
             {
+                if (s.AbsorbStartRefusal(x, y, z))
+                    return false;               // a start in a damaging liquid: the way out (SwimState::startPrefixOk)
                 s.RefuseAt(x, y, z);
                 if (part)
                     *part = RunWetPart::Land;
@@ -365,7 +407,11 @@ inline bool RunMoveToWetRefused(Points const& p, std::size_t n, WadeRead&& wadeA
         return false;
     };
     if (n == 1)
-        return sample(p[0].x, p[0].y, p[0].z, 0.0f);
+    {
+        if (sample(p[0].x, p[0].y, p[0].z, 0.0f))
+            return true;
+        return s.Finish();
+    }
     for (std::size_t i = 1; i < n; ++i)
     {
         float const ax = p[i - 1].x, ay = p[i - 1].y, az = p[i - 1].z;
@@ -381,7 +427,7 @@ inline bool RunMoveToWetRefused(Points const& p, std::size_t n, WadeRead&& wadeA
                 return true;
         }
     }
-    return s.refused;
+    return s.Finish();
 }
 
 // The same rule over one straight line (no path points): the caller's start to the wet destination.

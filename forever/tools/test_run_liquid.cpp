@@ -190,6 +190,45 @@ int main()
         CHECK(wx >= 10.0f && wx <= 11.6f);                                        // the first refused sample after the dry ones
     }
 
+    {
+        // The swim mode reads the same way out (SwimState::startPrefixOk, set for a run's own move): a start in a damaging liquid
+        // that the route leaves is walked; one that never leaves it, goes deeper in after leaving, or ends in it refuses; a stand's
+        // route (the flag off) keeps the every-sample rule.
+        auto swimRead = [](float x, float, float) { return x >= 10.0f && x <= 30.0f ? L::SwimWay::Refused : L::SwimWay::Dry; };
+        std::vector<P> out = { {20, 0, 0}, {40, 0, 0} };
+        L::SwimState on;
+        on.startPrefixOk = true;
+        CHECK(!L::PathSwimRefused(out, out.size(), swimRead, &on));
+        L::SwimState seg;
+        seg.startPrefixOk = true;
+        CHECK(!L::SegmentSwimRefused(20, 0, 0, 40, 0, 0, swimRead, &seg));
+        L::SwimState off;
+        CHECK(L::PathSwimRefused(out, out.size(), swimRead, &off));                   // a stand's route: refused as before
+        L::SwimState deeper;
+        deeper.startPrefixOk = true;
+        std::vector<P> in = { {20, 0, 0}, {25, 0, 0} };
+        CHECK(L::PathSwimRefused(in, in.size(), swimRead, &deeper) && deeper.decided);  // the whole route in the liquid: refused
+        L::SwimState back;
+        back.startPrefixOk = true;
+        std::vector<P> outIn = { {20, 0, 0}, {40, 0, 0}, {20, 0, 0} };
+        CHECK(L::PathSwimRefused(outIn, outIn.size(), swimRead, &back));                // out and back in: refused
+        L::SwimState across;
+        across.startPrefixOk = true;
+        std::vector<P> acr = { {0, 0, 0}, {40, 0, 0} };
+        CHECK(L::PathSwimRefused(acr, acr.size(), swimRead, &across));                  // a dry start across it: refused
+        // The wet-target move (RunMoveToWetRefused): a start in the damaging liquid walks out to water.
+        auto wadeRead = [](float x, float, float) { return x >= 10.0f && x <= 30.0f ? L::WadeWay::Refused : L::WadeWay::Dry; };
+        auto swimOrWater = [](float x, float, float) {
+            return x >= 10.0f && x <= 30.0f ? L::SwimWay::Refused : x >= 60.0f ? L::SwimWay::Swim : L::SwimWay::Dry;
+        };
+        std::vector<P> toWater = { {20, 0, 0}, {40, 0, 0}, {70, 0, 0} };
+        L::SwimState wet;
+        wet.startPrefixOk = true;
+        CHECK(!L::RunMoveToWetRefused(toWater, toWater.size(), wadeRead, swimOrWater, &wet));
+        L::SwimState wetOff;
+        CHECK(L::RunMoveToWetRefused(toWater, toWater.size(), wadeRead, swimOrWater, &wetOff));
+    }
+
     // ---- the run's own move: the permission (DR::MoveMayWade: the origin flag and a live plan step), then the wade rule ----
     // Live run 4, step 60 of leg 6: the run's move to -30.3 133.5 was refused over a 0.2 yd cell at -28.5 135.4, on a
     // leg whose rows carry no wet bit, with the lead dry at -8.7 157.1. Live run 3: the run's cross-leg regroup at
