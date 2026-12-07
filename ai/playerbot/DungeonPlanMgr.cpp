@@ -27,7 +27,7 @@ DungeonPlanTable& ai::GetDungeonPlans()
 
 bool ai::DungeonRunSwimOn(std::uint32_t mapId)
 {
-    return sPlayerbotAIConfig.dungeonRunSwim || GetDungeonPlans().MapHasSwimRows(mapId);
+    return sPlayerbotAIConfig.dungeonRunSwim || SwimPlanMapNoted(mapId) || GetDungeonPlans().MapHasSwimRows(mapId);
 }
 
 namespace

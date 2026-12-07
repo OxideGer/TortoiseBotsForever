@@ -61,7 +61,8 @@ class SwimModeMapWiring(unittest.TestCase):
         self.assertIn("swimMaps_.insert(entry.second.map);", body)
         self.assertIn("return Sealed() && swimMaps_.count(map) != 0;", body)
         mgr = read("ai/playerbot/DungeonPlanMgr.cpp")
-        self.assertIn("sPlayerbotAIConfig.dungeonRunSwim || GetDungeonPlans().MapHasSwimRows(mapId)", mgr)
+        self.assertIn("sPlayerbotAIConfig.dungeonRunSwim || SwimPlanMapNoted(mapId) || GetDungeonPlans().MapHasSwimRows(mapId)", mgr)
+        self.assertIn("NoteSwimPlanMap(entry.second.map);", body)
 
     def test_the_breath_watch_and_route_lowering_use_the_mode(self):
         for rel in ("ai/playerbot/WorldPosition.cpp", "ai/playerbot/strategy/actions/MovementActions.cpp",
