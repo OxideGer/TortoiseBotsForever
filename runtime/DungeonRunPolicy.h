@@ -60,6 +60,7 @@
 #include "../ai/playerbot/PullAggroEstimatePolicy.h"
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../ai/playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "../ai/playerbot/policy/combat/StandPullLeashPolicy.h"
 #include "../ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h"
 #include "../ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h"
 #include "../ai/playerbot/policy/dungeon/ReturnHoldPolicy.h"
@@ -971,7 +972,8 @@ constexpr std::uint32_t kGuardWaitMs = 4000;      // ... once mobs were hitting 
 constexpr std::uint32_t kGuardHealerWaitMs = 0;   // ... a mob hitting a healer at once: at pull 100 two Maulers
                                                   // took the healer from 73 % to dead in 4 s
 constexpr std::uint32_t kGuardRepeatMs = 2000;    // a further pick-up no sooner than this after the last one
-constexpr std::uint32_t kGuardOrdersPerFight = 3; // pick-up orders one fight may send (per budget: see below)
+constexpr std::uint32_t kGuardOrdersPerFight = 3; // engage orders a hold may send per budget (refilled on each event-down); outside a hold, the pick-up orders
+constexpr std::uint32_t kGuardPicksPerFight = 3;  // a hold's pick-up orders one fight may send (guardPicks: never refilled by an event unit's death)
 constexpr std::uint32_t kRaidAssistWaitMs = 8000; // a main tank on stay with no mob of its own
                                                   // helps on an off-tank's mob after this (the off-tank takes it first)
 // ... and in a raid's walk (#1368): the main tank parks at the walk's end and a pack that breaks out behind it is out of
@@ -2769,7 +2771,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3100,12 +3102,18 @@ struct Run
         std::vector<Unit> units;      // at most kFightShapeUnits, first engaged first
         std::uint32_t minHpPct = 100; // the party's lowest over the fight
         std::uint32_t kills = 0;      // the fight's engaged units the game proves dead for this step
+        // The guids in `kills`: a unit's death counts once whichever list proves it (the engaged watch, the glue's lookup of the
+        // shape's units, or the step's fight record), and a second Dead read of the same guid counts nothing (#961 r2, dme-10b).
+        std::set<std::uint64_t> killed;
         // The step's own fight record at the fight's end (FightRecordEndText): each unit's lookup state and whether it
         // holds the row. Empty: no record on this step.
         std::string record;
     };
     FightShape fightShape;
     bool fightShapeReady = false;
+    // The step's fight record units alive when this fight opened (set at the open from the record's read): a record unit
+    // dead before the fight is no kill of it. Reset with the shape; a step change inside the fight keeps it (keptShape).
+    std::unordered_set<std::uint64_t> fightAliveAtStart;
     // Where this step's fight started: the lead bot's spot at the step's first fight tick (a run's fight begins at the
     // tank's pickup stand), kept for the whole step. A runner chase that re-enters combat must not re-anchor there:
     // that would walk the party pack by pack into the helper pack it runs to. A unit of the step that runs at low
@@ -3198,6 +3206,25 @@ struct Run
     // out of the tank's shot when first seen): never waited for nor picked by PatrolStandPullGate again this step, left
     // to the plain pull (ResetStep clears it).
     std::unordered_set<std::uint64_t> standPullStatic;
+    // #945, a stand-pull pull row (StandPullPullRow): the members held at the stand. standHoldGatherMs: how long the
+    // row's pull has waited for a member out of the stand (StandPullMembersOut, kStandPullGatherMs at most a step);
+    // standHoldWalks: the runMs each member's walk back to the stand went out (one fresh walk per kRunWalkStallMs).
+    // The leash (StandLeashFor): armed when the row's pullback goes out with the lead bot at the stand, for that one
+    // fight (StandLeashTick): standLeashFought once the party is in it, standLeashFightMs its time, standLeashWaitMs the
+    // time before it starts (kPullNoFightMs at most). ResetStep clears all of it.
+    std::uint32_t standHoldGatherMs = 0;
+    std::unordered_map<std::string, std::uint64_t> standHoldWalks;
+    bool standLeashOn = false;
+    std::size_t standLeashStep = static_cast<std::size_t>(-1);
+    float standLeashX = 0.0f, standLeashY = 0.0f, standLeashZ = 0.0f;
+    std::uint32_t standLeashFightMs = 0;
+    bool standLeashFought = false;
+    std::uint32_t standLeashWaitMs = 0;
+    std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp
+    bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
+    std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
+    bool standLeashHpKnown = false;
+    std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
     // A stand-pull pull row's own formations (ScopeStandPullFacts), kept for the step once seen: a formation whose
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
@@ -3353,6 +3380,12 @@ struct Run
     std::vector<std::string> lootTried;
     std::string lootRefusal;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
+    // loot (#940): the step whose loot order a fight cut (its answer was in-combat:), or -1. A chest the order opened can
+    // start the fight (a grave releasing its dead): the order then goes out again after the fight onto a chest that is open
+    // already. Any "already open" answer of a step with no item is done (LootAlreadyOpenIsDone); this only picks the note
+    // (LootAlreadyOpenNote). Run-wide and keyed to the step, so a wipe, a regroup or a Resume between the cut and the
+    // resend (all of which ResetStep) keeps it.
+    std::size_t lootFightCutStep = static_cast<std::size_t>(-1);
     // The free-for-all detour of a loot step (LootFfaStart, LootFfaStep). lootFfaUsed: once per step (ResetStep).
     // lootFfaLive and lootRestore are run-wide: the group's method may be ffa because of this run, and was
     // lootRestore (RemoteCommander::kLoot*) before. A running tick with lootFfaLive and no detour in progress
@@ -4249,7 +4282,8 @@ struct Run
     // has been hit with the tank idle on stay, the pick-up orders this fight
     // sent, and the walk back to the stand point after the fight.
     std::uint32_t guardMs = 0;
-    std::uint32_t guardOrders = 0;
+    std::uint32_t guardOrders = 0;      // engage orders of a hold (refilled on each event-down); the pick-up orders outside one
+    std::uint32_t guardPicks = 0;       // pick-up orders a hold sent this fight (kGuardPicksPerFight; no engage counts here)
     std::uint32_t guardSinceOrderMs = 0; // fight time since the last pick-up
     bool guardReturn = false;
     // The off-tank a raid trash pick-up goes to next (RaidTrashFight): round-robin over RaidFacts::offTanksAlive.
@@ -5209,6 +5243,7 @@ inline void ResetStep(Run& r)
     r.fightFullRead = false;
     r.fightShape = Run::FightShape();
     r.fightShapeReady = false;
+    r.fightAliveAtStart.clear();
     r.fightAnchorKnown = false;
     r.fightAnchorStep = static_cast<std::size_t>(-1);
     r.fleeChaseGuid = 0;
@@ -5258,6 +5293,18 @@ inline void ResetStep(Run& r)
     r.standApproachReached = false;
     r.ccOrderMs = 0;
     r.standPullStatic.clear();
+    r.standHoldGatherMs = 0;
+    r.standHoldWalks.clear();
+    r.standLeashOn = false;
+    r.standLeashStep = static_cast<std::size_t>(-1);
+    r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
+    r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
     // A held unit that still fights the party keeps its watch across a step change (a pull that cleared with it
     // standing there must not start the 60 s over on the next step); CannotDieTick drops every unit no member is
     // engaged with any more, and the watch dies with the leg and the run.
@@ -5421,6 +5468,7 @@ inline void ResetStep(Run& r)
     r.holdFarTicks = 0;
     r.guardMs = 0;
     r.guardOrders = 0;
+    r.guardPicks = 0;
     r.engageGuid = 0;
     r.engageOrders = 0;
     r.guardSeen.clear();
@@ -7963,6 +8011,9 @@ inline void NextStep(Run& r, const std::string& note)
     r.wipeReturnOwed = false;
     r.wipeReturnDue = false;
     r.pendingMissing = 0;
+    // #940: the loot fight-cut marker belongs to the step it was set in: a step done by any route drops it, so a later
+    // return to that step (a wipe go-back) does not name a fight of the earlier visit in its note.
+    r.lootFightCutStep = static_cast<std::size_t>(-1);
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
     r.unreachableMovePauses = 0; // a step done: a later return to it (a wipe go-back) starts its count over
     r.unreachableMovePaused = false;
@@ -7972,7 +8023,20 @@ inline void NextStep(Run& r, const std::string& note)
     SyncDeathRoundArea(r);
     r.autoRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
+    // #961: the fight's shape belongs to the combat, not to the step. The tick that ends a fight often ends its row too
+    // (the pack cleared), and the combat that goes on into the next row is the same fight: the step change keeps the
+    // shape the `fight-end` event reads (ResetStep clears it for every other reset; the next fight open clears it).
+    Run::FightShape const keptShape = r.fightShape;
+    std::unordered_set<std::uint64_t> const keptAliveAtStart = r.fightAliveAtStart;
+    bool const keepShape = r.fightShapeReady || r.fighting;
+    bool const shapeReady = r.fightShapeReady;
     ResetStep(r);
+    if (keepShape)
+    {
+        r.fightShape = keptShape;
+        r.fightShapeReady = shapeReady;
+        r.fightAliveAtStart = keptAliveAtStart;
+    }
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
     r.note = full;
     r.stepEndNote = full; // the `step` event's why=: the tick may go on and overwrite r.note for the new step
@@ -9549,6 +9613,43 @@ inline bool LootRefusalOpen(const std::string& text)
     return text.find(kLootRightsText) != std::string::npos || text.find(kLootEmptyText) != std::string::npos;
 }
 
+// The module's refusal of a loot order on a chest that reads open now (BeginLootAct -> TbRunTasksPure.h LootChestOpenText:
+// "The object cannot be looted right now: the chest is open already (used, or despawning)."; a ready object the loot code
+// will not touch, on the skip list or not a chest, answers LootObjectSkippedText instead and keeps its pause), and the
+// answer of an order a fight cut (RemoteCommanderTasks AdvanceTask: "in-combat: The bot is in combat and stopped.").
+constexpr const char* kLootChestOpenText = "the chest is open already";
+inline bool LootAlreadyOpenText(const std::string& text)
+{
+    return text.find(kLootChestOpenText) != std::string::npos;
+}
+
+inline bool LootCutByFightText(const std::string& text)
+{
+    return text.compare(0, 10, "in-combat:") == 0;
+}
+
+// #940: a loot step whose order meets a chest that is open already counts as looted when the step names no item (or a bot
+// carries it now). Whoever opened it: Zul'Farrak's graves are opened by the step's own order, which releases their dead;
+// the answer is "already open" either after the fight cut the order (r.lootFightCutStep == r.step, the order sent again)
+// or at once, when the act began again on the open grave before the dead engaged (zf-3, 2026-12-08: 27 of 31 graves). An
+// open chest has nothing left to take for a step that wants no item, so a pause there only stops the run. The host says
+// "open" only for an object that reads open (TbRunTasksPure.h ChestReadsOpen); a ready one on the skip list or not a chest
+// answers otherwise and still pauses. A step that needs an item is done only when a bot carries it (otherwise the pause
+// names the missing item as before).
+inline bool LootAlreadyOpenIsDone(const PlanStep& s, const Facts& f, const std::string& text)
+{
+    if (s.kind != PlanStepKind::Loot || !LootAlreadyOpenText(text))
+        return false;
+    return !s.item || f.carrierHasItem || f.partyHasItem;
+}
+
+inline std::string LootAlreadyOpenNote(const Run& r, const PlanStep& s)
+{
+    return "loot " + std::to_string(s.entry) + (r.lootFightCutStep == r.step
+        ? ": the chest is open already after the fight its opening started: counted as looted"
+        : ": the chest is already open: counted as looted");
+}
+
 // A loot order was refused or failed: the step does not pause yet. The next
 // tick (TaskStep, with the facts) counts it done if a party bot carries the
 // item, tries the bot whose turn it is or another one for a refusal on the
@@ -9966,13 +10067,18 @@ inline void PassWalkBackPoint(Run& r, float x, float y, float z, const std::stri
 
 // ai::kPlanFlagGoneIsDone: a loot or open row with the flag and no item counts the object being gone as done. `answer`
 // is the module's text for a refused order ("not-found: ...", the by-entry search found nothing spawned) or a failed
-// task ("invalid-target: The object is gone.", it despawned on the bot's way), each led by its code.
+// task ("invalid-target: The object is gone.", it despawned on the bot's way), each led by its code. The ForeverCore
+// host refuses that by-entry miss with its own code and words (forever/src/host/run/TbRunTasks.cpp BeginTask ->
+// TbRunTasksPure.h NotFoundText: "invalid-target: No spawned game object or corpse of entry <n> lies within 5 yd of
+// the plan's point."): the same gone object (#940, zf-3: a grave gone after the fight its opening started).
+constexpr const char* kGoneByEntryText = "invalid-target: No spawned game object or corpse of entry ";
 inline bool GoneIsDone(const PlanStep* s, const std::string& answer)
 {
     if (!s || (s->kind != PlanStepKind::Loot && s->kind != PlanStepKind::Open) || s->item ||
         !(s->flags & ai::kPlanFlagGoneIsDone))
         return false;
-    return answer.rfind("not-found:", 0) == 0 || answer.rfind("invalid-target: The object is gone", 0) == 0;
+    return answer.rfind("not-found:", 0) == 0 || answer.rfind("invalid-target: The object is gone", 0) == 0 ||
+        answer.rfind(kGoneByEntryText, 0) == 0;
 }
 
 // ai::kPlanFlagGoneIsDone on a wait_object row: the object is not found now (Facts::objectState -1) and a wait step
@@ -13441,6 +13547,313 @@ inline const PlanStep* StandPullStand(const Run& r, const PlanStep& s)
     return &prev;
 }
 
+// #945: the stand of the current step when it is a stand-pull PULL row (StandPullPullRow's row), or null. Every rule
+// below is this row's only: every other row, a stand-pull boss row included, is left as it was.
+inline const PlanStep* StandPullRowStand(const Run& r)
+{
+    const PlanStep* const s = Current(r);
+    return s && s->kind == PlanStepKind::Pull ? StandPullStand(r, *s) : nullptr;
+}
+
+// A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
+// be walked (frozen, held for a summon or return, off the plan's map or copy, in a fight, on a crowd-control wait, or
+// moved by a route return or summon walk).
+inline bool StandHoldSkips(const Run& r, const Facts& f, const MemberFact& m)
+{
+    return m.name.empty() || m.name == f.carrier || m.frozen || m.held || m.offPlanMap || m.otherCopy || m.inCombat ||
+        MemberMovedByAnotherRule(r, m.name) || OnCcWait(r, m.name);
+}
+
+// The member farthest out of the stand, or null: every one is there. Out: more than ai::kStandPullHoldYd from the stand's
+// point (never from the lead bot, which may stand up to kHoldReturnYd off it).
+inline const MemberFact* StandPullFarthestOut(const Run& r, const Facts& f, const PlanStep& st)
+{
+    const MemberFact* out = nullptr;
+    float outYd = 0.0f;
+    for (const MemberFact& m : f.members)
+    {
+        if (StandHoldSkips(r, f, m))
+            continue;
+        float const yd = ai::PlanDistance(m.x, m.y, m.z, st.x, st.y, st.z);
+        if (yd > ai::kStandPullHoldYd && (!out || yd > outYd))
+        {
+            out = &m;
+            outYd = yd;
+        }
+    }
+    return out;
+}
+
+// One walk back to the stand (WalkOrder: the member holds on the stand once there, its follow no longer walks it off):
+// the farthest member out whose last walk went out kRunWalkStallMs ago or never. True when the walk went out.
+inline bool StandPullWalkBack(Run& r, const Facts& f, const PlanStep& st, std::string& order, std::string* who = nullptr)
+{
+    const MemberFact* pick = nullptr;
+    float pickYd = 0.0f;
+    for (const MemberFact& m : f.members)
+    {
+        if (StandHoldSkips(r, f, m))
+            continue;
+        float const yd = ai::PlanDistance(m.x, m.y, m.z, st.x, st.y, st.z);
+        if (yd <= ai::kStandPullHoldYd)
+            continue;
+        auto const sent = r.standHoldWalks.find(m.name);
+        if (sent != r.standHoldWalks.end() && r.runMs - sent->second < kRunWalkStallMs)
+            continue;
+        if (!pick || yd > pickYd)
+        {
+            pick = &m;
+            pickYd = yd;
+        }
+    }
+    if (!pick)
+        return false;
+    r.standHoldWalks[pick->name] = r.runMs;
+    order = WalkOrder(pick->name, st.x, st.y, st.z);
+    if (who)
+        *who = pick->name + " walks back to the stand (" + Num(pickYd) + " yd from it)";
+    return true;
+}
+
+// A tick the stand-pull row holds at its stand (PatrolStandPullGate or StandPullAwayWait held it with no order of its
+// own): a member out of the stand is walked back, so nobody stands ahead in the room when the pull goes out (897h run A:
+// the mage walked 14 yd into the room during the 6 s patrol hold and started the fight). Out of combat, with the lead bot
+// at the stand only. True when a walk went out (the note says who).
+inline bool StandPullHoldMembersTick(Run& r, const Facts& f, std::string& order)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    // A party not gathered yet (a member past kGatherYd) is the gather's (SendGather and its straggler ladder).
+    if (!st || !order.empty() || r.state != State::Running || f.anyInCombat || !PartyGathered(f) ||
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+        return false;
+    std::string who;
+    if (!StandPullWalkBack(r, f, *st, order, &who))
+        return false;
+    r.note = r.note.empty() ? who : r.note + "; " + who;
+    return true;
+}
+
+// The tick the stand-pull row's pull would go out: a member out of the stand holds it (and is walked back) for at most
+// ai::kStandPullGatherMs a step; then the pull goes out anyway (no pause), and its crowd control only from a caster at
+// the stand (StandPullCcFromStand). True: this tick waits.
+inline bool StandPullMembersOut(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    // A party not gathered yet is the pull's own gather first (PullUnit).
+    if (!st || f.anyInCombat || r.standHoldGatherMs >= ai::kStandPullGatherMs || !PartyGathered(f) ||
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+        return false;
+    const MemberFact* const out = StandPullFarthestOut(r, f, *st);
+    if (!out)
+        return false;
+    std::string const name = out->name;
+    float const yd = ai::PlanDistance(out->x, out->y, out->z, st->x, st->y, st->z);
+    r.standHoldGatherMs += dt;
+    r.standPullShotGuid = 0; // the pull never went out (a member is out of the stand)
+    r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
+    StandPullWalkBack(r, f, *st, order);
+    r.note = "patrol pull: the pull waits for " + name + " to come back to the stand (" + Num(yd) + " yd from it, " +
+        Num(ai::kStandPullHoldYd) + " yd at most; " + std::to_string(r.standHoldGatherMs / 1000) + " of " +
+        std::to_string(ai::kStandPullGatherMs / 1000) + " s)";
+    return true;
+}
+
+// The crowd control of a stand-pull row's pull goes out only from a caster at the stand (897h run B: the polymorph is
+// part of the pull and the mage cast it from 213,46 on the stand; one cast from the room would be the pull itself).
+// True for every other row, and for a pull the lead bot sends away from the stand (a plain pull once the gate is spent).
+inline bool StandPullCcFromStand(const Run& r, const Facts& f, const std::string& bot)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    if (!st || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
+        return true;
+    for (const MemberFact& m : f.members)
+        if (m.name == bot)
+            return ai::PlanDistance(m.x, m.y, m.z, st->x, st->y, st->z) <= ai::kStandPullHoldYd;
+    return false;
+}
+
+// The leash of the fight after a stand-pull row's pullback (ai::StandPullLeashHoldsReach, read by every member's own AI
+// through TortoiseBots::run::StandLeashOfMember): armed when the row's pullback goes out with the lead bot at the stand
+// (PullUnit, `fromStand`), for the fight that pull opens (StandLeashTick; ResetStep, a pause or the run's end let it go). A later pull
+// of the row that does not go out from the stand (a body pull, a hop, the lead bot off it) lets it go: that fight is
+// not at the stand.
+inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
+{
+    const PlanStep* const st = StandPullRowStand(r);
+    if (!st)
+        return;
+    // The stand's fight is the lead bot's within ai::kStandPullTankRoamYd of it, the edge StandLeashTick holds it to (dme-10b seq 25
+    // pull #2: a re-pull from 17.5 yd off the stand armed nothing at kHoldReturnYd, 8 yd, and the pack's fight ran with no leash).
+    if (!fromStand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > ai::kStandPullTankRoamYd)
+    {
+        r.standLeashOn = false;
+        r.standLeashFightMs = 0;
+        r.standLeashFought = false;
+        r.standLeashWaitMs = 0;
+        r.standLeashRoamMs = 0;
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        r.standLeashHpSum = 0;
+        r.standLeashHpKnown = false;
+        return;
+    }
+    if (r.standLeashOn)
+        return;
+    r.standLeashOn = true;
+    r.standLeashStep = r.step;
+    // The fight is where the tank stands when the pull goes out from more than kHoldReturnYd off the stand (dme-10b seq 25 pull #2: a
+    // re-pull from 17.5 yd): the leash is anchored there, so the party is not walked to a stand 12-18 yd from the tank.
+    bool const atLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
+    r.standLeashX = atLead ? f.leadX : st->x;
+    r.standLeashY = atLead ? f.leadY : st->y;
+    r.standLeashZ = atLead ? f.leadZ : st->z;
+    r.standLeashFightMs = 0;
+    r.standLeashFought = false;
+    r.standLeashWaitMs = 0;
+    r.standLeashRoamMs = 0;
+    r.standLeashAwayMs = 0;
+    r.standLeashReleased = false;
+    r.standLeashHpSum = 0;
+    r.standLeashHpKnown = false;
+}
+
+// The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
+// come. When no engaged hostile came within ai::kStandPullChaseYd of the stand for ai::kStandPullTankGiveUpMs in a row, and the
+// engaged units lost no hp in that time (the party hit nothing), the hold is released and the tank goes to the unit; a unit
+// that comes within the chase edge ends the release and starts the count over. The counter never runs with nothing engaged.
+inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    float nearest = -1.0f;
+    std::uint32_t nearestEntry = 0;
+    std::uint64_t hp = 0;
+    bool any = false;
+    std::set<std::uint64_t> seen;
+    auto note = [&](const UnitFact& u)
+    {
+        if (!u.guid || !u.hostile)
+            return;
+        any = true;
+        if (seen.insert(u.guid).second) // each unit's hp once, whichever lists name it (the engaged list first: it carries the hp)
+            hp += u.health;
+        float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
+        if (nearest < 0.0f || d < nearest)
+        {
+            nearest = d;
+            nearestEntry = u.entry;
+        }
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        note(u);
+    for (const UnitFact& u : f.partyAttackers)
+        note(u);
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            note(u);
+    bool const hurt = r.standLeashHpKnown && hp < r.standLeashHpSum;
+    r.standLeashHpSum = hp;
+    r.standLeashHpKnown = any;
+    if (!any)
+        return;
+    if (nearest <= ai::kStandPullChaseYd)
+    {
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        return;
+    }
+    if (r.standLeashReleased)
+        return;
+    if (hurt)
+    {
+        r.standLeashAwayMs = 0;
+        return;
+    }
+    r.standLeashAwayMs += dt;
+    if (r.standLeashAwayMs >= ai::kStandPullTankGiveUpMs)
+    {
+        r.standLeashReleased = true;
+        Run::EventNote event;
+        event.name = "stand-pull-hold-released";
+        event.why = "stand-pull hold released: " + std::to_string(nearestEntry) + " stayed away " +
+            std::to_string(ai::kStandPullTankGiveUpMs / 1000) + " s";
+        r.runEvents.push_back(event);
+    }
+}
+
+// Every running tick (the leash belongs to the ONE fight it was armed for): let go off its step, with the lead bot dead
+// or more than ai::kStandPullTankRoamYd off the stand (that fight is no longer at the stand), at the end of the fight (the party
+// in combat once, then out of it), or when no fight came kPullNoFightMs after the pull. A later fight of the step (a
+// second wave at the resting spot, a joiner) gets no leash unless a new pullback from the stand arms it. In the fight,
+// its clock.
+inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (!r.standLeashOn)
+        return;
+    auto drop = [&]()
+    {
+        r.standLeashOn = false;
+        r.standLeashFightMs = 0;
+        r.standLeashFought = false;
+        r.standLeashWaitMs = 0;
+        r.standLeashRoamMs = 0;
+        r.standLeashAwayMs = 0;
+        r.standLeashReleased = false;
+        r.standLeashHpSum = 0;
+        r.standLeashHpKnown = false;
+    };
+    // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
+    // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),
+    // and not for its own pullback run: that walks it out to the unit (dme-10b seq 25: 34.5 yd, back inside the edge in 9 s) and
+    // dropped the leash at once, so the fight ran with no leash. Only ai::kStandPullRoamGraceMs past the edge in a row ends it.
+    if (r.standLeashStep != r.step || !f.leadAlive)
+    {
+        drop();
+        return;
+    }
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > ai::kStandPullTankRoamYd)
+    {
+        r.standLeashRoamMs += dt;
+        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs)
+        {
+            drop();
+            return;
+        }
+    }
+    else
+        r.standLeashRoamMs = 0;
+    if (f.anyInCombat)
+    {
+        r.standLeashFought = true;
+        r.standLeashFightMs += dt;
+        StandLeashAwayTick(r, f, dt);
+        return;
+    }
+    if (r.standLeashFought)
+    {
+        drop(); // the fight it was armed for is over
+        return;
+    }
+    r.standLeashWaitMs += dt;
+    if (r.standLeashWaitMs > kPullNoFightMs)
+        drop();
+}
+
+inline ai::StandPullLeash StandLeashFor(const Run& r)
+{
+    ai::StandPullLeash l;
+    if (!r.standLeashOn || r.standLeashStep != r.step || r.state != State::Running)
+        return l;
+    l.on = true;
+    l.x = r.standLeashX;
+    l.y = r.standLeashY;
+    l.z = r.standLeashZ;
+    l.fightMs = r.standLeashFightMs;
+    l.tankReleased = r.standLeashReleased;
+    // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
+    // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
+    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased;
+    return l;
+}
+
 // The plan's own stand for a pull or boss row: the move row right before it in the same leg (the approach row the
 // plan walks the party to), whether or not the row carries kPlanFlagStandPull. AiPlayerbot.DungeonRunStandDiscipline
 // uses it as the only stand a pull row may fire from. Null: no authored approach.
@@ -15007,6 +15420,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     EnterPhase(r, Phase::AwaitPull);
     r.note = "pulling " + std::to_string(u.entry);
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
+    ArmStandLeash(r, f, !body && !hop && !walkBack); // #945: a stand-pull row's fight stays at the stand
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);
     if (!body && (f.pullStand || authored || discipline))
@@ -21780,6 +22194,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     bool patrolHeld = false;
     const UnitFact* pick = PatrolStandPullGate(r, f, s, dt, order, patrolHeld);
     if (patrolHeld)
+    {
+        StandPullHoldMembersTick(r, f, order); // #945: the party waits on the stand, nobody ahead in the room
+        return;
+    }
+    // #945: the gate's pull goes out with every member on the stand (bounded: ai::kStandPullGatherMs a step).
+    if (pick && r.standPullShotGuid == pick->guid && StandPullMembersOut(r, f, dt, order))
         return;
     if (!pick && killOrder.empty())
         pick = PickPackPull(r, f);
@@ -21930,6 +22350,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         CcPick ccPick = PickCcOrder(r, f, pick->guid);
         std::string autoCcNote;
+        // #945: a stand-pull row's crowd control is cast from the stand only (the pull goes out uncontrolled: said in
+        // the pull's note).
+        std::string ccStandNote;
+        if (ccPick.unit && !StandPullCcFromStand(r, f, ccPick.bot))
+        {
+            ccStandNote = "no crowd control on " + std::to_string(ccPick.unit->entry) + " " + GuidArg(ccPick.unit->guid) +
+                ": " + ccPick.bot + " is not on the stand";
+            ccPick = CcPick();
+        }
         if (f.autoCc)
         {
             // Automatic crowd control: a mark only while the pull is over the
@@ -21970,6 +22399,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         if (!budgetNote.empty() && r.phase == Phase::AwaitPull)
             r.note = f.pullStand ? budgetNote + "; " + r.note : budgetNote;
+        if (!ccStandNote.empty())
+            r.note = r.note.empty() ? ccStandNote : r.note + "; " + ccStandNote;
         return;
     }
     if (OpenUnits(r, f.units) > 0)
@@ -22022,7 +22453,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         if (PackResidueTick(r, f, s, dt, order))
             return;
         if (StandPullAwayWait(r, f, dt, &order))
+        {
+            StandPullHoldMembersTick(r, f, order); // #945: the wait is at the stand, the party with it
             return;
+        }
         std::string timedOut;
         if (WaitForPatroller(r, f, s, dt, order, timedOut))
             return;
@@ -23226,6 +23660,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             GoneStepDone(r, s);
             return;
         }
+        if (LootAlreadyOpenIsDone(s, f, f.taskText))
+        {
+            NextStep(r, LootAlreadyOpenNote(r, s));
+            return;
+        }
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
         if (s.kind == PlanStepKind::Loot && LootRefusalOpen(f.taskText))
@@ -23233,6 +23672,8 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             LootRefused(r, kind + " failed: " + f.taskText);
             return;
         }
+        if (s.kind == PlanStepKind::Loot && LootCutByFightText(f.taskText))
+            r.lootFightCutStep = r.step;
         if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the
@@ -25676,7 +26117,7 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // Watching: fightOrders too, so a refill (guardOrders and engageOrders back
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
-        !(f.leadStaying || r.guardOrders > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
+        !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
             r.focusUnstayed) ||
         f.carrier.empty() || InEvent(r))
         return nullptr;
@@ -25754,7 +26195,7 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // Watching: on stay, or taken off it by a hold order (holdUnstayed) this
     // fight; guardOrders starts over with each death, holdUnstayed does not.
     const PlanStep* s = InHoldArea(r, f);
-    if (!s || !(f.leadStaying || r.guardOrders > 0 || r.holdUnstayed))
+    if (!s || !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.holdUnstayed))
         return nullptr;
     // With the escort's NPC as the hold's anchor (HoldStep follows him) the units are bounded by the tank's own reach, not
     // by the old point's radius: the places are around the NPC now.
@@ -26711,9 +27152,19 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     else if (trashGuardOn && u && u->victimHealer)
         if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true))
             u = loose;
+    // A hold's pick-ups have their own budget (guardPicks): with it spent, a unit on a party member is no pick for the hold,
+    // and the engage (its own budget, guardOrders) still goes on.
+    if (hold && r.guardPicks >= kGuardPicksPerFight)
+        u = nullptr;
     // The hold's engage: the tank takes an awake unit of the event off its stay (HoldEngageTarget never picks an escort
-    // NPC's attacker; those are the escort block above).
-    const UnitFact* engage = hold && !u ? HoldEngageTarget(r, f) : nullptr;
+    // NPC's attacker; those are the escort block above). A non-healer pick-up still waiting out its kGuardWaitMs does not
+    // hold the engage back: the engage goes first, and the pick-up's clock keeps running (see the reset below).
+    bool const guardWaits = u && !u->victimHealer && r.guardMs + dt < kGuardWaitMs;
+    const UnitFact* engage = hold && (!u || guardWaits) ? HoldEngageTarget(r, f) : nullptr;
+    // No pick-up this tick: its clock starts over here, not only on a tick with no engage either. A spaced engage returns
+    // below without an order, and a clock left running would let the next pick-up skip part of its own wait.
+    if (!u)
+        r.guardMs = 0;
     if (!u && !engage)
     {
         r.guardMs = 0;
@@ -26770,29 +27221,40 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
         r.healerGuardLooseMs >= kRaidHealerGuardLastResortMs && HealerGuardMainTankMayTake(r, f) &&
         r.healerGuardLastResortGuids.count(u->guid) == 0 &&
         r.healerGuardLastResortGuids.size() < kRaidHealerGuardLastResortsPerFight;
-    bool const capped = r.guardOrders >= kGuardOrdersPerFight || (!hold && r.fightOrders >= kGuardOrdersFightCap);
-    // A hold's engage sets no budget counter: holdEngageGuid stands in for "an order went out" there, so an escort order and
-    // a pick-up pace each other in both directions.
-    bool const ordered = r.guardOrders > 0 || (!hold && r.fightOrders > 0) || r.healerGuardOrders > 0 ||
+    // The budgets are separate: an engage counts in guardOrders (kGuardOrdersPerFight, refilled on each event-down), a
+    // pick-up in guardPicks (checked above). Outside a hold the pick-ups keep the ordinary budget (guardOrders, fightOrders).
+    bool const capped = engage ? r.guardOrders >= kGuardOrdersPerFight
+        : hold ? false
+        : (r.guardOrders >= kGuardOrdersPerFight || r.fightOrders >= kGuardOrdersFightCap);
+    // Every hold order (engage or pick-up) counts as "an order went out" for the spacing: holdEngageGuid stands in for an
+    // engage, guardPicks for a pick-up, and both pace each other through guardSinceOrderMs (kGuardRepeatMs).
+    bool const ordered = r.guardOrders > 0 || r.guardPicks > 0 || (!hold && r.fightOrders > 0) || r.healerGuardOrders > 0 ||
         (hold && r.holdEngageGuid != 0);
     bool const spaced = ordered && r.guardSinceOrderMs < kGuardRepeatMs;
     if ((u && r.guardMs < wait) || (!mainTankLastResort && (spaced || capped)))
         return false;
     if (free.empty() && (healerGuardAdd || trashGuard || (!f.leadAlive && trashOffTank)) && !mainTankLastResort)
         return false;
-    r.guardMs = 0;
+    // An engage order while a pick-up waits leaves the pick-up's clock running: a restart on every engage would hold the
+    // pick-up back for as long as the engaged unit lives (the engage goes out again each kGuardRepeatMs).
+    if (!(u && engage))
+        r.guardMs = 0;
     r.guardSinceOrderMs = 0;
     // The last resort is not an ordinary pick-up: its orders leave guardOrders, fightOrders and guardUnitOrders alone,
     // so three saves cannot spend the ordinary budget (Codex HIGH, 2026-11-02). It counts only in
     // healerGuardLastResortGuids (one an add, kRaidHealerGuardLastResortsPerFight a fight).
     if (!mainTankLastResort)
     {
-        ++r.guardOrders;
         if (!hold)
         {
+            ++r.guardOrders;
             ++r.fightOrders;
             ++r.guardUnitOrders[u->guid];
         }
+        else if (engage)
+            ++r.guardOrders; // a hold's engage: the engage budget
+        else
+            ++r.guardPicks; // a hold's pick-up: its own budget
     }
     if (trashOffTank && !free.empty())
     {
@@ -31428,6 +31890,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     }
     r.runMs += dt;
     r.phaseMs += dt;
+    StandLeashTick(r, f, dt); // #945
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
     // walk legs between them, and a fight on either (not only the hold's own read).
     if (EscortNpcGoneTick(r, f, dt))
@@ -32073,16 +32536,26 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 bool const dead = u.state == OwnUnitState::Dead;
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
-                if (dead && watched && (graced || r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) ||
-                        r.fightEngagedGuids.count(u.guid)))
+                // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
+                // on. After the fight-end line (fighting false) a fled one dying later is no kill of that fight; the grace's kills stay.
+                Run::FightShape::Unit* shapeUnit = nullptr;
+                for (Run::FightShape::Unit& s : r.fightShape.units)
+                    if (s.guid == u.guid)
+                    {
+                        shapeUnit = &s;
+                        break;
+                    }
+                bool const countable = shapeUnit ? r.fighting
+                    : (r.fightOpen.count(u.guid) || r.fightPackGuids.count(u.guid) || r.fightEngagedGuids.count(u.guid));
+                if (dead && watched && !r.fightShape.killed.count(u.guid) && (graced || countable))
                 {
                     ++r.fightShape.kills;
-                    for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
-                        if (shapeUnit.guid == u.guid)
-                        {
-                            shapeUnit.hpPct = 0;
-                            shapeUnit.fled = false;
-                        }
+                    r.fightShape.killed.insert(u.guid);
+                    if (shapeUnit)
+                    {
+                        shapeUnit->hpPct = 0;
+                        shapeUnit->fled = false;
+                    }
                 }
                 if (dead && graced)
                 {
@@ -32092,6 +32565,28 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
                 r.ownFightGuids.erase(u.guid);
                 r.fightEngagedGuids.erase(u.guid);
+            }
+    // The step's fight record proves deaths too (dme-10b seq 25: two fight-end lines read `kills 0` with `record <unit> dead`: the
+    // record's lookup found the unit dead while the kill watch above, a separate list of guids, never asked for it). A record unit
+    // the glue's lookup finds dead, that the step's fight engaged, counts as a kill of the fight on the tick its death is first
+    // read (the record drops it after that), once: the watch and the record may both prove the same death.
+    // Fight-scoped (#961 r3): only while the fight is open (never on anyInCombat or the grace alone, nor after the fight-end
+    // line), and only a unit alive when this fight opened or engaged in it (Run::fightAliveAtStart, fightEngagedGuids): a unit
+    // that was dead in the record before the fight, or died between fights, is no kill of it.
+    if (f.stepFightRead)
+        for (const OwnUnitFact& u : f.stepFightUnits)
+            if (u.state == OwnUnitState::Dead && u.guid && r.stepFoughtGuids.count(u.guid) && r.fighting &&
+                (r.fightAliveAtStart.count(u.guid) || r.fightEngagedGuids.count(u.guid)) &&
+                !r.fightShape.killed.count(u.guid))
+            {
+                ++r.fightShape.kills;
+                r.fightShape.killed.insert(u.guid);
+                for (Run::FightShape::Unit& shapeUnit : r.fightShape.units)
+                    if (shapeUnit.guid == u.guid)
+                    {
+                        shapeUnit.hpPct = 0;
+                        shapeUnit.fled = false;
+                    }
             }
     FightKillGraceTick(r);
     // The step's own fight record: a guid the glue found dead or gone is done with, so the row's end can take its
@@ -32284,6 +32779,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightStartHealthPct = f.minHealthPct;
                 r.fightShape = Run::FightShape();
                 r.fightShapeReady = false;
+                r.fightAliveAtStart.clear();
+                if (f.stepFightRead)
+                    for (OwnUnitFact const& u : f.stepFightUnits)
+                        if (u.guid && u.state != OwnUnitState::Dead)
+                            r.fightAliveAtStart.insert(u.guid);
                 r.ccOpenDue = true; // the pull's opening: the marks are cast at once (RunAutoCcPrePullOpenTick)
                 r.ccOpenOrders = 0;
                 r.ccOpenSent.clear();
@@ -32908,6 +33408,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.focusUnstayed = false;
         r.guardMs = 0;
         r.guardOrders = 0;
+        r.guardPicks = 0;
         r.engageGuid = 0;
         r.engageOrders = 0;
         r.guardSeen.clear();

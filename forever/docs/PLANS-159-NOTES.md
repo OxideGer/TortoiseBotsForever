@@ -267,7 +267,7 @@ so `.tb spec` must come first (or `reset talents` + `.tb talents`); the kits' pr
 weapon skill (`.tb learn` 1180 / 5011); a masterless tank has no engine (`.tb master party` first); loot filled the tank's
 bags below the 12 free slots a run start needs (two bags each).
 
-**Zul'Farrak: first live run (2026-12-06, forever-test1, TBF #928).** 90 minutes from step 0 to step 177 of 312 (83 pulls
+**Zul'Farrak: first live run (2026-12-06, a test server, TBF #928).** 90 minutes from step 0 to step 177 of 312 (83 pulls
 planned, 47 done): it stopped three times in leg 9 and once in leg 11, all plan rows. Leg 9's 27 opening rows ran a route
 over ground with no navmesh (`no walkable path toward 1718.4 1431.2`, then `unreachable` on every hop); the way back from the
 north pulls crossed the pool (`crosses or ends in liquid`); the gong row asked for the Mallet of Zul'Farrak (item 9240),
@@ -325,6 +325,15 @@ point's window (Facts::seen false), and the post-fight rest was taken there for 
 wave 2 (24 units, released by the data change when wave 1 died) came up, and all five died around the dais (z 41-47; t=483-504, Acolyte 8876, Zealot
 8877, Drudge 7788) with full hp at the wave's start. `holdRestAway` no longer needs the spot in sight (`TestHoldWalksBackBeforeRestingFromOutOfSight`). Strength:
 every run so far was level 46 with `gearup 46`; wave 2 alone is 24 units on an open plaza.
+
+**Zul'Farrak: ninth live run (zf-9, 2026-12-08, TBF #977; level 50, `gearup 50`; the wave mobs are level 42-45).** The arrival wave peaked at 23 units and the party
+killed 10, then eight 7787 stood at 1884-1888 1255-1256, z 35-36 (29-30 yd off, on the ramp below the lip: out of the tank's shot and, from the dais, probably out of
+sight, since the ramp falls away past the landing's edge at y 1262), idle until the walk tier pulled them after 240 s (12 kills, party min 36%). Wave 2 came up
+during the rest and the fight never ended again (30+ units in 90 s), so HoldStep's walk back never ran; the tank, sent by guard pick-ups bounded at 30 yd (live since #979),
+chased down to (1894 1262, z 43) with the whole party at y 1260-1271; deaths 08:25:31-08:27:05, the rogue at z 22.8 and the mage at 1915 1271 z 39.9. Fix: the guard bounds at
+radius + 6 yd and a fight leash (`HoldLeashTick`) orders the tank back to the spot every 4 s when a fight has it beyond radius + 6 yd, except the 60 s after the sweep's own
+pull. Tests: `TestHoldLeashSendsTheTankBackInAFight`, `TestHoldLeashWaitsAfterTheSweepsOwnPull`. The hold spot is unchanged: a spot 8-10 yd nearer the stairs is the landing
+(the crew's ground, where zf-3/4 wiped), and the units sit below the lip.
 
 ## 6. The protection warrior's shield (kits)
 

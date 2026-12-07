@@ -30,6 +30,16 @@
 namespace ai
 {
     bool PatchwerkDpsOpeningHold(PlayerbotAI* ai);
+    // #945: the stand-pull leash (StandPullLeashPolicy.h) on this member's reach toward a hostile, in the fight a
+    // stand-pull row's pullback from the stand opened (the tank is never leashed). 0: the reach moves as before; 1: it
+    // issues no walk this tick (only its own chase of this target is ended); 2: a point move to (wx, wy, wz) on the
+    // leash's edge, toward the target or back from past the edge (at most once per kStandPullWalkBackMs a member; held
+    // in between).
+    int StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz);
+    // #945 r5: the per-tick supervision of the same leash (StandPullLeashWalkBack): true when the member (never the tank) is past
+    // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
+    // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
+    bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {
@@ -105,7 +115,9 @@ namespace ai
                 float maxSpellRange;
                 if (ai->GetSpellRange(spellName, &maxSpellRange))
                 {
-                    range = maxSpellRange;
+                    // A spell centred on the caster (Psychic Scream, range 0) hits within melee reach; a 0 yd reach
+                    // is never met, so two priests stood 1 yd apart re-running the walk and never cast (live 2026-12-05).
+                    range = maxSpellRange > 0.0f ? maxSpellRange : ATTACK_DISTANCE;
                 }
             }
         }
@@ -780,18 +792,18 @@ namespace ai
 
         bool IsWithinReach(Unit* target)
         {
-            // GetSpellRange's combat-index result is only the caster's reach.
-            // Match the core melee spell envelope, including the target's reach
-            // and range modifiers (Spell::CheckRange), instead of chasing into it.
+            if (!target)
+                return false;
+            // One question, one test: the cast this reach precedes asks SpellInCastReach (CastSpellAction::isPossible),
+            // so the reach asks it too. The old exact-centre test against Spell::CalcMinMaxRange said "out of reach" to a
+            // point-blank spell the cast could already start (the two disagreed by one body radius), and the reach, pushed
+            // above its own cast, won every tick while the cast behind it never ran (2026-12-03: 39 minutes, three attackers).
             if (!spellName.empty())
             {
-                SpellInfo const* info = sSpellMgr->GetSpellInfo(
-                    AI_VALUE2(uint32, "spell id", spellName), DIFFICULTY_NONE);
-                if (info && info->RangeEntry && info->RangeEntry->ID == SPELL_RANGE_IDX_COMBAT)
-                {
-                    SpellRange const spellRange = Spell::CalcMinMaxRange(bot, target, false, info, false);
-                    return bot->GetExactDistSq(target) <= spellRange.Max * spellRange.Max;
-                }
+                uint32 const spellId = AI_VALUE2(uint32, "spell id", spellName);
+                SpellInfo const* info = spellId ? sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE) : nullptr;
+                if (info)
+                    return ai::SpellInCastReach(ai, bot, target, spellName, range, info);
             }
             if (range <= 0.0f && RequiresAttackableTarget())
                 return bot->IsWithinMeleeRange(target);
@@ -949,6 +961,13 @@ namespace ai
         {
             if (BossOwnerHoldsMeleeReach(ai, bot, GetTarget()))
                 return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 
@@ -992,6 +1011,13 @@ namespace ai
         {
             if (BossOwnerHoldsCasterReach(ai, bot, GetTarget()))
                 return false;
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            switch (StandPullLeashVerdict(ai, bot, GetTarget(), range, wx, wy, wz))
+            {
+                case 1: return false;
+                case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
+                default: break;
+            }
             return ReachTargetAction::Execute(event);
         }
 
