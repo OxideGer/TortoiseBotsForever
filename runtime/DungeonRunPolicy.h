@@ -4205,6 +4205,9 @@ struct Run
     // and only until that combat ends). A later pull's units are never in it.
     std::unordered_set<std::uint64_t> lastEngaged;
     std::unordered_set<std::uint64_t> heldSkipFight;
+    // lastEngaged as it stood when the pause for a held unit began (HpHeldTick, the fight ceiling): the skip from that pause
+    // leaves THAT fight, so a pull aggroed while the run sat paused is never copied into heldSkipFight.
+    std::unordered_set<std::uint64_t> heldPauseEngaged;
     // Per engaged unit (guid): the run clock (runMs) it was last fought at (a party member on it, or it on a party member),
     // for HpHeldTick's "can still be hurt" (a unit nobody fights does not keep an event unit's pause quiet). Cleared with hpWatch.
     std::unordered_map<std::uint64_t, std::uint64_t> unitFoughtMs;
@@ -7967,6 +7970,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.hpWatch.clear(); // the held-unit watch dies with the run
     r.heldWaived.clear();
     r.heldSkipFight.clear();
+    r.heldPauseEngaged.clear();
     r.lastEngaged.clear();
     r.unitFoughtMs.clear();
     r.heldPartnerWaitNoted = false;
@@ -9019,12 +9023,23 @@ inline bool Skip(Run& r)
     // A skip a held fight allowed (the pause for a unit that cannot die now, or the running step whose whole fight is
     // such units, HeldFightSkipAllowed) lets those units go for the leg: they are no event fight, so the next step does
     // not pause on them again (the watch stays, CannotDieNow still reads them held).
+    bool const wasPausedForHeld = wasPaused && r.heldPauseStep == r.step;
     if (HeldFightSkipAllowed(r))
     {
         for (const auto& [guid, w] : r.hpWatch)
             if (w.ms >= kHpHeldMs)
                 r.heldWaived.insert(guid);
-        r.heldSkipFight = r.lastEngaged; // the fight this skip leaves: the only one whose idle units are let go
+        // The fight this skip leaves (the only one whose idle units are let go): the units engaged when the pause began (or on
+        // the last tick, from a running step), and only when that snapshot holds a held or waived unit; else none.
+        std::unordered_set<std::uint64_t> const& snap =
+            wasPausedForHeld ? r.heldPauseEngaged : r.lastEngaged;
+        r.heldSkipFight.clear();
+        for (std::uint64_t const guid : snap)
+            if (r.heldWaived.count(guid) != 0)
+            {
+                r.heldSkipFight = snap;
+                break;
+            }
         ClearHeldProbe(r);
     }
     r.heldPauseStep = static_cast<std::size_t>(-1);
@@ -29710,6 +29725,7 @@ inline bool HpHeldTick(Run& r, const Facts& f, std::uint32_t dt)
             ": it cannot die now (an event or script holds it); unit " + GuidHex(guid) +
             ": .bot run skip goes on without this step, .bot run stop ends the run (a resume fights it again)" + tail);
         r.heldPauseStep = r.step;
+        r.heldPauseEngaged = r.lastEngaged;
         r.heldProbeWanted = true;
         r.heldProbeNow = true;
         return true;
@@ -32678,7 +32694,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // A held unit still engaged keeps the fight on, and the skip a fight like that waits for would be refused in
             // the fight again (#959): this pause names it too, so the skip goes through and lets the held units go.
             if (HeldUnitEngaged(r, f))
+            {
                 r.heldPauseStep = r.step;
+                r.heldPauseEngaged = r.lastEngaged;
+            }
             return order;
         }
         // Two dead in a fight being lost: the living pull back to the last stand once (RetreatTick, key off by default).

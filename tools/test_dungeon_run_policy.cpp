@@ -38680,6 +38680,31 @@ static void TestHeldEventUnitSkipRound2()
     CHECK(st.heldProbeWanted);
     EndRunEarly(st, "test");
     CHECK(!st.heldProbeWanted && !st.heldProbeDue);
+    // Round 5: the skip from the pause leaves the fight the pause began in. A pull aggroed while the run sat paused (a mob at
+    // 15 % hp that nobody hits) is never copied into the skipped fight, so it is no let-go case either.
+    Run lg = Start(&plan);
+    lg.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + waitTicks + 10 && lg.state == State::Running; ++i)
+        Tick(lg, f);
+    CHECK(lg.state == State::Paused && lg.heldPauseStep == lg.step);
+    Facts aggro = f;
+    UnitFact newcomer = Engaged(Unit(0x92ull, 4300, 5));
+    newcomer.health = 150;
+    newcomer.maxHealth = 1000;
+    newcomer.partyHits = false;
+    newcomer.hitsParty = false;
+    aggro.engagedUnits = {mograine(), newcomer};
+    for (int i = 0; i < 20; ++i)
+        Tick(lg, aggro);
+    CHECK(lg.lastEngaged.count(0x92ull) == 1 && lg.state == State::Paused);
+    CHECK(Skip(lg) && lg.heldSkipFight.count(0x66ull) == 1 && lg.heldSkipFight.count(0x92ull) == 0);
+    // A snapshot with no held or waived unit in it copies nothing.
+    Run ne = Start(&plan);
+    ne.fighting = true;
+    for (std::uint32_t i = 0; i <= heldTicks + 5; ++i)
+        Tick(ne, f);
+    ne.lastEngaged = {0x99ull};
+    CHECK(Skip(ne) && ne.heldWaived.count(0x66ull) == 1 && ne.heldSkipFight.empty());
     // L5: an ordinary pack keeps the rule after something was held earlier in the run, and a leg change clears the waived units.
     Run g = Start(&plan);
     g.fighting = true;
