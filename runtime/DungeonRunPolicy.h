@@ -19847,7 +19847,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         float const away = r.strandParty
             ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandPartyX, r.strandPartyY, r.strandPartyZ)
             : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, destX, destY, destZ);
-        if (away > (r.strandParty ? kGatherYd : kArriveYd))
+        // #1037 (Uldaman, run step 82): the full wipe's party was revived beside the pack that killed it and fought on; the
+        // wipe return's teleport landed (the glue refuses one it did not make), and the lead bot was 12.2 yd off the point
+        // after the settle because the fight (or the next walk) had taken it. A wipe return's lead bot that left the spot
+        // it was sent from and stands within kGatherYd of the point has landed: every member was teleported beside the
+        // point and is gathered by the run's own regroup. One at the spot it was sent from, or farther off, failed.
+        bool const leftOrigin = WipeSkip(r) && !r.strandParty && away > kArriveYd && away <= kGatherYd &&
+            away < ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ);
+        if (away > (r.strandParty ? kGatherYd : kArriveYd) && !leftOrigin)
         {
             StrandFailed(r, "the lead bot stands " + Num(away) + " yd from " + (r.strandParty ? "the party" : "the point") +
                 " after it");

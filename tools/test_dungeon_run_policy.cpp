@@ -12127,6 +12127,77 @@ static void TestFullPartyWipeReturnsByTheRescue()
         std::string::npos);
 }
 
+// #1037 (Uldaman step 82): the revived party fought the pack that killed it, the wipe return's teleport landed, and the lead
+// bot stood 12.2 yd off the point after the settle. That is a landed teleport, not a failed one (the run paused "failed 3
+// times (the lead bot stands 12.2 yd from the point after it)"); a lead bot that never left the spot it was sent from, or
+// one farther than the gather range off the point, is still a failed teleport.
+static void TestWipeReturnLandingFoughtOffThePointIsLanded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    auto armed = [&](Run& r)
+    {
+        Facts dead = Party(130);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        Tick(r, dead);
+        Tick(r, dead); // revive party
+        for (int i = 0; i < 30; ++i)
+            Tick(r, dead);
+        Facts gather = Party(0);
+        gather.maxMemberYd = 5;
+        for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+        {
+            MemberFact m;
+            m.name = name;
+            m.yd = 5.0f;
+            gather.members.push_back(m);
+        }
+        gather.pointLiquid = [](float, float, float) { return false; };
+        gather.pointFloorZ = [](float, float, float z) { return z; };
+        Tick(r, gather);
+        CHECK(r.strandDue && r.strandWipe);
+        r.approachSkips = kMaxApproachSkips;
+        RescueReadClear(gather, r);
+        std::vector<std::string> sent;
+        for (int i = 0; i < 8 && sent.size() < 5; ++i)
+        {
+            std::string const o = Tick(r, gather);
+            if (!o.empty())
+                sent.push_back(o);
+        }
+        CHECK(sent.size() == 5 && r.strandOn);
+        return gather;
+    };
+    auto settle = [&](Run& r, Facts f)
+    {
+        for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
+            Tick(r, f);
+        Tick(r, f);
+    };
+    // 12.2 yd off the point (it was sent from 0, the point is at 90): landed.
+    Run off12 = Start(&plan, 3);
+    Facts base = armed(off12);
+    Facts off = base;
+    off.leadX = 90.0f - 12.2f;
+    settle(off12, off);
+    CHECK(!off12.strandOn && off12.strandStep == off12.step && off12.state != State::Paused && off12.strandTries == 0);
+    CHECK(off12.note.find("failed") == std::string::npos);
+    // 25 yd off: a failed try, sent again.
+    Run far = Start(&plan, 3);
+    Facts farBase = armed(far);
+    farBase.leadX = 90.0f - 25.0f;
+    settle(far, farBase);
+    CHECK(!far.strandOn && far.strandStep != far.step && far.strandTries == 1);
+    // Still where it was sent from: the teleport did not happen, a failed try.
+    Run stayed = Start(&plan, 3);
+    Facts stuck = armed(stayed);
+    settle(stayed, stuck);
+    CHECK(!stayed.strandOn && stayed.strandStep != stayed.step && stayed.strandTries == 1);
+}
+
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
 // run's approach skips (the return was never counted): a refusal of the first member moved nobody; one after a member moved
 // says how many moved.
@@ -59356,6 +59427,7 @@ int main()
     TestRefusedGatherIsRetriedOnceThenLeftOut();
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
+    TestWipeReturnLandingFoughtOffThePointIsLanded();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
