@@ -8,6 +8,7 @@
 #include "FankrissSpawnTarget.h"
 #include "../actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/ViscidusActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "LeastHpTargetValue.h"
 #include "AttackersValue.h"
 #include "PossibleAttackTargetsValue.h"
@@ -18,6 +19,7 @@
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
 #include "Map.h"
 #include "PhasingHandler.h"
+#include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
@@ -383,6 +385,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
@@ -423,6 +426,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
@@ -455,6 +459,7 @@ namespace
         {
             if (!attacker || attacker->IsPlayer() || !attacker->IsAlive() || IsCcTarget(attacker) ||
                 IsWastedDpsTarget(ai, attacker) || HeldDpsTarget(ai, ai->GetBot(), attacker) ||
+                RunnerNotPicked(ai, ai->GetBot(), attacker) ||
                 KillWakesPack(ai, ai->GetBot(), attacker))
                 return;
             if (CheckSkull(attacker))
@@ -664,6 +669,9 @@ namespace
             // A live unpulled pack by its way: no chase (the run's own flee guard, the same rule and the same read).
             if (runBound)
                 facts.besidePack = RunPackBlocksRunner(ai, bot, unit);
+            // #947 (liquid r2): no pick for a runner the reach action would not chase (RunnerNotPicked), asked only for one that
+            // passed every other test.
+            facts.chaseVetoed = RunnerNotPicked(ai, bot, unit);
             if (!ai::ShouldFinishRunner(facts, chaser))
                 continue;
             if (IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit) ||
@@ -791,6 +799,7 @@ Unit* DpsTargetValue::Calculate()
     {
         if (tankTarget != AI_VALUE(Unit*, "cc target") && !ccProbe.IsCcTarget(tankTarget) &&
             !IsWastedDpsTarget(ai, tankTarget) && !HeldDpsTarget(ai, bot, tankTarget) &&
+            !RunnerNotPicked(ai, bot, tankTarget) &&
             !KillWakesPack(ai, bot, tankTarget) &&
             !(linked && LinkedDeathHoldsMember(linkedScan.param, linkedScan.members,
                                                TortoiseBots::guid::Key(tankTarget->GetGUID()))))
