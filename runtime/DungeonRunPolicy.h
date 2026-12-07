@@ -7481,13 +7481,21 @@ inline FarBotRead ReadFarBot(const Facts& f)
     std::vector<const MemberFact*> best;
     for (const MemberFact* seed : farOnes)
     {
-        std::vector<const MemberFact*> cluster;
+        std::vector<const MemberFact*> around;
         for (const MemberFact* m : farOnes)
-            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd &&
-                std::fabs(m->z - seed->z) <= kStragglerDzYd) // one floor: the gather's own height rule
-                cluster.push_back(m);
-        if (cluster.size() > best.size())
-            best = cluster;
+            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd)
+                around.push_back(m);
+        // One floor: the members whose heights span at most kStragglerDzYd (the gather's own height rule) from the lowest of the
+        // band, the best band of the ones around this seed.
+        for (const MemberFact* low : around)
+        {
+            std::vector<const MemberFact*> band;
+            for (const MemberFact* m : around)
+                if (m->z >= low->z && m->z - low->z <= kStragglerDzYd)
+                    band.push_back(m);
+            if (band.size() > best.size())
+                best = band;
+        }
     }
     std::size_t const eligible = nearCount + farOnes.size();
     if (best.size() >= 2 && best.size() * 2 > eligible)

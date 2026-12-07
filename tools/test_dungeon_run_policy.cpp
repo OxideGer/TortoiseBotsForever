@@ -30204,6 +30204,12 @@ static void TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint()
     stacked.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 51.0f, 1.0f, 9.0f), at("C", 50.0f, 1.0f, 0.0f), at("D", 51.0f, 0.0f, 9.0f)};
     FarBotRead const split = ReadFarBot(stacked);
     CHECK(!split.leadStray); // two and two across the floors: no majority
+    // An intermediate-height bot does not join two floors: heights 0, 6, 12, 12 span 12 yd, so the best one-floor band (6, 12, 12) is
+    // three of the six eligible members (two stand with the lead bot): no majority, the lead bot is not the stray one.
+    Facts stairs = Party(0);
+    stairs.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 50.0f, 1.0f, 6.0f), at("C", 51.0f, 0.0f, 12.0f), at("D", 51.0f, 1.0f, 12.0f),
+        Mem("N1", 3.0f), Mem("N2", 4.0f)};
+    CHECK(!ReadFarBot(stairs).leadStray);
     Facts one = Party(0);
     one.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 56.0f, 4.0f, 0.0f), at("C", 50.0f, 6.0f, 0.0f)};
     FarBotRead const read = ReadFarBot(one);
