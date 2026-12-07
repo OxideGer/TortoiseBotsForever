@@ -39082,6 +39082,24 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
             "68 s: plain pull [patrol wait 68 s (2 x lap 20 s)]");
     }
     {
+        // A short-lap blocker that takes over from a long-lap one has its own allowance (20 s lap: 68 s) from the tick it
+        // takes over, not the time the first one held the row.
+        Run r = Start(&plan, 1);
+        Facts f = forever(248000);
+        f.standClearance = true;
+        f.standPatrols.push_back(PatrolUnit(20, 11368, 30.0f, 200));
+        f.standPatrols.back().cycleMs = 248000; // 2 x 307 s: held for 600 s at most
+        for (int i = 0; i < 100; ++i)
+            CHECK(Tick(r, f).empty());
+        f.standPatrols.clear();
+        f.standPatrols.push_back(PatrolUnit(21, 11368, 30.0f, 201));
+        f.standPatrols.back().cycleMs = 20000;
+        for (int i = 0; i < 67; ++i)
+            CHECK(Tick(r, f).empty() && r.note.find("plain pull") == std::string::npos);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.note.find("never left in 68 s: plain pull") != std::string::npos);
+    }
+    {
         // Straggler pull on and a blocker standing there from the start: the picked patrol's wait (46 s for a 30 s lap) runs
         // on unblocked time only, so no straggler try starts while the blocker holds the row.
         Run r = Start(&plan, 1);

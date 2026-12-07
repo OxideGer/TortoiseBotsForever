@@ -3266,6 +3266,10 @@ struct Run
     // ... of which this long another patrol held the row (Facts::standPatrols in the way): the time a picked patrol's own
     // lap wait does not count (#1028), so a blocker that leaves late does not spend the target's wait.
     std::uint32_t standPullOtherMs = 0;
+    // ... and how long the blocker now holding it (its guid) has held it: a bounded hold counts that patrol's own time, so
+    // a blocker that takes over from another starts its allowance afresh (#1028).
+    std::uint64_t standPullBlockerGuid = 0;
+    std::uint32_t standPullBlockerMs = 0;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
     // this tick (the glue answers for that row only), whether the answer came (holdAheadDone: the glue stops reading
@@ -5440,6 +5444,8 @@ inline void ResetStep(Run& r)
         r.standPullStep = r.step;
         r.standPullMs = 0;
         r.standPullOtherMs = 0;
+        r.standPullBlockerGuid = 0;
+        r.standPullBlockerMs = 0;
         r.standPullAwayExtraMs = 0;
     }
     r.standPullAwayWhy.clear();
@@ -21390,6 +21396,19 @@ inline OtherPatrolHold OtherPatrolHoldFor(const Run& r, const Facts& f, const Un
     return h;
 }
 
+// A tick another patrol (`other`) holds a stand-pull row: the row's blocked time, and that patrol's own hold time (it
+// starts afresh when another patrol takes over as the blocker).
+inline void NoteStandPullBlocked(Run& r, const UnitFact& other, std::uint32_t dt)
+{
+    r.standPullOtherMs += dt;
+    if (r.standPullBlockerGuid != other.guid)
+    {
+        r.standPullBlockerGuid = other.guid;
+        r.standPullBlockerMs = 0;
+    }
+    r.standPullBlockerMs += dt;
+}
+
 inline void ResetStragglerPull(Run& r)
 {
     r.stragglerGuid = 0;
@@ -22148,8 +22167,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         held = true;
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
-        r.standPullOtherMs += dt;
-        if (hold.bounded && r.standPullOtherMs >= hold.waitMs)
+        NoteStandPullBlocked(r, *other, dt);
+        if (hold.bounded && (r.standPullBlockerMs >= hold.waitMs || r.standPullMs >= kStandPullWaitMs))
         {
             // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
             r.standPullMs = kStandPullWaitMs;
@@ -22198,7 +22217,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     r.standPullShotGuid = 0; // the pull never went out
     r.standPullMs += dt;
     if (other)
-        r.standPullOtherMs += dt;
+        NoteStandPullBlocked(r, *other, dt);
     std::string const what = std::to_string(pick->entry) + " " + GuidArg(pick->guid);
     // AiPlayerbot.DungeonRunStragglerPull: a patrol that did not come within one full loop is pulled by the acting tank
     // at the nearest point of its loop on the party's side (StragglerPullTick); a unit the pull never applies to (a
@@ -22228,12 +22247,12 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         : canPull || plainAfterLoop             ? PatrolWaitSource(*pick, waitMs)
                                                 : std::string();
     std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
-    // Two clocks, so neither patrol spends the other's wait (#1028): a blocker's bounded hold counts the time another patrol
-    // held the row (standPullOtherMs), the picked patrol's own lap wait the time none did. A blocker that stood 310 s and
+    // Separate clocks, so no patrol spends another's wait (#1028): a blocker's bounded hold counts the time that blocker held
+    // the row (standPullBlockerMs), the picked patrol's own lap wait the time none did (standPullMs less standPullOtherMs). A blocker that stood 310 s and
     // left just after the target's lap passed must not leave the target no wait (the plain pull would go out at once, the
     // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
     // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
-    std::uint32_t const elapsedMs = hold.bounded                           ? r.standPullOtherMs
+    std::uint32_t const elapsedMs = hold.bounded                           ? (r.standPullMs >= kStandPullWaitMs ? r.standPullMs : r.standPullBlockerMs)
         : (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
                                                                           : r.standPullMs;
     if (pullAnyway && elapsedMs >= waitMs)

@@ -693,6 +693,8 @@ struct Run
   standPullStep: std::size_t
   standPullMs: std::uint32_t
   standPullOtherMs: std::uint32_t
+  standPullBlockerGuid: std::uint64_t
+  standPullBlockerMs: std::uint32_t
   standPullShotGuid: std::uint64_t
   holdAheadStep: std::size_t
   holdAheadMs: std::uint32_t
