@@ -318,6 +318,14 @@ the stand-pull rules stay off in an event); else, after a second 120 s, any unit
 The hold's status line lists up to three awake units off the circle with their positions and the sweep's wait. Tests:
 `TestHoldSweepPullsAStragglerOnlyAfterTheDataStoodStill` (25 yd: shot, no sight, beyond the shot), `TestHoldNoteNamesTheUnitsOffTheCircle`. A unit new to the read (a wave group coming up while the data stays flat: zf-7 went 1 of 3 to 5 of 19 at data 3) starts the sweep clock again, so the walk tier never meets a group still coming (`TestHoldSweepClockRestartsWhenAUnitArrives`); the glue asks the per-unit sight only within 5 s of the sweep being due.
 
+**Zul'Farrak: eighth live run (zf-8b, 2026-12-08, TBF #977).** The status line showed the four stuck units (7787 x2, 8876 and one more, 29-30 yd off at
+1883-1888 1256, z 35-36, on the stairs; just inside the 30 yd read, so no shot reaches them: the tank's opener is 25-30 yd less the 5 yd margin) and the
+walk tier pulled them after 240 s of calm (t=353, fight-end t=396, kills 6). The fight took the tank to (1857 1297), 30 yd west of the spot, outside the
+point's window (Facts::seen false), and the post-fight rest was taken there for about 35 s (`holdRestAway` required `seen`); the party was out of place when
+wave 2 (24 units, released by the data change when wave 1 died) came up, and all five died around the dais (z 41-47; t=483-504, Acolyte 8876, Zealot
+8877, Drudge 7788) with full hp at the wave's start. `holdRestAway` no longer needs the spot in sight (`TestHoldWalksBackBeforeRestingFromOutOfSight`). Strength:
+every run so far was level 46 with `gearup 46`; wave 2 alone is 24 units on an open plaza.
+
 ## 6. The protection warrior's shield (kits)
 
 Both RFC kits gave the protection warrior a two-hander in the off hand (level 18: Big Bad Basher 276887, level 22: Bronze

@@ -33173,8 +33173,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // and the rest keeps its own rule (EscortRestHolds: it waits for the NPC's stand).
     bool const holdNpcAnchor = s->kind == PlanStepKind::Hold && (s->flags & ai::kPlanFlagEscortNpc) && f.eventNpcRead &&
         f.eventNpcAlive && ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
+    // Out of the point's window (Facts::seen false: the sweep's walk took the tank 30 yd off, zf-8b) counts as away too: HoldStep
+    // walks the party back from there.
     bool const holdRestAway = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.holdArrived && r.restDue &&
-        !r.holdUnstayed && f.seen &&
+        !r.holdUnstayed &&
         ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > kHoldReturnYd;
     bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.phase == Phase::Hold && r.holdArrived &&
         r.restDue && !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;

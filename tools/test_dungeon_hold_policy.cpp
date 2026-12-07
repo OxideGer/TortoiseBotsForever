@@ -2029,6 +2029,53 @@ static void TestHoldSweepClockIgnoresAUnitFlickeringInAndOut()
     CHECK(first >= 338 && first <= 345); // 240 s after its first arrival at tick 100, not after its last return
 }
 
+// zf-8b: the sweep's walk took the tank 30 yd off the dais, past the point's window (Facts::seen false), and the post-fight rest was
+// taken there for ~35 s; the next wave found the party out of place. The rest waits for the walk back whether or not the spot is in
+// sight.
+static void TestHoldWalksBackBeforeRestingFromOutOfSight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    f.anyInCombat = true;
+    f.leadX = 30.0f;
+    f.units.clear();
+    for (int i = 0; i < 4; ++i)
+        Tick(r, f);
+    f.anyInCombat = false;
+    f.seen = false; // 30 yd off: the spot is out of the point's window
+    f.approachKnown = true; // the navmesh read answered: a hop toward the spot
+    f.approachRead = true;
+    f.approachX = 20.0f;
+    f.minHealthPct = 62;
+    f.minManaPct = 60;
+    f.minHealerManaPct = 60;
+    CHECK(Tick(r, f) == "move 20.0 0.0 0.0"); // the walk back, not the rest
+    for (int i = 0; i < 10; ++i)
+    {
+        CHECK(Tick(r, f) != "rest");
+        CHECK(r.phase != Phase::Rest);
+    }
+    // Back in sight on the spot: the owed rest starts there.
+    f.seen = true;
+    f.leadX = 0.0f;
+    bool rested = false;
+    for (int i = 0; i < 6 && !rested; ++i)
+        rested = Tick(r, f) == "rest";
+    CHECK(rested && r.phase == Phase::Rest);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2074,6 +2121,7 @@ int main()
     TestHoldGuardsAUnitOnTheCrewBeyondTheRadius();
     TestHoldSweepWaitsForCalmAfterAFight();
     TestHoldWalksBackBeforeRestingAfterAFight();
+    TestHoldWalksBackBeforeRestingFromOutOfSight();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();
