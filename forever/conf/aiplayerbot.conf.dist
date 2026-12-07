@@ -211,7 +211,7 @@ AiPlayerbot.DungeonRunStandClearance = 0
 AiPlayerbot.DungeonRunStandDiscipline = 0
 
 # AiPlayerbot.DungeonRunStandPullLosPause  (bool, PlayerbotAIConfig.cpp:252)
-AiPlayerbot.DungeonRunStandPullLosPause = 1
+AiPlayerbot.DungeonRunStandPullLosPause = 0
 
 # AiPlayerbot.DungeonRunStandPullLeash  (bool, PlayerbotAIConfig.cpp:253)
 AiPlayerbot.DungeonRunStandPullLeash = 1

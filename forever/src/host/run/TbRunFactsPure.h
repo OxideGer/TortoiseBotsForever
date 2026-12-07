@@ -102,7 +102,7 @@ struct Config
     bool pullStand = false;
     bool standClearance = false;
     bool standDiscipline = false;
-    bool standPullLosPause = true;
+    bool standPullLosPause = false;
     bool standPullLeash = true;
     bool walkBackRescue = true;
     bool stallGuards = false;
@@ -1176,6 +1176,8 @@ struct StandPullUnitObs
 {
     bool read = false;
     bool los = false;
+    bool losStandRead = false; // the sight from the stand's point was asked (a stand-pull row's unit within the shot)
+    bool losStand = false;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
 };
@@ -1214,7 +1216,8 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
             if (!o.read)
                 continue;
             u.losLead = wantLos && o.los;
-            u.losKnown = wantLos; // #1016: the sight was asked (o.read: the handle resolved), so no line of sight is an answer
+            u.losStandKnown = wantLos && o.losStandRead; // #1016: the sight from the stand's point, asked only with the tank's own
+            u.losStand = u.losStandKnown && o.losStand;
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
         }
     return asked;

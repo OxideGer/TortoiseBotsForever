@@ -726,6 +726,10 @@ struct Run
   standHoldWalked: bool
   standHoldWalkMs: std::uint32_t
   standHoldWalkCount: std::uint32_t
+  standHoldMemberHitMs: std::uint32_t
+  standHoldYield: bool
+  standHoldWalkOrder: std::string
+  standHoldWalkWhy: std::string
   standNoLosStep: std::size_t
   standNoLosSeen: std::unordered_set<std::uint64_t>
   standPullOwn: std::unordered_set<std::uint64_t>
@@ -1552,7 +1556,8 @@ struct UnitFact
   estGuids: std::vector<std::uint64_t>
   estLosBudget: bool
   losLead: bool
-  losKnown: bool
+  losStandKnown: bool
+  losStand: bool
   attackable: bool
   selectable: bool
   health: std::uint32_t

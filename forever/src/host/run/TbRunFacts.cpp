@@ -2557,7 +2557,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         // ... and, with a shot, what the gate judges each listed unit by (fx::FillStandPullUnits): the lead bot sees it
         // (the core's IsWithinLOSInMap, as the hop read and the healer-sight read ask it) and it walks a patrol (the
         // same WAYPOINT reads as ObserveCreature). Map thread, no database query.
-        fx::FillStandPullUnits(f, [&c](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+        // #1016: the stand's own sight to the unit (a stand-pull PULL row: the plan's move row before it), asked from the stand's point at
+        // eye height, not from where the tank stands: the line `stand <point> has no line of sight to <unit>` is about that point.
+        ai::PlanStep const* const sightStand = DungeonRun::StandPullRowStand(rec.run);
+        fx::FillStandPullUnits(f, [&c, sightStand](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
         {
             ObjectGuid guid;
             if (!handle || !c.state || !c.state->handles.Resolve(handle, guid))
@@ -2575,6 +2578,13 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             {
                 ++c.R().losQueries;
                 o.los = IsWithinLOSInMapCompat(c.lead, creature);
+                if (sightStand && c.lead->GetMap())
+                {
+                    ++c.R().losQueries;
+                    o.losStandRead = true;
+                    o.losStand = IsInLineOfSightCompat(c.lead->GetMap(), sightStand->x, sightStand->y, sightStand->z + 2.0f,
+                        creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ() + 2.0f);
+                }
             }
         });
         // ... and, on a stand-pull PULL row with a shot out of combat (fx::StandPatrolsWanted), the other patrols the gate's

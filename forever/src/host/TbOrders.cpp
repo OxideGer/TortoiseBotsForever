@@ -669,12 +669,6 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai || !ai->RunHoldActive())
         return;
-    // #1016: the stand-pull row's tank hold (AiPlayerbot.DungeonRunStandPullLeash): the walk back to the stand placed this hold, and the fight
-    // it is for has a mob on a party member by definition, so the lift below would send the tank off the stand again. Kept until the run's own
-    // release (the tank hurt, a healer hit out of range, the fight's timeout), the lead bot's only.
-    if (run::RunRec* const standRec = RunOf(bot);
-        standRec && standRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(standRec->run))
-        return;
     // The attackers read is a value, not a scan, but it is only needed in a fight: a run lead stands held out of combat
     // for most of a run.
     bool const inCombat = bot->IsInCombat();
@@ -684,6 +678,13 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     if (!run::RunHoldLifted(true, inCombat, mobOnPartyMember) || combatLetGo)
         return;
     run::RunRec* runRec = RunOf(bot);
+    // #1016: the stand-pull row's tank hold (AiPlayerbot.DungeonRunStandPullLeash): the walk back to the stand placed this hold, and the fight
+    // it is for has a mob on a party member by definition, so the lift would send the tank off the stand again. Kept until the run's own
+    // release (the tank hurt, a member hit or hurt, a healer hit out of range, the fight's timeout), the lead bot's only. Asked only here, once
+    // the fight and the mob on a member are known (the run lookup is not paid on every tick of every held bot).
+    if (!run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,
+            runRec && runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run)))
+        return;
     bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.

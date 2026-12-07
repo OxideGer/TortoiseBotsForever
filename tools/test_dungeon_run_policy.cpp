@@ -5,6 +5,7 @@
 #include "../ai/playerbot/BossTacticsPolicy.h"
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
+#include "../forever/src/host/run/TbRunHoldPure.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -40049,7 +40050,7 @@ static Facts NoLosStandFacts(bool losPause)
     Facts f = PatrolPullFacts(18.0f, false);
     f.pullStand = false; // ForeverCore's keys: no firing stand, the pullback itself walks the tank
     f.units.front().patrols = false; // a static pack: the gate hands it to the plain pull
-    f.units.front().losKnown = true;
+    f.units.front().losStandKnown = true; // the glue asked the sight from the stand's point
     f.standPatrols.clear();
     f.standPullLosPause = losPause;
     f.members = {StandMember("Tanky", 0.0f), StandMember("Prist", -2.0f)};
@@ -40087,12 +40088,13 @@ static void TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff()
     // Not asked (the unit's sight was never read): no claim of no sight.
     Run unread = Start(&plan, 1);
     Facts unreadFacts = NoLosStandFacts(true);
-    unreadFacts.units.front().losKnown = false;
+    unreadFacts.units.front().losStandKnown = false;
     CHECK(TickUntilOrderOrPause(unread, unreadFacts) == "pullback 9" && CountEvents(unread, "stand-pull-no-los") == 0);
     // In sight: the gate's own in-shot pull, no line.
     Run seen = Start(&plan, 1);
     Facts seenFacts = NoLosStandFacts(true);
     seenFacts.units.front().losLead = true;
+    seenFacts.units.front().losStand = true;
     CHECK(TickUntilOrderOrPause(seen, seenFacts) == "pullback 9" && CountEvents(seen, "stand-pull-no-los") == 0);
     // Out of the tank's shot (25 yd less the 5 yd margin): the range walks the tank, not the sight.
     Run far = Start(&plan, 1);
@@ -40162,8 +40164,8 @@ static void TestStandPullTankWalksBackToTheStandOnceEngaged()
     // The fight is over: the hold goes with it.
     Facts after = calm;
     after.standPullLeash = true;
-    std::string none;
-    CHECK(!StandTankHoldTick(r, after, kTickMs, none) && none.empty());
+    StandTankHoldTick(r, after, kTickMs);
+    CHECK(r.standHoldWalkOrder.empty());
     CHECK(!StandTankHoldKeeps(r) && r.standHoldStep == static_cast<std::size_t>(-1));
     // A bounded number of walks per fight.
     Run cap = Start(&plan, 1);
@@ -40270,6 +40272,129 @@ static void TestStandPullTankHoldReleases()
         f.standPullLeash = true;
         released(r, f, "the tank is 55.0 yd from the stand");
     }
+    {
+        // A dps (not a healer) hit anywhere: held for 2 s, let go on the 3rd; attackers gone in between start the 3 s over.
+        Run r = armed();
+        Facts f = EngagedStandFacts(calm, 3.0f);
+        f.standPullLeash = true;
+        f.members.push_back(StandMember("Magey", -4.0f));
+        f.members[2].attackers = 1;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(StandTankHoldKeeps(r) && !r.standHoldReleased);
+        f.members[2].attackers = 0;
+        Tick(r, f);
+        f.members[2].attackers = 1;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(StandTankHoldKeeps(r) && !r.standHoldReleased);
+        released(r, f, "Magey has had attackers for 3 s");
+    }
+    {
+        // A healer hit within the tank's reach is a member hit too.
+        Run r = armed();
+        Facts f = EngagedStandFacts(calm, 3.0f);
+        f.standPullLeash = true;
+        f.members[1].attackers = 1;
+        f.members[1].yd = 10.0f;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(StandTankHoldKeeps(r));
+        released(r, f, "Prist has had attackers for 3 s");
+    }
+    {
+        // A member under 50% hp is let go of at once, the tank's own attackers are not a member's.
+        Run r = armed();
+        Facts f = EngagedStandFacts(calm, 3.0f);
+        f.standPullLeash = true;
+        f.members[0].attackers = 3;
+        f.members.push_back(StandMember("Magey", -4.0f));
+        for (int i = 0; i < 6; ++i)
+            Tick(r, f);
+        CHECK(StandTankHoldKeeps(r) && !r.standHoldReleased);
+        f.members[2].healthPct = 49;
+        released(r, f, "Magey is at 49% hp");
+    }
+}
+
+// #1016 review: another rule owns the tank (#957's sight pull sets Run::standHoldYield): no walk back, no kept hold, nothing released or
+// counted; the hold goes on when that rule lets go.
+static void TestStandPullTankHoldYieldsToAnotherRule()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    r.standHoldYield = true;
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, fight).empty() && !StandTankHoldKeeps(r));
+    CHECK(r.standHoldEngagedMs == 0 && r.standHoldWalkCount == 0 && !r.standHoldReleased);
+    r.standHoldYield = false;
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8" && StandTankHoldKeeps(r));
+}
+
+// #1016 review: the walk back never takes the rest of the tick with it (before: an early return skipped the death notes and the fight
+// step on every walk tick); it goes out only when nothing else of the tick sent an order.
+static void TestStandPullTankWalkKeepsTheRestOfTheTick()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    fight.deadNames = {"Roguey"};
+    CHECK(Tick(r, fight) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(r.deadSeenMs.count("Roguey") == 1); // NoteDeadSeen ran on the walk tick
+    // Another order of the tick wins the slot: the walk is not spent (no count, no event), and goes out on a later tick.
+    Run busy = Start(&plan, 1);
+    CHECK(Tick(busy, calm) == "pullback 9");
+    std::string order = "rest";
+    busy.standHoldWalkOrder = "walk Tanky 1 2 3";
+    busy.standHoldKeeps = true;
+    busy.standHoldStep = busy.step;
+    StandHoldWalkCommit(busy, order);
+    CHECK(order == "rest" && busy.standHoldWalkCount == 0 && CountEvents(busy, "stand-pull-tank-hold") == 0);
+}
+
+// #1016 review: the host's lift (#846 LiftRunHoldInFight) asks the run through RunHoldLiftedInFight: the stand hold survives a fight with
+// a mob on a party member, and is lifted once the run releases it, once another rule owns the tank, or when the leash key is off.
+static void TestStandPullTankHoldSurvivesTheHostLift()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    auto lifted = [&](const Run& run) { return TortoiseBots::run::RunHoldLiftedInFight(true, true, true, StandTankHoldKeeps(run)); };
+    CHECK(lifted(r)); // armed, no fight yet: the host's lift is as before
+    Tick(r, fight);
+    CHECK(StandTankHoldKeeps(r) && !lifted(r)); // a mob on a member, the hold stays
+    r.standHoldYield = true;
+    Tick(r, fight);
+    CHECK(lifted(r));
+    r.standHoldYield = false;
+    Tick(r, fight);
+    CHECK(!lifted(r));
+    Facts hurt = fight;
+    hurt.members[0].healthPct = 30;
+    Tick(r, hurt);
+    CHECK(r.standHoldReleased && lifted(r)); // released: the tank may taunt and move
+    Run off = Start(&plan, 1);
+    CHECK(Tick(off, calm) == "pullback 9");
+    Facts offFight = fight;
+    offFight.standPullLeash = false;
+    Tick(off, offFight);
+    CHECK(lifted(off));
 }
 
 // #949 review L2: while the lead bot is more than kStandPullTankRoamYd from the anchor (the roam grace) or after the tank's release,
@@ -60254,6 +60379,9 @@ int main()
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
+    TestStandPullTankHoldYieldsToAnotherRule();
+    TestStandPullTankWalkKeepsTheRestOfTheTick();
+    TestStandPullTankHoldSurvivesTheHostLift();
     TestStandPullOnTheStandIsTheStandPoint();
     TestStandPullOwnGroupAwayHoldsOnForever();
     TestStandPullOwnFormationAliveFarNeverClears();
