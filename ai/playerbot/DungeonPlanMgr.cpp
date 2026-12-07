@@ -25,6 +25,11 @@ DungeonPlanTable& ai::GetDungeonPlans()
     return DungeonPlanHolder().Current();
 }
 
+bool ai::DungeonRunSwimOn(std::uint32_t mapId)
+{
+    return sPlayerbotAIConfig.dungeonRunSwim || GetDungeonPlans().MapHasSwimRows(mapId);
+}
+
 namespace
 {
     // A move this much longer than the one before it is logged (the exporter
