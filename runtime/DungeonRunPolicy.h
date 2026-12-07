@@ -22253,7 +22253,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
     // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
     std::uint32_t const elapsedMs = hold.bounded                           ? (r.standPullMs >= kStandPullWaitMs ? r.standPullMs : r.standPullBlockerMs)
-        : (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
+        : !other && (canPull || plainAfterLoop) && r.standPullMs < kStandPullWaitMs ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
                                                                           : r.standPullMs;
     if (pullAnyway && elapsedMs >= waitMs)
     {

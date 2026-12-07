@@ -39100,8 +39100,8 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
         CHECK(r.note.find("never left in 68 s: plain pull") != std::string::npos);
     }
     {
-        // Straggler pull on and a blocker standing there from the start: the picked patrol's wait (46 s for a 30 s lap) runs
-        // on unblocked time only, so no straggler try starts while the blocker holds the row.
+        // Straggler pull on, a blocker standing there from the start: the picked patrol's wait keeps the row's total clock (the
+        // blocker's time counts, as before #1028), so the straggler try starts at its 46 s, not only at the 600 s ceiling.
         Run r = Start(&plan, 1);
         Facts f = forever(30000);
         f.stragglerPull = true;
@@ -39109,13 +39109,13 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
         f.standClearance = true;
         f.units.front().entry = 11368; // not the plan's kill_first
         f.standPatrols.push_back(PatrolUnit(20, 10471, 30.0f, 200));
-        for (int i = 0; i < 100; ++i)
-            CHECK(Tick(r, f).empty());
-        CHECK(r.state == State::Running && r.stragglerPathWanted == 0 && r.stragglerGuid == 0);
-        f.standPatrols.clear(); // it walks off: the target's own 46 s starts now
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < 45; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(r.stragglerPathWanted == 0 && r.stragglerGuid == 0);
+        Tick(r, f);
+        // (this plan row's loop was not read, so the try fails and the run pauses naming the wait and its lap)
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("in 46 s [patrol wait 46 s (lap 30 s)]") != std::string::npos);
     }
 }
 
