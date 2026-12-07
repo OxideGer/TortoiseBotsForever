@@ -1980,6 +1980,68 @@ static void TestRestEndNote()
         CHECK(r.step == 1);
         CHECK(r.state == State::Running);
     }
+    // TBF #941 round 4: the cap pauses only a party under the ORDINARY end lines (90 / 80 / 60). Between them and the full
+    // 95 % the row goes on with its note (Gnomeregan leg 3 seq 31 must keep working unattended for a slow regenerator).
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        for (int under = 0; under < 3; ++under)
+        {
+            Run r = Start(&plan);
+            Facts f = Party(0);
+            f.minHealthPct = 92;
+            f.minHealerManaPct = 82;
+            f.minManaPct = 62;
+            CHECK(Tick(r, f) == "rest");
+            if (under == 0) f.minHealthPct = 89;       // one reading just under its ordinary line pauses
+            if (under == 1) f.minHealerManaPct = 79;
+            if (under == 2) f.minManaPct = 59;
+            Tick(r, f, kRestCapMs);
+            CHECK(r.step == 0 && r.state == State::Paused);
+        }
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.minHealthPct = 92;
+        f.minHealerManaPct = 82;
+        f.minManaPct = 62;
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, kRestCapMs);
+        CHECK(r.state != State::Paused);
+        CHECK(r.step == 1);
+        CHECK(r.note == "rest cap, the party still short (party at 92 % health, 82 % healer mana, 62 % mana)");
+    }
+    // A cap that pauses keeps the wipe's full-rest requirement: the resume rests again to the full lines, and only a party at
+    // the ordinary lines or a cap that advances clears it.
+    {
+        DungeonPlan plan;
+        PlanStep rest;
+        rest.kind = PlanStepKind::Rest;
+        rest.flags = ai::kPlanFlagRestFull;
+        plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&plan);
+        r.wipeFullRestDue = true;
+        Facts f = Party(0);
+        f.minHealthPct = 50;
+        f.minHealerManaPct = 40;
+        f.minManaPct = 30;
+        CHECK(Tick(r, f) == "rest");
+        Tick(r, f, kRestCapMs);
+        CHECK(r.state == State::Paused);
+        CHECK(r.wipeFullRestDue);
+        CHECK(Resume(r));
+        CHECK(r.wipeFullRestDue);
+        CHECK(Tick(r, f) == "rest");
+        f.minHealthPct = 96;
+        f.minHealerManaPct = 96;
+        f.minManaPct = 96;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(!r.wipeFullRestDue);
+        CHECK(r.step == 1);
+    }
     // A full row whose party is above the lines at the cap (the lines met on the cap's own tick) does not pause.
     {
         DungeonPlan plan;

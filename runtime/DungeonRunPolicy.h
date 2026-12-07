@@ -3681,6 +3681,7 @@ struct Run
     bool deathRoundWipeSeen = false;   // partyWipe was already active on the previous tick
     bool deathRoundCleanFight = false; // a fight ended cleanly since the last death/wipe round in this area
     bool wipeFullRestDue = false;      // a wipe happened in this area: rest to full before the re-pull
+    std::size_t wipeFullRestKeepStep = static_cast<std::size_t>(-1); // the full-rest row whose cap paused the run with wipeFullRestDue standing: the resume gives the flag back
     // The full wipe's return put the run on an earlier point (WipeReturnLanded): the area's death and wipe rounds, the
     // owed full rest and the wipe loop stay while the run walks forward to the area again (SyncDeathRoundArea).
     bool deathRoundHold = false;
@@ -9072,6 +9073,11 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
         r.runDeathMs.clear(); // the pause already answered those deaths
         r.deathBaselineDue = true; // ... and the dead found on the next tick are its baseline, not new deaths
     }
+    // A full-rest row's cap paused the run while a wipe's full-rest requirement stood: the player's resume (which clears the
+    // death-round area, and with it the flag) gives it back, so the pulls after the row still rest to the full lines.
+    if (r.wipeFullRestKeepStep == r.step)
+        r.wipeFullRestDue = true;
+    r.wipeFullRestKeepStep = static_cast<std::size_t>(-1);
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
     r.otherPartRescues = 0; // a resume gives the lead bot in another part fresh rescue teleports
@@ -35199,8 +35205,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // Why a rest ends, with the party's own readings, for the rest row's note (the live log then says whether the lines
     // were met or the cap ended a rest the party was still short of).
     std::string restEndNote;
-    // A full-rest row whose 60 s cap ended the rest with the party still under the full lines: the row pauses with the
-    // readings instead of walking the party into the pull it was meant to rest for (TBF #941).
+    // A full-rest row whose 60 s cap ended the rest with the party still under the ORDINARY end lines (90 % health, 80 %
+    // healer mana, 60 % other mana): the row pauses with the readings instead of walking the party into the pull it was
+    // meant to rest for (TBF #941). Between the ordinary lines and the full ones the row goes on with its note, so a slow
+    // regenerator (casters drinking from half mana) never stops an unattended run at a row that always worked (Gnomeregan's wall).
     bool fullRestCapShort = false;
     auto const partyReadings = [&f]()
     {
@@ -35248,11 +35256,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            fullRestCapShort = fullRestRow && capHit && !escortHolds && !Rested(f, gate);
+            fullRestCapShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
             r.restForEating = false;
             r.restForPullMana = false;
             r.restLight = false;
-            if (Rested(f, lines) || capHit)
+            // A cap that pauses the row keeps the wipe's full-rest requirement: the resume rests again to the full lines.
+            if (Rested(f, lines) || (capHit && !fullRestCapShort))
                 r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
             if (escortHolds)
@@ -35331,7 +35340,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     bool const holdRestOnSpot = s->kind == PlanStepKind::Hold && !holdNpcAnchor && r.phase == Phase::Hold && r.holdArrived &&
         r.restDue && !r.holdUnstayed && f.seen && !f.anyInCombat && !holdRestAway;
     if ((r.phase == Phase::Begin || holdRestOnSpot) && !holdRestAway && !wipeReturnComing &&
-        (r.restDue || (r.wipeFullRestDue && !InEvent(r)) || (s->kind == PlanStepKind::Rest && !r.stepRested)))
+        (r.restDue || (r.wipeFullRestDue && !InEvent(r) && !(restRow && r.restRowMs >= kRestCapMs)) ||
+         (s->kind == PlanStepKind::Rest && !r.stepRested)))
     {
         bool const forced = s->kind == PlanStepKind::Rest && !r.stepRested;
         bool const wipeRest = (r.wipeFullRestDue ||
@@ -35617,8 +35627,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         case PlanStepKind::Rest:
             if (fullRestCapShort)
-                Pause(r, restEndNote + ": the full rest's 60 s ran out under 95 % health or mana; let the party recover, then "
+            {
+                if (r.wipeFullRestDue)
+                    r.wipeFullRestKeepStep = r.step;
+                Pause(r, restEndNote + ": the full rest's 60 s ran out under the ordinary rest lines (90 % health, 80 % healer mana, 60 % mana); let the party recover, then "
                          ".bot run resume (rests again), or .bot run skip");
+            }
             else
                 NextStep(r, restEndNote.empty() ? "rested" : restEndNote);
             break;

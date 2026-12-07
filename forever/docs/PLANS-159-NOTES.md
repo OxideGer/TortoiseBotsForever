@@ -291,7 +291,7 @@ the ordinary lines first and cleared it (kills 2, party minimum 61 %). The stand
 every walk-back from the entrance pulled the packs of those legs: it is not a plan result. The ids: 5648 is the Sandfury
 Shadowcaster, 5649 the Blood Drinker, 5650 the Witch Doctor. Fixed by `2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql`:
 the pack is pulled from the leg's own route point 1604.267 1103.2 (32 yd from the nearest unit, 65 yd from pull group 1, 74 yd from Velratha's room), after a
-`rest` row with the full flag (1048576) on the route point before it (1599.2 1097.067, 38 yd from the pack; the stand stays the move right before the pull, so the stand discipline still finds it); a full rest that runs out its 60 s under the lines pauses the run (`DungeonRunPolicy.h`, tested in `test_dungeon_run_policy.cpp`); the old stand is the move after the pull, so no hop is over 60 yd. Rows after
+`rest` row with the full flag (1048576) on the route point before it (1599.2 1097.067, 38 yd from the pack; the stand stays the move right before the pull, so the stand discipline still finds it); a full rest that runs out its 60 s under the ordinary end lines pauses the run (`DungeonRunPolicy.h`, tested in `test_dungeon_run_policy.cpp`); the old stand is the move after the pull, so no hop is over 60 yd. Rows after
 pull group 0 move up by one (pull group 1 seq 8, pull group 2 seq 11, the boss seq 12); pinned by
 `test_zulfarrak_leg8_pull_group0` in `forever/tools/test_plan_rows_forever.py`. Not done, on purpose: the run has no line-of-sight
 or range pull (the stand-pull gate needs the tank's shot range, `leadShotYd`, which this build does not read) and a split by
