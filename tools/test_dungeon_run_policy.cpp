@@ -30187,6 +30187,33 @@ static void TestStrayLeadWithAnOutlierHoldsTheBring()
     CHECK(!ReadFarBot(two).leadStray);
 }
 
+// ... but three bots stacked on two floors 9 yd apart (the same spot seen from above) are no majority on either floor: the lead bot is
+// not read as the stray one (the gather's own floor rule), and when they do stand on one floor the lead bot walks to where one of
+// them stands.
+static void TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint()
+{
+    auto at = [](char const* name, float x, float y, float z)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y + z * z), z);
+        m.x = x;
+        m.y = y;
+        m.z = z;
+        return m;
+    };
+    Facts stacked = Party(0);
+    stacked.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 51.0f, 1.0f, 9.0f), at("C", 50.0f, 1.0f, 0.0f), at("D", 51.0f, 0.0f, 9.0f)};
+    FarBotRead const split = ReadFarBot(stacked);
+    CHECK(!split.leadStray); // two and two across the floors: no majority
+    Facts one = Party(0);
+    one.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 56.0f, 4.0f, 0.0f), at("C", 50.0f, 6.0f, 0.0f)};
+    FarBotRead const read = ReadFarBot(one);
+    CHECK(read.leadStray);
+    bool occupied = false;
+    for (MemberFact const& m : one.members)
+        occupied = occupied || (m.x == read.px && m.y == read.py && m.z == read.pz);
+    CHECK(occupied);
+}
+
 // ... and one far bot out of four is the bot, not the lead bot: no walk of the lead bot (the other three stand with it).
 static void TestOneFarBotIsNotTheFarLead()
 {
@@ -60209,6 +60236,7 @@ int main()
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestStrayLeadWithAnOutlierHoldsTheBring();
+    TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint();
     TestOneFarBotIsNotTheFarLead();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();

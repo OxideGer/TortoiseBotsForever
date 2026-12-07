@@ -7483,7 +7483,8 @@ inline FarBotRead ReadFarBot(const Facts& f)
     {
         std::vector<const MemberFact*> cluster;
         for (const MemberFact* m : farOnes)
-            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd)
+            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd &&
+                std::fabs(m->z - seed->z) <= kStragglerDzYd) // one floor: the gather's own height rule
                 cluster.push_back(m);
         if (cluster.size() > best.size())
             best = cluster;
@@ -7502,6 +7503,15 @@ inline FarBotRead ReadFarBot(const Facts& f)
         cx /= n;
         cy /= n;
         cz /= n;
+        // The point the lead bot walks to is where a member of the cluster stands (the one nearest its centre), never an
+        // average that no bot occupies (between two floors, say).
+        const MemberFact* centre = best.front();
+        for (const MemberFact* m : best)
+            if (ai::PlanDistance(m->x, m->y, m->z, cx, cy, cz) < ai::PlanDistance(centre->x, centre->y, centre->z, cx, cy, cz))
+                centre = m;
+        cx = centre->x;
+        cy = centre->y;
+        cz = centre->z;
         float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cx, cy, cz);
         if (away > kGatherYd || std::fabs(cz - f.leadZ) > kStragglerDzYd)
         {
