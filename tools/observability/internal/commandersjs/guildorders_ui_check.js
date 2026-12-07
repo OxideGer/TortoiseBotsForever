@@ -57,7 +57,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 
-vm.runInContext(["GO_FINISHED", "GO_STATE", "GO_TYPE", "GO_SOURCE", "GO_REASON", "GO_HOW", "GO_TRAIL"]
+vm.runInContext(["GO_FINISHED", "GO_STATE", "GO_TYPE", "GO_SOURCE", "GO_REASON", "GO_ZONE_MOVE", "GO_HOW", "GO_TRAIL"]
   .map(grabConst).join("\n"), ctx);
 
 vm.runInContext([
