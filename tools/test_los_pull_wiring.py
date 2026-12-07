@@ -42,16 +42,18 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("InLiquid(map, px, py, ground)", fn)               # no stand in liquid
         self.assertIn("c.wet = true;", fn)
         self.assertIn("IsInLineOfSightCompat(map, px, py, ground + 2.0f, shooter.x, shooter.y, shooter.z + 2.0f, true)", fn)
-        self.assertIn("(type & PATHFIND_NORMAL)", fn)                    # a complete navmesh path that ends on the point
-        self.assertIn("PATHFIND_INCOMPLETE", fn)
-        self.assertIn("<= kArriveYd", fn)
-        self.assertNotIn("DetourPointReachable(", fn)                    # no partial path that stops short of the cover
-        self.assertIn("PathInLiquid(map, way)", fn)                      # ... that stays dry
-        self.assertIn("unit->IsInCombat()", fn)                          # another pack: out of combat (the pulled one is in it)
-        self.assertIn("kLosPullMaxYd", fn)                               # within the stand's reach
+        path = body(STANDS, "static void ReadLosPath(")
+        self.assertIn("(type & PATHFIND_NORMAL)", path)                  # a complete navmesh path that ends on the point
+        self.assertIn("PATHFIND_INCOMPLETE", path)
+        self.assertIn("<= kArriveYd", path)
+        self.assertNotIn("DetourPointReachable(", path)                  # no partial path that stops short of the cover
+        self.assertIn("PathInLiquid(map, way)", path)                    # ... that stays dry
+        idle = body(STANDS, "static void ReadLosIdleHostiles(")
+        self.assertIn("unit->IsInCombat()", idle)                        # another pack: out of combat (the pulled one is in it)
+        self.assertIn("kLosPullMaxYd", idle)                             # within the stand's reach
         # no sight read for a wet point, a path only for a point that no shooter sees
         self.assertLess(fn.index("c.wet = true;"), fn.index("IsInLineOfSightCompat("))
-        self.assertLess(fn.index("IsInLineOfSightCompat("), fn.index("PathGenerator path(lead);"))
+        self.assertLess(fn.index("IsInLineOfSightCompat("), fn.index("ReadLosPath(lead, map, c, &cost.pathQueries);"))
 
     def test_the_move_hold_is_kept_in_the_fight_and_dropped_after_it(self):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
@@ -67,15 +69,33 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertLess(drop, resume.index("RunHoldFate("))
 
     def test_the_move_is_checked_again_as_it_goes_out(self):
-        i = RUN.index("!LosPointStillClear(rec, run)")
+        i = RUN.index("!LosPointStillClear(rec, run, facts.team)")
         self.assertIn("if (!order.empty() && !losVetoed)", RUN[i:i + 700])
         self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));"))
         self.assertIn("order == run.losOrder", RUN[i - 200:i])
         fn = body(STANDS, "bool LosPointStillClear(")
-        self.assertIn("!unit->IsInCombat()", fn)                        # a pack that came by, out of combat
-        self.assertIn("kLosPullIdleYd", fn)
-        self.assertIn("(type & PATHFIND_NORMAL)", fn)                   # the path is read again
-        self.assertIn("PathInLiquid(", fn)
+        # the search's own rules: the point read again, judged by the policy's reject kinds (path length, beside the way, uncleared pack, idle pack)
+        self.assertIn("ReadLosPath(lead, map, c, nullptr)", fn)
+        self.assertIn("ReadLosIdleHostiles(lead, run, idle)", fn)
+        self.assertIn("LosPointRejectKind(run, c, idle, team) == LosReject::None", fn)
+        search = body(STANDS, "void SearchLosPoint(")
+        self.assertIn("ReadLosIdleHostiles(lead, run, idle)", search)    # one reading of the idle hostiles for both
+        self.assertIn("ReadLosPath(lead, map, c, &cost.pathQueries)", search)
+        path = body(STANDS, "static void ReadLosPath(")
+        self.assertIn("(type & PATHFIND_NORMAL)", path)                   # a complete path that ends on the point
+        self.assertIn("PathInLiquid(", path)
+        idle = body(STANDS, "static void ReadLosIdleHostiles(")
+        self.assertIn("!unit->IsInCombat()" if False else "unit->IsInCombat()", idle)
+        self.assertIn("kLosPullPathIdleYd", idle)                         # the ways there too
+
+    def test_the_hold_starts_only_when_the_whole_party_is_out_of_sight(self):
+        run = RUN
+        self.assertIn("LosSightExposed(rec, run, facts.engagedUnits)", run)
+        self.assertIn("DungeonRun::LosSightAnswered(run, exposed)", run)
+        fn = body(STANDS, "std::vector<std::string> LosSightExposed(")
+        self.assertIn("IsInLineOfSightCompat(", fn)
+        self.assertIn("GetMemberSlots()", fn)                              # every bot of the party, not the lead bot alone
+        self.assertIn("seen(lead)", fn)
 
     def test_the_search_log_names_why_no_point_was_found(self):
         run = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
@@ -102,7 +122,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("u.reachesVictim = e.reachesVictim;", FACTS_PURE)
 
     def test_the_search_reads_packs_beside_the_ways_too(self):
-        fn = body(STANDS, "void SearchLosPoint(")
+        fn = body(STANDS, "static void ReadLosIdleHostiles(")
         self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", fn)
         self.assertIn("DistLead(lead, ux, uy, uz) <= wayReach", fn)
 

@@ -40,9 +40,15 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& x, float& y, flo
 // it, and the living hostiles out of combat near the stand; DungeonRun::LosPullPicked decides and answers on the run. Once per request, never per tick.
 void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandCost* cost = nullptr);
 
-// Just before the sight pull's move goes out: no living hostile out of combat within DungeonRun::kLosPullIdleYd of the point now (a patrol came by),
-// and the lead bot's path to it is still a complete, dry one that ends on it. False cancels the move.
-bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run);
+// Just before the sight pull's move goes out (and again for its resend): the point is read again with the search's own rules
+// (DungeonRun::LosPointRejectKind, sight aside): a complete, dry path from the lead bot that ends on it, at most DungeonRun::kLosPullMaxPathYd long,
+// past no pack not cleared yet, and no living hostile out of combat within DungeonRun::kLosPullIdleYd of the point or
+// DungeonRun::kLosPullPathIdleYd of any stretch of the way. False cancels the move.
+bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run, uint32 team);
+
+// The sight check at the point (Run::losSightWanted): the names of the bots, the lead bot included, a ray from any of the run's ranged units
+// (Run::losShooters, where `engaged` reads them now) still reaches. The hold starts only when this is empty; DungeonRun::LosSightAnswered takes it.
+std::vector<std::string> LosSightExposed(RunRec const& rec, DungeonRun::Run const& run, std::vector<DungeonRun::UnitFact> const& engaged);
 
 // The nearest point the lead bot can walk to on dry ground at most DungeonRun::MoveFallbackYd from the current step's point (the stalled walk's stand-in).
 bool SearchStallStand(RunRec const& rec, float& x, float& y, float& z, StandCost* cost = nullptr);

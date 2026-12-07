@@ -4084,6 +4084,12 @@ struct Run
     std::unordered_map<std::uint64_t, LosWatch> losWatch;
     // Each living bot's health percent last tick and how long ago one of them lost health (the evidence of a hit that shows no cast).
     std::unordered_map<std::string, std::uint32_t> losMemberHp;
+    // The sight check at the point (LosPullTick asks, `losSightWanted`; LosSightAnswered answers): the names of the bots a shooter still
+    // sees there (the lead bot and the followers alike). The hold starts only when none is seen.
+    bool losSightWanted = false;
+    bool losSightKnown = false;
+    std::uint32_t losSightMs = 0;
+    std::string losExposed;
     std::string losRejects;   // the last search that found no point: its rejected points by kind (LosRejectCounts), for the glue's log line
     std::unordered_map<std::string, std::uint32_t> losHurtMs;   // bot name -> ms since it last lost health (absent: not seen losing any)
     bool losPullWanted = false;
@@ -33067,6 +33073,7 @@ constexpr std::uint32_t kLosPullGoMs = 10000;
 constexpr std::uint32_t kLosPullResendMs = 5000;
 constexpr std::uint32_t kLosPullHoldMs = 15000;
 constexpr float kLosPullCloseYd = 8.0f;
+constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue is asked this often whether every bot is out of their sight
 constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
 constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
 constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
@@ -33171,6 +33178,10 @@ inline void EndLosPull(Run& r)
     r.losMemberHp.clear();
     r.losHurtMs.clear();
     r.losRejects.clear();
+    r.losSightWanted = false;
+    r.losSightKnown = false;
+    r.losSightMs = 0;
+    r.losExposed.clear();
     r.losPullWanted = false;
     r.losShooters.clear();
     r.losMs = 0;
@@ -33195,6 +33206,7 @@ inline bool LosPullMoveIs(const Run& r, std::size_t step, float x, float y, floa
 inline void LosPullEnd(Run& r, const std::string& why)
 {
     r.losPhase = LosPullPhase::Spent;
+    r.losSightWanted = false;
     r.note = why;
     Run::EventNote event;
     event.name = "los-pull-end";
@@ -33231,6 +33243,24 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losMoveZ = c.z;
     r.losPhase = LosPullPhase::Go;
     r.losOrders = 0;
+    r.losSightWanted = false;
+    r.losSightKnown = false;
+    r.losSightMs = 0;
+    r.losExposed.clear();
+}
+
+// The glue's answer to the sight check (Run::losSightWanted): the names of the bots a shooter still sees where they stand (none: every bot
+// is out of sight).
+inline void LosSightAnswered(Run& r, const std::vector<std::string>& exposed)
+{
+    r.losSightWanted = false;
+    r.losSightMs = 0;
+    if (r.losPhase != LosPullPhase::Go)
+        return;
+    r.losSightKnown = true;
+    r.losExposed.clear();
+    for (const std::string& name : exposed)
+        r.losExposed += (r.losExposed.empty() ? "" : ", ") + name;
 }
 
 // The units hitting the party that stand back: their stand-still clocks move on, and the ones past kLosPullFarYd of every
@@ -33314,6 +33344,7 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
             r.losPhase = LosPullPhase::Spent;
         r.losWatch.clear();
         r.losPullWanted = false;
+        r.losSightWanted = false;
         return false;
     }
     switch (r.losPhase)
@@ -33373,20 +33404,26 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
     if (r.losPhase == LosPullPhase::Go)
     {
         float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.losX, r.losY, r.losZ);
-        if (away <= kArriveYd)
+        // At the point only after the move went out (a tank already within the arrival yards of a point still gets it: the move places the
+        // hold), and the hold starts only when the glue says no shooter sees any bot there: the lead bot's own spot is no proof for the
+        // followers, who only follow it.
+        bool const arrived = r.losOrders > 0 && away <= kArriveYd;
+        if (arrived && r.losSightKnown && r.losExposed.empty())
         {
             r.losPhase = LosPullPhase::Hold;
             r.losMs = 0;
         }
         else if (r.losMs >= kLosPullGoMs)
         {
-            LosPullEnd(r, "line-of-sight pull: the point was not reached in " + std::to_string(kLosPullGoMs / 1000) + " s, fighting");
+            LosPullEnd(r, arrived ? "line-of-sight pull: " + r.losExposed + " still in their sight at the point after " +
+                                        std::to_string(kLosPullGoMs / 1000) + " s, fighting"
+                                  : "line-of-sight pull: the point was not reached in " + std::to_string(kLosPullGoMs / 1000) + " s, fighting");
             return false;
         }
         else
         {
             // Only the tick that sends the move is held: the guard, crowd control and focus rules run on the others.
-            if (r.losOrders == 0 || (r.losOrders < 2 && r.losMs >= kLosPullResendMs))
+            if (r.losOrders == 0 || (r.losOrders < 2 && r.losMs >= kLosPullResendMs && !arrived))
             {
                 ++r.losOrders;
                 order = MoveOrder(r.losX, r.losY, r.losZ, false);
@@ -33394,6 +33431,13 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
                 r.note = "line-of-sight pull: the party steps out of sight of " + std::to_string(r.losShooters.size()) +
                     " ranged unit(s) at " + Num(r.losX) + " " + Num(r.losY) + " " + Num(r.losZ) + " (" + Num(away) + " yd)";
                 return true;
+            }
+            if (arrived)
+            {
+                // Ask whether every bot is out of their sight now (once a second; the followers are still coming).
+                r.losSightMs += dt;
+                if (!r.losSightWanted && (!r.losSightKnown || r.losSightMs >= kLosPullSightEveryMs))
+                    r.losSightWanted = true;
             }
             return false;
         }

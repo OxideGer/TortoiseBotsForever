@@ -2355,6 +2355,13 @@ void TickRun(RunRec& rec, uint32 nowMs)
             found ? "found" : "none", cost.candidates, cost.pathQueries, cost.losQueries, cost.costUs,
             found ? "" : "; rejected: ", found ? "" : run.losRejects.c_str());
     }
+    if (run.losSightWanted)
+    {
+        std::vector<std::string> const exposed = LosSightExposed(rec, run, facts.engagedUnits);
+        DungeonRun::LosSightAnswered(run, exposed);
+        if (!exposed.empty())
+            sLog.outString("TortoiseBots run: %s line-of-sight pull sight check: still seen: %s", rec.leaderName.c_str(), run.losExposed.c_str());
+    }
     (void)DungeonRun::SpeedRateNow(run, facts, dt);     // test speed is off (1.0): this touches nothing, the policy keeps its own clock
     // What the policy leaves for the glue to do, and this host does not: dropped with the reason (a flag left set would only repeat).
     (void)DungeonRun::TakeLinkedEvents(run);
@@ -2389,10 +2396,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // The sight pull's move, checked once more as it goes out: a patrol that came within the ring, or a path that no longer ends on the point,
     // cancels it (the pull goes on as before).
     bool losVetoed = false;
-    if (!order.empty() && run.losPhase == DungeonRun::LosPullPhase::Go && order == run.losOrder && !LosPointStillClear(rec, run))
+    if (!order.empty() && run.losPhase == DungeonRun::LosPullPhase::Go && order == run.losOrder && !LosPointStillClear(rec, run, facts.team))
     {
-        DungeonRun::LosPullEnd(run, "line-of-sight pull: the point is no longer clear (a pack came within " +
-            DungeonRun::Num(DungeonRun::kLosPullIdleYd) + " yd, or the way to it changed): fighting as before");
+        DungeonRun::LosPullEnd(run, "line-of-sight pull: the point is no longer clear (a pack came within reach of the point or its way, or the way "
+            "to it changed): fighting as before");
         losVetoed = true;
     }
     if (!order.empty() && !losVetoed)

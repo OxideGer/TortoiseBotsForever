@@ -27,6 +27,7 @@
 #include <cmath>
 #include <list>
 
+#include "Group.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Pet.h"
@@ -119,6 +120,49 @@ void HostileCreaturesAround(Player* lead, float range, std::list<Unit*>& out)
 }
 }
 
+// The sight pull's idle hostiles: living hostile creatures out of combat near the stand (another pack not pulled yet; the pulled one is in
+// combat), read around the stand for the points and around the lead bot for the ways there (a path is at most kLosPullMaxPathYd long).
+// The search and the re-check before the move read the same set.
+static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::vector<DungeonRun::StandHostile>& idle)
+{
+    using namespace DungeonRun;
+    float const reach = kLosPullMaxYd + kLosPullIdleYd;
+    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
+    std::list<Unit*> around;
+    HostileCreaturesAround(lead, std::max(DistLead(lead, run.losRefX, run.losRefY, run.losRefZ) + reach, wayReach), around);
+    for (Unit* unit : around)
+    {
+        if (unit->IsInCombat())
+            continue;
+        float const ux = unit->GetPositionX(), uy = unit->GetPositionY(), uz = unit->GetPositionZ();
+        if (Dist(ux, uy, uz, run.losRefX, run.losRefY, run.losRefZ) <= reach || DistLead(lead, ux, uy, uz) <= wayReach)
+            idle.push_back(StandHostile{ux, uy, uz, unit->GetEntry()});
+    }
+}
+
+// The lead bot's navmesh path to a point, read onto the candidate: a complete path that ends on the point (the sight was read at the point, so a
+// path that stops short of it is no way there), dry all the way, with its length and corners. One reading for the search and the re-check.
+static void ReadLosPath(Player* lead, Map* map, DungeonRun::LosCandidate& c, uint32* queries)
+{
+    PathGenerator path(lead);
+    if (queries)
+        ++*queries;
+    PathCalculateCompat(path, c.x, c.y, c.z, false);
+    uint32 const type = static_cast<uint32>(PathTypeCompat(path));
+    G3D::Vector3 const end = PathActualEndCompat(path);
+    c.reachable = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT)) &&
+        Dist(end.x, end.y, end.z, c.x, c.y, c.z) <= kArriveYd;
+    Movement::PointsArray const& way = PathPointsCompat(path);
+    if (c.reachable && !way.empty() && PathInLiquid(map, way))
+        c.reachable = false;    // its path crosses liquid the run may not enter
+    if (c.reachable)
+    {
+        c.pathYd = PathLengthCompat(path);
+        for (G3D::Vector3 const& v : way)
+            c.path.push_back(DungeonRun::PathPoint{v.x, v.y, v.z});
+    }
+}
+
 bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, float& oz, StandCost* costOut)
 {
     using namespace DungeonRun;
@@ -204,20 +248,7 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
     }
     Map* const map = lead->GetMap();
     float const refX = run.losRefX, refY = run.losRefY, refZ = run.losRefZ;
-    // Living hostile creatures out of combat near the stand: another pack not pulled yet (the pulled one is in combat).
-    // The ring around the stand for the points, and around the lead bot for the ways there (a path is at most kLosPullMaxPathYd long).
-    float const reach = kLosPullMaxYd + kLosPullIdleYd;
-    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
-    std::list<Unit*> around;
-    HostileCreaturesAround(lead, std::max(DistLead(lead, refX, refY, refZ) + reach, wayReach), around);
-    for (Unit* unit : around)
-    {
-        if (unit->IsInCombat())
-            continue;
-        float const ux = unit->GetPositionX(), uy = unit->GetPositionY(), uz = unit->GetPositionZ();
-        if (Dist(ux, uy, uz, refX, refY, refZ) <= reach || DistLead(lead, ux, uy, uz) <= wayReach)
-            idle.push_back(StandHostile{ux, uy, uz, unit->GetEntry()});
-    }
+    ReadLosIdleHostiles(lead, run, idle);
     for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
     {
         // Closest first: a ring with a point the run takes ends the search (the farther rings cost rays and paths for nothing).
@@ -253,54 +284,70 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
                 }
             }
             if (c.seenBy == 0)
-            {
-                PathGenerator path(lead);
-                ++cost.pathQueries;
-                PathCalculateCompat(path, px, py, ground, false);
-                uint32 const type = static_cast<uint32>(PathTypeCompat(path));
-                G3D::Vector3 const end = PathActualEndCompat(path);
-                // A complete path that ends on the point: the sight was read at the point, so a path that stops short of it (the exposed side
-                // of the cover) is no way there.
-                c.reachable = (type & PATHFIND_NORMAL) && !(type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT)) &&
-                    Dist(end.x, end.y, end.z, px, py, ground) <= kArriveYd;
-                Movement::PointsArray const& way = PathPointsCompat(path);
-                if (c.reachable && !way.empty() && PathInLiquid(map, way))
-                    c.reachable = false;    // its path crosses liquid the run may not enter
-                if (c.reachable)
-                {
-                    c.pathYd = PathLengthCompat(path);
-                    for (G3D::Vector3 const& v : way)
-                        c.path.push_back(PathPoint{v.x, v.y, v.z});
-                }
-            }
+                ReadLosPath(lead, map, c, &cost.pathQueries);
             candidates.push_back(std::move(c));
         }
     }
     LosPullPicked(run, candidates, idle, team);
 }
 
-bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run)
+bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run, uint32 team)
 {
     using namespace DungeonRun;
     Player* const lead = LeadOf(rec);
     if (!lead)
         return false;
-    // A pack (a patrol walking in, a unit that left its spot) within the ring of the point now: out of combat, as the search read them.
-    std::list<Unit*> around;
-    HostileCreaturesAround(lead, DistLead(lead, run.losX, run.losY, run.losZ) + kLosPullIdleYd, around);
-    for (Unit* unit : around)
-        if (!unit->IsInCombat() && Dist(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), run.losX, run.losY, run.losZ) < kLosPullIdleYd)
+    // The point as the search read it, read again from where the lead bot stands now and judged by the search's own rules (LosPointReject, sight
+    // aside: the point was picked unseen): the way is a complete, dry one that ends on the point, at most kLosPullMaxPathYd long, passes no
+    // pack not cleared yet, and no pack out of combat (a patrol that walked in) stands within kLosPullIdleYd of the point or
+    // kLosPullPathIdleYd of any stretch of the way.
+    Map* const map = lead->GetMap();
+    LosCandidate c;
+    c.x = run.losX;
+    c.y = run.losY;
+    c.z = run.losZ;
+    c.wet = InLiquid(map, c.x, c.y, c.z);
+    if (!c.wet)
+        ReadLosPath(lead, map, c, nullptr);
+    std::vector<StandHostile> idle;
+    ReadLosIdleHostiles(lead, run, idle);
+    return LosPointRejectKind(run, c, idle, team) == LosReject::None;
+}
+
+std::vector<std::string> LosSightExposed(RunRec const& rec, DungeonRun::Run const& run, std::vector<DungeonRun::UnitFact> const& engaged)
+{
+    std::vector<std::string> exposed;
+    Player* const lead = LeadOf(rec);
+    if (!lead)
+        return exposed;
+    Map* const map = lead->GetMap();
+    // Where each shooter stands now (a shooter out of the engaged read is dead or gone: no threat).
+    std::vector<DungeonRun::LosShooter> shooters;
+    for (DungeonRun::LosShooter const& shooter : run.losShooters)
+        for (DungeonRun::UnitFact const& unit : engaged)
+            if (unit.guid == shooter.guid)
+            {
+                shooters.push_back(DungeonRun::LosShooter{shooter.guid, unit.x, unit.y, unit.z});
+                break;
+            }
+    auto seen = [&](Player* bot)
+    {
+        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != map)
             return false;
-    // ... and the lead bot's path to it is still a complete one that ends on it, dry.
-    PathGenerator path(lead);
-    PathCalculateCompat(path, run.losX, run.losY, run.losZ, false);
-    uint32 const type = static_cast<uint32>(PathTypeCompat(path));
-    G3D::Vector3 const end = PathActualEndCompat(path);
-    if (!(type & PATHFIND_NORMAL) || (type & (PATHFIND_NOPATH | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH | PATHFIND_SHORTCUT)) ||
-        Dist(end.x, end.y, end.z, run.losX, run.losY, run.losZ) > kArriveYd)
+        for (DungeonRun::LosShooter const& shooter : shooters)
+            if (IsInLineOfSightCompat(map, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 2.0f, shooter.x, shooter.y,
+                    shooter.z + 2.0f, true))
+                return true;
         return false;
-    Movement::PointsArray const& way = PathPointsCompat(path);
-    return way.empty() || !PathInLiquid(lead->GetMap(), way);
+    };
+    if (seen(lead))
+        exposed.push_back(lead->GetName());
+    if (Group* const group = lead->GetGroup())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (Player* const member = ObjectAccessor::FindPlayer(slot.guid))
+                if (member != lead && seen(member))
+                    exposed.push_back(member->GetName());
+    return exposed;
 }
 
 bool SearchStallStand(RunRec const& rec, float& ox, float& oy, float& oz, StandCost* costOut)
