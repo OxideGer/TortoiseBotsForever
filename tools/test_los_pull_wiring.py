@@ -77,15 +77,22 @@ class LosPullWiringTest(unittest.TestCase):
         # the search's own rules: the point read again, judged by the policy's reject kinds (path length, beside the way, uncleared pack, idle pack)
         self.assertIn("ReadLosPath(lead, map, c, nullptr)", fn)
         self.assertIn("ReadLosIdleHostiles(lead, run, idle)", fn)
-        self.assertIn("LosPointRejectKind(run, c, idle, team) == LosReject::None", fn)
+        self.assertIn("LosRouteClear(run, c, ways, idle, team)", fn)             # the lead bot's way and every follower's
+        self.assertIn("ReadLosFollowerWays(followers, map, c, ways, nullptr)", fn)
         search = body(STANDS, "void SearchLosPoint(")
         self.assertIn("ReadLosIdleHostiles(lead, run, idle)", search)    # one reading of the idle hostiles for both
         self.assertIn("ReadLosPath(lead, map, c, &cost.pathQueries)", search)
+        # a point the lead bot's way passes is read for the followers' own ways too, and their verdict rejects it
+        self.assertIn("ReadLosFollowerWays(followers, map, c, ways, &cost.pathQueries)", search)
+        self.assertIn("c.followerBad = !LosRouteClear(run, c, ways, idle, team);", search)
+        followers = body(STANDS, "static void ReadLosFollowers(")
+        self.assertIn("GetMemberSlots()", followers)
+        self.assertIn("kLosPullMaxPathYd", followers)                     # a straggler far off is no part of it
         path = body(STANDS, "static void ReadLosPath(")
         self.assertIn("(type & PATHFIND_NORMAL)", path)                   # a complete path that ends on the point
         self.assertIn("PathInLiquid(", path)
         idle = body(STANDS, "static void ReadLosIdleHostiles(")
-        self.assertIn("!unit->IsInCombat()" if False else "unit->IsInCombat()", idle)
+        self.assertIn("unit->IsInCombat()", idle)
         self.assertIn("kLosPullPathIdleYd", idle)                         # the ways there too
 
     def test_the_hold_starts_only_when_the_whole_party_is_out_of_sight(self):
@@ -95,7 +102,20 @@ class LosPullWiringTest(unittest.TestCase):
         fn = body(STANDS, "std::vector<std::string> LosSightExposed(")
         self.assertIn("IsInLineOfSightCompat(", fn)
         self.assertIn("GetMemberSlots()", fn)                              # every bot of the party, not the lead bot alone
-        self.assertIn("seen(lead)", fn)
+        self.assertIn("check(lead);", fn)
+        self.assertIn("bot->GetPet()", fn)                                 # a pet follows its bot into the cover too
+        self.assertIn("exposed.push_back(bot->GetName() + \"'s pet\");", fn)
+
+    def test_a_sight_pull_hold_no_fight_lifted_is_released_when_the_pull_ends(self):
+        resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
+        i = resume.index("if (!found->second.lifted)")
+        part = resume[i:resume.index("LiftedRunHold hold = found->second;")]
+        self.assertIn("DungeonRun::LosPullMoveIs(losRun->run, found->second.step,", part)   # that run's hold, on that step, at that point
+        self.assertIn("losRun->runId == found->second.runId", part)
+        self.assertIn("!DungeonRun::LosPullKeepsHold(losRun->run)", part)                     # only once the pull is over
+        self.assertIn("RunHolds().erase(found);", part)
+        self.assertIn("ai->LiftRunHold(true);", part)
+        self.assertLess(resume.index("bot->IsInCombat()"), i)                                 # out of combat only
 
     def test_the_search_log_names_why_no_point_was_found(self):
         run = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()

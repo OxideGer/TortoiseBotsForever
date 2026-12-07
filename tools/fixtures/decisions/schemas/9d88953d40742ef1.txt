@@ -1073,6 +1073,7 @@ struct Run
   losSightWanted: bool
   losSightKnown: bool
   losSightMs: std::uint32_t
+  losGatherMs: std::uint32_t
   losExposed: std::string
   losRejects: std::string
   losHurtMs: std::unordered_map<std::string, std::uint32_t>

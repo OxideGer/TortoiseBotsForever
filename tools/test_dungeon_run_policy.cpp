@@ -44980,7 +44980,7 @@ static void TestLosPullHoldNeedsTheWholePartyOutOfSight()
             LosSightAnswered(q, {"Healer"});
     }
     CHECK(q.losPhase == LosPullPhase::Spent && !LosPullKeepsHold(q));
-    CHECK(LosEnd(q) == "line-of-sight pull: Healer still in their sight at the point after 10 s, fighting");
+    CHECK(LosEnd(q) == "line-of-sight pull: Healer still in their sight after 10 s at the point, fighting");
     // No answer at all (the glue never read): the same end, never a hold.
     Run p = LosFightRun(plan);
     Facts h = LosFightFacts(30);
@@ -45009,6 +45009,106 @@ static void TestLosPullRouteIsReadAgainBeforeTheMove()
     LosCandidate detour = way;
     detour.pathYd = kLosPullMaxPathYd + 4.0f;                                        // ... or the route recomputed longer
     CHECK(LosPointReject(r, detour, {}, 0).compare(0, 10, "a detour: ") == 0);
+}
+
+// An answer is for where the tank stood when it was asked: a tank that leaves the point loses it (a stale "clear" would start the hold on
+// its way back), and the followers' kLosPullGatherMs count from the arrival, not from the move.
+static void TestLosPullSightAnswerDiesWithTheArrival()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(Tick(r, f).empty() && r.losSightWanted);
+    LosSightAnswered(r, {});                          // clear ...
+    CHECK(r.losSightKnown);
+    f.leadX = -1;                                     // ... but the tank steps off the point before the next tick
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go && !r.losSightKnown && r.losExposed.empty() && r.losGatherMs == 0);
+    f.leadX = -6;                                     // back on it: no hold on the stale answer, a new one is asked
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go && r.losSightWanted);
+    LosSightAnswered(r, {});
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    // The followers' time counts from the arrival: a tank that takes 8 s to get there still gives them kLosPullGatherMs.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(q, g) == "move -6.0 3.0 0.0");
+    for (int i = 0; i < 7; ++i)
+        Tick(q, g);                                   // 8 s on the way
+    g.leadX = -6;
+    g.leadY = 3;
+    int ticksAtPoint = 0;
+    while (q.losPhase == LosPullPhase::Go && ticksAtPoint < 30)
+    {
+        Tick(q, g);
+        ++ticksAtPoint;
+        if (q.losSightWanted)
+            LosSightAnswered(q, {"Ranger"});
+    }
+    CHECK(q.losPhase == LosPullPhase::Spent && ticksAtPoint == static_cast<int>(kLosPullGatherMs / kTickMs));
+    CHECK(LosEnd(q) == "line-of-sight pull: Ranger still in their sight after 10 s at the point, fighting");
+}
+
+// The route is clear only when every living follower's own way is: they follow the tank by their own way, past a pack the tank's way
+// does not pass. LosRouteClear is what the search and the move's re-check both ask.
+static void TestLosPullRouteIsClearForTheFollowersToo()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate lead = LosPoint(-6, 3, 9);
+    lead.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate near = LosPoint(-6, 3, 10);          // a follower on the same side: a clean way
+    near.path = {PathPoint{-3, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate corner = LosPoint(-6, 3, 26);        // a follower around the corner: its way swings out past a pack
+    corner.path = {PathPoint{30, 0, 0}, PathPoint{30, 25, 0}, PathPoint{-6, 3, 0}};
+    std::vector<StandHostile> pack = {StandHostile{40, 25, 0, 77}};
+    CHECK(LosRouteClear(r, lead, {}, {}, 0));
+    CHECK(LosRouteClear(r, lead, {near}, pack, 0));
+    CHECK(!LosRouteClear(r, lead, {near, corner}, pack, 0));   // the pack beside the follower's way
+    CHECK(LosRouteClear(r, lead, {near, corner}, {}, 0));      // control: no pack there
+    LosCandidate longWay = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    longWay.path = corner.path;
+    CHECK(!LosRouteClear(r, lead, {longWay}, {}, 0));          // a follower's detour
+    LosCandidate noWay = LosPoint(-6, 3, 0, 0, false);
+    CHECK(!LosRouteClear(r, lead, {noWay}, {}, 0));            // a follower with no way at all
+    CHECK(!LosRouteClear(r, noWay, {}, {}, 0));                // the lead bot's own way is read first
+    // The picker takes a follower's verdict as a reject kind, counted in the log.
+    LosCandidate bad = LosPoint(-6, -3, 9);
+    bad.path = {PathPoint{0, 0, 0}, PathPoint{-6, -3, 0}};
+    bad.followerBad = true;
+    CHECK(LosPointReject(r, bad, {}, 0) == "a follower's way to it fails the same rules");
+    CHECK(PickLosPoint(r, {bad}, {}, 0) == -1);
+    CHECK(LosRejectCounts(r, {bad}, {}, 0) == "1 a follower's way");
+}
+
+// The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
+static void TestLosPullSuspendsTheStandLeashMembers()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    r.standLeashOn = true;
+    r.standLeashStep = r.step;
+    r.state = State::Running;
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);   // the move's phase
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(StandLeashFor(r).membersSuspended);                         // the hold
+    f.engagedUnits[0].x = 0;
+    CHECK(Tick(r, f) == "attack 77");
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended); // the pull ended: the leash is back
 }
 
 // The fallback: no point passes (all in sight, or all beside a pack): the pull goes on as before, nothing is ordered, held or
@@ -60683,6 +60783,9 @@ int main()
     TestLosPullCountsWhyNoPointIsFound();
     TestLosPullHoldNeedsTheWholePartyOutOfSight();
     TestLosPullRouteIsReadAgainBeforeTheMove();
+    TestLosPullSightAnswerDiesWithTheArrival();
+    TestLosPullRouteIsClearForTheFollowersToo();
+    TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
     TestLosPullFallsBackWhenNoPointIsFound();

@@ -2776,6 +2776,7 @@ inline bool PartyAllDead(const Facts& f);
 inline bool LivingPlayer(const Facts& f);
 struct Run;
 inline void LosPullEnd(Run& r, const std::string& why);
+inline bool LosPullKeepsHold(const Run& r);
 inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
 inline bool WipeReturnDecided(const Run& r);
@@ -4094,6 +4095,7 @@ struct Run
     bool losSightWanted = false;
     bool losSightKnown = false;
     std::uint32_t losSightMs = 0;
+    std::uint32_t losGatherMs = 0;   // ms the lead bot has stood at the point (the followers' time to come into cover; kLosPullGatherMs)
     std::string losExposed;
     std::string losRejects;   // the last search that found no point: its rejected points by kind (LosRejectCounts), for the glue's log line
     std::unordered_map<std::string, std::uint32_t> losHurtMs;   // bot name -> ms since it last lost health (absent: not seen losing any)
@@ -14420,7 +14422,8 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.tankReleased = r.standLeashReleased;
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
-    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased;
+    // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
+    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased || LosPullKeepsHold(r);
     return l;
 }
 
@@ -33293,6 +33296,7 @@ constexpr float kLosPullMaxYd = 15.0f;
 constexpr float kLosPullIdleYd = kApproachStandHostileYd;
 constexpr std::uint32_t kLosPullSearchWaitMs = 2000;
 constexpr std::uint32_t kLosPullGoMs = 10000;
+constexpr std::uint32_t kLosPullGatherMs = 10000;   // at the point, the party has this long to be out of their sight, else the pull ends
 constexpr std::uint32_t kLosPullResendMs = 5000;
 constexpr std::uint32_t kLosPullHoldMs = 15000;
 constexpr float kLosPullCloseYd = 8.0f;
@@ -33312,11 +33316,14 @@ struct LosCandidate
     std::uint32_t seenBy = 0;
     float pathYd = 0.0f;
     std::vector<PathPoint> path;
+    // A living follower's own way to the point fails the same rules (the glue reads it for a point the lead bot's way passes): the followers
+    // only follow the tank, by their own way, which can pass a pack the tank's does not.
+    bool followerBad = false;
 };
 
 // Why a point is no line-of-sight point, by kind (None: it is one). The order is the order the checks run in; a point seen by a
 // shooter has no path read (the glue skips it), so sight comes before the path.
-enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, BesideWay, UnclearedPack, Count };
+enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, BesideWay, UnclearedPack, FollowerWay, Count };
 
 inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
     std::uint32_t team)
@@ -33343,6 +33350,8 @@ inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const s
     notCleared.erase(r.step);
     if (r.plan && PathCrossesUnclearedPack(*r.plan, LiveFrom(r, false), c.path, team, notCleared))
         return LosReject::UnclearedPack;
+    if (c.followerBad)
+        return LosReject::FollowerWay;
     return LosReject::None;
 }
 
@@ -33360,8 +33369,22 @@ inline std::string LosPointReject(const Run& r, const LosCandidate& c, const std
         case LosReject::IdleNear: return "another pack close by";
         case LosReject::BesideWay: return "a pack beside its path";
         case LosReject::UnclearedPack: return "its path passes an uncleared pack";
+        case LosReject::FollowerWay: return "a follower's way to it fails the same rules";
         default: return std::string();
     }
+}
+
+// The whole route is clear: the lead bot's way to the point (LosPointRejectKind: complete and dry, not a detour, past no pack, no pack beside it)
+// and every living follower's own way, read from where it stands, by the same rules. The move's re-check and the search both ask this.
+inline bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vector<LosCandidate>& followers,
+    const std::vector<StandHostile>& idle, std::uint32_t team)
+{
+    if (LosPointRejectKind(r, lead, idle, team) != LosReject::None)
+        return false;
+    for (const LosCandidate& f : followers)
+        if (LosPointRejectKind(r, f, idle, team) != LosReject::None)
+            return false;
+    return true;
 }
 
 // The rejected points of a search by kind, for the run log: "12 seen by a shooter, 4 no or partial path, ..." (only the kinds
@@ -33373,7 +33396,7 @@ inline std::string LosRejectCounts(const Run& r, const std::vector<LosCandidate>
     for (const LosCandidate& c : candidates)
         ++n[static_cast<std::size_t>(LosPointRejectKind(r, c, idle, team))];
     static const char* const names[] = {"", "too far from the stand", "wet", "seen by a shooter", "no or partial path",
-        "detour", "too near idle hostiles", "beside its path", "past an uncleared pack"};
+        "detour", "too near idle hostiles", "beside its path", "past an uncleared pack", "a follower's way"};
     std::string out;
     for (std::size_t k = 1; k < static_cast<std::size_t>(LosReject::Count); ++k)
         if (n[k])
@@ -33404,6 +33427,7 @@ inline void EndLosPull(Run& r)
     r.losSightWanted = false;
     r.losSightKnown = false;
     r.losSightMs = 0;
+    r.losGatherMs = 0;
     r.losExposed.clear();
     r.losPullWanted = false;
     r.losShooters.clear();
@@ -33469,6 +33493,7 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losSightWanted = false;
     r.losSightKnown = false;
     r.losSightMs = 0;
+    r.losGatherMs = 0;
     r.losExposed.clear();
 }
 
@@ -33631,16 +33656,32 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         // hold), and the hold starts only when the glue says no shooter sees any bot there: the lead bot's own spot is no proof for the
         // followers, who only follow it.
         bool const arrived = r.losOrders > 0 && away <= kArriveYd;
+        if (arrived)
+            r.losGatherMs += dt;
+        else
+        {
+            // Off the point (the tank walked away, or not there yet): an earlier answer says nothing about where it stands now, and the
+            // followers' time starts over when it is back.
+            r.losGatherMs = 0;
+            r.losSightKnown = false;
+            r.losSightWanted = false;
+            r.losSightMs = 0;
+            r.losExposed.clear();
+        }
         if (arrived && r.losSightKnown && r.losExposed.empty())
         {
             r.losPhase = LosPullPhase::Hold;
             r.losMs = 0;
         }
-        else if (r.losMs >= kLosPullGoMs)
+        else if (arrived && r.losGatherMs >= kLosPullGatherMs)
         {
-            LosPullEnd(r, arrived ? "line-of-sight pull: " + r.losExposed + " still in their sight at the point after " +
-                                        std::to_string(kLosPullGoMs / 1000) + " s, fighting"
-                                  : "line-of-sight pull: the point was not reached in " + std::to_string(kLosPullGoMs / 1000) + " s, fighting");
+            LosPullEnd(r, "line-of-sight pull: " + (r.losExposed.empty() ? std::string("the party") : r.losExposed) +
+                              " still in their sight after " + std::to_string(kLosPullGatherMs / 1000) + " s at the point, fighting");
+            return false;
+        }
+        else if (!arrived && r.losMs >= kLosPullGoMs)
+        {
+            LosPullEnd(r, "line-of-sight pull: the point was not reached in " + std::to_string(kLosPullGoMs / 1000) + " s, fighting");
             return false;
         }
         else

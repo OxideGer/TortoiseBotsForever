@@ -140,12 +140,12 @@ static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::v
     }
 }
 
-// The lead bot's navmesh path to a point, read onto the candidate: a complete path that ends on the point (the sight was read at the point, so a
+// A bot's navmesh path to a point (the lead bot's, or a follower's from where it stands), read onto the candidate: a complete path that ends on the point (the sight was read at the point, so a
 // path that stops short of it is no way there), dry all the way, with its length and corners. One reading for the search and the re-check.
-static void ReadLosPath(Player* lead, Map* map, DungeonRun::LosCandidate& c, uint32* queries)
+static void ReadLosPath(Player* mover, Map* map, DungeonRun::LosCandidate& c, uint32* queries)
 {
     using namespace DungeonRun;
-    PathGenerator path(lead);
+    PathGenerator path(mover);
     if (queries)
         ++*queries;
     PathCalculateCompat(path, c.x, c.y, c.z, false);
@@ -232,6 +232,42 @@ bool SearchApproachStand(RunRec const& rec, uint32 team, float& ox, float& oy, f
     return true;
 }
 
+// The lead bot's living followers near it: they follow it by their own way, so each one's way is read from where it stands. One far off (a
+// straggler) walks to the party first and is no part of this.
+static void ReadLosFollowers(Player* lead, std::vector<Player*>& out)
+{
+    out.clear();
+    Group* const group = lead->GetGroup();
+    if (!group)
+        return;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        Player* const member = ObjectAccessor::FindPlayer(slot.guid);
+        if (!member || member == lead || !member->IsAlive() || !member->IsInWorld() || member->GetMap() != lead->GetMap())
+            continue;
+        if (Dist(member->GetPositionX(), member->GetPositionY(), member->GetPositionZ(), lead->GetPositionX(), lead->GetPositionY(),
+                lead->GetPositionZ()) > DungeonRun::kLosPullMaxPathYd)
+            continue;
+        out.push_back(member);
+    }
+}
+
+// Each follower's way to the point, read by the same path rules as the lead bot's.
+static void ReadLosFollowerWays(std::vector<Player*> const& followers, Map* map, DungeonRun::LosCandidate const& point,
+    std::vector<DungeonRun::LosCandidate>& out, uint32* queries)
+{
+    out.clear();
+    for (Player* const follower : followers)
+    {
+        DungeonRun::LosCandidate way;
+        way.x = point.x;
+        way.y = point.y;
+        way.z = point.z;
+        ReadLosPath(follower, map, way, queries);
+        out.push_back(std::move(way));
+    }
+}
+
 void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandCost* costOut)
 {
     using namespace DungeonRun;
@@ -250,6 +286,8 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
     Map* const map = lead->GetMap();
     float const refX = run.losRefX, refY = run.losRefY, refZ = run.losRefZ;
     ReadLosIdleHostiles(lead, run, idle);
+    std::vector<Player*> followers;
+    ReadLosFollowers(lead, followers);
     for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
     {
         // Closest first: a ring with a point the run takes ends the search (the farther rings cost rays and paths for nothing).
@@ -285,7 +323,16 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
                 }
             }
             if (c.seenBy == 0)
+            {
                 ReadLosPath(lead, map, c, &cost.pathQueries);
+                // The lead bot's way passes: the followers' own ways must too (read only for such a point).
+                if (c.reachable && LosPointRejectKind(run, c, idle, team) == LosReject::None)
+                {
+                    std::vector<LosCandidate> ways;
+                    ReadLosFollowerWays(followers, map, c, ways, &cost.pathQueries);
+                    c.followerBad = !LosRouteClear(run, c, ways, idle, team);
+                }
+            }
             candidates.push_back(std::move(c));
         }
     }
@@ -298,8 +345,8 @@ bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run, uint32 te
     Player* const lead = LeadOf(rec);
     if (!lead)
         return false;
-    // The point as the search read it, read again from where the lead bot stands now and judged by the search's own rules (LosPointReject, sight
-    // aside: the point was picked unseen): the way is a complete, dry one that ends on the point, at most kLosPullMaxPathYd long, passes no
+    // The point as the search read it, read again from where the lead bot and each follower stand now and judged by the search's own rules
+    // (LosRouteClear, sight aside: the point was picked unseen): the way is a complete, dry one that ends on the point, at most kLosPullMaxPathYd long, passes no
     // pack not cleared yet, and no pack out of combat (a patrol that walked in) stands within kLosPullIdleYd of the point or
     // kLosPullPathIdleYd of any stretch of the way.
     Map* const map = lead->GetMap();
@@ -312,7 +359,12 @@ bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run, uint32 te
         ReadLosPath(lead, map, c, nullptr);
     std::vector<StandHostile> idle;
     ReadLosIdleHostiles(lead, run, idle);
-    return LosPointRejectKind(run, c, idle, team) == LosReject::None;
+    std::vector<Player*> followers;
+    ReadLosFollowers(lead, followers);
+    std::vector<LosCandidate> ways;
+    if (!c.wet)
+        ReadLosFollowerWays(followers, map, c, ways, nullptr);
+    return LosRouteClear(run, c, ways, idle, team);
 }
 
 std::vector<std::string> LosSightExposed(RunRec const& rec, DungeonRun::Run const& run, std::vector<DungeonRun::UnitFact> const& engaged)
@@ -331,23 +383,31 @@ std::vector<std::string> LosSightExposed(RunRec const& rec, DungeonRun::Run cons
                 shooters.push_back(DungeonRun::LosShooter{shooter.guid, unit.x, unit.y, unit.z});
                 break;
             }
-    auto seen = [&](Player* bot)
+    auto seen = [&](Unit* unit)
     {
-        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != map)
+        if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMap() != map)
             return false;
         for (DungeonRun::LosShooter const& shooter : shooters)
-            if (IsInLineOfSightCompat(map, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + 2.0f, shooter.x, shooter.y,
+            if (IsInLineOfSightCompat(map, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ() + 2.0f, shooter.x, shooter.y,
                     shooter.z + 2.0f, true))
                 return true;
         return false;
     };
-    if (seen(lead))
-        exposed.push_back(lead->GetName());
+    // A bot and its pet: the pet follows the bot to the point, and a shooter that sees it breaks the hold as it would a bot.
+    auto check = [&](Player* bot)
+    {
+        if (seen(bot))
+            exposed.push_back(bot->GetName());
+        if (Pet* const pet = bot->GetPet())
+            if (seen(pet))
+                exposed.push_back(bot->GetName() + "'s pet");
+    };
+    check(lead);
     if (Group* const group = lead->GetGroup())
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
             if (Player* const member = ObjectAccessor::FindPlayer(slot.guid))
-                if (member != lead && seen(member))
-                    exposed.push_back(member->GetName());
+                if (member != lead)
+                    check(member);
     return exposed;
 }
 

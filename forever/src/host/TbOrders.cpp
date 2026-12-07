@@ -715,11 +715,26 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     if (!bot || !ai)
         return;
     auto const found = RunHolds().find(bot->GetGUID());
-    if (found == RunHolds().end() || !found->second.lifted)
+    if (found == RunHolds().end())
         return;
     // The fight decides when the hold comes back; a dead or teleporting bot gets it when it is back.
     if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat())
         return;
+    if (!found->second.lifted)
+    {
+        // The hold a sight pull's move placed that no fight ever lifted (the last shooter died, or the pack evaded, while the tank was held
+        // at the point): the pull is over, so the hold goes with it and the tank gets its movement mode back. Only the hold of this run, on
+        // that step, at that point: a newer order or hold of the run is left alone.
+        run::RunRec* const losRun = RunOf(bot);
+        if (losRun && losRun->leader == bot->GetGUID() && losRun->runId == found->second.runId && !DungeonRun::LosPullKeepsHold(losRun->run) &&
+            DungeonRun::LosPullMoveIs(losRun->run, found->second.step, found->second.spec.x, found->second.spec.y, found->second.spec.z))
+        {
+            RunHolds().erase(found);
+            ai->LiftRunHold(true);
+            sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended with no fight to lift it)", bot->GetName().c_str());
+        }
+        return;
+    }
     LiftedRunHold hold = found->second;
     RunHolds().erase(found);
 
