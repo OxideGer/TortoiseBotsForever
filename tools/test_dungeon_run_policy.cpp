@@ -3689,8 +3689,9 @@ static void TestSwimWalkRepeatedPathLegGoesOnToTheDryRows()
 // (spawns z -37..-43, surface -31.8), engaged with the party but out of every bot's reach; no engaged unit lost hp and the fight ceiling
 // paused the run ('a fight lasted more than 180 s ... kept on by entry 4827 attackable at 94 %'), twice. The party does not dive (a
 // bot under water surfaces for breath): a fight held by such units alone is no fight, as one held by units the group cannot attack
-// (UnattackableOnlyFight); a unit at the lead bot's depth is a fight as before, and the walk's hop pull leaves the deep ones alone
-// (step 308 pulled the underwater 4823 and the ledge packs of the route woke with it).
+// (UnattackableOnlyFight); a unit near the surface is a fight as before, however high the lead bot stands, one that hits a party bot
+// is a fight whatever its depth (the Aquamancers of step 308 killed two members from the water), and the walk's hop pull leaves the
+// deep ones alone (step 308 pulled the underwater 4823 and the ledge packs of the route woke with it).
 static UnitFact DeepUnit(std::uint64_t guid, std::uint32_t entry, float z)
 {
     UnitFact u = Unit(guid, entry, 8.0f);
@@ -3702,36 +3703,71 @@ static UnitFact DeepUnit(std::uint64_t guid, std::uint32_t entry, float z)
     return u;
 }
 
-static void TestUnitsDeepUnderTheLeadBotHoldNoFight()
+// The glue's surface read: -31.8 over every point under it, none (NaN) above it.
+static void DeepWaterFacts(Facts& f)
 {
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    f.pointLiquid = [](float, float, float z) { return z < -31.0f; };
+    f.pointLiquidSurfaceZ = [](float, float, float z) { return z < -31.0f ? -31.8f : std::numeric_limits<float>::quiet_NaN(); };
+}
+
+// Whether the fight `unit` holds is let go after the grace, on a plan whose first step is `first` (a boss step has no let-go).
+static bool FightLetGoWith(const Facts& base, const UnitFact& unit, const DungeonPlan& plan)
+{
+    Facts f = base;
+    f.engagedUnits = {unit};
+    Run r = Start(&plan);
+    for (std::uint32_t i = 0; i < kUnattackableGraceMs / kTickMs + 5; ++i)
+        Tick(r, f);
+    return r.state == State::Running && r.unattackableFight;
+}
+
+static Facts DeepFightFacts(float leadZ)
+{
     Facts f = Party(0);
-    f.leadZ = -30.4f;
+    f.leadZ = leadZ;
     f.anyInCombat = true;
     f.leadInCombat = true;
     f.engagedRead = true;
-    f.pointLiquid = [](float, float, float z) { return z < -31.0f; };
-    f.engagedUnits = {DeepUnit(7, 4827, -37.0f)};
-    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
-    Run r = Start(&plan);
-    for (std::uint32_t i = 0; i < graceTicks; ++i)
-        Tick(r, f);
-    CHECK(r.state == State::Running && r.unattackableFight);
-    // The same unit at the lead bot's depth (5 yd or less under it) is a fight: it holds the party and the grace never lets it go.
-    Facts shallow = f;
-    shallow.engagedUnits = {DeepUnit(7, 4827, -33.0f)};
-    Run q = Start(&plan);
-    for (std::uint32_t i = 0; i < graceTicks + 5; ++i)
-        Tick(q, shallow);
-    CHECK(q.state == State::Running && !q.unattackableFight);
-    // A unit that stands deep but on dry ground (no liquid at its spot: a pit on land) is no deep-water unit.
+    DeepWaterFacts(f);
+    return f;
+}
+
+static void TestUnitsDeepUnderTheWaterHoldNoFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-30.4f);
+    CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), plan));
+    // A unit near the surface (1.2 yd under it) is a fight as before.
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4827, -33.0f), plan));
+    // M2: a unit AT the surface and the lead bot on a ledge 8 yd up: the lead's height makes nobody deep.
+    Facts ledge = DeepFightFacts(-24.0f);
+    CHECK(!FightLetGoWith(ledge, DeepUnit(7, 4827, -32.5f), plan));
+    // Dry ground at its spot (no surface read there): not a deep-water unit.
     Facts dry = f;
-    dry.pointLiquid = [](float, float, float) { return false; };
-    Run d = Start(&plan);
-    for (std::uint32_t i = 0; i < graceTicks + 5; ++i)
-        Tick(d, dry);
-    CHECK(!d.unattackableFight);
+    dry.pointLiquidSurfaceZ = [](float, float, float) { return std::numeric_limits<float>::quiet_NaN(); };
+    CHECK(!FightLetGoWith(dry, DeepUnit(7, 4827, -37.0f), plan));
+    // Unread (no callback): the old behaviour.
+    Facts unread = f;
+    unread.pointLiquidSurfaceZ = nullptr;
+    CHECK(!FightLetGoWith(unread, DeepUnit(7, 4827, -37.0f), plan));
+    // M1: a deep unit that hits a party bot is a real fight.
+    UnitFact hits = DeepUnit(7, 4811, -37.0f);
+    hits.hitsParty = true;
+    CHECK(!FightLetGoWith(f, hits, plan));
+    // A boss step keeps its fight (UnattackableLetGoStep).
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss, 40);
+    boss.entry = 4830;
+    bossPlan.steps = {boss};
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), bossPlan));
+    // A boss of the plan engaged keeps it whatever the step (EngagedPlanBossOrHold): Old Serra'kis stands 19 yd under the surface.
+    DungeonPlan laterBoss;
+    PlanStep later = Step(PlanStepKind::Boss, 80);
+    later.entry = 4830;
+    laterBoss.steps = {Step(PlanStepKind::Move, 40), later};
+    CHECK(!FightLetGoWith(f, DeepUnit(7, 4830, -50.6f), laterBoss));
+    CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), laterBoss));
 }
 
 static void TestHopPullLeavesTheDeepUnitsAlone()
@@ -3741,12 +3777,78 @@ static void TestHopPullLeavesTheDeepUnitsAlone()
     Run r = Start(&plan);
     Facts f = Party(0);
     f.leadZ = -28.0f;
-    f.pointLiquid = [](float, float, float z) { return z < -31.0f; };
+    DeepWaterFacts(f);
     f.hopUnits = {DeepUnit(9, 4823, -36.9f)};
     CHECK(Tick(r, f).compare(0, 9, "pullback ") != 0);        // the underwater unit is not pulled
     Run q = Start(&plan);
     f.hopUnits = {DeepUnit(9, 4813, -30.0f)};                  // a unit at the surface still is
     CHECK(Tick(q, f) == "pullback 9");
+    // M2: a unit at the surface and the lead bot on a ledge 8 yd above it: still pulled.
+    Run l = Start(&plan);
+    f.leadZ = -24.0f;
+    f.hopUnits = {DeepUnit(9, 4813, -32.5f)};
+    CHECK(Tick(l, f) == "pullback 9");
+    // The hold note: an offline player holds a walk that pulls (PlayerHoldNote), but not one whose only hop unit is deep.
+    Facts held = Party(0);
+    held.leadZ = -28.0f;
+    DeepWaterFacts(held);
+    PlayerFact away;
+    away.name = "Ana";
+    away.online = false;
+    away.alive = true;
+    held.players = {away};
+    held.hopUnits = {DeepUnit(9, 4823, -36.9f)};
+    CHECK(PlayerHoldNote(Start(&plan), held, *Current(Start(&plan))).empty());
+    held.hopUnits = {DeepUnit(9, 4813, -30.0f)};
+    CHECK(!PlayerHoldNote(Start(&plan), held, *Current(Start(&plan))).empty());
+}
+
+// The bots' own combat is dropped consistently (HeldCombatDropTick, HeldByNoKill, HeldByUnattackable): a fight held by deep units alone
+// stops the members' combat and target, so no bot dives after them; a deep unit that hits a member keeps them in it.
+static void TestDeepUnitsDropTheMembersCombat()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 500)};
+    auto party = [&](UnitFact const& u)
+    {
+        Facts f = DeepFightFacts(-30.4f);
+        f.engagedUnits = {u};
+        MemberFact tank = Mem("Tanky", 0);
+        tank.inCombat = true;
+        tank.engagedRead = true;
+        tank.engaged = {u};
+        f.members = {tank};
+        return f;
+    };
+    UnitFact const deep = DeepUnit(7, 4827, -37.0f);
+    Facts f = party(deep);
+    CHECK(HeldByNoKill(Start(&plan), f.members[0], f) && HeldByUnattackable(f.members[0], &f));
+    CHECK(!HeldByUnattackable(f.members[0]));            // no facts: the old read
+    UnitFact hits = deep;
+    hits.hitsParty = true;
+    Facts g = party(hits);
+    CHECK(!HeldByNoKill(Start(&plan), g.members[0], g) && !HeldByUnattackable(g.members[0], &g));
+    UnitFact shallow = DeepUnit(7, 4827, -33.0f);
+    Facts h = party(shallow);
+    CHECK(!HeldByNoKill(Start(&plan), h.members[0], h));
+    for (int kind = 0; kind < 2; ++kind)
+    {
+        Facts p = kind == 0 ? f : g;
+        Run r = Start(&plan);
+        bool fired = false;
+        std::vector<std::string> named;
+        for (std::uint32_t i = 0; i <= kHeldCombatDropMs / kTickMs; ++i)
+        {
+            if (HeldCombatDropTick(r, p, kTickMs))
+            {
+                fired = true;
+                named = HeldCombatSweepNames(r, p);
+            }
+            r.runMs += kTickMs;
+        }
+        CHECK(fired == (kind == 0));
+        CHECK((named == std::vector<std::string>{"Tanky"}) == (kind == 0));
+    }
 }
 
 // M1 (#975 round 3): a swim that works (the boss comes in sight) is not the step's spent swim: after a wipe or regroup return
@@ -56730,8 +56832,9 @@ int main()
     TestSwumLegIsNotReachedFromABridgeAboveIt();
     TestSwumRowLegsCountAgainstThePlanLegCap();
     TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
-    TestUnitsDeepUnderTheLeadBotHoldNoFight();
+    TestUnitsDeepUnderTheWaterHoldNoFight();
     TestHopPullLeavesTheDeepUnitsAlone();
+    TestDeepUnitsDropTheMembersCombat();
     TestFarSwimThatWorkedSwimsAgainOnAReturnToTheStep();
     TestSwimLegStraightChecksThePointsAlongTheLeg();
     TestSwimLegStraightFromAShoreAboveTheSurface();

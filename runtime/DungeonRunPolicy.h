@@ -2585,6 +2585,9 @@ struct Facts
     // point), NaN when none. PointOnFloor takes it only inside kSkipFloorBelowYd / kSkipFloorAboveYd of the point's z.
     // Unread (no callback): no point is on a floor, so no skip.
     std::function<float(float, float, float)> pointFloorZ;
+    // The glue's liquid surface read at a point (the core's liquid level at the point's x, y: LiquidProbe::level): the surface z where the point
+    // is in or under liquid, NaN on dry ground and when unread. UnitDeepUnderWater measures a creature's depth from it.
+    std::function<float(float, float, float)> pointLiquidSurfaceZ;
     // Group member slots with no in-world player object (a human loading or offline, a bot gone): the skip is never taken
     // while one of them keeps its place in the party (it would be left behind by a teleport of the lead bot).
     std::uint32_t unreadMemberSlots = 0;
@@ -12273,23 +12276,28 @@ inline bool ExactWalkTo(Run& r, const Facts& f, std::size_t idx, std::uint32_t d
     return false;
 }
 
-// A creature that stands in water this far under the lead bot is out of the party's reach: the party fights from the surface (the
-// run never asks a bot to dive: a bot under water surfaces for breath, BreathWatch, and the melee cannot hit it). bfd-978: the
-// mid pool's 4827 (z -37..-43 under a surface at -31.8) held a fight for minutes while nobody could hit it, and a hop pull of the
-// underwater 4823 (-36.9) at step 308 woke the ledge packs of the route. Melee reach 5 yd; read by the unit's own z and the liquid at
-// its spot (Facts::pointLiquid, unread: false).
+// A creature that stands in water this far under the liquid surface, and this far under the lead bot, is out of the party's reach: the
+// party fights from the surface (the run never asks a bot to dive: a bot under water surfaces for breath, BreathWatch, and the melee
+// cannot hit it). bfd-978: the mid pool's 4827 (z -37..-43 under a surface at -31.8) held a fight for minutes while nobody could hit
+// it, and a hop pull of the underwater 4823 (-36.9) at step 308 woke the ledge packs of the route. Melee reach 5 yd. The depth is
+// read from the liquid surface at the unit's own spot (Facts::pointLiquidSurfaceZ; unread: never deep), not from the lead bot's
+// height: a unit at the surface is never deep, however high the lead bot stands (a ledge over the pool). One that hits a party bot
+// or pet (UnitFact::hitsParty) is a real fight whatever its depth (the Aquamancers of step 308 killed two members from the water).
 constexpr float kDeepUnitYd = 5.0f;
-inline bool UnitDeepUnderLead(const Facts& f, const UnitFact& u)
+inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
 {
-    return u.z < f.leadZ - kDeepUnitYd && PointInLiquid(&f, u.x, u.y, u.z);
+    if (u.hitsParty || !f.pointLiquidSurfaceZ)
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;
 }
 
-// Facts::hopUnits without the units deep under the lead bot (UnitDeepUnderLead): a walk's hop pull never pulls them.
+// Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
 inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
 {
     std::vector<UnitFact> out;
     for (const UnitFact& u : f.hopUnits)
-        if (!UnitDeepUnderLead(f, u))
+        if (!UnitDeepUnderWater(f, u))
             out.push_back(u);
     return out;
 }
@@ -29096,7 +29104,7 @@ inline bool UnattackableOnlyFightOrHeld(const Run& r, const Facts& f)
     if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
-        if (u.attackable && !CannotDieNow(r, u.guid) && !UnitDeepUnderLead(f, u))
+        if (u.attackable && !CannotDieNow(r, u.guid) && !UnitDeepUnderWater(f, u))
             return false;
     return true;
 }
@@ -29283,7 +29291,7 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             if (!m.inCombat || !m.engagedRead)
                 continue;
             for (const UnitFact& u : m.engaged)
-                if (u.attackable && !CannotDieNow(r, u.guid))
+                if (u.attackable && !CannotDieNow(r, u.guid) && !UnitDeepUnderWater(f, u))
                     allHeld = false;
         }
     if (!allHeld)
@@ -29783,24 +29791,24 @@ inline bool FightOn(Run& r, const Facts& f, std::uint32_t dt)
 // band. The glue re-reads the bot's engaged units itself before it drops a bot the run named; the run names one
 // only for a unit the watch proved held (HeldByNoKill), so a bare 1-hp target at that point is a fight the bot is
 // about to finish.
-inline bool HeldByUnattackable(const MemberFact& m)
+inline bool HeldByUnattackable(const MemberFact& m, const Facts* f = nullptr)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !HpHeldLow(u))
+        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)))
             return false;
     return true;
 }
 
 // CombatDropTick's read of the same: every unit engaged with the bot or its pet is one the group cannot attack, or
 // one CannotDieNow holds (the watch, never a bare 1 hp: a low target is a fight until the watch proves it held).
-inline bool HeldByNoKill(const Run& r, const MemberFact& m)
+inline bool HeldByNoKill(const Run& r, const MemberFact& m, const Facts& f)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !CannotDieNow(r, u.guid))
+        if (u.attackable && !CannotDieNow(r, u.guid) && !UnitDeepUnderWater(f, u))
             return false;
     return true;
 }
@@ -29925,7 +29933,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         for (const UnitFact& u : m.engaged)
             if (PlanBossOrHoldEntry(r, u.entry))
                 planUnit = true;
-        bool const unattackable = letGo && !planUnit && HeldByNoKill(r, m);
+        bool const unattackable = letGo && !planUnit && HeldByNoKill(r, m, f);
         bool const farHeld = !unattackable && !planUnit && farOff && HeldByFarUnitsOnly(m);
         std::uint32_t stillMs = 0;
         auto const still = r.still.find(m.name);
@@ -30058,7 +30066,7 @@ inline std::vector<std::string> DropCombatNames(const Run& r, const Facts& f)
                 break;
             case Run::CombatDropKind::Unattackable:
             default:
-                held = HeldByUnattackable(*member);
+                held = HeldByUnattackable(*member, &f);
                 break;
         }
         if (held)
