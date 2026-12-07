@@ -27,9 +27,9 @@
 -- Never edit this file once applied; add a newer migration.
 
 UPDATE `ai_dungeon_step` SET `x` = 1887.000, `y` = 1284.000, `z` = 43.700, `radius` = 14, `timeout_s` = 240,
-`comment` = 'wait hold: stand on the dais'' foot behind Bly''s crew; the event''s mobs are fought here until instance data 1 reads 3 or more (wave 1 or later: the script only raises it, a wipe sends the run back here after a later wave); radius 14 ends at the landing, so the hold never pulls the party down the ramp'
+`comment` = 'wait hold: dais'' foot behind Bly''s crew; radius 14 ends at the landing (no pull down the ramp); done when data 1 reads 3 or more (the script only raises it); a unit beyond the radius is swept after 120 s of flat data'
 WHERE `plan` = 'zulfarrak' AND `leg` = 12 AND `seq` = 17 AND `kind` = 'hold';
 
 UPDATE `ai_dungeon_step` SET `x` = 1887.000, `y` = 1284.000, `z` = 43.700, `radius` = 14,
-`comment` = 'wait hold: stand on the dais'' foot behind Bly''s crew; waves 1 and 2 are fought here until instance data 1 reads 7 or more (wave 3 or later: the script only raises it); radius 14 ends at the landing, so the hold never pulls the party down the ramp (the script sends the wave up in groups of 2, 3, 4 ... every 10 s)'
+`comment` = 'wait hold: dais'' foot behind Bly''s crew; radius 14 ends at the landing (no pull down the ramp); fights waves 1 and 2, done when data 1 reads 7 or more (wave 3); a unit beyond the radius is swept after 120 s of flat data'
 WHERE `plan` = 'zulfarrak' AND `leg` = 13 AND `seq` = 0 AND `kind` = 'hold';

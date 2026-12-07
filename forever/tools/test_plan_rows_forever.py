@@ -1111,6 +1111,84 @@ def test_zulfarrak_stairs_event():
     return problems
 
 
+def sql_row_strings(row):
+    """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
+    (numbers, NULL, expressions)."""
+    out, i, n = [], 0, len(row)
+    while i < n:
+        while i < n and row[i] in ' ,':
+            i += 1
+        if i >= n:
+            break
+        if row[i] == "'":
+            i += 1
+            buf = []
+            while i < n:
+                if row[i] == "'" and i + 1 < n and row[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                elif row[i] == "'":
+                    i += 1
+                    break
+                else:
+                    buf.append(row[i])
+                    i += 1
+            out.append(''.join(buf))
+        else:
+            depth = 0
+            while i < n and not (row[i] == ',' and depth == 0):
+                depth += (row[i] == '(') - (row[i] == ')')
+                i += 1
+            out.append(None)
+    return out
+
+
+def world_varchar_widths():
+    """{(table, column): n} for every `varchar(n)` column of every CREATE TABLE in forever/sql/world (the table definitions)."""
+    widths = {}
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        text = open(path, encoding='utf-8').read()
+        for m in re.finditer(r"CREATE TABLE(?: IF NOT EXISTS)? `(\w+)` \((.*?)\n\)", text, re.S):
+            for c in re.finditer(r"^\s*`(\w+)` varchar\((\d+)\)", m.group(2), re.M):
+                widths[(m.group(1), c.group(1))] = int(c.group(2))
+    return widths
+
+
+def test_plan_migration_strings_fit_their_columns():
+    """Every plan migration (every file in forever/sql/world that writes an ai_dungeon_* or ai_boss_* table) writes only strings
+    that fit their varchar column: the INSERT rows and the UPDATE ... SET `col` = '...' values. A comment of 313 characters in
+    a varchar(255) column made the world database update fail (TBF #977, zf-5 could not start). Lengths are the table
+    definitions' own (the CREATE TABLE statements in the same folder)."""
+    problems = []
+    widths = world_varchar_widths()
+    if ('ai_dungeon_step', 'comment') not in widths:
+        return ['the ai_dungeon_step table definition is not in forever/sql/world']
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        text = open(path, encoding='utf-8').read()
+        name = os.path.basename(path)
+        for m in re.finditer(r"INSERT (?:IGNORE )?INTO `(ai_dungeon\w*|ai_boss\w*)` \(([^)]*)\) VALUES\n(.*?)(?:;\n|\nON DUPLICATE)",
+                             text, re.S):
+            table = m.group(1)
+            cols = [c.strip(' `') for c in m.group(2).split(',')]
+            for line in m.group(3).split('\n'):
+                line = line.strip().rstrip(',')
+                if not line.startswith('('):
+                    continue
+                for col, val in zip(cols, sql_row_strings(line[1:-1])):
+                    n = widths.get((table, col))
+                    if n is not None and val is not None and len(val) > n:
+                        problems.append(f"{name}: {table}.{col} is {len(val)} characters, the column holds {n}: {line[:60]}")
+        for m in re.finditer(r"UPDATE `(ai_dungeon\w*|ai_boss\w*)` SET (.*?)\s+WHERE (.*?);\n", text, re.S):
+            table = m.group(1)
+            for c in re.finditer(r"`(\w+)` = '((?:[^']|'')*)'", m.group(2)):
+                val = c.group(2).replace("''", "'")
+                n = widths.get((table, c.group(1)))
+                if n is not None and len(val) > n:
+                    problems.append(f"{name}: UPDATE {table}.{c.group(1)} is {len(val)} characters, the column holds {n}: "
+                                    f"{m.group(3)[:70]}")
+    return problems
+
+
 def test_dire_maul_east_live_fix():
     """Issue #920's live-run fixes in the rows-only dire_maul_east migration.
 
@@ -1334,6 +1412,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_plan_migration_strings_fit_their_columns()
+    print('plan migration strings fit their columns:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
