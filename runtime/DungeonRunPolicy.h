@@ -857,6 +857,8 @@ constexpr float kHoldSweepReachYd = 8.0f;
 // this the wave's stream never let a fight end, HoldStep's walk back never ran, and the tank chased the wave down to the ramp head
 // with the party behind it.
 constexpr float kHoldLeashOverYd = 6.0f;
+constexpr float kHoldGuardInsideYd = 2.0f; // the guard's bound is this much inside the leash's edge, so a pick-up never sits on it
+constexpr float kHoldLeashMaxYd = 60.0f;   // no leash past this: a lead bot this far off is not in the event's fight
 constexpr std::uint32_t kHoldLeashRepeatMs = 4000;
 constexpr std::uint32_t kHoldSweepFightMs = 60000;
 constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold remembers having seen (Run::holdSweepGuids)
@@ -24594,6 +24596,8 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         if (r.phase == Phase::AwaitPull)
             return;
     }
+    if (!f.anyInCombat)
+        r.holdSweepFightMs = 0; // the sweep's fight is over: the next fight is the leash's (kHoldSweepFightMs)
     if (!f.seen)
     {
         // An escort hold whose NPC walked off the point is held around the NPC: the point's window does not stop it (the facts
@@ -26201,23 +26205,23 @@ inline const UnitFact* HoldGuardTarget(const Run& r, const Facts& f)
     // by the old point's radius: the places are around the NPC now.
     bool const npcAnchor = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
         ai::PlanDistance(f.eventNpcX, f.eventNpcY, f.eventNpcZ, s->x, s->y, s->z) > kEscortAwayYd;
-    // A data hold with unit entries (HoldSweeps) bounds the pick at radius + kHoldLeashOverYd (the fight leash's bound): a mob on a
+    // A data hold with unit entries (HoldSweeps) bounds the pick at radius + kHoldLeashOverYd - kHoldGuardInsideYd (inside the fight leash's edge): a mob on a
     // party bot a few yards past the circle (on a radius-14 dais, the landing) is the tank's to take off it, one on the ramp is not
     // (zf-9: pick-ups out to 30 yd took the tank down to the ramp head, partyAttackers carry distSpot since TBF #979).
-    return GuardPick(f, npcAnchor ? 0.0f : (HoldSweeps(*s) ? s->radius + kHoldLeashOverYd : s->radius), nullptr, &r);
+    return GuardPick(f, npcAnchor ? 0.0f : (HoldSweeps(*s) ? s->radius + kHoldLeashOverYd - kHoldGuardInsideYd : s->radius), nullptr, &r);
 }
 
 // The fight leash of a sweeping hold: false for nothing to do, true with `order` set (the tank back to the spot). See kHoldLeashOverYd.
 inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::uint32_t dt, std::string& order)
 {
-    if (s.kind != ai::PlanStepKind::Hold || !HoldSweeps(s) || !f.leadAlive)
+    // Only in the event's own fight: the hold reached (a trash fight on the walk to the spot, or after a wipe, is never pulled
+    // apart), the event on, a tank for a lead, and the sweep's fight over (holdSweepFightMs runs down in the fight branch).
+    if (s.kind != ai::PlanStepKind::Hold || !HoldSweeps(s) || !f.leadAlive || !f.leadIsTank || !r.holdArrived || !r.eventOn ||
+        r.holdSweepFightMs > 0)
         return false;
-    if (r.holdSweepFightMs > 0)
-    {
-        r.holdSweepFightMs = dt >= r.holdSweepFightMs ? 0 : r.holdSweepFightMs - dt;
-        return false;
-    }
     float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
+    if (away > kHoldLeashMaxYd)
+        return false;
     if (away <= s.radius + kHoldLeashOverYd)
     {
         r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
@@ -33126,7 +33130,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             (!(s->flags & ai::kPlanFlagDoneData) || f.seen))
             r.eventOn = true;
         if (s->kind == PlanStepKind::Hold && HoldSweeps(*s))
+        {
             r.holdSweepMs = 0; // a wave being fought is no straggler: the sweep's 120 s start again (kHoldSweepReachYd)
+            // The sweep's own fight is exempt from the leash for kHoldSweepFightMs at most: counted down on every fight tick
+            // (whichever branch below claims it); the first tick out of the fight clears it (HoldStep).
+            r.holdSweepFightMs = dt >= r.holdSweepFightMs ? 0 : r.holdSweepFightMs - dt;
+        }
         if (s->kind == PlanStepKind::Hold && r.eventOn && f.holdUnitsRead)
         {
             CountEvent(r, f, *s);

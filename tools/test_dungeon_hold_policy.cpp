@@ -1829,10 +1829,10 @@ static void TestHoldGuardsAUnitOnTheCrewBeyondTheRadius()
     hitter.engaged = true;
     hitter.hitting = true;
     hitter.distLead = 12.0f;
-    hitter.distSpot = 20.0f;
+    hitter.distSpot = 17.0f; // radius 14 + 6 - 2
     f.partyAttackers = {hitter};
     CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
-    f.partyAttackers[0].distSpot = 35.0f;
+    f.partyAttackers[0].distSpot = 19.0f;
     CHECK(HoldGuardTarget(r, f) == nullptr);
     // A units hold of radius 14 (no data flag, no sweep) keeps the guard in its radius.
     DungeonPlan keepers;
@@ -2119,8 +2119,10 @@ static void TestHoldLeashSendsTheTankBackInAFight()
     f.partyAttackers = {hitter};
     f.leadX = 0.0f;
     CHECK(HoldGuardTarget(r, f) == nullptr);
-    f.partyAttackers[0].distSpot = 19.0f;
+    f.partyAttackers[0].distSpot = 17.0f;
     CHECK(HoldGuardTarget(r, f) == &f.partyAttackers[0]);
+    f.partyAttackers[0].distSpot = 19.0f; // inside the leash's edge (20) but past the guard's bound: no ping-pong
+    CHECK(HoldGuardTarget(r, f) == nullptr);
 }
 
 static void TestHoldLeashWaitsAfterTheSweepsOwnPull()
@@ -2145,6 +2147,71 @@ static void TestHoldLeashWaitsAfterTheSweepsOwnPull()
     f.units.clear();
     CHECK(LeashOrder(r, f, 58).empty());
     CHECK(LeashOrder(r, f, 12) == "move 0.0 0.0 0.0");
+}
+
+// The sweep's exemption ends with its fight: a short sweep fight, calm, then a new fight 25 yd off: the leash applies at once.
+static void TestHoldLeashExemptionEndsWithTheSweepsFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    for (int i = 0; i < 200; ++i)
+    {
+        f.units[0].distLead = 20.0f;
+        if (!Tick(r, f).empty())
+            break;
+    }
+    f.units.clear();
+    f.anyInCombat = true; // a short sweep fight
+    f.leadX = 25.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    f.anyInCombat = false; // calm
+    f.leadX = 0.0f;
+    for (int i = 0; i < 5; ++i)
+        Tick(r, f);
+    CHECK(r.holdSweepFightMs == 0);
+    f.anyInCombat = true; // a new fight, the tank 25 yd off
+    f.leadX = 25.0f;
+    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+}
+
+// The leash is for the event's own fight: not before the hold was reached (a trash fight on the walk to the spot), not with the
+// lead 100 yd off (after a wipe), not with a lead that is no tank.
+static void TestHoldLeashIsOnlyForTheEventsFight()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), ZfDaisHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.anyInCombat = true;
+    f.leadX = 25.0f;
+    f.seen = false; // on the walk to the spot: the hold was never reached
+    CHECK(LeashOrder(r, f, 12).empty());
+    // Reached the hold: a lead 100 yd off (a wipe's walk back) and a lead that is no tank are left alone too.
+    Run a = Start(&plan, 1);
+    Facts g = Party();
+    g.leadIsTank = true;
+    g.leadStaying = true;
+    g.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(a, g);
+    g.anyInCombat = true;
+    g.leadX = 100.0f;
+    CHECK(LeashOrder(a, g, 12).empty());
+    g.leadX = 25.0f;
+    g.leadIsTank = false;
+    CHECK(LeashOrder(a, g, 12).empty());
+    g.leadIsTank = true;
+    CHECK(LeashOrder(a, g, 6) == "move 0.0 0.0 0.0");
 }
 
 int main()
@@ -2195,6 +2262,8 @@ int main()
     TestHoldWalksBackBeforeRestingFromOutOfSight();
     TestHoldLeashSendsTheTankBackInAFight();
     TestHoldLeashWaitsAfterTheSweepsOwnPull();
+    TestHoldLeashExemptionEndsWithTheSweepsFight();
+    TestHoldLeashIsOnlyForTheEventsFight();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();
