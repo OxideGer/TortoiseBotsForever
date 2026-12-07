@@ -90,6 +90,27 @@ static Run PausedAtMove(DungeonPlan& plan)
     return r;
 }
 
+// A resume with no route replay (the party stands at the step): the first move is the step's own. The replay has its own tests.
+static bool ResumeInPlace(Run& r)
+{
+    bool const ok = Resume(r);
+    r.walkBackDue = false;
+    r.walkBack = false;
+    return ok;
+}
+
+// The gate stays armed until the walk itself starts (Phase::Walk), then drops. The tick that follows the clear read may pause the run for an
+// unrelated reason (these tests give it no navmesh), so the gate is called as MoveStep calls it.
+static void WalkStarts(Run& r, Facts& f, std::size_t idx = 1)
+{
+    CHECK(r.resumeGateOn);
+    r.state = State::Running;
+    EnterPhase(r, Phase::Walk);
+    CHECK(!ResumeLiveGateTick(r, f, r.plan->steps[idx], idx, kTickMs));
+    CHECK(!r.resumeGateOn);
+    CHECK(!r.rescueScanWanted);
+}
+
 // The gate's own pauses (the walk that follows may stop for other reasons: these tests give it no navmesh).
 static bool GatePause(Run const& r)
 {
@@ -125,7 +146,7 @@ static void TestHeldPointPausesAfterResume()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     CHECK(r.resumeGateOn);
     Facts f = Far();
     CHECK(AsksForRead(r, f));
@@ -142,7 +163,7 @@ static void TestHeldPointPausesAfterResume()
     CHECK(r.note.find("pull it or skip") != std::string::npos);
     CHECK(!r.resumeGateOn);
     // A second resume finds it held again and pauses again: the operator pulls it or skips.
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts g = Far();
     CHECK(AsksForRead(r, g));
     ReadFor(g, plan.steps[1], {10.4f});
@@ -154,7 +175,7 @@ static void TestClearPointWalksAndOnlyTheFirstMoveIsGated()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far();
     CHECK(AsksForRead(r, f));
     // The same unit 29 yd off the point: beyond reach 20 + 8, the point is clear.
@@ -163,7 +184,7 @@ static void TestClearPointWalksAndOnlyTheFirstMoveIsGated()
     CHECK(r.resumeGateOn); // one clear read is confirmed by a second
     Tick(r, f);
     CHECK(!GatePause(r));
-    CHECK(!r.resumeGateOn);
+    WalkStarts(r, f);
     // The next move (step 2) is not gated, a live pack on its read or not.
     r.step = 2;
     ResetStep(r);
@@ -181,7 +202,7 @@ static void TestATransientUnitClearsOnTheReread()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far();
     CHECK(AsksForRead(r, f));
     ReadFor(f, plan.steps[1], {5.0f});
@@ -192,10 +213,10 @@ static void TestATransientUnitClearsOnTheReread()
     Tick(r, f);
     Tick(r, f);
     CHECK(!GatePause(r));
-    CHECK(!r.resumeGateOn);
     for (int i = 0; i < 10; ++i)
         Tick(r, f);
     CHECK(!GatePause(r));
+    WalkStarts(r, f);
 }
 
 // A patrol that steps out of reach for ONE read and comes back: the move does not walk on that single clear read.
@@ -203,7 +224,7 @@ static void TestOneClearReadDoesNotLetTheMoveWalk()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far();
     CHECK(AsksForRead(r, f));
     ReadFor(f, plan.steps[1], {5.0f});
@@ -237,26 +258,26 @@ static void TestOwnNextTargetsAreNoRefusal()
                 plan.steps[i].seq = static_cast<std::uint32_t>(i);
             Run r = Start(&plan, 1);
             r.state = State::Paused;
-            CHECK(Resume(r));
+            CHECK(ResumeInPlace(r));
             Facts f = Far();
             CHECK(AsksForRead(r, f));
             ReadFor(f, plan.steps[1], {15.0f});
             f.rescueReach[0].entry = 10419;
             TicksToPause(r, f, 12);
             CHECK(!GatePause(r));
-            CHECK(!r.resumeGateOn);
+            WalkStarts(r, f);
         }
 }
 
-// A resume on a pull row arms nothing, so the move after its fight is not gated; a landing hands the gate to the next move.
+// A resume on a pull row is gated for its route replay only, so the move after its fight is not gated; a landing hands the gate to the next move.
 static void TestTheGateIsOnlyForTheFirstMove()
 {
     DungeonPlan plan;
     plan.steps = {MoveAt(10.0f), PullAt(100.0f, 10419), MoveAt(200.0f)};
     Run r = Start(&plan, 1);
     r.state = State::Paused;
-    CHECK(Resume(r));
-    CHECK(!r.resumeGateOn);
+    CHECK(ResumeInPlace(r));
+    CHECK(r.resumeGateOn);
     NextStep(r, "pack cleared");
     CHECK(r.step == 2 && !r.resumeGateOn);
     // A landing on a move the party stands on: the gate waits for the next move that walks.
@@ -272,11 +293,80 @@ static void TestTheGateIsOnlyForTheFirstMove()
     CHECK(w.step == 1 && w.resumeGateOn);
 }
 
+// Codex #1021 r2 (high): the resume's route replay (WalkBack) sends its first move to an earlier point with no check. The gate reads that first
+// replay point, and a pack on it pauses the run before any order goes out.
+static void TestTheRouteReplayIsGatedToo()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(100.0f), MoveAt(200.0f), MoveAt(260.0f), PullAt(320.0f, 10419)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    r.state = State::Paused;
+    CHECK(Resume(r));
+    CHECK(r.walkBackDue && r.resumeGateOn);
+    Facts f = Far();
+    std::string orders;
+    CHECK(AsksForRead(r, f));
+    CHECK(r.walkBack); // the replay is on: the read is for ITS first point, not the step's (260)
+    CHECK(r.rescueScanX < 260.0f);
+    std::size_t idx = 0;
+    while (idx < plan.steps.size() && plan.steps[idx].x != r.rescueScanX)
+        ++idx;
+    CHECK(idx < 3);
+    ReadFor(f, plan.steps[idx], {6.0f}); // a pack that respawned onto the replay point during the pause
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused && r.note.find("live pack") != std::string::npos);
+    CHECK(orders.empty()); // no move went out into it
+    CHECK(r.note.find("step " + std::to_string(idx + 1)) != std::string::npos);
+}
+
+// The route replay's first point and the step's own point are judged one after the other, each on its own two clear reads.
+static void TestEachPointOfTheGateStartsItsReadsOver()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    EnterPhase(r, Phase::Gather);
+    ReadFor(f, plan.steps[0], {});
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs));
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs)); // the first point cleared
+    ReadFor(f, plan.steps[1], {});
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // the next point is read twice, not on the first one's count
+}
+
+// Codex #1021 r2 (medium): the gate used to drop on its first clear read, and a move that waits to gather or to join walked later on a stale
+// scan. It stays armed until the walk starts and judges every tick: a pack that arrives during the wait pauses the run.
+static void TestAPackThatArrivesDuringTheGatherWaitStillPauses()
+{
+    DungeonPlan plan;
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    // As MoveStep calls it each tick while the party gathers (phase Gather: no order is out yet).
+    EnterPhase(r, Phase::Gather);
+    ReadFor(f, plan.steps[1], {});
+    CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs));  // first clear read: once more
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // second: the move may go on
+    CHECK(r.resumeGateOn);                                       // ... but nothing was sent yet: still armed
+    CHECK(!ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // still clear while it waits
+    ReadFor(f, plan.steps[1], {5.0f});                           // a patrol enters the point during the wait
+    bool paused = false;
+    for (int i = 0; i < 12 && !paused; ++i)
+    {
+        ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+        paused = r.state == State::Paused;
+    }
+    CHECK(paused && r.note.find("live pack") != std::string::npos);
+}
+
 static void TestKeyOffIsTheOldWalk()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far();
     f.resumeLiveGate = false;
     for (int i = 0; i < 40; ++i)
@@ -293,13 +383,13 @@ static void TestUnreadPointPausesOnceThenWalks()
 {
     DungeonPlan plan;
     Run r = PausedAtMove(plan);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far(); // no read ever answers: a scan the glue refused (an unloaded grid)
     for (int i = 0; i < 60 && r.state == State::Running; ++i)
         Tick(r, f);
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("could not be read") != std::string::npos);
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     for (int i = 0; i < 60 && r.state == State::Running; ++i)
         Tick(r, f);
     CHECK(!GatePause(r));
@@ -313,7 +403,7 @@ static void TestPacksOfThePlansOwnNextPullAreNoRefusal()
         plan.steps[i].seq = static_cast<std::uint32_t>(i); // the plan's own order: the pull comes after the move
     Run r = Start(&plan, 1);
     r.state = State::Paused;
-    CHECK(Resume(r));
+    CHECK(ResumeInPlace(r));
     Facts f = Far();
     CHECK(AsksForRead(r, f));
     ReadFor(f, plan.steps[1], {15.0f}); // the pull step's own entry, standing at its point: the pull takes it from there
@@ -321,7 +411,7 @@ static void TestPacksOfThePlansOwnNextPullAreNoRefusal()
     Tick(r, f);
     Tick(r, f);
     CHECK(!GatePause(r));
-    CHECK(!r.resumeGateOn);
+    WalkStarts(r, f);
 }
 
 static void TestAWipeReturnLandingArmsTheGate()
@@ -403,17 +493,20 @@ static fx::RescueUnitObs Elite60()
 
 static void TestUnitsThatCannotThreatenAreLeftOutOfTheRead()
 {
-    CHECK(fx::GreyLevel(60) == 47 && fx::GreyLevel(30) == 22 && fx::GreyLevel(5) == 0);
     CHECK(fx::RescueUnitIgnored(Insect(), 60)); // normal rank, no plan row lists it
     fx::RescueUnitObs listed = Insect();
     listed.planListed = true;
     CHECK(!fx::RescueUnitIgnored(listed, 60)); // a plan row lists it: part of the run
     CHECK(!fx::RescueUnitIgnored(Elite60(), 60));
+    // Codex #1021 r3: ForeverCore's grey aggro suppression is off by default, so a grey elite, and a grey unit a plan row lists, still hold.
     fx::RescueUnitObs grey = Elite60();
-    grey.level = 47;
-    CHECK(fx::RescueUnitIgnored(grey, 60)); // grey to the party
-    grey.level = 48;
+    grey.level = 40;
     CHECK(!fx::RescueUnitIgnored(grey, 60));
+    grey.normalRank = true;
+    grey.planListed = true;
+    CHECK(!fx::RescueUnitIgnored(grey, 60));
+    grey.planListed = false;
+    CHECK(fx::RescueUnitIgnored(grey, 60)); // a grey non-elite no row lists: trash
     for (int i = 0; i < 5; ++i)
     {
         fx::RescueUnitObs o = Elite60();
@@ -430,17 +523,17 @@ static void TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses()
     DungeonPlan plan;
     // The insect alone at 9.9 yd: the read is empty, the move walks.
     Run a = PausedAtMove(plan);
-    CHECK(Resume(a));
+    CHECK(ResumeInPlace(a));
     Facts f = Far();
     CHECK(AsksForRead(a, f));
     ReadFromGlue(f, plan.steps[1], {{9.9f, Insect()}}, 60);
     CHECK(f.rescueReach.empty());
     TicksToPause(a, f, 12);
     CHECK(!GatePause(a));
-    CHECK(!a.resumeGateOn);
+    WalkStarts(a, f);
     // The insect beside a real pack (a level-60 elite 12 yd off): the gate still pauses.
     Run b = PausedAtMove(plan);
-    CHECK(Resume(b));
+    CHECK(ResumeInPlace(b));
     Facts g = Far();
     CHECK(AsksForRead(b, g));
     ReadFromGlue(g, plan.steps[1], {{9.9f, Insect()}, {12.0f, Elite60()}}, 60);
@@ -472,6 +565,9 @@ int main()
     TestOneClearReadDoesNotLetTheMoveWalk();
     TestOwnNextTargetsAreNoRefusal();
     TestTheGateIsOnlyForTheFirstMove();
+    TestTheRouteReplayIsGatedToo();
+    TestEachPointOfTheGateStartsItsReadsOver();
+    TestAPackThatArrivesDuringTheGatherWaitStillPauses();
     TestKeyOffIsTheOldWalk();
     TestUnreadPointPausesOnceThenWalks();
     TestPacksOfThePlansOwnNextPullAreNoRefusal();

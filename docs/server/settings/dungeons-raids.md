@@ -627,13 +627,12 @@ The first move after a `.tb run resume` or a wipe return does not walk the party
 
 After a resume, or after a wipe return has landed the party, the next plain move reads the live hostiles around its own point (not around the lead bot, so a
 pack far from the lead is seen) and judges the point the way the wipe return does: a live creature within its own aggro reach plus 8 yd of the point holds it.
-The move walks only on two consecutive clear reads of the point. A held point is read again for about 6 seconds first (a patrol that crosses the point at that moment moves on), and only a pack that is still there pauses the
+The move walks only on two consecutive clear reads of the point, and the check stays armed (reading every tick) through any gather or direct-join wait until the walk itself starts, so a patrol that enters the point during the wait still pauses the run. A resume that walks the route back first (a party revived at the entrance) reads the first replay point the same way before the first order goes out. A held point is read again for about 6 seconds first (a patrol that crosses the point at that moment moves on), and only a pack that is still there pauses the
 run with `resume would walk into a live pack at <point>`, naming the creature and the step; the operator pulls the pack or skips the step (`.tb run skip`, or
 `.tb run stop`), and a `.tb run resume` that finds it held again pauses again. A pack that belongs to the plan's own next target in the same leg (a pull, a boss,
 an escort or event row after the move, a direct move included) is no refusal: the run takes it from there. A point whose read does not come pauses once, and the
-resume after that walks. Only the first move after the resume or the return is checked (a resume on a pull or boss row checks nothing), so the cost is one read.
-Units that cannot threaten the party are left out of that read: a critter, a passive, unattackable, civilian or trigger creature, a unit grey to the
-party's lowest level, and a non-elite unit that no plan row lists (a lone ambient insect), so they never hold a point; a real pack still does. Off (`0`) is the old behaviour. The wipe return's own read of a point now loads the grids round it first, still refuses a scan over an unloaded grid (no read,
+resume after that walks. Only the first move after the resume or the return is checked (a resume on a pull or boss row checks its route replay only), so the cost is one read.
+Units that cannot threaten the party are left out of that read: a critter, a passive, unattackable, civilian or trigger creature, and a non-elite unit that no plan row lists (a lone ambient insect, grey or not), so they never hold a point; an elite, or a unit a plan row lists, still does (grey aggro suppression is off by default in ForeverCore). Off (`0`) is the old behaviour. The wipe return's own read of a point now loads the grids round it first, still refuses a scan over an unloaded grid (no read,
 never an empty one), and counts a creature running home in evade mode at its home position (found up to 60 yd beyond the scan radius).
 
 </details>
