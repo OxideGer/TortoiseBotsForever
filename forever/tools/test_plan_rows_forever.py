@@ -2319,7 +2319,7 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
 # beside a second, LOWER ramp (800301430's lane, 11-17 yd east and 10-13 yd below) whose six random movers no row of the plan owns:
 # 18.0-20.5 yd from the walk in 3D. plan_clearance judges a walk on one storey (z within 8 yd) and never saw them.
 GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gnomeregan_ramp_packs.sql')
-GN_RAMP_REACH_YD = 22.0        # aggro ~20 yd plus the level gap of these level-33/34 mobs over a level-32 party
+GN_RAMP_REACH_YD = 22.0        # aggro ~20 yd plus the gap these level-31..33 mobs have over a level-32 party
 GN_OWN_YD = 0.6                # a unit row owns the spawn it stands on this close (the plan check's one-to-one match)
 GN_LANE = 800334960            # the lane of the walk's own ramp, the Arcane Nullifier's waypoint path
 GN_RAMP_PACKS = {(3, 46): {20030339, 20031981, 20031987}, (3, 48): {20030250, 20033460, 20033498}}
