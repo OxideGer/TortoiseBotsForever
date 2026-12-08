@@ -97,7 +97,7 @@ struct RunState
     std::map<ObjectGuid, CcKnownRead> ccKnown;  // the run cc families a bot's class knows, at most once per 5 s a bot
     // A patrolling walker's lap by its spawn id (0: no path read), read once per spawn per run (PatrolLapMs, #1028): the
     // stand pull reads it every tick while it waits, and the path, its delays and its script pauses do not change.
-    std::map<uint32, uint32> patrolLaps;
+    std::map<uint64, uint32> patrolLaps; // (spawn id << 32 | path id) -> lap ms: a path change is a new key
 };
 
 constexpr size_t kMaxStates = 64;
@@ -1644,14 +1644,25 @@ std::vector<DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 // else its template's), plus the nodes' delays and the scripts' pauses at them. False: no path of two nodes or no speed
 // (`cycleMs` 0). `creature`: the living unit (null: the template's speed). The boss step's patrol read and the stand
 // pull's lap read (#1028) both use it. The world thread, no database query (the waypoint and script managers are in memory).
+// The waypoint path a creature walks, as the core picks it: a living creature's loaded path id (Creature::LoadCreaturesAddon
+// set it from its addon, a script may have changed it), else the addon the core would load: the spawn's own addon as a whole
+// (Creature::GetCreatureAddon), and only without one the entry's template addon, never a mix of the two. 0: none.
+std::uint32_t WalkedPathId(std::uint32_t spawnId, std::uint32_t entry, Creature* creature)
+{
+    if (creature && creature->GetWaypointPathId())
+        return creature->GetWaypointPathId();
+    CreatureAddon const* addon = spawnId ? sObjectMgr->GetCreatureAddon(spawnId) : nullptr;
+    if (!addon)
+        addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : entry);
+    return addon ? addon->PathId : 0;
+}
+
 bool PathCycleMs(std::uint32_t spawnId, std::uint32_t entry, Creature* creature, std::uint32_t& cycleMs)
 {
-    CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
-    if (!addon || !addon->PathId)
-        addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : entry);
-    if (!addon || !addon->PathId)
+    std::uint32_t const pathId = WalkedPathId(spawnId, entry, creature);
+    if (!pathId)
         return false;
-    WaypointPath const* path = sWaypointMgr->GetPath(addon->PathId);
+    WaypointPath const* path = sWaypointMgr->GetPath(pathId);
     if (!path || path->Nodes.size() < 2)
         return false;
     // The path's own speed (its Velocity), else the walk or run speed its move type names. A node may override the move type
@@ -1723,9 +1734,10 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
     }
     // Once per spawn per run (the world thread, every tick of the wait): the path, its delays and its pauses are static.
     constexpr size_t kMaxLaps = 256;
+    uint64 const lapKey = (uint64(walker->GetSpawnId()) << 32) | WalkedPathId(walker->GetSpawnId(), walker->GetEntry(), walker);
     if (state)
     {
-        auto const hit = state->patrolLaps.find(walker->GetSpawnId());
+        auto const hit = state->patrolLaps.find(lapKey);
         if (hit != state->patrolLaps.end())
             return hit->second;
     }
@@ -1736,7 +1748,7 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
     {
         if (state->patrolLaps.size() >= kMaxLaps)
             state->patrolLaps.clear(); // a bound, not a policy: the next reads recompute
-        state->patrolLaps[walker->GetSpawnId()] = cycleMs;
+        state->patrolLaps[lapKey] = cycleMs;
     }
     return cycleMs;
 }

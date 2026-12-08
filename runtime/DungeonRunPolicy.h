@@ -21947,8 +21947,11 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     std::uint32_t const waitMs = !bounded ? kStandPullWaitMs
         : known && known->cycleMs        ? PatrolCycleWaitMs(*known, s)
                                          : std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
-    if (bounded && known && known->cycleMs && waitMs > r.standPullCapMs)
-        r.standPullCapMs = waitMs;
+    // The target's own clock leaves out the time another patrol held the row (Run::standPullOtherMs, as the gate counts it): a
+    // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
+    std::uint32_t const waitedMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
+    if (bounded && waitMs + r.standPullOtherMs > r.standPullCapMs)
+        r.standPullCapMs = waitMs + r.standPullOtherMs;
     bool const pullOut = bounded && known && order;
     // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
     // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
@@ -21970,8 +21973,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             std::to_string(waitMs / 1000) + " s more";
         return true;
     }
-    r.standPullAwayWhy = why + (pullOut && r.standPullMs >= waitMs ? ": pulling the known unit" : ": waiting");
-    if (!pullOut || r.standPullMs < waitMs)
+    r.standPullAwayWhy = why + (pullOut && waitedMs >= waitMs ? ": pulling the known unit" : ": waiting");
+    if (!pullOut || waitedMs < waitMs)
     {
         r.standPullMs += dt;
         if (!pullOut && r.standPullMs >= StandPullCapMs(r))
@@ -22119,7 +22122,17 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     const PlanStep* const st = StandPullStand(r, s);
     if (!st)
+    {
+        // A kPlanFlagStandPullNoWalk row with no stand (no move row right before it in its leg: the flag would act as off)
+        // has nothing to shoot from: it pauses once instead of pulling plain (#1028).
+        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && f.leadAlive)
+        {
+            MarkStandPullSpent(r);
+            held = true;
+            Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
+        }
         return nullptr;
+    }
     // AiPlayerbot.DungeonRunStandPullPreCc: the step's CC orders go out where the approach row held the party, before
     // any walk to the stand (that walk is what wakes the pack). Away from the stand, the row's pick is the plain
     // pull's: its first ticks are the marks, then the approach walk. Once the party stands at the approach, the gate

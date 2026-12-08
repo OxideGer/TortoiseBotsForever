@@ -33,8 +33,14 @@ class PatrolLapGlue(unittest.TestCase):
 
     def test_one_helper_reads_the_lap_from_the_waypoint_path(self):
         helper = block(self.glue, "bool PathCycleMs(", "// A listed patroller's lap")
-        self.assertIn("sObjectMgr->GetCreatureAddon(spawnId)", helper)
-        self.assertIn("sWaypointMgr->GetPath(addon->PathId)", helper)
+        self.assertIn("sWaypointMgr->GetPath(pathId)", helper)
+        # the path is the one the core walks: the living creature's loaded path id, else its addon as a whole (the spawn's
+        # own, only without one the template's), never a mix of the two
+        ids = block(self.glue, "std::uint32_t WalkedPathId(", "bool PathCycleMs(")
+        self.assertIn("creature->GetWaypointPathId()", ids)
+        self.assertIn("sObjectMgr->GetCreatureAddon(spawnId)", ids)
+        self.assertIn("if (!addon)", ids)
+        self.assertNotIn("!addon->PathId", ids)
         self.assertEqual(helper.count("DungeonRun::WaypointCycleMs("), 1)
         # the node delays and a script's pause at a node are part of a lap
         self.assertIn("node.Delay", helper)
@@ -51,7 +57,9 @@ class PatrolLapGlue(unittest.TestCase):
         self.assertIn("leader->IsAlive()", lap)
         self.assertIn("PathCycleMs(walker->GetSpawnId(), walker->GetEntry(), walker, cycleMs)", lap)
         # read once per spawn per run, not every tick
-        self.assertIn("state->patrolLaps.find(walker->GetSpawnId())", lap)
+        # keyed by spawn AND path id: a path change is a new read
+        self.assertIn("state->patrolLaps.find(lapKey)", lap)
+        self.assertIn("WalkedPathId(walker->GetSpawnId()", lap)
 
     def test_a_path_that_mixes_walk_and_run_is_sized_at_its_slowest_speed(self):
         helper = block(self.glue, "bool PathCycleMs(", "// A listed patroller's lap")

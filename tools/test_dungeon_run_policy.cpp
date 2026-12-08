@@ -39580,6 +39580,48 @@ static void TestLongLapReviewCases()
         else
             CHECK(r.state != State::Paused);
     }
+    // (f) The target's allowance leaves out the time a blocker held the row: 150 s held by another patrol, then the own formation
+    // alive out of sight with its known unit (lap not read: two loops, 180 s): the pull goes out 180 s after the blocker let go.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.standPullPlainFallback = true;
+        f.packClearRepulls = 3;
+        f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+        f.packNearestLeft.x = -12236.3f;
+        f.packNearestLeft.y = -1487.0f;
+        f.standPullOwnAlive = {100};
+        r.standPullStep = r.step;
+        r.standPullMs = 150000;
+        r.standPullOtherMs = 150000;
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < kStandPullWaitMs)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 68" && r.state == State::Running);
+        CHECK(ms >= 2 * kPatrolPullCycleMs && ms <= 2 * kPatrolPullCycleMs + 2 * kTickMs);
+    }
+    // (g) A no-walk row with no stand (the move row before it is in another leg: the flag would act as off) pauses once instead of
+    // pulling a visible pack plain; a resume pulls it.
+    {
+        DungeonPlan p2 = PatrolPullPlan();
+        p2.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        p2.steps[0].leg = 1;
+        Run r = Start(&p2, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        std::string order = Tick(r, f);
+        CHECK(order.empty() && r.state == State::Paused);
+        CHECK(r.note.find("cannot be shot from the stand (the row has no stand") != std::string::npos);
+        CHECK(Resume(r));
+        for (int i = 0; i < 5; ++i)
+            Tick(r, f);
+        CHECK(r.state != State::Paused); // once only: the plain pull goes on
+    }
     // (c) The long-lap straggler try on an UNSEEN pack point: served across the ceiling, no approach movement.
     {
         Run r = Start(&plan, 1);
