@@ -776,11 +776,19 @@ bool AttackersValue::IsTrainingDummyUnit(Unit* unit)
     Creature* creature = unit && unit->IsCreature() ? static_cast<Creature*>(unit) : nullptr;
     if (!creature)
         return false;
-    CreatureTemplate const* tpl = creature->GetCreatureTemplate();
-    // Cannot move: stationary by default movement, rooted, or the stock dummy script.
-    bool const immobile = creature->GetDefaultMovementType() == IDLE_MOTION_TYPE || creature->HasUnitState(UNIT_STATE_ROOT) ||
-        creature->GetScriptName() == "npc_training_dummy";
-    return IsTrainingDummy(creature->GetEntry(), tpl ? std::string_view(tpl->Name) : std::string_view(creature->GetName()), immobile);
+    // Per-tick path: the entry list, then the per-entry cached name verdict, and the movement facts only for a creature
+    // whose name says dummy (TrainingDummyPolicy.h).
+    return IsTrainingDummyCached(TrainingDummyNames(), creature->GetEntry(),
+        [creature]() -> std::string_view
+        {
+            CreatureTemplate const* tpl = creature->GetCreatureTemplate();
+            return tpl ? std::string_view(tpl->Name) : std::string_view(creature->GetName());
+        },
+        [creature]()
+        {
+            // Cannot move: stationary by default movement, or rooted.
+            return creature->GetDefaultMovementType() == IDLE_MOTION_TYPE || creature->HasUnitState(UNIT_STATE_ROOT);
+        });
 }
 
 bool AttackersValue::IgnoresTrainingDummy(Unit* target, Player* bot)

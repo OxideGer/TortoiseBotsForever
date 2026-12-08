@@ -74,6 +74,37 @@ int main()
     CHECK(BotMayPickOnItsOwn(999010, "Dummy", false, false));  // a walking "Dummy" is an ordinary mob
     CHECK(BotMayPickOnItsOwn(50514, "Demolitions Tester", true, false));
 
+    // The cached form gives the same answers, scans a name once per entry, and reads movement only after a name hit.
+    {
+        TrainingDummyNameCache cache;
+        int nameCalls = 0, moveCalls = 0;
+        auto nameOf = [&](char const* name) { return [&nameCalls, name]() -> std::string_view { ++nameCalls; return name; }; };
+        auto immobileOf = [&](bool value) { return [&moveCalls, value]() { ++moveCalls; return value; }; };
+
+        // A listed entry needs neither the name nor the movement facts.
+        CHECK(IsTrainingDummyCached(cache, 176443, nameOf("Dummy"), immobileOf(false)));
+        CHECK(nameCalls == 0 && moveCalls == 0 && cache.Scans() == 0);
+
+        // A non-dummy entry: scanned once, however often it is asked, and its movement is never read.
+        for (int i = 0; i < 50; ++i)
+            CHECK(!IsTrainingDummyCached(cache, 999011, nameOf("Defias Thug"), immobileOf(true)));
+        CHECK(nameCalls == 1 && cache.Scans() == 1 && moveCalls == 0);
+
+        // A name hit reads the movement facts each time, and the verdict agrees with the uncached helper.
+        CHECK(IsTrainingDummyCached(cache, 999002, nameOf("Expert Training Dummy"), immobileOf(true)));
+        CHECK(!IsTrainingDummyCached(cache, 999002, nameOf("Expert Training Dummy"), immobileOf(false)));
+        CHECK(IsTrainingDummyCached(cache, 999002, nameOf("Expert Training Dummy"), immobileOf(true)));
+        CHECK(nameCalls == 2 && cache.Scans() == 2 && moveCalls == 3);
+        CHECK(IsTrainingDummy(999002, "Expert Training Dummy", true) && !IsTrainingDummy(999002, "Expert Training Dummy", false));
+
+        // Same answers as the uncached helper over a spread of entries.
+        struct Row { uint32_t entry; char const* name; bool immobile; };
+        Row const rows[] = { {176443, "Dummy", false}, {5652, "Practice Dummy", true}, {1, "Boss Dummy", true}, {2, "Boss Dummy", false},
+            {3, "Dummy", true}, {4, "Target Dummy", true}, {50514, "Demolitions Tester", true}, {5, "", true} };
+        for (Row const& r : rows)
+            CHECK(IsTrainingDummyCached(cache, r.entry, nameOf(r.name), immobileOf(r.immobile)) == IsTrainingDummy(r.entry, r.name, r.immobile));
+    }
+
     std::cout << "All training dummy policy tests passed.\n";
     return 0;
 }

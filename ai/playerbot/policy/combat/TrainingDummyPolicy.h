@@ -22,7 +22,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string_view>
+#include <unordered_map>
 
 namespace ai
 {
@@ -70,12 +72,64 @@ namespace ai
     }
 
     // A creature is a training dummy when its entry is listed, or when its name says so AND it cannot move
-    // (`immobile`: stationary by default movement, rooted, or a dummy script). A named creature that walks is a mob.
+    // (`immobile`: stationary by default movement, rooted). A named creature that walks is a mob.
     inline bool IsTrainingDummy(uint32_t entry, std::string_view name, bool immobile)
     {
         if (TrainingDummyListed(entry))
             return true;
         return immobile && TrainingDummyNameMatches(name);
+    }
+
+    // The name verdict per creature entry. Every pick path asks "is this a dummy?" for every unit every tick, and most
+    // units are no dummy, so the three case-insensitive scans run once per entry and the answer is kept (a template's
+    // name does not change while the server runs). Thread-safe: the world and bot threads may ask at once.
+    class TrainingDummyNameCache
+    {
+    public:
+        // `nameOf` is called only on a miss, with the cache's lock held.
+        template <class NameFn>
+        bool Matches(uint32_t entry, NameFn&& nameOf)
+        {
+            std::lock_guard<std::mutex> guard(m_lock);
+            auto const hit = m_verdicts.find(entry);
+            if (hit != m_verdicts.end())
+                return hit->second;
+            bool const verdict = TrainingDummyNameMatches(std::string_view(nameOf()));
+            ++m_scans;
+            m_verdicts.emplace(entry, verdict);
+            return verdict;
+        }
+
+        // How many name scans this cache has run (one per distinct entry asked).
+        size_t Scans() const
+        {
+            std::lock_guard<std::mutex> guard(m_lock);
+            return m_scans;
+        }
+
+    private:
+        mutable std::mutex m_lock;
+        std::unordered_map<uint32_t, bool> m_verdicts;
+        size_t m_scans = 0;
+    };
+
+    // The shared cache the engine glue uses.
+    inline TrainingDummyNameCache& TrainingDummyNames()
+    {
+        static TrainingDummyNameCache cache;
+        return cache;
+    }
+
+    // The cheap form of IsTrainingDummy for the pick paths, same answer: the entry list first, then the cached name
+    // verdict, and `immobileOf` (the movement facts) only for a creature whose name says dummy.
+    template <class NameFn, class ImmobileFn>
+    bool IsTrainingDummyCached(TrainingDummyNameCache& cache, uint32_t entry, NameFn&& nameOf, ImmobileFn&& immobileOf)
+    {
+        if (TrainingDummyListed(entry))
+            return true;
+        if (!cache.Matches(entry, nameOf))
+            return false;
+        return immobileOf();
     }
 
     // True when bots must pass over this unit on their own: a dummy nobody ordered them onto. `orderedTarget` is

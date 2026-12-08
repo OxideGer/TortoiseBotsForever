@@ -54,8 +54,9 @@ class TrainingDummyWiringTest(unittest.TestCase):
 
     def test_unit_helper_feeds_the_policy_immobile_facts(self):
         helper = body(GLUE, "bool AttackersValue::IsTrainingDummyUnit(", "bool AttackersValue::IgnoreTarget(")
-        for token in ("IDLE_MOTION_TYPE", "UNIT_STATE_ROOT", "npc_training_dummy", "IsTrainingDummy("):
+        for token in ("IDLE_MOTION_TYPE", "UNIT_STATE_ROOT", "IsTrainingDummyCached(TrainingDummyNames()"):
             self.assertIn(token, helper)
+        self.assertNotIn("GetScriptName", helper)   # no per-tick string copy
 
     def test_policy_lists_forever_entries(self):
         listed = body(POLICY, "kTrainingDummyEntries[] = {", "};")
