@@ -309,6 +309,13 @@ def check_boundaries():
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
                "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # The stand-pull leash and the fight tether (#945/#1049) are that feature's own engine code: its leash and tether
+               # policies, the run-to-AI bridge, the reach that asks them, the ranged approach whose firing point the bound
+               # constrains, and the hunter's kite landing behind the bound.
+               "ai/playerbot/policy/combat/FightTetherPolicy.h", "ai/playerbot/policy/combat/StandPullLeashPolicy.h",
+               "ai/playerbot/policy/combat/RangedApproachPolicy.h",
+               "ai/playerbot/FightTetherGlue.h",
+               "ai/playerbot/strategy/hunter/HunterActions.cpp",
                # #1065: the paladin protection action and its victim-escape word are renamed to the Forever spell name
                # (one-word edits; the paladin action file and the Hire intro comment are touched by the same rename).
                "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
@@ -321,7 +328,10 @@ def check_boundaries():
                "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp",
                # #1082 round 4: the one tank predicate and the encounter-veto function both Blessing of Protection paths call.
-               "ai/playerbot/strategy/actions/VictimEscapeActions.h"}
+               "ai/playerbot/strategy/actions/VictimEscapeActions.h",
+               # #1073: the quest filter policy is the quest AI's own rule set: its eligibility, deny and spawn-gate
+               # rules change with the quest behaviour that reads them.
+               "ai/playerbot/policy/quest/QuestFilterPolicy.h"}
 
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 
@@ -374,12 +384,15 @@ def check_boundaries():
         # TbWorldWrite's ExecuteIfSchema for the one guarded write. The characters DB goes through its own guard
         # (TbCharStore), whose stores are the only host code that also commits a direct CharacterDatabase transaction:
         # the async item-durability commit. tools/test_forever_no_direct_queries.py counts every raw pool call
-        # repo-wide; these tokens keep the other host files off the database entirely.
+        # repo-wide; these tokens keep the other host files off the database entirely. The travel module's read is the
+        # compat guarded read (WorldQueryCompat, host/TbWorldQueryHelpers.h): it answers no rows for a missing table
+        # instead of aborting, so the files that call it are on the guarded path too.
         if "WorldDatabase" in code:
             raise AssertionError("%s reads the database directly (WorldDatabase)" % name)
         if "CharacterDatabase" in code and "host/TbCharStore.h" not in code:
             raise AssertionError("%s reads the database directly (CharacterDatabase)" % name)
-        if "QueryResult" in code and "host/TbSqlNames.h" not in code and "host/TbCharStore.h" not in code:
+        if "QueryResult" in code and "host/TbSqlNames.h" not in code and "host/TbCharStore.h" not in code \
+                and "WorldQueryCompat" not in code:
             raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 

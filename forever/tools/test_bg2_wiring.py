@@ -247,7 +247,9 @@ def check_keys(src):
     # "pvp", "attack enemy player", "enemy player near" and the enemy player values came with the open-world PvP seek port (WPVP_KEYS);
     # BG2 adds "battleground" and the two flag carrier values.
     assert '"strategy": "battleground"' in gen and '"value": "enemy flag carrier, team flag carrier"' in gen
+    assert '"trigger": "player has flag, enemy flagcarrier near"' in gen, "BG2 must register the two carrier triggers"
     for needle in ('creators["pvp"]', 'creators["battleground"]', 'creators["attack enemy player"]', 'creators["enemy player near"]',
+                   'creators["player has flag"]', 'creators["enemy flagcarrier near"]',
                    'creators["enemy player target"]', 'creators["enemy player targets"]', 'creators["has enemy player targets"]',
                    'creators["enemy flag carrier"]', 'creators["team flag carrier"]'):
         assert needle in context, f"{needle} is not registered by the slice"
