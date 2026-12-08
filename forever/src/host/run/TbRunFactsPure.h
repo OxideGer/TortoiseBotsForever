@@ -1874,7 +1874,12 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
         // both centers): it keeps the hold open, not just the row's units around the spot or of the NPC.
         bool const attacker = npc && c.victim == f.eventNpcGuid;
-        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > readYd && !onNpc && !attacker)
+        // A unit on a friendly NPC of a crew-guard hold stays in the read by the guard's own reach (DungeonRun::CrewGuardUnit's distances), whatever
+        // the hold's radius: an exact-data hold reads only its radius, and such a unit may stand outside it.
+        bool const onCrew = (step.flags & ai::kPlanFlagCrewGuard) && c.victimCrew &&
+            Dist3(c.x, c.y, c.z, c.crewX, c.crewY, c.crewZ) <= DungeonRun::kCrewGuardYd &&
+            Dist3(c.crewX, c.crewY, c.crewZ, step.x, step.y, step.z) <= step.radius + DungeonRun::kCrewGuardYd;
+        if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > readYd && !onNpc && !attacker && !onCrew)
             continue;
         if (!c.alive)
         {

@@ -2618,6 +2618,32 @@ static void TestCrewGuardNeedsEntriesAndTheDataDone()
     CHECK(ai::NormalizePlanStep(byObject) == PlanStepRefusal::BadParam);
 }
 
+static void TestCrewFightGraceStartsInsideTheLeashEdge()
+{
+    // The aggro is taken while the tank stands inside radius + 6 (20 yd), then it crosses the edge closing on the mob: the grace holds.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    f.leadX = 18.0f;
+    f.units = {OnTheCrew(20.0f, 12.0f, 8.0f)};
+    CHECK(LeashOrder(r, f, 2).empty());
+    UnitFact onTank = Unit(7787, 26.0f, 0, true);
+    onTank.engaged = true;
+    onTank.victimLead = true;
+    f.units = {onTank};
+    CHECK(LeashOrder(r, f, 2).empty());
+    f.leadX = 24.0f; // crossed the edge
+    CHECK(LeashOrder(r, f, 4).empty());
+    CHECK(LeashOrder(r, f, 8) == "move 0.0 0.0 0.0");
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2678,6 +2704,7 @@ int main()
     TestKeyNpcAttackerBypassesAHoldingTank();
     TestCrewFightGraceCoversTheAggroHandoff();
     TestCrewGuardNeedsEntriesAndTheDataDone();
+    TestCrewFightGraceStartsInsideTheLeashEdge();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

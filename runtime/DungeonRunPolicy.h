@@ -27181,30 +27181,32 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
     float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
     if (away > kHoldLeashMaxYd)
         return false;
-    if (away <= s.radius + kHoldLeashOverYd)
-    {
-        r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
-        return false;
-    }
-    // The tank beside a friendly NPC of the event that a unit is on (kPlanFlagCrewGuard) is in the hold's own fight.
+    // The tank beside a friendly NPC of the event that a unit is on (kPlanFlagCrewGuard) is in the hold's own fight. The state is kept on
+    // every tick, inside the leash's edge too: an aggro taken there must still count when the tank crosses the edge closing on the mob.
+    bool crewFight = false;
     if ((s.flags & ai::kPlanFlagCrewGuard) != 0)
     {
-        bool crew = CrewFightAtLead(s, f);
-        if (crew)
+        crewFight = CrewFightAtLead(s, f);
+        if (crewFight)
             r.crewFightGraceMs = kCrewFightGraceMs;
         else if (r.crewFightGraceMs > 0 && CrewLeashBounded(s, f))
         {
             // The attacker's victim switched to the tank (it took the aggro): the fight at the crew goes on for a moment.
             r.crewFightGraceMs -= std::min(dt, r.crewFightGraceMs);
-            crew = true;
+            crewFight = true;
         }
         else
             r.crewFightGraceMs = 0;
-        if (crew)
-        {
-            r.holdLeashMs = kHoldLeashRepeatMs;
-            return false;
-        }
+    }
+    if (away <= s.radius + kHoldLeashOverYd)
+    {
+        r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
+        return false;
+    }
+    if (crewFight)
+    {
+        r.holdLeashMs = kHoldLeashRepeatMs;
+        return false;
     }
     if (r.holdLeashMs < kHoldLeashRepeatMs)
     {

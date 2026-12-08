@@ -1308,6 +1308,16 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         fx::ReadHoldUnits(f, hold, { onCrew, loose });
         bool ok = f.units.size() == 2 && f.units[0].victimCrew && f.units[0].crewX == 1884.0f && f.units[0].crewY == 1264.0f &&
             !f.units[1].victimCrew && f.units[0].victimKey && !f.units[1].victimKey;
+        // An exact-data hold (radius 14, no sweep read) keeps a unit on the crew outside its radius, by the guard's own reach, and drops a loose one.
+        ai::PlanStep exact = hold;
+        exact.flags = ai::kPlanFlagDoneData | ai::kPlanFlagCrewGuard;
+        fx::CreatureObs outside, outsideLoose;
+        outside.handle = 3; outside.entry = 7787; outside.x = 1887.0f; outside.y = 1290.0f + 14.0f; outside.z = 43.7f;
+        outside.victimCrew = true; outside.crewX = 1887.0f; outside.crewY = 1284.0f + 14.0f + 4.0f; outside.crewZ = 43.7f;
+        outsideLoose = outside; outsideLoose.handle = 4; outsideLoose.victimCrew = false;
+        Facts g;
+        fx::ReadHoldUnits(g, exact, { outside, outsideLoose });
+        ok = ok && g.units.size() == 1 && g.units[0].victimCrew;
         ai::PlanStep gossip;
         gossip.kind = ai::PlanStepKind::Gossip;
         gossip.entry = 7607;
