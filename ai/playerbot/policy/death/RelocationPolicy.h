@@ -135,13 +135,16 @@ namespace ai
     // Where a sub-10 rescue may send the bot: the racial start when the store has a row for the race and class, the
     // home bind otherwise. A point whose zone or area is listed in AiPlayerbot.IsolatedStartZones is skipped unless
     // AllowIsolatedCustomStartingZones is on: the rescue exists to get the bot out of such a zone, so landing it
-    // back there only sets up the next death.
+    // back there only sets up the next death. A live farm order also pins both points to the bot's own map: the plan
+    // it works holds only that map, so a move across the sea would leave it with points it cannot reach.
     struct RescueDestinationFacts
     {
         bool startUsable = false;
         bool startIsolated = false;
+        bool startOnOrderMap = true;
         bool homeBindUsable = false;
         bool homeBindIsolated = false;
+        bool homeBindOnOrderMap = true;
     };
 
     enum class RescueDestination : std::uint8_t
@@ -151,11 +154,17 @@ namespace ai
         HomeBind
     };
 
+    inline bool RescueDestinationAllowed(bool allowIsolatedZones, bool usable, bool isolated, bool onOrderMap)
+    {
+        return usable && onOrderMap && (allowIsolatedZones || !isolated);
+    }
+
     inline RescueDestination ChooseRescueDestination(bool allowIsolatedZones, RescueDestinationFacts const& facts)
     {
-        if (facts.startUsable && (allowIsolatedZones || !facts.startIsolated))
+        if (RescueDestinationAllowed(allowIsolatedZones, facts.startUsable, facts.startIsolated, facts.startOnOrderMap))
             return RescueDestination::Start;
-        if (facts.homeBindUsable && (allowIsolatedZones || !facts.homeBindIsolated))
+        if (RescueDestinationAllowed(allowIsolatedZones, facts.homeBindUsable, facts.homeBindIsolated,
+                facts.homeBindOnOrderMap))
             return RescueDestination::HomeBind;
         return RescueDestination::None;
     }

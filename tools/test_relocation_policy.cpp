@@ -212,6 +212,16 @@ int main()
         CHECK(ChooseRescueDestination(false, facts) == RescueDestination::None);
         facts.homeBindUsable = false;
         CHECK(ChooseRescueDestination(true, facts) == RescueDestination::None);
+        // A live farm order pins both points to the bot's map, whichever one is chosen.
+        facts = RescueDestinationFacts{};
+        facts.startUsable = true;
+        facts.homeBindUsable = true;
+        facts.startOnOrderMap = false;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::HomeBind);
+        facts.homeBindOnOrderMap = false;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::None);
+        facts.startOnOrderMap = true;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::Start);
     }
     std::cout << "  [PASS] a rescue never lands in a listed isolated start zone\n";
 

@@ -335,7 +335,10 @@ def check_boundaries():
                "ai/playerbot/TravelNode.cpp", "ai/playerbot/policy/travel/MountShopPolicy.h",
                "ai/playerbot/strategy/StrategyContext.h",
                "ai/playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h",
-               "runtime/BotNameData.h", "runtime/BotNames.h", "runtime/RemoteCommanderPolicy.h"}
+               "runtime/BotNameData.h", "runtime/BotNames.h", "runtime/RemoteCommanderPolicy.h",
+               # The post-revive rescue's own destination rule: a rescue fix changes it with its policy test and its
+               # wiring pin, and no run path reads it.
+               "ai/playerbot/policy/death/RelocationPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
