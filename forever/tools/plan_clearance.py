@@ -3,18 +3,22 @@
 and every patrol lane that is still alive at that row. Real danger is an ERROR; softer cases are WARNINGS, never silence.
 
     errors, warnings = clearance(steps, units, 329)   # steps {(leg, seq): row}, units [row]: the whole plan, every leg, in order
+    findings = clearance_findings(steps, units, 329)  # Finding(leg, seq, what, kind, ident, yd, level, text)
     print_warnings(warnings)                          # clearance_errors(...) returns the errors only
 
 Call it for any plan: `steps` {(leg, seq): row dict with kind, x, y, z, flags}, `units` [dict with leg, seq, idx, entry, x, y, z], the
-map id; an empty error list passes. `scope=lambda q: q[0] == 0` limits the rows checked (liveness still follows the whole plan);
+map id; an empty error list passes. Callers that inspect findings (e.g. stale-pin checks) use `clearance_findings` or
+`load_pins` + `used_pins` / `unused_pins`, never a regex on the formatted text. `scope=lambda q: q[0] == 0` limits the rows checked
+(liveness still follows the whole plan);
 `hops` {(leg, seq): [(x, y, z)]} gives the navmesh walks (else the straight line); `spawn_data` (spawns, paths) replaces the map's
 committed lists (tests). Distances are exact (point-to-segment, segment-to-segment), 2D, on one storey (z within `dz`, 8).
 
 Liveness (plan order, legs ascending, seq ascending):
   * a spawn dies at the first pull row whose unit rows stand on it (same entry, within 0.6 yd). A mover (a patroller or wanderer)
-    is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. A patrol
-    lane is alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack: it stays alive
-    until its own row (the joiner rule below finds it);
+    is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. Any
+    living unowned spawn sharing a waypoint `path` with a patroller a row owns is also owned by that row (walks with the pull).
+    A patrol lane stays alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack:
+    it stays alive until its own row (the joiner rule below finds it);
   * UNOWNED units are ALWAYS alive: a spawn no row owns is alive for the whole plan. A lane no row pulls (a patroller no row owns,
     or a lane with no spawn row) is only ever a WARNING (`UNPULLED lane`, never hidden: dire_maul_north's corridor Brute was such a
     patrol and wiped a run); `unpulled_lanes=True` makes them errors. Pool alternates (guid >= 25000000) are left out; `neutral`
@@ -22,19 +26,22 @@ Liveness (plan order, legs ascending, seq ascending):
     carry it yet: 0) is taken off the distance.
 
 Rules, per row inside `scope`:
-  * walk (`move`) and walk into a plain pull: the hop from the party's last spot (the previous move, boss row or plain pull; a stand
-    pull does not move the party) to the row. Closer than `walk_error_yd` (10) to a living pack unit or lane is an ERROR, closer than
-    `walk_yd` (15) a WARNING (`walk_lane_*`, `pull_walk_*` set other distances). Only the LAST move into a plain pull (rest rows
-    may sit between) may pass that pull's own units and lanes; the earlier moves of the chain are checked normally (a chain of
-    12 moves passing 3 yd from a pack pulled on the 13th row is an error), and a STAND pull has no exemption: no move may pass
-    within 10 yd of its own units (the stand exists to keep the party away). The first point of a `hops` walk is the party's last spot and the last the row;
-  * stand: the `move` right before a stand pull (flag 8192) with only `rest` rows between (a boss row or any other row between means
-    no stand): the point must stay `stand_yd` (25, an error) from every living unit and lane except the pull's own;
+  * walk (`move`, `move_direct`, `move_hop_exact`), `walk into pull` and `walk into boss`: the hop from the party's last spot (the
+    previous move, boss row or plain pull; a stand pull does not move the party) to the row. Closer than `walk_error_yd` (10) to a
+    living pack unit or lane is an ERROR, closer than `walk_yd` (15) a WARNING (`walk_lane_*`, `pull_walk_*` set other distances).
+    Only the LAST move into a plain pull or boss (rest rows may sit between) may pass that pull's own units and lanes; the earlier
+    moves of the chain are checked normally (a chain of 12 moves passing 3 yd from a pack pulled on the 13th row is an error), and
+    a STAND pull has no exemption: no move may pass within 10 yd of its own units (the stand exists to keep the party away). The first
+    point of a `hops` walk is the party's last spot and the last the row;
+  * stand: the move (`move`, `move_direct`, `move_hop_exact`) right before a stand pull (flag 8192) with only `rest` rows between
+    (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from every living unit and
+    lane except the pull's own;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
-  * joiner (every pull row): a living unit the row does not own within `join_error_yd` (16.5, 3D) of the pull's own units is an
-    ERROR on that row (it joins the fight), within `join_warn_yd` (25) a WARNING. A living patrol lane counts the same (waive kind
-    `join`, id the path id); the lane of a patroller the row pulls last is exempt, a lane with another living patroller is not;
-    an unpulled lane is a warning only;
+  * joiner (every pull and boss row; a boss row with no unit rows uses its own x/y/z): a living unit the row does not own within
+    `join_error_yd` (16.5, 3D) of the pull's own units is an ERROR on that row (it joins the fight), within `join_warn_yd` (25) a
+    WARNING. A living patrol lane counts the same (waive kind `join`, id the path id); the lane of any patroller the row owns is
+    exempt on that row even when another patroller still walks it (the lane stays alive for later rows until its last patroller is
+    pulled); an unpulled lane is a warning only;
   * heights: a sloped walk is clipped to the part within `dz` (8) of the unit or lane (not judged at its closest XY point alone),
     and a unit row owns a spawn only on its own floor (3D);
 `waive` maps (leg, seq, 'pack', 'lane' or 'join', spawn guid or path id) to (floor_yd, reason) (`load_pins` reads it from a per-plan pins file): the finding is accepted while the distance
@@ -42,9 +49,12 @@ stays at `floor_yd` or more (a waiver is a recorded exception with a floor, neve
 
 HOW A PLAN PR USES IT. The helper reports RISK, not proven wipes: on the plans proven clean live it still reports hundreds of
 errors (Deadmines 309), so it is NOT a whole-plan gate. A plan PR runs it on the legs and rows it CHANGES
-(`scope=scope_rows(2, (3, 10, 40))`; a walk is checked when either of its end rows is in scope, so editing one move also checks the walk out of it; the command line exits 1 on an unwaived error, 0 on warnings only); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a
-reason each; `unused_pins` lists pins no finding needs); warnings are printed (`print_warnings`) and read, not enforced; untouched
-legs and untouched plans are not required to pass.
+(`scope=scope_rows(2, (3, 10, 40))`; a walk is checked when either of its end rows or the pull/boss row it leads into is in scope,
+and a stand is checked when its move or stand pull is in scope, so editing a pull row's units re-checks the approach/stand before
+it; the command line overlays later migrations via `test_plan_rows_forever.final_plan` and exits 1 on an unwaived error, 0 on
+warnings only); every error there is fixed or pinned in the plan's pins file (`load_pins`, a floor and a reason each; `unused_pins`
+lists pins no finding needs); warnings are printed (`print_warnings`) and read, not enforced; untouched legs and untouched plans
+are not required to pass.
 
 Tests: test_plan_clearance.py holds synthetic rules and two real catches on the committed rows (stratholme_live round 1: road packs
 3.7-7.1 yd and lanes 6.4-8.5 yd off the approach; the dire_maul_north patrol loop 801972290).
@@ -155,7 +165,8 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
 
     A spawn is pulled by a row when one of that row's unit rows stands on it (same entry, within 0.6 yd). A mover (movetype != 0) is
     matched where it was seen: with `roam_yd` > 0 a unit row of its entry within `roam_yd` of its spawn (a wanderer) or of its patrol
-    lane (a patroller) pulls it, the nearest not yet pulled mover first. A spawn no row owns has no owner: it is alive for the whole plan."""
+    lane (a patroller) pulls it, the nearest not yet pulled mover first. Any unowned spawn sharing a waypoint `path` with an owned
+    patroller is co-owned by that row. A spawn no row owns has no owner: it is alive for the whole plan."""
     paths = paths or {}
     by_entry = collections.defaultdict(list)
     for s in spawns:
