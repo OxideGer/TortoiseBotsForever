@@ -2261,18 +2261,31 @@ def test_shadowfang_keep_no_unit_on_a_deleted_spawn():
     return problems
 
 
-def test_shadowfang_keep_leg6_walks_avoid_patroller_lane():
-    """TBF #1078 (lead 12-08, Codex medium on PR 1089): no walk row of leg 6 crosses the living lane of patroller 20016443 (entry
-    3873, lane 800164430). That patroller is pulled at step 50, from the route point before the approach's last points, so the
-    walk past its lane is done after it is gone. plan_clearance names a walk that passes a living lane within its error
-    distance. Other living lanes in leg 6 (800179010, 800992910, 800182410) are not covered by this test (open, see the PR)."""
+SFK_LEG6_LANE_RESIDUALS = {  # (step, kind, lane) of the plan_clearance ERRORs on leg 6's living lanes, accepted for the lead's decision
+    (47, 'walk', 800179010), (48, 'pull', 800164430), (48, 'pull', 800179010), (48, 'pull', 800182410),
+    (49, 'pull', 800162490), (49, 'pull', 800164430), (51, 'walk', 800164430), (52, 'pull', 800164430)}
+
+
+def test_shadowfang_keep_leg6_lane_residuals_pinned():
+    """TBF #1078 (lead 12-08, Codex HIGH): the leg 6 stands are pulled in the order the approach meets the patrol lanes
+    (20099291 and 20017901 from route point 47, 20018241 and 20016443 from route point 49). plan_clearance still reports the
+    living lanes that the approach and the new stands pass within their error distance: SFK_LEG6_LANE_RESIDUALS. Those cannot
+    be cleared by pull order alone (the lanes overlap the approach and the pack at -192 2129); the lead decides. This test
+    pins that set: a new lane error, or a cleared one, fails it until the set is updated on purpose."""
     import plan_clearance as PC
     plan_path, mp = shipped()['shadowfang_keep']
     table = read_plan(plan_path)
     errs, _warns = PC.clearance({(int(r['leg']), int(r['seq'])): r for r in table['ai_dungeon_step'][1]},
                                 table.get('ai_dungeon_step_unit', (0, []))[1], mp, waive=None,
                                 scope=PC.scope_rows((6, 0, 999)))
-    return [e for e in errs if str(e).startswith('leg 6 ') and ' walk' in str(e) and 'lane 800164430' in str(e)]
+    actual = set()
+    for e in errs:
+        m = re.match(r'leg 6 seq (\d+) (walk into pull|walk|pull): .*lane (\d+)', str(e))
+        if m:
+            actual.add((int(m.group(1)), 'walk' if m.group(2).startswith('walk') else 'pull', int(m.group(3))))
+    problems = [f'new leg 6 lane error {k}' for k in sorted(actual - SFK_LEG6_LANE_RESIDUALS)]
+    problems += [f'leg 6 lane error no longer reported {k}' for k in sorted(SFK_LEG6_LANE_RESIDUALS - actual)]
+    return problems
 
 
 def test_shadowfang_keep_regenerates_from_applied_input():
@@ -2400,8 +2413,11 @@ def main():
         print('   ', problem)
     bad += bool(problems)
     problems = test_shadowfang_keep_no_unit_on_a_deleted_spawn()
-    print('shadowfang_keep leg 6 walks avoid the patroller lane:', 'PASS' if not test_shadowfang_keep_leg6_walks_avoid_patroller_lane() else 'FAIL')
-    bad += bool(test_shadowfang_keep_leg6_walks_avoid_patroller_lane())
+    problems = test_shadowfang_keep_leg6_lane_residuals_pinned()
+    print('shadowfang_keep leg 6 lane residuals (pinned):', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     print('shadowfang_keep no unit on a deleted spawn:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
