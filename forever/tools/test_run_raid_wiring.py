@@ -310,7 +310,12 @@ def check_boundaries():
                "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
                "runtime/policy/hire/HireIntroPolicy.h",
                # #1082: the Blessing of Protection target choice (the pure rule, its standalone test is tools/test_bop_target_policy.cpp)
-               "ai/playerbot/policy/class/BopTargetPolicy.h"}
+               "ai/playerbot/policy/class/BopTargetPolicy.h",
+               # #1082 round 3: the shared Blessing of Protection value and trigger, and the three paladin rows that pair them.
+               "ai/playerbot/strategy/values/PartyMemberToHeal.cpp", "ai/playerbot/strategy/values/PartyMemberToHeal.h",
+               "ai/playerbot/strategy/values/ValueContext.h", "ai/playerbot/strategy/triggers/GenericTriggers.h",
+               "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
+               "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp"}
 
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 

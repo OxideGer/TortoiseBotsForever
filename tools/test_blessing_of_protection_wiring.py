@@ -33,13 +33,32 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         self.assertIsNotNone(match, "CastBlessingOfProtectionOnPartyAction no longer passes a spell name")
         self.assertEqual(match.group(1), NEW_NAME)
 
-    def test_target_is_chosen_by_the_bop_rule(self):
-        # #1082: the action picks its own target (never the tank, never Forbearance, lowest health first) through the pure rule.
-        self.assertIn("Unit* GetTarget() override", PALADIN_ACTIONS)
-        self.assertIn("PickBopTarget(candidates)", PALADIN_ACTIONS)
-        self.assertIn("candidate.isTank = ai->IsTank((Player*)victim);", PALADIN_ACTIONS)
-        self.assertIn("candidate.forbearance = ai->HasAura(\"forbearance\", victim);", PALADIN_ACTIONS)
-        self.assertIn("kBopProtectHealthPct = 30.0f", (ROOT / "ai/playerbot/policy/class/BopTargetPolicy.h").read_text(encoding="utf-8"))
+    def test_target_is_one_shared_value(self):
+        # #1082: the action, the reach step and the trigger all read the one "blessing of protection target" value.
+        self.assertIn('virtual std::string GetTargetName() override { return "blessing of protection target"; }', PALADIN_ACTIONS)
+        bop = PALADIN_ACTIONS[PALADIN_ACTIONS.index("class CastBlessingOfProtectionOnPartyAction"):PALADIN_ACTIONS.index("class UpdatePaladinPveStrategiesAction")]
+        self.assertNotIn("GetTarget() override", bop)         # the target comes from the value, not a local pick
+        self.assertIn("creators[\"blessing of protection target\"]", (ROOT / "ai/playerbot/strategy/values/ValueContext.h").read_text(encoding="utf-8"))
+        self.assertIn("BlessingOfProtectionTargetTrigger", (ROOT / "ai/playerbot/strategy/triggers/TriggerContext.h").read_text(encoding="utf-8"))
+
+    def test_value_rule(self):
+        value = (ROOT / "ai/playerbot/strategy/values/PartyMemberToHeal.cpp").read_text(encoding="utf-8")
+        start = value.index("Unit* BlessingOfProtectionTarget::Calculate()")
+        body = value[start:value.index("Unit* PartyMemberToProtect::Calculate()")]
+        self.assertIn("MEMBER_FLAG_MAINTANK", body)          # the raid main tank is a tank whatever its spec
+        self.assertIn("MEMBER_FLAG_MAINASSIST", body)
+        self.assertIn("ai->IsTank((Player*)victim)", body)
+        self.assertIn('ai->HasAura("forbearance", victim)', body)
+        self.assertIn("PickBopTarget(candidates)", body)
+        self.assertNotIn("pVictim == bot", body)              # the caster is a candidate
+
+    def test_paladin_rows_use_the_bop_trigger(self):
+        for rel in ("ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
+                    "ai/playerbot/strategy/paladin/PaladinStrategy.cpp",
+                    "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn('"blessing of protection target"', text, rel)
+            self.assertNotIn('"protect party member"', text, rel)
 
     def test_victim_escape_word_uses_forever_name(self):
         self.assertIn('case VictimEscape::AskProtection: return "%s";' % NEW_NAME, VICTIM_ESCAPE)

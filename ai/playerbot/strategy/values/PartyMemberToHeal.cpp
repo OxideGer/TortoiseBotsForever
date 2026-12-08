@@ -16,6 +16,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RaidTankRolePolicy.h"
+#include "playerbot/policy/class/BopTargetPolicy.h"
 #include "../../../runtime/CommandedGroupQuery.h"
 #include "ObjectAccessor.h"
 #include <algorithm>
@@ -469,6 +470,44 @@ std::vector<Player*> PartyMemberToHeal::GetPartyMembers()
     }
 
     return partyMembers;
+}
+
+Unit* BlessingOfProtectionTarget::Calculate()
+{
+    Group* group = bot->GetGroup();
+    if (!group)
+        return NULL;
+
+    // The raid's marked main tank and main assist count as tanks whatever their spec (#1082).
+    ObjectGuid const mainTankGuid = GroupFlagHolder(group, MEMBER_FLAG_MAINTANK);
+    ObjectGuid const mainAssistGuid = GroupFlagHolder(group, MEMBER_FLAG_MAINASSIST);
+
+    std::vector<Unit*> victims;
+    std::vector<BopCandidate> candidates;
+    std::list<ObjectGuid> attackers = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get();
+    for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); ++i)
+    {
+        Unit* unit = ai->GetUnit(*i);
+        if (!unit)
+            continue;
+
+        Unit* victim = unit->GetVictim();
+        if (!victim || !victim->IsPlayer() || !group->IsMember(victim->GetGUID()))
+            continue;
+        if (std::find(victims.begin(), victims.end(), victim) != victims.end())
+            continue;
+
+        BopCandidate candidate;
+        candidate.isTank = ai->IsTank((Player*)victim) || victim->GetGUID() == mainTankGuid || victim->GetGUID() == mainAssistGuid;
+        candidate.forbearance = ai->HasAura("forbearance", victim);
+        candidate.healthPct = victim->GetHealthPct();
+        candidate.distance = sServerFacade.GetDistance2d(victim, bot);
+        victims.push_back(victim);
+        candidates.push_back(candidate);
+    }
+
+    int chosen = PickBopTarget(candidates);
+    return chosen < 0 ? NULL : victims[chosen];
 }
 
 Unit* PartyMemberToProtect::Calculate()

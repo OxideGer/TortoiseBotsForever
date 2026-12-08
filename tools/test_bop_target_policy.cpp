@@ -64,6 +64,13 @@ int main()
         std::vector<BopCandidate> far = { Make(20.0f, 30.5f) };
         CHECK(PickBopTarget(far) == -1);
     }
+    // A raid main tank or main assist in a dps spec is a tank too (the value marks it): never picked at 25%.
+    {
+        std::vector<BopCandidate> markedMainTank = { Make(25.0f, 5.0f, true), Make(28.0f) };
+        CHECK(PickBopTarget(markedMainTank) == 1);
+        std::vector<BopCandidate> onlyMarked = { Make(25.0f, 5.0f, true) };
+        CHECK(PickBopTarget(onlyMarked) == -1);
+    }
     // The caster itself is a candidate when it is not the tank; as the tank it is never chosen.
     {
         std::vector<BopCandidate> self = { Make(15.0f) };

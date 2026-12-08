@@ -2,7 +2,6 @@
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/ServerFacade.h"
-#include "../../policy/class/BopTargetPolicy.h"
 
 namespace ai
 {
@@ -874,50 +873,11 @@ namespace ai
     {
     public:
         CastBlessingOfProtectionOnPartyAction(PlayerbotAI* ai) : CastProtectSpellAction(ai, "blessing of protection") {}
-        // #1082: never the tank, never a Forbearance target, the lowest health first; the caster is a candidate only when
-        // it is not the tank. The shared "party member to protect" value is left alone (other protect actions use it).
-        Unit* GetTarget() override
-        {
-            Group* group = bot->GetGroup();
-            if (!group)
-                return NULL;
-
-            std::vector<Unit*> victims;
-            std::vector<BopCandidate> candidates;
-            std::list<ObjectGuid> attackers = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get();
-            for (std::list<ObjectGuid>::iterator i = attackers.begin(); i != attackers.end(); ++i)
-            {
-                Unit* unit = ai->GetUnit(*i);
-                if (!unit)
-                    continue;
-
-                Unit* victim = unit->GetVictim();
-                if (!victim || !victim->IsPlayer() || !group->IsMember(victim->GetGUID()))
-                    continue;
-                if (std::find(victims.begin(), victims.end(), victim) != victims.end())
-                    continue;
-
-                BopCandidate candidate;
-                candidate.isTank = ai->IsTank((Player*)victim);
-                candidate.forbearance = ai->HasAura("forbearance", victim);
-                candidate.healthPct = victim->GetHealthPct();
-                candidate.distance = sServerFacade.GetDistance2d(victim, bot);
-                victims.push_back(victim);
-                candidates.push_back(candidate);
-            }
-
-            int chosen = PickBopTarget(candidates);
-            return chosen < 0 ? NULL : victims[chosen];
-        }
+        // #1082: the target is the shared "blessing of protection target" value, so the reach step and the cast agree.
+        virtual std::string GetTargetName() override { return "blessing of protection target"; }
         bool isUseful() override
         {
-            Unit* target = GetTarget();
-            if(target && target->IsPlayer() && !ai->IsTank((Player*)target) && !ai->HasAura("forbearance", target))
-            {
-                return CastProtectSpellAction::isUseful();
-            }
-
-            return false;
+            return GetTarget() && CastProtectSpellAction::isUseful();
         }
     };
 
