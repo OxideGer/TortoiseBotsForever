@@ -11481,6 +11481,10 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
 // walk's own terminal failure: DirectLosWalkBackStuck): the walk back goes on there. False: none.
 inline bool StartDirectLosFallback(Run& r)
 {
+    // A direct step launched from an exact point is only sent once its exact launch is proved (MoveStep): the earlier
+    // point of the leg cannot stand in for that proof, so the run pauses with the refusal instead of walking to it.
+    if (ExactLaunch(r.plan, r.step) == r.directLosWalkPoint)
+        return false;
     std::size_t const back = LegMovePointBefore(r, r.directLosWalkPoint, r.plan->steps[r.step].leg);
     if (back == static_cast<std::size_t>(-1))
         return false;
@@ -13320,12 +13324,13 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             return false;
         if (r.walkTries >= kWalkTries)
         {
+            // A direct step's walk back owns its walk: its two points, then the pause, before any rescue that would
+            // teleport the lead bot back along the route and replay the stretch it was walking.
+            if (DirectLosWalkBackStuck(r, x, y, z))
+                return false;
             if (WalkBackStuckRescue(r, f, dist, x, y, goalZ))
                 return false;
             if (ApproachWalkStuck(r, f, dist, x, y, z))
-                return false;
-            // The direct step's walk back point accepted, never reached: the earlier point once, else its pause.
-            if (DirectLosWalkBackStuck(r, x, y, z))
                 return false;
             // The engine's recovery chain is spent. A partial route whose guard budget still has room is re-sent past the
             // walk's own tries, so the loop gets the nine answers the guard needs instead of the three the pause allows.

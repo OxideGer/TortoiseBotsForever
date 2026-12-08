@@ -24725,6 +24725,46 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
         CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
     }
+    // The walk to the launch point accepted, never arriving, with the default rescue on: the direct walk back owns the
+    // walk, so its earlier point is walked to instead of a stuck teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0); // walkBackRescue stays on
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && !r.strandDue);
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step launched from an exact point: when that exact launch point cannot be walked to, the earlier point
+    // of the leg is no stand-in for its proof, so the run pauses with the refusal instead of walking to it.
+    {
+        PlanStep exact = Step(PlanStepKind::Move, 10);
+        exact.flags = ai::kPlanFlagExact;
+        CHECK(ai::NormalizePlanStep(exact) == ai::PlanStepRefusal::None);
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(exact, 5),
+            withLeg(Step(PlanStepKind::MoveDirect, 20), 5)};
+        Run r = Start(&deep, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 20.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0"); // the exact launch point
+        OrderRefused(r, "move 10.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point is no stand-in for the exact launch: the pause
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 20.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.directLosBackPoint == static_cast<std::size_t>(-1));
+    }
     // A wet launch point whose walk goes out at its swim surface is refused: the refusal is that point's walk, so
     // the earlier point is tried instead of the generic pause.
     {
