@@ -152,7 +152,15 @@ namespace ai
         if (direct || d <= inside)
         {
             if (d <= kFightTetherStopShortYd)
+            {
+                // Already that close and still out of sight (a thin wall, a corner): the tank's own spot is the point.
+                if (m.role == FightTetherRole::Healer && !m.seesTank)
+                {
+                    wx = rx; wy = ry; wz = rz;
+                    return true;
+                }
                 return false;
+            }
             stop = kFightTetherStopShortYd;
         }
         float const k = stop / d;

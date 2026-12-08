@@ -169,8 +169,9 @@ int main()
         healer.seesTank = false;
         CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));       // out of sight only: toward the tank, ending 5 yd short of it
         CHECK(Dist(wx, wy, wz, 0, 0, 0) > kFightTetherStopShortYd - 0.01f && Dist(wx, wy, wz, 0, 0, 0) < kFightTetherStopShortYd + 0.01f);
-        healer.x = 4.0f;                                         // already within 5 yd: no walk to make
-        CHECK(!FightTetherWalkBack(t, healer, wx, wy, wz));
+        healer.x = 4.0f;                                         // within 5 yd but still blocked by a wall: the tank's own spot
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz) && wx == 0.0f && wy == 0.0f);
+        CHECK(!FightTetherWalkBack(t, At(FightTetherRole::Ranged, 4.0f), wx, wy, wz)); // a ranged member that close is inside the bound: no walk
     }
 
     // The healer's walk heads for the living tank, not the anchor: its reference is the tank, so a walk toward a moving tank is headway.
