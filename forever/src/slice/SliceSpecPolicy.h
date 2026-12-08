@@ -177,6 +177,11 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
     if (protTab >= 0 && order.roleSet && order.lasting && order.specTab == -2 && order.role != 0 &&
         (order.role & 1 /*RoleTank*/) == 0 && order.storedSpecTab == protTab)
         order.specTab = -1;
+    // The mirror for an owner's lasting tank order: the tank tree it names is the newer order, so a stored tab in another tree goes and the
+    // role's own tree plays. The tab is cleared, not written: a role word never re-spends the talents.
+    if (protTab >= 0 && order.roleSet && order.lasting && order.role == 1 /*RoleTank*/ && order.specTab == -2 &&
+        order.storedSpecTab >= 0 && order.storedSpecTab != protTab)
+        order.specTab = -1;
     return order;
 }
 

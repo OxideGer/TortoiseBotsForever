@@ -2283,6 +2283,20 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     PlayerbotAI* ai = AiOf(bot);
     bool const engine = ai && ai->GetAiObjectContext();
 
+    // A spec order rebuilds the kit, so on a bot whose role a run, the dungeon finder or a group fill holds for a while it would leave the
+    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role ends.
+    if (write.specTab >= 0 && !write.roleSet)
+    {
+        uint8 const active = PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid);
+        uint8 const lasting = PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid);
+        if (active != 0 && active != lasting)
+        {
+            code = "temporary-role";
+            detail = bot->GetName() + " is on a temporary role a run, a group fill or the dungeon finder holds: try the spec again after that role ends";
+            return false;
+        }
+    }
+
     // #1029: a role order and a spec order settle each other, so the last one wins. A `.tb spec` of the protection tree is a tank order
     // (the tab says the bot plays the tank kit), and an owner's dps or healer role order supersedes a stored protection tab the same write
     // does not name; without that, whichever order came later was silently overridden by the other one.

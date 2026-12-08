@@ -235,6 +235,20 @@ int main()
         // The kit follows the tab and the new role: holy or retribution, never the protection kit the old role named.
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, s.specTab, s.role, 0, 5, 31) == 0);
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 2, hy::RoleDps, 0, 5, 31) == 2);
+        // The mirror: an owner's lasting tank order drops a stored tab in another tree (cleared, never re-spent), so the role's own
+        // protection kit plays instead of leaving a tank on its damage kit.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, true, -2, 2, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -1 && s.role == hy::RoleTank);
+        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {true, hy::RoleTank, true, -2, 0, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -1);
+        CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, -1, hy::RoleTank, 0, 5, 31) == 1);
+        // A stored protection tab, an automatic tab, and a temporary tank order are left alone.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, true, -2, 1, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -2);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, true, -2, -1, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -2);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, false, -2, 2, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -2);
     }
 
     if (g_fail)
