@@ -333,14 +333,31 @@ class MergeDriverTest(unittest.TestCase):
 
     def test_ignored_source_file_blocks_regen(self):
         (self.root / "forever/src").mkdir(parents=True)
-        (self.root / "forever/src/scratch.cpp").write_text("int scratch;\n", encoding="utf-8")
+        (self.root / "forever/src/scratch-\u00e9.cpp").write_text("int scratch;\n", encoding="utf-8")
         with open(self.root / ".git/info/exclude", "a", encoding="utf-8") as fh:
-            fh.write("forever/src/scratch.cpp\n")
+            fh.write("forever/src/scratch-\u00e9.cpp\n")
 
         regen = self.run_script("regen-after-merge.sh", check=False)
         self.assertNotEqual(regen.returncode, 0)
-        self.assertIn("forever/src/scratch.cpp", regen.stdout)
+        self.assertIn("forever/src/scratch-\u00e9.cpp", regen.stdout)
         self.assertIn("ignored", regen.stdout)
+
+    def test_clean_output_edit_blocks_regen(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+
+        # config-keys merged cleanly; an unstaged edit there would be overwritten and hidden.
+        (self.root / "docs/server/config-keys.md").write_text("edited keys\n", encoding="utf-8")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("docs/server/config-keys.md has unstaged edits", regen.stdout)
+        self.assertEqual((self.root / "docs/server/config-keys.md").read_text(encoding="utf-8"),
+                         "edited keys\n")
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours version\n")
 
     def test_regen_keeps_pending_on_failure(self):
         # Make the first generator fail; regen must leave the conflict and the list in place.

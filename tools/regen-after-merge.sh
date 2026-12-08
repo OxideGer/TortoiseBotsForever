@@ -46,11 +46,14 @@ fi
 # the index, so a check that passed on newer bytes would commit output that does not match its source.
 # The three generated outputs are expected to differ here; the run-knob table is an input (its --fix
 # output is left unstaged, so stage it before running this script again).
-stray_ignored=$(git ls-files --others --ignored --exclude-standard -- ai forever runtime CMakeLists.txt \
+# core.quotePath=false: the generators see raw paths, so an ignored non-ASCII source must not be hidden
+# by git's quoted form and slip past the extension filter.
+quote="-c core.quotePath=false"
+stray_ignored=$(git $quote ls-files --others --ignored --exclude-standard -- ai forever runtime CMakeLists.txt \
     | grep -E '\.(c|cc|cpp|h|hpp|py|csv|tsv|txt)$' || true)
 dirty=""
-for path in $(git diff --name-only) \
-        $(git ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt) \
+for path in $(git $quote diff --name-only) \
+        $(git $quote ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt) \
         $stray_ignored; do
     case "$path" in
         docs/server/config-keys.md|forever/conf/aiplayerbot.conf.dist|runtime/DecisionCaptureFields.gen.h) ;;
@@ -96,6 +99,20 @@ if [ -s "$pending" ]; then
         fi
     done < "$pending"
 fi
+
+# A generated file that merged cleanly must not carry unstaged edits: the generators would overwrite
+# them and the staging step would hide the loss (a conflicted file is expected to differ from the index).
+for path in $generated; do
+    case " $live $unmerged_generated " in
+        *" $path "*) ;;
+        *)
+            if ! git diff --quiet -- "$path"; then
+                echo "tbf-regen: $path has unstaged edits; stage or discard them before regenerating" >&2
+                exit 1
+            fi
+            ;;
+    esac
+done
 
 # A generated file deleted in the index (a resolved modify/delete) must not be written back by the
 # generators: the developer chose to remove it, and staging the recreation would reverse that.

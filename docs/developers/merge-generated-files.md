@@ -65,7 +65,9 @@ the same path (which never runs the driver). A generated conflict without a matc
 alone and the script stops before generating, so a modify/delete conflict keeps its surviving copy
 until you resolve it by hand. Because the generators read the working tree, the script also refuses
 while any generator input has uncommitted edits (other than the three generated outputs): otherwise the
-checks could pass on bytes that the commit does not record. Stage or discard those edits first.
+checks could pass on bytes that the commit does not record. Stage or discard those edits first. It also
+refuses when a generated file that merged cleanly has unstaged edits, so the generators do not
+overwrite them.
 
 Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
 only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to
@@ -90,10 +92,12 @@ git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
 git commit --no-edit
 ```
 
-If the merge is stopped for other conflicts, resolve **and stage** those first, then run the regen
-step before `git commit`; it refuses to regenerate from conflict-marker sources or an unmerged knob
-table. If a merge commit already exists (for example you regenerated after committing), use
-`git commit --amend --no-edit`.
+The driver only runs when both sides change the same generated file, so a clean merge can also leave a
+generated file stale. A merge that changes generator inputs should run the regen step before its commit;
+merge with `git merge --no-ff --no-commit`, run the script, then commit. Merge stops for other conflicts
+need those conflicts resolved **and staged** first; the script refuses to regenerate from conflict-marker
+sources or an unmerged knob table. If a merge commit already exists (for example you regenerated after
+committing), use `git commit --amend --no-edit`.
 
 The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the
 `replay_decisions synth` tool, not of these Python generators, so it is not covered here; regenerate it
