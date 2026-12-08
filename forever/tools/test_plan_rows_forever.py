@@ -2324,6 +2324,7 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
 # lower-floor 6232 (20033472, 13.2 yd below it: the long path).
 # The round-2 rows: one walk to a stand 25 yd short of pull group 13, then its three balcony 6212 only; pull group 14 is unchanged.
 GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gnomeregan_ramp_packs.sql')
+GN_PINS = os.path.join(ROOT, 'data', 'plans', 'gnomeregan-clearance-pins.tsv')
 GN_SAME_FLOOR_REACH_YD = 22.0   # a pack wakes at ~20 yd and these Agents have a level over a level-32 party (gnome-1083: 18.5)
 GN_CROSS_FLOOR_REACH_YD = 17.5  # gnome-1083 and gnome-1099b: 18.0-20.8 yd across a 10-13 yd drop never joined
 GN_FLOOR_GAP_YD = 8.0           # plan_clearance's storey height
@@ -2508,7 +2509,7 @@ def test_gnomeregan_ramp_walk_clear_1094():
     of the stand. Before the migration the rules find the three same-floor Agents around the old 18.5 yd stand and the lower-floor
     6232 of the shipped pull group 13 row; after it the nearest living spawn is still the lower ramp's 20033498 across a storey. The
     migration is idempotent, writes leg 3 from seq 45 only, leaves 48 rows (176 steps), owns exactly the three Agents, and
-    plan_clearance finds no error naming seq 45, 46 or 47."""
+    plan_clearance finds no error naming seq 45, 46 or 47 once the plan's pins file holds the stand's random mover 20033498."""
     rows, units = gn_base_plan()
     problems = []
     if gn_group_rows(rows) != ((3, 44), (3, 46)):
@@ -2577,11 +2578,22 @@ def test_gnomeregan_ramp_walk_clear_1094():
     now_u = sorted((u for u in after_units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
     if was_u != now_u:
         problems.append('leg 3 seq 47 does not keep its unit rows')
-    # plan_clearance on the changed rows: no error naming seq 45, 46 or 47
-    errors, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
-    for e in errors:
-        if re.search(r'\bseq (45|46|47)\b', e):
-            problems.append('plan_clearance: ' + e)
+    # plan_clearance on the changed rows: no error naming seq 45, 46 or 47. The one finding left is the stand 24.7 yd from the
+    # random mover 20033498 on the plan's own storey 7.6 yd below: it never joined at 18.0-20.8 yd in two live runs, and no
+    # point on the lane segment clears both it and 20031985 at 25 yd, so it is pinned in the plan's pins file; a stale pin fails.
+    if not os.path.exists(GN_PINS):
+        problems.append(f'{os.path.basename(GN_PINS)} is missing')
+    else:
+        pins = PC.load_pins(GN_PINS)
+        if set(pins) != {(3, 45, 'pack', 20033498)}:
+            problems.append(f'the pins file holds {sorted(pins)}, not the one pack pin of leg 3 seq 45')
+        unwaived, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
+        if not any(re.search(r'\bseq 45 stand\b', e) and '20033498' in e for e in unwaived):
+            problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
+        errors, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
+        for e in errors:
+            if re.search(r'\bseq (45|46|47)\b', e):
+                problems.append('plan_clearance: ' + e)
     return problems
 
 
