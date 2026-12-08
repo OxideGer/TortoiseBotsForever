@@ -24535,6 +24535,443 @@ static void TestIslandLeavesDirectStepsAlone()
 }
 
 
+// #1139: a direct step's own order refused for no line of sight walks the lead
+// bot back to the leg's last plain move point, never across another direct
+// step, once a step; a second refusal of that step (a resume included) and a
+// leg with no plain move point before it pause with today's text.
+static void TestDirectLosWalksBackOnce()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run r = Start(&plan, 2);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Running);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.directLosWalk);
+    CHECK(r.directLosWalkStep == 2 && r.directLosWalkPoint == 1);
+    CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1)); // armed only once the lead bot stands there
+    CHECK(r.note.find("the point of step 2") != std::string::npos);
+    // A resume of the same step does not give the walk back again: the same refusal pauses.
+    r.walkBack = false;
+    ResetStep(r);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no-los") != std::string::npos);
+    // No plain move point in the step's leg before it: the pause, as today.
+    DungeonPlan other;
+    other.steps = {withLeg(Step(PlanStepKind::Move, 10), 4), withLeg(Step(PlanStepKind::Move, 20), 4),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run o = Start(&other, 2);
+    OrderRefused(o, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(o.state == State::Paused);
+    // Another direct step on the way back is a hole: never walked back across.
+    DungeonPlan hole;
+    hole.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::MoveDirect, 15), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+    Run h = Start(&hole, 2);
+    OrderRefused(h, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(h.state == State::Paused);
+    // A refusal that is not no-los is the pause as today, with no walk back.
+    Run n = Start(&plan, 2);
+    OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
+    CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
+    CHECK(n.directLosWalkStep == static_cast<std::size_t>(-1) && !n.directLosWalk);
+}
+
+// #1143 round 2: the walk back's single retry is armed only when the lead bot is confirmed on the point it walked
+// back to; a launch point whose path is refused (passed, the walk back ends elsewhere) spends no retry but tries the
+// leg's next earlier plain move point once; with no point reached, today's pause. Never a second retry a step.
+static void TestDirectLosRetryOnlyAfterArrival()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+
+    // The launch point walked to: the retry is armed on arrival only, then goes out once; a second no-los pauses.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        f = Party(20);
+        CHECK(Tick(r, f).empty()); // the point of step 2: reached, the retry armed
+        CHECK(r.directLosRetryStep == 2 && r.walkBack);
+        CHECK(Tick(r, f).empty()); // the walk back's end
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 2);
+    }
+    // The lead bot already stands on the launch point: the walk back arrives at once, one retry.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(20);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f).empty());
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // The launch point's path refused and passed: the leg's next earlier point is walked back to instead, once,
+    // and the retry goes out from there.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(Tick(r, f).empty()); // the end: not on the launch point, the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.note.find("earlier point of step 1") != std::string::npos);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty()); // arrived: the walk back ends and the retry is armed
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack); // no second walk back
+    }
+    // Both points of the walk back refused: the run pauses at once, with no walk toward the launch point again.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && r.walkBack);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        OrderRefused(r, "move 10.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.state == State::Paused && !r.walkBack && !r.directLosWalk);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.directLosRetryStep == 2);
+        CHECK(Tick(r, f).empty()); // paused: no order, and no move toward the launch point
+    }
+    // A wet launch point: its walk's surface goal lies above the plan z by more than the arrival radius, and the walk
+    // still counts as reached (WalkTo's own arrival), so the retry is armed there and goes out once.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        f = Party(20);
+        f.leadZ = 5.0f;
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 20.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f).empty()); // reached at the surface: the retry armed
+        CHECK(r.directLosRetryStep == 2 && r.walkBack);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // The executor's stay deadband: a `cmd move` puts the lead bot on stay and its return-to-stay walks it again
+    // only beyond the follow range (4 yd in a dungeon), so the walk can end 3.5 yd short of the launch point with
+    // nothing left to close. That is where the walk ends, not a stall: the retry is armed.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(16.5f); // 3.5 yd short of the launch point (20)
+        f.followYd = 4.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 16 && r.directLosRetryStep == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.directLosRetryStep == 2);
+        CHECK(Tick(r, f).empty()); // the walk back's end
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+    }
+    // A walk that only stalled short of the launch point arms nothing (its stalled arrival is not the point): the
+    // earlier point is walked back to once instead of the retry from short of it.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(15); // 5 yd short of the launch point (20)
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 8 && r.directLosBackPoint == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Running && r.walkBack);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // A move accepted, the lead bot never getting there: the walk's terminal failure walks back to the earlier point
+    // once, not the stuck pause (the rescue it would otherwise take is off here).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.walkBackRescue = false;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        // The walk to the launch point is spent: its tries ran out with the lead bot still 20 yd off.
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0);
+        CHECK(r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+    }
+    // The walk to the launch point accepted, never arriving, with the default rescue on: the direct walk back owns the
+    // walk, so its earlier point is walked to instead of a stuck teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0); // walkBackRescue stays on
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && !r.strandDue);
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step launched from an exact point: when that exact launch point cannot be walked to, the earlier point
+    // of the leg is no stand-in for its proof, so the run pauses with the refusal instead of walking to it.
+    {
+        PlanStep exact = Step(PlanStepKind::Move, 10);
+        exact.flags = ai::kPlanFlagExact;
+        CHECK(ai::NormalizePlanStep(exact) == ai::PlanStepRefusal::None);
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(exact, 5),
+            withLeg(Step(PlanStepKind::MoveDirect, 20), 5)};
+        Run r = Start(&deep, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 20.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0"); // the exact launch point
+        OrderRefused(r, "move 10.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point is no stand-in for the exact launch: the pause
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 20.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.directLosBackPoint == static_cast<std::size_t>(-1));
+    }
+    // A refused launch point where the stranded-lead rescue would teleport (the island escape found no spot): the
+    // direct walk back's earlier point is tried instead of the teleport.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        r.leadLastX = 0.0f;
+        r.leadLastY = 0.0f;
+        r.leadLastZ = 0.0f;
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // An approach hop toward the launch point that never arrives (its walk tries spent): the earlier point is tried
+    // instead of the generic pause (the hop is that point's walk).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        CHECK(r.approachHops == 1);
+        r.phase = Phase::Walk;
+        r.walkX = 15.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 15.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0 && !r.strandDue);
+        f = Party(0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // An approach hop toward the launch point refused for a path: it is the launch point's walk, so the earlier point
+    // is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        OrderRefused(r, "move 15.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The launch point out of sight with no walkable way, from an island the hop could not leave: the direct walk
+    // back's earlier point is tried, never the island teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not the island teleport
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step's own order at the walk's goal height (a wet point's surface) refused for no line of sight: it is
+    // that step's order, so the walk back starts instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 30.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 30.0 0.0 5.0 direct"); // the surface goal above the step's plan z
+        OrderRefused(r, "move 30.0 0.0 5.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+    }
+    // A wet launch point whose walk goes out at its swim surface is refused: the refusal is that point's walk, so
+    // the earlier point is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 20.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 20.0 0.0 5.0"); // the surface goal, above the launch point's plan z
+        OrderRefused(r, "move 20.0 0.0 5.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the end: the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.state == State::Running);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The earlier point hidden behind no walkable way, with a replay floor before it: both points are spent and the
+    // run pauses there, never replaying from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.walkBackIdx == 1); // nothing replayed from the floor
+    }
+    // The launch point hidden behind no walkable way, with the replay floor before the leg: the designated earlier
+    // point of the leg is tried once, never a replay from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 4), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3); // the floor is step 1, in the earlier leg
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.walkBackIdx == 2 && r.directLosWalkPoint == 2);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not replayed from step 1
+        CHECK(r.walkBack && r.walkBackIdx == 3);
+        CHECK(r.note.find("replaying from the first point") == std::string::npos);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
+    {
+        DungeonPlan legStart;
+        legStart.steps = {withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&legStart, 1);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 0);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBackIdx == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 1);
+        // A resume of the step does not give the walk back again.
+        ResetStep(r);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack);
+    }
+}
+
 // Codex/Opus on 269503e0: one partial path toward one point does not prove an
 // island (an unreachable ledge, a closed door, a point off the mesh). From the
 // main mesh with no second sign, the walk back and the approach hop do what
@@ -64185,6 +64622,8 @@ int main()
     TestEscapeWaitIsNotATry();
     TestEscapeSegmentCheck();
     TestIslandLeavesDirectStepsAlone();
+    TestDirectLosWalksBackOnce();
+    TestDirectLosRetryOnlyAfterArrival();
     TestSingleIslandReadingChangesNothing();
     TestSecondReadingConfirmsTheIsland();
     TestWalkBackNoSpotPassesThePoint();
