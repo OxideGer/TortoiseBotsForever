@@ -24765,6 +24765,68 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(r.note == "cmd move 20.0 0.0 0.0 direct refused: no-los: no line of sight");
         CHECK(r.directLosBackPoint == static_cast<std::size_t>(-1));
     }
+    // A refused launch point where the stranded-lead rescue would teleport (the island escape found no spot): the
+    // direct walk back's earlier point is tried instead of the teleport.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        r.leadLastX = 0.0f;
+        r.leadLastY = 0.0f;
+        r.leadLastZ = 0.0f;
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // An approach hop toward the launch point that never arrives (its walk tries spent): the earlier point is tried
+    // instead of the generic pause (the hop is that point's walk).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        CHECK(r.approachHops == 1);
+        r.phase = Phase::Walk;
+        r.walkX = 15.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 15.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0 && !r.strandDue);
+        f = Party(0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step's own order at the walk's goal height (a wet point's surface) refused for no line of sight: it is
+    // that step's order, so the walk back starts instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 30.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 30.0 0.0 5.0 direct"); // the surface goal above the step's plan z
+        OrderRefused(r, "move 30.0 0.0 5.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+    }
     // A wet launch point whose walk goes out at its swim surface is refused: the refusal is that point's walk, so
     // the earlier point is tried instead of the generic pause.
     {

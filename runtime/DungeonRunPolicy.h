@@ -11451,7 +11451,12 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     const PlanStep* s = Current(r);
     if (!r.plan || r.state != State::Running || r.walkBack || !s || s->kind != PlanStepKind::MoveDirect)
         return false;
-    if (order != MoveOrder(s->x, s->y, s->z, true) || answer.compare(0, 6, "no-los") != 0 ||
+    // The step's own direct order, or the one WalkTo sent at the walk's goal height (a wet point's swim surface lies
+    // above its plan z).
+    bool const sent = order == MoveOrder(s->x, s->y, s->z, true) ||
+        (r.walkX == s->x && r.walkY == s->y && r.walkZ == s->z &&
+            order == MoveOrder(s->x, s->y, r.walkGoalZ, true));
+    if (!sent || answer.compare(0, 6, "no-los") != 0 ||
         r.directLosRetryStep == r.step || r.directLosWalkStep == r.step)
         return false;
     std::size_t const idx = DirectLosLaunchPoint(r);
@@ -11518,7 +11523,12 @@ inline bool DirectLosWalkBackStuck(Run& r, float x, float y, float z)
         return idx < r.plan->steps.size() && r.plan->steps[idx].x == x && r.plan->steps[idx].y == y &&
             r.plan->steps[idx].z == z;
     };
-    if (!atPoint(r.directLosWalkPoint) && !atPoint(r.directLosBackPoint))
+    bool const atLaunch = atPoint(r.directLosWalkPoint);
+    bool const atBack = atPoint(r.directLosBackPoint);
+    // A navmesh hop toward the walk-back point is that point's walk too (its own walk target is the hop's end).
+    bool const atHop = !atLaunch && !atBack && r.walkBack && r.walkBackIdx < r.step &&
+        r.phase == Phase::Walk && r.approachHops > 0;
+    if (!atLaunch && !atBack && !atHop)
         return false;
     if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
         return true;
@@ -12157,6 +12167,15 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 PauseRestoreHoleReplay(r, "the point of step " + std::to_string(r.walkBackIdx + 1) + " was refused (" +
                     answer + ")"))
                 return;
+            if (IsPathRefusal(answer) && r.directLosWalk)
+            {
+                // The direct step's walk back owns its two points: a refused launch point goes on to the earlier
+                // point, a refused earlier point pauses with the refusal. Never the stranded-lead teleport, which
+                // would replay the route.
+                PassWalkBackPoint(r, r.leadLastX, r.leadLastY, r.leadLastZ, point + " refused (" + answer + ")",
+                    p.kind == PlanStepKind::MoveDirect);
+                return;
+            }
             if (IsPathRefusal(answer) && StrandedLead(r, answer))
             {
                 // No hop off and no way back: the teleport, the next walk-back tick out of combat.
