@@ -670,12 +670,14 @@ WPVP_KEYS = {
 # Round BG2 (BATTLEGROUNDS-SPEC.md D9, forever/docs/BG2-NOTES.md): the keys of the PvP fight kit that round WPVP did not already register.
 # `battleground` is the strategy PlayerbotAI::UpdateAIGroupMaster looks for in the non-combat engine of a bot inside a match, and the
 # flag carrier values are what BG3's objective play will read (`pvp`, `attack enemy player`, `enemy player near` and the enemy player
-# values came first with the open-world PvP seek port). Left unregistered on purpose: the triggers and actions of the objective play
-# (BG3) and "attack enemy flag carrier" (the carrier is the first rule of the target order).
+# values came first with the open-world PvP seek port). The two flag triggers fire the carrier speed/escape bursts
+# (DruidStrategy's travel form, HunterStrategy's cheetah, BattlegroundStrategy's rows); they read `position` (slice 1) and the
+# carrier values below. Left unregistered on purpose: the triggers and actions of the objective play (BG3) and "attack enemy flag
+# carrier" (the carrier is the first rule of the target order).
 BG2_KEYS = {
     "strategy": "battleground",
     "action": "",
-    "trigger": "",
+    "trigger": "player has flag, enemy flagcarrier near",
     "value": "enemy flag carrier, team flag carrier",
 }
 # TBF #532 round 2: the classic raid strategy family, the map-driven enter/leave switch and the per-encounter fight
