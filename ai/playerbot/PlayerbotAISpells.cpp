@@ -1458,8 +1458,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     }
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
-        NoteCastEvent(spellId, target == bot ? castevent::TargetKind::Self
-            : bot->IsFriendlyTo(target) ? castevent::TargetKind::Ally : castevent::TargetKind::Enemy);
+        NoteCastEvent(pSpellInfo, target);
 
     PlayAttackEmote(6);
 
@@ -1762,7 +1761,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
     if (sPlayerbotAIConfig.castEvents)
-        NoteCastEvent(spellId, castevent::TargetKind::Ground);
+        NoteCastEvent(pSpellInfo, nullptr);
 
     if (!pSpellInfo->GetEffects().empty() &&
         (pSpellInfo->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK ||
@@ -2384,19 +2383,32 @@ bool SchoolSwitchOn()
 }
 }
 
-void PlayerbotAI::NoteCastEvent(uint32 spellId, castevent::TargetKind kind)
+void PlayerbotAI::NoteCastEvent(SpellInfo const* info, Unit* unitTarget)
 {
-    if (!sPlayerbotAIConfig.hasLog("bot_events.csv"))
+    if (!info || !sPlayerbotAIConfig.hasLog("bot_events.csv"))
+        return;
+    // Opening a lock and skinning are interactions with an object or a corpse, not spells a spec casts.
+    if (!info->GetEffects().empty() &&
+        (info->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK || info->GetEffects()[0].Effect == SPELL_EFFECT_SKINNING))
         return;
 
     castevent::CastKey key;
-    key.spellId = spellId;
-    key.rank = uint8(std::min<uint32>(TortoiseBots::spells::RankOf(spellId), 255));
-    key.target = kind;
+    key.spellId = info->Id;
+    key.rank = uint8(std::min<uint32>(TortoiseBots::spells::RankOf(info->Id), 255));
+    key.target = castevent::ClassifyTarget((info->Targets & TARGET_FLAG_DEST_LOCATION) != 0,
+        (info->Targets & TARGET_FLAG_SOURCE_LOCATION) != 0, unitTarget != nullptr, unitTarget == bot,
+        unitTarget && unitTarget != bot && bot->IsFriendlyTo(unitTarget));
     key.inCombat = bot->IsInCombat();
 
+    // The cached talent spec value (a context lookup, no talent scan) and the forced role close the open window when
+    // they change, so a respec never relabels casts made before it.
+    castevent::CastWho who;
+    who.spec = uint8(GetTalentSpec());
+    who.forcedRole = GetForcedRole();
+
     std::vector<castevent::CastRow> closed;
-    m_castTally.Note(key, uint64(time(0)), sPlayerbotAIConfig.castEventWindowSeconds, closed);
+    m_castTally.Note(key, who, uint64(time(0)), CastEventWindow(), closed,
+        [this] { return IsTank(bot) ? castevent::Role::Tank : IsHeal(bot) ? castevent::Role::Healer : castevent::Role::Dps; });
     WriteCastRows(closed);
 }
 
@@ -2411,23 +2423,22 @@ void PlayerbotAI::TickCastEvents()
     }
 
     std::vector<castevent::CastRow> closed;
-    m_castTally.Tick(uint64(time(0)), sPlayerbotAIConfig.castEventWindowSeconds, closed);
+    m_castTally.Tick(uint64(time(0)), CastEventWindow(), closed);
     WriteCastRows(closed);
+}
+
+uint32 PlayerbotAI::CastEventWindow() const
+{
+    return castevent::WindowForBot(sPlayerbotAIConfig.castEventWindowSeconds, bot->GetGUID().GetCounter());
 }
 
 void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
 {
-    if (rows.empty())
-        return;
-
-    // Role and spec are read once for the whole window, from the cached talent spec (no talent scan on a bot tick).
-    char const* role = IsTank(bot) ? "tank" : IsHeal(bot) ? "healer" : "dps";
-    std::string const who = std::string("role=") + role + " spec=" +
-        castevent::SpecWordForSpecValue(bot->GetClass(), uint32(GetTalentSpec()));
-
     for (castevent::CastRow const& row : rows)
     {
         SpellInfo const* info = sSpellMgr->GetSpellInfo(row.key.spellId, DIFFICULTY_NONE);
+        std::string const who = std::string("role=") + castevent::RoleName(row.role) + " spec=" +
+            castevent::SpecWordForSpecValue(bot->GetClass(), row.who.spec);
         sPlayerbotAIConfig.logEvent(this, "Cast", info ? TbSpellHelpers::SpellName(info) : "?", std::to_string(row.key.spellId),
             "rank=" + std::to_string(row.key.rank) + " target=" + castevent::TargetKindName(row.key.target) +
             " combat=" + (row.key.inCombat ? "1" : "0"),

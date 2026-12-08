@@ -32,22 +32,32 @@ class CastEventWiringTest(unittest.TestCase):
     def test_unit_overload_counts_after_prepare_accepts(self):
         i = self.spells.index("SpellCastResult spellSuccess = spell->prepare(targets);")
         refused = self.spells.index("if (spellSuccess != SPELL_CAST_OK)", i)
-        note = self.spells.index("NoteCastEvent(spellId,", i)
+        note = self.spells.index("NoteCastEvent(pSpellInfo, target);", i)
         self.assertGreater(note, refused)
         self.assertLess(note, self.spells.index("PlayAttackEmote(6);", i))
         window = self.spells[self.spells.rindex("if (sPlayerbotAIConfig.castEvents)", 0, note):note]
         self.assertIn("castEvents", window)
-        self.assertIn("TargetKind::Self", self.spells[note:note + 200])
 
     def test_ground_overload_counts_after_prepare_accepts(self):
         i = self.spells.index("SpellCastResult coordPrep = spell->prepare(targets);")
         refused = self.spells.index("if (coordPrep != SPELL_CAST_OK)", i)
-        note = self.spells.index("NoteCastEvent(spellId, castevent::TargetKind::Ground)", i)
+        note = self.spells.index("NoteCastEvent(pSpellInfo, nullptr);", i)
         self.assertGreater(note, refused)
         self.assertIn("castEvents", self.spells[self.spells.rindex("if (", 0, note):note])
 
     def test_no_other_count_site_in_the_cast_overloads(self):
-        self.assertEqual(self.spells.count("NoteCastEvent(spellId,"), 2)
+        self.assertEqual(self.spells.count("NoteCastEvent(pSpellInfo,"), 2)
+
+    def test_target_kind_is_decided_from_the_spell_and_interactions_are_skipped(self):
+        body = self.spells[self.spells.index("void PlayerbotAI::NoteCastEvent"):self.spells.index("void PlayerbotAI::TickCastEvents")]
+        self.assertIn("SPELL_EFFECT_OPEN_LOCK", body)
+        self.assertIn("SPELL_EFFECT_SKINNING", body)
+        self.assertIn("TARGET_FLAG_DEST_LOCATION", body)
+        self.assertIn("who.spec = uint8(GetTalentSpec());", body)
+        self.assertIn("who.forcedRole = GetForcedRole();", body)
+
+    def test_window_is_per_bot(self):
+        self.assertEqual(self.spells.count("CastEventWindow()"), 3)  # two calls and the definition
 
     def test_tick_runs_each_bot_update(self):
         ai = text(AI / "PlayerbotAI.cpp")

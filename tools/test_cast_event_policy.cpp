@@ -24,6 +24,9 @@ using namespace ai::castevent;
 
 namespace
 {
+CastWho const kWho{24, 0};
+auto const kDps = [] { return Role::Dps; };
+
 CastKey Key(uint32_t spell, uint8_t rank = 1, TargetKind target = TargetKind::Enemy, bool combat = true)
 {
     CastKey key;
@@ -50,9 +53,9 @@ int main()
         CastTally tally;
         std::vector<CastRow> closed;
         for (int i = 0; i < 40; ++i)
-            tally.Note(Key(116), 1000 + i / 4, 60, closed);
+            tally.Note(Key(116), kWho, 1000 + i / 4, 60, closed, kDps);
         for (int i = 0; i < 5; ++i)
-            tally.Note(Key(133), 1000 + i, 60, closed);
+            tally.Note(Key(133), kWho, 1000 + i, 60, closed, kDps);
         CHECK(closed.empty());
         CHECK(tally.Keys() == 2);
         tally.Tick(1059, 60, closed);
@@ -68,11 +71,11 @@ int main()
     {
         CastTally tally;
         std::vector<CastRow> closed;
-        tally.Note(Key(116, 1), 500, 60, closed);
-        tally.Note(Key(116, 2), 500, 60, closed);
-        tally.Note(Key(116, 2, TargetKind::Self), 500, 60, closed);
-        tally.Note(Key(116, 2, TargetKind::Self, false), 500, 60, closed);
-        tally.Note(Key(116, 2, TargetKind::Ground, false), 500, 60, closed);
+        tally.Note(Key(116, 1), kWho, 500, 60, closed, kDps);
+        tally.Note(Key(116, 2), kWho, 500, 60, closed, kDps);
+        tally.Note(Key(116, 2, TargetKind::Self), kWho, 500, 60, closed, kDps);
+        tally.Note(Key(116, 2, TargetKind::Self, false), kWho, 500, 60, closed, kDps);
+        tally.Note(Key(116, 2, TargetKind::Ground, false), kWho, 500, 60, closed, kDps);
         CHECK(tally.Keys() == 5);
     }
 
@@ -80,11 +83,11 @@ int main()
     {
         CastTally tally;
         std::vector<CastRow> closed;
-        tally.Note(Key(1), 100, 60, closed);
-        tally.Note(Key(1), 130, 60, closed);
-        tally.Note(Key(2), 159, 60, closed);
+        tally.Note(Key(1), kWho, 100, 60, closed, kDps);
+        tally.Note(Key(1), kWho, 130, 60, closed, kDps);
+        tally.Note(Key(2), kWho, 159, 60, closed, kDps);
         CHECK(closed.empty());
-        tally.Note(Key(1), 160, 60, closed);
+        tally.Note(Key(1), kWho, 160, 60, closed, kDps);
         CHECK(closed.size() == 2);
         CHECK(CountOf(closed, Key(1)) == 2);
         CHECK(CountOf(closed, Key(2)) == 1);
@@ -103,7 +106,7 @@ int main()
         std::vector<CastRow> closed;
         tally.Tick(5000, 60, closed);
         CHECK(closed.empty());
-        tally.Note(Key(7), 5000, 60, closed);
+        tally.Note(Key(7), kWho, 5000, 60, closed, kDps);
         tally.Tick(5030, 60, closed);
         CHECK(closed.empty());
         tally.Tick(9999, 60, closed);
@@ -116,7 +119,7 @@ int main()
     {
         CastTally tally;
         std::vector<CastRow> closed;
-        tally.Note(Key(7), 10000, 60, closed);
+        tally.Note(Key(7), kWho, 10000, 60, closed, kDps);
         tally.Tick(9000, 60, closed);
         CHECK(closed.size() == 1);
     }
@@ -126,7 +129,7 @@ int main()
         CastTally tally;
         std::vector<CastRow> closed;
         for (uint64_t t = 0; t < 600; ++t)
-            tally.Note(Key(116), 2000 + t, 60, closed);
+            tally.Note(Key(116), kWho, 2000 + t, 60, closed, kDps);
         tally.Tick(2600, 60, closed);
         CHECK(closed.size() == 10);
         uint32_t total = 0;
@@ -140,20 +143,91 @@ int main()
         CastTally tally;
         std::vector<CastRow> closed;
         for (uint32_t spell = 1; spell <= kMaxKeysPerWindow + 10; ++spell)
-            tally.Note(Key(spell), 300, 60, closed);
+            tally.Note(Key(spell), kWho, 300, 60, closed, kDps);
         CHECK(tally.Keys() == kMaxKeysPerWindow);
         CHECK(tally.Dropped() == 10);
-        tally.Note(Key(1), 300, 60, closed);
+        tally.Note(Key(1), kWho, 300, 60, closed, kDps);
         tally.Tick(400, 60, closed);
         CHECK(closed.size() == kMaxKeysPerWindow);
         CHECK(CountOf(closed, Key(1)) == 2);
+    }
+
+    // A respec (or a forced role) in the middle of a window closes it: the earlier casts keep the spec they were made
+    // with, and the later ones open a new window under the new spec.
+    {
+        CastTally tally;
+        std::vector<CastRow> closed;
+        CastWho const frost{24, 0};
+        CastWho const fire{23, 0};
+        tally.Note(Key(116), frost, 100, 60, closed, kDps);
+        tally.Note(Key(116), frost, 110, 60, closed, kDps);
+        tally.Note(Key(133), fire, 120, 60, closed, kDps);
+        CHECK(closed.size() == 1);
+        CHECK(closed[0].who == frost);
+        CHECK(closed[0].key.spellId == 116);
+        CHECK(closed[0].count == 2);
+        closed.clear();
+        tally.Tick(179, 60, closed);  // the new window opened at 120: still running
+        CHECK(closed.empty());
+        tally.Tick(180, 60, closed);
+        CHECK(closed.size() == 1);
+        CHECK(closed[0].who == fire);
+        CHECK(closed[0].key.spellId == 133);
+
+        closed.clear();
+        CastWho const tankForced{24, 1};
+        tally.Note(Key(1), frost, 500, 60, closed, kDps);
+        tally.Note(Key(1), tankForced, 501, 60, closed, kDps);
+        CHECK(closed.size() == 1);
+        CHECK(closed[0].who == frost);
+    }
+
+    // The role label is read once per window, when it opens, and travels with the rows of that window.
+    {
+        CastTally tally;
+        std::vector<CastRow> closed;
+        int reads = 0;
+        auto healer = [&reads] { ++reads; return Role::Healer; };
+        for (int i = 0; i < 20; ++i)
+            tally.Note(Key(139, 1, TargetKind::Ally), kWho, 700 + i, 60, closed, healer);
+        CHECK(reads == 1);
+        tally.Note(Key(139, 1, TargetKind::Ally), kWho, 760, 60, closed, healer);
+        CHECK(reads == 2);
+        CHECK(closed.size() == 1);
+        CHECK(closed[0].role == Role::Healer);
+        CHECK(closed[0].count == 20);
+        CHECK(std::strcmp(RoleName(Role::Tank), "tank") == 0);
+        CHECK(std::strcmp(RoleName(Role::Healer), "healer") == 0);
+        CHECK(std::strcmp(RoleName(Role::Dps), "dps") == 0);
+    }
+
+    // A destination wins over the unit the caller held; a source point is the caster; without either the unit decides.
+    CHECK(ClassifyTarget(true, false, true, false, false) == TargetKind::Ground);
+    CHECK(ClassifyTarget(true, false, false, false, false) == TargetKind::Ground);
+    CHECK(ClassifyTarget(false, true, true, false, false) == TargetKind::Self);
+    CHECK(ClassifyTarget(false, false, false, false, false) == TargetKind::Ground);
+    CHECK(ClassifyTarget(false, false, true, true, true) == TargetKind::Self);
+    CHECK(ClassifyTarget(false, false, true, false, true) == TargetKind::Ally);
+    CHECK(ClassifyTarget(false, false, true, false, false) == TargetKind::Enemy);
+
+    // Per-bot window length: never below the setting, at most a quarter above, spread over bots.
+    {
+        bool sawLonger = false;
+        for (uint64_t bot = 0; bot < 200; ++bot)
+        {
+            uint32_t const window = WindowForBot(60, bot);
+            CHECK(window >= 60 && window <= 75);
+            sawLonger = sawLonger || window > 60;
+        }
+        CHECK(sawLonger);
+        CHECK(WindowForBot(10, 7) >= 10 && WindowForBot(10, 7) <= 12);
     }
 
     // Clear forgets the open window without a row.
     {
         CastTally tally;
         std::vector<CastRow> closed;
-        tally.Note(Key(1), 10, 60, closed);
+        tally.Note(Key(1), kWho, 10, 60, closed, kDps);
         tally.Clear();
         tally.Tick(1000, 60, closed);
         CHECK(closed.empty());

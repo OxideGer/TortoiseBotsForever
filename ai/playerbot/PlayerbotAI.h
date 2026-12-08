@@ -1390,8 +1390,9 @@ protected:
     // "Cast" rows (AiPlayerbot.CastEvents): a count per spell for each window. NoteCastEvent runs after the core accepted
     // a cast, TickCastEvents closes a window for a bot that stopped casting. Defined in PlayerbotAISpells.cpp.
     ai::castevent::CastTally m_castTally;
-    void NoteCastEvent(uint32 spellId, ai::castevent::TargetKind kind);
+    void NoteCastEvent(SpellInfo const* info, Unit* unitTarget);
     void TickCastEvents();
+    uint32 CastEventWindow() const;
     void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
 
 public:

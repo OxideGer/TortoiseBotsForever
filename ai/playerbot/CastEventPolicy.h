@@ -35,6 +35,21 @@ inline char const* TargetKindName(TargetKind kind)
     return "enemy";
 }
 
+// Where a cast went. A spell that carries a destination is Ground whatever unit the caller held; one that carries a
+// source point (a burst around the caster) is Self; without either, the unit decides.
+inline TargetKind ClassifyTarget(bool hasDestination, bool hasSource, bool hasUnit, bool unitIsSelf, bool unitIsFriendly)
+{
+    if (hasDestination)
+        return TargetKind::Ground;
+    if (hasSource)
+        return TargetKind::Self;
+    if (!hasUnit)
+        return TargetKind::Ground;
+    if (unitIsSelf)
+        return TargetKind::Self;
+    return unitIsFriendly ? TargetKind::Ally : TargetKind::Enemy;
+}
+
 struct CastKey
 {
     uint32_t spellId = 0;
@@ -54,10 +69,37 @@ struct CastKey
     }
 };
 
+// What the bot was while a window was open. A change closes the window, so a respec or a new role never relabels casts
+// made before it. `forcedRole` is the cheap per-cast read (the dungeon finder's role bits); `role` is the label,
+// read once when a window opens.
+struct CastWho
+{
+    uint8_t spec = 0;        // the cached talent spec value, 0 = none read yet
+    uint8_t forcedRole = 0;
+
+    bool operator==(CastWho const& other) const { return spec == other.spec && forcedRole == other.forcedRole; }
+    bool operator!=(CastWho const& other) const { return !(*this == other); }
+};
+
+enum class Role : uint8_t { Dps, Tank, Healer };
+
+inline char const* RoleName(Role role)
+{
+    switch (role)
+    {
+        case Role::Tank: return "tank";
+        case Role::Healer: return "healer";
+        case Role::Dps: return "dps";
+    }
+    return "dps";
+}
+
 struct CastRow
 {
     CastKey key;
     uint32_t count = 0;
+    CastWho who;
+    Role role = Role::Dps;
 };
 
 // Distinct (spell, rank, target kind, combat) keys one bot may hold in one window. A real bot casts a few dozen
@@ -108,13 +150,20 @@ inline uint32_t ClampWindowSeconds(int64_t configured)
 class CastTally
 {
 public:
-    // Counts one accepted cast at `nowSec`. When the open window has run for `windowSec`, its rows are appended to
-    // `closed` first and the cast opens the next window.
-    void Note(CastKey const& key, uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed)
+    // Counts one accepted cast at `nowSec`. The open window closes first (its rows go to `closed`) when it has run for
+    // `windowSec` or when `who` differs from the one it opened with; the cast then opens the next window and `readRole`
+    // (returning a Role) is called once, for that window.
+    template <class ReadRole>
+    void Note(CastKey const& key, CastWho who, uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed,
+        ReadRole&& readRole)
     {
-        CloseIfDue(nowSec, windowSec, closed);
+        CloseIfDue(nowSec, windowSec, closed, &who);
         if (counts_.empty())
+        {
             windowStart_ = nowSec;
+            who_ = who;
+            role_ = readRole();
+        }
         auto it = counts_.find(key);
         if (it != counts_.end())
             ++it->second;
@@ -129,7 +178,7 @@ public:
     void Tick(uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed)
     {
         if (!counts_.empty())
-            CloseIfDue(nowSec, windowSec, closed);
+            CloseIfDue(nowSec, windowSec, closed, nullptr);
     }
 
     bool Empty() const { return counts_.empty(); }
@@ -140,22 +189,32 @@ public:
     void Clear() { counts_.clear(); }
 
 private:
-    void CloseIfDue(uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed)
+    void CloseIfDue(uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed, CastWho const* who)
     {
         if (counts_.empty())
             return;
         // A clock that stepped back closes the window as well: a stale start must not hold it open for hours.
-        if (nowSec >= windowStart_ && nowSec - windowStart_ < windowSec)
+        bool const running = nowSec >= windowStart_ && nowSec - windowStart_ < windowSec;
+        if (running && (!who || *who == who_))
             return;
         closed.reserve(closed.size() + counts_.size());
         for (auto const& entry : counts_)
-            closed.push_back(CastRow{entry.first, entry.second});
+            closed.push_back(CastRow{entry.first, entry.second, who_, role_});
         counts_.clear();
     }
 
     std::map<CastKey, uint32_t> counts_;
     uint64_t windowStart_ = 0;
+    CastWho who_;
+    Role role_ = Role::Dps;
     uint64_t dropped_ = 0;
 };
+
+// Each bot's window is a little longer than the setting, by an amount fixed per bot (up to a quarter), so bots that
+// began casting in the same second (a pull) do not all write their rows in the same world tick.
+inline uint32_t WindowForBot(uint32_t windowSec, uint64_t botKey)
+{
+    return windowSec + uint32_t(botKey % (windowSec / 4 + 1));
+}
 
 }}  // namespace ai::castevent

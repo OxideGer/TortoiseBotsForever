@@ -228,7 +228,7 @@ Writes one `Cast` row per bot, spell, rank, target kind and combat state for eac
 <details>
 <summary>How it works in detail</summary>
 
-Only acts when `bot_events.csv` is allowed. A cast is counted when the core accepts it, so a cast that is cut short afterwards still counts. Self casts, casts on another unit and casts on a spot on the ground are counted; pet abilities and object interactions are not. Casts of the same spell, rank, target kind and combat state fold into one count, and the row is written when the window ends (or at the bot's next update after the window ended, for a bot that stopped casting). A bot's open window is dropped when it logs out.
+Only acts when `bot_events.csv` is allowed. A cast is counted when the core accepts it, so a cast that is cut short afterwards still counts. Self casts, casts on another unit and casts on a spot on the ground are counted; pet abilities, opening locks and skinning are not. Casts of the same spell, rank, target kind and combat state fold into one count, and the row is written when the window ends (or at the bot's next update after the window ended, for a bot that stopped casting). A bot's open window is dropped when it logs out. Each bot's window is a little longer than the setting (up to a quarter, fixed per bot), so bots that begin casting together do not all write in the same moment. A respec or a changed forced role closes the window at once, so earlier casts keep the spec they were made with; the role is read when a window opens, and the level column is the level at the moment the row is written.
 
 The row, after the usual columns (time, bot, event, position, race, class, level):
 
@@ -247,7 +247,7 @@ Cost: a cast does one table lookup and one counter increment, and no file write.
 </details>
 
 ### `AiPlayerbot.CastEventWindowSeconds`
-Length of the window that one `Cast` row counts.
+Length of the window that one `Cast` row counts. Each bot's window runs from this length to a quarter longer.
 **Default:** `60` · **Values:** `10` to `3600` seconds (a value of `0` or less means `60`) · **Restart:** needed
 
 A longer window gives fewer rows and a coarser time resolution.
