@@ -75,6 +75,7 @@
 #include "MotionMaster.h"
 #include "Corpse.h"
 #include "host/TbPoolHelpers.h"
+#include "host/TbPetHelpers.h"
 #include "host/pool/TbPoolDb.h"
 #include "host/pool/TbPoolDayRhythm.h"
 #include "ObjectAccessor.h"
@@ -2419,6 +2420,16 @@ void BotMgr::Update(uint32 diff)
         if (me && me->IsInWorld() && !me->IsBeingTeleported())
             kb::Update(me, bot.brain.get());
 
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        // The ride errand is host state, not the engine's: it must end at the dock even in a visit where Think drops the
+        // brain (a cross-map ride is exactly that state) or where the master-away gate would skip the engine turn.
+        if (me && me->IsInWorld() && !me->IsBeingTeleported() && tbhost::ride::HoldsMovement(me))
+        {
+            perfguard::Work("errands", "ride", "");
+            tbhost::ride::TickRide(me, diff);
+        }
+#endif
+
         // R10 (S2): a bot whose master is away does nothing (no Think, no engine) until it is back; the grace counts down meanwhile.
         if (bot.masterAway)
         {
@@ -2608,7 +2619,13 @@ void BotMgr::Update(uint32 diff)
     _alwaysOrder.reserve(_bots.size());
     _turnOrder.reserve(_bots.size());
     for (auto const& [guid, bot] : _bots)
+    {
+        // The core's login pet resummon is the one pet load the module does not choose and the core does not gate
+        // on combat; keep it out of a tick the bot can die in (host/TbPetHelpers.h, DeferPetResummonInDanger).
+        if (Player* me = bot.session ? bot.session->GetPlayer() : nullptr)
+            tbhost::pet::DeferPetResummonInDanger(me);
         (Budgetable(bot) ? _turnOrder : _alwaysOrder).push_back(guid);
+    }
 
     for (ObjectGuid const& guid : _alwaysOrder)
         if (auto it = _bots.find(guid); it != _bots.end())
@@ -3100,6 +3117,8 @@ void BotMgr::Think(Bot& bot, Player* me)
             // the acceptance of a resurrection (no follow, no path), which are the lifecycle that must run so the body can come back. The bounded wait
             // (DeadBackstop) covers a brain that cannot be built. An alive bot inside an instance its party stands in keeps its engine too
             // (EngineKeptOnOtherMap): it follows the group's leader there, and the bots that entered while their commander stayed outside must go on.
+            // A bot aboard a transport keeps it as well: the ride's dock end is host state, and dropping the brain mid-crossing was how a ship ride
+            // never saw its destination.
             bool kept = false;
             if (!sameMap)
             {
@@ -3119,7 +3138,11 @@ void BotMgr::Think(Bot& bot, Player* me)
                                 break;
                             }
                         }
-                    kept = EngineKeptOnOtherMap(me->IsAlive(), inInstance, partyHere);
+                    bool rideHoldsMove = false;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+                    rideHoldsMove = tbhost::ride::HoldsMovement(me);
+#endif
+                    kept = EngineKeptOnOtherMap(me->IsAlive(), inInstance, partyHere, rideHoldsMove);
                 }
                 if (!me->IsAlive() && IsCommandedHere(bot, me))
                 {

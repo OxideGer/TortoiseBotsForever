@@ -14,6 +14,7 @@
 #include "MotionMaster.h"
 #include "MovementGenerator.h"
 #include "playerbot/FleeManager.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -1869,7 +1870,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     LiquidData here{};
     f.swimmableHere = TerrainSwimmable(terrain, startPos.getX(), startPos.getY(), startPos.getZ(), 1.5f, &here);
     f.endSwimmable = TerrainSwimmable(terrain, endPos.getX(), endPos.getY(), endPos.getZ());
-    // Karazhan Crypt shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
+    // Custom raid shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
     // Sampled at +0.5 yd like SwimPathFits' sight test, so the floor under the end is not read as a wall.
     if (f.coreType == (ai::kPathTypeNormal | ai::kPathTypeNotUsingPath))
     {
@@ -4519,6 +4520,9 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
         if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
             continue;
         if (!botPos.canPathTo(cand, bot))
+            continue;
+        // #1049: a flee lands inside the fight tether's bound of the tank, like the lead-trail flee's leash.
+        if (!ai::FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ()))
             continue;
         if (!MoveTo(bot->GetMapId(), cand.getX(), cand.getY(), cand.getZ()))
             continue;

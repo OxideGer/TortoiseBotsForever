@@ -39,8 +39,7 @@ class Joint2(unittest.TestCase):
         mgr = text("TbBotMgr.cpp")
         self.assertIn('#include "host/TbEngineMapPure.h"', mgr)
         branch = block(mgr, "bool kept = false;", "if (changed)")
-        # The optional fourth argument (a ride holding the bot on the map) is the caller's: pin the rule, not the arity.
-        self.assertRegex(branch, r"kept = EngineKeptOnOtherMap\(me->IsAlive\(\), inInstance, partyHere(?:, rideHoldsMove)?\);")
+        self.assertIn("kept = EngineKeptOnOtherMap(me->IsAlive(), inInstance, partyHere, rideHoldsMove);", branch)
         self.assertRegex(branch, r"else if \(!kept\)\s*\{[\s\S]*?DropBrain\(bot\);")
         self.assertIn("if (!sameMap && !kept)", mgr)
         self.assertLess(mgr.index("kept = EngineKeptOnOtherMap("), mgr.index("if (!sameMap && !kept)"))
