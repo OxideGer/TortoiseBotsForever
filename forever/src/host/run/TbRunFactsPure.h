@@ -1918,6 +1918,7 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.victimHealer = c.victimHealer;
         u.victimNpc = f.eventNpcGuid != 0 && c.victim == f.eventNpcGuid;
         u.victimCrew = c.victimCrew;
+        u.victimKey = c.victimCrew && f.keyNpcGuid != 0 && c.victim == f.keyNpcGuid;
         u.crewX = c.crewX;
         u.crewY = c.crewY;
         u.crewZ = c.crewZ;
@@ -2059,8 +2060,13 @@ inline void ReadKeyNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w)
     bool corpse = false;
     for (CreatureObs const& c : w.CreaturesOfEntry(entry, DungeonRun::kKeyNpcRangeYd))
     {
-        alive = alive || c.alive;
-        corpse = corpse || !c.alive;
+        if (c.alive && !alive)
+        {
+            alive = true;
+            f.keyNpcGuid = c.handle;
+        }
+        // Only the corpse of the creature the run saw alive is his death: an old corpse of the entry is none.
+        corpse = corpse || (!c.alive && run.keyNpcGuid != 0 && c.handle == run.keyNpcGuid);
     }
     f.keyNpcRead = true;
     f.keyNpcAlive = alive;

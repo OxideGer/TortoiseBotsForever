@@ -2363,6 +2363,7 @@ static void SetKey(Facts& f, bool alive, bool corpse)
 {
     f.keyNpcRead = true;
     f.keyNpcAlive = alive;
+    f.keyNpcGuid = alive ? 9 : 0;
     f.keyNpcCorpse = corpse;
     f.keyNpcName = "Weegli Blastfuse";
 }
@@ -2407,15 +2408,15 @@ static void TestKeyNpcGoneForTenSecondsStopsTheRun()
     f.eventData = 5;
     SetKey(f, true, false);
     Tick(r, f);
-    // Read alive, then nobody and no corpse (the body is gone): kKeyNpcGoneMs of it, not before.
+    // Read alive, then nobody and no corpse (the body is gone): kKeyNpcGoneMs of it, not before, and not worded as a death.
     SetKey(f, false, false);
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 29; ++i)
     {
         Tick(r, f);
         CHECK(r.state == State::Running);
     }
     Tick(r, f);
-    CHECK(r.state == State::Paused && Has(r.note, "is dead: the End Door cannot be opened"));
+    CHECK(r.state == State::Paused && Has(r.note, "is gone from the world") && !Has(r.note, "is dead"));
     // A read alive in between starts the count again.
     Run a = Start(&plan, 1);
     Facts g = Party();
@@ -2425,12 +2426,12 @@ static void TestKeyNpcGoneForTenSecondsStopsTheRun()
     SetKey(g, true, false);
     Tick(a, g);
     SetKey(g, false, false);
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 20; ++i)
         Tick(a, g);
     SetKey(g, true, false);
     Tick(a, g);
     SetKey(g, false, false);
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 20; ++i)
         Tick(a, g);
     CHECK(a.state == State::Running);
 }
@@ -2451,10 +2452,13 @@ static void TestKeyNpcNeverSeenAndOutsideTheEventIsNoStop()
         Tick(r, f);
         CHECK(r.state == State::Running);
     }
-    // ... a corpse on the other hand is proof.
+    // ... and a corpse of the entry is no proof before he was seen alive (an old one of an earlier run's Weegli: Codex's high finding).
     SetKey(f, false, true);
-    Tick(r, f);
-    CHECK(r.state == State::Paused);
+    for (int i = 0; i < 30; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+    }
     // Not read (a tick the glue did not ask): nothing. On the gossip row itself and past it the tracking is over.
     Run a = Start(&plan, 1);
     Facts g = Party();
@@ -2478,6 +2482,76 @@ static void TestKeyNpcNeverSeenAndOutsideTheEventIsNoStop()
     onMove.flags = ai::kPlanFlagCrewGuard;
     onMove.item = 7607;
     CHECK(ai::NormalizePlanStep(onMove) == PlanStepRefusal::BadParam);
+}
+
+static void TestHoldEngagesAUnitOnTheCrewInAFight()
+{
+    // The party already fights: a second unit on the crew outside the radius is the tank's engage (HoldEngageTarget), not left for the
+    // sweep; a unit on the key NPC goes before one on another crew member and before a healer's attacker.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    UnitFact crew = OnTheCrew(20.0f, 12.0f, 8.0f);
+    crew.guid = 5001;
+    f.units = {crew};
+    CHECK(HoldEngageTarget(r, f) == &f.units[0]);
+    UnitFact loose = crew;
+    loose.victimCrew = false;
+    f.units = {loose};
+    CHECK(HoldEngageTarget(r, f) == nullptr);
+    UnitFact onKey = crew;
+    onKey.guid = 5002;
+    onKey.victimKey = true;
+    UnitFact onHealer = Unit(7787, 5.0f, 0, true);
+    onHealer.guid = 5003;
+    onHealer.engaged = true;
+    onHealer.victimHealer = true;
+    f.units = {onHealer, crew, onKey};
+    CHECK(HoldEngageTarget(r, f) == &f.units[2]);
+    // The same units on a hold without the flag: only the one inside the radius.
+    DungeonPlan plain;
+    plain.steps = {Move(-30), CrewHold(false), DoorWait()};
+    Run p = Start(&plain, 1);
+    Facts g = Party();
+    g.leadIsTank = true;
+    g.leadStaying = true;
+    g.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(p, g);
+    g.anyInCombat = true;
+    g.units = {crew, onKey};
+    CHECK(HoldEngageTarget(p, g) == nullptr);
+}
+
+static void TestCrewLeashExemptionHasAHardBound()
+{
+    // A tank 45 yd from the spot (radius 14 + 20 is the bound) is leashed back though a unit on the crew stands near it.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    UnitFact far = OnTheCrew(46.0f, 24.0f, 22.0f);
+    far.crewX = 40.0f;
+    far.x = 46.0f;
+    f.units = {far};
+    f.leadX = 38.0f;
+    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+    f.leadX = 25.0f; // inside the bound: stands
+    f.units = {OnTheCrew(20.0f, 12.0f, 8.0f)};
+    CHECK(LeashOrder(r, f, 14).empty());
 }
 
 int main()
@@ -2535,6 +2609,8 @@ int main()
     TestKeyNpcDeathStopsTheRunAtOnce();
     TestKeyNpcGoneForTenSecondsStopsTheRun();
     TestKeyNpcNeverSeenAndOutsideTheEventIsNoStop();
+    TestHoldEngagesAUnitOnTheCrewInAFight();
+    TestCrewLeashExemptionHasAHardBound();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

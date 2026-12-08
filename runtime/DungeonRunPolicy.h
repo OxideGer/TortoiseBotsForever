@@ -882,9 +882,12 @@ constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold reme
 // from any other chase.
 constexpr float kCrewGuardYd = 10.0f;
 constexpr float kCrewLeashYd = 15.0f;
-// The key NPC of such a hold (the row's `item`) read alive and then read dead, or gone this long, stops the run with the reason
-// (KeyNpcTick) instead of letting its gossip find him missing minutes later.
-constexpr std::uint32_t kKeyNpcGoneMs = 10000;
+// The key NPC of such a hold (the row's `item`) seen alive and then read dead (the corpse of that very creature), or gone this long,
+// stops the run with the reason (KeyNpcTick) instead of letting its gossip find him missing minutes later. A despawn or a lost read
+// is told apart from a death by this wait and its own words.
+constexpr std::uint32_t kKeyNpcGoneMs = 30000;
+// A tank this far from a crew-guard hold's spot is out of its crew fight whatever stands near it: the leash exemption ends (CrewFightAtLead).
+constexpr float kCrewLeashMaxOverYd = 20.0f;
 constexpr float kKeyNpcRangeYd = 300.0f;
 constexpr std::uint32_t kWeegliBlastfuseEntry = 7607; // the notes name what his death costs
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
@@ -1319,6 +1322,7 @@ struct UnitFact
     // where that NPC stands (kPlanFlagCrewGuard: CrewGuardUnit).
     bool victimCrew = false;
     float crewX = 0.0f, crewY = 0.0f, crewZ = 0.0f;
+    bool victimKey = false; // ... and that creature is the event's key NPC (Facts::keyNpcGuid): the first to be taken off him
     // Facts::partyAttackers only: its victim is a living tank other than the lead bot (an off-tank holds it).
     bool victimTank = false;
     // ... and in a raid's boss fight (RaidBossRulesFight) the victim bot's name (empty for a pet): RaidGuardTick never
@@ -2497,7 +2501,8 @@ struct Facts
     // entry): searched this tick, a living one in the world, a dead one read (proof of his death), and his template's name.
     bool keyNpcRead = false;
     bool keyNpcAlive = false;
-    bool keyNpcCorpse = false;
+    std::uint64_t keyNpcGuid = 0;       // the living one's handle (a unit whose victim it is: UnitFact::victimKey)
+    bool keyNpcCorpse = false;          // a dead one of the creature seen alive (Run::keyNpcGuid) was read: proof of his death
     std::string keyNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
@@ -4253,6 +4258,7 @@ struct Run
     // A kPlanFlagCrewGuard event's key NPC: seen alive since the first such hold (a run begun past the event never saw him, and his
     // gossip row says what it finds), how long he has been read gone, and that the stop for his death was given (once: a resume goes on).
     bool keyNpcSeen = false;
+    std::uint64_t keyNpcGuid = 0;       // the creature seen alive: only its own corpse is his death (an old corpse of the entry is none)
     std::uint32_t keyNpcGoneMs = 0;
     bool keyNpcNoted = false;
     bool eventStarted = false;   // the done data left "not started", or an event unit was seen awake
@@ -25114,6 +25120,9 @@ inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
 // leash does not bring the tank back to the spot (HoldLeashTick).
 inline bool CrewFightAtLead(const ai::PlanStep& s, const Facts& f)
 {
+    // A fixed bound from the spot: a tank chasing something else far down the ramp is leashed back whatever stands near it.
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) > s.radius + kCrewLeashMaxOverYd)
+        return false;
     for (const UnitFact& u : f.units)
         if (CrewGuardUnit(s, u) && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.crewX, u.crewY, u.crewZ) <= kCrewLeashYd)
             return true;
@@ -25129,9 +25138,17 @@ inline std::string KeyNpcDeadWhy(std::uint32_t entry, const std::string& name)
     return who + " is dead: the event cannot be finished until he respawns";
 }
 
-// A kPlanFlagCrewGuard event's key NPC, read on every tick from its hold to his gossip row (CrewKeyEntry): once seen alive, a corpse read or
-// kKeyNpcGoneMs of reads that find nobody stop the run on that tick with the reason, once; a resume goes on (the plan's own rows
-// say what is left). Never before he was seen: a run begun past the event reads nobody and leaves it to his gossip. True: stopped.
+// What a key NPC that is gone (not dead: no corpse read) costs, for the stop's words.
+inline std::string KeyNpcGoneWhy(std::uint32_t entry, const std::string& name)
+{
+    std::string const who = name.empty() ? "the event's key NPC (" + std::to_string(entry) + ")" : name;
+    return who + " is gone from the world (not read for " + std::to_string(kKeyNpcGoneMs / 1000) + " s): the event cannot be finished without him";
+}
+
+// A kPlanFlagCrewGuard event's key NPC, read on every tick from its hold to his gossip row (CrewKeyEntry). Nothing is concluded before he
+// was read alive (a run begun past the event reads nobody, or an old corpse of the entry, and leaves it to his gossip); then the corpse
+// of that very creature stops the run on that tick with the reason, and kKeyNpcGoneMs of reads that find nobody stop it with the other
+// words, once each; a resume goes on (the plan's own rows say what is left). True: stopped.
 inline bool KeyNpcTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     if (!CrewKeyEntry(r) || !f.keyNpcRead)
@@ -25142,21 +25159,23 @@ inline bool KeyNpcTick(Run& r, const Facts& f, std::uint32_t dt)
     if (f.keyNpcAlive)
     {
         r.keyNpcSeen = true;
+        r.keyNpcGuid = f.keyNpcGuid;
         r.keyNpcGoneMs = 0;
         return false;
     }
-    if (r.keyNpcNoted)
+    if (r.keyNpcNoted || !r.keyNpcSeen)
         return false;
     if (f.keyNpcCorpse)
-        r.keyNpcGoneMs = kKeyNpcGoneMs;
-    else if (r.keyNpcSeen)
-        r.keyNpcGoneMs += dt;
-    else
-        return false;
+    {
+        r.keyNpcNoted = true;
+        Pause(r, KeyNpcDeadWhy(CrewKeyEntry(r), f.keyNpcName) + ": .bot run resume goes on, .bot run stop ends the run");
+        return true;
+    }
+    r.keyNpcGoneMs += dt;
     if (r.keyNpcGoneMs < kKeyNpcGoneMs)
         return false;
     r.keyNpcNoted = true;
-    Pause(r, KeyNpcDeadWhy(CrewKeyEntry(r), f.keyNpcName) + ": .bot run resume goes on, .bot run stop ends the run");
+    Pause(r, KeyNpcGoneWhy(CrewKeyEntry(r), f.keyNpcName) + ": .bot run resume goes on, .bot run stop ends the run");
     return true;
 }
 
@@ -27204,14 +27223,15 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
     auto const awake = [hold, sweeps](const UnitFact& u)
     {
         return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd &&
-            (!sweeps || HoldUnitInside(*hold, u));
+            (!sweeps || HoldUnitInside(*hold, u) || CrewGuardUnit(*hold, u));
     };
     bool holding = f.leadHit;
     for (const UnitFact& u : f.units)
         if (awake(u) && u.victimLead)
             holding = true;
     // A healer's attacker first, then any awake unit, then the tank's own.
-    auto const rank = [](const UnitFact& u) { return u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
+    // A unit on the event's key NPC (a crew-guard hold) goes before every other.
+    auto const rank = [](const UnitFact& u) { return u.victimKey ? -1 : u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
     const UnitFact* best = nullptr;
     for (const UnitFact& u : f.units)
     {

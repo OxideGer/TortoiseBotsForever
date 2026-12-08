@@ -1303,9 +1303,11 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         onCrew.victimCrew = true; onCrew.crewX = 1884.0f; onCrew.crewY = 1264.0f; onCrew.crewZ = 41.5f;
         loose.handle = 2; loose.entry = 7787; loose.x = 1887.0f; loose.y = 1275.0f; loose.z = 42.0f;
         Facts f;
+        f.keyNpcGuid = 77;
+        onCrew.victim = 77;
         fx::ReadHoldUnits(f, hold, { onCrew, loose });
         bool ok = f.units.size() == 2 && f.units[0].victimCrew && f.units[0].crewX == 1884.0f && f.units[0].crewY == 1264.0f &&
-            !f.units[1].victimCrew;
+            !f.units[1].victimCrew && f.units[0].victimKey && !f.units[1].victimKey;
         ai::PlanStep gossip;
         gossip.kind = ai::PlanStepKind::Gossip;
         gossip.entry = 7607;
@@ -1347,11 +1349,22 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         Facts alive;
         fx::ReadKeyNpc(alive, run, w);
         ok = ok && alive.keyNpcRead && alive.keyNpcAlive && !alive.keyNpcCorpse;
+        ok = ok && alive.keyNpcGuid == 9;
         weegli.alive = false;
         w.found = { weegli };
+        // A corpse of a creature the run never saw alive is no proof; the one it saw alive is (a stale corpse of the entry is none).
+        Facts stale;
+        fx::ReadKeyNpc(stale, run, w);
+        ok = ok && stale.keyNpcRead && !stale.keyNpcAlive && !stale.keyNpcCorpse;
+        run.keyNpcGuid = 9;
         Facts dead;
         fx::ReadKeyNpc(dead, run, w);
         ok = ok && dead.keyNpcRead && !dead.keyNpcAlive && dead.keyNpcCorpse && dead.keyNpcName == "Weegli Blastfuse";
+        run.keyNpcGuid = 8;
+        Facts other;
+        fx::ReadKeyNpc(other, run, w);
+        ok = ok && !other.keyNpcCorpse;
+        run.keyNpcGuid = 0;
         w.found.clear();
         Facts gone;
         fx::ReadKeyNpc(gone, run, w);

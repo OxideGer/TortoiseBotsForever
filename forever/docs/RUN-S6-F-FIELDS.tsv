@@ -187,6 +187,7 @@ eventNpcHealthPct	2134	no	skipped	0	not read by an RFC run (hold, ritual, event)
 eventNpcName	2199	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (the escort NPC's own name, read from his gossip entry when he is not alive)
 keyNpcRead	2498	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcAlive	2499	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
+keyNpcGuid	2500	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcCorpse	2500	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 keyNpcName	2501	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
