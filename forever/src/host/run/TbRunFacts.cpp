@@ -95,6 +95,9 @@ struct RunState
     DungeonRun::MoveProbeCache moveProbe;
     std::map<ObjectGuid, DungeonRun::ParticipationClock> participation;
     std::map<ObjectGuid, CcKnownRead> ccKnown;  // the run cc families a bot's class knows, at most once per 5 s a bot
+    // A patrolling walker's lap by its spawn id (0: no path read), read once per spawn per run (PatrolLapMs, #1028): the
+    // stand pull reads it every tick while it waits, and the path, its delays and its script pauses do not change.
+    std::map<uint64, uint32> patrolLaps; // (spawn id << 32 | path id) -> lap ms: a path change is a new key
 };
 
 constexpr size_t kMaxStates = 64;
@@ -418,6 +421,7 @@ fx::Config ReadConfig()
     c.standDiscipline = sPlayerbotAIConfig.dungeonRunStandDiscipline;
     c.standPullLosPause = sPlayerbotAIConfig.dungeonRunStandPullLosPause;
     c.standPullLeash = sPlayerbotAIConfig.dungeonRunStandPullLeash;
+    c.standPullPlainFallback = sPlayerbotAIConfig.dungeonRunStandPullPlainFallback;
     c.walkBackRescue = sPlayerbotAIConfig.dungeonRunWalkBackRescue;
     c.aggroEstimate = sPlayerbotAIConfig.dungeonRunAggroEstimate;
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
@@ -1660,6 +1664,120 @@ std::vector<DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
     return doors;
 }
 
+// One full round of a spawn's waypoint patrol: its path (the spawn's own addon, else its entry's template addon), closed back
+// to the first node unless it walks back along itself, at the path's speed (its Velocity, else the living unit's speed,
+// else its template's), plus the nodes' delays and the scripts' pauses at them. False: no path of two nodes or no speed
+// (`cycleMs` 0). `creature`: the living unit (null: the template's speed). The boss step's patrol read and the stand
+// pull's lap read (#1028) both use it. The world thread, no database query (the waypoint and script managers are in memory).
+// The waypoint path a creature walks, as the core picks it: a living creature's loaded path id (Creature::LoadCreaturesAddon
+// set it from its addon, a script may have changed it), else the addon the core would load: the spawn's own addon as a whole
+// (Creature::GetCreatureAddon), and only without one the entry's template addon, never a mix of the two. 0: none.
+std::uint32_t WalkedPathId(std::uint32_t spawnId, std::uint32_t entry, Creature* creature)
+{
+    if (creature && creature->GetWaypointPathId())
+        return creature->GetWaypointPathId();
+    CreatureAddon const* addon = spawnId ? sObjectMgr->GetCreatureAddon(spawnId) : nullptr;
+    if (!addon)
+        addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : entry);
+    return addon ? addon->PathId : 0;
+}
+
+bool PathCycleMs(std::uint32_t spawnId, std::uint32_t entry, Creature* creature, std::uint32_t& cycleMs)
+{
+    std::uint32_t const pathId = WalkedPathId(spawnId, entry, creature);
+    if (!pathId)
+        return false;
+    WaypointPath const* path = sWaypointMgr->GetPath(pathId);
+    if (!path || path->Nodes.size() < 2)
+        return false;
+    // The path's own speed (its Velocity), else the walk or run speed its move type names. A node may override the move type
+    // (WaypointNode::MoveType: the core takes each movement segment's speed from the segment's last node,
+    // WaypointMovementGenerator), so when the path mixes walk and run the lap is sized at the SLOWEST speed it uses: a lap
+    // too long only waits longer, a lap too short gives up before the patrol is back.
+    auto speedOf = [&](bool run)
+    {
+        if (creature)
+            return creature->GetSpeed(run ? MOVE_RUN : MOVE_WALK);
+        if (CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(entry))
+            return run ? baseMoveSpeed[MOVE_RUN] * tmpl->speed_run : baseMoveSpeed[MOVE_WALK] * tmpl->speed_walk;
+        return 0.0f;
+    };
+    float speed = path->Velocity && *path->Velocity > 0.0f ? *path->Velocity : 0.0f;
+    if (!speed)
+    {
+        bool usesWalk = path->MoveType == WaypointMoveType::Walk;
+        bool usesRun = path->MoveType == WaypointMoveType::Run;
+        for (WaypointNode const& node : path->Nodes)
+        {
+            WaypointMoveType const type = node.MoveType.value_or(path->MoveType);
+            usesWalk = usesWalk || type == WaypointMoveType::Walk;
+            usesRun = usesRun || type == WaypointMoveType::Run;
+        }
+        if (usesWalk)
+            speed = speedOf(false);
+        if (usesRun && (!usesWalk || (speedOf(true) > 0.0f && speedOf(true) < speed)))
+            speed = speedOf(true);
+    }
+    if (!(speed > 0.0f))
+        return false;
+    std::vector<DungeonRun::WaypointCycleNode> nodes;
+    nodes.reserve(path->Nodes.size());
+    // The core's path delays come with the nodes; a script's pause at a waypoint adds to the round too (an escort
+    // script waits there before moving on). The core picks a spawn's own script before the entry's
+    // (SmartScript::GetScript), so the pause read is the one this spawn really runs.
+    std::vector<DungeonRun::WaypointScriptPause> scriptPauses;
+    SmartAIEventList events = sSmartScriptMgr->GetScript(-static_cast<int32>(spawnId), SMART_SCRIPT_TYPE_CREATURE);
+    if (events.empty())
+        events = sSmartScriptMgr->GetScript(static_cast<int32>(entry), SMART_SCRIPT_TYPE_CREATURE);
+    for (SmartScriptHolder const& e : events)
+        if (e.GetEventType() == SMART_EVENT_WAYPOINT_REACHED && e.GetActionType() == SMART_ACTION_WP_PAUSE)
+            scriptPauses.push_back(DungeonRun::WaypointScriptPause{e.event.waypoint.pointID,
+                e.event.waypoint.pathID, e.action.wpPause.delay});
+    for (WaypointNode const& node : path->Nodes)
+        nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z,
+            (node.Delay ? static_cast<std::uint32_t>(node.Delay->count()) : 0u) +
+                DungeonRun::WaypointScriptPauseMs(scriptPauses, path->Id, node.Id)});
+    cycleMs = DungeonRun::WaypointCycleMs(nodes,
+        path->Flags.HasFlag(WaypointPathFlags::FollowPathBackwardsFromEndToStart), speed);
+    return cycleMs != 0;
+}
+
+// A listed patroller's lap (#1028): its own waypoint path, or its formation leader's when it only follows one (a
+// follower walks the leader's round). 0: not read.
+std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
+{
+    if (!creature)
+        return 0;
+    Creature* walker = creature;
+    if (creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+    {
+        CreatureGroup* const group = creature->GetFormation();
+        Creature* const leader = group ? group->GetLeader() : nullptr;
+        if (!leader || leader == creature || !leader->IsAlive() || leader->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+            return 0;
+        walker = leader;
+    }
+    // Once per spawn per run (the world thread, every tick of the wait): the path, its delays and its pauses are static.
+    constexpr size_t kMaxLaps = 256;
+    uint64 const lapKey = (uint64(walker->GetSpawnId()) << 32) | WalkedPathId(walker->GetSpawnId(), walker->GetEntry(), walker);
+    if (state)
+    {
+        auto const hit = state->patrolLaps.find(lapKey);
+        if (hit != state->patrolLaps.end())
+            return hit->second;
+    }
+    std::uint32_t cycleMs = 0;
+    if (!PathCycleMs(walker->GetSpawnId(), walker->GetEntry(), walker, cycleMs))
+        cycleMs = 0;
+    if (state)
+    {
+        if (state->patrolLaps.size() >= kMaxLaps)
+            state->patrolLaps.clear(); // a bound, not a policy: the next reads recompute
+        state->patrolLaps[lapKey] = cycleMs;
+    }
+    return cycleMs;
+}
+
 class CoreStepWorld : public fx::StepWorld
 {
 public:
@@ -1935,46 +2053,7 @@ public:
             spawnId = rows.front().spawnId;
         if (!spawnId)
             return false;
-        Creature* const creature = _c.map->GetCreatureBySpawnId(spawnId);
-        CreatureAddon const* addon = sObjectMgr->GetCreatureAddon(spawnId);
-        if (!addon || !addon->PathId)
-            addon = sObjectMgr->GetCreatureTemplateAddon(creature ? creature->GetEntry() : step.entry);
-        if (!addon || !addon->PathId)
-            return false;
-        WaypointPath const* path = sWaypointMgr->GetPath(addon->PathId);
-        if (!path || path->Nodes.size() < 2)
-            return false;
-        bool const run = path->MoveType == WaypointMoveType::Run;
-        float speed = path->Velocity && *path->Velocity > 0.0f ? *path->Velocity : 0.0f;
-        if (!speed)
-        {
-            if (creature)
-                speed = creature->GetSpeed(run ? MOVE_RUN : MOVE_WALK);
-            else if (CreatureTemplate const* tmpl = sObjectMgr->GetCreatureTemplate(step.entry))
-                speed = (run ? baseMoveSpeed[MOVE_RUN] * tmpl->speed_run : baseMoveSpeed[MOVE_WALK] * tmpl->speed_walk);
-        }
-        if (!(speed > 0.0f))
-            return false;
-        std::vector<DungeonRun::WaypointCycleNode> nodes;
-        nodes.reserve(path->Nodes.size());
-        // The core's path delays come with the nodes; a script's pause at a waypoint adds to the round too (an escort
-        // script waits there before moving on). The core picks a spawn's own script before the entry's
-        // (SmartScript::GetScript), so the pause read is the one this spawn really runs.
-        std::vector<DungeonRun::WaypointScriptPause> scriptPauses;
-        SmartAIEventList events = sSmartScriptMgr->GetScript(-static_cast<int32>(spawnId), SMART_SCRIPT_TYPE_CREATURE);
-        if (events.empty())
-            events = sSmartScriptMgr->GetScript(static_cast<int32>(step.entry), SMART_SCRIPT_TYPE_CREATURE);
-        for (SmartScriptHolder const& e : events)
-            if (e.GetEventType() == SMART_EVENT_WAYPOINT_REACHED && e.GetActionType() == SMART_ACTION_WP_PAUSE)
-                scriptPauses.push_back(DungeonRun::WaypointScriptPause{e.event.waypoint.pointID,
-                    e.event.waypoint.pathID, e.action.wpPause.delay});
-        for (WaypointNode const& node : path->Nodes)
-            nodes.push_back(DungeonRun::WaypointCycleNode{node.X, node.Y, node.Z,
-                (node.Delay ? static_cast<std::uint32_t>(node.Delay->count()) : 0u) +
-                    DungeonRun::WaypointScriptPauseMs(scriptPauses, path->Id, node.Id)});
-        cycleMs = DungeonRun::WaypointCycleMs(nodes,
-            path->Flags.HasFlag(WaypointPathFlags::FollowPathBackwardsFromEndToStart), speed);
-        return cycleMs != 0;
+        return PathCycleMs(spawnId, step.entry, _c.map->GetCreatureBySpawnId(spawnId), cycleMs);
     }
 
     void HopCandidates(float range, float, float, float, std::vector<fx::HopObs>& out) override
@@ -2638,6 +2717,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 if (Creature* leader = group->GetLeader())
                     o.followsWaypointLeader = leader != creature && leader->IsAlive() &&
                         leader->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE;
+            // The lap of the patrol it walks, from its waypoint path (the stand pull waits a full lap: #1028).
+            if (o.ownWaypoint || o.followsWaypointLeader)
+                o.cycleMs = PatrolLapMs(c.state, creature);
             if (wantLos)
             {
                 ++c.R().losQueries;
@@ -2696,7 +2778,18 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 o.formation = FormationOf(c, creature); // its pick's escort is the row's own (fx::FillStandPatrols)
                 seen.push_back(o);
             }
-            fx::FillStandPatrols(f, rec.run, row->z, seen);
+            // The other patrol's lap (the hold on it is two laps, #1028) is read for the patrols FillStandPatrols keeps only.
+            auto const lapOf = [&c](std::uint64_t handle) -> std::uint32_t
+            {
+                ObjectGuid guid;
+                if (!handle || !c.state || !c.state->handles.Resolve(handle, guid))
+                    return 0;
+                return PatrolLapMs(c.state, ObjectAccessor::GetCreature(*c.lead, guid));
+            };
+            fx::FillStandPatrols(f, rec.run, row->z, seen, lapOf);
+            // The away formation's known unit (StandPullAwayWait waits for its lap, not the fixed two loops, #1028).
+            if (f.packNearestLeft.guid && f.packNearestLeft.formation)
+                f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);

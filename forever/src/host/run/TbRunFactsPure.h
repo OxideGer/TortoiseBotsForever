@@ -105,6 +105,7 @@ struct Config
     bool standDiscipline = false;
     bool standPullLosPause = false;
     bool standPullLeash = true;
+    bool standPullPlainFallback = false;   // #1028: a stand pull's patroller that never came into shot is pulled plain, no pause
     bool walkBackRescue = true;
     bool stallGuards = false;
     bool aggroEstimate = false;
@@ -172,6 +173,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.standDiscipline = c.standDiscipline;
     f.standPullLosPause = c.standPullLosPause;
     f.standPullLeash = c.standPullLeash;
+    f.standPullPlainFallback = c.standPullPlainFallback;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
@@ -1186,6 +1188,9 @@ struct StandPullUnitObs
     bool losStand = false;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
+    // One full lap of the patrol it walks, read from its waypoint path (its own, or its formation leader's): see
+    // DungeonRun::WaypointCycleMs. 0: no path read.
+    std::uint32_t cycleMs = 0;
 };
 using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLos, StandPullUnitObs& out)>;
 
@@ -1194,7 +1199,8 @@ using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLo
 // margin: fx::LeadShotYd sets it on an authored stand-pull step with a ranged pull alone), so every other row keeps the
 // defaults and pays no sight query. The sight is asked only for a unit within the shot (a unit farther out is out of
 // shot whatever it sees). A handle the world cannot resolve keeps the defaults. Returns the sight queries asked.
-// UnitFact::cycleMs stays 0: the gate then waits kPatrolPullCycleMs (PatrolCycleWaitMs), capped at its own 600 s.
+// UnitFact::cycleMs is the patrol's lap from its waypoint path (StandPullUnitObs::cycleMs, #1028): the gate then waits a
+// full lap and a margin (PatrolCycleWaitMs). A lap the glue could not read stays 0: kPatrolPullCycleMs, as before.
 // Nothing is read while the party fights (Facts::anyInCombat: both gates return at once then), and a unit listed twice
 // (in two lists) is read once a tick, its first answer reused.
 inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
@@ -1238,7 +1244,10 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
         u.losStandKnown = wantLos && o.losStandRead; // #1016: the sight from the stand's point, asked only with the tank's own
         u.losStand = u.losStandKnown && o.losStand;
         if (!left)
+        {
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+            u.cycleMs = o.cycleMs;
+        }
     }
     return asked;
 }
@@ -1266,6 +1275,9 @@ struct StandPatrolObs
     std::uint64_t formation = 0;        // the formation it walks in (CreatureObs::formation; 0: not read)
 };
 
+// One full lap of a patrol's waypoint path by its handle (0: not read), asked by FillStandPatrols for the patrols it keeps.
+using StandPatrolLapFn = std::function<std::uint32_t(std::uint64_t handle)>;
+
 // Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
 // the list) with a shot (fx::LeadShotYd past the margin), the lead bot alive, nobody fighting (the gate returns at once).
 inline bool StandPatrolsWanted(const Facts& f, const DungeonRun::Run& r)
@@ -1287,7 +1299,8 @@ inline float StandPatrolScanYd(const Facts& f)
 // residue, patrollers, any creature of their formations or of the pack's spawns' formations: the pack is not its own
 // other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The kMaxStandPatrols nearest,
 // nearest first. Returns how many.
-inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen)
+inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen,
+    StandPatrolLapFn const& lapOf = StandPatrolLapFn())
 {
     f.standPatrols.clear();
     if (!StandPatrolsWanted(f, r))
@@ -1329,6 +1342,7 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         u.attackable = true;
         u.patrols = true;
         u.formation = o->formation;
+        u.cycleMs = lapOf ? lapOf(o->handle) : 0; // asked of the kept patrols only: the read is not free (#1028)
         f.standPatrols.push_back(u);
     }
     return f.standPatrols.size();

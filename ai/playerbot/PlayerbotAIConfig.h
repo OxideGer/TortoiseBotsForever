@@ -1236,6 +1236,9 @@ public:
     // holding the main tank role) instead of the pause, when the way to it keeps clear of another pack
     // (DungeonRunPolicy.h StragglerPullTick; default off).
     bool dungeonRunStragglerPull = false;
+    // A non-boss stand pull whose patroller never came into shot within its wait pulls it as a plain pull again, as it did
+    // before #1028 (runtime/DungeonRunPolicy.h PatrolStandPullGate). Off (default): the run pauses naming the patroller.
+    bool dungeonRunStandPullPlainFallback = false;
     // The run leader's near-wipe stop: this many wipe events (a near wipe, a wipe, the revive after either) within
     // dungeonRunNearWipeStopMinutes of running time pause the run once the fight is over. 0: off.
     uint32 dungeonRunNearWipeStop;

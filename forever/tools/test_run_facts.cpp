@@ -1377,7 +1377,7 @@ void StandShotChecks(std::vector<std::string>& failures)
 void StandPullFillChecks(std::vector<std::string>& failures)
 {
     std::size_t const before = failures.size();
-    struct Seen { bool patrols; bool los; };
+    struct Seen { bool patrols; bool los; std::uint32_t cycleMs = 0; };
     std::map<std::uint64_t, Seen> world;
     std::size_t asked = 0;
     auto read = [&world](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
@@ -1390,6 +1390,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         o.los = wantLos && it->second.los;
         o.losStandRead = wantLos; // #1016: the stand's own sight, asked with the tank's
         o.losStand = wantLos && it->second.los;
+        o.cycleMs = it->second.cycleMs;
     };
     auto facts = [&](float leadX, float leadY, float leadZ, std::uint32_t entry, float dist, float unitZ, bool fill)
     {
@@ -1550,6 +1551,60 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (!held || shot != "pullback 9" || !oldOrder.empty())
             failures.push_back("#942 r2: a boss stand pull must hold out of shot and fire in shot with sight (unfilled: wait); got '" +
                 wait + "', '" + shot + "', unfilled '" + oldOrder + "' (" + old.note + ")");
+    }
+    // #1028: the patrol's lap from its waypoint path comes with the read (UnitFact::cycleMs), through the real policy: a
+    // 248 s lap holds the out-of-shot row past the old 90 s and 180 s (the Dire Maul West Protector was pulled plainly from
+    // 73.5 yd after 90 s); a lap the glue could not read (0) keeps the 90 s.
+    {
+        world = {{9, Seen{true, false, 248000}}};
+        Facts lap = pullFacts(73.5f, true);
+        bool const read1 = lap.units.front().cycleMs == 248000;
+        Run r = Start(&pullPlan, 1);
+        Facts f = lap;
+        f.stragglerPull = false;
+        std::string order;
+        for (int i = 0; i < 200 && order.empty() && r.state == State::Running; ++i)
+            order = Tick(r, f, kTickMs);
+        bool const heldPast180 = order.empty() && r.state == State::Running && r.step == 1 &&
+            r.note.find("[patrol wait 307 s (lap 248 s)]") != std::string::npos;
+        world = {{9, Seen{true, false, 0}}};
+        Facts unread = pullFacts(73.5f, true);
+        unread.standPullPlainFallback = true; // AiPlayerbot.DungeonRunStandPullPlainFallback: the plain pull (off: a pause)
+        Run u = Start(&pullPlan, 1);
+        std::string uorder;
+        for (int i = 0; i < 95 && u.state == State::Running; ++i)
+        {
+            uorder = Tick(u, unread, kTickMs);
+            if (u.note.find("plain pull") != std::string::npos)
+                break;
+        }
+        if (!read1 || !heldPast180 || unread.units.front().cycleMs != 0 ||
+            u.note.find("never came into shot (29.0 yd) in 90 s: plain pull") == std::string::npos)
+            failures.push_back("#1028: a read lap must size the stand pull's patrol wait (248 s: held past 200 s; unread: 90 s); got '" +
+                order + "' (" + r.note + ") and '" + uorder + "' (" + u.note + ")");
+        // The other patrols carry their lap too (fx::FillStandPatrols): the hold on one is two of ITS laps.
+        fx::StandPatrolObs lane;
+        lane.handle = 30;
+        lane.entry = 10471;
+        lane.x = stand.x;
+        lane.y = stand.y - 18.0f;
+        lane.z = stand.z;
+        lane.distLead = 18.0f;
+        lane.hostile = true;
+        lane.alive = true;
+        lane.ownWaypoint = true;
+        Run sr = Start(&pullPlan, 1);
+        Facts sf = pullFacts(22.0f, true);
+        std::size_t laps = 0;
+        std::vector<fx::StandPatrolObs> const two = {lane, [&] { auto o = lane; o.handle = 31; o.z = stand.z + 40.0f; return o; }()};
+        fx::FillStandPatrols(sf, sr, pull.z, two, [&laps](std::uint64_t handle) -> std::uint32_t
+        {
+            ++laps;
+            return handle == 30 ? 220000 : 1;
+        });
+        // the patrol on another floor is dropped before its lap is read
+        if (sf.standPatrols.size() != 1 || sf.standPatrols.front().cycleMs != 220000 || laps != 1)
+            failures.push_back("#1028: Facts::standPatrols must carry the other patrol's lap (UnitFact::cycleMs)");
     }
     // No shot (a plain row, or no ranged pull): the read asks nothing and leaves the defaults.
     Facts plain;
