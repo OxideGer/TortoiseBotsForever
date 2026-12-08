@@ -1150,6 +1150,23 @@ def apply_migration(rows, units, text, name, source='<migration>'):
     return rows, units
 
 
+def _writes_plan_steps(text, name):
+    """True when `text` has an INSERT, DELETE or UPDATE of the step tables for plan `name`.
+
+    The plan predicate counts quoted and bare (`` WHERE `plan` = 'x' `` and `WHERE plan = 'x'`). A step-table statement whose
+    plan predicate cannot be read counts as this plan's: `apply_migration` then raises instead of the overlay skipping a valid
+    migration (TBF #1098)."""
+    plan_eq = re.compile(rf"`?plan`?\s*=\s*'{re.escape(name)}'", re.I)
+    has_plan = re.compile(r"`?plan`?\s*=", re.I)
+    for stmt in _split_sql_statements(text):
+        if re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            return True
+        if re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if plan_eq.search(stmt) or not has_plan.search(stmt):
+                return True
+    return False
+
+
 def final_plan(name, skip=()):
     """(steps {(leg, seq): row}, units [row]) of `name` after its newest plan file and every later migration naming it."""
     base_path, _mp = shipped()[name]
@@ -1158,8 +1175,6 @@ def final_plan(name, skip=()):
     units = [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
     skip_set = {skip} if isinstance(skip, str) else set(skip)
     base_name = os.path.basename(base_path)
-    plan_pat = re.compile(rf"`plan`\s*=\s*'{re.escape(name)}'")
-    ins_pat = re.compile(rf"^\s*\('{re.escape(name)}',", re.M)
     for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
         bname = os.path.basename(path)
         if bname <= base_name or path in skip_set or bname in skip_set:
@@ -1168,7 +1183,7 @@ def final_plan(name, skip=()):
             text = f.read()
         if re.search(r"INSERT\s+(?:IGNORE\s+)?INTO\s+`?ai_dungeon_plan`?", text, re.I):
             continue
-        if not (plan_pat.search(text) or ins_pat.search(text)):
+        if not _writes_plan_steps(text, name):
             continue
         rows, units = apply_migration(rows, units, text, name, source=bname)
     return rows, units

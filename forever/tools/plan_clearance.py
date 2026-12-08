@@ -18,7 +18,8 @@ Liveness (plan order, legs ascending, seq ascending):
     is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. Any
     living unowned spawn sharing a waypoint `path` with a patroller a row owns is also owned by that row (walks with the pull).
     A patrol lane stays alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack:
-    it stays alive until its own row (the joiner rule below finds it);
+    it stays alive until its own row (the joiner rule below finds it). A boss row owns the nearest spawn of its `entry` (or of one of
+    its `entries`) within 15 yd of its point even without a unit row, so the boss is never his own joiner and is dead after the row;
   * UNOWNED units are ALWAYS alive: a spawn no row owns is alive for the whole plan. A lane no row pulls (a patroller no row owns,
     or a lane with no spawn row) is only ever a WARNING (`UNPULLED lane`, never hidden: dire_maul_north's corridor Brute was such a
     patrol and wiped a run); `unpulled_lanes=True` makes them errors. Pool alternates (guid >= 25000000) are left out; `neutral`
@@ -37,13 +38,14 @@ Rules, per row inside `scope`:
     (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from every living unit and
     lane except the pull's own;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
-  * joiner (every pull and boss row; a boss row with no unit rows uses its own x/y/z): a living unit the row does not own within
+  * joiner (every pull and boss row; a boss row with no unit rows uses its own x/y/z and owns its own boss spawn, see liveness): a living unit the row does not own within
     `join_error_yd` (16.5, 3D) of the pull's own units is an ERROR on that row (it joins the fight), within `join_warn_yd` (25) a
     WARNING. A living patrol lane counts the same (waive kind `join`, id the path id); the lane of any patroller the row owns is
     exempt on that row even when another patroller still walks it (the lane stays alive for later rows until its last patroller is
     pulled); an unpulled lane is a warning only;
   * heights: a sloped walk is clipped to the part within `dz` (8) of the unit or lane (not judged at its closest XY point alone),
-    and a unit row owns a spawn only on its own floor (3D);
+    and a unit row owns a spawn only on its own floor (3D). The 8 yd band misses a cross-floor pack 18-21 yd away in 3D (the
+    Gnomeregan round-2 work found it): widening the band is a separate follow-up, deliberately not changed here;
 `waive` maps (leg, seq, 'pack', 'lane' or 'join', spawn guid or path id) to (floor_yd, reason) (`load_pins` reads it from a per-plan pins file): the finding is accepted while the distance
 stays at `floor_yd` or more (a waiver is a recorded exception with a floor, never a blank cheque).
 
@@ -62,6 +64,7 @@ Tests: test_plan_clearance.py holds synthetic rules and two real catches on the 
 import collections
 import math
 import os
+import re
 import sys
 import warnings
 
@@ -73,6 +76,12 @@ STAND_PULL_FLAG = 8192
 POOL_GUID = 25000000
 OWN_TOL_YD = 0.6
 MOVE_KINDS = ('move', 'move_direct', 'move_hop_exact')
+# `move_direct` (a straight walk over a navmesh gap) and `move_hop_exact` (the same, launched from the exact point before it) walk
+# the straight line the bots take: supplied navmesh hops are not their route.
+DIRECT_KINDS = ('move_direct', 'move_hop_exact')
+# A boss row with no unit row for the boss still owns the spawn it kills: the nearest spawn of its entry (or of one of its `entries`)
+# within the plan check's spawn match distance (kPlanUnitSpawnYd, TbPlanMatch.h kNearYd).
+BOSS_OWN_YD = 15.0
 
 Finding = collections.namedtuple('Finding', 'leg seq what kind ident yd level text')
 
@@ -254,6 +263,24 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
     unit_pts = collections.defaultdict(list)
     for u in units:
         unit_pts[(int(u['leg']), int(u['seq']))].append((float(u['x']), float(u['y']), float(u['z'])))
+    # A boss row with no unit row for the boss still owns the spawn it kills: the nearest spawn of its `entry`, or of one of its
+    # `entries` (the adds it kills first), within BOSS_OWN_YD of the row's point. Without it the boss stands as a living joiner in
+    # his own fight and stays alive for every later row (TBF #1098). A spawn a row already owns is left alone: a later row's unit
+    # there is an enemy that really joins.
+    for q in sorted(steps):
+        r = steps[q]
+        entry = int(r.get('entry') or 0)
+        if r['kind'] != 'boss' or not entry:
+            continue
+        want = {entry} | {int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))}
+        here = (float(r['x']), float(r['y']), float(r['z']))
+        for d, guid in sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid']) for s in packs if s['entry'] in want):
+            if d > BOSS_OWN_YD:
+                break
+            if guid in owner:
+                continue
+            owner[guid] = q
+            per_row[q].append(guid)
     findings = []
 
     def alive(o, q):
@@ -309,6 +336,8 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                    key=(q[0], q[1], 'lane', pid))
 
     def walk_poly(q, pos, here):
+        if steps[q]['kind'] in DIRECT_KINDS:
+            return [pos, here]   # a direct step walks the straight line, whatever hops a navmesh walk would take over the gap
         hop = [tuple(map(float, p)) for p in hops.get(q) or ()]
         if not hop:
             return [pos, here]

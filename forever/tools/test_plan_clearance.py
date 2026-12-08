@@ -393,6 +393,17 @@ class Tbf1061(unittest.TestCase):
         errs = run(steps, [], spawns=spawns)
         self.assertTrue(any('seq 2 walk' in e and '0.0 yd' in e for e in errs), errs)
 
+    def test_direct_move_judges_the_straight_line_not_the_hops(self):
+        # a supplied navmesh walk that curves around pack 1 must not hide it: a direct step walks the straight line over the gap
+        for kind in ('move_direct', 'move_hop_exact'):
+            steps = {(0, 0): row('move', -40.0, 3.0), (0, 1): row(kind, 40.0, 3.0)}
+            hops = {(0, 1): [(-40.0, 3.0, 0.0), (0.0, 30.0, 0.0), (40.0, 3.0, 0.0)]}
+            errs = run(steps, [], hops=hops)
+            self.assertTrue(any('seq 1 walk' in e and 'living 101 1' in e and '3.0 yd' in e for e in errs), (kind, errs))
+        # a plain `move` keeps its navmesh walk: the same detour hides the pack there
+        steps = {(0, 0): row('move', -40.0, 3.0), (0, 1): row('move', 40.0, 3.0)}
+        self.assertFalse(any('living 101 1' in e for e in run(steps, [], hops={(0, 1): [(-40.0, 3.0, 0.0), (0.0, 30.0, 0.0), (40.0, 3.0, 0.0)]})))
+
     def test_scoped_pull_checks_approach_and_stand(self):
         spawns = [self.PACK, self.OTHER]
         # pull-only scope (0, 2) re-checks approach move (0, 1) that passes 5 yd from pack 1
@@ -419,30 +430,46 @@ class Tbf1061(unittest.TestCase):
         errs2, _ = PC.clearance({(0, 0): row('move', 140.0, 0.0), (0, 1): row('boss', 100.0, 0.0)}, [], 0, spawn_data=([spawns[1]], {}))
         self.assertTrue(any('seq 1' in e and 'living 102 2' in e and 'joins the fight' in e for e in errs2), errs2)
 
+    def test_boss_row_without_unit_rows_owns_its_boss(self):
+        # the shipped Sunken Temple shape: a boss spawn 6.7 yd off its row's point and no unit row for him
+        boss = dict(guid=1, entry=8580, x=6.5, y=1.6, z=0.0, move=1, path=0)
+        stranger = dict(guid=2, entry=8581, x=0.0, y=-12.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 40.0, 40.0), (0, 1): dict(row('boss', 0.0, 0.0), entry=8580),
+                 (0, 2): row('move', 6.5, 1.6)}
+        errs, warns = PC.clearance(steps, [], 0, spawn_data=([boss, stranger], {}))
+        # not a joiner in his own fight, not a hazard on the approach, and dead for the row that walks over his spot
+        self.assertFalse([e for e in errs + warns if '8580' in e], errs + warns)
+        self.assertTrue(any('seq 1' in e and 'living 8581 2' in e and 'joins' in e for e in errs), errs)
+        # an add the row kills first (`entries`) is owned too
+        boss2 = dict(guid=3, entry=8582, x=4.0, y=-4.0, z=0.0, move=0, path=0)
+        steps2 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8582')}
+        self.assertFalse(any('8582' in e for e in PC.clearance(steps2, [], 0, spawn_data=([boss, boss2], {}))[0]))
+
     def test_cli_applies_later_migration(self):
         import subprocess
         import tempfile
         cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plan_clearance.py')
-        with tempfile.TemporaryDirectory() as tmp:
-            wdir = os.path.join(tmp, 'sql', 'world')
-            os.makedirs(wdir)
-            with open(os.path.join(wdir, '2026_11_20_02_tortoisebots_plan_temp_cli.sql'), 'w', encoding='utf-8') as f:
-                f.write(
-                    "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES\n"
-                    "('temp_cli', 389, '', '', '', 'test', '');\n"
-                    "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES\n"
-                    "('temp_cli', 0, 0, 'move', 0, -100.0, 200.0, -21.292, 0, 0, 0, 0, 0, '', ''),\n"
-                    "('temp_cli', 0, 1, 'move', 0, -100.0, 210.0, -21.292, 0, 0, 0, 0, 0, '', '');\n"
-                )
-            with open(os.path.join(wdir, '2026_12_01_00_tortoisebots_plan_temp_cli_move.sql'), 'w', encoding='utf-8') as f:
-                f.write(
-                    "UPDATE `ai_dungeon_step` SET `x` = -45.030, `y` = -27.765, `z` = -21.292 "
-                    "WHERE `plan` = 'temp_cli' AND `leg` = 0 AND `seq` = 1 AND `kind` = 'move';\n"
-                )
-            env = dict(os.environ, TORTOISEBOTS_ROOT=tmp)
-            res = subprocess.run([sys.executable, cli, 'temp_cli'], capture_output=True, text=True, env=env)
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            self.assertIn('20038041', res.stdout)
+        for pred in ("WHERE `plan` = 'temp_cli'", "WHERE plan = 'temp_cli'"):   # quoted and bare plan predicates both apply
+            with self.subTest(pred=pred), tempfile.TemporaryDirectory() as tmp:
+                wdir = os.path.join(tmp, 'sql', 'world')
+                os.makedirs(wdir)
+                with open(os.path.join(wdir, '2026_11_20_02_tortoisebots_plan_temp_cli.sql'), 'w', encoding='utf-8') as f:
+                    f.write(
+                        "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES\n"
+                        "('temp_cli', 389, '', '', '', 'test', '');\n"
+                        "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES\n"
+                        "('temp_cli', 0, 0, 'move', 0, -100.0, 200.0, -21.292, 0, 0, 0, 0, 0, '', ''),\n"
+                        "('temp_cli', 0, 1, 'move', 0, -100.0, 210.0, -21.292, 0, 0, 0, 0, 0, '', '');\n"
+                    )
+                with open(os.path.join(wdir, '2026_12_01_00_tortoisebots_plan_temp_cli_move.sql'), 'w', encoding='utf-8') as f:
+                    f.write(
+                        "UPDATE `ai_dungeon_step` SET `x` = -45.030, `y` = -27.765, `z` = -21.292 "
+                        f"{pred} AND `leg` = 0 AND `seq` = 1 AND `kind` = 'move';\n"
+                    )
+                env = dict(os.environ, TORTOISEBOTS_ROOT=tmp)
+                res = subprocess.run([sys.executable, cli, 'temp_cli'], capture_output=True, text=True, env=env)
+                self.assertEqual(res.returncode, 1, pred + '\n' + res.stdout + res.stderr)
+                self.assertIn('20038041', res.stdout, pred)
 
     def test_final_plan_all_shipped_and_zulfarrak(self):
         import test_plan_rows_forever as T
