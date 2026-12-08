@@ -32,6 +32,20 @@ int main()
     // rule. Every other class and role keeps nothing, so a later role write still moves the kit.
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleTank) == 0);
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleDps) == 3);
+    // Issue #1071 (lead decision): a tier token outside t0-t7 is refused at the parse, before any fee; t7 is read
+    // as tier 7 (the provisioning clamps it to 6); t6 and plain words are unchanged.
+    {
+        HireCommandParse t8 = ParseHireCommand("mage t8", 60, false);
+        CHECK(!t8.ok && t8.errorCode == "bad-tier");
+        CHECK(t8.message.find("t8") != std::string::npos && t8.message.find("t6") != std::string::npos);
+        CHECK(!ParseHireCommand("mage tier10", 60, false).ok);
+        HireCommandParse t7 = ParseHireCommand("mage t7", 60, false);
+        CHECK(t7.ok && t7.gearTier == 7);
+        HireCommandParse t6 = ParseHireCommand("mage t6", 60, false);
+        CHECK(t6.ok && t6.gearTier == 6);
+        HireCommandParse plain = ParseHireCommand("mage frost", 60, false);
+        CHECK(plain.ok && plain.gearTier == 0);
+    }
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleDps) == ParseHireCommand("druid dps", 30, false).specIndex);
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleTank) == ParseHireCommand("druid tank", 30, false).specIndex);
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleHealer) == -1);

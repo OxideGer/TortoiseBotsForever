@@ -620,6 +620,13 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
             }
         }
         uint8_t tierWord = 0;
+        if (IsTierNumberToken(token) && !ParseHireTierWord(token, tierWord))
+        {
+            // Refused before any fee: a tier the hire does not have must not turn into a Standard kit (issue #1071).
+            out.errorCode = "bad-tier";
+            out.message = "There is no tier " + token + ". The tiers are t0 (Standard) to t6 (Naxxramas); t7 is provisioned as t6. Nothing was charged.";
+            return out;
+        }
         if (ParseHireTierWord(token, tierWord))
         {
             out.gearTier = tierWord;
