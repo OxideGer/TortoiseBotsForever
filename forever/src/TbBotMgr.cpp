@@ -533,8 +533,11 @@ std::string BotMgr::Login(ObjectGuid characterGuid, ObjectGuid master, bool free
     Bot bot;
     bot.session = std::make_shared<BotSession>(accountId, std::move(accountName));
     // R10 (S3): the engine hears of every teleport the session acknowledges for this bot (looked up by guid at the time: the brain comes and goes).
+    // #1062: so does the grounding watcher, which the manager skips while the bot is teleporting: a teleport during a grounding fall is never
+    // taken for the fall's landing.
     bot.session->SetTeleportAckHook([this, characterGuid]()
     {
+        kb::NoteTeleport(characterGuid);
         if (auto itr = _bots.find(characterGuid); itr != _bots.end() && itr->second.brain)
             engine::HandleTeleportAck(itr->second.brain.get());
     });

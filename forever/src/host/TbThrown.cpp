@@ -268,7 +268,9 @@ void Update(Player* bot, engine::Brain* brain)
     bool const sameInstance = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId;
     if (record.groundFall || record.groundPending)
     {
-        // A teleport may take several samples to land: one seen since the grounding started is remembered.
+        // A teleport may take several samples to land: one seen since the grounding started is remembered. The manager skips this
+        // update while a bot is teleporting, so the flag is normally set by NoteTeleport from the session's ack hook; this covers an
+        // ack that lands between two visits.
         if (bot->IsBeingTeleported())
             record.groundTeleportSeen = true;
         bool const moved = !sameInstance ||
@@ -444,6 +446,16 @@ void Update(Player* bot, engine::Brain* brain)
 void Forget(ObjectGuid guid)
 {
     Records().erase(guid);
+}
+
+void NoteTeleport(ObjectGuid guid)
+{
+    auto const it = Records().find(guid);
+    if (it == Records().end())
+        return;
+    Record& record = it->second;
+    if (record.groundFall || record.groundPending)
+        record.groundTeleportSeen = true;
 }
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1

@@ -193,6 +193,10 @@ def check_ground(pure, thrown, brain, brain_h):
     if ("record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);" not in start or
             "record.carryApexZ = 0.0f;" not in start):
         raise AssertionError("a re-throw start does not take the carried apex")
+    note = thrown[thrown.index("void NoteTeleport(ObjectGuid guid)"):]
+    note = note[:note.index("\n}\n")]
+    if "if (record.groundFall || record.groundPending)" not in note or "record.groundTeleportSeen = true;" not in note:
+        raise AssertionError("NoteTeleport flags a bot that is not in a grounding fall")
     if "out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;" not in pure:
         raise AssertionError("water over an unmeshed bed is not the surface minus the swim depth")
     if ("bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h or
@@ -255,6 +259,13 @@ def check_engine(brain, ai_h, brain_h):
 def check_wiring(mgr, scripts, party_state, unported_compat, run_tasks):
     if WATCHER_CALL not in mgr:
         raise AssertionError("BotMgr::Update does not run the watcher for every bot")
+    # #1062: the watcher is skipped while a bot is teleporting, so the session's ack hook is where a teleport is seen.
+    hook = mgr[mgr.index("SetTeleportAckHook("):]
+    hook = hook[:hook.index("});")]
+    if "kb::NoteTeleport(characterGuid);" not in hook:
+        raise AssertionError("the session teleport ack does not tell the grounding watcher")
+    if "kb::NoteTeleport(characterGuid);" not in mgr:
+        raise AssertionError("the teleport ack note is not wired")
     watcher_at = mgr.find(WATCHER_CALL)
     away_at = mgr.find(MASTER_AWAY_GATE)
     if watcher_at < 0 or away_at < 0 or watcher_at > away_at:
@@ -377,6 +388,11 @@ def mutation_proofs():
                                  "bool const fellTooFast = false;"), BRAIN, BRAIN_H)),
         ("ground: teleport flag", lambda: check_ground(
             PURE, THROWN.replace("record.groundTeleportSeen = true;", ""), BRAIN, BRAIN_H)),
+        ("ground: teleport ack not noted", lambda: check_wiring(
+            MGR.replace("kb::NoteTeleport(characterGuid);", ""), SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
+        ("ground: teleport note outside a grounding fall", lambda: check_ground(
+            PURE, THROWN.replace("if (record.groundFall || record.groundPending)\n        record.groundTeleportSeen = true;",
+                                 "record.groundTeleportSeen = true;"), BRAIN, BRAIN_H)),
         ("ground: rethrow loses the apex", lambda: check_ground(
             PURE, THROWN.replace("record.carryApexZ = std::max(record.groundApexZ, record.flight.apexZ);", "record.carryApexZ = 0.0f;"),
             BRAIN, BRAIN_H)),
@@ -430,7 +446,7 @@ class KbWiring(unittest.TestCase):
 
     def test_header_names(self):
         for decl in ("void Update(Player* bot, engine::Brain* brain);", "void Forget(ObjectGuid guid);",
-                     "void AppendThrownState(h3::Rec& rec, Player* bot);"):
+                     "void NoteTeleport(ObjectGuid guid);", "void AppendThrownState(h3::Rec& rec, Player* bot);"):
             self.assertIn(decl, THROWN_H)
 
     def test_mutation_fails(self):
