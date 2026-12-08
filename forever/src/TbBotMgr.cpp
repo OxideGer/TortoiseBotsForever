@@ -2569,7 +2569,7 @@ void BotMgr::Update(uint32 diff)
         // A bot whose own master left its party leaves with him (the engine's `party command` row has no packet on
         // this host; the rule is FreeSocialPolicy.h, the cleanup is LeaveGroupAction's).
         if (!bot.master.IsEmpty())
-            tbhost::social::Tick(me);
+            tbhost::social::Tick(me, bot.owned);
         if (me->IsAlive())
             tbhost::guild_orders::TickOrderWorkClock(me, sinceLastMs);
         if (me->IsAlive() && !me->IsInCombat() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) &&

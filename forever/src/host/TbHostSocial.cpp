@@ -36,14 +36,10 @@ std::unordered_map<std::uint32_t, SeenParty>& Seen()
     return seen;
 }
 
-// The same cleanup the engine's LeaveGroupAction runs for a free bot: leave through the core handler, forget the
-// durable master, drop the fill role and rebuild the leisure kit from a clean slate.
-void LeaveGroupNow(Player* bot)
+// The same cleanup the engine's LeaveGroupAction runs for a free bot: forget the durable master, drop the fill role and
+// rebuild the leisure kit from a clean slate (LeaveGroupNow leaves through the core handler first).
+void ForgetMasterNow(Player* bot)
 {
-    WorldPacket raw(CMSG_LEAVE_GROUP);
-    WorldPackets::Party::LeaveGroup packet(std::move(raw));
-    bot->GetSession()->HandleLeaveGroupOpcode(packet);
-
     TortoiseBots::BotManager::Instance().ClearBotMaster(bot->GetGUID());
 
     if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
@@ -55,9 +51,17 @@ void LeaveGroupNow(Player* bot)
     }
     bot->StopMoving();
 }
+
+void LeaveGroupNow(Player* bot)
+{
+    WorldPacket raw(CMSG_LEAVE_GROUP);
+    WorldPackets::Party::LeaveGroup packet(std::move(raw));
+    bot->GetSession()->HandleLeaveGroupOpcode(packet);
+    ForgetMasterNow(bot);
+}
 } // namespace
 
-void Tick(Player* bot)
+void Tick(Player* bot, bool ownedBot)
 {
     if (!bot || !bot->IsInWorld())
         return;
@@ -68,7 +72,16 @@ void Tick(Player* bot)
     Group* group = bot->GetGroup();
     if (!group)
     {
+        // #1154: the party ended under the bot (a party of two left or disbanded): the leave above never sees it, as
+        // there is no group left to compare.
+        auto const it = Seen().find(key);
+        bool const hadPartyWithMaster = it != Seen().end() && !it->second.master.IsEmpty();
         Seen().erase(key);
+        bool const hired = TortoiseBots::HireLifecycle::Instance().IsHired(guid);
+        bool const dungeonCrew = TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(key) ==
+            TortoiseBots::BotActivity::Dungeon;
+        if (ai::social::FreeBotPartyEnded(hadPartyWithMaster, false, ownedBot, hired, dungeonCrew))
+            ForgetMasterNow(bot);
         return;
     }
 

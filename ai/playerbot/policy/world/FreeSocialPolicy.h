@@ -23,6 +23,14 @@ inline bool LeavesWithMaster(bool masterLeftParty, bool inGroup, bool hired, boo
     return masterLeftParty && inGroup && !hired && !inCommandedGroup && !dungeonCrew;
 }
 
+// #1154: a free pool bot whose party with its master is gone (the player left a party of two or disbanded it) goes
+// back to its free life: no group, no master. A bot of the player's own account keeps its owner; a hire and a dungeon
+// crew have owners of their own.
+inline bool FreeBotPartyEnded(bool hadPartyWithMaster, bool inGroup, bool ownedBot, bool hired, bool dungeonCrew)
+{
+    return hadPartyWithMaster && !inGroup && !ownedBot && !hired && !dungeonCrew;
+}
+
 // A group invite candidate. The switches answer separately: RandomBotInvitePlayer owns the nearby-player row and
 // RandomBotGuildNearby the guildmate row.
 struct GroupInviteFacts

@@ -43,6 +43,16 @@ static void TestLeavesWithMaster()
     CHECK(!social::LeavesWithMaster(true, true, false, false, true));     // dungeon crew
 }
 
+static void TestFreeBotPartyEnded()
+{
+    CHECK(social::FreeBotPartyEnded(true, false, false, false, false));
+    CHECK(!social::FreeBotPartyEnded(false, false, false, false, false));  // never in a party with a master
+    CHECK(!social::FreeBotPartyEnded(true, true, false, false, false));    // still grouped
+    CHECK(!social::FreeBotPartyEnded(true, false, true, false, false));    // the player's own account bot
+    CHECK(!social::FreeBotPartyEnded(true, false, false, true, false));    // hire
+    CHECK(!social::FreeBotPartyEnded(true, false, false, false, true));    // dungeon crew
+}
+
 // ---- The group invite rows. ----
 
 static social::GroupInviteFacts GoodTarget()
@@ -247,6 +257,7 @@ int main()
 {
     TestLeaveExemptions();
     TestLeavesWithMaster();
+    TestFreeBotPartyEnded();
     TestGroupInviteSwitch();
     TestGroupInviteRefusals();
     TestGuildInvite();

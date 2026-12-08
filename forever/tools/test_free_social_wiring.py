@@ -75,7 +75,7 @@ class PureDecisions(unittest.TestCase):
 
     def test_the_pure_test_names_every_rule_it_proves(self):
         for name in ("TestLeaveExemptions", "TestLeavesWithMaster", "TestGroupInviteSwitch",
-                     "TestGroupInviteRefusals", "TestGuildInvite", "TestTabard"):
+                     "TestGroupInviteRefusals", "TestGuildInvite", "TestTabard", "TestFreeBotPartyEnded"):
             self.assertIn(name, PURE_TEST)
 
 
@@ -153,10 +153,19 @@ class GuildInviteGates(unittest.TestCase):
 
 class HostRelease(unittest.TestCase):
     def test_the_host_releases_a_bot_whose_master_left(self):
-        self.assertRegex(BOTMGR, r"if \(!bot\.master\.IsEmpty\(\)\)\s*\n\s*tbhost::social::Tick\(me\);")
+        self.assertRegex(BOTMGR, r"if \(!bot\.master\.IsEmpty\(\)\)\s*\n\s*tbhost::social::Tick\(me, bot\.owned\);")
         for bit in ("LeavesWithMaster", "HireLifecycle::Instance().IsHired", "BotCommands::IsInCommandedGroup",
                     "BotActivity::Dungeon", "HandleLeaveGroupOpcode", "ClearBotMaster"):
             self.assertIn(bit, HOST)
+
+    def test_a_free_bot_forgets_its_master_when_the_party_ends(self):
+        # #1154: a party of two left or disbanded leaves the bot with no group; the free pool bot goes back to its
+        # free life instead of following the player on.
+        start = HOST.index("if (!group)")
+        branch = HOST[start:HOST.index("ObjectGuid const groupGuid", start)]
+        for bit in ("hadPartyWithMaster", "FreeBotPartyEnded(hadPartyWithMaster, false, ownedBot, hired, dungeonCrew)",
+                    "ForgetMasterNow(bot);"):
+            self.assertIn(bit, branch)
 
     def test_the_state_goes_with_the_bot_on_both_exit_paths(self):
         self.assertIn("tbhost::social::ForgetBot(leaving);", BOTMGR)
