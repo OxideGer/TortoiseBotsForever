@@ -24,9 +24,12 @@
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
+#include "MapManager.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "PhasingHandler.h"
 #include "Player.h"
+#include "TerrainMgr.h"
 #include "WorldSession.h"
 
 namespace TortoiseBots
@@ -119,25 +122,34 @@ uint32 StoredZoneOf(uint32 areaId)
     return area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
 }
 
+// The terrain answer for a point, but only when its map grid is already loaded: an unloaded grid answers from the
+// grid file alone because the vmap tree is not loaded, and loading it here would put a disk read on the world thread
+// for a destination the rescue may never use. False when the answer cannot be trusted as the loaded one.
+bool LoadedTerrainAt(WorldLocation const& loc, uint32& zoneId, uint32& areaId)
+{
+    zoneId = 0;
+    areaId = 0;
+    Map* const map = sMapMgr.FindMap(loc.GetMapId(), 0);
+    if (!map || !map->IsGridLoaded(loc.GetPositionX(), loc.GetPositionY()))
+        return false;
+    sTerrainMgr.GetZoneAndAreaId(PhasingHandler::GetEmptyPhaseShift(), zoneId, areaId, loc.GetMapId(),
+        loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ());
+    return zoneId != 0 || areaId != 0;
+}
+
 // True when the point must be skipped as (or possibly) a listed isolated zone. `storedZoneId`/`storedAreaId` are the
 // zone and subarea the destination's own data names (a validated spot's row zone and its validated landing area, the
-// home bind's stored area), 0 when it names none. A destination with stored answers is judged on them and costs no
-// terrain read: the spot was validated against its landed terrain at startup, so a rescue-time read could only be the
-// colder answer. The racial start names nothing, so it is judged on one terrain read; a point neither answer places is
-// skipped (fail closed), because a cold, unloaded map can answer nothing while a listed destination may still lie
-// there.
+// home bind's stored area), 0 when it names none. A destination whose grid is loaded is also judged on the terrain
+// there, so stored metadata that disagrees with the coordinates cannot smuggle a listed point through. A point
+// neither answer places is skipped (fail closed): a cold grid or a stale record must not read as an allowed
+// destination.
 bool IsolatedRescuePoint(WorldLocation const& loc, uint32 storedZoneId, uint32 storedAreaId)
 {
     if (sPlayerbotAIConfig.isolatedStartZones.empty())
         return false;   // the shipped default: no zone is isolated, so the point costs no read
     uint32 liveZoneId = 0;
     uint32 liveAreaId = 0;
-    if (!storedZoneId && !storedAreaId)
-    {
-        AreaTableEntry const* const area = WorldPosition(loc).GetArea();
-        liveAreaId = area ? area->ID : 0;
-        liveZoneId = area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
-    }
+    LoadedTerrainAt(loc, liveZoneId, liveAreaId);
     switch (ai::JudgeRescuePoint(storedZoneId, storedAreaId, liveZoneId, liveAreaId,
         PlayerbotAIConfig::IsIsolatedCustomZone))
     {
@@ -149,8 +161,8 @@ bool IsolatedRescuePoint(WorldLocation const& loc, uint32 storedZoneId, uint32 s
             break;
     }
     TC_LOG_INFO("tortoisebots",
-        "TortoiseBots: rescue skips map {} ({:.1f}, {:.1f}, {:.1f}): neither its stored zone and area nor its "
-        "terrain zone and area are known", loc.GetMapId(), loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ());
+        "TortoiseBots: rescue skips map {} ({:.1f}, {:.1f}, {:.1f}): neither its stored zone and area nor a loaded "
+        "grid places it", loc.GetMapId(), loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ());
     return true;
 }
 

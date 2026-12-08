@@ -38,15 +38,20 @@ class RescueDestinations(unittest.TestCase):
         self.assertIn("homeBindZone = StoredZoneOf(bot->m_homebindAreaId)", body)
         self.assertIn("ChooseRescueDestination", body)
 
-    def test_a_cold_tile_is_judged_by_the_stored_answers(self):
-        # No terrain read per destination: a validated spot carries its row zone and landed area, the home bind its
-        # stored area, and a point nothing places is skipped instead of allowed.
+    def test_a_destination_is_judged_on_stored_answers_and_a_loaded_grid(self):
+        # A validated spot carries its row zone and landed area, the bind its stored area, and the terrain is read
+        # only where its grid is already loaded, so a rescue never puts a tile load on the world thread and a cold
+        # grid cannot pass as an allowed destination.
         helper = region(HOST, "bool IsolatedRescuePoint(", "// The validated rescue point filter")
-        self.assertEqual(helper.count("GetArea()"), 1)
-        self.assertLess(helper.index("if (!storedZoneId && !storedAreaId)"), helper.index("GetArea()"))
+        self.assertNotIn("GetArea()", helper)
+        self.assertIn("LoadedTerrainAt(loc, liveZoneId, liveAreaId)", helper)
         self.assertIn("JudgeRescuePoint(storedZoneId, storedAreaId, liveZoneId, liveAreaId", helper)
         self.assertIn("RescuePointVerdict::Unplaceable", helper)
         self.assertIn("return true;", helper)
+        terrain = region(HOST, "bool LoadedTerrainAt(", "// True when the point must be skipped")
+        self.assertIn("sMapMgr.FindMap", terrain)
+        self.assertIn("IsGridLoaded", terrain)
+        self.assertIn("GetZoneAndAreaId", terrain)
         alt = read(ROOT / "forever/src/host/TbHostAltLevelZone.cpp")
         self.assertIn("spot.area = loaded.area;", alt)
 
@@ -55,7 +60,7 @@ class RescueDestinations(unittest.TestCase):
         helper = region(HOST, "bool IsolatedRescuePoint(", "// The validated rescue point filter")
         short_circuit = "if (sPlayerbotAIConfig.isolatedStartZones.empty())"
         self.assertIn(short_circuit, helper)
-        self.assertLess(helper.index(short_circuit), helper.index("GetArea()"))
+        self.assertLess(helper.index(short_circuit), helper.index("LoadedTerrainAt"))
         self.assertLess(helper.index(short_circuit), helper.index("JudgeRescuePoint"))
 
     def test_farm_order_bounds_both_destinations(self):
