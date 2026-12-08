@@ -2318,7 +2318,7 @@ static void TestHoldLeashLetsTheTankStandByTheCrew()
     CHECK(LeashOrder(r, f, 14).empty());
     // Nobody on the crew any more: the leash is what it was.
     f.units = {Unit(7787, 30.0f, 0, true)};
-    CHECK(LeashOrder(r, f, 6) == "move 0.0 0.0 0.0");
+    CHECK(LeashOrder(r, f, 14) == "move 0.0 0.0 0.0");
     // The tank 20 yd from the crew (15 is the reach) in a fight at the crew: leashed.
     Run a = Start(&plan, 1);
     Facts g = Party();
@@ -2554,6 +2554,70 @@ static void TestCrewLeashExemptionHasAHardBound()
     CHECK(LeashOrder(r, f, 14).empty());
 }
 
+static void TestKeyNpcAttackerBypassesAHoldingTank()
+{
+    // The tank is off its stay and holds a unit (one on it): a second unit on the key NPC is still its pick, one on another crew member is not.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = false;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    r.holdUnstayed = true;
+    f.anyInCombat = true;
+    f.leadHit = true;
+    UnitFact onKey = OnTheCrew(20.0f, 12.0f, 8.0f);
+    onKey.guid = 6001;
+    onKey.victimKey = true;
+    UnitFact onCrew = OnTheCrew(20.0f, 12.0f, 8.0f);
+    onCrew.guid = 6002;
+    f.units = {onCrew};
+    CHECK(HoldEngageTarget(r, f) == nullptr);
+    f.units = {onCrew, onKey};
+    CHECK(HoldEngageTarget(r, f) == &f.units[1]);
+    // Not the one it was sent at last.
+    r.holdEngageGuid = 6001;
+    CHECK(HoldEngageTarget(r, f) == nullptr);
+}
+
+static void TestCrewFightGraceCoversTheAggroHandoff()
+{
+    // The tank took the last attacker's aggro (no unit is on the crew any more): the exemption lasts kCrewFightGraceMs, then the leash.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    f.leadX = 25.0f;
+    f.units = {OnTheCrew(20.0f, 12.0f, 8.0f)};
+    CHECK(LeashOrder(r, f, 3).empty());
+    UnitFact onTank = Unit(7787, 22.0f, 0, true);
+    onTank.engaged = true;
+    onTank.victimLead = true;
+    f.units = {onTank};
+    CHECK(LeashOrder(r, f, 5).empty()); // 5 s of the 6 s grace
+    std::string const order = LeashOrder(r, f, 8);
+    CHECK(order == "move 0.0 0.0 0.0");
+}
+
+static void TestCrewGuardNeedsEntriesAndTheDataDone()
+{
+    PlanStep noEntries = CrewHold();
+    noEntries.entries.clear();
+    CHECK(ai::NormalizePlanStep(noEntries) == PlanStepRefusal::BadParam);
+    PlanStep byObject = CrewHold();
+    byObject.flags = ai::kPlanFlagDoneObject | ai::kPlanFlagCrewGuard;
+    CHECK(ai::NormalizePlanStep(byObject) == PlanStepRefusal::BadParam);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2611,6 +2675,9 @@ int main()
     TestKeyNpcNeverSeenAndOutsideTheEventIsNoStop();
     TestHoldEngagesAUnitOnTheCrewInAFight();
     TestCrewLeashExemptionHasAHardBound();
+    TestKeyNpcAttackerBypassesAHoldingTank();
+    TestCrewFightGraceCoversTheAggroHandoff();
+    TestCrewGuardNeedsEntriesAndTheDataDone();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

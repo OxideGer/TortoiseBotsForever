@@ -888,6 +888,8 @@ constexpr float kCrewLeashYd = 15.0f;
 constexpr std::uint32_t kKeyNpcGoneMs = 30000;
 // A tank this far from a crew-guard hold's spot is out of its crew fight whatever stands near it: the leash exemption ends (CrewFightAtLead).
 constexpr float kCrewLeashMaxOverYd = 20.0f;
+// The tank taking a crew attacker's aggro ends that unit's attack on the crew: the exemption outlives the last read of it by this long.
+constexpr std::uint32_t kCrewFightGraceMs = 6000;
 constexpr float kKeyNpcRangeYd = 300.0f;
 constexpr std::uint32_t kWeegliBlastfuseEntry = 7607; // the notes name what his death costs
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
@@ -4261,6 +4263,7 @@ struct Run
     std::uint64_t keyNpcGuid = 0;       // the creature seen alive: only its own corpse is his death (an old corpse of the entry is none)
     std::uint32_t keyNpcGoneMs = 0;
     bool keyNpcNoted = false;
+    std::uint32_t crewFightGraceMs = 0; // the fight at the crew a tank stands in (HoldLeashTick) outlives its last attacker read by this long
     bool eventStarted = false;   // the done data left "not started", or an event unit was seen awake
     // A kPlanFlagResetToGossip hold's event was seen awake this run. ResetStep does not clear it: a wipe clears
     // eventStarted and the reset read must still see that the event had started (a second wipe, a regroup tick
@@ -25118,10 +25121,15 @@ inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
 
 // The lead bot stands beside a friendly NPC of the event that a unit is on (CrewGuardUnit): the fight there is the hold's, so the fight
 // leash does not bring the tank back to the spot (HoldLeashTick).
-inline bool CrewFightAtLead(const ai::PlanStep& s, const Facts& f)
+inline bool CrewLeashBounded(const ai::PlanStep& s, const Facts& f)
 {
     // A fixed bound from the spot: a tank chasing something else far down the ramp is leashed back whatever stands near it.
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) > s.radius + kCrewLeashMaxOverYd)
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius + kCrewLeashMaxOverYd;
+}
+
+inline bool CrewFightAtLead(const ai::PlanStep& s, const Facts& f)
+{
+    if (!CrewLeashBounded(s, f))
         return false;
     for (const UnitFact& u : f.units)
         if (CrewGuardUnit(s, u) && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.crewX, u.crewY, u.crewZ) <= kCrewLeashYd)
@@ -27179,10 +27187,24 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
         return false;
     }
     // The tank beside a friendly NPC of the event that a unit is on (kPlanFlagCrewGuard) is in the hold's own fight.
-    if (CrewFightAtLead(s, f))
+    if ((s.flags & ai::kPlanFlagCrewGuard) != 0)
     {
-        r.holdLeashMs = kHoldLeashRepeatMs;
-        return false;
+        bool crew = CrewFightAtLead(s, f);
+        if (crew)
+            r.crewFightGraceMs = kCrewFightGraceMs;
+        else if (r.crewFightGraceMs > 0 && CrewLeashBounded(s, f))
+        {
+            // The attacker's victim switched to the tank (it took the aggro): the fight at the crew goes on for a moment.
+            r.crewFightGraceMs -= std::min(dt, r.crewFightGraceMs);
+            crew = true;
+        }
+        else
+            r.crewFightGraceMs = 0;
+        if (crew)
+        {
+            r.holdLeashMs = kHoldLeashRepeatMs;
+            return false;
+        }
     }
     if (r.holdLeashMs < kHoldLeashRepeatMs)
     {
@@ -27241,7 +27263,8 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
         // re-sent and charged to the pick-ups' budget, and a unit the escort order did not take would take every one.
         if (u.victimNpc || CcOrderOut(r, u.guid))
             continue;
-        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
+        // A unit on the event's key NPC is not held back by the tank's own fight (only by being the one it was sent at last).
+        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer && !u.victimKey)))
             continue;
         if (!best || rank(u) < rank(*best) || (rank(u) == rank(*best) && u.distLead < best->distLead))
             best = &u;

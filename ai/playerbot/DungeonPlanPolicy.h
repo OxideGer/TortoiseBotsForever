@@ -221,7 +221,7 @@ namespace ai
     // (DungeonRunPolicy.h CrewGuardUnit, HoldStep), and the fight leash lets the tank stand beside such an NPC (HoldLeashTick). The key
     // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
     // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later. A row with this
-    // flag and no `item`, and any other kind with it, is refused (BadParam).
+    // flag and no `item`, no unit entries or no data done condition (flag 8), and any other kind with it, is refused (BadParam).
     constexpr std::uint32_t kPlanFlagCrewGuard = 8388608;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
@@ -656,7 +656,8 @@ namespace ai
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
-        if ((step.flags & kPlanFlagCrewGuard) && (step.kind != PlanStepKind::Hold || step.item == 0))
+        if ((step.flags & kPlanFlagCrewGuard) &&
+            (step.kind != PlanStepKind::Hold || step.item == 0 || !(step.flags & kPlanFlagDoneData) || step.entries.empty()))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)

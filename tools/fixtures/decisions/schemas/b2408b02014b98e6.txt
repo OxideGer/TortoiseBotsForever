@@ -1175,6 +1175,7 @@ struct Run
   keyNpcGuid: std::uint64_t
   keyNpcGoneMs: std::uint32_t
   keyNpcNoted: bool
+  crewFightGraceMs: std::uint32_t
   eventStarted: bool
   resetHoldStarted: bool
   holdUnitSeen: bool

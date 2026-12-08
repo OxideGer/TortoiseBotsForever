@@ -2467,6 +2467,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // rows' own units decide that).
             if (f.eventNpcGuid && run.eventStarted)
                 w.CreatureAttackers(f.eventNpcGuid, creatures);
+            // A crew-guard hold: whatever attacks its key NPC, whatever its entry (the rows list the wave's own units).
+            if (f.keyNpcGuid && (step->flags & ai::kPlanFlagCrewGuard))
+                w.CreatureAttackers(f.keyNpcGuid, creatures);
             ReadHoldUnits(f, *step, creatures);
             // An escort's units are the row's around his road, and the entry scan is centered on the lead bot: with the
             // NPC far he may be outside it (a fight keeps the party at the spot while he walks on), so units near him
