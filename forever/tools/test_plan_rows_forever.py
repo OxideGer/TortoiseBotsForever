@@ -1030,7 +1030,8 @@ def test_zulfarrak_stairs_event():
     if not os.path.exists(path):
         return [f'{os.path.basename(path)} is missing']
     text = open(path, encoding='utf-8').read()
-    before, rows = zf_final_rows()
+    # The rows as #977 left them: the crew-guard migration (TBF #1055) moved the holds again, test_zulfarrak_crew_guard holds that design.
+    before, rows = zf_final_rows(skip=('crew_guard',))
     for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
         if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
             problems.append(f'the event migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
@@ -1091,6 +1092,81 @@ def test_zulfarrak_stairs_event():
                 problems.append(f'leg 13 seq 0 times out after {wave["timeout_s"]} s, under ten times the {sweep_s} s sweep: two straggler sweeps and the waves do not fit')
             if not str(wave['entries']).strip():
                 problems.append(f'leg {key[0]} seq {key[1]} lists no wave units: the sweep needs the hold\'s entries')
+    return problems
+
+
+ZF_CREW_GUARD_FLAG = 8388608     # ai::kPlanFlagCrewGuard
+ZF_KEY_NPC = 7607                # Weegli Blastfuse: only he opens the End Door, and he respawns in 5 h (18000 s)
+ZF_CREW_GUARD_SQL = os.path.join(ROOT, 'sql', 'world', '2026_12_09_02_tortoisebots_plan_zulfarrak_crew_guard.sql')
+ZF_CREW_MAX_YD = 10.0            # the spot stands within this of every crew point: the party stands with the crew
+ZF_CREW_HOLD_RADIUS = 10.0       # the hold's idle pull reaches the ramp's top, never its foot
+ZF_CREW_MAX_RAMP_YD = 8.0        # the circle may reach this far down the ramp from its head (zf-3, zf-4: radius 30 reached 38 yd down)
+
+
+def test_zulfarrak_crew_guard():
+    """TBF #1055: the pyramid event's two holds stand with Bly's crew at the ramp head and defend it. Weegli (7607, a member of the
+    crew) must live for the End Door: zf-16 held the dais' foot behind the crew and the crew died alone. The rows carry the crew-guard
+    flag and the key NPC, stand within reach of every crew point on the navmesh, keep a radius that cannot walk the party down the
+    ramp, and the migration changes nothing but spot, radius, flags, item and comment."""
+    problems = []
+    if not os.path.exists(ZF_CREW_GUARD_SQL):
+        return [f'{os.path.basename(ZF_CREW_GUARD_SQL)} is missing']
+    text = open(ZF_CREW_GUARD_SQL, encoding='utf-8').read()
+    before, rows = zf_final_rows(skip=('crew_guard',))
+    _plan, final = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the crew-guard migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != set(ZF_EVENT_HOLDS):
+        problems.append(f'the crew-guard migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
+    if zf_apply_updates(final, text) != final:
+        problems.append('the crew-guard migration is not idempotent')
+    for stmt in re.findall(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE", text, re.S):
+        cols = set(re.findall(r"`(\w+)` =", stmt))
+        if cols - {'x', 'y', 'z', 'radius', 'flags', 'item', 'comment'}:
+            problems.append(f'the crew-guard migration writes columns beyond spot, radius, flags, item and comment: {sorted(cols)}')
+    for comment in re.findall(r"`comment` = '((?:[^']|'')*)'", text):
+        if len(comment.replace("''", "'")) > 255:
+            problems.append('a crew-guard comment is over 255 characters')
+    probe = []
+    for line in open(ZF_MESH_POINTS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((int(leg), int(seq), kind, (float(x), float(y), float(z)), float(off)))
+    spots = set()
+    for key in ZF_EVENT_HOLDS:
+        r, old = final[key], rows[key]
+        name = f'leg {key[0]} seq {key[1]}'
+        flags = int(r['flags'])
+        if r['kind'] != 'hold' or flags != ZF_DONE_DATA | ZF_AT_LEAST | ZF_CREW_GUARD_FLAG:
+            problems.append(f'{name} is not the data hold with the crew-guard flag (kind {r["kind"]}, flags {flags})')
+        if int(r['item']) != ZF_KEY_NPC:
+            problems.append(f'{name} names key NPC {r["item"]}, not Weegli {ZF_KEY_NPC}')
+        if str(r['entries']) != str(old['entries']) or int(r['timeout_s']) != int(old['timeout_s']):
+            problems.append(f'{name}: the crew-guard migration changed the hold\'s units or ceiling')
+        x, y, z = zf_xyz(r)
+        radius = float(r['radius'])
+        spots.add((x, y, z))
+        if not 0 < radius <= ZF_CREW_HOLD_RADIUS:
+            problems.append(f'{name} radius {radius:g} is over {ZF_CREW_HOLD_RADIUS:g} yd: the idle pull would walk the party down the ramp')
+        if y - radius < ZF_RAMP_HEAD_Y - ZF_CREW_MAX_RAMP_YD:
+            problems.append(f'{name}: its circle (y {y - radius:.1f} and up) reaches more than {ZF_CREW_MAX_RAMP_YD:g} yd down the ramp (head at y {ZF_RAMP_HEAD_Y:g})')
+        far = [c for c in ZF_CREW if math.dist((x, y), c) > ZF_CREW_MAX_YD]
+        if far:
+            problems.append(f'{name}: the spot is over {ZF_CREW_MAX_YD:g} yd from crew point(s) {far}: the party would not stand with the crew')
+        listed = [e for e in probe if e[2] == 'hold' and all(abs(a - b) <= 0.0015 for a, b in zip(e[3], (x, y, z)))]
+        if not listed or max(e[4] for e in listed) > 0.5:
+            problems.append(f'{name} {(x, y, z)} is not on the navmesh list as a hold point (over 0.5 yd off the mesh, or not probed)')
+        if (x, y, z) == zf_xyz(old):
+            problems.append(f'{name} did not move')
+    if len(spots) > 1:
+        problems.append(f'the two event holds stand on different spots: {sorted(spots)}')
+    # Weegli must stand in the plan as the door's gossip NPC after the holds: the run's key-NPC read ends at that row.
+    gossip = [k for k, r in final.items() if r['kind'] == 'gossip' and int(r['entry']) == ZF_KEY_NPC]
+    if not gossip or min(gossip) <= max(ZF_EVENT_HOLDS):
+        problems.append(f'no gossip row of Weegli {ZF_KEY_NPC} after the holds: {gossip}')
     return problems
 
 
@@ -1320,7 +1396,7 @@ def zf_apply_updates(rows, text):
     return rows
 
 
-def zf_final_rows():
+def zf_final_rows(skip=()):
     """(the plan file's rows, the rows after EVERY zulfarrak migration on the tree, in filename order): the plan file, then each
     other `*zulfarrak*.sql` file's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a
     later one adds, e.g. a leg 8 change). An UPDATE of a row the applied plan does not have is skipped."""
@@ -1332,7 +1408,7 @@ def zf_final_rows():
             base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
                     [u for u in table['ai_dungeon_step_unit'][1]])
             later = []
-        else:
+        elif not any(s in os.path.basename(path) for s in skip):
             later.append(path)
     rows, units = base
     for path in later:
@@ -1354,7 +1430,7 @@ def test_zulfarrak_stairs_fix():
     if not os.path.exists(ZF_STAIRS):
         return [f'{os.path.basename(ZF_STAIRS)} is missing']
     text = open(ZF_STAIRS, encoding='utf-8').read()
-    before, rows = zf_final_rows()
+    before, rows = zf_final_rows(skip=('crew_guard',))
     for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
         if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
             problems.append(f'the stairs migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
@@ -2317,6 +2393,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_crew_guard()
+    print('zulfarrak crew guard:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
