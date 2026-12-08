@@ -2292,6 +2292,12 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     if (write.specTab >= -1)
         PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);
 
+    // #1029: a spec write that leaves the protection tree drops the tank's threat aura as a role write does. The queued `.tb spec` path sets
+    // no role, so an automatic-role protection paladin would otherwise keep Righteous Fury while the rebuilt holy or retribution kit never
+    // casts it again, and the stale aura still reads as the party's substitute tank.
+    if (TortoiseBots::slice::hybrid::DropsRighteousFuryOnSpec(unsigned(bot->GetClass()), write.specTab))
+        bot->RemoveAurasDueToSpell(25780);
+
     if (engine)
     {
         engineNow = true;

@@ -128,11 +128,12 @@ inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSp
                              bool roleIsOrdered = true)
 {
     int const tab = PickSpecTab(classId, level, forcedSpecTab, tab0, tab1, tab2);
-    // A forced spec wins, except that a forced tank tree gives way to an ordered non-tank role: the order names the role, and the
-    // tank kits cast Righteous Fury / hold threat, which a dps or healer order does not want (issue #1029: a protection hire ordered
-    // `.tb role <bot> dps` kept its protection kit and recast the aura). A role the group only inferred (an LFG assignment) leaves the
-    // forced tab alone, so the combat kit and the gear resolver (`GetKitSpecTab`, which reads the ordered role only) agree. A role that
-    // still holds the tank bit, or none, keeps the forced tab.
+    // A forced spec wins, except that a forced tank tree gives way to a non-tank role the bot's owner ordered (`roleIsOrdered`: the role
+    // is the bot's lasting one, SliceHybridPolicy.h RoleIsOwnOrder): the order names the role, and the tank kits cast Righteous Fury /
+    // hold threat, which a dps or healer order does not want (issue #1029: a protection hire ordered `.tb role <bot> dps` kept its
+    // protection kit and recast the aura). A role a run, the dungeon finder or a group fill holds for a while leaves the forced tab alone,
+    // so a protection tank demoted for one run keeps its tank kit, and the gear resolver (`GetKitSpecTab`) applies the same rule. A role
+    // that still holds the tank bit, or none, keeps the forced tab.
     if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
     {
         bool const forcedTankTree =

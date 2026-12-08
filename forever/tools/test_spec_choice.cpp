@@ -75,11 +75,25 @@ int main()
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank, 0, 5, 31) == 1);    // forced protection + tank role stays protection
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank | hy::RoleDps, 0, 5, 31) == 1);  // a role that still holds the tank bit keeps it
 
-    // A role the group only inferred (an LFG assignment) does not disarm a forced tank spec: the gear resolver reads the ordered
-    // role only, so both stay on the forced tab.
+    // A role that is not the bot's own lasting role (a run, the dungeon finder or a group fill holds it for a while) does not disarm a
+    // forced tank spec: the gear resolver and the combat kit stay on the forced tab, because the talents and gear behind them are the tank's.
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleHealer, 0, 5, 31, false) == 1);
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, false) == 1);
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 40, 2, hy::RoleDps, 0, 5, 31, false) == 2);
+
+    // #1029: only the bot's own lasting role (PlayerbotAIStorage: a `.tb role` / `.bot role` order, a hire's) may disarm a forced tank
+    // tree; the forced role also holds a temporary one, so the caller maps the lasting role into the flag this way.
+    CHECK(hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleDps));         // `.tb role <bot> dps`, a hire ordered dps
+    CHECK(hy::RoleIsOwnOrder(hy::RoleHealer, hy::RoleHealer));   // `.tb role <bot> healer`
+    CHECK(!hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleNone));       // a run demoting an automatic tank
+    CHECK(!hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleTank));       // a run demoting a bot whose owner ordered tank
+    CHECK(!hy::RoleIsOwnOrder(hy::RoleHealer, hy::RoleDps));     // a group fill's healer over the owner's dps
+    CHECK(!hy::RoleIsOwnOrder(hy::RoleNone, hy::RoleNone));
+    // The caller's mapping end to end: the same dps role keeps a forced protection tank on its tank kit when a run set it, and drops it
+    // to retribution when the owner ordered it.
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleTank)) == 1);
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleDps)) == 2);
+    CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 40, 2, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleNone)) == 2);
 
     // 3b. A forced role names the class's single tree for that role, so the
     // role alone re-targets gear without a respec.

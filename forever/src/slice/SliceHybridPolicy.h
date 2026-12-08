@@ -96,6 +96,24 @@ inline bool DropsRighteousFuryOnRole(unsigned classId, std::uint8_t role)
     return classId == ClassPaladin && (role == RoleDps || role == RoleHealer);
 }
 
+// A paladin whose spec write leaves the protection tree drops Righteous Fury (25780) too: `.tb spec` writes no role, so an automatic-role
+// protection paladin would otherwise keep the tank's threat aura while the rebuilt holy (0) or retribution (2) kit never casts it again, and
+// the stale aura still makes it the party's substitute tank (issue #1029). A protection spec (1), a cleared one (-1: the role or the talents
+// decide) and every other class leave the aura alone.
+inline bool DropsRighteousFuryOnSpec(unsigned classId, int forcedSpecTab)
+{
+    return classId == ClassPaladin && forcedSpecTab >= 0 && forcedSpecTab <= 2 && forcedSpecTab != 1;
+}
+
+// Whether the active role is the bot's own (PlayerbotAIStorage's lasting role: a `.tb role` / `.bot role` order, or the role it was hired
+// with), the only kind that may change how its forced tank spec resolves. The forced role also holds the roles a run, the dungeon finder or a
+// group fill sets for a while (SetBotRole, RestoreBotRole, TbOrdersApi.h) and those leave the lasting role as it is, so a protection tank
+// demoted for one run keeps its protection kit, with the talents and gear behind it (issue #1029).
+inline bool RoleIsOwnOrder(std::uint8_t role, std::uint8_t lastingRole)
+{
+    return role != RoleNone && role == lastingRole;
+}
+
 inline std::uint8_t DefaultClassRole(unsigned classId)
 {
     switch (classId)

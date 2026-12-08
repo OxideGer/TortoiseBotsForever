@@ -142,6 +142,15 @@ int main()
     CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleNone));
     CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassWarrior, hy::RoleDps));
 
+    // #1029: `.tb spec` writes no role, so a spec write that leaves the protection tree drops the aura by itself; a protection or a
+    // cleared spec (the role or the talents decide) keeps it.
+    CHECK(hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 0));     // holy
+    CHECK(hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 2));     // retribution
+    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 1));    // protection
+    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, -1));   // cleared: nothing is forced
+    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, -2));   // no spec write
+    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassWarrior, 2));    // no paladin aura
+
     // ---- 2. Multi-healer assignment policy ----
     ai::HealingBands const bands{30.0f, 60.0f, 85.0f, 95.0f};
     // Candidates sorted by HealingPriority: DPS1 (50% low), DPS2 (55% low), Tank (80% medium)
