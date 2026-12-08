@@ -1318,6 +1318,25 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         Facts g;
         fx::ReadHoldUnits(g, exact, { outside, outsideLoose });
         ok = ok && g.units.size() == 1 && g.units[0].victimCrew;
+        // A crowded wave (more units than the list holds) does not crowd out the unit on the key NPC, listed after them.
+        std::vector<fx::CreatureObs> crowd;
+        for (std::size_t i = 0; i < fx::kMaxListed + 5; ++i)
+        {
+            fx::CreatureObs c;
+            c.handle = 1000 + i; c.entry = 7787; c.x = 1887.0f; c.y = 1280.0f; c.z = 43.7f;
+            crowd.push_back(c);
+        }
+        fx::CreatureObs late = outside;
+        late.handle = 5000;
+        late.victim = 77;
+        crowd.push_back(late);
+        Facts h;
+        h.keyNpcGuid = 77;
+        fx::ReadHoldUnits(h, hold, crowd);
+        bool seenLate = false;
+        for (UnitFact const& u : h.units)
+            seenLate = seenLate || (u.guid == 5000 && u.victimKey);
+        ok = ok && seenLate && h.units.size() == fx::kMaxListed;
         ai::PlanStep gossip;
         gossip.kind = ai::PlanStepKind::Gossip;
         gossip.entry = 7607;

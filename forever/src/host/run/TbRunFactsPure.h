@@ -1868,7 +1868,12 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
     // A data hold with entries reads out to kHoldReadYd even with a smaller radius (HoldReadRadius): the policy fights and
     // idle-pulls inside the radius and sweeps the rest after the data stood still.
     float const readYd = HoldReadRadius(step);
-    for (CreatureObs const& c : creatures)
+    // The units on a crew-guard hold's key NPC are listed first: a crowded wave must not fill the list (kMaxListed) before them.
+    std::vector<CreatureObs> ordered = creatures;
+    if (f.keyNpcGuid != 0 && (step.flags & ai::kPlanFlagCrewGuard))
+        std::stable_partition(ordered.begin(), ordered.end(),
+            [&f](CreatureObs const& c) { return c.alive && c.victimCrew && c.victim == f.keyNpcGuid; });
+    for (CreatureObs const& c : ordered)
     {
         bool const onNpc = npc && Dist3(c.x, c.y, c.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= step.radius;
         // A live attacker of the escort is the event's wherever it stands (a ranged one can hold its ground far from
