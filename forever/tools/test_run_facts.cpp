@@ -1314,9 +1314,10 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         fx::CreatureObs outside, outsideLoose;
         outside.handle = 3; outside.entry = 7787; outside.x = 1887.0f; outside.y = 1290.0f + 14.0f; outside.z = 43.7f;
         outside.victimCrew = true; outside.crewX = 1887.0f; outside.crewY = 1284.0f + 14.0f + 3.0f; outside.crewZ = 43.7f;
-        outsideLoose = outside; outsideLoose.handle = 4; outsideLoose.victimCrew = false; outsideLoose.y = 1340.0f; // beyond the crew-guard read (radius + 10)
+        outsideLoose = outside; outsideLoose.handle = 4; outsideLoose.victimCrew = false; outsideLoose.y = 1314.0f; // 30 yd: beyond the crew-guard read (radius + 10 = 24)
+        fx::CreatureObs farCrew = outside; farCrew.handle = 6; farCrew.y = 1314.0f; // on the crew but past the read: never listed (not down the ramp)
         Facts g;
-        fx::ReadHoldUnits(g, exact, { outside, outsideLoose });
+        fx::ReadHoldUnits(g, exact, { outside, outsideLoose, farCrew });
         ok = ok && g.units.size() == 1 && g.units[0].victimCrew;
         // A crowded wave (more units than the list holds) does not crowd out the unit on the key NPC, listed after them.
         std::vector<fx::CreatureObs> crowd;

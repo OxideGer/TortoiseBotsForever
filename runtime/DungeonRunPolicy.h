@@ -25189,7 +25189,8 @@ inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
     if (!(s.flags & ai::kPlanFlagCrewGuard) || !u.victimCrew || !u.hostile || !u.attackable || u.evading || u.polymorphed)
         return false;
     return ai::PlanDistance(u.crewX, u.crewY, u.crewZ, s.x, s.y, s.z) <= s.radius + kCrewNpcOverYd &&
-        ai::PlanDistance(u.x, u.y, u.z, u.crewX, u.crewY, u.crewZ) <= kCrewGuardYd;
+        ai::PlanDistance(u.x, u.y, u.z, u.crewX, u.crewY, u.crewZ) <= kCrewGuardYd &&
+        ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kCrewSweepOverYd; // the row's read bound: never down the ramp
 }
 
 // A unit on the hold's key NPC that the crew guard may take (CrewGuardUnit's own reach): only on a flagged hold, never by victimKey alone
@@ -26003,7 +26004,18 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         }
     }
     else if (!idle)
-        idle = PickPull(r, f.units, 0);
+    {
+        // A crew-guard row reads out to radius + kCrewSweepOverYd (HoldReadRadius) for its crew attackers; an ordinary unit is the idle
+        // pull's only inside the radius, as on any other exact hold.
+        std::vector<UnitFact> inside;
+        const bool crewRow = (s.flags & ai::kPlanFlagCrewGuard) != 0;
+        for (const UnitFact& u : f.units)
+            if (!crewRow || HoldUnitInside(s, u))
+                inside.push_back(u);
+        const UnitFact* const nearest = crewRow ? PickPull(r, inside, 0) : PickPull(r, f.units, 0);
+        if (nearest)
+            idle = StepUnit(f, nearest->guid);
+    }
     r.eventIdleMs = idle ? r.eventIdleMs + dt : 0;
     if (idle && (hurry || r.eventIdleMs >= kHoldIdlePullMs))
     {

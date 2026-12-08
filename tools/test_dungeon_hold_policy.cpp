@@ -2297,9 +2297,11 @@ static void TestHoldFightsAUnitOnTheCrewBeyondTheRadius()
     CHECK(CrewFirstOrderTick(true, OnTheCrew(40.0f, 30.0f, 10.0f), 100) == -1);
     // The crew at the edge of the reach (radius 14 + 4 = 18 yd from the spot, the unit 10 yd from it): the hold's; 1 yd farther: not (the
     // crew stands within 6.1 yd of Zul'Farrak's spot: a farther friendly NPC would draw the party down the ramp).
-    int const edge = CrewFirstOrderTick(true, OnTheCrew(28.0f, 18.0f, 10.0f), 30);
+    int const edge = CrewFirstOrderTick(true, OnTheCrew(24.0f, 18.0f, 6.0f), 30);
     CHECK(edge >= 0 && edge <= 5);
-    CHECK(CrewFirstOrderTick(true, OnTheCrew(29.0f, 19.0f, 10.0f), 100) == -1);
+    CHECK(CrewFirstOrderTick(true, OnTheCrew(24.0f, 19.0f, 5.0f), 100) == -1);
+    // The unit itself beyond radius + 10 (24): never the hold's, though the crew it hits is in reach.
+    CHECK(CrewFirstOrderTick(true, OnTheCrew(25.0f, 18.0f, 7.0f), 100) == -1);
 }
 
 static void TestHoldLeashLetsTheTankStandByTheCrew()
@@ -2884,6 +2886,32 @@ static void TestKeyNpcUnreadTicksCountNothing()
     }
 }
 
+static void TestExactCrewHoldDoesNotIdlePullAnOrdinaryUnitBeyondItsRadius()
+{
+    // An exact-data crew-guard row (no at-least flag, no sweep) reads to radius + 10 for its crew attackers; a loose listed unit between
+    // the radius (14) and 24 is still no idle pull, as on any exact hold.
+    PlanStep exact = CrewHold();
+    exact.flags = ai::kPlanFlagDoneData | ai::kPlanFlagCrewGuard;
+    CHECK(ai::NormalizePlanStep(exact) == PlanStepRefusal::None && !HoldSweeps(exact));
+    DungeonPlan plan;
+    plan.steps = {Move(-30), exact, DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    f.units = {Unit(7787, 20.0f, 0, true)};
+    f.units[0].distLead = 20.0f;
+    for (int i = 0; i < 60; ++i)
+        CHECK(Tick(r, f).empty());
+    f.units = {Unit(7787, 10.0f, 0, true)}; // inside the radius: the idle pull
+    f.units[0].distLead = 10.0f;
+    bool pulled = false;
+    for (int i = 0; i < 30 && !pulled; ++i)
+        pulled = !Tick(r, f).empty();
+    CHECK(pulled);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2951,6 +2979,7 @@ int main()
     TestKeyNpcAttackerOnAnUnflaggedHoldGetsNoPriority();
     TestCrewGuardRowSweepStaysNearTheCrew();
     TestKeyNpcUnreadTicksCountNothing();
+    TestExactCrewHoldDoesNotIdlePullAnOrdinaryUnitBeyondItsRadius();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();
