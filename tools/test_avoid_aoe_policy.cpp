@@ -429,6 +429,25 @@ int main()
     CHECK(ai::RouteReentersAoe(escapeRing, { { 0.0f, 20.0f, 0.0f }, { 0.0f, 10.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } }));
     CHECK(!ai::RouteReentersAoe(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 3.0f, 13.0f, 0.0f } }));
     CHECK(ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } })); // outside to outside
+    // The exit distance itself: the lead budget rejects 19.5 yd, but the route is still a clean exit (it never
+    // comes back in), so a wall-forced detour can be the last resort instead of standing in the ring.
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 5.0f, 0.0f }, { 0.0f, -15.0f, 0.0f } }) > 19.49f);
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 5.0f, 0.0f }, { 0.0f, -15.0f, 0.0f } }) < 19.51f);
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 10.0f, 0.0f } }) < 0.0f); // ends inside
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 12.0f, 0.0f } }) < 0.0f); // comes back in
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 16.0f, 0.0f } }) < 1.51f);
+    // A second mine along the way: the exit from the first may not walk into its ring (the exact dispatch skips
+    // the hazard rewrite). The landing just past the first mine's rim is clear; one beyond the second is not.
+    ai::AoeHazardCircle const secondMine{ 0.0f, 40.0f, 0.0f, 14.5f };
+    CHECK(ai::RouteEntersAoeHazard(secondMine, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 60.0f, 0.0f } }));
+    CHECK(!ai::RouteEntersAoeHazard(secondMine, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } }));
+    // A leg that passes within the radius on the way is an entry even though both ends are clear.
+    CHECK(ai::RouteEntersAoeHazard(secondMine, { { -20.0f, 40.0f, 0.0f }, { 20.0f, 40.0f, 0.0f } }));
+    CHECK(!ai::RouteEntersAoeHazard(secondMine, { { -20.0f, 25.0f, 0.0f }, { -20.0f, 55.0f, 0.0f } }));
+    // A route that starts inside a circle and leaves is a way out; coming back in is an entry.
+    CHECK(!ai::RouteEntersAoeHazard(secondMine, { { 0.0f, 40.0f, 0.0f }, { 0.0f, 60.0f, 0.0f } }));
+    CHECK(ai::RouteEntersAoeHazard(secondMine, { { 0.0f, 40.0f, 0.0f }, { 0.0f, 60.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } }));
+    CHECK(!ai::RouteEntersAoeHazard(AoeHazardCircle{}, { { 0.0f, 0.0f, 0.0f }, { 0.0f, 40.0f, 0.0f } })); // no radius
     // The route's ground to the ring edge, not the landing's distance: a straight 20 yd walk from the centre of a
     // 14.5 yd ring leaves after 14.5 yd, a walk that ends inside reports -1 and a start outside reports 0.
     ai::AoeHazardCircle const routeRing{ 0.0f, 0.0f, 0.0f, 14.5f };

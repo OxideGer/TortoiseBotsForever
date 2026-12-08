@@ -5314,17 +5314,39 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         cand.setZ(cand.GetHeight());
         return cand;
     };
-    // The ring a mine's escape is scored against, and its route as the
-    // policy's point list: the route must leave the ring within the lead's
-    // travel and never come back in (AvoidAoePolicy.h MineEscapeRouteFits).
+    // The ring a mine's escape is scored against: its route must leave the ring
+    // without coming back in, stay out of every other damaging circle (the exact
+    // dispatch skips the hazard rewrite) and prefer the lead time's travel.
     ai::AoeHazardCircle const mineRing{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
-    auto mineRouteFits = [&mineRing](std::vector<WorldPosition> const& route)
+    // The route's clean exit distance: -1 when it is no exit, or when it walks
+    // into another damaging circle (a second mine, a trap, a ground cloud).
+    auto mineRouteExitYd = [&mineRing, &damagingHazards](std::vector<WorldPosition> const& route)
     {
         std::vector<ai::AoePoint> points;
         points.reserve(route.size());
         for (WorldPosition const& p : route)
             points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
-        return ai::MineEscapeRouteFits(mineRing, points);
+        float const exitYd = ai::MineEscapeRouteExitYd(mineRing, points);
+        if (exitYd < 0.0f)
+            return -1.0f;
+        for (ai::AoeHazardCircle const& hazard : damagingHazards)
+            if (ai::RouteEntersAoeHazard(hazard, points))
+                return -1.0f;
+        return exitYd;
+    };
+    // A clean exit over the lead's travel is no candidate while a faster one
+    // exists, but the shortest of them is kept for the last resort.
+    float bestMineExitYd = 0.0f;
+    WorldPosition bestMineOut(bot->GetMapId(), 0.0f, 0.0f, 0.0f);
+    std::vector<WorldPosition> bestMineRoute;
+    auto rememberMineExit = [&](std::vector<WorldPosition> const& route, WorldPosition const& out, float exitYd)
+    {
+        if (bestMineRoute.empty() || exitYd < bestMineExitYd)
+        {
+            bestMineExitYd = exitYd;
+            bestMineOut = out;
+            bestMineRoute = route;
+        }
     };
     for (int pass = 0; pass < 3; ++pass)
     {
@@ -5400,10 +5422,14 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             if (!bot->IsWithinLOS(out.getX(), out.getY(), out.getZ() + bot->GetCollisionHeight()))
                 continue;
             std::vector<WorldPosition> route;
+            float mineExitYd = -1.0f;
             if (hazardIsMine)
             {
                 route = botPos.getPathTo(out, bot);
-                if (!out.isPathTo(route) || !mineRouteFits(route))
+                if (!out.isPathTo(route))
+                    continue;
+                mineExitYd = mineRouteExitYd(route);
+                if (mineExitYd < 0.0f)
                     continue;
             }
             else if (!botPos.canPathTo(out, bot))
@@ -5433,6 +5459,13 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             if (nearUnpulled)
                 continue;
+            // A clean exit over the lead's travel (a wall forces the long way
+            // round): no step-out while one fits, but the shortest is kept.
+            if (hazardIsMine && mineExitYd > mineRing.radius + 0.5f)
+            {
+                rememberMineExit(route, out, mineExitYd);
+                continue;
+            }
             // A mine's step-out walks exactly the route that was scored: the
             // dispatcher's own resolver could answer with a cached last route to
             // this landing, and its shortcut, clip and hazard rewrite can bend
@@ -5493,8 +5526,16 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 if (hazardIsMine)
                 {
                     route = botPos.getPathTo(cand, bot);
-                    if (!cand.isPathTo(route) || !mineRouteFits(route))
+                    if (!cand.isPathTo(route))
                         continue;
+                    float const exitYd = mineRouteExitYd(route);
+                    if (exitYd < 0.0f)
+                        continue;
+                    if (exitYd > mineRing.radius + 0.5f)
+                    {
+                        rememberMineExit(route, cand, exitYd);
+                        continue;
+                    }
                 }
                 else if (!botPos.canPathTo(cand, bot))
                     continue;
@@ -5520,6 +5561,17 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 return true;
             }
         }
+    }
+    // No landing out of a mine fits the lead's travel (a wall forces the long
+    // way round): the shortest clean exit still beats standing in a mine that
+    // is already armed.
+    if (!bestMineRoute.empty() &&
+        MoveTo2(bestMineOut, false, IsReaction(), false, true, nullptr, nullptr, &bestMineRoute))
+    {
+        lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
+            bot->GetMapId(), botPos.GetAngleTo(bestMineOut),
+            target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+        return true;
     }
     return false;
 }

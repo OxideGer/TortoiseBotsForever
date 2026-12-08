@@ -545,6 +545,34 @@ namespace ai
         return false;
     }
 
+    // Whether a route walks into a circle it does not start in: a leg that ends
+    // inside it, or that starts outside and passes within the radius. A route
+    // that starts inside and leaves is a way out, not an entry; only a later
+    // leg that comes back in counts.
+    inline bool RouteEntersAoeHazard(const AoeHazardCircle& hazard, const std::vector<AoePoint>& route)
+    {
+        for (std::size_t i = 1; i < route.size(); ++i)
+            if (WalkEntersAoeHazard(hazard, route[i - 1].x, route[i - 1].y, route[i - 1].z,
+                    route[i].x, route[i].y, route[i].z))
+                return true;
+        return false;
+    }
+
+    // The ground a route out of a mine's ring covers before it leaves, or -1
+    // when it is no exit: it still stands inside at the end, or it comes back
+    // into the ring on the way. The step-out prefers a route under one ring
+    // radius (the lead time's travel); a longer one is only the last resort,
+    // measured here so the shortest is kept.
+    inline float MineEscapeRouteExitYd(const AoeHazardCircle& ring, const std::vector<AoePoint>& route)
+    {
+        if (route.size() < 2)
+            return -1.0f;
+        float const exitYd = RouteInsideLengthYd(ring, route);
+        if (exitYd < 0.0f || RouteReentersAoe(ring, route))
+            return -1.0f;
+        return exitYd;
+    }
+
     // Whether a route out of a mine's ring holds to the lead time's travel
     // budget: it leaves the ring within one ring radius of walking (the lead is
     // the time the bot needs to cross the ring at run speed, plus a scheduling
@@ -555,12 +583,8 @@ namespace ai
     // clear is fine).
     inline bool MineEscapeRouteFits(const AoeHazardCircle& ring, const std::vector<AoePoint>& route)
     {
-        if (route.size() < 2)
-            return false;
-        float const exitYd = RouteInsideLengthYd(ring, route);
-        if (exitYd < 0.0f || exitYd > ring.radius + 0.5f)
-            return false;
-        return !RouteReentersAoe(ring, route);
+        float const exitYd = MineEscapeRouteExitYd(ring, route);
+        return exitYd >= 0.0f && exitYd <= ring.radius + 0.5f;
     }
 
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
