@@ -123,6 +123,7 @@ struct Order
     uint32 queuedAt = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;       // O6: the run leader's order (QueueOrder): owner is the bot itself, a pull hold anchors on the tank's own spot
+    uint32 losSerial = 0;       // the line-of-sight pull's move number: the hold this order places carries it (LosPullHoldIs)
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
@@ -609,6 +610,7 @@ struct LiftedRunHold
     h3::OrderSpec spec;                 // stay | come | move-direct, as the run issued it; placeMaintenance for the re-issue
     uint32 runId = 0;
     size_t step = size_t(-1);           // the run's step when the hold was placed
+    uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
 };
 
@@ -640,6 +642,7 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.launchZ = o.launchZ;
     hold.spec.fromRun = true;
     hold.spec.placeMaintenance = true;
+    hold.losSerial = o.losSerial;
     if (run::RunRec* runRec = RunOf(bot))
     {
         hold.runId = runRec->runId;
@@ -727,7 +730,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         // that step, at that point: a newer order or hold of the run is left alone.
         run::RunRec* const losRun = RunOf(bot);
         if (losRun && losRun->leader == bot->GetGUID() && losRun->runId == found->second.runId && !DungeonRun::LosPullKeepsHold(losRun->run) &&
-            DungeonRun::LosPullMoveIs(losRun->run, found->second.step, found->second.spec.x, found->second.spec.y, found->second.spec.z))
+            DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial))
         {
             RunHolds().erase(found);
             ai->LiftRunHold(true);
@@ -741,7 +744,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     run::RunRec* runRec = RunOf(bot);
     bool const sameRun = runRec != nullptr;
     // The hold a sight pull's move placed ends with that pull: the tank does not walk back to the point after the fight.
-    if (runRec && DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z))
+    if (runRec && DungeonRun::LosPullHoldIs(runRec->run, hold.step, hold.losSerial))
     {
         sLog.outString("TortoiseBots: %s's lifted run hold is dropped (the line-of-sight pull ended)", bot->GetName().c_str());
         if (!ai->HasActiveMovementStrategy())
@@ -2092,6 +2095,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.disengage = spec.disengage;
     order.placed = spec.placed;
     order.passiveToken = spec.passiveToken;
+    order.losSerial = spec.losSerial;
     Player* commander = CommanderOf(bot);
     order.owner = (commander && !spec.fromRun) ? commander->GetGUID() : bot->GetGUID();
     bool const queued = Enqueue(bot, std::move(order), code, detail, seq);

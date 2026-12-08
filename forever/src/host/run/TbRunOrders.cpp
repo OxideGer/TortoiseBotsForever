@@ -822,6 +822,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         LogSwimLiquid(ctx, NameOf(lead), check.pointProbe, check.point.x, check.point.y, check.pointProbeZ, "swum");
     Batch batch(ctx.fromRun);
     batch.Add(lead, "come", true, true);
+    batch.Back().losSerial = ctx.losSerial;   // a sight-pull move: its hold is matched by this number, not by its point
     batch.Back().x = check.point.x;
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
@@ -1483,7 +1484,7 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
     return answer;
 }
 
-OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather)
+OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather, uint32 losSerial)
 {
     Party party;
     party.leader = rec.leader;
@@ -1499,6 +1500,7 @@ OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gath
     }
     party.runRec = &rec;
     party.fromRun = true;
+    party.losSerial = losSerial;
     party.persistentIcons = false;
     party.resolveTarget = [leader = rec.leader](uint64 handle, std::string const&, ObjectGuid& out) { return ResolveHandle(leader, handle, out); };
     return Issue(party, order, nowMs, gather);

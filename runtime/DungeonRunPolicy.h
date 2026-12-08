@@ -4115,10 +4115,13 @@ struct Run
     float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
     float losX = 0.0f, losY = 0.0f, losZ = 0.0f;
     // The point of the last sight-pull move and its step: kept past the fight's end (the host drops the hold that move placed
-    // instead of putting it back, LosPullMoveIs).
+    // instead of putting it back, LosPullHoldIs).
     bool losMoveSet = false;
     std::size_t losMoveStep = static_cast<std::size_t>(-1);
     float losMoveX = 0.0f, losMoveY = 0.0f, losMoveZ = 0.0f;
+    // The sight-pull move's own number, never reset (not by ResetStep, not by EndLosPull): the order that places the hold carries it,
+    // so the cleanup after the fight matches that order, never a point.
+    std::uint32_t losMoveSerial = 0;
     std::uint32_t losMs = 0;     // the phase's clock
     std::uint32_t losOrders = 0; // `move` orders sent this fight
     std::string losOrder;        // the last `move` (OrderRefused tells it from the walk's)
@@ -33598,10 +33601,10 @@ inline bool LosPullKeepsHold(const Run& r)
     return r.losPhase == LosPullPhase::Go || r.losPhase == LosPullPhase::Hold;
 }
 
-// The hold at (x, y, z) on `step` is the one the last sight-pull move placed: after the fight it is not put back.
-inline bool LosPullMoveIs(const Run& r, std::size_t step, float x, float y, float z)
+// The hold on `step` is the one the sight pull's move number `serial` placed: an ordinary hold at the same point (serial 0) is not it.
+inline bool LosPullHoldIs(const Run& r, std::size_t step, std::uint32_t serial)
 {
-    return r.losMoveSet && r.losMoveStep == step && ai::PlanDistance(x, y, z, r.losMoveX, r.losMoveY, r.losMoveZ) <= 0.5f;
+    return r.losMoveSet && r.losMoveStep == step && serial != 0 && serial == r.losMoveSerial;
 }
 
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
@@ -33638,6 +33641,7 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losX = c.x;
     r.losY = c.y;
     r.losZ = c.z;
+    ++r.losMoveSerial;
     r.losMoveSet = true;
     r.losMoveStep = r.step;
     r.losMoveX = c.x;

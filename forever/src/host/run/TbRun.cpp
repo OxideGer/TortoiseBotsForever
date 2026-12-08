@@ -2418,7 +2418,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     if (!order.empty() && !losVetoed)
     {
-        OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));
+        OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order),
+            run.losPhase == DungeonRun::LosPullPhase::Go && order == run.losOrder ? run.losMoveSerial : 0);
         // G8: a refused automatic cc order assigned nothing: the unit, bot, mark and budget go back for the next pick (the Turtle glue calls it after every order).
         DungeonRun::CcOrderTaken(run, order, answer.accepted);
         if (answer.accepted)

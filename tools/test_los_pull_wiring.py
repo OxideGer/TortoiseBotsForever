@@ -66,14 +66,14 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertGreater(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
         self.assertEqual(lift.count("RunOf(bot)"), 1)
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
-        drop = resume.index("DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z)")
+        drop = resume.index("DungeonRun::LosPullHoldIs(runRec->run, hold.step, hold.losSerial)")
         self.assertLess(drop, resume.index("h3::QueueOrder("))      # dropped before it can be queued again
         self.assertLess(drop, resume.index("RunHoldFate("))
 
     def test_the_move_is_checked_again_as_it_goes_out(self):
         i = RUN.index("!LosPointStillClear(rec, run, facts.team)")
         self.assertIn("if (!order.empty() && !losVetoed)", RUN[i:i + 700])
-        self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));"))
+        self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order),"))
         self.assertIn("order == run.losOrder", RUN[i - 200:i])
         fn = body(STANDS, "bool LosPointStillClear(")
         # the search's own rules: the point read again, judged by the policy's reject kinds (path length, beside the way, uncleared pack, idle pack)
@@ -113,7 +113,7 @@ class LosPullWiringTest(unittest.TestCase):
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
         i = resume.index("if (!found->second.lifted)")
         part = resume[i:resume.index("LiftedRunHold hold = found->second;")]
-        self.assertIn("DungeonRun::LosPullMoveIs(losRun->run, found->second.step,", part)   # that run's hold, on that step, at that point
+        self.assertIn("DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial)", part)   # that run's move number, on that step
         self.assertIn("losRun->runId == found->second.runId", part)
         self.assertIn("!DungeonRun::LosPullKeepsHold(losRun->run)", part)                     # only once the pull is over
         self.assertIn("RunHolds().erase(found);", part)
@@ -162,6 +162,16 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("r.losSightKnown && !r.losExposed.empty()", POLICY)
         self.assertIn("a shooter sees \" + r.losExposed + \" again, fighting", POLICY)
         self.assertIn("if (r.losPhase != LosPullPhase::Go && r.losPhase != LosPullPhase::Hold)", POLICY)  # the answer is recorded in the hold too
+    def test_the_hold_carries_the_sight_pulls_own_move_number(self):
+        self.assertIn("++r.losMoveSerial;", POLICY)
+        self.assertIn("serial == r.losMoveSerial", POLICY)
+        self.assertNotIn("LosPullMoveIs", ORDERS)
+        self.assertIn("hold.losSerial = o.losSerial;", body(ORDERS, "void RememberRunHold(Player* bot, Order const& o)"))
+        self.assertIn("run.losMoveSerial", RUN)                           # the glue passes it to the order
+        orders_h = (ROOT / "forever/src/host/run/TbRunOrders.h").read_text()
+        self.assertIn("uint32 losSerial = 0", orders_h)
+        api = (ROOT / "forever/src/host/TbOrdersApi.h").read_text()
+        self.assertIn("uint32 losSerial = 0", api)
 
 if __name__ == "__main__":
     unittest.main()

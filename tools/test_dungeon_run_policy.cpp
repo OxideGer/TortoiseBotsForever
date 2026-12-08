@@ -45199,12 +45199,11 @@ static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
     Facts calm = Party(0);
     Tick(r, calm);
     CHECK(r.losPhase == LosPullPhase::Watch);
-    CHECK(LosPullMoveIs(r, step, -6.0f, 3.0f, 0.0f));
-    CHECK(LosPullMoveIs(r, step, -5.8f, 3.2f, 0.0f));
-    CHECK(!LosPullMoveIs(r, step, -6.0f, 9.0f, 0.0f)); // another hold of the step is the run's
-    CHECK(!LosPullMoveIs(r, step + 1, -6.0f, 3.0f, 0.0f)); // ... and so is the same point on another step
+    CHECK(LosPullHoldIs(r, step, r.losMoveSerial) && r.losMoveSerial == 1); // the sight pull's own move
+    CHECK(!LosPullHoldIs(r, step, 0));                  // an ordinary hold at the same point is the run's
+    CHECK(!LosPullHoldIs(r, step + 1, r.losMoveSerial)); // ... and so is the same move on another step
     Run none = LosFightRun(plan);
-    CHECK(!LosPullMoveIs(none, none.step, -6.0f, 3.0f, 0.0f) && !LosPullKeepsHold(none));
+    CHECK(!LosPullHoldIs(none, none.step, 1) && !LosPullKeepsHold(none));
     // A move the glue vetoes as it goes out (a patrol came within the ring): ended, no order, nothing kept.
     Run v = LosFightRun(plan);
     Facts g = LosFightFacts(30);
@@ -45526,6 +45525,31 @@ static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
     CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
     CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2 again, fighting");
     CHECK(!LosPullKeepsHold(r));
+}
+
+// #1063: the hold cleanup matches the sight pull's own move number, not its coordinates: an ordinary hold at the same point (serial 0)
+// and an older move are left alone, and another step never matches.
+static void TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(r.losMoveSerial == 0);
+    CHECK(!LosPullHoldIs(r, r.step, 0));
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(r.losMoveSerial == 1);
+    CHECK(LosPullHoldIs(r, r.step, 1));
+    CHECK(!LosPullHoldIs(r, r.step, 0));                          // an ordinary hold at the same point
+    CHECK(!LosPullHoldIs(r, r.step + 1, 1));                      // another step
+    CHECK(!LosPullHoldIs(r, r.step, 2));                          // a move that was never placed
+    Run q = LosFightRun(plan);
+    CHECK(LosTicksToSearch(q, f) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    q.losPhase = LosPullPhase::Search;                            // a new search picks a new point
+    LosPullPicked(q, {LosPoint(-8, 3, 9)}, {}, 0);
+    CHECK(q.losMoveSerial == 2);
+    CHECK(!LosPullHoldIs(q, q.step, 1) && LosPullHoldIs(q, q.step, 2));   // the older move is not this hold
 }
 
 // The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
@@ -61230,6 +61254,7 @@ int main()
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
+    TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
