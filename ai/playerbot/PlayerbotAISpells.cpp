@@ -11,6 +11,7 @@
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/policy/combat/TargetFacingPolicy.h"
+#include "playerbot/policy/combat/SpellReflectPolicy.h"
 #include "playerbot/SchoolSwitchCast.h"
 #include "host/TbSchool.h"
 #include "strategy/values/LastMovementValue.h"
@@ -514,6 +515,18 @@ bool CcKindDenied(PlayerbotAI* ai, std::uint32_t kind, SpellCastResult* checkRes
         *checkResult = SPELL_FAILED_NOT_READY;
     return true;
 }
+
+// Spell reflect (#1077): the schools the unit's reflect auras cover, 0 when it has none. SPELL_AURA_REFLECT_SPELLS covers every
+// school; SPELL_AURA_REFLECT_SPELLS_SCHOOL covers the schools in its misc value (ForeverCore SpellAuraEffects.cpp).
+uint32 ReflectSchoolMaskOf(Unit const* unit)
+{
+    uint32 mask = 0;
+    if (!unit->GetAuraEffectsByType(SPELL_AURA_REFLECT_SPELLS).empty())
+        mask |= SPELL_SCHOOL_MASK_ALL;
+    for (AuraEffect const* effect : unit->GetAuraEffectsByType(SPELL_AURA_REFLECT_SPELLS_SCHOOL))
+        mask |= uint32(effect->GetMiscValue());
+    return mask;
+}
 } // namespace
 
 bool PlayerbotAI::CanCastSpell(std::string name, Unit* target, uint8 effectMask, Item* itemTarget, bool ignoreRange, bool ignoreInCombat, bool ignoreMount, SpellCastResult* checkResult)
@@ -732,6 +745,26 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
                 if (checkResult)
                 {
                     *checkResult = SPELL_FAILED_TARGET_FRIENDLY;
+                }
+
+                return false;
+            }
+        }
+
+        // Spell reflect (#1077): a harmful spell into a unit that reflects it hits the caster (the Mana Wraith's
+        // Reflection Field 1303458 reflects every school). Refused here, so the rotation falls through to the next spell.
+        if (target != bot && !spellInfo->IsPositive() && sServerFacade.IsHostileTo(bot, target))
+        {
+            uint32 const reflectMask = ReflectSchoolMaskOf(target);
+            bool const canReflect = ai::SpellCanBeReflected(spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MAGIC,
+                spellInfo->HasAttribute(SPELL_ATTR0_IS_ABILITY), spellInfo->HasAttribute(SPELL_ATTR7_ALLOW_SPELL_REFLECTION),
+                spellInfo->HasAttribute(SPELL_ATTR1_NO_REFLECTION), spellInfo->HasAttribute(SPELL_ATTR0_NO_IMMUNITIES),
+                spellInfo->IsPassive());
+            if (ai::WouldBeReflected(reflectMask != 0, reflectMask, uint32(spellInfo->GetSchoolMask()), canReflect))
+            {
+                if (checkResult)
+                {
+                    *checkResult = SPELL_FAILED_IMMUNE;
                 }
 
                 return false;
