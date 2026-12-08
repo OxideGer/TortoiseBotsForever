@@ -42,11 +42,30 @@ if [ "$unmerged" != "$unmerged_generated" ]; then
     exit 1
 fi
 
-# Keep only pending entries that are driver-managed and still unmerged: an aborted merge leaves the
-# file behind, and that stale entry must not turn a later run into an auto-stage of unrelated edits.
+# Reject uncommitted edits to generator inputs: the generators read the worktree, but the commit records
+# the index, so a check that passed on newer bytes would commit output that does not match its source.
+# The three generated outputs are expected to differ here; the run-knob table is an input (its --fix
+# output is left unstaged, so stage it before running this script again).
+dirty=""
+for path in $(git diff --name-only) $(git ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt); do
+    case "$path" in
+        docs/server/config-keys.md|forever/conf/aiplayerbot.conf.dist|runtime/DecisionCaptureFields.gen.h) ;;
+        *) dirty="$dirty $path" ;;
+    esac
+done
+if [ -n "$dirty" ]; then
+    echo "tbf-regen: these uncommitted changes would be checked but not committed:" >&2
+    printf '  %s\n' $dirty >&2
+    echo "tbf-regen: stage or discard them, then run this script again" >&2
+    exit 1
+fi
+
+# Keep only pending entries recorded for a conflict that is still in the index: an aborted merge leaves
+# the file behind, and a modify/delete conflict on the same path never ran the driver. Both blob ids of
+# the recorded content conflict must still match the unmerged stages before the path is staged.
 live=""
 if [ -s "$pending" ]; then
-    while IFS= read -r path; do
+    while IFS='	' read -r path ours theirs; do
         [ -n "$path" ] || continue
         case "$path" in
             docs/server/config-keys.md|forever/conf/aiplayerbot.conf.dist|runtime/DecisionCaptureFields.gen.h) ;;
@@ -55,10 +74,21 @@ if [ -s "$pending" ]; then
                 continue
                 ;;
         esac
-        if [ -n "$(git ls-files -u -- "$path")" ]; then
+        if [ -z "$ours" ] || [ -z "$theirs" ]; then
+            echo "tbf-regen: ignoring pending $path (record has no conflict identity)" >&2
+            continue
+        fi
+        index=$(git ls-files -u -- "$path")
+        if [ -z "$index" ]; then
+            echo "tbf-regen: ignoring pending $path (not unmerged: merge finished, aborted or resolved)" >&2
+            continue
+        fi
+        now_ours=$(printf '%s\n' "$index" | awk '$3 == 2 {print $2; exit}')
+        now_theirs=$(printf '%s\n' "$index" | awk '$3 == 3 {print $2; exit}')
+        if [ "$now_ours" = "$ours" ] && [ "$now_theirs" = "$theirs" ]; then
             live="$live $path"
         else
-            echo "tbf-regen: ignoring pending $path (not unmerged: merge finished, aborted or resolved)" >&2
+            echo "tbf-regen: ignoring pending $path (does not match this conflict: modify/delete or another merge)" >&2
         fi
     done < "$pending"
 fi

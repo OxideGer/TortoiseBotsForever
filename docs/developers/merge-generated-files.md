@@ -74,7 +74,10 @@ git commit --no-edit
 
 If the merge is stopped for other conflicts, resolve **and stage** those first, then run the regen
 step before `git commit`; it refuses to regenerate from conflict-marker sources or an unmerged knob
-table. If a merge commit already exists (for example you regenerated after committing), use
+table. It also refuses while any generator input has uncommitted edits (other than the three generated
+outputs): the generators read the working tree, so it would otherwise check bytes that the commit does
+not record. Stage or discard those edits first. The knob table's own citation refresh is left unstaged,
+so stage it before running the script again. If a merge commit already exists (for example you regenerated after committing), use
 `git commit --amend --no-edit`.
 
 The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the

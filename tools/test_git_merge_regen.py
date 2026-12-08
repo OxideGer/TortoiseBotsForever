@@ -139,7 +139,10 @@ class MergeDriverTest(unittest.TestCase):
         self.assertIn("theirs entry", (self.root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
         pending = self.pending_path(self.git_dir())
-        self.assertEqual(pending.read_text(encoding="utf-8").splitlines(), [GENERATED])
+        records = [line.split("\t") for line in pending.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([record[0] for record in records], [GENERATED])
+        self.assertEqual(len(records[0]), 3)
+        self.assertTrue(all(record[1] for record in records[0][1:]))
 
         regen = self.run_script("regen-after-merge.sh")
         self.assertIn("regenerating for:", regen.stdout)
@@ -203,8 +206,8 @@ class MergeDriverTest(unittest.TestCase):
 
         linked_git_dir = self.git_dir(cwd=linked)
         self.assertNotEqual(Path(linked_git_dir), Path(self.git_dir()))
-        self.assertEqual(self.pending_path(linked_git_dir).read_text(encoding="utf-8").splitlines(),
-                         [GENERATED])
+        linked_records = self.pending_path(linked_git_dir).read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line.split("\t")[0] for line in linked_records], [GENERATED])
         self.assertFalse(self.pending_path(self.git_dir()).exists())
 
         self.run_script("regen-after-merge.sh", cwd=linked)
@@ -225,9 +228,11 @@ class MergeDriverTest(unittest.TestCase):
         self.assertTrue(pending.is_file())  # git leaves the driver's file behind
         (self.root / KNOBS).write_text("unstaged authored note\n", encoding="utf-8")
 
-        regen = self.run_script("regen-after-merge.sh")
-        self.assertIn("ignoring pending " + GENERATED, regen.stdout)
-        self.assertFalse(pending.exists())
+        # The unstaged authored note is a generator input, so the regen step must refuse, not stage.
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("uncommitted changes", regen.stdout)
+        self.assertIn(KNOBS, regen.stdout)
         status = self.git("status", "--short")
         self.assertIn(" M " + KNOBS, status)
         self.assertNotIn("M  " + GENERATED, status)
@@ -266,6 +271,35 @@ class MergeDriverTest(unittest.TestCase):
         self.git("add", KNOBS)
         regen = self.run_script("regen-after-merge.sh")
         self.assertIn("nothing pending", regen.stdout)
+
+    def test_modify_delete_conflict_is_not_staged_from_a_stale_record(self):
+        # Leave a pending record behind, then hit a modify/delete conflict on the same path: the driver
+        # never ran for that conflict, so the record must not authorize staging it.
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+        self.git("merge", "--abort")
+        pending = self.pending_path(self.git_dir())
+        self.assertTrue(pending.is_file())
+
+        self.git("checkout", "-q", "-b", "del", "main")
+        self.git("rm", "-q", GENERATED)
+        self.git("commit", "-q", "-m", "delete generated")
+        self.git("checkout", "-q", "-b", "mod", "main")
+        (self.root / GENERATED).write_text("mod version\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "modify generated")
+
+        merge = self.merge("del")
+        self.assertNotEqual(merge.returncode, 0)
+        self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
+
+        regen = self.run_script("regen-after-merge.sh")
+        self.assertIn("does not match this conflict", regen.stdout)
+        self.assertIn("not recorded", regen.stdout)
+        self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
 
     def test_regen_keeps_pending_on_failure(self):
         # Make the first generator fail; regen must leave the conflict and the list in place.

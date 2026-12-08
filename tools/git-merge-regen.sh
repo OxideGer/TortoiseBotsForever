@@ -27,8 +27,20 @@ git_dir=$(git rev-parse --absolute-git-dir) || {
 }
 pending=$git_dir/tbf-regen-pending
 
-if ! grep -qxF "$path" "$pending" 2>/dev/null; then
-    printf '%s\n' "$path" >> "$pending" || {
+# Record the conflict's own blobs, not just the path: the regen step must be able to tell this content
+# conflict from a later modify/delete conflict on the same path (which never runs this driver).
+ours_hash=$(git hash-object -- "$ours") || {
+    echo "tbf-regen: $path: cannot hash our version" >&2
+    exit 1
+}
+theirs_hash=$(git hash-object -- "$3") || {
+    echo "tbf-regen: $path: cannot hash their version" >&2
+    exit 1
+}
+record=$(printf '%s\t%s\t%s' "$path" "$ours_hash" "$theirs_hash")
+
+if ! grep -qxF "$record" "$pending" 2>/dev/null; then
+    printf '%s\n' "$record" >> "$pending" || {
         echo "tbf-regen: $path: cannot write $pending" >&2
         exit 1
     }
