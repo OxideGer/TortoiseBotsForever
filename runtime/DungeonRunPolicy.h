@@ -12150,7 +12150,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // above its plan z): both are that point's walk.
         bool const pointOrder = order == MoveOrder(p.x, p.y, p.z, p.kind == PlanStepKind::MoveDirect) ||
             (r.walkX == p.x && r.walkY == p.y && r.walkZ == p.z &&
-                order == MoveOrder(p.x, p.y, r.walkGoalZ, p.kind == PlanStepKind::MoveDirect));
+                order == MoveOrder(p.x, p.y, r.walkGoalZ, p.kind == PlanStepKind::MoveDirect)) ||
+            // A navmesh hop toward the point (its end is the walk's own target) is that point's walk too.
+            (r.directLosWalk && r.phase == Phase::Walk &&
+                order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false));
         if (pointOrder)
         {
             std::string const point = "walk back: the point of step " + std::to_string(r.walkBackIdx + 1);
@@ -21889,6 +21892,13 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             }
             std::string const why = noWay ? "no walkable path toward " + what
                                                      : std::to_string(cap) + " hops did not reach " + what;
+            // The direct step's walk back owns its points here too: a launch point with no way goes on to the earlier
+            // point, and an earlier point with no way pauses, before any island teleport that would replay the route.
+            if (r.directLosWalk)
+            {
+                PassWalkBackPoint(r, f.leadX, f.leadY, f.leadZ, "walk back: " + why, p.kind == PlanStepKind::MoveDirect);
+                return true;
+            }
             if (PauseRestoreHoleReplay(r, why))
                 return true;
             if (r.walkBackDirect)

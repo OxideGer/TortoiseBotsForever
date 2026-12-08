@@ -24811,6 +24811,47 @@ static void TestDirectLosRetryOnlyAfterArrival()
         f = Party(0);
         CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
     }
+    // An approach hop toward the launch point refused for a path: it is the launch point's walk, so the earlier point
+    // is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        OrderRefused(r, "move 15.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The launch point out of sight with no walkable way, from an island the hop could not leave: the direct walk
+    // back's earlier point is tried, never the island teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not the island teleport
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
     // A direct step's own order at the walk's goal height (a wet point's surface) refused for no line of sight: it is
     // that step's order, so the walk back starts instead of the generic pause.
     {
