@@ -5013,9 +5013,12 @@ bool AvoidAoeAction::Execute(Event& event)
     // the bot when it stands inside the hazard. Packet only, no stance
     // change (the CC-discipline passive gate in CanPetAttack is untouched).
     RecallPetFromHazard(radius, center);
-    bool const moved = StrafeToSafety(center, radius);
+    AoeStepOutcome outcome = AoeStepOutcome::None;
+    bool const moved = StrafeToSafety(center, radius, &outcome);
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
         keepoutNoLandingUntilMs = CreatureAuraNoLandingUntilMs(*keepoutRow, WorldTimer::getMSTime());
+    if (hazardIsMine)
+        LogMineStep(outcome, moved);
     return moved;
 }
 
@@ -5043,6 +5046,34 @@ void AvoidAoeAction::RecallPetFromHazard(float radius, const WorldPosition& cent
     packet.Action = command;
     packet.TargetGUID = targetGuid;
     bot->GetSession()->HandlePetAction(packet);
+}
+
+void AvoidAoeAction::LogMineStep(AoeStepOutcome outcome, bool moved)
+{
+    // One line per mine per 2 s: the reaction pick runs the action again every
+    // tick, and a step-out spans several ticks.
+    std::uint32_t const nowMs = WorldTimer::getMSTime();
+    if (hazardMine == mineStepLogMine && WorldTimer::getMSTimeDiff(mineStepLogMs, nowMs) < 2000)
+        return;
+    mineStepLogMine = hazardMine;
+    mineStepLogMs = nowMs;
+    char const* const result = !moved ? "no-landing"
+        : outcome == AoeStepOutcome::LastResort ? "last-resort" : "moved";
+    sLog.outBasic("[BOT] mine-step %s tank=%d combat=%d mine=%u armed=%d left=%d lead=%u dist=%.1f ring=%.1f result=%s",
+        bot->GetName().c_str(), PlayerbotAI::IsTank(bot) ? 1 : 0, bot->IsInCombat() ? 1 : 0,
+        uint32(hazardMine.GetCounter()), hazardMineArmed ? 1 : 0, int(hazardMineLeftMs), hazardMineLeadMs,
+        hazardMineDist, hazardMineRingYd, result);
+}
+
+void AvoidAoeAction::LogMineHold(ObjectGuid const& mine, float dist, float ringYd)
+{
+    std::uint64_t const key = mine.GetRawValue();
+    for (std::uint64_t const logged : mineHoldLogged)
+        if (logged == key)
+            return;
+    mineHoldLogged.push_back(key);
+    sLog.outBasic("[BOT] mine-hold %s mine=%u dist=%.1f ring=%.1f",
+        bot->GetName().c_str(), uint32(mine.GetCounter()), dist, ringYd);
 }
 
 bool AvoidAoeAction::AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& outCenter)
@@ -5096,6 +5127,28 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
 {
     std::list<ObjectGuid> const& triggers = AI_VALUE(std::list<ObjectGuid>, "possible triggers");
     ObjectGuid const explicitTarget = AI_VALUE(ObjectGuid, "explicit attack target");
+    // A hold is logged once per mine: forget a mine that left the trigger
+    // list, and the whole set when the fight ends.
+    if (!mineHoldLogged.empty())
+    {
+        if (!bot->IsInCombat())
+            mineHoldLogged.clear();
+        else
+            for (std::size_t i = 0; i < mineHoldLogged.size();)
+            {
+                bool present = false;
+                for (ObjectGuid const& known : triggers)
+                    if (known.GetRawValue() == mineHoldLogged[i])
+                    {
+                        present = true;
+                        break;
+                    }
+                if (present)
+                    ++i;
+                else
+                    mineHoldLogged.erase(mineHoldLogged.begin() + i);
+            }
+    }
     for (ObjectGuid const& guid : triggers)
     {
         Unit* unit = ai->GetUnit(guid);
@@ -5142,15 +5195,28 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                 }
             AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(),
                 unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach());
+            bool const inside = InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            std::uint32_t const leadMs = ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN));
             if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
-                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,
-                    ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN))))
+                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs, leadMs))
+            {
+                // A tank in combat standing in an arming mine's ring holds it
+                // until the lead time: log the decision that lets it fire.
+                if (inside && PlayerbotAI::IsTank(bot) && bot->IsInCombat())
+                    LogMineHold(guid, bot->GetExactDist(unit), circle.radius);
                 continue;
-            if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+            }
+            if (!inside)
                 continue;
             outRadius = circle.radius;
             outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
             hazardIsMine = true;
+            hazardMine = guid;
+            hazardMineArmed = armed;
+            hazardMineLeftMs = armingLeftMs;
+            hazardMineLeadMs = leadMs;
+            hazardMineDist = bot->GetExactDist(unit);
+            hazardMineRingYd = circle.radius;
             return true;
         }
         // Selectable spinning bosses (Herod 8989) count; a selectable mob
@@ -5207,7 +5273,7 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
     return false;
 }
 
-bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius)
+bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius, AoeStepOutcome* outcome)
 {
     Unit* target = AI_VALUE(Unit*, "current target");
     // Ordered offsets (policy): strafes off the target first, straight
@@ -5478,6 +5544,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                 bot->GetMapId(), botPos.GetAngleTo(out),
                 target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+            if (outcome)
+                *outcome = AoeStepOutcome::Moved;
             return true;
         }
     }
@@ -5497,7 +5565,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
             botPos.canPathTo(away, bot) &&
             MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
+        {
+            if (outcome)
+                *outcome = AoeStepOutcome::Moved;
             return true;
+        }
     }
     // Every ordered landing stands in fire: widen the search before giving up.
     // Sixteen headings all round the bot at three step lengths, nearest first,
@@ -5558,6 +5630,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                     bot->GetMapId(), botPos.GetAngleTo(WorldPosition(bot->GetMapId(), out.x, out.y, out.z)),
                     target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+                if (outcome)
+                    *outcome = AoeStepOutcome::Moved;
                 return true;
             }
         }
@@ -5571,6 +5645,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
             bot->GetMapId(), botPos.GetAngleTo(bestMineOut),
             target ? sServerFacade.GetDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+        if (outcome)
+            *outcome = AoeStepOutcome::LastResort;
         return true;
     }
     return false;

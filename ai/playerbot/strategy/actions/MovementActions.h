@@ -15,6 +15,8 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/policy/combat/TankFacingPolicy.h"
 #include <atomic>
+#include <cstdint>
+#include <vector>
 
 namespace ai
 {
@@ -363,11 +365,16 @@ namespace ai
         virtual bool isPossible() override { return MovementAction::isPossible() && ai->CanMove(); }
 
     private:
+        // How a step-out ended, for the proximity mine's decision log.
+        enum class AoeStepOutcome { None, Moved, LastResort };
+
         bool AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& outCenter);
         bool AvoidDamagingTrap(float& outRadius, WorldPosition& outCenter);
         bool AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter);
-        bool StrafeToSafety(const WorldPosition& hazardCenter, float radius);
+        bool StrafeToSafety(const WorldPosition& hazardCenter, float radius, AoeStepOutcome* outcome = nullptr);
         void RecallPetFromHazard(float radius, const WorldPosition& center);
+        void LogMineStep(AoeStepOutcome outcome, bool moved);
+        void LogMineHold(ObjectGuid const& mine, float dist, float ringYd);
 
         // Creature aura keep-out (AiPlayerbot.AvoidCreatureAuras): the listed
         // creature that caused the current step-out (empty otherwise), and a
@@ -380,6 +387,22 @@ namespace ai
         // not cut across the mine (a landing on the far side stays inside the
         // detonation range longer than the lead time covers).
         bool hazardIsMine = false;
+        // The mine AvoidTriggerNpc chose to leave, so Execute can log the
+        // decision it took on it (logging only, never a decision input).
+        ObjectGuid hazardMine;
+        bool hazardMineArmed = true;
+        std::int32_t hazardMineLeftMs = 0;
+        std::uint32_t hazardMineLeadMs = 0;
+        float hazardMineDist = 0.0f;
+        float hazardMineRingYd = 0.0f;
+        // One decision line per mine per 2 s (the action is picked again every
+        // tick, and a step-out runs over several).
+        ObjectGuid mineStepLogMine;
+        std::uint32_t mineStepLogMs = 0;
+        // Mines a tank in combat held (AvoidTriggerNpc's continue), logged once
+        // each: pruned when the mine leaves the trigger list, cleared when the
+        // fight ends.
+        std::vector<std::uint64_t> mineHoldLogged;
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.

@@ -157,7 +157,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(mine, sensor.index("bool const selectable"))
         self.assertIn("ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),", sensor)
         self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,", sensor)
-        self.assertIn("ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN))))", sensor)
+        self.assertIn("std::uint32_t const leadMs = ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN));", sensor)
+        self.assertIn("armed, armingLeftMs, leadMs))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
