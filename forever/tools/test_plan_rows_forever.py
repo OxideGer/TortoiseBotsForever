@@ -4598,6 +4598,11 @@ def test_blackfathom_serrakis_swim_route():
 ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
 ULD_GALGANN = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_uldaman_galgann_stand.sql')
 ULD_STAND_PULL = 8192                                         # ai::kPlanFlagStandPull
+# TBF #1163: uldaman leg 13, the Archaedas event's hold spot.
+ULD_ARCHAEDAS = os.path.join(ROOT, 'sql', 'world', '2026_12_10_00_tortoisebots_uldaman_archaedas.sql')
+ULD_ARCHAEDAS_HOLD = (13, 4)
+ULD_ARCHAEDAS_SPOT = (102.0, 271.0, -51.7)
+ULD_ARCHAEDAS_ENTRIES = '2748,7309,7077,7076,10120'
 
 
 def uldaman_galgann_apply(rows, text):
@@ -4671,6 +4676,72 @@ def test_uldaman_galgann_stand_pull():
         steps = {k: dict(v) for k, v in rows.items()}
         errors = pcl.clearance_errors(steps, units, 70, scope=pcl.scope_rows((7, 6, 9)))
         problems.extend(f'plan_clearance: {e}' for e in errors)
+    return problems
+
+
+def test_uldaman_archaedas_hold_spot():
+    """TBF #1163 (live run uld-60-1601: two of three event attempts wiped at the same step).
+
+    The event's hold spot (leg 13 seq 4) was (94.0 267.8): 6.4 yd from a Guardian statue, 31-34 yd from the two Vault
+    Warders, and the stand set's tether walked the tank back to the seats, where the warders killed the casters. The
+    migration moves it to (102.0 271.0) beside Archaedas's own spawn: 15 yd from the nearest Guardian, equally far from
+    both warders and 2.7 yd from the stand set's anchor. One UPDATE, idempotent; the row keeps its kind, entry, radius,
+    param, flags, timeout and entries, and the plan keeps its 137 steps and 61 pulls."""
+    problems = []
+    if not os.path.exists(ULD_ARCHAEDAS):
+        return [f'{os.path.basename(ULD_ARCHAEDAS)} is missing']
+    text = open(ULD_ARCHAEDAS, encoding='utf-8').read()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`(.*?);", text, re.S):
+        if m.group(2) != 'ai_dungeon_step':
+            continue
+        where = re.search(r"WHERE `plan` = 'uldaman' AND `leg` = 13 AND `seq` = 4 AND `kind` = 'hold'", m.group(3))
+        if m.group(1) != 'UPDATE' or not where:
+            problems.append(f'the migration writes a step row other than the leg 13 seq 4 hold: {m.group(1)} {m.group(2)}')
+        else:
+            set_cols = dict(re.findall(r"`(\w+)` = ([-\d.]+)", m.group(3)[:where.start()]))
+            if sorted(set_cols) != ['x', 'y', 'z']:
+                problems.append(f'the hold spot sets {sorted(set_cols)}, not x, y and z')
+            for col, want in (('x', ULD_ARCHAEDAS_SPOT[0]), ('y', ULD_ARCHAEDAS_SPOT[1]), ('z', ULD_ARCHAEDAS_SPOT[2])):
+                if col in set_cols and abs(float(set_cols[col]) - want) > 0.001:
+                    problems.append(f'the hold spot sets {col} = {set_cols[col]}, not {want}')
+    table = read_plan(ULD_PLAN)
+    base = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
+    if ULD_ARCHAEDAS_HOLD not in base:
+        return problems + ['the shipped uldaman plan has no leg 13 seq 4 row']
+    rows = uldaman_galgann_apply(base, text)
+    if uldaman_galgann_apply(rows, text) != rows:
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    changed = sorted(k for k in rows if rows[k] != base[k])
+    if changed != [ULD_ARCHAEDAS_HOLD]:
+        problems.append(f'rows changed other than leg 13 seq 4: {changed}')
+    hold, was = rows.get(ULD_ARCHAEDAS_HOLD, {}), base[ULD_ARCHAEDAS_HOLD]
+    for col, want in (('kind', 'hold'), ('entry', 2), ('radius', 45.0), ('param', 3), ('flags', 40),
+                      ('timeout_s', 600), ('entries', ULD_ARCHAEDAS_ENTRIES)):
+        if hold.get(col) != want:
+            problems.append(f'the hold row reads {col} = {hold.get(col)!r}, not {want!r}')
+    spot = (float(hold.get('x', 0.0)), float(hold.get('y', 0.0)), float(hold.get('z', 0.0)))
+    spawns, _paths = P.read_spawns(70)
+    guardians = [s for s in spawns if s['entry'] == 7076]
+    warders = [s for s in spawns if s['entry'] == 10120
+               and math.hypot(s['x'] - 104.34, s['y'] - 272.31) <= 35.0]
+    boss = [s for s in spawns if s['entry'] == 2748]
+    if not guardians or not boss or len(warders) != 2:
+        return problems + ['the map 70 spawn list lost the Guardians, a Vault Warder or Archaedas']
+    if min(math.hypot(s['x'] - spot[0], s['y'] - spot[1]) for s in boss) > 3.0:
+        problems.append(f'the hold spot {spot} is not within 3 yd of Archaedas\'s spawn')
+    if min(math.hypot(s['x'] - spot[0], s['y'] - spot[1]) for s in guardians) < 12.0:
+        problems.append(f'the hold spot {spot} is under 12 yd from a Guardian statue')
+    # the shiped point is the one the live run used: on a Guardian statue and 30+ yd from a warder
+    old = (float(was['x']), float(was['y']))
+    if min(math.hypot(s['x'] - old[0], s['y'] - old[1]) for s in guardians) >= 7.0:
+        problems.append(f'the shipped hold spot {old} is not on a Guardian statue: the migration moves the wrong row')
+    if min(math.hypot(s['x'] - old[0], s['y'] - old[1]) for s in warders) < 30.0:
+        problems.append(f'the shipped hold spot {old} was not 30+ yd from a Vault Warder')
+    if len(rows) != 137:
+        problems.append(f'the plan has {len(rows)} steps, not 137')
+    pulls = sum(1 for r in rows.values() if r['kind'] == 'pull')
+    if pulls != 61:
+        problems.append(f'the plan has {pulls} pull steps, not 61')
     return problems
 
 
@@ -5337,6 +5408,11 @@ def main():
     bad += bool(problems)
     problems = test_uldaman_galgann_stand_pull()
     print('uldaman galgann stand pull:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_uldaman_archaedas_hold_spot()
+    print('uldaman archaedas hold spot:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
