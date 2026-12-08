@@ -44941,6 +44941,670 @@ static void TestTotemFocusYieldsToTheRetreat()
     CHECK(Tick(q, g) == "focus 501");
 }
 
+// ---- AiPlayerbot.DungeonRunLosPull (#957): the line-of-sight pull for ranged packs ----
+
+// A pull step's fight with a ranged unit (guid 77) standing back at `shooterX`, hitting a party bot; the lead bot at the origin,
+// a healer 2 yd from it. The key is on unless `key` says otherwise.
+static Facts LosFightFacts(float shooterX, bool key = true)
+{
+    Facts f = Party(0);
+    f.anyInCombat = true;
+    f.leadInCombat = true;
+    f.leadIsTank = true;
+    f.engagedRead = true;
+    f.alive = 5;
+    f.losPull = key;
+    f.members = {Mem("Healer", 2)};
+    UnitFact u = Unit(77, 4519, shooterX);
+    u.x = shooterX;
+    u.hitsParty = true;
+    u.reachesTarget = true; // standing and casting at its victim
+    u.victimBot = "Healer";
+    u.caster = true;
+    u.attackable = true;
+    u.health = 900;
+    u.maxHealth = 1000;
+    f.engagedUnits = {u};
+    return f;
+}
+
+// The why of the last los-pull-end event of the run (empty: none).
+static std::string LosEnd(const Run& r)
+{
+    std::string why;
+    for (const Run::EventNote& e : r.runEvents)
+        if (e.name == "los-pull-end")
+            why = e.why;
+    return why;
+}
+
+static Run LosFightRun(DungeonPlan& plan)
+{
+    plan.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {4519})};
+    Run r = Start(&plan, 1);
+    r.fighting = true;
+    r.restDue = false;
+    return r;
+}
+
+static LosCandidate LosPoint(float x, float y, float pathYd, std::uint32_t seenBy = 0, bool reachable = true, bool wet = false)
+{
+    LosCandidate c;
+    c.x = x;
+    c.y = y;
+    c.reachable = reachable;
+    c.wet = wet;
+    c.seenBy = seenBy;
+    c.pathYd = pathYd;
+    return c;
+}
+
+// At the point: the tick that asks the glue whether any bot is in their sight, the glue's answer (every bot out of sight), and the tick
+// after it, which returns that tick's order.
+static std::string LosArrive(Run& r, const Facts& f)
+{
+    std::string const asking = Tick(r, f);
+    CHECK(asking.empty() && r.losSightWanted);
+    LosSightAnswered(r, {});
+    return Tick(r, f);
+}
+
+// Ticks until the run asks the glue for the point (the shooter stood still kLosPullStillMs), returns the ticks it took.
+static int LosTicksToSearch(Run& r, const Facts& f)
+{
+    for (int i = 1; i <= 10; ++i)
+    {
+        CHECK(Tick(r, f).compare(0, 5, "move ") != 0);
+        if (r.losPullWanted)
+            return i;
+    }
+    return -1;
+}
+
+// The point choice: out of every shooter's sight, reachable, dry, within 15 yd of the stand, away from every idle pack; of those
+// the shortest path. Each rejected candidate below is shorter than the one chosen, so a rule that is missing picks it.
+static void TestLosPullPicksTheNearestHiddenPoint()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) == 4); // the first tick sets the watch, three more make kLosPullStillMs
+    CHECK(r.losPhase == LosPullPhase::Search && r.losShooters.size() == 1 && r.losShooters[0].guid == 77);
+    CHECK(r.losRefX == 0.0f && r.losRefY == 0.0f); // no stand row: where the lead bot stands
+    std::vector<LosCandidate> c = {
+        LosPoint(3, 0, 2, 1),                // in sight
+        LosPoint(4, 0, 2, 0, true, true),    // wet
+        LosPoint(5, 0, 2, 0, false),         // no path
+        LosPoint(16, 0, 3),                  // 16 yd from the stand
+        LosPoint(0, 9, 4),                   // beside an idle pack (below)
+        LosPoint(-6, 3, 9),                  // the one
+        LosPoint(-8, 3, 11),                 // hidden too, longer path
+    };
+    std::vector<StandHostile> idle = {StandHostile{0, 25, 0, 1234}}; // 16 yd from (0,9): inside kLosPullIdleYd
+    CHECK(LosPointReject(r, c[0], idle, 0) == "in sight of a ranged unit");
+    CHECK(LosPointReject(r, c[1], idle, 0) == "in liquid");
+    CHECK(LosPointReject(r, c[2], idle, 0) == "no path");
+    CHECK(LosPointReject(r, c[3], idle, 0) == "too far from the stand");
+    CHECK(LosPointReject(r, c[4], idle, 0) == "another pack close by");
+    CHECK(LosPointReject(r, c[5], idle, 0).empty());
+    CHECK(PickLosPoint(r, c, idle, 0) == 5);
+    LosPullPicked(r, c, idle, 0);
+    CHECK(!r.losPullWanted && r.losPhase == LosPullPhase::Go);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0"); // one party-wide move to the point
+    CHECK(r.note.find("line-of-sight pull: the party steps out of sight of 1 ranged unit(s)") == 0);
+    // Under way: the order resent once after kLosPullResendMs, never a third time.
+    int moves = 0;
+    for (int i = 0; i < 7; ++i)
+        moves += Tick(r, f) == "move -6.0 3.0 0.0" ? 1 : 0;
+    CHECK(moves == 1);
+    // Arrived: held out of their sight; the shooter still stands back for kLosPullHoldMs, then the fight is the bots' own.
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    for (std::uint32_t ms = kTickMs; ms < kLosPullHoldMs; ms += kTickMs)
+        CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r) == "line-of-sight pull: held 15 s, fighting");
+    // Spent: once a fight. The next fight (the party out of combat in between) may do it again.
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, f).compare(0, 5, "move ") != 0 && !r.losPullWanted);
+    Facts calm = Party(0);
+    Tick(r, calm);
+    CHECK(r.losPhase == LosPullPhase::Watch);
+}
+
+// The hold ends when a shooter closes in: the tank takes it (off its stay), and not before it is within kLosPullCloseYd.
+static void TestLosPullHoldEndsWhenTheShooterComesIn()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    f.engagedUnits[0].x = 5; // 11 yd from the lead bot: still out
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    f.engagedUnits[0].x = 0; // 6.7 yd: in
+    CHECK(Tick(r, f) == "attack 77" && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r).find("line-of-sight pull: 4519 came in") == 0);
+    // A unit on the tank, or a hit healer, ends it too, with no order.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(q, g) == "move -6.0 3.0 0.0");
+    UnitFact h = Unit(90, 4520, 20);
+    h.hitting = true;
+    h.victimHealer = true;
+    g.partyAttackers = {h};
+    CHECK(Tick(q, g).empty() && q.losPhase == LosPullPhase::Spent && LosEnd(q).find("a healer is hit") != std::string::npos);
+}
+
+// The tank is not left alone for the sight rule: a unit on the tank, or a tank under kLosPullTankLowPct, ends it on that tick, in the
+// move's phase and in the hold, and no tick but the one that sends the move is held (the guard and the rest run).
+static void TestLosPullYieldsToATankInTrouble()
+{
+    DungeonPlan plan;
+    auto going = [&](Run& r, Facts& f)
+    {
+        r = LosFightRun(plan);
+        f = LosFightFacts(30);
+        CHECK(LosTicksToSearch(r, f) > 0);
+        LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+        CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    };
+    Run r;
+    Facts f;
+    going(r, f);
+    f.leadHasAttacker = true; // in the move's phase
+    CHECK(Tick(r, f).compare(0, 5, "move ") != 0 && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r) == "line-of-sight pull: a unit is on the tank, fighting");
+    going(r, f);
+    f.leadHasAttacker = false;
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    MemberFact tank = Mem("Tanky", 0);
+    tank.tank = true;
+    tank.healthPct = kLosPullTankLowPct - 1; // in the hold
+    f.members.push_back(tank);
+    Tick(r, f);
+    CHECK(r.losPhase == LosPullPhase::Spent && LosEnd(r).find("the tank is under 50 % health") != std::string::npos);
+    // A tank at the line is fine; a low health of a bot that is no tank is the healer rule's.
+    going(r, f);
+    tank.healthPct = kLosPullTankLowPct;
+    f.members.push_back(tank);
+    MemberFact dps = Mem("Dps", 3);
+    dps.healthPct = 10;
+    f.members.push_back(dps);
+    f.leadX = -6;
+    f.leadY = 3;
+    LosArrive(r, f);
+    CHECK(r.losPhase == LosPullPhase::Hold);
+}
+
+// A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned unit stands still because it
+// cannot move: neither is a shooter, however long it stands.
+static void TestLosPullIgnoresUnitsOnPetsAndRootedOnes()
+{
+    DungeonPlan plan;
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        Run r = LosFightRun(plan);
+        Facts f = LosFightFacts(30);
+        f.engagedUnits[0].victimPet = kind == 1;
+        f.engagedUnits[0].immobile = kind == 2;
+        for (int i = 0; i < 12; ++i)
+            Tick(r, f);
+        if (kind == 0) // control: the same unit on a bot is a shooter
+            CHECK(r.losPullWanted || r.losPhase != LosPullPhase::Watch);
+        else
+            CHECK(!r.losPullWanted && r.losPhase == LosPullPhase::Watch && r.losShooters.empty());
+    }
+    // A rooted unit among shooters is left out of the list the glue hides from.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    UnitFact second = g.engagedUnits[0];
+    second.guid = 78;
+    second.x = 35;
+    second.immobile = true;
+    g.engagedUnits.push_back(second);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    CHECK(q.losShooters.size() == 1 && q.losShooters[0].guid == 77);
+}
+
+// The tank's run hold is kept while the party moves to the point and holds (the host's fight lift would let it walk back into
+// sight), and the hold the move placed is dropped after the fight, not put back.
+static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(!LosPullKeepsHold(r));
+    CHECK(LosTicksToSearch(r, f) > 0);
+    CHECK(!LosPullKeepsHold(r)); // searching
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(LosPullKeepsHold(r)); // the move's phase
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    LosArrive(r, f);
+    CHECK(r.losPhase == LosPullPhase::Hold && LosPullKeepsHold(r));
+    f.engagedUnits[0].x = 0; // the shooter comes in: released
+    CHECK(Tick(r, f) == "attack 77" && !LosPullKeepsHold(r));
+    // The move's hold: after the fight it is not put back, wherever the fight's own reset left the pull's state.
+    std::size_t const step = r.step;
+    Facts calm = Party(0);
+    Tick(r, calm);
+    CHECK(r.losPhase == LosPullPhase::Watch);
+    CHECK(LosPullMoveIs(r, step, -6.0f, 3.0f, 0.0f));
+    CHECK(LosPullMoveIs(r, step, -5.8f, 3.2f, 0.0f));
+    CHECK(!LosPullMoveIs(r, step, -6.0f, 9.0f, 0.0f)); // another hold of the step is the run's
+    CHECK(!LosPullMoveIs(r, step + 1, -6.0f, 3.0f, 0.0f)); // ... and so is the same point on another step
+    Run none = LosFightRun(plan);
+    CHECK(!LosPullMoveIs(none, none.step, -6.0f, 3.0f, 0.0f) && !LosPullKeepsHold(none));
+    // A move the glue vetoes as it goes out (a patrol came within the ring): ended, no order, nothing kept.
+    Run v = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(v, g) > 0);
+    LosPullPicked(v, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(v, g) == "move -6.0 3.0 0.0");
+    LosPullEnd(v, "line-of-sight pull: the point is no longer clear");
+    CHECK(!LosPullKeepsHold(v));
+    for (int i = 0; i < 12; ++i)
+        CHECK(Tick(v, g).compare(0, 5, "move ") != 0);
+}
+
+// A detour is no point, and neither is a way past a pack: the path of a hidden point longer than twice the stand's reach, or passing
+// within kLosPullPathIdleYd of a pack out of combat (a pack that stands far from the point itself), is refused.
+static void TestLosPullRefusesADetourAndAWayPastAPack()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate longWay = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    longWay.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(r, longWay, {}, 0).compare(0, 10, "a detour: ") == 0);
+    LosCandidate fair = LosPoint(-6, 3, kLosPullMaxPathYd);
+    fair.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(r, fair, {}, 0).empty());
+    // A pack 40 yd from the point (far from the ring) but 10 yd off the middle of a path that swings out to it: refused.
+    LosCandidate swing = LosPoint(-6, 3, 28);
+    swing.path = {PathPoint{0, 0, 0}, PathPoint{10, 25, 0}, PathPoint{-6, 3, 0}};
+    std::vector<StandHostile> pack = {StandHostile{20, 28, 0, 55}}; // 10 yd from the second leg's end
+    CHECK(ai::PlanDistance(-6, 3, 0, 20, 28, 0) >= kLosPullIdleYd); // the end point alone would pass
+    CHECK(LosPointReject(r, swing, pack, 0) == "a pack beside its path");
+    CHECK(LosPointReject(r, swing, {StandHostile{20, 60, 0, 55}}, 0).empty()); // control: the same way, the pack far off
+    // The picker falls back to the clean point.
+    LosCandidate clean = LosPoint(-8, 3, 12);
+    clean.path = {PathPoint{0, 0, 0}, PathPoint{-8, 3, 0}};
+    CHECK(PickLosPoint(r, {swing, longWay, clean}, pack, 0) == 2);
+}
+
+// "Targets a bot" is not "hits it": a unit that stands far and still but neither reaches its victim nor hurts a bot never starts it; one
+// that shows no cast (an instant shot) does once a bot is losing health.
+static void TestLosPullNeedsReachOrDamage()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    f.engagedUnits[0].reachesTarget = false;
+    for (int i = 0; i < 12; ++i)
+        Tick(r, f);
+    CHECK(!r.losPullWanted && r.losPhase == LosPullPhase::Watch && r.losShooters.empty());
+    Run q = LosFightRun(plan);
+    int asked = -1;
+    for (int i = 0; i < 12 && asked < 0; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.engagedUnits[0].reachesTarget = false;
+        g.members[0].healthPct = 100 - 5 * i; // the healer loses health every tick
+        Tick(q, g);
+        if (q.losPullWanted)
+            asked = i;
+    }
+    CHECK(asked >= 3);
+    // The damage evidence is bounded: it ends kLosPullHurtMs after the last loss.
+    Run p = LosFightRun(plan);
+    Facts h = LosFightFacts(30);
+    h.engagedUnits[0].reachesTarget = false;
+    h.members[0].healthPct = 80;
+    Tick(p, h);
+    h.members[0].healthPct = 70; // one loss, then none
+    for (int i = 0; i < 12; ++i)
+        Tick(p, h);
+    CHECK(!p.losPullWanted && p.losPhase == LosPullPhase::Watch);
+    // The evidence is the unit's own victim's: another bot losing health says nothing about a still unit hitting no one.
+    Run o = LosFightRun(plan);
+    for (int i = 0; i < 12; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.members = {Mem("Healer", 2), Mem("Ranger", 3)};
+        g.engagedUnits[0].reachesTarget = false;   // its victim is the Healer, which loses nothing
+        g.members[1].healthPct = 100 - 5 * i;      // ... the Ranger loses health every tick
+        Tick(o, g);
+        CHECK(!o.losPullWanted && o.losShooters.empty());
+    }
+    CHECK(o.losPhase == LosPullPhase::Watch);
+    // A victim that is no bot (empty name) never counts as hurt.
+    Run n = LosFightRun(plan);
+    for (int i = 0; i < 12; ++i)
+    {
+        Facts g = LosFightFacts(30);
+        g.engagedUnits[0].reachesTarget = false;
+        g.engagedUnits[0].victimBot.clear();
+        g.members[0].healthPct = 100 - 5 * i;
+        Tick(n, g);
+        CHECK(!n.losPullWanted);
+    }
+}
+
+// The log line says why no point was found: every rejected point counted under its kind.
+static void TestLosPullCountsWhyNoPointIsFound()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate detour = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    detour.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate beside = LosPoint(-6, -3, 28);
+    beside.path = {PathPoint{0, 0, 0}, PathPoint{10, 25, 0}, PathPoint{-6, -3, 0}};
+    std::vector<LosCandidate> c = {
+        LosPoint(3, 0, 2, 1, false), LosPoint(0, 3, 2, 1, false),   // seen (twice): the glue reads no path for a seen point
+        LosPoint(4, 0, 2, 0, true, true),             // wet
+        LosPoint(5, 0, 2, 0, false),                  // no or partial path
+        LosPoint(16, 0, 3),                           // too far from the stand
+        LosPoint(0, 9, 4),                            // too near an idle pack
+        detour, beside,
+    };
+    std::vector<StandHostile> idle = {StandHostile{0, 25, 0, 1234}, StandHostile{20, 28, 0, 55}};
+    CHECK(LosRejectCounts(r, c, idle, 0) == "1 too far from the stand, 1 wet, 2 seen by a shooter, 1 no or partial path, "
+        "1 detour, 1 too near idle hostiles, 1 beside its path");
+    CHECK(LosRejectCounts(r, {}, {}, 0) == "none read");
+    LosPullPicked(r, c, idle, 0);
+    CHECK(r.losPhase == LosPullPhase::Spent && r.losRejects.find("1 beside its path") != std::string::npos);
+    CHECK(LosEnd(r).find("(8 read; rejected: 1 too far from the stand,") != std::string::npos);
+}
+
+// The hold starts only after the move went out and every bot is out of their sight at the point: a tank that already stands within the
+// arrival yards of a point still gets the move first (it places the hold), a hidden point is no proof for a lead bot or a follower the
+// shooters still see, and a party that stays seen ends the pull after kLosPullGoMs with nobody held.
+static void TestLosPullHoldNeedsTheWholePartyOutOfSight()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-2, 2, 2.8f)}, {}, 0);
+    f.leadX = -2;   // the tank is already within kArriveYd of the point (the first ring is 3 yd out)
+    f.leadY = 2;
+    CHECK(Tick(r, f) == "move -2.0 2.0 0.0" && r.losPhase == LosPullPhase::Go);   // the move first, no hold without it
+    CHECK(Tick(r, f).empty() && r.losSightWanted && r.losPhase == LosPullPhase::Go);
+    // A bot the shooters still see: no hold, asked again every kLosPullSightEveryMs.
+    LosSightAnswered(r, {"Healer", "Ranger"});
+    CHECK(!r.losSightWanted && r.losExposed == "Healer, Ranger");
+    for (int i = 0; i < 4 && !r.losSightWanted; ++i)
+        CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go);
+    CHECK(r.losSightWanted);
+    // Only the followers come into cover: the next answer is clear and the hold starts.
+    LosSightAnswered(r, {"Ranger"});
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go);
+    LosSightAnswered(r, {});
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold && LosPullKeepsHold(r));
+    // Never in cover: after kLosPullGoMs the pull ends, naming who is seen, and nothing is held.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    LosPullPicked(q, {LosPoint(-2, 2, 2.8f)}, {}, 0);
+    g.leadX = -2;
+    g.leadY = 2;
+    CHECK(Tick(q, g).compare(0, 5, "move ") == 0);
+    for (std::uint32_t ms = 0; ms < kLosPullGoMs + 2000 && q.losPhase == LosPullPhase::Go; ms += kTickMs)
+    {
+        Tick(q, g);
+        if (q.losSightWanted)
+            LosSightAnswered(q, {"Healer"});
+    }
+    CHECK(q.losPhase == LosPullPhase::Spent && !LosPullKeepsHold(q));
+    CHECK(LosEnd(q) == "line-of-sight pull: Healer still in their sight after 10 s at the point, fighting");
+    // No answer at all (the glue never read): the same end, never a hold.
+    Run p = LosFightRun(plan);
+    Facts h = LosFightFacts(30);
+    CHECK(LosTicksToSearch(p, h) > 0);
+    LosPullPicked(p, {LosPoint(-2, 2, 2.8f)}, {}, 0);
+    h.leadX = -2;
+    h.leadY = 2;
+    for (std::uint32_t ms = 0; ms < kLosPullGoMs + 2000; ms += kTickMs)
+        CHECK(Tick(p, h).compare(0, 5, "move ") == 0 || p.losPhase != LosPullPhase::Hold);
+    CHECK(p.losPhase == LosPullPhase::Spent);
+}
+
+// The move's re-check reads the way again with the search's own rules: a patrol that walked beside the route after the point was picked
+// (outside the point's own ring) and a route that grew into a detour are refused, the picked route is not.
+static void TestLosPullRouteIsReadAgainBeforeTheMove()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate way = LosPoint(-6, 3, 28);
+    way.path = {PathPoint{0, 0, 0}, PathPoint{10, 25, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(r, way, {}, 0).empty());                                    // picked with the route clear
+    std::vector<StandHostile> patrol = {StandHostile{20, 28, 0, 55}};                // ... then a patrol came beside the first leg
+    CHECK(LosPointReject(r, way, patrol, 0) == "a pack beside its path");
+    LosCandidate detour = way;
+    detour.pathYd = kLosPullMaxPathYd + 4.0f;                                        // ... or the route recomputed longer
+    CHECK(LosPointReject(r, detour, {}, 0).compare(0, 10, "a detour: ") == 0);
+}
+
+// An answer is for where the tank stood when it was asked: a tank that leaves the point loses it (a stale "clear" would start the hold on
+// its way back), and the followers' kLosPullGatherMs count from the arrival, not from the move.
+static void TestLosPullSightAnswerDiesWithTheArrival()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(Tick(r, f).empty() && r.losSightWanted);
+    LosSightAnswered(r, {});                          // clear ...
+    CHECK(r.losSightKnown);
+    f.leadX = -1;                                     // ... but the tank steps off the point before the next tick
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go && !r.losSightKnown && r.losExposed.empty() && r.losGatherMs == 0);
+    f.leadX = -6;                                     // back on it: no hold on the stale answer, a new one is asked
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Go && r.losSightWanted);
+    LosSightAnswered(r, {});
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    // The followers' time counts from the arrival: a tank that takes 8 s to get there still gives them kLosPullGatherMs.
+    Run q = LosFightRun(plan);
+    Facts g = LosFightFacts(30);
+    CHECK(LosTicksToSearch(q, g) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(q, g) == "move -6.0 3.0 0.0");
+    for (int i = 0; i < 7; ++i)
+        Tick(q, g);                                   // 8 s on the way
+    g.leadX = -6;
+    g.leadY = 3;
+    int ticksAtPoint = 0;
+    while (q.losPhase == LosPullPhase::Go && ticksAtPoint < 30)
+    {
+        Tick(q, g);
+        ++ticksAtPoint;
+        if (q.losSightWanted)
+            LosSightAnswered(q, {"Ranger"});
+    }
+    CHECK(q.losPhase == LosPullPhase::Spent && ticksAtPoint == static_cast<int>(kLosPullGatherMs / kTickMs));
+    CHECK(LosEnd(q) == "line-of-sight pull: Ranger still in their sight after 10 s at the point, fighting");
+}
+
+// The route is clear only when every living follower's own way is: they follow the tank by their own way, past a pack the tank's way
+// does not pass. LosRouteClear is what the search and the move's re-check both ask.
+static void TestLosPullRouteIsClearForTheFollowersToo()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosCandidate lead = LosPoint(-6, 3, 9);
+    lead.path = {PathPoint{0, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate near = LosPoint(-6, 3, 10);          // a follower on the same side: a clean way
+    near.path = {PathPoint{-3, 0, 0}, PathPoint{-6, 3, 0}};
+    LosCandidate corner = LosPoint(-6, 3, 26);        // a follower around the corner: its way swings out past a pack
+    corner.path = {PathPoint{30, 0, 0}, PathPoint{30, 25, 0}, PathPoint{-6, 3, 0}};
+    std::vector<StandHostile> pack = {StandHostile{40, 25, 0, 77}};
+    CHECK(LosRouteClear(r, lead, {}, {}, 0));
+    CHECK(LosRouteClear(r, lead, {near}, pack, 0));
+    CHECK(!LosRouteClear(r, lead, {near, corner}, pack, 0));   // the pack beside the follower's way
+    CHECK(LosRouteClear(r, lead, {near, corner}, {}, 0));      // control: no pack there
+    LosCandidate longWay = LosPoint(-6, 3, kLosPullMaxPathYd + 1.0f);
+    longWay.path = corner.path;
+    CHECK(!LosRouteClear(r, lead, {longWay}, {}, 0));          // a follower's detour
+    LosCandidate noWay = LosPoint(-6, 3, 0, 0, false);
+    CHECK(!LosRouteClear(r, lead, {noWay}, {}, 0));            // a follower with no way at all
+    CHECK(!LosRouteClear(r, noWay, {}, {}, 0));                // the lead bot's own way is read first
+    // The picker takes a follower's verdict as a reject kind, counted in the log.
+    LosCandidate bad = LosPoint(-6, -3, 9);
+    bad.path = {PathPoint{0, 0, 0}, PathPoint{-6, -3, 0}};
+    bad.followerBad = true;
+    CHECK(LosPointReject(r, bad, {}, 0) == "a follower's way to it fails the same rules");
+    CHECK(PickLosPoint(r, {bad}, {}, 0) == -1);
+    CHECK(LosRejectCounts(r, {bad}, {}, 0) == "1 a follower's way");
+}
+
+// The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
+static void TestLosPullSuspendsTheStandLeashMembers()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    r.standLeashOn = true;
+    r.standLeashStep = r.step;
+    r.state = State::Running;
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);   // the move's phase
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(StandLeashFor(r).membersSuspended);                         // the hold
+    f.engagedUnits[0].x = 0;
+    CHECK(Tick(r, f) == "attack 77");
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended); // the pull ended: the leash is back
+}
+
+// The fallback: no point passes (all in sight, or all beside a pack): the pull goes on as before, nothing is ordered, held or
+// retried in the fight.
+static void TestLosPullFallsBackWhenNoPointIsFound()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(3, 0, 2, 1, false), LosPoint(-6, 3, 9, 2, false)}, {}, 0);
+    CHECK(r.losPhase == LosPullPhase::Spent && LosEnd(r).find("line-of-sight pull: no point out of their sight") == 0);
+    // The log says why: the rejected points by kind (a seen point has no path read, so it counts as seen, not as no path).
+    CHECK(r.losRejects == "2 seen by a shooter");
+    CHECK(LosEnd(r).find("rejected: " + r.losRejects) != std::string::npos);
+    for (int i = 0; i < 30; ++i)
+        CHECK(Tick(r, f).compare(0, 5, "move ") != 0 && !r.losPullWanted);
+    // No answer at all (the glue never read): the search times out the same way.
+    Run q = LosFightRun(plan);
+    CHECK(LosTicksToSearch(q, f) > 0);
+    for (std::uint32_t ms = 0; ms <= kLosPullSearchWaitMs; ms += kTickMs)
+        CHECK(Tick(q, f).empty());
+    CHECK(q.losPhase == LosPullPhase::Spent && !q.losPullWanted && LosEnd(q).find("got no answer") != std::string::npos);
+    // A refused move ends it with no pause: the fight goes on as before.
+    Run p = LosFightRun(plan);
+    CHECK(LosTicksToSearch(p, f) > 0);
+    LosPullPicked(p, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(p, f) == "move -6.0 3.0 0.0");
+    OrderRefused(p, "move -6.0 3.0 0.0", "invalid: in combat");
+    CHECK(p.losPhase == LosPullPhase::Spent && p.state == State::Running && LosEnd(p).find("refused (invalid: in combat)") != std::string::npos);
+    CHECK(Tick(p, f).compare(0, 5, "move ") != 0);
+    // A point never reached ends after kLosPullGoMs.
+    Run g = LosFightRun(plan);
+    CHECK(LosTicksToSearch(g, f) > 0);
+    LosPullPicked(g, {LosPoint(-6, 3, 9)}, {}, 0);
+    for (std::uint32_t ms = 0; ms <= kLosPullGoMs; ms += kTickMs)
+        Tick(g, f);
+    CHECK(g.losPhase == LosPullPhase::Spent && LosEnd(g).find("the point was not reached") != std::string::npos);
+}
+
+// No point beside a pack: a hidden, reachable point that stands within kLosPullIdleYd of a pack not pulled yet is no point.
+static void TestLosPullNeverStandsBesideAnotherPack()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    std::vector<LosCandidate> c = {LosPoint(-6, 3, 9)};
+    CHECK(LosPointReject(r, c[0], {StandHostile{-6, 3 + kLosPullIdleYd - 0.5f, 0, 7}}, 0) == "another pack close by");
+    CHECK(LosPointReject(r, c[0], {StandHostile{-6, 3 + kLosPullIdleYd + 0.5f, 0, 7}}, 0).empty());
+    LosPullPicked(r, c, {StandHostile{-6, 15, 0, 7}}, 0);
+    CHECK(r.losPhase == LosPullPhase::Spent);
+    for (int i = 0; i < 20; ++i)
+        CHECK(Tick(r, f).compare(0, 5, "move ") != 0);
+    // The point's path crossing a pack of the plan not cleared yet is refused too.
+    DungeonPlan two;
+    two.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {4519}), PullStep(-10, {4520})};
+    two.steps[2].y = 6;
+    two.steps[2].radius = 5;
+    Run q = Start(&two, 1);
+    q.notCleared = {2};
+    q.losRefX = 0;
+    LosCandidate crossing = LosPoint(-6, 3, 9);
+    crossing.path = {PathPoint{0, 0, 0}, PathPoint{-10, 6, 0}, PathPoint{-6, 3, 0}};
+    CHECK(LosPointReject(q, crossing, {}, 0) == "its path passes an uncleared pack");
+}
+
+// Off (the default): not one thing changes: no watch, no search, no order, no note, the same ticks as with a unit that never
+// stands back.
+static void TestLosPullKeyOffChangesNothing()
+{
+    DungeonPlan plan;
+    Run off = LosFightRun(plan);
+    Run base = LosFightRun(plan);
+    Facts f = LosFightFacts(30, false);
+    Facts melee = LosFightFacts(3, true); // key on, but the unit is in melee reach: not a shooter
+    Run near = LosFightRun(plan);
+    for (int i = 0; i < 30; ++i)
+    {
+        std::string const a = Tick(off, f);
+        std::string const b = Tick(near, melee);
+        CHECK(a.compare(0, 5, "move ") != 0 && b == a);
+        CHECK(!off.losPullWanted && off.losPhase == LosPullPhase::Watch && off.losWatch.empty() && off.losOrder.empty());
+        CHECK(!near.losPullWanted && near.losPhase == LosPullPhase::Watch);
+        CHECK(off.note == near.note && off.note.find("line-of-sight") == std::string::npos);
+    }
+    CHECK(Facts().losPull == false);
+    // A unit that keeps moving, or a boss step, never starts it either.
+    Run moving = LosFightRun(plan);
+    for (int i = 0; i < 20; ++i)
+    {
+        Facts m = LosFightFacts(30 + 2.0f * i);
+        Tick(moving, m);
+        CHECK(!moving.losPullWanted);
+    }
+    DungeonPlan bossPlan;
+    bossPlan.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Boss, 40)};
+    bossPlan.steps[1].entry = 4519;
+    Run boss = Start(&bossPlan, 1);
+    boss.fighting = true;
+    Facts bf = LosFightFacts(30);
+    for (int i = 0; i < 10; ++i)
+        Tick(boss, bf);
+    CHECK(!boss.losPullWanted && boss.losPhase == LosPullPhase::Watch);
+}
+
 // L2: a totem focus leaves the skull on the boss, and the fight's end takes that skull off too: no run skull outlives
 // the fight it was placed in.
 static void TestStaleFocusSkullComesOffWhenTheFightEnds()
@@ -60503,6 +61167,22 @@ int main()
     TestTotemFocusLeavesTheSkullOnTheBoss();
     TestTotemFocusMayInterrupt();
     TestTotemFocusYieldsToTheRetreat();
+    TestLosPullPicksTheNearestHiddenPoint();
+    TestLosPullHoldEndsWhenTheShooterComesIn();
+    TestLosPullYieldsToATankInTrouble();
+    TestLosPullRefusesADetourAndAWayPastAPack();
+    TestLosPullNeedsReachOrDamage();
+    TestLosPullCountsWhyNoPointIsFound();
+    TestLosPullHoldNeedsTheWholePartyOutOfSight();
+    TestLosPullRouteIsReadAgainBeforeTheMove();
+    TestLosPullSightAnswerDiesWithTheArrival();
+    TestLosPullRouteIsClearForTheFollowersToo();
+    TestLosPullSuspendsTheStandLeashMembers();
+    TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
+    TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
+    TestLosPullFallsBackWhenNoPointIsFound();
+    TestLosPullNeverStandsBesideAnotherPack();
+    TestLosPullKeyOffChangesNothing();
     TestStaleFocusSkullComesOffWhenTheFightEnds();
     TestKillFirstGridReadsOwner();
     TestKillFirstLogLine();
