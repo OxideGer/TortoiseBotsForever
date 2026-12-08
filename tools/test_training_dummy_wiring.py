@@ -2,7 +2,7 @@
 
 (a) IgnoreTarget passes over a dummy through the policy, and the bot's explicit attack target is what lets an order through.
 (b) The old #define id list (cmangos 190013-190015 and Turtle 50514-50516) is not in the glue any more.
-(c) The glue's immobile test feeds the policy (default movement, root, the dummy script), and the pure header lists Forever's entries.
+(c) The glue's immobile test feeds the policy (default movement, root), and the pure header lists Forever's entries.
 """
 import pathlib
 import unittest
