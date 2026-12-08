@@ -581,4 +581,5 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.CampJoinMaxSec` | See `CampEnabled`. |
 | `AiPlayerbot.CampGreetChancePct` | See `CampEnabled`. |
 | `AiPlayerbot.CampGreetCooldownSec` | See `CampEnabled`. |
-| `AiPlayerbot.AllowIsolatedCustomStartingZones` | Keeps bots out of three isolated custom starting zones from the Turtle data. No Forever zone carries those ids, so it changes nothing here. |
+| `AiPlayerbot.AllowIsolatedCustomStartingZones` | Lets bots use the zones listed in `IsolatedStartZones`. The default list is empty, so it changes nothing here. |
+| `AiPlayerbot.IsolatedStartZones` | Comma-separated zone or area ids bots treat as isolated starting zones: they do not start there and do not travel there unless `AllowIsolatedCustomStartingZones` is on. Empty by default. |

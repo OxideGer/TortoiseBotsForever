@@ -446,14 +446,12 @@ public:
     // compound / fun) and an optional extra names file (read once).
     uint32 randomBotNameStyleWeights[3] = { 55, 20, 25 };
     std::string randomBotNamesFile;
-    // Whether random bots are allowed in custom isolated starting zones
-    // (Blackstone Island 5536, Thalassian Highlands 5225, Alah'Thalas 2040).
-    // Default false (blocked and normalized to mainland starting zones).
+    // Whether random bots are allowed in the isolated starting zones listed
+    // in AiPlayerbot.IsolatedStartZones (default empty: none).
     bool allowIsolatedCustomStartingZones = false;
-    static bool IsIsolatedCustomZone(uint32 zoneOrAreaId)
-    {
-        return zoneOrAreaId == 5536 || zoneOrAreaId == 5225 || zoneOrAreaId == 2040;
-    }
+    // Zone/area ids where a random bot must not start or be relocated to.
+    std::unordered_set<uint32> isolatedStartZones;
+    static bool IsIsolatedCustomZone(uint32 zoneOrAreaId);
     // Relocate a pool (or otherwise masterless) bot that keeps dying where its level cannot survive: after a
     // successful rez, if the validated level of the area it stands in exceeds its own by more than 5 (or it is in a
     // guarded hostile town, a town death loop, or an isolated start zone) with the deaths the rule needs and no

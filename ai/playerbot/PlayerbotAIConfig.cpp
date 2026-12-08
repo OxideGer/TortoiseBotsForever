@@ -128,6 +128,11 @@ void LoadListString(std::string value, T& list)
     }
 }
 
+bool PlayerbotAIConfig::IsIsolatedCustomZone(uint32 zoneOrAreaId)
+{
+    return sPlayerbotAIConfig.isolatedStartZones.find(zoneOrAreaId) != sPlayerbotAIConfig.isolatedStartZones.end();
+}
+
 void PlayerbotAIConfig::LoadDungeonRunKeys()
 {
     dungeonSelfClear = config.GetBoolDefault("AiPlayerbot.DungeonSelfClear", true);
@@ -1013,6 +1018,17 @@ bool PlayerbotAIConfig::Initialize()
             nameWeights.c_str(), randomBotNameStyleWeights[0], randomBotNameStyleWeights[1], randomBotNameStyleWeights[2]);
     randomBotNamesFile = config.GetStringDefault("AiPlayerbot.RandomBotNamesFile", "");
     allowIsolatedCustomStartingZones = config.GetBoolDefault("AiPlayerbot.AllowIsolatedCustomStartingZones", false);
+    isolatedStartZones.clear();
+    for (std::string const& id : split(config.GetStringDefault("AiPlayerbot.IsolatedStartZones", ""), ','))
+    {
+        if (id.empty())
+            continue;
+        uint32 const zoneId = atoi(id.c_str());
+        if (zoneId == 0)
+            sLog.outError("AiPlayerbot.IsolatedStartZones entry '%s' is not a zone id; ignored", id.c_str());
+        else
+            isolatedStartZones.insert(zoneId);
+    }
     relocateHopelessDeaths = config.GetBoolDefault("AiPlayerbot.RelocateHopelessDeaths", true);
     deathReleasePauseMinSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMinSec", 3)));
     deathReleasePauseMaxSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMaxSec", 10)));
