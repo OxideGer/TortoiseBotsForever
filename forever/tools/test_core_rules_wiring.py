@@ -121,6 +121,21 @@ class Wiring(unittest.TestCase):
                       "a corpse left in the instance shows the run is not over even when its owner is outside")
         self.assertIn("if (defer || bot->IsBeingTeleported())\n            break;", release,
                       "the instance check must stop the release, not just be computed")
+        self.assertIn("member->FindMap()", party,
+                      "WorldObject::GetMap() asserts on a member with no map (login, between maps): a member found by "
+                      "FindConnectedPlayer may have none, so its map is read through FindMap()")
+        self.assertNotIn("member->GetMap()", party,
+                         "a party member found by FindConnectedPlayer may be off-map: GetMap() must never be asked")
+        self.assertIn("Map* const map = member->FindMap();\n        if (!map)\n            return true;\n        if (map->Instanceable())",
+                      party,
+                      "a member with no readable map may still be inside the run: defer the release like a teleport "
+                      "and retry on the next pass, never read through the null")
+        self.assertIn("bot->FindMap()", release,
+                      "the release must read a claimed bot's map the same way: it too is found by FindConnectedPlayer "
+                      "and may be off-map")
+        self.assertNotIn("bot->GetMap()", release)
+        self.assertIn("botMap && botMap->Instanceable()", release,
+                      "the claimed bot's map must be null-checked before it is dereferenced")
         update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
         self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", update,
                       "a re-post made inside an instance retries its cap release once the party is out")

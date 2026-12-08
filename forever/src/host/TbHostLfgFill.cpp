@@ -302,7 +302,8 @@ void ReleaseClaims(Entry& entry, char const* why)
 // of a run that is under way, so the cap release waits until the party is back out. A far teleport leaves the old map
 // before the destination map is entered, and FindPlayer misses that member, so the connected player is asked and a
 // teleport counts. A wipe leaves every member a ghost on the continent while the corpses lie in the instance: the run is
-// not over, so a dead member and a corpse in an instance count too.
+// not over, so a dead member and a corpse in an instance count too. A connected member between maps has no map to read
+// (GetMap() would assert): its location is not known yet, so that defers as well.
 bool PartyInInstance(Group* group)
 {
     if (!group)
@@ -320,7 +321,10 @@ bool PartyInInstance(Group* group)
             if (MapEntry const* corpseMap = sMapStore.LookupEntry(member->GetCorpseLocation().GetMapId()))
                 if (corpseMap->Instanceable())
                     return true;
-        if (member->GetMap() && member->GetMap()->Instanceable())
+        Map* const map = member->FindMap();
+        if (!map)
+            return true;
+        if (map->Instanceable())
             return true;
     }
     return false;
@@ -351,7 +355,8 @@ void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
         }
         if (defer || bot->IsBeingTeleported())
             break;
-        bool const inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
+        Map* const botMap = bot->FindMap();
+        bool const inInstance = botMap && botMap->Instanceable();
         if (lfgfill::ClaimAboveCap(bot->GetLevel(), itr->owned, inInstance, cap))
         {
             ReleaseClaim(player, *itr, "above the new listing's cap");
