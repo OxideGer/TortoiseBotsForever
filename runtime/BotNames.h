@@ -183,6 +183,10 @@ public:
                 for (char& k : key)
                     if (k >= 'A' && k <= 'Z')
                         k = char(k - 'A' + 'a');
+                // An external name file may still key the elven pools by the old
+                // race token; the Skyborne races read them under the new key.
+                for (size_t at = key.find("highelf"); at != std::string::npos; at = key.find("highelf", at))
+                    key.replace(at, 7, "skyborne");
                 i = close + 1;
                 continue;
             }

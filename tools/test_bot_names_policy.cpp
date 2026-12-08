@@ -58,6 +58,16 @@ void TestNormalize()
     assert(NormalizeBotName("Leeroy2").empty());
 }
 
+void TestLegacyHighelfKey()
+{
+    BotNamePools pools;
+    pools.Parse("[rp:highelf:male]\nAerith\n[surname:highelf]\nDawnblade\n[fun:highelf]\nQuelfie\n");
+    assert(pools.Words("rp:skyborne:male").size() == 1);
+    assert(pools.Words("surname:skyborne").size() == 1);
+    assert(pools.Words("fun:skyborne").size() == 1);
+    assert(pools.Words("rp:highelf:male").empty());
+}
+
 void TestUnfortunate()
 {
     assert(IsUnfortunateBotName("Vajina"));
@@ -150,6 +160,7 @@ int main(int argc, char** argv)
     TestNormalize();
     TestParse();
     TestUnfortunate();
+    TestLegacyHighelfKey();
     TestEmptyPools();
     TestAllCombos(argc > 1 && std::strcmp(argv[1], "--print") == 0);
     std::printf("test_bot_names_policy: OK\n");
