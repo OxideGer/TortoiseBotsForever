@@ -12,6 +12,7 @@
 
 using ai::GRIND_UNATTACKABLE_UNIT_FLAGS;
 using ai::GrindHostilityAllowed;
+using ai::GrindPreyDenied;
 
 namespace
 {
@@ -153,6 +154,32 @@ int main()
         // no XP, so they are not destinations.
         CHECK(!GrindHostilityAllowed(false, false, NPC_NONE, false, true, 0, RANK_NORMAL));
         std::cout << "  [PASS] neutral no-XP creatures are never prey\n";
+    }
+
+    // -------------------------------------------------------------
+    // Test 9: the grind deny list and rare/boss ranks (#1074)
+    // -------------------------------------------------------------
+    {
+        // The Southshore Shadowy Assassin ambush spawn, or any creature in the set, is refused whatever the core
+        // says about it; the Nightmare Incursion bosses (ForeverCore 2026_11_22_33) are, too.
+        CHECK(GrindPreyDenied(2434, RANK_ELITE));
+        CHECK(GrindPreyDenied(221204, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221206, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221207, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221265, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221266, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221267, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221331, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221334, RANK_NORMAL));
+        CHECK(GrindPreyDenied(221391, RANK_NORMAL));
+        // Rare elite (2), boss (3) and rare (4) ranks are refused on any entry; a plain beast and an elite stay prey.
+        CHECK(GrindPreyDenied(1, 2));
+        CHECK(GrindPreyDenied(1, 3));
+        CHECK(GrindPreyDenied(1, 4));
+        CHECK(!GrindPreyDenied(1, RANK_NORMAL));
+        CHECK(!GrindPreyDenied(1, RANK_ELITE));
+        CHECK(!GrindPreyDenied(299, RANK_NORMAL));   // Mottled Boar, an ordinary starter beast
+        std::cout << "  [PASS] deny-listed and rare/boss entries are never grind prey\n";
     }
 
     std::cout << "All grind-hostility tests passed.\n";

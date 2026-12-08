@@ -954,6 +954,10 @@ bool GrindTravelDestination::IsActive(Player* bot, const PlayerTravelInfo& info)
     GuidPosition botPos(bot);
     GuidPosition preyPos(HighGuid::Creature, GetEntry());
     CreatureTemplate const* preyInfo = GetCreatureTemplate();
+    // The Forever deny list and the rare/boss ranks (#1074): the Southshore assassins, the Incursion bosses and every
+    // rare elite, boss or rare are never a grind destination, though the core calls them hostile. Elite (1) stays prey.
+    if (GrindPreyDenied(GetEntry(), preyInfo ? uint32(preyInfo->Classification) : 0u))
+        return false;
     bool noReputation = true;
     if (preyInfo)
     {

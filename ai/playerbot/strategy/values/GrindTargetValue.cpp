@@ -75,6 +75,10 @@ TortoiseBots::world::FreeGrindFacts FreeGrindFactsOf(Unit* unit, Player* bot)
         facts.civilian = info && (info->flags_extra & CREATURE_FLAG_EXTRA_CIVILIAN) != 0;
         facts.killLowersReputation = KillLowersReputation(creature->GetEntry());
         facts.tappedByAnotherPlayer = creature->hasLootRecipient() && !creature->isTappedBy(bot);
+        // The same deny list the destination gate reads (#1074): an entry on it, or a rare elite, boss or rare, is never
+        // a fight a free bot starts. Self-defence is a different path and still answers first.
+        facts.deniedPrey = ai::GrindPreyDenied(creature->GetEntry(),
+            info ? std::uint32_t(info->Classification) : 0u);
     }
     return facts;
 }
