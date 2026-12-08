@@ -245,13 +245,13 @@ class TransportFollowWiring(unittest.TestCase):
         # #577 item 4: one INFO line per bot and decision change, never per tick, so the next live run reads Board,
         # Leave and the holds without Detail logging.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
-        self.assertIn('TC_LOG_INFO("tortoisebots", "[W5] follow-ride bot={} master={} decision={} dist2d={:.1f} dz={:.1f}",',
+        self.assertIn('sLog.outString("[W5] follow-ride bot=%s master=%s decision=%s dist2d=%.1f dz=%.1f",',
                       MOVE)
         logger = function(MOVE, "void LogFollowRide(Player* bot, Unit* target, int state, float distance2d, float levelGap)")
         self.assertIn("static thread_local std::unordered_map<std::uint64_t, int> lastState;", logger)
         self.assertIn("int& last = lastState[bot->GetGUID().GetCounter()];", logger)
         self.assertIn("if (last == state)\n            return;", logger)
-        self.assertLess(logger.index("if (last == state)"), logger.index("TC_LOG_INFO("))
+        self.assertLess(logger.index("if (last == state)"), logger.index("sLog.outString("))
         self.assertIn("if (state == FollowRideNone)\n            return;", logger)
         for state in ("FollowRideFollow", "FollowRideStep", "FollowRideBoard", "FollowRideLeave", "FollowRideHold"):
             with self.subTest(state=state):

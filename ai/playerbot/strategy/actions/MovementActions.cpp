@@ -75,7 +75,6 @@
 #include <limits>
 #include <unordered_map>
 #include "Phasing/PhasingHandler.h"
-#include "Log.h"
 
 using namespace ai;
 
@@ -4075,8 +4074,8 @@ namespace
         last = state;
         if (state == FollowRideNone)
             return;
-        TC_LOG_INFO("tortoisebots", "[W5] follow-ride bot={} master={} decision={} dist2d={:.1f} dz={:.1f}",
-            bot->GetName(), target->GetName(), FollowRideLogName(state), distance2d, levelGap);
+        sLog.outString("[W5] follow-ride bot=%s master=%s decision=%s dist2d=%.1f dz=%.1f",
+            bot->GetName().c_str(), target->GetName().c_str(), FollowRideLogName(state), distance2d, levelGap);
     }
 }
 
