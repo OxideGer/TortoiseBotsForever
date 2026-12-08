@@ -1396,7 +1396,7 @@ def test_zulfarrak_stairs_fix():
         if off > ZF_MESH_MAX_YD:
             problems.append(f'leg {k[0]} seq {k[1]} {zf_xyz(r)} is {off:.2f} yd off the mesh (over {ZF_MESH_MAX_YD:.0f})')
     if missing:
-        problems.append(f'move rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
+        problems.append(f'move and pull rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
     stairs = [e for e in probe if all(abs(a - b) <= 0.0015 for a, b in zip(e[1], zf_xyz(rows[(12, 11)])))]
     if not stairs or max(e[2] for e in stairs) > 0.5:
         problems.append('leg 12 seq 11 is not on the stairs floor (over 0.5 yd off the mesh)')
@@ -2250,10 +2250,10 @@ RFD_MESH_MAX_YD = 5.0          # the run refuses a move whose path ends farther 
 
 
 def test_razorfen_downs_leg2_start():
-    """TBF #1056: Razorfen Downs leg 2 seq 0 is on the navmesh. The migration is one idempotent UPDATE of that row only, moves it
-    within 25 yd of the old point onto the ground floor (z within 5 yd of the old z), keeps it out of the 20 yd aggro reach of every spawn but
-    the next pull's own, and every move row of the plan is listed in forever/data/razorfen-downs-mesh-points.tsv (the offline probe of
-    map 129's tiles, which are not in the repository) within 5 yd of the mesh, the old point listed nowhere."""
+    """TBF #1056: Razorfen Downs leg 2 seq 0 and the pull stands of seq 77 and 97 are on the navmesh. The migration is three idempotent
+    UPDATEs of those rows only. Seq 0 moves within 25 yd of the old point onto the ground floor (z within 5 yd of the old z) and stays out
+    of the 20 yd aggro reach of every spawn but the next pull's own; the two pull stands keep their x and y and only change z.
+    Every move and pull row of the plan is listed in forever/data/razorfen-downs-mesh-points.tsv (the offline probe of map 129's tiles, which are not in the repository) within 5 yd of the mesh, the old point listed nowhere."""
     if not os.path.exists(RFD_LEG2_FIX):
         return [f'{os.path.basename(RFD_LEG2_FIX)} is missing']
     problems = []
@@ -2263,24 +2263,32 @@ def test_razorfen_downs_leg2_start():
             problems.append(f'the leg 2 start migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
     updates = re.findall(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'razorfen_downs' AND `leg` = (\d+) AND "
                          r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S)
-    if [(u[1], u[2], u[3]) for u in updates] != [('2', '0', 'move')]:
-        return problems + [f'the migration must update leg 2 seq 0 (move) and nothing else, found {[(u[1], u[2], u[3]) for u in updates]}']
-    set_cols = dict(re.findall(r"`(\w+)` = ([-\d.]+)", updates[0][0]))
-    if set(set_cols) != {'x', 'y', 'z'}:
-        problems.append(f'the migration sets {sorted(set_cols)} besides the comment, not x, y, z')
+    want = [(2, 0, 'move'), (2, 77, 'pull'), (2, 97, 'pull')]
+    if [(int(u[1]), int(u[2]), u[3]) for u in updates] != want:
+        return problems + [f'the migration must update {want} and nothing else, found {[(int(u[1]), int(u[2]), u[3]) for u in updates]}']
     plan_text = open(os.path.join(ROOT, 'sql', 'world', '2026_11_23_19_tortoisebots_plan_razorfen_downs.sql'), encoding='utf-8').read()
     table = P.parse_sql(plan_text)
     rows = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
+    before = {k: zf_xyz(r) for k, r in rows.items()}
     old = rows[(2, 0)]
     if zf_xyz(old) != RFD_OLD_POINT or old['kind'] != 'move':
         problems.append(f'the plan file row leg 2 seq 0 is {zf_xyz(old)}, not the stalled point {RFD_OLD_POINT}')
-    for col, val in set_cols.items():
-        rows[(2, 0)][col] = val
+    for u in updates:
+        set_cols = dict(re.findall(r"`(\w+)` = ([-\d.]+)", u[0]))
+        if set(set_cols) != {'x', 'y', 'z'}:
+            problems.append(f'leg {u[1]} seq {u[2]} sets {sorted(set_cols)} besides the comment, not x, y, z')
+        for col, val in set_cols.items():
+            rows[(int(u[1]), int(u[2]))][col] = val
     new = zf_xyz(rows[(2, 0)])
     if new == RFD_OLD_POINT:
         problems.append('leg 2 seq 0 still has the off-mesh point (2301.880 933.651 25.604)')
     if math.dist(new[:2], RFD_OLD_POINT[:2]) > 25.0 or abs(new[2] - RFD_OLD_POINT[2]) > 5.0:
         problems.append(f'leg 2 seq 0 {new} moved more than 25 yd (or 5 yd in z) from the old point {RFD_OLD_POINT}')
+    # the two pull stands keep their x and y (where the patrol passes; the unit rows are untouched) and only drop or rise to the floor
+    for key in ((2, 77), (2, 97)):
+        now = zf_xyz(rows[key])
+        if now[:2] != before[key][:2] or abs(now[2] - before[key][2]) > 11.0 or now[2] == before[key][2]:
+            problems.append(f'leg {key[0]} seq {key[1]} {now} must keep x and y of {before[key]} and change z by at most 11 yd')
     nxt = rows[(2, 1)]
     if nxt['kind'] != 'pull' or math.dist(new, zf_xyz(nxt)) > 30.0:
         problems.append('leg 2 seq 1 is not the pull of group 1 within 30 yd of the new point')
@@ -2307,7 +2315,7 @@ def test_razorfen_downs_leg2_start():
         problems.append('the mesh list still lists the old leg 2 seq 0 point')
     missing = []
     for k, r in sorted(rows.items()):
-        if r['kind'] not in ('move', 'move_direct'):
+        if r['kind'] not in ('move', 'move_direct', 'pull'):
             continue
         hit = [e for e in probe if e[0] == r['kind'] and close(e[1], zf_xyz(r))]
         if not hit:
@@ -2316,9 +2324,10 @@ def test_razorfen_downs_leg2_start():
             problems.append(f'leg {k[0]} seq {k[1]} {zf_xyz(r)} is {max(e[2] for e in hit):.2f} yd off the mesh (over {RFD_MESH_MAX_YD:.0f})')
     if missing:
         problems.append(f'move rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
-    mine = [e for e in probe if close(e[1], new)]
-    if not mine or max(e[2] for e in mine) > 0.5:
-        problems.append('leg 2 seq 0 is not on the ground floor mesh (over 0.5 yd off it)')
+    for key in ((2, 0), (2, 77), (2, 97)):
+        mine = [e for e in probe if e[0] == rows[key]['kind'] and close(e[1], zf_xyz(rows[key]))]
+        if not mine or max(e[2] for e in mine) > 0.5:
+            problems.append(f'leg {key[0]} seq {key[1]} is not on the mesh (over 0.5 yd off it)')
     return problems
 
 
