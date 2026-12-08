@@ -115,6 +115,10 @@ class Wiring(unittest.TestCase):
                       "a member in a far teleport is off its old map and FindPlayer misses it: the guard must see it")
         self.assertIn("member->IsBeingTeleported()", party,
                       "a member on its way into an instance must defer the release like one already inside")
+        self.assertIn("member->IsAlive()", party,
+                      "a wipe leaves every member a ghost on the continent: a dead member must still defer the release")
+        self.assertIn("GetCorpseLocation()", party,
+                      "a corpse left in the instance shows the run is not over even when its owner is outside")
         self.assertIn("if (defer || bot->IsBeingTeleported())\n            break;", release,
                       "the instance check must stop the release, not just be computed")
         update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]

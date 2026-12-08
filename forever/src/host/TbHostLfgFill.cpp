@@ -298,9 +298,11 @@ void ReleaseClaims(Entry& entry, char const* why)
     entry.reported.clear();
 }
 
-// Whether a party member is already inside an instance (or on its way in): a re-post must not take a member out of a run
-// that is under way, so the cap release waits until the party is back out. A far teleport leaves the old map before the
-// destination map is entered, and FindPlayer misses that member, so the connected player is asked and a teleport counts.
+// Whether a party member is already inside an instance (or on its way in, or dead): a re-post must not take a member out
+// of a run that is under way, so the cap release waits until the party is back out. A far teleport leaves the old map
+// before the destination map is entered, and FindPlayer misses that member, so the connected player is asked and a
+// teleport counts. A wipe leaves every member a ghost on the continent while the corpses lie in the instance: the run is
+// not over, so a dead member and a corpse in an instance count too.
 bool PartyInInstance(Group* group)
 {
     if (!group)
@@ -312,6 +314,12 @@ bool PartyInInstance(Group* group)
             continue;
         if (member->IsBeingTeleported())
             return true;
+        if (!member->IsAlive())
+            return true;
+        if (member->HasCorpse())
+            if (MapEntry const* corpseMap = sMapStore.LookupEntry(member->GetCorpseLocation().GetMapId()))
+                if (corpseMap->Instanceable())
+                    return true;
         if (member->GetMap() && member->GetMap()->Instanceable())
             return true;
     }
