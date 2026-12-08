@@ -19,9 +19,9 @@ leg	seq	kind	id	floor_yd	class	reason
 0	27	join	800873920	4.5	patroller	4514 20087392 walks lane 800873920 4.6 yd from pull group 19; one extra body, left to the camp's own pull
 0	28	lane	800873920	4.5	patroller	the climb from pull group 19 to the group 20 approach starts on lane 800873920; one 4514 body
 0	28	lane	800873450	0.0	patroller	the walk to the camp follows lane 800873450 (4442 20087345; pull group 10 owns it as a patrol-role row, which a pull never waits for): if it is still out when the party passes, one body
-0	29	lane	800873450	0.3	patroller	the walk into pull group 10 passes lane 800873450 (patrol-role row of the pull; one body if it is still out)
+0	29	lane	800873450	0.0	patroller	the walk into pull group 10 passes lane 800873450 (patrol-role row of the pull; one body if it is still out)
 0	29	join	800873450	1.9	patroller	4442 20087345 walks lane 800873450 through the camp; one extra body, killed with the pack when it is there
-0	30	lane	800873450	3.1	patroller	the walk into pull groups 20-22 passes lane 800873450 (the same patroller, if it is still out)
+0	30	lane	800873450	0.0	patroller	the walk into pull groups 20-22 passes lane 800873450 (the same patroller, if it is still out)
 0	31	lane	800873450	0.3	patroller	the approach move passes lane 800873450 (the same patroller, if it is still out)
 0	32	lane	800873450	0.3	patroller	the walk into pull group 23 passes lane 800873450 (the same patroller, if it is still out)
 0	32	pack	20087384	6.8	patroller	the 4525 20087384 stands 13.7 yd from pull group 23 and is taken inside its radius; its unit row is leg 3 pull group 8 (a spawn has one unit row)

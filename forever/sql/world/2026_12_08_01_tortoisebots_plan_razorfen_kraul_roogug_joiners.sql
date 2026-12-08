@@ -19,7 +19,7 @@ DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 28;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('razorfen_kraul', 0, 28, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 20 approach'),
-('razorfen_kraul', 0, 29, 'pull', 0, 2110.652, 1593.788, 80.859, 27.300, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, with the 4516 12.7 yd from its east unit and the 4442 patroller (lane 800873450) that walks through the camp: both joined the fight'),
+('razorfen_kraul', 0, 29, 'pull', 0, 2104.140, 1601.530, 80.710, 24.000, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, with the 4516 12.7 yd from its east unit and the 4442 patroller (lane 800873450) that walks through the camp: both own rows join the fight; centre and radius as before'),
 ('razorfen_kraul', 0, 30, 'pull', 0, 2136.310, 1619.693, 81.730, 12.400, 0, 0, 0, 0, '4532,4518', 'pull groups 20, 21 and 22 as one fight: the 4532 and the 4518 pair stand 13-18 yd from each other, so each pulled alone brought the rest'),
 ('razorfen_kraul', 0, 31, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 23 approach'),
 ('razorfen_kraul', 0, 32, 'pull', 0, 2186.460, 1602.410, 80.165, 10.000, 0, 0, 0, 0, '4440,4525', 'pull group 23, its radius holds the 4525 13.7 yd from it (a joiner; its unit row stays leg 3 pull group 8, a spawn has one row)'),
