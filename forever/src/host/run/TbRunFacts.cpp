@@ -390,6 +390,7 @@ fx::Config ReadConfig()
     c.routeReturnFightCeilingSec = sPlayerbotAIConfig.dungeonRunRouteReturnFightCeilingSec;
     c.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     c.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
+    c.losPull = sPlayerbotAIConfig.dungeonRunLosPull;
     c.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
     c.packClearRepulls = sPlayerbotAIConfig.dungeonRunPackClearRepulls;
     c.nearWipeStop = sPlayerbotAIConfig.dungeonRunNearWipeStop;
@@ -1066,9 +1067,13 @@ void AddEngaged(Ctx& c, Unit* other, std::unordered_set<ObjectGuid>& seen, std::
     if (Unit* victim = other->GetVictim())
     {
         e.hitsParty = c.partyGuids.count(victim->GetGUID()) != 0;
+        e.victimPet = e.hitsParty && !victim->IsPlayer();
+        if (e.hitsParty && victim->IsPlayer())
+            e.victimBot = victim->GetName();
         // It can hurt that victim now: within melee reach of it (a crab under the water stands 7-12 yd below the bot it targets).
         inMeleeReach = e.hitsParty && other->IsWithinMeleeRange(victim);
     }
+    e.immobile = RootedCompat(other) || other->HasUnitState(UNIT_STATE_STUNNED);
     // Or it casts at a party bot or pet (a caster in the water hits from where it stands): any generic, channelled or auto-repeat cast.
     bool castsAtParty = false;
     for (CurrentSpellTypes const type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL, CURRENT_AUTOREPEAT_SPELL})

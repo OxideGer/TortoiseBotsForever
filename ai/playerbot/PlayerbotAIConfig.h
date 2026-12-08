@@ -1274,6 +1274,9 @@ public:
     // 2026-10-22; 0 (default): not once the step's pack is cleared (DungeonRunPolicy.h GuardWalkBackWanted).
     bool dungeonRunWalkBackAfterWonFight;
     bool dungeonRunRetreatAt2Dead;
+    // A pull whose ranged units stand back and shoot: the party steps out of their sight and holds until they close in
+    // (DungeonRunPolicy.h LosPullTick; default off).
+    bool dungeonRunLosPull;
     bool dungeonRunWalkBackRescue;
     // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
     // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).

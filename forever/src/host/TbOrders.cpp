@@ -678,6 +678,9 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     bool const combatLetGo = inCombat && run::CombatLetGoFor(bot->GetGUID());
     if (!run::RunHoldLifted(true, inCombat, mobOnPartyMember) || combatLetGo)
         return;
+    // The sight pull's move and hold (AiPlayerbot.DungeonRunLosPull): the tank stays at the point it hid at until the run's own release
+    // (a shooter in, a unit on the tank, the time), else this lift would let it walk back into their sight. Asked only once the lift is
+    // due (in a fight with a mob on a party member), never on the ticks of a held bot out of combat.
     run::RunRec* runRec = RunOf(bot);
     // #1016: the stand-pull row's tank hold (AiPlayerbot.DungeonRunStandPullLeash): the walk back to the stand placed this hold, and the fight
     // it is for has a mob on a party member by definition, so the lift would send the tank off the stand again. Kept until the run's own
@@ -685,6 +688,8 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // the fight and the mob on a member are known (the run lookup is not paid on every tick of every held bot).
     if (!run::RunHoldLiftedInFight(true, inCombat, mobOnPartyMember,
             runRec && runRec->leader == bot->GetGUID() && DungeonRun::StandTankHoldKeeps(runRec->run)))
+        return;
+    if (runRec && runRec->leader == bot->GetGUID() && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
         return;
     bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
@@ -718,16 +723,39 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     if (!bot || !ai)
         return;
     auto const found = RunHolds().find(bot->GetGUID());
-    if (found == RunHolds().end() || !found->second.lifted)
+    if (found == RunHolds().end())
         return;
     // The fight decides when the hold comes back; a dead or teleporting bot gets it when it is back.
     if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsInCombat())
         return;
+    if (!found->second.lifted)
+    {
+        // The hold a sight pull's move placed that no fight ever lifted (the last shooter died, or the pack evaded, while the tank was held
+        // at the point): the pull is over, so the hold goes with it and the tank gets its movement mode back. Only the hold of this run, on
+        // that step, at that point: a newer order or hold of the run is left alone.
+        run::RunRec* const losRun = RunOf(bot);
+        if (losRun && losRun->leader == bot->GetGUID() && losRun->runId == found->second.runId && !DungeonRun::LosPullKeepsHold(losRun->run) &&
+            DungeonRun::LosPullMoveIs(losRun->run, found->second.step, found->second.spec.x, found->second.spec.y, found->second.spec.z))
+        {
+            RunHolds().erase(found);
+            ai->LiftRunHold(true);
+            sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended with no fight to lift it)", bot->GetName().c_str());
+        }
+        return;
+    }
     LiftedRunHold hold = found->second;
     RunHolds().erase(found);
 
     run::RunRec* runRec = RunOf(bot);
     bool const sameRun = runRec != nullptr;
+    // The hold a sight pull's move placed ends with that pull: the tank does not walk back to the point after the fight.
+    if (runRec && DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z))
+    {
+        sLog.outString("TortoiseBots: %s's lifted run hold is dropped (the line-of-sight pull ended)", bot->GetName().c_str());
+        if (!ai->HasActiveMovementStrategy())
+            ai->EnsureDefaultMovementStrategy();
+        return;
+    }
     // A movement mode the bot gained meanwhile is someone else's order (a chat `follow`, a pull hold, a kit rebuild): the run does
     // not talk over it.
     run::HoldFate const fate = ai->HasActiveMovementStrategy()
