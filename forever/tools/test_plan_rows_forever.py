@@ -5115,9 +5115,9 @@ def test_gnomeregan_ramp_walk_clear_1094():
     else:
         pins = PC.load_pins(GN_PINS)
         want_pins = {(3, 48, 'pack', 20033498), (3, 32, 'lane', 800301440), (3, 33, 'join', 20031986),
-                     (3, 33, 'join', 20033457)}
+                     (3, 33, 'join', 20033457), (3, 32, 'pack', 20030123), (3, 32, 'pack', 20033492)}
         if set(pins) != want_pins:
-            problems.append(f'the pins file holds {sorted(pins)}, not the plan\'s four pins')
+            problems.append(f'the pins file holds {sorted(pins)}, not the plan\'s six pins')
         unwaived, _warnings = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 47, 50)))
         if not any(re.search(r'\bseq 48 stand\b', e) and '20033498' in e for e in unwaived):
             problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
