@@ -537,7 +537,14 @@ void Update(std::uint32_t diff)
     for (auto itr = s.entries.begin(); itr != s.entries.end();)
     {
         Entry& entry = itr->second;
-        Player* player = ObjectAccessor::FindPlayer(entry.player);
+        Player* player = ObjectAccessor::FindConnectedPlayer(entry.player);
+        // A leader in a far teleport is off the world map for a moment; a pass in that window would read it as gone and
+        // release the crew as the party walks into its dungeon. The entry and its claims wait for the leader to land.
+        if (player && player->IsBeingTeleported())
+        {
+            ++itr;
+            continue;
+        }
         lfgfill::PlayerFacts facts;
         facts.online = player != nullptr;
         facts.inWorld = player && player->IsInWorld();

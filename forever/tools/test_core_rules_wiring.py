@@ -145,6 +145,10 @@ class Wiring(unittest.TestCase):
         update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
         self.assertIn("player->GetGroup()->isRaidGroup()", update,
                       "a party turned into a raid keeps no five-player listing: its cap release must stop")
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(entry.player)", update,
+                      "a leader in a far teleport is off the world map: a fill pass must not read it as gone and "
+                      "release the crew as the party enters its dungeon")
+        self.assertIn("player->IsBeingTeleported()", update)
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))
