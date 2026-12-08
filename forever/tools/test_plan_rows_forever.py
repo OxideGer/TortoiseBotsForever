@@ -4754,6 +4754,9 @@ def main():
     bad += bool(problems)
     problems = test_gnomeregan_ramp_walk_clear_1094()
     print('gnomeregan ramp walk clear:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     problems = test_razorfen_downs_leg2_start()
     print('razorfen_downs leg 2 start:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
