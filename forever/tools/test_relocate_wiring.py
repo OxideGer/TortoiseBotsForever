@@ -33,20 +33,22 @@ def region(text, start, end):
 class RescueDestinations(unittest.TestCase):
     def test_both_destinations_are_filtered(self):
         body = region(HOST, "bool MoveToStart(", "// A bot working a farm order")
-        self.assertIn("IsolatedRescuePoint(info->createPosition.Loc, 0)", body)
-        self.assertIn("IsolatedRescuePoint(bot->m_homebind, homeBindZone)", body)
+        self.assertIn("IsolatedRescuePoint(info->createPosition.Loc, 0, 0)", body)
+        self.assertIn("IsolatedRescuePoint(bot->m_homebind, homeBindZone, bot->m_homebindAreaId)", body)
         self.assertIn("homeBindZone = StoredZoneOf(bot->m_homebindAreaId)", body)
         self.assertIn("ChooseRescueDestination", body)
 
-    def test_a_cold_tile_is_judged_by_the_stored_zone(self):
-        # One terrain read: a cold, unloaded map answers nothing, so the stored zone is the second answer, and a
-        # point neither places is skipped instead of allowed.
+    def test_a_cold_tile_is_judged_by_the_stored_answers(self):
+        # No terrain read per destination: a validated spot carries its row zone and landed area, the home bind its
+        # stored area, and a point nothing places is skipped instead of allowed.
         helper = region(HOST, "bool IsolatedRescuePoint(", "// The validated rescue point filter")
         self.assertEqual(helper.count("GetArea()"), 1)
-        self.assertIn("StoredZoneOf(uint32 areaId)", HOST)
-        self.assertIn("JudgeRescuePoint(storedZoneId, liveZoneId, liveAreaId", helper)
+        self.assertLess(helper.index("if (!storedZoneId && !storedAreaId)"), helper.index("GetArea()"))
+        self.assertIn("JudgeRescuePoint(storedZoneId, storedAreaId, liveZoneId, liveAreaId", helper)
         self.assertIn("RescuePointVerdict::Unplaceable", helper)
         self.assertIn("return true;", helper)
+        alt = read(ROOT / "forever/src/host/TbHostAltLevelZone.cpp")
+        self.assertIn("spot.area = loaded.area;", alt)
 
     def test_an_empty_list_costs_no_terrain_read(self):
         # The shipped default has no listed zone: the filter passes the point before reading any terrain.
@@ -74,7 +76,7 @@ class RescueDestinations(unittest.TestCase):
         body = region(alt, "bool TryRelocate(", "} // namespace altlevelzone")
         self.assertIn("PointAllowed pointAllowed", body)
         self.assertIn("remove_if", body)
-        self.assertIn("spot.zone, spot.map, spot.x, spot.y, spot.z", body)
+        self.assertIn("spot.zone, spot.area, spot.map, spot.x, spot.y, spot.z", body)
 
     def test_lowbie_home_stays_on_the_farm_map(self):
         home = region(HOST, "bool LowbieHome(", "} // namespace")
@@ -87,7 +89,7 @@ class RescueDestinations(unittest.TestCase):
         home = region(HOST, "bool LowbieHome(", "} // namespace")
         self.assertLess(home.index("if (!bot->TeleportTo(bot->m_homebind))"),
                         home.index("LeaveBotOnlyGroup(bot)"))
-        self.assertIn("IsolatedRescuePoint(bot->m_homebind, StoredZoneOf(bot->m_homebindAreaId))", home)
+        self.assertIn("IsolatedRescuePoint(bot->m_homebind, StoredZoneOf(bot->m_homebindAreaId), bot->m_homebindAreaId)", home)
 
     def test_policy_keeps_the_destination_order(self):
         self.assertIn("startOnOrderMap", POLICY)

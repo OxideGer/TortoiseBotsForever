@@ -169,12 +169,12 @@ namespace ai
         return RescueDestination::None;
     }
 
-    // The isolated-zone verdict for one rescue destination. `storedZoneId` is the zone the destination's own data
-    // names (a validated alt level-zone spot's row, the home bind's stored area), 0 when it names none;
-    // `liveZoneId`/`liveAreaId` are the terrain answers the caller read for the point, 0 when the map answered
-    // nothing. A cold, unloaded map answers nothing at all, so a listed destination could otherwise pass the filter
-    // unseen: the stored zone is judged beside the live ones, and a point none of them places is unplaceable, which
-    // the caller skips.
+    // The isolated-zone verdict for one rescue destination. `storedZoneId`/`storedAreaId` are the zone and subarea
+    // the destination's own data names (a validated level-zone spot's row zone and its validated landing area, the
+    // home bind's stored area and its zone), 0 when it names none; `liveZoneId`/`liveAreaId` are the terrain answers
+    // the caller read for the point, 0 when it read none or the map answered nothing. A listed answer anywhere
+    // refuses the point, and a point no answer places is unplaceable, which the caller skips: a cold, unloaded map
+    // can answer nothing at all, so it must not read as an allowed destination.
     enum class RescuePointVerdict : std::uint8_t
     {
         Allowed,
@@ -182,13 +182,13 @@ namespace ai
         Unplaceable
     };
 
-    inline RescuePointVerdict JudgeRescuePoint(std::uint32_t storedZoneId, std::uint32_t liveZoneId,
-        std::uint32_t liveAreaId, bool (*isListed)(std::uint32_t))
+    inline RescuePointVerdict JudgeRescuePoint(std::uint32_t storedZoneId, std::uint32_t storedAreaId,
+        std::uint32_t liveZoneId, std::uint32_t liveAreaId, bool (*isListed)(std::uint32_t))
     {
-        if (!storedZoneId && !liveZoneId && !liveAreaId)
+        if (!storedZoneId && !storedAreaId && !liveZoneId && !liveAreaId)
             return RescuePointVerdict::Unplaceable;
-        if ((storedZoneId && isListed(storedZoneId)) || (liveZoneId && isListed(liveZoneId)) ||
-            (liveAreaId && isListed(liveAreaId)))
+        if ((storedZoneId && isListed(storedZoneId)) || (storedAreaId && isListed(storedAreaId)) ||
+            (liveZoneId && isListed(liveZoneId)) || (liveAreaId && isListed(liveAreaId)))
             return RescuePointVerdict::Listed;
         return RescuePointVerdict::Allowed;
     }

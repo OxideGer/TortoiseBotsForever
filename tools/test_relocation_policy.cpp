@@ -227,22 +227,23 @@ int main()
     }
     std::cout << "  [PASS] a rescue never lands in a listed isolated start zone\n";
 
-    // The point filter behind that choice: the destination's stored zone answers for a cold tile (area 0), a point
-    // nothing places is skipped rather than allowed, and a zone or area outside the list passes.
+    // The point filter behind that choice: the destination's own zone and area answer for it (a cold map answers
+    // nothing), a point nothing places is skipped rather than allowed, and an answer outside the list passes.
     {
         auto const listed = [](std::uint32_t id) { return id == 40 || id == 41; };
         bool (*const isListed)(std::uint32_t) = listed;
 
-        // area 0, a listed zone: skipped.
-        CHECK(JudgeRescuePoint(40, 0, 0, isListed) == RescuePointVerdict::Listed);
-        // area 0 and no zone at all: nothing places the point, so it is skipped.
-        CHECK(JudgeRescuePoint(0, 0, 0, isListed) == RescuePointVerdict::Unplaceable);
-        // area 0, an unlisted stored zone: allowed.
-        CHECK(JudgeRescuePoint(12, 0, 0, isListed) == RescuePointVerdict::Allowed);
-        // A live answer outside the list is allowed even without a stored zone; listed live answers are not.
-        CHECK(JudgeRescuePoint(0, 12, 12, isListed) == RescuePointVerdict::Allowed);
-        CHECK(JudgeRescuePoint(0, 40, 0, isListed) == RescuePointVerdict::Listed);
-        CHECK(JudgeRescuePoint(12, 12, 41, isListed) == RescuePointVerdict::Listed);
+        // No answer at all: skipped.
+        CHECK(JudgeRescuePoint(0, 0, 0, 0, isListed) == RescuePointVerdict::Unplaceable);
+        // A listed stored zone or stored subarea: skipped, without any terrain answer.
+        CHECK(JudgeRescuePoint(40, 0, 0, 0, isListed) == RescuePointVerdict::Listed);
+        CHECK(JudgeRescuePoint(12, 40, 0, 0, isListed) == RescuePointVerdict::Listed);
+        // Stored answers outside the list: allowed.
+        CHECK(JudgeRescuePoint(12, 12, 0, 0, isListed) == RescuePointVerdict::Allowed);
+        // The racial start has no stored answers: a live answer outside the list passes, a listed one does not.
+        CHECK(JudgeRescuePoint(0, 0, 12, 12, isListed) == RescuePointVerdict::Allowed);
+        CHECK(JudgeRescuePoint(0, 0, 40, 0, isListed) == RescuePointVerdict::Listed);
+        CHECK(JudgeRescuePoint(0, 0, 0, 41, isListed) == RescuePointVerdict::Listed);
         // With no list configured the caller never reaches the filter; the empty list itself is a host short-circuit
         // (pinned by forever/tools/test_relocate_wiring.py) so an unplaceable point still rescues there.
     }

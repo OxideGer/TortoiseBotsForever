@@ -201,6 +201,7 @@ void BuildIndex()
         pure::Spot spot;
         spot.safeLoc = row.safeLoc;
         spot.zone = row.zone;
+        spot.area = loaded.area;
         spot.level = level;
         spot.map = row.map;
         spot.x = safeLoc->Loc.GetPositionX();
@@ -355,7 +356,7 @@ bool TryRelocate(Player* bot, std::uint32_t sameMap, PointAllowed pointAllowed)
             [pointAllowed](std::size_t index)
             {
                 pure::Spot const& spot = g_spots[index];
-                return !pointAllowed(spot.zone, spot.map, spot.x, spot.y, spot.z);
+                return !pointAllowed(spot.zone, spot.area, spot.map, spot.x, spot.y, spot.z);
             }), near.end());
     bool teleportRefused = false;
     std::vector<std::size_t> const plan = pure::AttemptPlan(g_spots, near, {}, [](std::size_t count)
