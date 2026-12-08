@@ -352,6 +352,16 @@ bool EnsureSchema(StoreState& s)
             "tinyint unsigned NOT NULL DEFAULT '0' AFTER `given`");
         TC_LOG_INFO("tortoisebots", "TortoiseBots: added `giver_can_withdraw` to `{}`", kOrderTable);
     }
+    // The per-zone "it paid here" flag arrived with 2026_12_08_00. A farm row
+    // written before it defaults to 0; the next in-zone gain sets it.
+    if (TbCharStore::HasColumns(kOrderTable, { "bot_guid" }) &&
+        !TbCharStore::HasColumns(kOrderTable, { "farm_zone_gathered" }))
+    {
+        TbCharStore::Execute(
+            "ALTER TABLE `tortoise_bots_guild_order` ADD COLUMN `farm_zone_gathered` "
+            "tinyint unsigned NOT NULL DEFAULT '0' AFTER `giver_can_withdraw`");
+        TC_LOG_INFO("tortoisebots", "TortoiseBots: added `farm_zone_gathered` to `{}`", kOrderTable);
+    }
     if (!TbCharStore::HasColumns(kOrderTable, RequiredColumns()))
     {
         if (!s.warned)
@@ -2928,6 +2938,7 @@ OrderRecord ParseOrderRow(Field* fields)
     record.bringItems = ParseBringItemsToken(fields[StoreColumns::ColBring].GetString());
     record.given = ParseGivenItems(fields[StoreColumns::ColGiven].GetString());
     record.giverCanWithdrawGold = fields[StoreColumns::ColGiverCanWithdraw].GetUInt32() != 0;
+    record.farmZoneGathered = fields[StoreColumns::ColFarmZoneGathered].GetUInt32() != 0;
     record.ahGoldSpent = fields[StoreColumns::kCount].GetUInt32();
     return record;
 }
@@ -3402,7 +3413,7 @@ std::string OrderUpsertSql(OrderRecord const& record)
         "REPLACE INTO `tortoise_bots_guild_order` ({}, `ah_gold_spent`) VALUES "
         "({}, {}, {}, {}, {}, '{}', {}, {}, {}, {}, '{}', '{}', {}, {}, {}, {}, {}, "
         "{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, '{}', '{}', {}, {}, {}, '{}', {}, '{}', {}, {}, {}, "
-        "{}, {}, {}, '{}', '{}', {}, {})",
+        "{}, {}, {}, '{}', '{}', {}, {}, {})",
         StoreColumns::SelectList(),
         record.botGuidLow, record.guildId, record.giverGuidLow, record.parentBotGuidLow, record.rootGiverGuidLow,
         TypeToken(record.type), record.itemId, record.amount, record.hours, record.delivered,
@@ -3418,7 +3429,8 @@ std::string OrderUpsertSql(OrderRecord const& record)
         record.stockTarget, record.lastBankCheckMs,
         record.createdAt, record.updatedAt,
         record.reportedCarry, EscapeSql(BringItemsToken(record.bringItems)), EscapeSql(GivenItemsToken(record.given)),
-        record.giverCanWithdrawGold ? 1u : 0u, record.ahGoldSpent);
+        record.giverCanWithdrawGold ? 1u : 0u, record.farmZoneGathered ? 1u : 0u,
+        record.ahGoldSpent);
 }
 
 // The row as the table has it now, or nothing when it is not readable. Only a
@@ -3485,7 +3497,7 @@ bool SameStoredOrder(OrderRecord const& want, OrderRecord const& got)
         got.createdAt == want.createdAt && got.updatedAt == want.updatedAt &&
         got.reportedCarry == want.reportedCarry && got.bringItems == want.bringItems &&
         SameNeedItems(got.given, want.given) && got.giverCanWithdrawGold == want.giverCanWithdrawGold &&
-        got.ahGoldSpent == want.ahGoldSpent;
+        got.farmZoneGathered == want.farmZoneGathered && got.ahGoldSpent == want.ahGoldSpent;
 }
 
 enum class RowPresence : uint8_t { Absent, Present, Unknown };
@@ -6182,27 +6194,56 @@ void TickBotOrder(Player* bot)
                 rec = *fresh;
             uint32_t const inBagsAfter = BagItemCount(bot, rec.itemId);
             uint32_t const haveAfter = rec.delivered + inBagsAfter;
-            if (ok)
+            // A kill drop or skin never returns true from StepFarm: its gain
+            // is the bag delta. Only a gain in the planned zone marks that
+            // zone as paid; a node or mail elsewhere says nothing about it.
+            bool const farmGained = farmOrder && inBagsAfter > inBagsBefore;
+            // A mailbox delivery or bank withdrawal is progress for the
+            // order, not proof of the ground the bot stands on.
+            bool const mailGained = reason == "mail-collected";
+            bool const bankGained = reason == "bank-withdraw";
+            bool const gainedInZone = farmGained && !mailGained && !bankGained &&
+                rec.farmZoneId != 0 &&
+                tbhost::guild_order_farm::BotFarmZoneId(bot) == rec.farmZoneId;
+            // A bag gain is a successful farm tick even when StepFarm reports
+            // a walking or waiting reason: it must clear the failure backoff
+            // and log the gain, not the reason that preceded it.
+            bool const stepOk = ok || farmGained;
+            if (stepOk)
             {
                 // The zone proved it has the item: its death and empty-search
                 // budgets start over, and neither moves the bot off it.
                 if (farmOrder)
                 {
-                    rec.farmZoneGathered = true;
-                    rec.deathsInZone = 0;
+                    if (gainedInZone)
+                    {
+                        rec.farmZoneGathered = true;
+                        rec.deathsInZone = 0;
+                    }
+                    if (farmGained)
+                    {
+                        rec.workedSinceNewItemSec = 0;
+                        rec.workedNoGainSec = 0;
+                        if (gainedInZone)
+                        {
+                            rec.searchFailsInZone = 0;
+                            rec.searchZoneMoves = 0;
+                        }
+                    }
                 }
                 rec.reportedHave = ReportedHaveOnGain(rec.delivered, inBagsAfter, rec.amount);
                 rec.reportedCarry = ReportedCarryThisPass(rec.state, true, true,
                     inBagsAfter, MailItemCount(bot, rec.itemId), rec.reportedCarry);
                 GiveOrder(rec);
             }
-            std::string const res = ok ? reason : (reason.empty() ? "fail" : reason);
-            if (!ok && !farmOrder && res == "missing-reagents" && TryDelegateCraftReagent(botGuidLow, rec))
+            std::string const res = ok ? reason
+                : (farmGained ? "gained" : (reason.empty() ? "fail" : reason));
+            if (!stepOk && !farmOrder && res == "missing-reagents" && TryDelegateCraftReagent(botGuidLow, rec))
                 return;
-            bool const inProgress = !ok && (res == "casting" || res == "walking" || res == "gathering" ||
+            bool const inProgress = !stepOk && (res == "casting" || res == "walking" || res == "gathering" ||
                 res == "fishing" || res == "bank-gold");
-            bool const logInfo = ok || recordTick(false, inProgress, res);
-            if (ok)
+            bool const logInfo = stepOk || recordTick(false, inProgress, res);
+            if (stepOk)
                 recordTick(true, false, "");
             if (logInfo)
             {
@@ -6521,10 +6562,7 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
     OrderRecord& record = it->second;
     if (record.state != OrderState::Working || record.farmZoneId != zoneId)
         return;
-    uint32_t const farmedItemId = record.farmItemId ? record.farmItemId : record.itemId;
-    Player* bot = FindOnlineBot(botGuidLow);
-    bool const gathered = FarmZoneHasProgress(record.farmZoneGathered,
-        (bot && farmedItemId) ? BagItemCount(bot, farmedItemId) : 0);
+    bool const gathered = FarmZoneHasProgress(record.farmZoneGathered);
     ++record.searchFailsInZone;
     if (SearchFailsMoveZone(record.searchFailsInZone, gathered))
     {

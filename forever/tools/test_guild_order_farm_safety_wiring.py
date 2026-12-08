@@ -80,9 +80,26 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("ai->MarkDeathSpotAvoided(deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs)", FARM)
         self.assertIn("[W9] route-giveup", FARM)
+        # An approach verdict first tries another planned entry: the spot
+        # picker only changes ground inside the same zone, so the round 16
+        # Fyran loop (five deaths at the Blackrock camp, one same-zone reroute,
+        # noprogress at 5/10) kept walking the same road. Only a plan with no
+        # other reachable, not-left zone reroutes the same zone and then gives
+        # up; a real plan move records the zone as left for deaths.
+        self.assertIn("SourcePlan approachPlan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, true);", FARM)
+        self.assertIn("DeathMoveZonePick(approachPlan.zones", FARM)
+        self.assertIn("otherPick >= approachPlan.zones.size()", FARM)
+        self.assertIn("bool const sameZoneOnly = approachPlan.zones.size() == 1", FARM)
+        self.assertIn("Fall through to the plan move below", FARM)
         # The approach branch owns the decision before the plan-zone
-        # bookkeeping: a death off the zone never consumes a plan entry.
+        # bookkeeping: its reroute/give-up verdicts return; a real zone move
+        # falls through to the common bookkeeping.
         self.assertLess(FARM.index("if (approach)"), FARM.index("if (!keepZone && !NoteFarmDeathZone("))
+        # The old approach verdict belongs to the old route.
+        death_start = FARM.index("bool DeathMovesFarmZone(")
+        move_start = FARM.index("if (nextZone == zoneId)", death_start)
+        move = FARM[move_start:FARM.index("SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance,", move_start)]
+        self.assertIn("ClearApproachReroute(botGuidLow);", move)
         # A road verdict is spent on arrival; the bot keeps the zone it
         # finally reached.
         self.assertIn("ClearFarmRoadDeaths(botGuidLow, zoneId)", FARM)
@@ -213,6 +230,39 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("if (trip.armed && bot->IsAlive())", body)
         self.assertIn("NoteSearchFailed(botGuidLow, zoneId);", body)
         self.assertLess(body.index("if (trip.armed && bot->IsAlive())"), body.index("SetTarget(bot, trip, routeRefused)"))
+
+    def test_a_paid_zone_is_persisted_and_carried_stock_is_not_progress(self):
+        # The dry/search exemption is about the ground, not the bags: a drop
+        # or skin order's gains never returned true from StepFarm, so the row
+        # flag stayed false, and a restart wiped the memory-only clock. Round
+        # 15 Wolffury stood 147 minutes at 1/10 Mageweave after its restart.
+        self.assertIn('"farm_zone_gathered"', (ROOT / "runtime/GuildOrderStoreColumns.h").read_text())
+        self.assertIn("record.farmZoneGathered = fields[StoreColumns::ColFarmZoneGathered].GetUInt32() != 0;", ORDERS)
+        self.assertIn("record.farmZoneGathered ? 1u : 0u", ORDERS)
+        self.assertIn("got.farmZoneGathered == want.farmZoneGathered", ORDERS)
+        self.assertIn("bool const farmGained = farmOrder && inBagsAfter > inBagsBefore;", ORDERS)
+        self.assertIn("bool const gainedInZone = farmGained && !mailGained && !bankGained &&", ORDERS)
+        self.assertIn("bool const stepOk = ok || farmGained;", ORDERS)
+        self.assertIn('farmGained ? "gained"', ORDERS)
+        self.assertIn("if (gainedInZone)", ORDERS)
+        # Carried stock no longer counts as progress: a bot parked outside its
+        # zone with the first item never failed a search home (round 16
+        # Wolffury: plan 45, bot in 36/47, 107 minutes).
+        start = ORDERS.index("void FarmStoreNoteSearchFailed(")
+        body = ORDERS[start:ORDERS.index("\n}\n", start)]
+        self.assertIn("FarmZoneHasProgress(record.farmZoneGathered)", body)
+        self.assertNotIn("BagItemCount", body)
+        self.assertIn("inline bool FarmZoneHasProgress(bool gatheredInZone)", GIVEUP)
+        self.assertNotIn("heldOfItem", GIVEUP)
+        # The column is added by the module on an old table and by its own
+        # migration on a fresh one.
+        schema = ORDERS[ORDERS.index("bool EnsureSchema(StoreState& s)"):]
+        schema = schema[:schema.index("\n}")]
+        self.assertIn('HasColumns(kOrderTable, { "farm_zone_gathered" })', schema)
+        self.assertIn("ADD COLUMN `farm_zone_gathered`", schema)
+        migration = (ROOT / "forever/sql/characters/2026_12_08_00_tb_guild_order_farm_zone_gathered.sql").read_text()
+        self.assertIn("information_schema.COLUMNS", migration)
+        self.assertIn("farm_zone_gathered", migration)
 
     def test_every_zone_move_names_its_reason(self):
         # The store logs the move and writes the reason on the working row, so

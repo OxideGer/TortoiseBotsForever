@@ -174,12 +174,13 @@ enum class ZoneMoveTrigger : uint8_t
 
 // A zone the order already gathered the item in is workable through a few
 // empty searches, so only a real dry spell (the worked hour without a new
-// item) re-plans it. The caller also passes the stock it still carries,
-// because the flag itself lives in memory and a restart must not turn a
-// gathered zone back into an unknown one.
-inline bool FarmZoneHasProgress(bool gatheredInZone, uint32_t heldOfItem)
+// item) re-plans it. Carried stock does not count: a bot parked outside the
+// planned zone (round 16 Wolffury: plan 45, bot across the hills in 36/47)
+// still held the first Mageweave and never failed a search, so the leg did
+// not move for 107 minutes though the zone had paid nothing.
+inline bool FarmZoneHasProgress(bool gatheredInZone)
 {
-    return gatheredInZone || heldOfItem > 0;
+    return gatheredInZone;
 }
 
 inline ZoneMoveTrigger ClassifyZoneMove(uint32_t workedSinceNewItemSec, uint32_t deathsInZone)

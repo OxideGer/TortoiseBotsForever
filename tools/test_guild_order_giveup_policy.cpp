@@ -30,10 +30,11 @@ int main()
     // since the last gain, and the caller resets it on every gain.
     CHECK(ClassifyZoneMove(kZoneMoveWorkedSeconds, 3) == ZoneMoveTrigger::Deaths);
     // A zone that already yielded keeps the bot through a few empty searches;
-    // only the dry hour re-plans it.
-    CHECK(!FarmZoneHasProgress(false, 0));
-    CHECK(FarmZoneHasProgress(true, 0));
-    CHECK(FarmZoneHasProgress(false, 1));
+    // only the dry hour re-plans it. Carried stock is deliberately not part of
+    // the rule: a parked bot may hold the first item and still be outside the
+    // planned zone, which paid nothing.
+    CHECK(!FarmZoneHasProgress(false));
+    CHECK(FarmZoneHasProgress(true));
     // The pick wraps around the plan: 0 -> 1 -> 2 -> 0.
     CHECK(NextZonePick(false, 0, 0, 3) == 0);
     CHECK(NextZonePick(false, 0, 1, 3) == 1);

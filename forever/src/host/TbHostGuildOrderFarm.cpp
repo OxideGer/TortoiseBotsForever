@@ -1640,7 +1640,8 @@ struct Trip
     size_t pointIndex = size_t(-1);
     uint32_t pointSinceMs = 0;
     // The bags gained the order item in the current zone: drops and skins
-    // too, which the row's farmZoneGathered (node errands only) misses.
+    // too. The outer tick persists the same fact on the row; this trip-local
+    // copy feeds the rules in the tick that saw the gain.
     bool gainedInZone = false;
     // Worked time in the zone, started only once the bot stands in it: the
     // walk there is not an hour of farming.
@@ -2724,26 +2725,47 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     }
     if (approach)
     {
-        if (NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs))
+        // Another planned zone is a better answer than re-arming the camp the
+        // bot keeps dying before: the spot picker only changes the cluster
+        // inside the same zone, and that cluster lies behind the same road.
+        // Round 16 Fyran died five times at the Blackrock camp, rerouted once,
+        // and gave up at 5/10 with 103 minutes of the order left. Ranked by
+        // the route the travel pick uses, so a zone the bot cannot enter is
+        // not offered (w15 Corin). Only a plan with no other reachable entry,
+        // or one whose other entries a death move already left, keeps the
+        // one-reroute-then-give-up rule: there is no safer ground to walk to.
+        SourcePlan approachPlan = ai::PlanGuildOrderSources(bot, itemId, OrderType::Farm, true);
+        DropCrossSeaFarmZones(approachPlan.zones);
+        bool const sameZoneOnly = approachPlan.zones.size() == 1 &&
+            approachPlan.zones.front().zoneId == zoneId;
+        size_t const otherPick = sameZoneOnly || approachPlan.zones.empty()
+            ? approachPlan.zones.size()
+            : DeathMoveZonePick(approachPlan.zones, zoneId, row->deathLeftZones.data(),
+                row->deathLeftZoneCount);
+        if (sameZoneOnly || approachPlan.zones.empty() || otherPick >= approachPlan.zones.size())
         {
-            TC_LOG_INFO("tortoisebots", "[W9] route-giveup bot={} item={} zone={} deaths={} reason=deaths approach=1",
+            if (NoteApproachReroute(botGuidLow, itemId, zoneId, deathMapId, deathX, deathY, nowMs))
+            {
+                TC_LOG_INFO("tortoisebots", "[W9] route-giveup bot={} item={} zone={} deaths={} reason=deaths approach=1",
+                    bot->GetName(), itemId, zoneId, row->deathsInZone);
+                GiveUpFarmLeg(bot, botGuidLow, itemId);
+                return true;
+            }
+            // The row says why the route changed while the order works; the next
+            // arrival clears it.
+            NoteFarmReason(botGuidLow, OrderReason::ZoneDeaths);
+            // Re-arm the leg on the same zone: the fresh approach starts with the
+            // death count and the worked clock cleared and the trip forgotten.
+            SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId, zoneId);
+            ClearTrip(bot);
+            NoteGatherMiss(botGuidLow, itemId);
+            TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths approach=1",
                 bot->GetName(), itemId, zoneId, row->deathsInZone);
-            GiveUpFarmLeg(bot, botGuidLow, itemId);
             return true;
         }
-        // The row says why the route changed while the order works; the next
-        // arrival clears it.
-        NoteFarmReason(botGuidLow, OrderReason::ZoneDeaths);
-        // Re-arm the leg on the same zone: the fresh approach starts with the
-        // death count and the worked clock cleared and the trip forgotten.
-        SetFarmZone(botGuidLow, zoneId, row->farmChance, row->zoneIndex, itemId, zoneId);
-        ClearTrip(bot);
-        NoteGatherMiss(botGuidLow, itemId);
-        TC_LOG_INFO("tortoisebots", "[W9] route-move bot={} item={} zone={} deaths={} reason=deaths approach=1",
-            bot->GetName(), itemId, zoneId, row->deathsInZone);
-        return true;
+        // Fall through to the plan move below: it records this zone as left
+        // for deaths and picks another entry, a different approach.
     }
-    ClearApproachReroute(botGuidLow);
     // Rank by the route the travel pick uses, not by zone level alone: the
     // unranked plan offered Stonetalon's ground under the hostile town guards,
     // SetTarget refused the walk, and every approach verdict re-armed an
@@ -2813,7 +2835,10 @@ bool DeathMovesFarmZone(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     // Moving to another plan zone is the alternate approach: a forced flight
     // to the zone the leg just left must not pull the bot back. The move and
     // its reason go to the store in one write: the row carries why the zone
-    // changed and the [W9] zone-move line names it.
+    // changed and the [W9] zone-move line names it. The old approach verdict
+    // dies with the old route, or a return to that zone later would give up
+    // on its first approach death.
+    ClearApproachReroute(botGuidLow);
     SetFarmZone(botGuidLow, nextZone, plan.zones[pick].chance, uint32_t(pick), itemId, zoneId,
         OrderReason::ZoneDeaths);
     ClearTrip(bot);
