@@ -490,8 +490,12 @@ MOUNT_KEYS = {
 # Travel chooser and walker: the travel strategy rows, the actions that pick a destination and walk
 # to it, and the values they read. `travel` joins the free kit (ai/playerbot/policy/world/FreeKitPolicy.h), so a
 # free bot picks a destination and walks there; the rpg keys that would sell on arrival belong to #147. Left out
-# on purpose: `has focus travel target` (only the rpg-quest row reads it, and that row cannot fire without
-# `rpg quest`), `travel target traveling`/`travel target working` (registered with the mount keys).
+# on purpose: `has focus travel target` (only the rpg-quest row reads it; the factory adds `rpg`/`rpg craft` only, so
+# the shipped kits lose nothing, but a player who adds `rpg quest` loses that row silently),
+# `travel target traveling`/`travel target working` (registered with the mount keys).
+# `or` is the quest-giver gate's inner answer, "group or::{following party,or::{can accept quest npc::<entry>,
+# can accept quest low level npc::<entry>}}" (ChooseTravelTargetAction): unregistered, the gate collapses to
+# `following party`, and a solo bot drops its giver destination on the first tick instead of walking there.
 TRAVEL_KEYS = {
     "strategy": "travel, travel once, explore",
     "action": "travel, choose travel target, choose group travel target, refresh travel target, request travel target, "
@@ -499,7 +503,7 @@ TRAVEL_KEYS = {
               "use exit portal",
     "trigger": "",
     "value": "travel target active, travel target ready, no active travel destinations, need travel purpose, "
-             "should travel named, should leave outgrown zone, vendor trip needed, not",
+             "should travel named, should leave outgrown zone, vendor trip needed, not, or",
 }
 # Stuck rescue: the 5-minute move reset and the 15-minute hearthstone -> repop -> teleport chain, the combat-stuck
 # give-up and the four triggers that fire them (MaintenanceStrategy, ClassStrategy, CombatStrategy, DeadStrategy). `repop` is
