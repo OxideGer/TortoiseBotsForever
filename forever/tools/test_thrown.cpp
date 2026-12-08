@@ -190,6 +190,290 @@ static void TestDryLandingIsCharged()
     CHECK(s.apexZ == 31.0f);
 }
 
+// ---- #1027: a bot landing in the air over a drop is grounded ----------------------------------------------------------------
+
+static kb::Landing OwnLanding(float z)
+{
+    kb::Landing l;
+    l.ownLanding = true;
+    l.z = z;
+    return l;
+}
+
+static kb::Floors MapOnly(float floorZ)
+{
+    kb::Floors f;
+    f.mapFloorFound = true;
+    f.mapFloorZ = floorZ;
+    f.mapFloorNav = true;    // a navmesh polygon near the map floor (a deck has none)
+    return f;
+}
+
+static bool NoHazard(float) { return false; }
+
+// The Dire Maul West case: landed at z 5.03, the floor at -3.4: dropped there.
+static void TestDireMaulHangIsGrounded()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.03f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    CHECK(g.groundZ < -3.3f && g.groundZ > -3.5f);
+}
+
+// The navmesh probe wins over a lower map floor (a deck over terrain), at any depth.
+static void TestProbeFloorWinsOverMapFloor()
+{
+    kb::Floors f = MapOnly(-80.0f);
+    f.probeFound = true;
+    f.probeZ = -3.4f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ > -3.5f);
+}
+
+// A map-only floor deeper than the jump limit is a deck over terrain, not a landing: the bot stays.
+static void TestDeepMapOnlyFloorIsNotALanding()
+{
+    kb::Floors f = MapOnly(-100.0f);
+    kb::Landing l = OwnLanding(5.0f);
+    l.jumpHeightLimit = 60.0f;
+    kb::GroundStep g = kb::DecideGround(l, [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::OnFloor);
+}
+
+// At or under kGroundAboveYd above the floor, and no floor at all: nothing to do.
+static void TestNearFloorOrNoFloorStays()
+{
+    kb::Floors near = MapOnly(2.5f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return near; }, NoHazard).why == kb::Ground::OnFloor);
+    kb::Floors edge = MapOnly(5.0f - kb::kGroundAboveYd);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return edge; }, NoHazard).why == kb::Ground::OnFloor);
+    kb::Floors just = MapOnly(5.0f - kb::kGroundAboveYd - 0.1f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return just; }, NoHazard).why == kb::Ground::Drop);
+    kb::Floors none;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return none; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
+// Every guard refuses without reading a floor.
+static void TestGuardsRefuseBeforeAnyTerrainRead()
+{
+    int reads = 0;
+    auto read = [&] { ++reads; return MapOnly(-3.4f); };
+    kb::Landing l;
+    l = OwnLanding(5.0f); l.ownLanding = false;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::NotThisFlight);
+    l = OwnLanding(5.0f); l.inWater = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Water);
+    l = OwnLanding(5.0f); l.onTransport = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Transport);
+    l = OwnLanding(5.0f); l.onTaxi = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::TaxiFlight);
+    l = OwnLanding(5.0f); l.alive = false;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::Dead);
+    l = OwnLanding(5.0f); l.fromGroundFall = true;
+    CHECK(kb::DecideGround(l, read, NoHazard).why == kb::Ground::AlreadyFell);
+    CHECK(reads == 0);
+}
+
+// Never dropped into magma or slime.
+static void TestHazardAtTheFloorRefuses()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    float asked = 0.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, [&](float z) { asked = z; return true; });
+    CHECK(g.why == kb::Ground::Hazard);
+    CHECK(asked < -3.3f && asked > -3.5f);
+}
+
+// A whole knockback: Start, Flying, Land (grounding), then the fall's own flight lands on the floor with the apex carried by
+// the caller and is not grounded again.
+static void TestKnockbackThenFallLandsOnce()
+{
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Observe(state, Air(1, 429, 12.0f, 10.0f, 8.0f, 1300, 400), Dry);
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land && land.chargesFall);
+    kb::Floors f = MapOnly(-3.4f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(land.landZ), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    // The fall: a new flight in the same spot, ending on the floor, charged from the first flight's apex.
+    kb::Step start = kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);
+    CHECK(start.kind == kb::Kind::Start);
+    kb::Step down = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, -3.4f, 2500), Dry);
+    CHECK(down.kind == kb::Kind::Land && down.chargesFall);
+    kb::Landing second = OwnLanding(down.landZ);
+    second.fromGroundFall = true;
+    CHECK(kb::DecideGround(second, [&] { return f; }, NoHazard).why == kb::Ground::AlreadyFell);
+}
+
+// #1027 review round 2.
+// A knockback pins a bot at a wall over a WMO deck: the map's height lookup answers the terrain far under the deck, the navmesh
+// probe misses the eroded margin. A polygon beside it at its feet means it is not in the air; and a map floor with no navmesh near it
+// is no floor to drop to.
+static void TestWallPinnedBotOverDeckIsNotDroppedThrough()
+{
+    kb::Floors f = MapOnly(-36.0f);
+    f.supportNearFeet = true;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard).why == kb::Ground::Supported);
+    // Not even the polygon beside it was found: the deep map floor has no navmesh, so refuse (never drop through a deck).
+    kb::Floors deck = MapOnly(-36.0f);
+    deck.mapFloorNav = false;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return deck; }, NoHazard).why == kb::Ground::NoSupport);
+    // A deck lead within a short drop is still left alone (no support needed, nothing to drop).
+    kb::Floors shallow = MapOnly(4.0f);
+    shallow.mapFloorNav = false;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return shallow; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
+// The map lookup fails but a navmesh floor lies 8 yd below: dropped to it (the map floor is absent, not "at the feet").
+static void TestProbeOnlyFloorIsUsedWhenTheMapLookupFails()
+{
+    kb::Floors f;
+    f.probeFound = true;
+    f.probeZ = -3.4f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ < -3.3f && g.groundZ > -3.5f);
+    // The map floor exists but has no navmesh near it while the probe has: the probe's floor, not a refusal.
+    kb::Floors f2 = MapOnly(-3.0f);
+    f2.mapFloorNav = false;
+    f2.probeFound = true;
+    f2.probeZ = -3.4f;
+    kb::GroundStep g2 = kb::DecideGround(OwnLanding(5.0f), [&] { return f2; }, NoHazard);
+    CHECK(g2.why == kb::Ground::Drop && g2.groundZ < -3.3f && g2.groundZ > -3.5f);
+}
+
+// Water between the feet and the floor: fall to just under its surface, never to the bed, with no fall damage into it.
+static void TestWaterOverTheFloorIsFallenInto()
+{
+    kb::Floors lake = MapOnly(-30.0f);
+    lake.liquidFound = true;
+    lake.liquidLevel = 0.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return lake; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.intoWater);
+    CHECK(g.groundZ > -1.1f && g.groundZ < -0.9f);
+    // A puddle: the surface minus the stop depth is under the floor, so the floor.
+    kb::Floors puddle = MapOnly(-3.4f);
+    puddle.liquidFound = true;
+    puddle.liquidLevel = -3.0f;
+    kb::GroundStep p = kb::DecideGround(OwnLanding(5.0f), [&] { return puddle; }, NoHazard);
+    CHECK(p.why == kb::Ground::Drop && p.groundZ < -3.3f && p.groundZ > -3.5f);
+    // Liquid below the floor, or above the bot, is not in the way.
+    kb::Floors under = MapOnly(-3.4f);
+    under.liquidFound = true;
+    under.liquidLevel = -10.0f;
+    kb::GroundStep u = kb::DecideGround(OwnLanding(5.0f), [&] { return under; }, NoHazard);
+    CHECK(u.why == kb::Ground::Drop && !u.intoWater && u.groundZ > -3.5f);
+    // Magma or slime over the floor refuses, without asking the floor hazard.
+    kb::Floors lava = MapOnly(-30.0f);
+    lava.liquidFound = true;
+    lava.liquidLevel = 0.0f;
+    lava.liquidDamaging = true;
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return lava; }, NoHazard).why == kb::Ground::Hazard);
+}
+
+// A second knockback replaces the grounding fall between ticks (sampled as the same flight): its apex is its own, so the fall
+// damage of its landing is from its own height, not the interrupted fall's.
+static void TestReplacingKnockbackStartsItsOwnApex()
+{
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Observe(state, Air(1, 429, 12.0f, 10.0f, 20.0f, 1300, 400), Dry);        // the first arc's apex
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land && land.apexZ > 19.9f);
+    kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);        // the fall starts
+    state.apexZ = 20.0f;                                                         // the host seeds the first apex
+    kb::Step fly = kb::Observe(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500), Dry);  // a new knockback replaced it, no idle tick
+    CHECK(fly.kind == kb::Kind::Flying && fly.apexZ > 19.9f);                    // Observe alone keeps the old apex ...
+    kb::RestartFlight(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500));        // ... the host restarts it for a replacing spline
+    CHECK(state.apexZ > 0.9f && state.apexZ < 1.1f);
+    kb::Step end = kb::Observe(state, Ground(1, 429, 20.0f, 10.0f, -3.4f, 2500), Dry);
+    CHECK(end.kind == kb::Kind::Land && end.apexZ < 1.1f && end.chargesFall);
+}
+
+// The snap re-reads the floor at the bot's current position: where it is now over a different floor, the decision differs.
+static void TestSnapDecisionFollowsTheCurrentFloor()
+{
+    kb::Floors was = MapOnly(-3.4f);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return was; }, NoHazard).why == kb::Ground::Drop);
+    kb::Floors now = MapOnly(4.0f);   // a vertical teleport put the bot over a floor 1 yd below: nothing to drop
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return now; }, NoHazard).why == kb::Ground::OnFloor);
+}
+
+// ---- #1027 round 3 ----------------------------------------------------------------------------------------------------------
+// A bot a knockback left 1 yd past a ledge, 8 yd above the lower floor: the deck polygon beside it is the ledge's edge, not footing.
+// Nothing is under its own x/y within 1.5 yd, so it is not supported and must drop.
+static void TestBotJustPastALedgeIsDropped()
+{
+    // polygon 1.0 yd to the side at the bot's own height; no collision floor within 1.5 yd under it.
+    CHECK(!kb::IsSupported(true, 1.0f, 5.0f, false, 0.0f, 5.0f));
+    CHECK(!kb::IsSupported(true, 1.0f, 5.0f, true, -3.4f, 5.0f));   // the collision floor is the lower room, 8.4 yd down
+    kb::Floors f = MapOnly(-3.4f);
+    f.supportNearFeet = kb::IsSupported(true, 1.0f, 5.0f, true, -3.4f, 5.0f);
+    kb::GroundStep g = kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop && g.groundZ < -3.3f);
+    // The wall-pinned bot over a deck: the polygon is in the eroded margin (1 yd away) but the deck's collision is right under it.
+    CHECK(kb::IsSupported(true, 1.0f, 5.0f, true, 4.6f, 5.0f));
+    // A polygon under its own x/y at its feet, or a collision floor within a step under it, is footing.
+    CHECK(kb::IsSupported(true, 0.2f, 4.5f, false, 0.0f, 5.0f));
+    CHECK(kb::IsSupported(false, 0.0f, 0.0f, true, 4.0f, 5.0f));
+    // ... but not a polygon 4 yd below under it, or a deck over its head.
+    CHECK(!kb::IsSupported(true, 0.1f, 1.0f, false, 0.0f, 5.0f));
+    CHECK(!kb::IsSupported(true, 0.1f, 8.0f, true, 9.0f, 5.0f));
+}
+
+// A grounding fall that stopped halfway (a stun, a stop, a new throw) did not arrive.
+static void TestInterruptedFallIsNotArrived()
+{
+    CHECK(kb::FallArrived(-3.3f, -3.4f));
+    CHECK(kb::FallArrived(-4.6f, -3.4f));          // just under the target (swimming)
+    CHECK(!kb::FallArrived(1.0f, -3.4f));          // stopped halfway
+    CHECK(!kb::FallArrived(5.0f, -3.4f));          // never started
+    // The watcher sees an interrupted grounding spline as a Land at the same spot in the air.
+    kb::State state;
+    kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
+    kb::Step land = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 5.03f, 1800), Dry);
+    CHECK(land.kind == kb::Kind::Land);
+    kb::Observe(state, Air(1, 429, 14.0f, 10.0f, 5.03f, 1850, 600), Dry);      // the grounding fall
+    kb::Step cut = kb::Observe(state, Ground(1, 429, 14.0f, 10.0f, 1.0f, 2100), Dry);   // cut by a stun, 4 yd down
+    CHECK(cut.kind == kb::Kind::Land && cut.chargesFall && !kb::FallArrived(cut.landZ, -3.4f));
+}
+
+// ---- #1027 round 4 ----------------------------------------------------------------------------------------------------------
+// Only instance maps (dungeons and raids) are grounded: a city or open-world floor may lie under WMO decks the height lookup misses.
+static void TestOpenWorldIsNeverGrounded()
+{
+    kb::Floors f = MapOnly(-3.4f);
+    kb::Landing open = OwnLanding(5.0f);
+    open.instanceMap = false;
+    int reads = 0;
+    CHECK(kb::DecideGround(open, [&] { ++reads; return f; }, NoHazard).why == kb::Ground::OpenWorld);
+    CHECK(reads == 0);
+    CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return f; }, NoHazard).why == kb::Ground::Drop);   // an instance map is
+}
+
+// A vertical teleport (or a summon, or a new throw) during the fall is not the fall's own landing.
+static void TestMoveDuringTheFallIsNotTheFalls()
+{
+    // grounded at (14, 10) from z 5.03 to the floor at -3.4
+    auto on = [](float x, float y, float z) { return kb::OnTheFallsPath(x, y, z, 14.0f, 10.0f, 5.03f, -3.4f, 2.0f, kb::kFallArrivedYd); };
+    CHECK(on(14.0f, 10.0f, 5.03f));    // just grounded
+    CHECK(on(14.0f, 10.0f, 1.0f));     // halfway down
+    CHECK(on(14.1f, 10.0f, -3.4f));    // landed
+    CHECK(!on(14.0f, 10.0f, 25.0f));   // teleported up on the same instance
+    CHECK(!on(14.0f, 10.0f, -20.0f));  // teleported down
+    CHECK(!on(30.0f, 10.0f, 1.0f));    // summoned or thrown sideways
+}
+
+// The fall ran between two turns: the bot stands on the floor and the damage is still due, once.
+static void TestFallBetweenTurnsIsCharged()
+{
+    CHECK(kb::FallRanUnseen(-3.4f, -3.4f, 5.03f));
+    CHECK(kb::FallRanUnseen(-3.0f, -3.4f, 5.03f));
+    CHECK(!kb::FallRanUnseen(5.0f, -3.4f, 5.03f));    // not started
+    CHECK(!kb::FallRanUnseen(1.0f, -3.4f, 5.03f));    // halfway: still falling or interrupted
+    CHECK(!kb::FallRanUnseen(4.0f, 4.0f, 5.03f));     // a one-yard "fall" has no damage to charge
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -202,6 +486,23 @@ int main()
     TestTeleportMidFlightIsNotLanded();
     TestWaterLandingIsNotCharged();
     TestDryLandingIsCharged();
+    TestDireMaulHangIsGrounded();
+    TestProbeFloorWinsOverMapFloor();
+    TestDeepMapOnlyFloorIsNotALanding();
+    TestNearFloorOrNoFloorStays();
+    TestGuardsRefuseBeforeAnyTerrainRead();
+    TestHazardAtTheFloorRefuses();
+    TestKnockbackThenFallLandsOnce();
+    TestWallPinnedBotOverDeckIsNotDroppedThrough();
+    TestProbeOnlyFloorIsUsedWhenTheMapLookupFails();
+    TestWaterOverTheFloorIsFallenInto();
+    TestReplacingKnockbackStartsItsOwnApex();
+    TestSnapDecisionFollowsTheCurrentFloor();
+    TestBotJustPastALedgeIsDropped();
+    TestInterruptedFallIsNotArrived();
+    TestOpenWorldIsNeverGrounded();
+    TestMoveDuringTheFallIsNotTheFalls();
+    TestFallBetweenTurnsIsCharged();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
