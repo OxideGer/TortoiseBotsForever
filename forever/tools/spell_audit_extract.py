@@ -30,12 +30,13 @@ Inputs (none of them is committed):
 
         select ID, Name from hotfixes.spell_name where Name is not null and Name <> '' order by ID, VerifiedBuild
 
-The talent source is the checked-in forever/data/waterys/talent-trees-70959.csv (trait-tree node names).
+The talent source is the checked-in forever/data/waterys/talent-trees-70959.csv (trait-tree nodes); the spells a node
+grants are the SpellRank ids of its Talent.db2 row (Talent.db2 must sit in --dbc).
 
-Output columns: class,spell_id,name,sources,min_level
+Output columns: class,name,spell_ids,sources,min_level
   sources   `+`-joined, any of `named` (class `common` only: the shared-action spell exists on Forever), `trainer` (a class trainer teaches it), `line` (the class skill lines carry it, so
-            the class-line pass can teach it), `talent` (a trait-tree node of that name; spell_id is the lowest
-            SpellName id of the name, empty when SpellName has none)
+            the class-line pass can teach it), `talent` (a trait-tree node; spell_ids are the spells the node grants,
+            empty for a Forever-only node no class-line spell matches, which resolves nothing)
   min_level lowest trainer level (empty without a trainer row)
 Rows are sorted, so a refresh shows only real changes in a diff.
 """
@@ -94,18 +95,21 @@ CLASS_BIT = {'warrior': 1, 'paladin': 2, 'hunter': 4, 'rogue': 8, 'priest': 16, 
 
 
 def read_client(core, dbc_dir):
-    """({spell id: lower-case name}, [(skill line, spell id, class mask)]) from SpellName.db2 / SkillLineAbility.db2."""
+    """({spell id: lower-case name}, [(skill line, spell id, class mask)], {talent id: [rank spell ids]})."""
     sys.path.insert(0, os.path.join(core, 'tools', 'client_diff'))
     from wdc5 import Schemas, read_db2  # noqa: E402
     schemas = Schemas(core)
     names = {r['ID']: (r['Name'] or '').strip().lower() for r in read_db2(os.path.join(dbc_dir, 'SpellName.db2'), schemas)[0].values()}
     abilities = [(r['SkillLine'], r['Spell'], r['ClassMask'])
                  for r in read_db2(os.path.join(dbc_dir, 'SkillLineAbility.db2'), schemas)[0].values()]
-    return {i: n for i, n in names.items() if n}, abilities
+    talents = {}
+    for r in read_db2(os.path.join(dbc_dir, 'Talent.db2'), schemas)[0].values():
+        talents[r['ID']] = [r['SpellRank%d' % i] for i in range(1, 10) if r['SpellRank%d' % i]]
+    return {i: n for i, n in names.items() if n}, abilities, talents
 
 
 def build(client, trainers, unbound, hotfix_names):
-    id_name, abilities = client
+    id_name, abilities, talent_spells = client
     id_name = dict(id_name)
     id_name.update(hotfix_names)
     names = {}
@@ -131,10 +135,12 @@ def build(client, trainers, unbound, hotfix_names):
     by_mask = {bit: klass for klass, bit in CLASS_BIT.items()}
     # A class's ability: on one of its skill lines, or a row whose class mask names only that class.
     class_abilities = []
+    class_set = set()
     for line, spell, mask in abilities:
         klass = lines_of.get(line) or by_mask.get(mask)
         if klass and spell in id_name:
             class_abilities.append((klass, spell))
+            class_set.add((klass, spell))
             add(klass, spell, id_name[spell], 'line')
 
     for klass, spells in trainers.items():
@@ -154,27 +160,39 @@ def build(client, trainers, unbound, hotfix_names):
     with open(TALENT_TREES, encoding='utf-8') as handle:
         reader = csv.DictReader(row for row in handle if not row.startswith('#'))
         for row in reader:
-            name = row['name'].strip().lower()
-            ids = sorted(names.get(name, ()))
-            add(row['class'], ids[0] if ids else 0, name, 'talent')
+            klass = row['class']
+            label = row['name'].strip().lower()
+            granted = talent_spells.get(int(row['talent_id']), []) if row['talent_id'] else []
+            if not granted:
+                # A Forever-only node (no Talent.db2 row): only a spell of that name the class line already
+                # carries counts; otherwise the label is kept without an id and resolves nothing.
+                granted = [s for s in names.get(label, ()) if (klass, s) in class_set]
+            if not granted:
+                add(klass, 0, label, 'talent')
+            for spell_id in granted:
+                add(klass, spell_id, id_name.get(spell_id, label), 'talent')
     return table
 
 
 def write(table, out):
-    rows = []
+    """One row per (class, name): every id of the name that way, the union of the sources, the lowest level."""
+    merged = {}
     for (klass, key), (name, sources, level) in table.items():
-        spell_id = key if isinstance(key, int) else ''
-        rows.append((klass, name, spell_id if spell_id != '' else 10 ** 12, spell_id, '+'.join(sorted(sources)), level))
-    rows.sort(key=lambda r: (r[0], r[1], r[2]))
+        entry = merged.setdefault((klass, name), [set(), set(), ''])
+        if isinstance(key, int):
+            entry[0].add(key)
+        entry[1].update(sources)
+        if level != '' and (entry[2] == '' or level < entry[2]):
+            entry[2] = level
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, 'w', encoding='utf-8', newline='') as handle:
         handle.write('# Spells each class can learn on Forever (client DB2 + class trainers + talent trees). '
                      'Generated by forever/tools/spell_audit_extract.py; do not edit by hand.\n')
         writer = csv.writer(handle, lineterminator='\n')
-        writer.writerow(['class', 'name', 'spell_id', 'sources', 'min_level'])
-        for klass, name, _sort, spell_id, sources, level in rows:
-            writer.writerow([klass, name, spell_id, sources, level])
-    return len(rows)
+        writer.writerow(['class', 'name', 'spell_ids', 'sources', 'min_level'])
+        for (klass, name), (ids, sources, level) in sorted(merged.items()):
+            writer.writerow([klass, name, ';'.join(str(i) for i in sorted(ids)), '+'.join(sorted(sources)), level])
+    return len(merged)
 
 
 def main(argv):

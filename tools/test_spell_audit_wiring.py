@@ -89,6 +89,31 @@ class ParserTest(unittest.TestCase):
         self.assertTrue(found[0][1].startswith('pet:'))
 
 
+class ExtractTest(unittest.TestCase):
+    def test_talent_ids_come_from_the_talent_row_not_from_another_class(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'forever', 'tools'))
+        import spell_audit_extract as ex
+        names = {16188: "nature's swiftness", 17116: "nature's swiftness", 99: 'shaman only'}
+        abilities = [(134, 17116, 0), (373, 16188, 0), (373, 99, 0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            trees = os.path.join(tmp, 'trees.csv')
+            with open(trees, 'w', encoding='utf-8') as handle:
+                handle.write('class,tree,tab,row,gate,node,talent_id,max_rank,parents,name\n'
+                             "druid,1,0,0,0,1,5,1,,Nature's Swiftness\n"
+                             'druid,1,0,0,0,2,,1,,Shaman Only\n')
+            old = ex.TALENT_TREES
+            ex.TALENT_TREES = trees
+            try:
+                table = ex.build((names, abilities, {5: [17116]}), {c: {} for c in ex.CLASS_ID.values()}, set(), {})
+            finally:
+                ex.TALENT_TREES = old
+        druid = {k: v for k, v in table.items() if k[0] == 'druid'}
+        self.assertIn(('druid', 17116), druid)
+        self.assertNotIn(('druid', 16188), druid)
+        self.assertNotIn(('druid', 99), druid)
+        self.assertEqual(druid[('druid', 'name:shaman only')][1], {'talent'})  # a label only: no id, resolves nothing
+
+
 class AuditTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -120,11 +145,26 @@ class AuditTest(unittest.TestCase):
         self.assertIn('vanish_typo', names)
         self.assertNotIn('vanish_typo', self.snapshot['rogue'])
 
+    def test_the_growl_fallback_of_the_pull_strategy_is_audited(self):
+        # DruidPullStrategy.cpp names Growl at a cast site; it is not an *Actions file.
+        path = os.path.join(sa.STRATEGY, 'druid', 'DruidPullStrategy.cpp')
+        self.assertIn(path, sa.strategy_sources('druid'))
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertRegex(text, r'CanCastSpell\(\s*"growl"')
+        with tempfile.TemporaryDirectory() as tmp:
+            typo = os.path.join(tmp, 'DruidPullStrategy.cpp')
+            with open(typo, 'w', encoding='utf-8') as handle:
+                handle.write(text.replace('"growl"', '"growll"'))
+            names = [n for n, _ in sa.direct_cast_names(typo, 'x')]
+        self.assertIn('growll', names)
+        self.assertNotIn('growll', self.snapshot['druid'])
+
     def test_a_talent_label_without_a_spell_id_does_not_resolve(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'snap.csv')
             with open(path, 'w', encoding='utf-8') as handle:
-                handle.write('class,name,spell_id,sources,min_level\nmage,frostbolt,,talent,\nmage,fireball,133,line,\n')
+                handle.write('class,name,spell_ids,sources,min_level\nmage,frostbolt,,talent,\nmage,fireball,133;143,line,\n')
             snapshot = sa.load_snapshot(path)
         self.assertNotIn('frostbolt', snapshot['mage'])
         self.assertIn('fireball', snapshot['mage'])

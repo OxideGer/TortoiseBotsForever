@@ -13,7 +13,8 @@ forever/tools/spell_audit_extract.py).
 
 What it reads: ai/playerbot/strategy/<class>/*Actions.{h,cpp}. A spell name is the string literal an action hands
 to a spell-casting base class (CastSpellAction, CastBuffSpellAction, BuffOnPartyAction, ...) or to an *_ACTION
-macro from AiObject.h, or names directly in `CastSpell("...")` / `CanCastSpell("...")` inside an action;
+macro from AiObject.h, or names directly in `CastSpell("...")` / `CanCastSpell("...")` anywhere in the class's strategy sources
+(an action's Execute, a pull strategy's fallback);
 `inline std::string F() { return "name"; }` helpers in the same file are followed. The
 shared actions (strategy/actions and strategy/generic: racials, wands, ...) resolve against any class.
 
@@ -204,6 +205,20 @@ def source_files(directory):
     return sorted(os.path.join(base, f) for f in os.listdir(base) if re.search(r'Actions\.(h|cpp)$', f))
 
 
+def strategy_sources(directory):
+    """Every .h/.cpp of a class directory (strategies and triggers too), for the direct cast sites."""
+    base = os.path.join(STRATEGY, directory)
+    if not os.path.isdir(base):
+        return []
+    return sorted(os.path.join(base, f) for f in os.listdir(base) if f.endswith(('.h', '.cpp')))
+
+
+def direct_cast_names(path, rel):
+    with open(path, encoding='utf-8', errors='replace') as handle:
+        text = strip_comments(handle.read())
+    return [(m.group(1)[1:-1].lower(), '%s:%d' % (rel, line_of(text, m.start()))) for m in DIRECT_CAST.finditer(text)]
+
+
 def all_literals(directory):
     """Every lower-cased string literal of the directory's strategy sources (triggers, strategies, actions)."""
     base = os.path.join(STRATEGY, directory)
@@ -223,10 +238,11 @@ def load_snapshot(path=SNAPSHOT):
     with open(path, encoding='utf-8', newline='') as handle:
         rows = csv.DictReader(line for line in handle if not line.startswith('#'))
         for row in rows:
-            if not row['spell_id']:
+            ids = [int(i) for i in row['spell_ids'].split(';') if i]
+            if not ids:
                 continue  # a talent label with no spell of that name: nothing a bot can cast
             entry = table[row['class']].setdefault(row['name'], {'ids': [], 'sources': set(), 'level': None})
-            entry['ids'].append(int(row['spell_id']))
+            entry['ids'].extend(ids)
             entry['sources'].update(row['sources'].split('+'))
             if row['min_level']:
                 level = int(row['min_level'])
@@ -300,11 +316,18 @@ def audit(only_class=None, snapshot=None, allow=None):
             continue
         names = snapshot.get(klass, {})
         used = defaultdict(list)
+        action_files = set(source_files(klass))
         for path in source_files(klass):
             found, problems = action_names(path, os.path.relpath(path, ROOT).replace(os.sep, '/'))
             for name, place in found:
                 used[name].append(place)
             result['problems'].extend(problems)
+        # Spells named at a cast site anywhere in the class's strategy code (the Growl fallback of a pull strategy).
+        for path in strategy_sources(klass):
+            if path in action_files:
+                continue
+            for name, place in direct_cast_names(path, os.path.relpath(path, ROOT).replace(os.sep, '/')):
+                used[name].append(place)
 
         pets = {n: p for n, p in used.items() if all(x.startswith('pet:') for x in p)}
         used = {n: p for n, p in used.items() if n not in pets}
