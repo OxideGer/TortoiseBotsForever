@@ -31,3 +31,4 @@ leg	seq	kind	id	floor_yd	class	reason
 0	36	lane	800873790	0.0	patroller	the walk into the last 4442 pull passes lane 800873790 (the same 4515 patroller, if it is still out)
 0	36	join	800873790	3.5	patroller	4515 20087379 walks lane 800873790 3.6 yd from the last 4442 pull; one extra body if it is still out
 1	0	lane	800873450	8.8	patroller	the hop from the Roogug boss row to leg 1 passes lane 800873450 (the 4442, if it is still out)
+0	29	join	20087336	12.6	pack	4516 20087336 stands 12.7 yd from pull group 10's east unit and past its radius at home; the pull owns it as a patrol-role row (never waited for), and it joins the fight when the pack is pulled

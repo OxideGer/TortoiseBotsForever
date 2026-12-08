@@ -51,7 +51,7 @@ class RoogugJoiners(unittest.TestCase):
         # B: the two owned patrollers survive their pulls (a pull never waits for a patrol-role spawn): every finding that follows
         # is pinned too, with its floor
         bare = [u for u in units if not (int(u['leg']) == 0 and int(u['seq']) >= FIRST and u['role'] == 'patrol')]
-        self.assertEqual(len(units) - len(bare), 2)
+        self.assertEqual(len(units) - len(bare), 3)
         errors, _ = PC.clearance(steps, bare, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
         self.assertEqual(errors, [])
         # no pin outlives its finding in both readings (a deleted finding leaves its pin to be deleted too)
@@ -82,12 +82,12 @@ class RoogugJoiners(unittest.TestCase):
         for (leg, seq), row in pulls:
             got = sorted(int(u['entry']) for u in own[(leg, seq)])
             self.assertEqual(got, expect[seq], (seq, got))
-            # the row's centre and radius hold every one of its units (the run finds a pull's units inside the radius); the two
-            # exceptions own a unit that stands past it on purpose: the patrol-role rows (a walker, owned for the clearance) and group
-            # 10's 4516 20087336, a joiner that comes with the fight (a wider radius took Roogug's escort 20087334 into the pull)
+            # the row's centre and radius hold every one of its required units (the run finds a pull's units inside the radius); the
+            # patrol-role rows (a walker, a far joiner: group 10's 4516 20087336, a wider radius took Roogug's escort 20087334 in) are
+            # owned for the clearance and never waited for
             for u in own[(leg, seq)]:
                 d = math.hypot(float(u['x']) - float(row['x']), float(u['y']) - float(row['y']))
-                if u['role'] == 'patrol' or (seq, round(float(u['x']), 2)) == (29, 2121.33):
+                if u['role'] == 'patrol':
                     continue
                 self.assertLessEqual(d, float(row['radius']), (seq, u['entry'], d))
             self.assertLessEqual(len(str(row['comment'])), 255)
@@ -102,11 +102,11 @@ class RoogugJoiners(unittest.TestCase):
                          [(4442, 'first'), (4516, 'first'), (6168, 'boss')])
 
     def test_a_patroller_the_pull_owns_never_holds_it(self):
-        """The two patrollers the merged rows own (4442 lane 800873450, 4515 lane 800873790) are patrol-role rows: the pull owns them for
-        the clearance but never waits for one (a pack-role spawn holds the step until it dies, wherever its lane has taken it)."""
+        """The two patrollers the merged rows own (4442 lane 800873450, 4515 lane 800873790) and group 10's far joiner (4516 20087336, past
+        its radius at home) are patrol-role rows: the pull owns them for the clearance but never waits for one (a pack-role spawn holds the step until it dies, wherever its lane has taken it)."""
         _, units = merged()
         patrol = sorted((int(u['seq']), int(u['entry'])) for u in units if int(u['leg']) == 0 and u['role'] == 'patrol' and int(u['seq']) >= FIRST)
-        self.assertEqual(patrol, [(29, 4442), (35, 4515)])
+        self.assertEqual(patrol, [(29, 4442), (29, 4516), (35, 4515)])
 
     def test_no_spawn_of_a_listed_entry_stands_in_a_pull_that_is_not_its_own(self):
         """A pull takes every creature of its entries inside its radius: after the merge no spawn of those entries that is another
