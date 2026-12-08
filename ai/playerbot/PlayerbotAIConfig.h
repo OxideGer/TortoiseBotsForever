@@ -8,6 +8,7 @@
 #include "host/TbLegacyConfig.h"
 #include "Talentspec.h"
 #include "ActionLogPolicy.h"
+#include "CastEventPolicy.h"
 #include "LogFileRotation.h"
 #include "WorldBuffPolicy.h"
 #include "SharedDefines.h"
@@ -1611,6 +1612,10 @@ public:
     // The boss timeline in each fight record (health, victims, watched auras); needs combatMonitor and Observability.
     bool combatTimeline = false;
     bool raidBossDiagnostics = false;
+    // One "Cast" row per bot, spell, rank, target kind and combat state for each window into bot_events.csv: off, the cast
+    // path counts nothing (CastEventPolicy.h). Needs bot_events.csv in AllowedLogFiles.
+    bool castEvents = false;
+    uint32 castEventWindowSeconds = 60;
     std::list<std::string> allowedLogFiles;
     std::list<std::string> debugFilter;
 

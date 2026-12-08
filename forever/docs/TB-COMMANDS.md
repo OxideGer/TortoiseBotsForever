@@ -1234,6 +1234,10 @@ Server-side diagnostics:
 * `CastCancel` rows in `bot_events.csv` — with `AiPlayerbot.RaidBossDiagnostics = 1` and `bot_events.csv` in
   `AiPlayerbot.AllowedLogFiles`, every module-side cast cancel writes one row (site, slot, spell, cast
   percent, target, distance moved).
+* `Cast` rows in `bot_events.csv` — with `AiPlayerbot.CastEvents = 1` and `bot_events.csv` in
+  `AiPlayerbot.AllowedLogFiles`, one row per bot, spell, rank, target kind and combat state for each
+  `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted.
+  `tools/cast_coverage.py` counts them per class and spec.
 
 ## Add-on hint (#46)
 

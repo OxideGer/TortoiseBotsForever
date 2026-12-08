@@ -21,6 +21,8 @@
 #include "SpellMgr.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbSpellHelpers.h"
+#include "host/TbSpellChains.h"
+#include <algorithm>
 #include "playerbot/strategy/values/MountValues.h"
 #include "playerbot/MountDismountPolicy.h"
 #include "strategy/actions/BossTacticsActions.h"
@@ -1455,6 +1457,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
         return false;
     }
     NoteSpellGlobalCooldown(pSpellInfo);
+    if (sPlayerbotAIConfig.castEvents)
+        NoteCastEvent(spellId, target == bot ? castevent::TargetKind::Self
+            : bot->IsFriendlyTo(target) ? castevent::TargetKind::Ally : castevent::TargetKind::Enemy);
 
     PlayAttackEmote(6);
 
@@ -1756,6 +1761,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
     if (coordPrep != SPELL_CAST_OK)
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
+    if (sPlayerbotAIConfig.castEvents)
+        NoteCastEvent(spellId, castevent::TargetKind::Ground);
 
     if (!pSpellInfo->GetEffects().empty() &&
         (pSpellInfo->GetEffects()[0].Effect == SPELL_EFFECT_OPEN_LOCK ||
@@ -2375,4 +2382,55 @@ bool SchoolSwitchOn()
 {
     return TortoiseBots::school::Enabled();
 }
+}
+
+void PlayerbotAI::NoteCastEvent(uint32 spellId, castevent::TargetKind kind)
+{
+    if (!sPlayerbotAIConfig.hasLog("bot_events.csv"))
+        return;
+
+    castevent::CastKey key;
+    key.spellId = spellId;
+    key.rank = uint8(std::min<uint32>(TortoiseBots::spells::RankOf(spellId), 255));
+    key.target = kind;
+    key.inCombat = bot->IsInCombat();
+
+    std::vector<castevent::CastRow> closed;
+    m_castTally.Note(key, uint64(time(0)), sPlayerbotAIConfig.castEventWindowSeconds, closed);
+    WriteCastRows(closed);
+}
+
+void PlayerbotAI::TickCastEvents()
+{
+    if (m_castTally.Empty())
+        return;
+    if (!sPlayerbotAIConfig.castEvents)
+    {
+        m_castTally.Clear();
+        return;
+    }
+
+    std::vector<castevent::CastRow> closed;
+    m_castTally.Tick(uint64(time(0)), sPlayerbotAIConfig.castEventWindowSeconds, closed);
+    WriteCastRows(closed);
+}
+
+void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
+{
+    if (rows.empty())
+        return;
+
+    // Role and spec are read once for the whole window, from the cached talent spec (no talent scan on a bot tick).
+    char const* role = IsTank(bot) ? "tank" : IsHeal(bot) ? "healer" : "dps";
+    std::string const who = std::string("role=") + role + " spec=" +
+        castevent::SpecWordForSpecValue(bot->GetClass(), uint32(GetTalentSpec()));
+
+    for (castevent::CastRow const& row : rows)
+    {
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(row.key.spellId, DIFFICULTY_NONE);
+        sPlayerbotAIConfig.logEvent(this, "Cast", info ? TbSpellHelpers::SpellName(info) : "?", std::to_string(row.key.spellId),
+            "rank=" + std::to_string(row.key.rank) + " target=" + castevent::TargetKindName(row.key.target) +
+            " combat=" + (row.key.inCombat ? "1" : "0"),
+            who, "count=" + std::to_string(row.count));
+    }
 }

@@ -25,6 +25,7 @@
 #include "playerbot/BotAreaTriggerPolicy.h"
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
+#include "playerbot/CastEventPolicy.h"
 #include "../../runtime/BotManager.h"
 
 class Player;
@@ -1385,6 +1386,13 @@ protected:
     // sets no action, value or movement. Defined in BotDiagnostics.cpp, see there.
     botdiag::EvadeProbeState evadeProbe;
     void UpdateEvadeProbe();
+
+    // "Cast" rows (AiPlayerbot.CastEvents): a count per spell for each window. NoteCastEvent runs after the core accepted
+    // a cast, TickCastEvents closes a window for a bot that stopped casting. Defined in PlayerbotAISpells.cpp.
+    ai::castevent::CastTally m_castTally;
+    void NoteCastEvent(uint32 spellId, ai::castevent::TargetKind kind);
+    void TickCastEvents();
+    void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
 
 public:
     enum class CampPhase : uint8
