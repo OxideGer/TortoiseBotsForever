@@ -1869,7 +1869,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     LiquidData here{};
     f.swimmableHere = TerrainSwimmable(terrain, startPos.getX(), startPos.getY(), startPos.getZ(), 1.5f, &here);
     f.endSwimmable = TerrainSwimmable(terrain, endPos.getX(), endPos.getY(), endPos.getZ());
-    // Karazhan Crypt shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
+    // Custom raid shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
     // Sampled at +0.5 yd like SwimPathFits' sight test, so the floor under the end is not read as a wall.
     if (f.coreType == (ai::kPathTypeNormal | ai::kPathTypeNotUsingPath))
     {

@@ -8733,7 +8733,7 @@ inline float SpeedRateNow(Run& r, const Facts& f, std::uint32_t dt)
     return r.speedNow;
 }
 
-// Karazhan Crypt shaft dive (2026-10-25): the test speed waits while a bot
+// Custom raid shaft dive (2026-10-25): the test speed waits while a bot
 // swims a spline. Changing the run/walk rate re-launches DispatchMovement's
 // stale PointMovementGenerator, whose Initialize drops the module's dive
 // spline; a bot in water always swims, so waiting costs nothing.
@@ -11515,7 +11515,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     }
     // The test speed leash's hold on the lead bot's own spot (SpeedLeashTick) refused: cmd move refuses before it
     // touches the lead bot, so its walk is still under way. The walk goes on, the leash spent for the step; never a
-    // pause (Karazhan Crypt kcleg6-t1028 step 293: the lead bot swam under the shaft's ramp lip, the floor snap lifted
+    // pause (custom raid kcleg6-t1028 step 293: the lead bot swam under the shaft's ramp lip, the floor snap lifted
     // its spot onto the ramp above and the path from the water to it was refused unreachable).
     if (r.speedLeash && !r.speedLeashOrder.empty() && order == r.speedLeashOrder)
     {
