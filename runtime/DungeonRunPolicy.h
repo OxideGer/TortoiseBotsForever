@@ -11465,7 +11465,9 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     r.walkBack = true;
     r.walkBackIdx = r.walkBackStart = idx;
     r.walkBackDirect = false;
-    r.walkBackRestarted = false;
+    // A replay that cannot begin never restarts from the floor for this walk back: the floor can lie before the leg
+    // (or before the launch point), and its points are not the ones this walk back is allowed to try.
+    r.walkBackRestarted = true;
     r.walkBackRefusals = 0;
     r.approachHops = 0;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
@@ -11485,7 +11487,7 @@ inline bool StartDirectLosFallback(Run& r)
     r.directLosBackPoint = back;
     r.walkBackIdx = r.walkBackStart = back;
     r.walkBackDirect = false;
-    r.walkBackRestarted = false;
+    r.walkBackRestarted = true; // same: this walk back tries its two points, never a replay from the floor
     r.walkBackRefusals = 0;
     r.approachHops = 0;
     r.gatherWaived = false;

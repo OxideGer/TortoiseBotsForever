@@ -24768,6 +24768,29 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
         CHECK(r.walkBackIdx == 1); // nothing replayed from the floor
     }
+    // The launch point hidden behind no walkable way, with the replay floor before the leg: the designated earlier
+    // point of the leg is tried once, never a replay from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 4), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3); // the floor is step 1, in the earlier leg
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.walkBackIdx == 2 && r.directLosWalkPoint == 2);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not replayed from step 1
+        CHECK(r.walkBack && r.walkBackIdx == 3);
+        CHECK(r.note.find("replaying from the first point") == std::string::npos);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
     // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
     {
         DungeonPlan legStart;
