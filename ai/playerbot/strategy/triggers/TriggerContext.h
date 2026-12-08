@@ -100,6 +100,7 @@ namespace ai
             creators["party member almost full health"] = [](PlayerbotAI* ai) { return new PartyMemberAlmostFullHealthTrigger(ai); };
 
             creators["protect party member"] = [](PlayerbotAI* ai) { return new ProtectPartyMemberTrigger(ai); };
+            creators["blessing of protection target"] = [](PlayerbotAI* ai) { return new BlessingOfProtectionTargetTrigger(ai); };
 
             creators["light rage available"] = [](PlayerbotAI* ai) { return new LightRageAvailableTrigger(ai); };
             creators["medium rage available"] = [](PlayerbotAI* ai) { return new MediumRageAvailableTrigger(ai); };

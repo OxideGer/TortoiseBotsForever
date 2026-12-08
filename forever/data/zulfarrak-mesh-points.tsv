@@ -5,6 +5,7 @@
 # than 5 yd from its point ("off-mesh"); forever/tools/test_plan_rows_forever.py (test_zulfarrak_stairs_fix) holds every move
 # row of the plan to this list by point: every move point of the plan is listed, none over 5 yd (leg and seq only say where it was probed). Regenerate it after any change to a move row.
 # Two `hold` lines (TBF #977, leg 12 seq 17 and leg 13 seq 0: the pyramid event's spot) are probed the same way; test_zulfarrak_stairs_event reads them.
+# The two hold lines at (1887.42 1268.07 42.03) (TBF #1055, the crew-guard spot with Bly's crew) are a point of the probed route up the ramp (tbf-953-probe2: a complete route 1889.09 1244.13 -> 1887 1274 passes it), so off_yd is 0; test_zulfarrak_crew_guard reads them.
 # leg	seq	kind	x	y	z	off_yd	mesh_z
 0	0	move	1252.3	836.4	9.1	0.08	9.18
 1	0	move	1289.9	816.1	9.4	0.54	9.94
@@ -64,10 +65,11 @@
 8	1	move	1578.667	1066.667	8.935	0.05	8.89
 8	2	move	1593.6	1089.867	9.289	0.12	9.41
 8	3	move	1599.2	1097.067	8.889	0.00	8.89
-8	4	move	1604.267	1103.2	8.933	0.91	9.84
-8	5	move	1633.6	1130.7	9.9	0.14	10.04
-8	8	move	1661.333	1161.067	9.633	0.14	9.78
-8	9	move	1685.333	1173.333	8.933	0.05	8.98
+8	4	move	1608.13	1105.08	9.13	0	9.13
+8	8	move	1614.5	1108.5	8.9	0.08	8.98
+8	10	move	1627.5	1145.7	9.1	0.07	9.06
+8	12	move	1661.333	1161.067	9.633	0.14	9.78
+8	13	move	1685.333	1173.333	8.933	0.05	8.98
 9	0	move	1652.84	1168.99	10.67	0.78	11.45
 9	4	move	1640	1205	9.2	0.28	9.48
 9	6	move	1682	1226	9.2	0.45	9.65
@@ -155,3 +157,5 @@
 17	8	move	1750.133	1029.333	49.726	1.25	50.98
 12	17	hold	1887	1284	43.7	0.32	43.68
 13	0	hold	1887	1284	43.7	0.32	43.68
+12	17	hold	1887.42	1268.07	42.03	0.00	42.03
+13	0	hold	1887.42	1268.07	42.03	0.00	42.03

@@ -29,6 +29,7 @@ UNPORTED = (ROOT / "forever/docs/UNPORTED.md").read_text()
 COMMANDS = (ROOT / "forever/docs/TB-COMMANDS.md").read_text()
 LIST = (ROOT / "forever/SLICE-KB.txt").read_text()
 PURE_TEST = (ROOT / "forever/tools/test_thrown.cpp").read_text()
+WORLD_POS = (ROOT / "ai/playerbot/WorldPosition.cpp").read_text()
 
 WATCHER_CALL = "kb::Update(me, bot.brain.get());"
 MASTER_AWAY_GATE = "if (!UpdateMasterAway(bot, diff))"   # the gate became a block so it can publish its work
@@ -174,10 +175,38 @@ def check_ground(pure, thrown, brain, brain_h):
     if "kb::FallRanUnseen(sample.z, record.groundFloorZ, record.groundFromZ)" not in update or "ChargeFall(bot, record.groundApexZ)" not in update:
         raise AssertionError("a fall that ran between two turns loses its damage")
     flying = thrown[thrown.index("case Kind::Flying:"):thrown.index("case Kind::Land:")]
-    if "RestartFlight(record.flight, sample);" not in flying:
-        raise AssertionError("a replacing knockback inherits the interrupted fall's apex")
+    if "RestartFlightKeepingApex(record.flight, sample);" not in flying:
+        raise AssertionError("a replacing knockback in the air resets the interrupted apex")
     if "record.groundFall && !record.groundPending && !fallSpline" not in flying:
         raise AssertionError("a knockback during the fall is still taken for the grounding fall")
+    # #1062: a teleport is never taken for the grounding fall, and a re-throw carries the interrupted height.
+    drop = thrown[thrown.index("if (record.groundFall || record.groundPending)"):]
+    drop = drop[:drop.index("Step const step = Observe(")]
+    for needle in ("if (bot->IsBeingTeleported())", "record.groundTeleportSeen = true;",
+                   "bool const fellTooFast = kb::FasterThanAFall(record.groundFromZ, sample.z, sample.nowMs - record.groundLaunchMs);",
+                   "bool const teleported = record.groundTeleportSeen || bot->IsBeingTeleported();",
+                   "if (moved || teleported || fellTooFast)", "kb::RethrowCarriesApex(sameInstance, teleported, flyingNow, fallSpline)",
+                   "record.carryApexZ = std::max(record.groundApexZ, record.flight.apexZ);",
+                   "was teleported during its grounding fall"):
+        if needle not in drop:
+            raise AssertionError("the grounding drop misses " + needle)
+    if ("float const interruptedApex = record.carryApex ? record.carryApexZ : record.groundApexZ;" not in start or
+            "record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);" not in start):
+        raise AssertionError("a re-throw start does not take the interrupted apex")
+    if "record.carryApexZ > 0.0f" in start or "carryApexZ = 0.0f" in start:
+        raise AssertionError("the carried apex uses a zero sentinel: an apex at or below 0 is real")
+    if "record.carryApex = true;" not in drop:
+        raise AssertionError("the grounding drop does not set the carried apex")
+    if "if (landZ - f.liquidLevel > jumpHeightLimit)" not in pure:
+        raise AssertionError("deep water over an unmeshed bed is not bounded by the jump limit")
+    if "inline void RestartFlightKeepingApex(State& state, Sample const& s)" not in pure:
+        raise AssertionError("the in-air replacement restart does not keep the apex")
+    note = thrown[thrown.index("void NoteTeleport(ObjectGuid guid)"):]
+    note = note[:note.index("\n}\n")]
+    if "if (record.groundFall || record.groundPending)" not in note or "record.groundTeleportSeen = true;" not in note:
+        raise AssertionError("NoteTeleport flags a bot that is not in a grounding fall")
+    if "out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;" not in pure:
+        raise AssertionError("water over an unmeshed bed is not the surface minus the swim depth")
     if ("bool NavFloorUnder(Player* bot, float& z);" not in brain_h or "float JumpHeightLimit();" not in brain_h or
             "bool NavPolyAround(Player* bot, float z, float rangeYd, float heightYd, float& polyZ, float& polyDxyYd);" not in brain_h):
         raise AssertionError("TbEngineBrain.h does not declare the floor probe")
@@ -189,6 +218,19 @@ def check_ground(pure, thrown, brain, brain_h):
         raise AssertionError("NavFloorUnder takes a polygon beside the bot's own x/y")
     if "kFeetProbeDepth" not in probe or "ClosestCorrectPoint(" not in probe or "std::min(feet.getZ(), bot->GetPositionZ())" not in probe:
         raise AssertionError("NavFloorUnder is not the jump landing's feet probe")
+
+
+def check_world_position(world):
+    """#1062: ClosestCorrectPoint refuses before copying newPoint (findNearestPoly leaves it uninitialized on failure)."""
+    body = world[world.index("bool WorldPosition::ClosestCorrectPoint("):]
+    body = body[:body.index("\n}\n")]
+    guard = "if (!dtStatusSucceed(dtResult) || polyRef == INVALID_POLYREF)"
+    if guard not in body:
+        raise AssertionError("ClosestCorrectPoint has no early refusal")
+    if body.index(guard) > body.index("y = newPoint[0];"):
+        raise AssertionError("ClosestCorrectPoint copies an uninitialized point before it refuses")
+    if "return true;" not in body:
+        raise AssertionError("ClosestCorrectPoint no longer reports success")
 
 
 def check_engine(brain, ai_h, brain_h):
@@ -225,6 +267,13 @@ def check_engine(brain, ai_h, brain_h):
 def check_wiring(mgr, scripts, party_state, unported_compat, run_tasks):
     if WATCHER_CALL not in mgr:
         raise AssertionError("BotMgr::Update does not run the watcher for every bot")
+    # #1062: the watcher is skipped while a bot is teleporting, so the session's ack hook is where a teleport is seen.
+    hook = mgr[mgr.index("SetTeleportAckHook("):]
+    hook = hook[:hook.index("});")]
+    if "kb::NoteTeleport(characterGuid);" not in hook:
+        raise AssertionError("the session teleport ack does not tell the grounding watcher")
+    if "kb::NoteTeleport(characterGuid);" not in mgr:
+        raise AssertionError("the teleport ack note is not wired")
     watcher_at = mgr.find(WATCHER_CALL)
     away_at = mgr.find(MASTER_AWAY_GATE)
     if watcher_at < 0 or away_at < 0 or watcher_at > away_at:
@@ -341,7 +390,34 @@ def mutation_proofs():
         ("ground: snap 3d move", lambda: check_ground(
             PURE, THROWN.replace("std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd", "true"), BRAIN, BRAIN_H)),
         ("ground: apex of a replacing knockback", lambda: check_ground(
-            PURE, THROWN.replace("RestartFlight(record.flight, sample);", ""), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("RestartFlightKeepingApex(record.flight, sample);", "RestartFlight(record.flight, sample);"), BRAIN, BRAIN_H)),
+        ("ground: teleport down taken for the fall", lambda: check_ground(
+            PURE, THROWN.replace("bool const fellTooFast = kb::FasterThanAFall(record.groundFromZ, sample.z, sample.nowMs - record.groundLaunchMs);",
+                                 "bool const fellTooFast = false;"), BRAIN, BRAIN_H)),
+        ("ground: teleport flag", lambda: check_ground(
+            PURE, THROWN.replace("record.groundTeleportSeen = true;", ""), BRAIN, BRAIN_H)),
+        ("ground: teleport ack not noted", lambda: check_wiring(
+            MGR.replace("kb::NoteTeleport(characterGuid);", ""), SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
+        ("ground: teleport note outside a grounding fall", lambda: check_ground(
+            PURE, THROWN.replace("if (record.groundFall || record.groundPending)\n        record.groundTeleportSeen = true;",
+                                 "record.groundTeleportSeen = true;"), BRAIN, BRAIN_H)),
+        ("ground: rethrow loses the apex", lambda: check_ground(
+            PURE, THROWN.replace("record.carryApexZ = std::max(record.groundApexZ, record.flight.apexZ);", "record.carryApexZ = 0.0f;"),
+            BRAIN, BRAIN_H)),
+        ("ground: rethrow apex not taken", lambda: check_ground(
+            PURE, THROWN.replace("record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);", ""), BRAIN, BRAIN_H)),
+        ("ground: carry sentinel", lambda: check_ground(
+            PURE, THROWN.replace("record.carryApex ? record.carryApexZ : record.groundApexZ",
+                                 "record.carryApexZ > 0.0f ? record.carryApexZ : record.groundApexZ"), BRAIN, BRAIN_H)),
+        ("ground: carry flag not set", lambda: check_ground(
+            PURE, THROWN.replace("record.carryApex = true;", ""), BRAIN, BRAIN_H)),
+        ("ground: deep water not bounded", lambda: check_ground(
+            PURE.replace("if (landZ - f.liquidLevel > jumpHeightLimit)", "if (false)"), THROWN, BRAIN, BRAIN_H)),
+        ("ground: water over an unmeshed bed", lambda: check_ground(
+            PURE.replace("out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;",
+                         "out.groundZ = f.mapFloorZ;"), THROWN, BRAIN, BRAIN_H)),
+        ("world position copy before refuse", lambda: check_world_position(
+            WORLD_POS.replace("if (!dtStatusSucceed(dtResult) || polyRef == INVALID_POLYREF)", "if (false)"))),
         ("ground: not a fall", lambda: check_ground(
             PURE, THROWN.replace("init.SetFall();", ""), BRAIN, BRAIN_H)),
         ("watch before master-away", lambda: check_wiring(moved, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
@@ -367,11 +443,15 @@ class KbWiring(unittest.TestCase):
     def test_ground(self):
         check_ground(PURE, THROWN, BRAIN, BRAIN_H)
         for name in ("TestDireMaulHangIsGrounded", "TestGuardsRefuseBeforeAnyTerrainRead", "TestHazardAtTheFloorRefuses",
-                     "TestKnockbackThenFallLandsOnce"):
+                     "TestKnockbackThenFallLandsOnce", "TestFasterThanAFall", "TestWaterOverAnUnmeshedBed",
+                     "TestRethrowCarriesApex", "TestProbeOnlyFloorAtZero"):
             self.assertIn(name, PURE_TEST)
 
     def test_engine(self):
         check_engine(BRAIN, AI_H, BRAIN_H)
+
+    def test_world_position(self):
+        check_world_position(WORLD_POS)
 
     def test_wiring(self):
         check_wiring(MGR, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)
@@ -381,7 +461,7 @@ class KbWiring(unittest.TestCase):
 
     def test_header_names(self):
         for decl in ("void Update(Player* bot, engine::Brain* brain);", "void Forget(ObjectGuid guid);",
-                     "void AppendThrownState(h3::Rec& rec, Player* bot);"):
+                     "void NoteTeleport(ObjectGuid guid);", "void AppendThrownState(h3::Rec& rec, Player* bot);"):
             self.assertIn(decl, THROWN_H)
 
     def test_mutation_fails(self):

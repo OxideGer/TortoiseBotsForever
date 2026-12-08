@@ -13,6 +13,8 @@ FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 STANDS = (ROOT / "forever/src/host/run/TbRunStands.cpp").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -50,7 +52,8 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("PathInLiquid(map, way)", path)                    # ... that stays dry
         idle = body(STANDS, "static void ReadLosIdleHostiles(")
         self.assertIn("unit->IsInCombat()", idle)                        # another pack: out of combat (the pulled one is in it)
-        self.assertIn("kLosPullMaxYd", idle)                             # within the stand's reach
+        self.assertIn("kLosPullIdleReadYd", idle)                        # one read wide enough for every follower way
+        self.assertIn("LosIdleCounts(", idle)                             # ... filtered per unit
         # no sight read for a wet point, a path only for a point that no shooter sees
         self.assertLess(fn.index("c.wet = true;"), fn.index("IsInLineOfSightCompat("))
         self.assertLess(fn.index("IsInLineOfSightCompat("), fn.index("ReadLosPath(lead, map, c, &cost.pathQueries);"))
@@ -64,23 +67,24 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertGreater(lift.index("LosPullKeepsHold"), lift.index("run::RunHoldLifted("))
         self.assertEqual(lift.count("RunOf(bot)"), 1)
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
-        drop = resume.index("DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z)")
+        drop = resume.index("DungeonRun::LosPullHoldIs(runRec->run, hold.step, hold.losSerial)")
         self.assertLess(drop, resume.index("h3::QueueOrder("))      # dropped before it can be queued again
         self.assertLess(drop, resume.index("RunHoldFate("))
 
     def test_the_move_is_checked_again_as_it_goes_out(self):
         i = RUN.index("!LosPointStillClear(rec, run, facts.team)")
         self.assertIn("if (!order.empty() && !losVetoed)", RUN[i:i + 700])
-        self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));"))
+        self.assertLess(i, RUN.index("OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order),"))
         self.assertIn("order == run.losOrder", RUN[i - 200:i])
         fn = body(STANDS, "bool LosPointStillClear(")
         # the search's own rules: the point read again, judged by the policy's reject kinds (path length, beside the way, uncleared pack, idle pack)
         self.assertIn("ReadLosPath(lead, map, c, nullptr)", fn)
-        self.assertIn("ReadLosIdleHostiles(lead, run, idle)", fn)
+        self.assertIn("ReadLosFollowers(lead, followers)", fn)
+        self.assertIn("ReadLosIdleHostiles(lead, run, followers, idle)", fn)
         self.assertIn("LosRouteClear(run, c, ways, idle, team)", fn)             # the lead bot's way and every follower's
         self.assertIn("ReadLosFollowerWays(followers, map, c, ways, nullptr)", fn)
         search = body(STANDS, "void SearchLosPoint(")
-        self.assertIn("ReadLosIdleHostiles(lead, run, idle)", search)    # one reading of the idle hostiles for both
+        self.assertLess(search.index("ReadLosFollowers(lead, followers);"), search.index("ReadLosIdleHostiles(lead, run, followers, idle);"))
         self.assertIn("ReadLosPath(lead, map, c, &cost.pathQueries)", search)
         # a point the lead bot's way passes is read for the followers' own ways too, and their verdict rejects it
         self.assertIn("ReadLosFollowerWays(followers, map, c, ways, &cost.pathQueries)", search)
@@ -93,7 +97,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("PathInLiquid(", path)
         idle = body(STANDS, "static void ReadLosIdleHostiles(")
         self.assertIn("unit->IsInCombat()", idle)
-        self.assertIn("kLosPullPathIdleYd", idle)                         # the ways there too
+        self.assertIn("LosIdleCounts(", idle)                             # the followers' ways there too
 
     def test_the_hold_starts_only_when_the_whole_party_is_out_of_sight(self):
         run = RUN
@@ -110,7 +114,7 @@ class LosPullWiringTest(unittest.TestCase):
         resume = body(ORDERS, "void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)")
         i = resume.index("if (!found->second.lifted)")
         part = resume[i:resume.index("LiftedRunHold hold = found->second;")]
-        self.assertIn("DungeonRun::LosPullMoveIs(losRun->run, found->second.step,", part)   # that run's hold, on that step, at that point
+        self.assertIn("DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial)", part)   # that run's move number, on that step
         self.assertIn("losRun->runId == found->second.runId", part)
         self.assertIn("!DungeonRun::LosPullKeepsHold(losRun->run)", part)                     # only once the pull is over
         self.assertIn("RunHolds().erase(found);", part)
@@ -141,11 +145,101 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("CURRENT_AUTOREPEAT_SPELL", facts)
         self.assertIn("u.reachesTarget = e.reachesTarget;", FACTS_PURE)
 
-    def test_the_search_reads_packs_beside_the_ways_too(self):
+    def test_the_search_reads_packs_beside_the_followers_ways_too(self):
         fn = body(STANDS, "static void ReadLosIdleHostiles(")
-        self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", fn)
-        self.assertIn("DistLead(lead, ux, uy, uz) <= wayReach", fn)
+        self.assertIn("std::vector<Player*> const& followers", fn)
+        self.assertIn("kLosPullIdleReadYd", fn)
+        self.assertIn("LosIdleCounts(", fn)
+        # no extra grid visit per follower: one read, filtered per unit
+        self.assertEqual(fn.count("HostileCreaturesAround("), 1)
+        for caller in (body(STANDS, "void SearchLosPoint("), body(STANDS, "bool LosPointStillClear(")):
+            self.assertLess(caller.index("ReadLosFollowers(lead, followers);"),
+                            caller.index("ReadLosIdleHostiles(lead, run, followers, idle);"))
+        idle = body(POLICY, "inline bool LosIdleCounts(")
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)   # the point's own reach, outer ring included
+        self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", idle)     # the lead and every follower
+        self.assertIn("for (const PathPoint& f : followers)", idle)
 
+    def test_the_hold_ends_when_a_shooter_sees_a_bot_again(self):
+        self.assertIn("r.losSightKnown && !r.losExposed.empty()", POLICY)
+        self.assertIn("a shooter sees \" + r.losExposed + \" again, fighting", POLICY)
+        self.assertIn("if (r.losPhase != LosPullPhase::Go && r.losPhase != LosPullPhase::Hold)", POLICY)  # the answer is recorded in the hold too
+
+    def test_the_hold_carries_the_sight_pulls_own_move_number(self):
+        self.assertIn("++r.losMoveSerial;", POLICY)
+        self.assertIn("serial == r.losMoveSerial", POLICY)
+        self.assertNotIn("LosPullMoveIs", ORDERS)
+        self.assertIn("hold.losSerial = o.losSerial;", body(ORDERS, "void RememberRunHold(Player* bot, Order const& o)"))
+        self.assertIn("run.losMoveSerial", RUN)                           # the glue passes it to the order
+        orders_h = (ROOT / "forever/src/host/run/TbRunOrders.h").read_text()
+        self.assertIn("uint32 losSerial = 0", orders_h)
+        api = (ROOT / "forever/src/host/TbOrdersApi.h").read_text()
+        self.assertIn("uint32 losSerial = 0", api)
+    def test_the_pull_end_releases_the_tank_hold_in_a_fight(self):
+        i = RUN.index("run.losMoveSet && !DungeonRun::LosPullKeepsHold(run)")
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 120])   # every ending, not only the ones with an event
+        rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
+        self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
+        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run) ||", rel)  # only once the pull is over
+        self.assertIn("ai->LiftRunHold(", rel)
+        self.assertIn("bot->IsInCombat()", rel)                           # in a fight, not only out of it
+        # In a fight the record stays, so the out-of-combat resume still puts the bot's own movement back.
+        self.assertLess(rel.index("if (!inCombat)"), rel.rindex("RunHolds().erase(found);"))
+        # ... and a newer order that owns the bot (a player's own stay) is never stripped: the stale record goes without a lift.
+        self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ai->LiftRunHold("))
+        self.assertIn("if (!found->second.lifted)\n            RunHolds().erase(found);", rel)
+        # The in-fight release marks the record lifted, so the out-of-combat resume restores the movement instead of a later tick erasing it.
+        self.assertLess(rel.index("found->second.lifted = true;"), rel.index("ai->LiftRunHold("))
+        self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
+
+    def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
+        live = body(ORDERS, "bool LosPullMoveLive(Player* bot, Order const& o)")
+        self.assertIn("DungeonRun::LosPullPhase::Go", live)                # the move's own phase ...
+        self.assertIn("DungeonRun::LosPullPhase::Hold", live)              # ... or the hold it leads to (the queued move may still place its stay)
+        self.assertIn("DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial)", live)
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        i = run.index("if (o.losSerial != 0 && !LosPullMoveLive(bot, o))")
+        self.assertIn('return "ok";', run[i:i + 500])                      # never a late refusal the run would pause over
+        self.assertLess(i, run.index("bool const holdOrder ="))            # before any state change
+        # The queue asks the same before its own side effects: a discarded move cancels no pending interrupt.
+        self.assertIn("bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);", ORDERS)
+        self.assertIn("uint32 const droppedInterrupt = staleSightMove ? 0", ORDERS)
+        # ... before its expiry and errand clears too: a discard is never a failure the run would pause over.
+        self.assertIn("bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
+        self.assertIn('std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);', ORDERS)
+        # Every order of the sight move carries it: the tank's come and each follower's follow.
+        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
+    def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
+        self.assertIn("losMoveOrder", POLICY)
+        refused = body(POLICY, "inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
+        i = refused.index("if (!r.losMoveOrder.empty() && order == r.losMoveOrder)")
+        self.assertIn("return;", refused[i:i + 250])
+        go = refused.index("r.losPhase == LosPullPhase::Go && !r.losOrder.empty()")
+        self.assertLess(go, i)                                # after the live pull's own handler
+
+    def test_a_finished_run_ends_the_pull_and_releases_the_hold(self):
+        finish = body(RUN, "uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)")
+        self.assertIn("DungeonRun::EndLosPull(rec.run);", finish)
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", finish)
+
+    def test_a_paused_run_ends_the_pull_and_lets_the_hold_go(self):
+        i = RUN.index("---- paused: only the pauses that end by themselves")
+        part = RUN[i:i + 1200]
+        self.assertIn("DungeonRun::EndLosPull(run);", part)
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", part)
+
+    def test_a_straggler_follower_is_not_dragged_to_the_cover(self):
+        move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")
+        self.assertIn("if (ctx.losSerial != 0 && ai::PlanDistance(", move)
+        i = move.index("if (ctx.losSerial != 0 && ai::PlanDistance(")
+        self.assertIn("> DungeonRun::kLosPullMaxPathYd)", move[i:i + 400])
+        self.assertLess(i, move.index('batch.Add(bot, "follow", false, false);'))
+
+    def test_the_idle_read_covers_the_outer_ring(self):
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
+        idle = body(STANDS, "static void ReadLosIdleHostiles(")
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)
 
 if __name__ == "__main__":
     unittest.main()
