@@ -429,11 +429,6 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // with still none the member is left to its own movement a while.
     if (!FightTetherWalkBack(tether, m, wx, wy, wz, walked.noHeadway >= kFightTetherDirectAfterWalks))
         return false; // a cast under way
-    // #1088 r3: a walk into a creature keep-out ring is never made (the host's PartyWalkAllowed refuses it too, the single check
-    // point of both leash walks). The veto comes before any walk bookkeeping: a refused walk is no walk, so it takes no throttle
-    // slot, counts no headway, never feeds the no-headway backoff and never holds the member's target for a move it did not make.
-    if (sPlayerbotAIConfig.avoidCreatureAuras && PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false))
-        return false;
     // Headway is measured to the spot the walk heads for (a healer walks to the living tank, whatever the anchor: with the tank out
     // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
     float rx = 0.0f, ry = 0.0f, rz = 0.0f;
@@ -457,6 +452,13 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     if (lastWalk.size() > 4096)
         lastWalk.clear();
     lastWalk[key] = now;
+    // #1088 r3: a walk into a creature keep-out ring is never made (the host's PartyWalkAllowed refuses it too, the single check
+    // point of both leash walks). The veto comes after the headway and the throttle on purpose: a blocked point is a walk that makes
+    // no headway, so the existing direct walk (the reference's own spot, tried after kFightTetherDirectAfterWalks) and the backoff
+    // still engage, and a member whose edge point stays ringed is not stuck retrying it forever; the retry costs one read per
+    // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
+    if (sPlayerbotAIConfig.avoidCreatureAuras && PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false))
+        return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).
     Unit* const current = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
     if (current)

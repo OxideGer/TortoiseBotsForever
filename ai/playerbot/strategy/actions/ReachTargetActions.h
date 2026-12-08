@@ -593,9 +593,9 @@ namespace ai
             // sight exists: walk back along the path to the nearest such
             // point to the bot. None found: keep the choice, the bot must
             // still be able to fight.
+            std::vector<ApproachIdlePack> idlePacks;
             if (inDungeonGroup)
             {
-                std::vector<ApproachIdlePack> idle;
                 // Around a corner the next pack has no line of sight to the
                 // bot yet, so the list without the sight filter is the one
                 // that knows it (the flee's own veto reads the same list).
@@ -614,27 +614,44 @@ namespace ai
                     pack.x = unit->GetPositionX();
                     pack.y = unit->GetPositionY();
                     pack.radius = radius;
-                    idle.push_back(pack);
-                    if (idle.size() >= 16)
+                    idlePacks.push_back(pack);
+                    if (idlePacks.size() >= 16)
                         break;
                 }
 
-                if (!idle.empty())
+                if (!idlePacks.empty())
                 {
                     ApproachPoint const botPoint = points.front();
-                    auto const packSafe = [&idle, &botPoint, &goal, stop, &seesTarget](ApproachPoint const& point)
+                    auto const packSafe = [&idlePacks, &botPoint, &goal, stop, &seesTarget](ApproachPoint const& point)
                     {
                         return RangedApproachPointSafe(point, goal, botPoint, stop, seesTarget,
-                            idle.data(), idle.size());
+                            idlePacks.data(), idlePacks.size());
                     };
                     if (!packSafe(choice.point))
                     {
                         RangedApproachChoice const nearer = StepBackToPackSafePoint(points, choice.point,
-                            goal, stop, seesTarget, idle.data(), idle.size());
+                            goal, stop, seesTarget, idlePacks.data(), idlePacks.size());
                         if (nearer.valid)
                             choice.point = nearer.point;
                     }
                 }
+            }
+
+            // #1049/#1088 r3: a choice outside the fight tether's bound. A path that winds holds in-range, in-sight stretches before
+            // the corner, and the last one can lie outside the bound: walk back to the nearest such point inside it (clear of the idle
+            // packs read above when there were any). Only when none qualifies is the firing point really outside the bound and the
+            // target is held below.
+            if (!sServerFacade.IsFriendlyTo(bot, target) &&
+                !FightTetherAllowsPoint(ai, bot, choice.point.x, choice.point.y, choice.point.z))
+            {
+                auto const insideBound = [this](ApproachPoint const& point)
+                {
+                    return FightTetherAllowsPoint(ai, bot, point.x, point.y, point.z);
+                };
+                RangedApproachChoice const inside = StepBackToAcceptedPoint(points, choice.point, goal, stop, seesTarget,
+                    idlePacks.data(), idlePacks.size(), insideBound);
+                if (inside.valid)
+                    choice.point = inside.point;
             }
 
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);

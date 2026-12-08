@@ -136,13 +136,26 @@ class FightTetherWiringTest(unittest.TestCase):
         for fn in (verdict, walk):
             for word in ("backoff", "retryMs", "RingBackoff"):
                 self.assertNotIn(word, fn)
-        # The tether's ring veto comes after the point is known and before any bookkeeping: a refused walk takes no throttle
-        # slot, counts no headway, feeds no backoff and holds no target for a move that never happens.
+        # The tether's ring veto comes after the point is known, the headway and the throttle, and before the target hold: a
+        # blocked point is a walk that makes no headway (the direct walk and the backoff still engage), but it must not hold a
+        # target for a move that never happens.
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
         ring = sup.index("EndPointRinged(ai, wx, wy, wz, nullptr, false)")
-        self.assertLess(sup.index("FightTetherWalkBack("), ring)
-        for later in ("++walked.noHeadway", "lastWalk[key] = now;", "walked.holdOn = true;"):
-            self.assertLess(ring, sup.index(later))
+        for earlier in ("FightTetherWalkBack(", "++walked.noHeadway", "lastWalk[key] = now;"):
+            self.assertLess(sup.index(earlier), ring)
+        self.assertLess(ring, sup.index("walked.holdOn = true;"))
+
+    def test_a_firing_point_outside_the_bound_steps_back_inside_it(self):
+        # #1088 r3: a winding path can hold an in-range, in-sight stretch inside the bound before the corner that the chosen
+        # firing point lies beyond. The walk steps back to the nearest accepted point inside the bound before the target is held.
+        fn = body(REACH_H, "bool MoveIntoRangeAlongPath(Unit* target, float distance)", "\n        }\n")
+        step = fn.index("StepBackToAcceptedPoint(points, choice.point, goal, stop, seesTarget")
+        veto = fn.index("FightTetherNoteRefusedReach(ai, bot, target);")
+        self.assertLess(step, veto)
+        self.assertIn("idlePacks.data(), idlePacks.size(), insideBound)", fn[step:veto])
+        self.assertIn("if (inside.valid)", fn[step:veto])
+        self.assertIn("FightTetherAllowsPoint(ai, bot, point.x, point.y, point.z)", fn[:step])   # the bound predicate
+        self.assertLess(fn.index("FightTetherAllowsPoint(ai, bot, choice.point.x"), step)        # asked on the choice first
 
     def test_walk_back_waits_for_hazard_avoidance(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
