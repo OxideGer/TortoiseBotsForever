@@ -1619,11 +1619,28 @@ def apply_migration(rows, units, text, name, source='<migration>'):
     """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
 
     An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
-    a plain INSERT there raises, since the server would not load it."""
+    a plain INSERT there raises, since the server would not load it. A ROLLBACK puts the rows back to the BEGIN: the server keeps
+    only the committed ones, so the overlay never validates rows a rolled-back migration left behind (TBF #1098). Savepoints are
+    not modelled: `ROLLBACK TO` raises."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
+    snapshot = None   # the rows at BEGIN: a ROLLBACK restores them (MySQL keeps a rolled-back transaction's writes nowhere)
     for stmt in _split_sql_statements(text):
-        if re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+        if re.match(r"^(?:START\s+TRANSACTION|BEGIN)\b", stmt, re.I):
+            # MySQL has no nested transactions: a second BEGIN commits the open one, so the current rows become the snapshot
+            snapshot = ({k: dict(v) for k, v in rows.items()}, [dict(u) for u in units])
+            continue
+        if re.match(r"^COMMIT\b", stmt, re.I):
+            snapshot = None
+            continue
+        if re.match(r"^ROLLBACK\b", stmt, re.I):
+            if re.match(r"^ROLLBACK\s+(?:TO|AND)\b", stmt, re.I):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # savepoint / chained rollback: not modelled
+            if snapshot is not None:
+                rows, units = snapshot
+                snapshot = None
+            continue
+        if re.match(r"^(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
             continue
         m_del = re.match(r"^DELETE\s+FROM\s+`?(\w+)`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
         if m_del:

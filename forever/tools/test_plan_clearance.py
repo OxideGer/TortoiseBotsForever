@@ -503,6 +503,19 @@ class Tbf1061(unittest.TestCase):
         self.assertTrue(any('seq 1 walk into pull' in e and 'living 101 1' in e for e in errs), errs)
         self.assertFalse(any('stand' in e for e in errs), errs)
 
+    def test_stand_pull_fallback_follows_the_supplied_hops(self):
+        # the runtime approaches an unseen stand target by a navmesh path from the lead bot at the stand
+        # (TbRunFactsPure.h: an unseen row reads PathFromLead to the step point): a detour hop that passes a living pack counts
+        pack = dict(guid=1, entry=101, x=40.0, y=30.0, z=0.0, move=0, path=0)
+        target = dict(guid=2, entry=102, x=0.0, y=60.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): row('pull', 0.0, 60.0, 8192)}
+        units = [unit(1, 0, 102, 0.0, 60.0)]
+        straight, _ = PC.clearance(steps, units, 0, spawn_data=([pack, target], {}))
+        self.assertFalse(any('living 101 1' in e for e in straight), straight)   # the pack is 40 yd off the straight line
+        hops = {(0, 1): [(40.0, 0.0, 0.0), (40.0, 60.0, 0.0)]}
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=([pack, target], {}), hops=hops)
+        self.assertTrue(any('seq 1 walk into pull' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
+
     def test_ambiguous_boss_spawn_keeps_the_candidates_live(self):
         # a later row owns the nearest spawn of the boss's entry: the boss row claims nothing and the other spawn stays a joiner
         near = dict(guid=9, entry=8580, x=2.0, y=0.0, z=0.0, move=0, path=0)
@@ -610,6 +623,25 @@ class Tbf1061(unittest.TestCase):
             finally:
                 T.ROOT = saved
         self.assertEqual(rows[(0, 1)]['x'], 99.0)   # the base file's own UPDATE is replayed, not only its INSERTs
+
+    def test_overlay_reverts_a_rolled_back_transaction(self):
+        import test_plan_rows_forever as T
+        row0 = dict(plan='p', leg=0, seq=1, kind='pull', entry=110, x=1.0, y=2.0, z=3.0, radius=20.0, item=0, param=0,
+                    flags=0, timeout_s=0, entries='', comment='')
+        rows = {(0, 1): dict(row0)}
+        units = [dict(plan='p', leg=0, seq=1, idx=0, entry=110, x=1.0, y=2.0, z=3.0, role='pack', comment='')]
+        text = ("START TRANSACTION;\n"
+                "UPDATE `ai_dungeon_step` SET `flags` = 8192 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;\n"
+                "DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;\n"
+                "ROLLBACK;\n")
+        self.assertTrue(T._writes_plan_steps(text, 'p'))
+        got, kept = T.apply_migration(rows, units, text, 'p')
+        self.assertEqual(got[(0, 1)]['flags'], 0)   # the server keeps the pre-transaction rows
+        self.assertEqual(len(kept), 1)
+        committed, _ = T.apply_migration(rows, units, text.replace('ROLLBACK', 'COMMIT'), 'p')
+        self.assertEqual(committed[(0, 1)]['flags'], 8192)   # committed writes are kept
+        with self.assertRaises(ValueError):   # savepoints are not modelled: fail closed instead of keeping the writes
+            T.apply_migration(rows, units, text.replace('ROLLBACK', 'ROLLBACK TO SAVEPOINT s'), 'p')
 
     def test_overlay_applies_duplicate_key_updates(self):
         import test_plan_rows_forever as T
