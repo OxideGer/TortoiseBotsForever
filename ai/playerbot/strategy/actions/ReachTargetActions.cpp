@@ -440,8 +440,8 @@ bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float
 }
 
 // The walk (wx, wy, wz) moved out of the hazards that cover its end: each of them, in the list's order, proposes its edge on the
-// member's side (FightTetherHazardShortPoint), and the first point that no hazard covers is taken, so the order of the list does not
-// decide whether a usable point is found. False when none is: no walk.
+// member's side (FightTetherHazardShortPoint), and the first point that no hazard covers and no walk to which crosses one is taken, so
+// the order of the list does not decide whether a usable point is found. False when none is: no walk.
 bool ShortenOutOfHazards(PlayerbotAI* ai, Player* bot, ai::FightTether const& tether, ai::FightTetherMember const& m,
     float& wx, float& wy, float& wz)
 {
@@ -459,14 +459,16 @@ bool ShortenOutOfHazards(PlayerbotAI* ai, Player* bot, ai::FightTether const& te
                 hazard.second, ox, oy, oz))
             continue;
         WorldPosition const point(bot->GetMapId(), ox, oy, oz);
-        bool covered = false;
+        bool blocked = false;
         for (HazardPosition const& other : hazards)
-            if (point.distance(other.first) <= other.second)
+            if (point.distance(other.first) <= other.second ||
+                ai::FightTetherSegmentDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), ox, oy, oz,
+                    other.first.getX(), other.first.getY(), other.first.getZ()) <= other.second)
             {
-                covered = true;
+                blocked = true;
                 break;
             }
-        if (covered)
+        if (blocked)
             continue;
         wx = ox;
         wy = oy;

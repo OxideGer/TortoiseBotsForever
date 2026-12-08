@@ -210,8 +210,9 @@ class FightTetherWiringTest(unittest.TestCase):
         helper = body(REACH_CPP, "bool ShortenOutOfHazards(", "\n}\n")
         self.assertIn("end.distance(hazard.first) > hazard.second", helper)      # only hazards covering the end propose a point
         self.assertIn("ai::FightTetherHazardShortPoint(tether, m, wx, wy, wz", helper)
-        self.assertIn("point.distance(other.first) <= other.second", helper)     # checked against every hazard
-        self.assertIn("if (covered)", helper)
+        self.assertIn("point.distance(other.first) <= other.second", helper)     # checked against every hazard ...
+        self.assertIn("FightTetherSegmentDistance(bot->GetPositionX()", helper)  # ... and so is the way to the point
+        self.assertIn("if (blocked)", helper)
         self.assertIn("wx = ox;", helper)
         self.assertNotIn("sPlayerbotAIConfig", helper)
 
@@ -231,7 +232,11 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertEqual(fn.count("ChaseTo("), 1)
         self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"), fn.index("ChaseTo(target, distance"))
         # Only a hostile chase: a healer's walk to its patient is not held by the hostile pick's envelope.
-        self.assertIn("!sServerFacade.IsFriendlyTo(bot, target) && FightTetherReachHeld(ai, bot, target, distance)", fn)
+        self.assertIn("if (!sServerFacade.IsFriendlyTo(bot, target))", fn)
+        # And the chase's own end for a far or out-of-sight unit is that unit's spot (ChaseTo hands it to a walk there).
+        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"),
+                        fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"))
+        self.assertIn("!bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS)", fn)
         hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
         self.assertLess(hold.index("if (!ReadFightTether("), hold.index("FightTetherMayReach("))
 

@@ -271,6 +271,12 @@ int main()
         CHECK(FightTetherWalkBack(t, mage, w2x, w2y, w2z));
         CHECK(Dist(w2x, w2y, w2z, 0, 0, 0) > 26.0f && Dist(w2x, w2y, w2z, 0, 0, 0) < 27.01f);
         CHECK(!FightTetherHazardShortPoint(t, mage, w2x, w2y, w2z, 27.0f, 0, 0, 4.0f, ox, oy, oz));  // 31 yd out: outside the bound
+        // A hazard can sit on the way to a shortened point without covering it: the segment test is what refuses that walk.
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 0, 0) < 0.01f);      // on the way
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 5, 0) > 4.99f &&   // 5 yd off it
+            FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 34, 5, 0) < 5.01f);
+        CHECK(FightTetherSegmentDistance(38, 0, 0, 30, 0, 0, 40, 0, 0) > 1.99f);     // behind the member: its own spot
+        CHECK(FightTetherSegmentDistance(30, 0, 0, 30, 0, 0, 35, 0, 0) > 4.99f);     // a walk that goes nowhere
     }
 
     // Off and unarmed: nothing is tethered (the key 0, the run not in a fight).

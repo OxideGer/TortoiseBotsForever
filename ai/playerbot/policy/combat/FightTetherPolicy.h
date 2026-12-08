@@ -65,6 +65,18 @@ namespace ai
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
+    // The distance from (px, py, pz) to the segment (ax..)-(bx..): a hazard whose centre is nearer than its radius to the line the
+    // walk takes is one the walk would cross, whether or not its end point lies in it.
+    inline float FightTetherSegmentDistance(float ax, float ay, float az, float bx, float by, float bz, float px, float py, float pz)
+    {
+        float const dx = bx - ax, dy = by - ay, dz = bz - az;
+        float const len2 = dx * dx + dy * dy + dz * dz;
+        float k = 0.0f;
+        if (len2 > 0.000001f)
+            k = std::clamp(((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / len2, 0.0f, 1.0f);
+        return FightTetherDist(ax + dx * k, ay + dy * k, az + dz * k, px, py, pz);
+    }
+
     // The anchor of the fight: the stand while the stand-pull leash is armed, else the living tank, else (the tank dead) the spot
     // where it fell (`lx..`).
     inline void FightTetherAnchor(FightTether& t, bool leashOn, float sx, float sy, float sz, bool tankAlive, float lx, float ly, float lz)
