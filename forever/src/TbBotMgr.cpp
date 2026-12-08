@@ -746,6 +746,7 @@ void BotMgr::BindMaster(Bot& bot, ObjectGuid master)
     if (!master.IsEmpty() && bot.free)
     {
         bot.free = false;
+        bot.freeBeforeMaster = true;
         bot.ghostRescue.Reset();
         bot.ghostYd = -1.0f;
         bot.rescuedThisDeath = false;
@@ -822,6 +823,7 @@ std::string BotMgr::SetEngine(ObjectGuid characterGuid, bool on)
             if (me && me->GetGroup())
                 return "the bot has no master and is in a party: a free bot plays alone";
             bot.free = true;
+            bot.freeBeforeMaster = false;
             TC_LOG_INFO("tortoisebots", "BotMgr: {} runs the engine without a master: it is a free bot", me ? me->GetName() : characterGuid.ToString());
         }
         // Marked again after a failure: try to build the brain once more.
@@ -1449,10 +1451,11 @@ void BotMgr::ReturnToFreeKit(ObjectGuid botGuid)
     bot.chasing.Clear();
     bot.following = false;
     bot.free = true;
+    bot.freeBeforeMaster = false;
     bot.useEngine = true;
     if (bot.brain)
         engine::ReapplyStrategies(bot.brain.get(), true);
-    TC_LOG_INFO("tortoisebots", "BotMgr: {} is a free bot again (its quest group ended)", me ? me->GetName() : botGuid.ToString());
+    TC_LOG_INFO("tortoisebots", "BotMgr: {} is a free bot again (its group ended)", me ? me->GetName() : botGuid.ToString());
 }
 
 
@@ -2826,6 +2829,7 @@ void BotMgr::TickQuestGroups(uint32 diff)
                         engine::BindMaster(bIt->second.brain.get(), nullptr);
                     bIt->second.master = ObjectGuid::Empty;
                     bIt->second.free = true;
+                    bIt->second.freeBeforeMaster = false;
                     bIt->second.useEngine = true;
                     if (bIt->second.brain)
                         engine::ReapplyStrategies(bIt->second.brain.get(), true);
@@ -3263,6 +3267,7 @@ std::string BotMgr::SetFree(ObjectGuid characterGuid, bool on)
         if (bot.free)
             return std::string();
         bot.free = true;
+        bot.freeBeforeMaster = false;
         bot.useEngine = true;
         if (bot.brain)
             engine::ReapplyStrategies(bot.brain.get(), true);
@@ -3272,6 +3277,7 @@ std::string BotMgr::SetFree(ObjectGuid characterGuid, bool on)
     if (!bot.free)
         return std::string();
     bot.free = false;
+    bot.freeBeforeMaster = false;
     bot.ghostRescue.Reset();
     bot.ghostYd = -1.0f;
     bot.rescuedThisDeath = false;
