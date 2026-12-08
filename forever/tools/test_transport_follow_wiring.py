@@ -264,5 +264,14 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("return true;", follow)
 
 
+
+class CatchUpOtherFloor(unittest.TestCase):
+    def test_a_floor_apart_counts_as_out_of_sight(self):
+        # #577 live round 6: the open lift shaft gives line of sight, so a bot left at the bottom station was never
+        # pulled to its master at the top; a vertical gap over 30 yd now counts as out of sight.
+        mgr = (ROOT / "forever/src/TbBotMgr.cpp").read_text()
+        self.assertIn("bool const otherFloor = std::fabs(me->GetPositionZ() - master->GetPositionZ()) > 30.0f;", mgr)
+        self.assertIn("(me->IsWithinLOSInMap(master) && !otherFloor) ? 0 : bot.outOfSightMs + ThinkIntervalMs", mgr)
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "playerbot/strategy/actions/ReviveFromCorpseAction.h"   // PickRepopEntrance: the door of a release inside a dungeon
 #endif
+#include <cmath>
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -2968,7 +2969,12 @@ void BotMgr::Think(Bot& bot, Player* me)
     if (sameMap && !far)
         bot.outOfSightMs = 0;
     else if (far)
-        bot.outOfSightMs = me->IsWithinLOSInMap(master) ? 0 : bot.outOfSightMs + ThinkIntervalMs;
+    {
+        // #577 (live round 6): a bot at the Great Lift's bottom station "sees" its master at the top through the open
+        // shaft, so line of sight alone never let the pull fire; a floor more than 30 yd apart counts as out of sight.
+        bool const otherFloor = std::fabs(me->GetPositionZ() - master->GetPositionZ()) > 30.0f;
+        bot.outOfSightMs = (me->IsWithinLOSInMap(master) && !otherFloor) ? 0 : bot.outOfSightMs + ThinkIntervalMs;
+    }
     if (sameMap && !far)
     {
         bot.placed = true;
