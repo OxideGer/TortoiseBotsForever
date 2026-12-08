@@ -482,7 +482,7 @@ relates_to:
 | `AiPlayerbot.AhMarketMaxOperations` | `32` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketChanceBuy` | `10` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketBuyValue` | `80` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
-| `AiPlayerbot.AhMarketMaxSpendPerBot` | `0` | int | yes | `forever/src/host/TbHostAhMarketBuy.cpp` |
+| `AiPlayerbot.AhMarketMaxSpendPerBot` | `0` | int | yes | `ai/playerbot/strategy/actions/AhAction.cpp`, `forever/src/host/TbHostAhMarketBuy.cpp` |
 | `AiPlayerbot.AhMarketVariance` | `10` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp` |
 | `AiPlayerbot.AhBot.AccountName` | `TBAHBOT` | string | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp` |
 | `AiPlayerbot.AhBot.SellersPerFaction` | `4` | int | yes | `ai/playerbot/PlayerbotAIConfig.cpp`, `forever/src/host/TbHostAhBotSeller.cpp` |

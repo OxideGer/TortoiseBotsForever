@@ -116,6 +116,16 @@ KEYS = [
     ("value", "nearby service target"),
     ("value", "should service nearby npc"),
     ("value", "nearby service fail parks"),
+    ("action", "rpg ah sell"),
+    ("action", "rpg ah buy"),
+    ("action", "rpg get mail"),
+    ("trigger", "rpg ah sell"),
+    ("trigger", "rpg ah buy"),
+    ("trigger", "rpg get mail"),
+    ("value", "should ah sell"),
+    ("value", "can ah sell"),
+    ("value", "can ah buy"),
+    ("value", "should get mail"),
     ("strategy", "rpg craft"),
     ("action", "rpg spell"),
     ("action", "rpg craft"),
@@ -192,6 +202,15 @@ class Generator(unittest.TestCase):
     def test_the_deliberately_inert_rows_stay_out(self):
         for kind, key in UNREGISTERED:
             self.assertNotIn(key, gen.KEYS[kind], "%s '%s' must not be registered" % (kind, key))
+        self.assertNotIn("check mail", gen.KEYS["action"],
+                         "check mail stays unregistered: mailbox collection runs via rpg get mail -> mail")
+
+    def test_rpg_ah_vendor_arrival_is_wired(self):
+        ah_action = read("ai/playerbot/strategy/actions/AhAction.cpp")
+        self.assertIn('LowerCopy(query) == "vendor"', ah_action)
+        self.assertIn("tbhost::ah_market::IsBuyCandidate", ah_action)
+        self.assertIn("ItemUsage::ITEM_USAGE_EQUIP", ah_action)
+        self.assertIn('event.getSource() == "rpg action"', ah_action)
 
 
 # A key named inside a "group or"/"and" qualifier is invisible to slice_registry_check.py, which only parses macro
