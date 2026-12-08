@@ -298,14 +298,29 @@ void ReleaseClaims(Entry& entry, char const* why)
     entry.reported.clear();
 }
 
+// Whether a party member is already inside an instance (or on its way in): a re-post must not take a member out of a run
+// that is under way, so the cap release waits until the party is back out.
+bool PartyInInstance(Group* group)
+{
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+            if (member->GetMap() && member->GetMap()->Instanceable())
+                return true;
+    return false;
+}
+
 // A re-post for a lower dungeon drops the cap under bots this fill already added: they go so the new listing keeps its
 // kill XP, and the freed seats fill again on the listing's timer. A player's own bot and a bot already in the instance
-// stay; `cap` 0 (nothing left to keep) releases nobody. A claim whose bot no longer shares the player's party is stale
-// (a solo re-post after the party broke up): it is dropped without touching the bot, which the party it stayed with
-// still needs.
+// stay, and so does every claim while any party member is inside an instance (a bot zoning in or back from a death is
+// not yet on the instance map); `cap` 0 (nothing left to keep) releases nobody. A claim whose bot no longer shares the
+// player's party is stale (a solo re-post after the party broke up): it is dropped without touching the bot, which the
+// party it stayed with still needs.
 void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
 {
     Group* playerGroup = player ? player->GetGroup() : nullptr;
+    bool const defer = PartyInInstance(playerGroup);
     for (auto itr = entry.claims.begin(); itr != entry.claims.end();)
     {
         Player* bot = ObjectAccessor::FindPlayer(itr->bot);
@@ -316,6 +331,8 @@ void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
             entry.reported.clear();
             continue;
         }
+        if (defer)
+            break;
         bool const inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
         if (lfgfill::ClaimAboveCap(bot->GetLevel(), itr->owned, inInstance, cap))
         {

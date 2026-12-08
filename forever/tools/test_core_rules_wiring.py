@@ -100,6 +100,10 @@ class Wiring(unittest.TestCase):
         release = release[:release.index("\n}\n")]
         self.assertIn("bot->GetGroup() != playerGroup", release,
                       "a solo re-post drops a stale claim without ungrouping a bot from the party it stayed with")
+        self.assertIn("bool const defer = PartyInInstance(playerGroup)", release,
+                      "a re-post must not take a member out of a party already inside an instance")
+        self.assertIn("if (defer)\n            break;", release,
+                      "the instance check must stop the release, not just be computed")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))
