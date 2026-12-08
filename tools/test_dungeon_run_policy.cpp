@@ -39514,7 +39514,7 @@ static void TestLongLapReviewCases()
         }
         CHECK(order == "pullback 9" && r.state == State::Running);
         CHECK(ms <= kStandPullWaitMs + kTickMs);
-        CHECK(StandPullCapMs(r) == kStandPullWaitMs + static_cast<std::uint32_t>(ai::kStandPullGatherMs)); // room for the shot's prerequisites
+        CHECK(StandPullCapMs(r) >= kStandPullWaitMs + static_cast<std::uint32_t>(ai::kStandPullGatherMs)); // room for the shot's prerequisites
     }
     // (d) The pack's point UNSEEN and its own formation alive out of sight (known unit's lap 700 s: wait 850 s, the gate's ceiling
     // is that wait): the tick after the wait ends gives the pull of the known unit (key on), or the no-walk pause, never an
@@ -39671,6 +39671,43 @@ static void TestLongLapReviewCases()
             CHECK(order.empty() && r.state == State::Paused && r.note.find("the row has no stand") != std::string::npos);
         else
             CHECK(r.note.find("back to the stand") == std::string::npos);
+    }
+    // (j) A blocker that arrives late (the row's clock at 590 s) is held its whole wait (unread lap: 180 s), not cut by the 600 s.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.pullStand = false;
+        f.standClearance = false;
+        f.standDiscipline = false;
+        f.stragglerPull = false;
+        f.leadShotYd = 30.0f;
+        f.units.front().formation = 0;
+        UnitFact lane = PatrolUnit(30, 10471, 18.0f, 0);
+        lane.y = f.leadY - 18.0f;
+        lane.x = f.leadX;
+        f.standPatrols = {lane};
+        r.standPullStep = r.step;
+        r.standPullMs = 590000;
+        std::string order;
+        std::uint32_t ms = 0;
+        while (order.empty() && r.state == State::Running && r.step == 1 && ms < 400000)
+        {
+            order = Tick(r, f);
+            ms += kTickMs;
+        }
+        CHECK(order == "pullback 9" && r.state == State::Running);
+        CHECK(ms >= 2 * kPatrolPullCycleMs && ms <= 2 * kPatrolPullCycleMs + 2 * kTickMs); // the blocker's own 180 s
+    }
+    // (k) A visible no-walk row with no stand and no shot range (the host leaves it 0 without a stand): the first tick pauses.
+    {
+        DungeonPlan p2 = PatrolPullPlan();
+        p2.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        p2.steps[0].leg = 1;
+        Run r = Start(&p2, 1);
+        Facts f = PatrolPullFacts(22.0f);
+        f.leadShotYd = 0.0f;
+        std::string const order = Tick(r, f);
+        CHECK(order.empty() && r.state == State::Paused && r.note.find("the row has no stand") != std::string::npos);
     }
     // (c) The long-lap straggler try on an UNSEEN pack point: served across the ceiling, no approach movement.
     {

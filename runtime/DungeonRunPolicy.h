@@ -22060,6 +22060,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     held = false;
     if (s.kind != PlanStepKind::Pull || f.anyInCombat)
         return nullptr;
+    // A kPlanFlagStandPullNoWalk row with no stand (no move row right before it in its leg: the flag would act as off) has
+    // nothing to shoot from: it pauses once, before any other rule can send a plain pull (#1028).
+    if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && f.leadAlive && !StandPullStand(r, s))
+    {
+        MarkStandPullSpent(r);
+        held = true;
+        Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
+        return nullptr;
+    }
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
     if (r.standPullMs >= StandPullCapMs(r) && !r.stragglerGuid)
     {
@@ -22122,17 +22131,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     }
     const PlanStep* const st = StandPullStand(r, s);
     if (!st)
-    {
-        // A kPlanFlagStandPullNoWalk row with no stand (no move row right before it in its leg: the flag would act as off)
-        // has nothing to shoot from: it pauses once instead of pulling plain (#1028).
-        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && f.leadAlive)
-        {
-            MarkStandPullSpent(r);
-            held = true;
-            Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
-        }
         return nullptr;
-    }
     // AiPlayerbot.DungeonRunStandPullPreCc: the step's CC orders go out where the approach row held the party, before
     // any walk to the stand (that walk is what wakes the pack). Away from the stand, the row's pick is the plain
     // pull's: its first ticks are the marks, then the approach walk. Once the party stands at the approach, the gate
@@ -22399,8 +22398,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (!hold.bounded && (canPull || plainAfterLoop))
         r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
     else if (hold.bounded)
-        r.standPullCapMs = std::max(r.standPullCapMs, waitMs + static_cast<std::uint32_t>(ai::kStandPullGatherMs));
-    std::uint32_t const elapsedMs = hold.bounded ? (r.standPullMs >= StandPullCapMs(r) ? r.standPullMs : r.standPullBlockerMs)
+    {
+        // The blocker's own deadline in the row's time: what is left of its wait from now, plus the gather time. A blocker that
+        // arrives late (the row's clock already near 600 s) is held its whole wait, never cut by the ceiling; only the hard limit
+        // (kPatrolLapMaxWaitMs) ends it, and then as a spent gate, not as a completed blocker wait.
+        std::uint32_t const left = waitMs > r.standPullBlockerMs ? waitMs - r.standPullBlockerMs : 0u;
+        std::uint32_t const deadline = r.standPullMs + left + static_cast<std::uint32_t>(ai::kStandPullGatherMs);
+        r.standPullCapMs = std::max(r.standPullCapMs, std::min(deadline, std::max(kPatrolLapMaxWaitMs, r.standPullCapMs)));
+    }
+    std::uint32_t const elapsedMs = hold.bounded ? r.standPullBlockerMs
         : !other && (canPull || plainAfterLoop) && r.standPullMs < StandPullCapMs(r)
             ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
             : r.standPullMs;
