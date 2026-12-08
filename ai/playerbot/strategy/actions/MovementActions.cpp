@@ -4963,6 +4963,7 @@ bool AvoidAoeAction::isUseful()
     WorldPosition center;
     keepoutSource = ObjectGuid();
     keepoutRow = nullptr;
+    hazardIsMine = false;
     // Cheap sensor first (dynobj scan the value already caches); the GO
     // and trigger scans run only when no aura already marks the bot.
     if (AvoidAuraWithDynamicObj(radius, center))
@@ -4984,6 +4985,7 @@ bool AvoidAoeAction::Execute(Event& event)
     WorldPosition center;
     keepoutSource = ObjectGuid();
     keepoutRow = nullptr;
+    hazardIsMine = false;
     if (!AvoidAuraWithDynamicObj(radius, center) &&
         !AvoidDamagingTrap(radius, center) &&
         !AvoidTriggerNpc(radius, center))
@@ -5129,6 +5131,7 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                 continue;
             outRadius = circle.radius;
             outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+            hazardIsMine = true;
             return true;
         }
         // Selectable spinning bosses (Herod 8989) count; a selectable mob
@@ -5345,6 +5348,12 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             else if (cand.distance(hazardCenter) <= radius)
                 continue;
+            // A mine's escape never cuts across it: a far-side landing is out of
+            // the ring, but the walk to it stays inside the detonation range
+            // longer than the step-out's lead time covers.
+            if (hazardIsMine && WalkCrossesAoeCentre(hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(),
+                    botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), cand.getZ()))
+                continue;
             bool inOtherKeepout = false;
             for (OtherKeepout const& other : otherKeepouts)
             {
@@ -5437,6 +5446,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
                 if (!botPos.canPathTo(cand, bot))
+                    continue;
+                if (hazardIsMine && WalkCrossesAoeCentre(hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(),
+                        botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), cand.getZ()))
                     continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
             }

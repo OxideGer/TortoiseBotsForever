@@ -465,6 +465,28 @@ namespace ai
         return InsideAoeHazard(hazard, ax + dx * t, ay + dy * t, az + dz * t);
     }
 
+    // Whether a straight walk to a landing cuts back across the hazard it is
+    // leaving: the route passes clearly closer to the centre than the bot
+    // stands now (more than half a yard, so a strafe along the rim is not a
+    // crossing). A landing on the far side is outside the ring, but the walk to
+    // it spends longer inside than the escape step, longer than the lead time a
+    // mine's step-out is given; such a route is not taken while an outward one
+    // is available.
+    inline bool WalkCrossesAoeCentre(float cx, float cy, float cz, float ax, float ay, float az, float bx, float by, float bz)
+    {
+        float const dx = bx - ax, dy = by - ay, dz = bz - az;
+        float const len2 = dx * dx + dy * dy + dz * dz;
+        if (len2 <= 0.0f)
+            return false;
+        float t = ((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / len2;
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        float const px = ax + dx * t - cx, py = ay + dy * t - cy, pz = az + dz * t - cz;
+        float const qx = ax - cx, qy = ay - cy, qz = az - cz;
+        float const closest = std::sqrt(px * px + py * py + pz * pz);
+        float const start = std::sqrt(qx * qx + qy * qy + qz * qz);
+        return closest < start - 0.5f;
+    }
+
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
     // measure and the core's for the mine's events), so a landing of a step-out (from
     // this mine or another hazard) never lands in another mine's ring.

@@ -371,6 +371,10 @@ namespace ai
         ObjectGuid keepoutSource;
         CreatureAuraKeepout const* keepoutRow = nullptr; // the row of keepoutSource
         uint32 keepoutNoLandingUntilMs = 0;
+        // The hazard this step-out leaves is a proximity mine: its escape must
+        // not cut across the mine (a landing on the far side stays inside the
+        // detonation range longer than the lead time covers).
+        bool hazardIsMine = false;
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.

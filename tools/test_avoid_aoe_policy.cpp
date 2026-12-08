@@ -408,6 +408,14 @@ int main()
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -15.0f, 0.0f, 0.0f));  // stops short of the ring
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -20.0f, 0.0f, 0.0f)); // no walk at all
     CHECK(!ai::WalkEntersAoeHazard(AoeHazardCircle{}, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f)); // no radius
+    // A mine's step-out never cuts across the mine: the far-side landing is out of the ring, but the walk through
+    // the centre spends longer inside the detonation range than the lead time covers. Radial out, a strafe along
+    // the rim and a start at the centre are all fine.
+    CHECK(ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, -15.0f, 0.0f, 0.0f));
+    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));
+    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 20.0f, 0.0f));
+    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));
+    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f));
     std::cout << "  [PASS] proximity mines: derived ring, listed entries, roles (lead time for the tank), landings and walks\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";
