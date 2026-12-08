@@ -1171,6 +1171,7 @@ struct Run
   eventDownBase: std::uint32_t
   eventDownBaseSet: bool
   eventNpcGoneMs: std::uint32_t
+  keyNpcEntry: std::uint32_t
   keyNpcSeen: bool
   keyNpcGuid: std::uint64_t
   keyNpcGoneMs: std::uint32_t

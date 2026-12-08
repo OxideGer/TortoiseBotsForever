@@ -2644,6 +2644,74 @@ static void TestCrewFightGraceStartsInsideTheLeashEdge()
     CHECK(LeashOrder(r, f, 8) == "move 0.0 0.0 0.0");
 }
 
+static void TestCrewTankBeyondTheRadiusStillEngagesTheCrewsAttacker()
+{
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = false;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    r.holdUnstayed = true;
+    f.anyInCombat = true;
+    f.leadHit = true;
+    f.leadX = 25.0f; // 11 yd beyond the radius, 5 inside the crew bound (radius + 20)
+    UnitFact onKey = OnTheCrew(20.0f, 12.0f, 8.0f);
+    onKey.guid = 7001;
+    onKey.victimKey = true;
+    UnitFact loose = Unit(7787, 24.0f, 0, true);
+    loose.guid = 7002;
+    loose.engaged = true;
+    f.units = {loose, onKey};
+    CHECK(HoldEngageTarget(r, f) == &f.units[1]);
+    f.units = {loose}; // only crew attackers are picked outside the radius
+    CHECK(HoldEngageTarget(r, f) == nullptr);
+    f.leadX = 40.0f; // past the bound: the hold's area no longer
+    f.units = {onKey};
+    CHECK(HoldEngageTarget(r, f) == nullptr);
+}
+
+static void TestKeyNpcWatchIsScopedToItsEvent()
+{
+    // Two crew-guard events in one plan: the first NPC's sighting and stop do not carry over to the second.
+    PlanStep first = CrewHold();
+    PlanStep second = CrewHold();
+    second.item = 9999;
+    CHECK(ai::NormalizePlanStep(second) == PlanStepRefusal::None);
+    DungeonPlan plan;
+    plan.steps = {Move(-30), first, WeegliGossip(), second, Move(-5)};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    SetKey(f, true, false);
+    Tick(r, f);
+    CHECK(r.keyNpcSeen && r.keyNpcEntry == kWeegliBlastfuseEntry);
+    SetKey(f, false, true);
+    Tick(r, f);
+    CHECK(r.state == State::Paused && r.keyNpcNoted);
+    Resume(r);
+    // On the second event's hold: the state starts over, nothing is seen, so an unseen second NPC's missing read is no stop.
+    r.step = 3;
+    SetKey(f, false, false);
+    for (int i = 0; i < 40; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+    }
+    CHECK(r.keyNpcEntry == 9999 && !r.keyNpcSeen && !r.keyNpcNoted);
+    // Seen alive and then dead: its own stop, though the first event's was given.
+    SetKey(f, true, false);
+    Tick(r, f);
+    SetKey(f, false, true);
+    Tick(r, f);
+    CHECK(r.state == State::Paused);
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2705,6 +2773,8 @@ int main()
     TestCrewFightGraceCoversTheAggroHandoff();
     TestCrewGuardNeedsEntriesAndTheDataDone();
     TestCrewFightGraceStartsInsideTheLeashEdge();
+    TestCrewTankBeyondTheRadiusStillEngagesTheCrewsAttacker();
+    TestKeyNpcWatchIsScopedToItsEvent();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

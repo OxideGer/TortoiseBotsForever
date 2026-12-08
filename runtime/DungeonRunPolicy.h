@@ -4259,6 +4259,7 @@ struct Run
     std::uint32_t eventNpcGoneMs = 0;
     // A kPlanFlagCrewGuard event's key NPC: seen alive since the first such hold (a run begun past the event never saw him, and his
     // gossip row says what it finds), how long he has been read gone, and that the stop for his death was given (once: a resume goes on).
+    std::uint32_t keyNpcEntry = 0;      // the key NPC the state below belongs to (CrewKeyEntry); another one starts it over
     bool keyNpcSeen = false;
     std::uint64_t keyNpcGuid = 0;       // the creature seen alive: only its own corpse is his death (an old corpse of the entry is none)
     std::uint32_t keyNpcGoneMs = 0;
@@ -25159,7 +25160,18 @@ inline std::string KeyNpcGoneWhy(std::uint32_t entry, const std::string& name)
 // words, once each; a resume goes on (the plan's own rows say what is left). True: stopped.
 inline bool KeyNpcTick(Run& r, const Facts& f, std::uint32_t dt)
 {
-    if (!CrewKeyEntry(r) || !f.keyNpcRead)
+    // The watch belongs to one key NPC: a plan's other crew-guard event (another entry) starts over, the same one's second hold and a resume do not.
+    std::uint32_t const entry = CrewKeyEntry(r);
+    if (entry != r.keyNpcEntry)
+    {
+        r.keyNpcEntry = entry;
+        r.keyNpcSeen = false;
+        r.keyNpcGuid = 0;
+        r.keyNpcNoted = false;
+        r.keyNpcGoneMs = 0;
+        r.crewFightGraceMs = 0;
+    }
+    if (!entry || !f.keyNpcRead)
     {
         r.keyNpcGoneMs = 0;
         return false;
@@ -27059,6 +27071,10 @@ inline const PlanStep* InHoldArea(const Run& r, const Facts& f)
         return nullptr;
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > s->radius)
     {
+        // A crew-guard hold's tank in the fight at the crew (HoldLeashTick lets it stand there) is in the hold's area up to the leash's bound,
+        // so the engage still reaches a second unit on the crew while it fights beyond the radius.
+        if ((s->flags & ai::kPlanFlagCrewGuard) != 0 && CrewLeashBounded(*s, f))
+            return s;
         // An escort hold whose NPC walked off the point is held around the NPC now (HoldStep follows him): the lead bot
         // within a follow's reach of him is in the hold's area.
         bool const escort = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
