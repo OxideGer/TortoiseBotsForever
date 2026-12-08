@@ -22,7 +22,7 @@ def body(text, start, end="\n}\n"):
 
 class StandPullLeashWiringTest(unittest.TestCase):
     def test_supervise_guards_cast_before_the_walk(self):
-        fn = body(ORDERS, "void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        fn = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         cast = fn.index("bot->IsNonMeleeSpellCast(false, false, true)")
         call = fn.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)")
         move = fn.index("MovePointCompat(")
@@ -30,7 +30,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(call, move)
 
     def test_healer_guard_reads_range_and_sight_of_the_tank(self):
-        fn = body(ORDERS, "void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        fn = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         heal = fn.index("PlayerbotAI::IsHeal(bot, true)")
         self.assertIn('ai->GetRange("spell")', fn[heal:])
         self.assertIn("IsInLineOfSightCompat(", fn[heal:])

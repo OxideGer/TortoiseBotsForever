@@ -1,6 +1,8 @@
 // Implemented inline by ReachTargetActions.h, except the stand-pull leash hook (#945).
 #include "ReachTargetActions.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
+#include "playerbot/policy/combat/FightTetherPolicy.h"
+#include "playerbot/FightTetherGlue.h"
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
@@ -17,6 +19,13 @@ bool StandPullPointSees(Player* bot, Unit* target, float x, float y, float z)
     float const h = 2.0f;
     return bot->GetMap() && IsInLineOfSightCompat(bot->GetMap(), x, y, z + h, target->GetPositionX(), target->GetPositionY(),
         target->GetPositionZ() + h);
+}
+
+// Whether a member standing at (x, y, z) sees the point (px, py, pz) (eye height at both ends).
+bool PointSeesPoint(Player* bot, float x, float y, float z, float px, float py, float pz)
+{
+    float const h = 2.0f;
+    return bot->GetMap() && IsInLineOfSightCompat(bot->GetMap(), x, y, z + h, px, py, pz + h);
 }
 
 // The tank's reach toward `target` under the leash (StandPullTankReach: a unit past the chase edge that is on nobody else, for
@@ -181,5 +190,138 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         if (!StandPullLeashWalkBack(leash, facts, wx, wy, wz))
             return false;
     }
+    return true;
+}
+
+// ---- #1049: the fight tether (FightTetherPolicy.h) -------------------------------------------------------------------------------
+
+namespace
+{
+constexpr uint32 kFightTetherReadMs = 250;   // the run's read (and a healer's sight ray) is shared this long by one bot's asks
+
+struct FightTetherRead
+{
+    uint32 ms = 0;
+    bool on = false;
+    ai::FightTether tether;
+    bool seesTank = true;
+};
+
+// The tether and the member's facts for this bot, read live; false when the bot is not tethered (no bot-only running run, the tank, a
+// dead bot, not in a dungeon, the key off, or no fight now).
+bool ReadFightTether(PlayerbotAI* ai, Player* bot, ai::FightTether& tether, ai::FightTetherMember& m)
+{
+    if (!ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || sPlayerbotAIConfig.dungeonRunFightTetherYd <= 0.0f)
+        return false;
+    Map* const map = bot->GetMap();
+    if (!map || !map->IsDungeon() || PlayerbotAI::IsTank(bot, true))
+        return false;
+    bool const healer = PlayerbotAI::IsHeal(bot, true);
+    // The bots of a map are updated by that map's thread: one table per thread.
+    thread_local std::unordered_map<uint64, FightTetherRead> cache;
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    uint32 const now = WorldTimer::getMSTime();
+    FightTetherRead& read = cache[key];
+    if (!read.ms || now - read.ms >= kFightTetherReadMs)
+    {
+        if (cache.size() > 4096)
+        {
+            cache.clear();
+            return false;
+        }
+        read.ms = now ? now : 1;
+        read.on = TortoiseBots::run::FightTetherOfMember(bot, read.tether);
+        read.seesTank = true;
+        if (read.on && healer && read.tether.tankAlive)
+            read.seesTank = PointSeesPoint(bot, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                read.tether.tx, read.tether.ty, read.tether.tz);
+    }
+    if (!read.on)
+        return false;
+    tether = read.tether;
+    m = ai::FightTetherMember();
+    m.role = healer ? ai::FightTetherRole::Healer : (ai->IsRanged(bot) ? ai::FightTetherRole::Ranged : ai::FightTetherRole::Melee);
+    m.x = bot->GetPositionX();
+    m.y = bot->GetPositionY();
+    m.z = bot->GetPositionZ();
+    m.healRangeYd = ai->GetRange("spell");
+    m.seesTank = read.seesTank;
+    m.casting = bot->IsNonMeleeSpellCast(false, false, true);
+    return true;
+}
+
+// Whether the unit the melee member chases runs from the fight (a melee member is tethered only then).
+bool MemberTargetFleeing(PlayerbotAI* ai, Unit* target)
+{
+    if (target)
+        return TortoiseBots::run::UnitIsFleeing(target);
+    Unit* const current = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
+    return current && TortoiseBots::run::UnitIsFleeing(current);
+}
+}
+
+bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
+{
+    if (!target || !target->IsInWorld() || target->GetMapId() != bot->GetMapId())
+        return false;
+    FightTether tether;
+    FightTetherMember m;
+    if (!ReadFightTether(ai, bot, tether, m))
+        return false;
+    if (m.role == FightTetherRole::Melee)
+        m.targetFleeing = TortoiseBots::run::UnitIsFleeing(target);
+    if (reachYd <= 0.0f)
+        reachYd = m.role == FightTetherRole::Melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell");
+    return !FightTetherMayReach(tether, m, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), reachYd);
+}
+
+bool ai::FightTetherReachHeld(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
+{
+    if (!FightTetherHoldsTarget(ai, bot, target, reachYd))
+        return false;
+    // Only a chase of THIS target under way ends (the core's chase follows a runner past the bound); a dodge, a follow, a run walk stay.
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    return true;
+}
+
+bool ai::FightTetherAllowsPoint(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+{
+    FightTether tether;
+    FightTetherMember m;
+    if (!ReadFightTether(ai, bot, tether, m))
+        return true;
+    // A kite or a flee is a ranged member's: a melee member's own landing is the chase's.
+    m.targetFleeing = false;
+    return FightTetherPointAllowed(tether, m, x, y, z);
+}
+
+bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
+{
+    if (!ai || !bot || !bot->IsAlive() || !ai->CanMove())
+        return false;
+    FightTether tether;
+    FightTetherMember m;
+    if (!ReadFightTether(ai, bot, tether, m))
+        return false;
+    if (m.role == FightTetherRole::Melee)
+        m.targetFleeing = MemberTargetFleeing(ai, nullptr);
+    if (!FightTetherWalkBack(tether, m, wx, wy, wz))
+        return false;
+    // One walk back per member per kFightTetherWalkBackMs, no count: it fires every time the member is past the bound.
+    thread_local std::unordered_map<uint64, uint32> lastWalk;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastWalk.find(key);
+    if (last != lastWalk.end() && now - last->second < kFightTetherWalkBackMs)
+        return false;
+    if (lastWalk.size() > 4096)
+        lastWalk.clear();
+    lastWalk[key] = now;
     return true;
 }

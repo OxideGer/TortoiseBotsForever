@@ -56,6 +56,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunPullHoldHealer`](#aiplayerbotdungeonrunpullholdhealer) | `1` | At a pull the run keeps each healer where it stands instead of letting it follow the tank in. |
 | [`AiPlayerbot.DungeonRunLosPull`](#aiplayerbotdungeonrunlospull) | `0` | `1`: when a pull's ranged units stand back and shoot, the party steps out of their sight and holds until they come in. |
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
+| [`AiPlayerbot.DungeonRunFightTetherYd`](#aiplayerbotdungeonrunfighttetheryd) | `30` | In a bot-only run's fight every member but the tank stays this close to the tank (the stand during a stand pull); `0` off. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackYd`](#aiplayerbotdungeonrunreturnwalkbackyd) | `60` | After a death, a party this far from the last reached point is walked back to it. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackIdleSec`](#aiplayerbotdungeonrunreturnwalkbackidlesec) | `30` | How long nobody moves before that walk back starts. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackTries`](#aiplayerbotdungeonrunreturnwalkbacktries) | `3` | Walk backs a step before the run pauses "walk-back failed"; 0 is off. |
@@ -505,6 +506,17 @@ The mana percent under which the spent pull hold stops the run instead of pullin
 
 Read only when [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) runs out with the healer still under the line. Above or
 at the floor the pull goes out with a "gate spent" note; under it the run pauses naming the healer. `0` never pauses.
+
+</details>
+
+### `AiPlayerbot.DungeonRunFightTetherYd`
+In a bot-only dungeon run's fight, how far from the tank (the stand during a stand pull) a member may stand.
+**Default:** `30` · **Values:** yards, `0` off · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Every member except the tank is held to this distance of the tank while the tank or the member is in combat. Ranged members and healers always; a healer also stays within its heal range of the living tank and in line of sight of it. A melee member is held only while the unit it chases runs from the fight. A member past the bound stops chasing or kiting and is walked back to a point inside it, every two seconds for as long as it stays out; a cast under way finishes unless the member is more than 8 yd past the bound. A unit the member would have to leave the bound to reach is not picked, and a hunter's kite or a flee lands inside it. While a stand pull's leash is armed the stand is the anchor; once it is gone, the tank, or where the tank fell. The stand-pull leash is tighter and goes first. Parties with a real player, player-led runs, boss-tactic movement and a revive's run back are left alone. See [Fight tether](../../play/dungeon-run-leader.md#fight-tether).
 
 </details>
 

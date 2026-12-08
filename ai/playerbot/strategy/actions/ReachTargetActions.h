@@ -20,6 +20,7 @@
 #include "playerbot/HunterSwitchPolicy.h"
 #include "host/bg/TbBgObjective.h"
 #include "playerbot/policy/combat/EvadeChasePolicy.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"
 #include "playerbot/strategy/values/AttackersValue.h"
@@ -1001,6 +1002,9 @@ namespace ai
                 case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
                 default: break;
             }
+            // #1049: a runner past the fight tether's bound is not chased (a melee member is tethered only then).
+            if (FightTetherReachHeld(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance))
+                return false;
             return ReachTargetAction::Execute(event);
         }
 
@@ -1051,6 +1055,9 @@ namespace ai
                 case 2: return MoveTo(bot->GetMapId(), wx, wy, wz);
                 default: break;
             }
+            // #1049: no walk to a unit the member would have to leave the fight tether's bound for.
+            if (FightTetherReachHeld(ai, bot, GetTarget(), range))
+                return false;
             return ReachTargetAction::Execute(event);
         }
 

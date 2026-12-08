@@ -66,6 +66,7 @@
 
 #include "playerbot/AiFactory.h"
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/PlayerbotDbStore.h"
 #include "playerbot/PullStartPolicy.h"
@@ -573,16 +574,17 @@ run::RunRec* RunOf(Player* bot)
 // where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
 // (it picks up what hits the party; only a chase of a unit past the chase edge that is on nobody else ends), and a member that
 // must go out to reach a unit is left to its own reach.
-void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
+// Returns whether it walked the member this tick (the fight tether below does not walk it again: one owner per member per tick).
+bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
 {
     float wx = 0.0f, wy = 0.0f, wz = 0.0f;
     if (!bot || !ai)
-        return;
+        return false;
     // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
     if (bot->IsNonMeleeSpellCast(false, false, true))
-        return;
+        return false;
     if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
-        return;
+        return false;
     // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a
     // walk in every three seconds would be no healing at all).
     if (PlayerbotAI::IsHeal(bot, true))
@@ -595,11 +597,24 @@ void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
             float const dx = wx - tank->GetPositionX(), dy = wy - tank->GetPositionY(), dz = wz - tank->GetPositionZ();
             if (std::sqrt(dx * dx + dy * dy + dz * dz) > ai->GetRange("spell") - 2.0f ||
                 !IsInLineOfSightCompat(tank->GetMap(), wx, wy, wz + h, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ() + h))
-                return;
+                return false;
         }
     }
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
+    return true;
+}
+
+// #1049: the fight tether (FightTetherPolicy.h): a member past the bound of the tank (the stand during a stand pull) stops chasing or kiting and is
+// walked back inside it, every time (one walk per member per kFightTetherWalkBackMs, no count). The stand-pull leash is tighter and goes first: a
+// member it walked this tick is not walked again (`leashWalked`), and a member inside the leash's edge is inside the bound.
+void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
+{
+    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+    if (leashWalked || !bot || !ai || !ai::FightTetherSupervise(ai, bot, wx, wy, wz))
+        return;
+    MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 
 // A run hold a fight lifted, kept until the bot leaves the fight: the order that placed it (re-issued on the same run step), and
@@ -1564,7 +1579,9 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     SuperviseRunPullHealer(bot, ai);
 
     // #945: a member past the stand-pull leash's edge is walked back inside it.
-    SuperviseStandLeash(bot, ai);
+    bool const leashWalked = SuperviseStandLeash(bot, ai);
+    // #1049: ... and one past the fight tether's bound (the tank's, or the stand's) when the leash left it alone this tick.
+    SuperviseFightTether(bot, ai, leashWalked);
 
     // H4: a dead bot with a pending resurrection from its own party answers it ("accept resurrect", the legacy action, with the offerer's guid as the event's
     // object: the shape the action reads). At most once per second per bot; the core's accept (ResurrectResponse, Response 0 = accept, MiscHandler.cpp:507-534)

@@ -1,0 +1,88 @@
+"""The fight tether's glue (#1049): FightTetherPolicy.h holds the rules (tools/test_fight_tether_policy.cpp); these pins keep what the
+policy cannot see: the run read is bot-only and fight-only, the member walk back goes after the stand-pull leash in the same tick and fires
+every time (no count), the reach actions, the DPS pick, the hunter's kite and the flee all ask the tether."""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+REACH_CPP = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
+REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
+RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
+DPS = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
+HUNTER = (ROOT / "ai/playerbot/strategy/hunter/HunterActions.cpp").read_text()
+MOVE = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+CONFIG = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
+
+
+def body(text, start, end="\n}\n"):
+    i = text.index(start)
+    return text[i:text.index(end, i + len(start))]
+
+
+class FightTetherWiringTest(unittest.TestCase):
+    def test_key_is_read_and_defaults_to_30(self):
+        self.assertIn('config.GetFloatDefault("AiPlayerbot.DungeonRunFightTetherYd", 30.0f)', CONFIG)
+
+    def test_run_read_is_bot_only_and_fight_only(self):
+        fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
+        self.assertIn("limit <= 0.0f", fn)                       # the key off: nothing is tethered
+        self.assertIn("rec->leader == guid", fn)                 # the tank is the anchor, never tethered
+        self.assertIn("IsPlayerLed(*rec)", fn)
+        self.assertIn("!BotMgr::Instance().IsBot(slot.guid)", fn)  # a real player in the party: not a bot-only run
+        self.assertIn("run.state != State::Running", fn)
+        self.assertIn("!member->IsInCombat() && !(leadAlive && lead->IsInCombat())", fn)
+        self.assertIn("reviveBring", fn)
+        self.assertIn("RunningBack(guid)", fn)
+        self.assertIn("BossMovementOwnedByTactics", fn)
+        self.assertIn("SurfacingForBreath", fn)
+        self.assertIn("DungeonRun::StandLeashFor(rec->run)", fn)
+
+    def test_tether_walk_goes_after_the_leash_in_the_same_tick(self):
+        fn = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)")
+        leash = fn.index("bool const leashWalked = SuperviseStandLeash(bot, ai);")
+        tether = fn.index("SuperviseFightTether(bot, ai, leashWalked);")
+        self.assertLess(leash, tether)
+        sup = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
+        self.assertLess(sup.index("leashWalked"), sup.index("FightTetherSupervise"))
+        self.assertLess(sup.index("FightTetherSupervise"), sup.index("MovePointCompat("))
+
+    def test_walk_back_has_no_count_only_a_throttle(self):
+        fn = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        self.assertIn("kFightTetherWalkBackMs", fn)
+        for word in ("tries", "Tries", "++", "attempts", "Count"):
+            self.assertNotIn(word, fn)
+
+    def test_reach_actions_ask_the_tether_after_the_leash(self):
+        self.assertEqual(REACH_H.count("FightTetherReachHeld(ai, bot, GetTarget(),"), 2)
+        for call in ("sPlayerbotAIConfig.meleeDistance))", "range))"):
+            self.assertIn("FightTetherReachHeld(ai, bot, GetTarget(), " + call, REACH_H)
+        melee = REACH_H.index("StandPullLeashVerdict(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance")
+        self.assertLess(melee, REACH_H.index("FightTetherReachHeld(ai, bot, GetTarget(), sPlayerbotAIConfig.meleeDistance"))
+
+    def test_held_reach_ends_only_its_own_chase(self):
+        fn = body(REACH_CPP, "bool ai::FightTetherReachHeld(")
+        self.assertIn("CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target", fn)
+
+    def test_dps_pick_skips_units_past_the_bound(self):
+        fn = body(DPS, "bool HeldDpsTarget(PlayerbotAI* ai, Player* bot, Unit* unit)")
+        self.assertIn("ai::FightTetherHoldsTarget(ai, bot, unit, -1.0f)", fn)
+
+    def test_hunter_kite_and_flee_land_inside_the_bound(self):
+        kite = body(HUNTER, "bool HunterStepOutAction::Execute(Event& event)")
+        self.assertIn("ai::FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ())", kite)
+        flee = body(MOVE, "bool MovementAction::FleeStepAway(Unit* target, float distance)")
+        self.assertIn("ai::FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ())", flee)
+
+    def test_read_is_dungeon_only_and_never_the_tank(self):
+        fn = body(REACH_CPP, "bool ReadFightTether(PlayerbotAI* ai, Player* bot, ai::FightTether& tether, ai::FightTetherMember& m)")
+        self.assertIn("map->IsDungeon()", fn)
+        self.assertIn("PlayerbotAI::IsTank(bot, true)", fn)
+        self.assertIn("dungeonRunFightTetherYd <= 0.0f", fn)
+
+    def test_policy_test_exists(self):
+        self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

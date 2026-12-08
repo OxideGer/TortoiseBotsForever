@@ -1,0 +1,195 @@
+#include "../ai/playerbot/policy/combat/FightTetherPolicy.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+#define CHECK(x) do { \
+    if (!(x)) { \
+        std::cerr << "Assertion failed at line " << __LINE__ << ": " #x "\n"; \
+        std::exit(1); \
+    } \
+} while (0)
+
+using namespace ai;
+
+namespace
+{
+// The tank at the origin, the tether on at the default bound.
+FightTether TankTether()
+{
+    FightTether t;
+    t.on = true;
+    FightTetherAnchor(t, false, 0, 0, 0, true, 0, 0, 0);
+    return t;
+}
+
+FightTetherMember At(FightTetherRole role, float x, float y = 0.0f, float z = 0.0f)
+{
+    FightTetherMember m;
+    m.role = role;
+    m.x = x; m.y = y; m.z = z;
+    return m;
+}
+
+float Dist(float ax, float ay, float az, float bx, float by, float bz) { return FightTetherDist(ax, ay, az, bx, by, bz); }
+}
+
+int main()
+{
+    std::cout << "Starting TortoiseBots fight tether tests...\n";
+
+    // #1049 mara-18 step 285: the mage stood 55 yd from the stand (the tank 28 yd out). It comes back, to a point inside the bound.
+    {
+        FightTether t = TankTether();
+        FightTetherMember mage = At(FightTetherRole::Ranged, 55.0f);
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(FightTetherOutside(t, mage));
+        CHECK(FightTetherWalkBack(t, mage, wx, wy, wz));
+        float const d = Dist(wx, wy, wz, 0, 0, 0);
+        CHECK(d <= kFightTetherYd - kFightTetherEdgeMarginYd + 0.01f && d > 10.0f); // inside the bound, still on the way, not on the tank
+        CHECK(wx > 0.0f); // on its own line to the tank
+        // Every time it leaves the bound again (not "twice"): the policy has no counter.
+        for (int i = 0; i < 20; ++i)
+            CHECK(FightTetherWalkBack(t, At(FightTetherRole::Ranged, 31.0f + i), wx, wy, wz));
+        // Inside the bound: left alone, at the edge too.
+        CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 30.0f)));
+        CHECK(!FightTetherWalkBack(t, At(FightTetherRole::Ranged, 29.0f), wx, wy, wz));
+    }
+
+    // The hunter's kite: a landing spot beyond 30 yd is refused, one inside it is allowed (marap-first: a hunter kited 70-110 yd off).
+    {
+        FightTether t = TankTether();
+        FightTetherMember hunter = At(FightTetherRole::Ranged, 20.0f);
+        CHECK(!FightTetherPointAllowed(t, hunter, 45.0f, 0, 0));
+        CHECK(!FightTetherPointAllowed(t, hunter, 31.0f, 0, 0));
+        CHECK(FightTetherPointAllowed(t, hunter, 28.0f, 0, 0));
+        CHECK(FightTetherPointAllowed(t, hunter, 0, -25.0f, 0));
+        // 3D: a landing on another floor 20 yd above counts.
+        CHECK(!FightTetherPointAllowed(t, hunter, 25.0f, 0, 20.0f));
+        // A hunter already out of the bound is walked back; its kite finds no landing.
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(FightTetherWalkBack(t, At(FightTetherRole::Ranged, 70.0f), wx, wy, wz));
+        // Melee never kite: a melee member's landing is free unless it runs after a runner.
+        CHECK(FightTetherPointAllowed(t, At(FightTetherRole::Melee, 5.0f), 60.0f, 0, 0));
+    }
+
+    // The healer: out of heal range of the tank, or out of its sight, moves in; in range and in sight stays.
+    {
+        FightTether t = TankTether();
+        FightTetherMember healer = At(FightTetherRole::Healer, 25.0f);
+        healer.healRangeYd = 20.0f; // a shorter heal reach than the 30 yd bound
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(FightTetherOutside(t, healer));
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));
+        CHECK(Dist(wx, wy, wz, 0, 0, 0) <= 20.0f - kFightTetherHealMarginYd - kFightTetherEdgeMarginYd + 0.01f);
+        healer.x = 15.0f;
+        CHECK(!FightTetherOutside(t, healer));
+        // In range but behind a wall: out of the tether, walked toward the tank.
+        healer.seesTank = false;
+        CHECK(FightTetherOutside(t, healer));
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));
+        // A healer with the usual 40 yd heal range is bound by the 30 yd tether.
+        FightTetherMember far = At(FightTetherRole::Healer, 33.0f);
+        far.healRangeYd = 40.0f;
+        CHECK(FightTetherOutside(t, far));
+        // A dead tank: no heal reach to keep, the anchor bound alone.
+        FightTether dead = t;
+        FightTetherAnchor(dead, false, 0, 0, 0, false, 0, 0, 0);
+        FightTetherMember near = At(FightTetherRole::Healer, 25.0f);
+        near.healRangeYd = 20.0f;
+        near.seesTank = false;
+        CHECK(!FightTetherOutside(dead, near));
+        // A landing spot for a healer is inside its heal range of the tank.
+        CHECK(!FightTetherPointAllowed(t, healer, 25.0f, 0, 0));
+        CHECK(FightTetherPointAllowed(t, healer, 15.0f, 0, 0));
+    }
+
+    // Melee: unaffected, unless the unit they chase runs from the fight; then the chase stops at the bound.
+    {
+        FightTether t = TankTether();
+        FightTetherMember melee = At(FightTetherRole::Melee, 45.0f);
+        float wx = 0, wy = 0, wz = 0;
+        CHECK(!FightTetherApplies(t, melee));
+        CHECK(!FightTetherOutside(t, melee));
+        CHECK(!FightTetherWalkBack(t, melee, wx, wy, wz));
+        CHECK(FightTetherMayReach(t, melee, 60.0f, 0, 0, 5.0f)); // not a runner: free
+        melee.targetFleeing = true;
+        CHECK(FightTetherApplies(t, melee));
+        CHECK(FightTetherOutside(t, melee));
+        CHECK(FightTetherWalkBack(t, melee, wx, wy, wz));
+        // The runner at 40 yd, the member at the bound's edge: its reach from inside the bound (27 + 5 yd) cannot get there.
+        melee.x = 29.0f;
+        CHECK(!FightTetherMayReach(t, melee, 40.0f, 0, 0, 5.0f));
+        CHECK(FightTetherMayReach(t, melee, 31.0f, 0, 0, 5.0f));
+        // Melee inside the bound on a runner: left alone until the runner draws it past.
+        CHECK(!FightTetherOutside(t, melee));
+    }
+
+    // A unit the member would have to leave the bound for is no pick (new targets beyond the bound).
+    {
+        FightTether t = TankTether();
+        FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);
+        CHECK(FightTetherMayReach(t, mage, 50.0f, 0, 0, 30.0f));   // 27 + 30 reaches 50 from the edge
+        CHECK(!FightTetherMayReach(t, mage, 70.0f, 0, 0, 30.0f));
+        // A healer's reach is its heal-bounded one.
+        FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
+        healer.healRangeYd = 20.0f;
+        CHECK(!FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
+    }
+
+    // A cast under way is left to finish within kFightTetherCastOverYd of the bound, never beyond it (the mage stood 55 yd out for 90 s).
+    {
+        FightTether t = TankTether();
+        float wx = 0, wy = 0, wz = 0;
+        FightTetherMember caster = At(FightTetherRole::Ranged, 34.0f);
+        caster.casting = true;
+        CHECK(FightTetherOutside(t, caster));
+        CHECK(!FightTetherWalkBack(t, caster, wx, wy, wz));
+        caster.x = 55.0f;
+        CHECK(FightTetherWalkBack(t, caster, wx, wy, wz));
+    }
+
+    // The anchor: the stand while the stand-pull leash is armed (the tank may fetch the pack from far out); the tank once the leash is
+    // gone; the spot where it fell when it is dead and there is no stand.
+    {
+        FightTether t;
+        t.on = true;
+        FightTetherAnchor(t, true, 100, 0, 0, true, 105, 0, 0);
+        CHECK(t.anchorIsStand && t.ax == 100.0f && t.tankAlive);
+        FightTetherAnchor(t, true, 100, 0, 0, true, 150, 0, 0); // the tank fetching the pack 50 yd out: the stand still
+        CHECK(t.anchorIsStand && t.ax == 100.0f && t.tx == 150.0f);
+        FightTetherAnchor(t, false, 100, 0, 0, true, 105, 0, 0); // no leash: the tank
+        CHECK(!t.anchorIsStand && t.ax == 105.0f);
+        FightTetherAnchor(t, true, 100, 0, 0, false, 140, 0, 0); // the tank dead, the leash armed: the stand
+        CHECK(t.anchorIsStand && t.ax == 100.0f && !t.tankAlive);
+        FightTetherAnchor(t, false, 100, 0, 0, false, 140, 0, 0); // dead, no stand: where it fell
+        CHECK(!t.anchorIsStand && t.ax == 140.0f);
+        // The mara-18 geometry once the leash is gone: the tank 28 yd off the stand on the ramp, the mage 55 yd out: outside the tank's bound.
+        FightTetherAnchor(t, false, 772.8f, -170.7f, -56.7f, true, 784.3f, -195.4f, -70.0f);
+        CHECK(!t.anchorIsStand);
+        FightTetherMember mage = At(FightTetherRole::Ranged, 775.0f, -226.0f, -60.0f);
+        CHECK(FightTetherOutside(t, mage));
+        // While the leash is armed a member at the stand is inside, whatever the tank does; one 55 yd out is not.
+        FightTetherAnchor(t, true, 772.8f, -170.7f, -56.7f, true, 784.3f, -195.4f, -70.0f);
+        CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 775.0f, -171.0f, -56.7f)));
+        CHECK(FightTetherOutside(t, mage));
+    }
+
+    // Off and unarmed: nothing is tethered (the key 0, the run not in a fight).
+    {
+        FightTether t = TankTether();
+        float wx = 0, wy = 0, wz = 0;
+        t.limitYd = 0.0f;
+        CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 90.0f)));
+        CHECK(!FightTetherWalkBack(t, At(FightTetherRole::Ranged, 90.0f), wx, wy, wz));
+        CHECK(FightTetherPointAllowed(t, At(FightTetherRole::Ranged, 1.0f), 200.0f, 0, 0));
+        CHECK(FightTetherMayReach(t, At(FightTetherRole::Ranged, 1.0f), 200.0f, 0, 0, 5.0f));
+        t.limitYd = kFightTetherYd;
+        t.on = false;
+        CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 90.0f)));
+    }
+
+    std::cout << "All fight tether tests passed.\n";
+    return 0;
+}

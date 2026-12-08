@@ -3882,6 +3882,52 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+bool FightTetherOfMember(Player* member, ai::FightTether& out)
+{
+    float const limit = sPlayerbotAIConfig.dungeonRunFightTetherYd;
+    if (!member || limit <= 0.0f)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        // The tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
+        // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk.
+        if (rec->leader == guid || IsPlayerLed(*rec) || rec->run.reviveBring.count(member->GetName()) ||
+            BotMgr::Instance().RunningBack(guid) || DungeonRun::LosPullKeepsHold(rec->run))
+            return false;
+        // A boss tactic's movement and a breath surfacing own their member's moves.
+        PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+        if (memberAi && (ai::BossMovementOwnedByTactics(memberAi, member) || ai::SurfacingForBreath(memberAi)))
+            return false;
+        Group* const group = member->GetGroup();
+        if (!group)
+            return false;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (!BotMgr::Instance().IsBot(slot.guid))
+                return false;
+        Player* const lead = ObjectAccessor::GetPlayer(*member, rec->leader);
+        if (!lead || !lead->IsInWorld() || lead->GetMapId() != member->GetMapId())
+            return false;
+        bool const leadAlive = lead->IsAlive();
+        // The fight: the lead bot or the member is in combat now (the run's own tick is a second old).
+        if (!member->IsInCombat() && !(leadAlive && lead->IsInCombat()))
+            return false;
+        ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
+        out = ai::FightTether();
+        out.on = true;
+        out.limitYd = limit;
+        ai::FightTetherAnchor(out, leash.on, leash.x, leash.y, leash.z, leadAlive, lead->GetPositionX(), lead->GetPositionY(),
+            lead->GetPositionZ());
+        return true;
+    }
+    return false;
+}
+
 namespace
 {
 // The bots of one party ask for the same runner on their own ticks: one scan answers them all for this long, and a

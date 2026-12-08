@@ -16,6 +16,7 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
 #include "Map.h"
 #include "PhasingHandler.h"
@@ -241,6 +242,9 @@ namespace
     {
         if (!unit || !ai || !bot)
             return false;
+        // #1049: a unit the member would have to leave the fight tether's bound (30 yd of the tank) to reach is no pick.
+        if (ai::FightTetherHoldsTarget(ai, bot, unit, -1.0f))
+            return true;
         // A ranged_only row's subject stands out of this melee bot's reach: it is left for the adds, exactly like a
         // held boss entry (the helper carries the kind's own key and the melee role gate).
         if (IsRangedOnlyHeld(ai, bot, unit))
