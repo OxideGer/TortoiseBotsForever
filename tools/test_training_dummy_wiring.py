@@ -10,6 +10,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GLUE = (ROOT / "ai/playerbot/strategy/values/AttackersValue.cpp").read_text()
 PAT = (ROOT / "ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp").read_text()
+FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/TrainingDummyPolicy.h").read_text()
 
 
@@ -30,6 +31,11 @@ class TrainingDummyWiringTest(unittest.TestCase):
     def test_possible_attack_targets_gate_skips_no_dummy_assist(self):
         gate = PAT.index("AttackersValue::IgnoresTrainingDummy(target, player)")
         self.assertLess(gate, PAT.index("if (checkAttackerValid)"))
+
+    def test_hop_pull_scan_skips_dummies(self):
+        scan = body(FACTS, "void HopCandidates(", "bool GroundUnder(")
+        self.assertIn("ai::AttackersValue::IsTrainingDummyUnit(unit)", scan)
+        self.assertLess(scan.index("IsTrainingDummyUnit"), scan.index("fx::HopObs h;"))
 
     def test_old_id_list_is_gone(self):
         for token in ("HEROIC_TRAINING_DUMMY", "APPRENTICE_TRAINING_DUMMY", "EXPERT_TRAINING_DUMMY", "TRAINING_DUMMY_NPC_ENTRY",

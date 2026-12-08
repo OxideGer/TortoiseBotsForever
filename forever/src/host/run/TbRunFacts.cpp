@@ -55,6 +55,7 @@
 #include "host/TbSpellHelpers.h"
 #include "host/TbUnitHelpers.h"
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/strategy/values/AttackersValue.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/PullAggroEstimatePolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
@@ -1967,6 +1968,10 @@ public:
         for (Unit* unit : hostiles)
         {
             if (!unit->IsCreature() || !unit->GetOwnerGUID().IsEmpty() || !lead->IsHostileTo(unit) || !unit->IsAlive() || unit->IsInCombat())
+                continue;
+            // A training dummy is no pull: the bot refuses the order (AttackersValue::IgnoresTrainingDummy), so a walk that chose
+            // one would pause on the refusal.
+            if (ai::AttackersValue::IsTrainingDummyUnit(unit))
                 continue;
             if (out.size() >= fx::kMaxHopUnits)
             {
