@@ -155,7 +155,7 @@ class LosPullWiringTest(unittest.TestCase):
             self.assertLess(caller.index("ReadLosFollowers(lead, followers);"),
                             caller.index("ReadLosIdleHostiles(lead, run, followers, idle);"))
         idle = body(POLICY, "inline bool LosIdleCounts(")
-        self.assertIn("kLosPullMaxYd + kLosPullIdleYd", idle)             # the point's own reach
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)   # the point's own reach, outer ring included
         self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", idle)     # the lead and every follower
         self.assertIn("for (const PathPoint& f : followers)", idle)
 
@@ -174,6 +174,20 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("uint32 losSerial = 0", orders_h)
         api = (ROOT / "forever/src/host/TbOrdersApi.h").read_text()
         self.assertIn("uint32 losSerial = 0", api)
+    def test_the_pull_end_releases_the_tank_hold_in_a_fight(self):
+        i = RUN.index('if (event.name == "los-pull-end")')
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 160])
+        rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
+        self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
+        self.assertIn("ai->LiftRunHold(", rel)
+        self.assertIn("bot->IsInCombat()", rel)                            # in a fight, not only out of it
+        self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
+
+    def test_the_idle_read_covers_the_outer_ring(self):
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
+        idle = body(STANDS, "static void ReadLosIdleHostiles(")
+        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)
 
 if __name__ == "__main__":
     unittest.main()

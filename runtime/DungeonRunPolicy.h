@@ -33442,6 +33442,7 @@ constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue i
 constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
 constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
 constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
+constexpr float kLosPullReachSlackYd = 0.5f;    // the point acceptance's own tolerance (LosPointRejectKind: no point past this)
 // The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
 // kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
 constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
@@ -33469,7 +33470,7 @@ enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, Beside
 inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
     std::uint32_t team)
 {
-    if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + 0.5f)
+    if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + kLosPullReachSlackYd)
         return LosReject::TooFar;
     if (c.wet)
         return LosReject::Wet;
@@ -33529,12 +33530,13 @@ inline bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vec
 }
 
 // An out-of-combat hostile belongs in the sight pull's one idle read when it can matter to any route the search checks: within the point's
-// own reach around the reference (the stand) or within kLosPullMaxPathYd + kLosPullPathIdleYd of the lead or of a follower (each follower's
-// own way is read from where it stands, and that way is at most kLosPullMaxPathYd long).
+// own reach (kLosPullMaxYd + the acceptance's slack) plus kLosPullIdleYd around the reference (the stand), or within
+// kLosPullMaxPathYd + kLosPullPathIdleYd of the lead or of a follower (each follower's own way is read from where it stands, and that way is
+// at most kLosPullMaxPathYd long).
 inline bool LosIdleCounts(float ux, float uy, float uz, float refX, float refY, float refZ, float leadX, float leadY, float leadZ,
     const std::vector<PathPoint>& followers)
 {
-    if (ai::PlanDistance(ux, uy, uz, refX, refY, refZ) <= kLosPullMaxYd + kLosPullIdleYd)
+    if (ai::PlanDistance(ux, uy, uz, refX, refY, refZ) <= kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd)
         return true;
     float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
     if (ai::PlanDistance(ux, uy, uz, leadX, leadY, leadZ) <= wayReach)

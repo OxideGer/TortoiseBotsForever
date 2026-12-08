@@ -2115,6 +2115,30 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     return queued;
 }
 
+// The line-of-sight pull ended: the hold its own move placed goes with it at once, in a fight too. LiftRunHoldInFight's gate (a mob on a
+// party member) would otherwise keep the tank rooted at the point until combat drops, which the sight-lost ending can hit while the only
+// mob is on a pet. Only the lead bot's hold, on that step, by that move's number: a newer hold is left alone.
+void ReleaseLosPullHold(ObjectGuid leader)
+{
+    Player* const bot = ObjectAccessor::FindPlayer(leader);
+    if (!bot)
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end())
+        return;
+    run::RunRec* const runRec = RunOf(bot);
+    if (!runRec || runRec->leader != bot->GetGUID() ||
+        !DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial))
+        return;
+    PlayerbotAI* const ai = AiOf(bot);
+    RunHolds().erase(found);
+    if (!ai)
+        return;
+    bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, bot->IsInCombat()));
+    sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
+}
+
 // The ground watch of `.tb order` (TbOrdersApi.h): the one place the console and the script provider agree on when a queued order drops it.
 void AfterOrderQueued(Player* bot, std::string const& verb, ObjectGuid unit)
 {

@@ -63,6 +63,10 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
 // Preflight, then queue (the bot's engine runs it at its next tick). `seq` is the order's number for `h3::LastOrder`.
 bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::string& detail, uint32& seq);
 
+// The line-of-sight pull ended: the run hold its own move placed (the lead bot's, on that step, by that move's number) goes with it at once, in a
+// fight too, instead of waiting for the fight's lift (a mob on a party member) or the out-of-combat cleanup. A newer hold is left alone.
+void ReleaseLosPullHold(ObjectGuid leader);
+
 // What `.tb order` does right after it queues a verb (HandleOrder's own rule, TBF-B2): the Onyxia ground watch survives only the bot's own pull
 // at its ground boss; any other queued order drops it (`onyxia::ForgetGround`), so a later pull is not still watched as the old one. A caller that
 // queues the `.tb order` verbs without a command line (the ForeverLua provider) calls this at the same point the console does. World thread only.

@@ -45486,6 +45486,9 @@ static void TestLosIdleCountsAPackBesideAFollowerFarFromTheLead()
     CHECK(!LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, {}));         // no follower there: past the lead's own 45 yd
     std::vector<PathPoint> far = {PathPoint{40, 0, 0}};
     CHECK(!LosIdleCounts(60, 60, 0, 0, 0, 0, 0, 0, 0, far));       // 84 yd from everyone
+    // The point acceptance's own 0.5 yd slack: a pack just past 35 yd from the stand can still be 20 yd from an outer-ring point.
+    CHECK(LosIdleCounts(35.2f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
+    CHECK(!LosIdleCounts(35.6f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
     DungeonPlan plan;
     Run r = LosFightRun(plan);
     LosCandidate lead = LosPoint(0, 0, 5);
@@ -45494,6 +45497,9 @@ static void TestLosIdleCountsAPackBesideAFollowerFarFromTheLead()
     way.path = {PathPoint{45, 0, 0}, PathPoint{55, 5, 0}, PathPoint{0, 3, 0}};
     CHECK(LosRouteClear(r, lead, {}, idle, 0));                    // the lead bot's own way is clear ...
     CHECK(!LosRouteClear(r, lead, {way}, idle, 0));                // ... the follower's passes the pack
+    // ... and the outer ring: a point at 15.4 yd of the stand is accepted, and the pack at 35.2 is its 19.8 yd clearance.
+    LosCandidate outer = LosPoint(15.4f, 0, 5);
+    CHECK(LosPointReject(r, outer, {StandHostile{35.2f, 0, 0, 7}}, 0) == "another pack close by");
 }
 
 // #1063: one read radius covers every follower's way: a follower stands at most kLosPullMaxPathYd from the lead, its way is at most
@@ -45520,10 +45526,10 @@ static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
     for (int i = 0; i < 2 && !r.losSightWanted; ++i)
         CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
     CHECK(r.losSightWanted);
-    LosSightAnswered(r, {"Bot2"});
+    LosSightAnswered(r, {"Bot2's pet"});                   // a shooter on a pet: the tank must not stay rooted
     CHECK(r.losSightKnown);
     CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
-    CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2 again, fighting");
+    CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2's pet again, fighting");
     CHECK(!LosPullKeepsHold(r));
 }
 

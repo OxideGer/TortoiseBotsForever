@@ -127,7 +127,7 @@ static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::v
     std::vector<DungeonRun::StandHostile>& idle)
 {
     using namespace DungeonRun;
-    float const reach = kLosPullMaxYd + kLosPullIdleYd;
+    float const reach = kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd;   // the outer ring's accepted points too
     std::vector<PathPoint> followerPoints;
     followerPoints.reserve(followers.size());
     for (Player* const follower : followers)
