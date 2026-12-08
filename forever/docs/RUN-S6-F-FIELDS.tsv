@@ -185,6 +185,10 @@ eventNpcZ	1914	no	skipped	3	not read by an RFC run (hold, ritual, event): the Fa
 eventNpcGuid	2041	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (an escort hold's NPC: the unit on him is UnitFact::victimNpc)
 eventNpcHealthPct	2134	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
 eventNpcName	2199	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands (the escort NPC's own name, read from his gossip entry when he is not alive)
+keyNpcRead	2498	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
+keyNpcAlive	2499	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
+keyNpcCorpse	2500	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
+keyNpcName	2501	no	skipped	0	not read by an RFC run (a kPlanFlagCrewGuard hold's key NPC, TBF #1055): the Facts() default stands
 escortAttackers	2137	no	skipped	2	not read by an RFC run (hold, ritual, event): the Facts() default stands
 escortAttackersRead	2138	no	skipped	0	not read by an RFC run (hold, ritual, event): the Facts() default stands
 clearUnits	1903	check	filled	2	a wait_clear row's hostiles: the world scan around the lead and each creature's own DB spawn (the row guards a spawn in its radius, wherever a standing or random-moving creature has walked; a waypoint patroller's spawn is not guarded; Creature::GetDefaultMovementType, GetFormation)

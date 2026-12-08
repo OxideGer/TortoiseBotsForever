@@ -495,6 +495,10 @@ struct CreatureObs
     // Its victim's handle (Ctx::H), 0 for none: a hold unit whose victim is the escort NPC (Facts::eventNpcGuid) is the
     // escort's attacker.
     std::uint64_t victim = 0;
+    // Its victim is a friendly creature of the world (no owner: not a pet or guardian; friendly to the lead bot, not a party bot), and where
+    // that creature stands: the freed crew of a kPlanFlagCrewGuard hold (UnitFact::victimCrew).
+    bool victimCrew = false;
+    float crewX = 0.0f, crewY = 0.0f, crewZ = 0.0f;
     std::uint32_t creatureType = 0;
     // G8 crowd control: a run crowd-control aura on it (polymorph family), its soonest-ending remaining time (0: none or not read) and the families it is immune to (CcBit).
     bool polymorphed = false;
@@ -1913,6 +1917,10 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         u.victimLead = c.victimLead;
         u.victimHealer = c.victimHealer;
         u.victimNpc = f.eventNpcGuid != 0 && c.victim == f.eventNpcGuid;
+        u.victimCrew = c.victimCrew;
+        u.crewX = c.crewX;
+        u.crewY = c.crewY;
+        u.crewZ = c.crewZ;
         f.units.push_back(u);
     }
 }
@@ -2040,6 +2048,27 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
         Dist3(lead.x, lead.y, lead.z, f.eventNpcX, f.eventNpcY, f.eventNpcZ) <= DungeonRun::kSeeYd));
 }
 
+// A kPlanFlagCrewGuard event's key NPC (the hold row's `item`, DungeonRun::CrewKeyEntry: from the hold to his gossip row): searched around
+// the world once a tick, alive or a corpse of him read. Never a stop by itself: the run's KeyNpcTick decides on what it has seen.
+inline void ReadKeyNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w)
+{
+    std::uint32_t const entry = DungeonRun::CrewKeyEntry(run);
+    if (!entry)
+        return;
+    bool alive = false;
+    bool corpse = false;
+    for (CreatureObs const& c : w.CreaturesOfEntry(entry, DungeonRun::kKeyNpcRangeYd))
+    {
+        alive = alive || c.alive;
+        corpse = corpse || !c.alive;
+    }
+    f.keyNpcRead = true;
+    f.keyNpcAlive = alive;
+    f.keyNpcCorpse = corpse && !alive;
+    if (!alive)
+        f.keyNpcName = w.EntryName(entry);
+}
+
 // The living units on an escort event's NPC, whatever their entry and wherever they stand: the event's walk legs and the
 // pull beside him read them apart from the step's own units (a pull's list is its pack's, never a stranger's), so the
 // run's guard can send the party at the unit on him on every step of the event. One read a tick while the event is on.
@@ -2115,6 +2144,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         return;
     float const toPoint = Dist3(lead.x, lead.y, lead.z, step->x, step->y, step->z);
     f.seen = toPoint <= kSeeYd;
+    ReadKeyNpc(f, run, w); // a crew-guard event's key NPC: every step from its hold to his gossip row
     // An escort event's NPC is read on every step of it, its walk legs too: his death stops the run on that tick (the
     // run's own check), a member far from him is walked back, and the units on him are the party's to take off him on
     // every step (a pull's fight beside him too, where the step's own list holds only its pack). One entry scan, only

@@ -1286,6 +1286,89 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         else
             std::printf("hold read radius: at-least data holds read 50 yd, others their radius: ok\n");
     }
+    {
+        // TBF #1055: a crew-guard hold (Zul'Farrak's pyramid, key NPC Weegli 7607). The glue's unit read keeps whom a unit is on and where
+        // that friendly creature stands; the key NPC is searched on every step from the hold to his gossip row (alive, a corpse, nobody).
+        ai::PlanStep hold;
+        hold.kind = ai::PlanStepKind::Hold;
+        hold.entry = 1;
+        hold.param = 7;
+        hold.flags = ai::kPlanFlagDoneData | ai::kPlanFlagDoneDataAtLeast | ai::kPlanFlagCrewGuard;
+        hold.item = 7607;
+        hold.x = 1887.0f; hold.y = 1284.0f; hold.z = 43.7f;
+        hold.radius = 14.0f;
+        hold.entries = { 7787 };
+        fx::CreatureObs onCrew, loose;
+        onCrew.handle = 1; onCrew.entry = 7787; onCrew.x = 1887.0f; onCrew.y = 1270.0f; onCrew.z = 42.0f;
+        onCrew.victimCrew = true; onCrew.crewX = 1884.0f; onCrew.crewY = 1264.0f; onCrew.crewZ = 41.5f;
+        loose.handle = 2; loose.entry = 7787; loose.x = 1887.0f; loose.y = 1275.0f; loose.z = 42.0f;
+        Facts f;
+        fx::ReadHoldUnits(f, hold, { onCrew, loose });
+        bool ok = f.units.size() == 2 && f.units[0].victimCrew && f.units[0].crewX == 1884.0f && f.units[0].crewY == 1264.0f &&
+            !f.units[1].victimCrew;
+        ai::PlanStep gossip;
+        gossip.kind = ai::PlanStepKind::Gossip;
+        gossip.entry = 7607;
+        gossip.param = 1;
+        gossip.x = 1880.0f; gossip.y = 1200.0f; gossip.z = 9.0f;
+        gossip.timeoutS = 90;
+        ai::NormalizePlanStep(gossip);
+        ai::PlanStep walk;
+        walk.kind = ai::PlanStepKind::Move;
+        walk.x = 1885.0f; walk.y = 1250.0f; walk.z = 41.0f;
+        ai::NormalizePlanStep(walk);
+        ai::NormalizePlanStep(hold);
+        ai::DungeonPlan plan;
+        plan.steps = { walk, hold, walk, gossip };
+        struct KeyWorld : fx::StepWorld
+        {
+            std::vector<fx::CreatureObs> found;
+            fx::PathObs PathFromLead(float, float, float) override { return fx::PathObs(); }
+            bool LeadSees(float, float, float) override { return true; }
+            std::vector<fx::CreatureObs> CreaturesOfEntry(std::uint32_t entry, float) override
+            {
+                std::vector<fx::CreatureObs> out;
+                for (fx::CreatureObs const& c : found)
+                    if (c.entry == entry)
+                        out.push_back(c);
+                return out;
+            }
+            bool OwnBoss(ai::PlanStep const&, fx::OwnBossObs&) override { return false; }
+            bool BossSpawns(ai::PlanStep const&, std::vector<fx::BossSpawnObs>&) override { return false; }
+            void HopCandidates(float, float, float, float, std::vector<fx::HopObs>&) override {}
+            bool GroundUnder(fx::CreatureObs const&, float, float&) override { return false; }
+            void HostilesNear(float, std::vector<fx::ForwardObs>&) override {}
+            std::string EntryName(std::uint32_t entry) override { return entry == 7607 ? "Weegli Blastfuse" : std::string(); }
+        } w;
+        fx::CreatureObs weegli;
+        weegli.handle = 9; weegli.entry = 7607; weegli.alive = true;
+        w.found = { weegli };
+        Run run = Start(&plan, 1);
+        Facts alive;
+        fx::ReadKeyNpc(alive, run, w);
+        ok = ok && alive.keyNpcRead && alive.keyNpcAlive && !alive.keyNpcCorpse;
+        weegli.alive = false;
+        w.found = { weegli };
+        Facts dead;
+        fx::ReadKeyNpc(dead, run, w);
+        ok = ok && dead.keyNpcRead && !dead.keyNpcAlive && dead.keyNpcCorpse && dead.keyNpcName == "Weegli Blastfuse";
+        w.found.clear();
+        Facts gone;
+        fx::ReadKeyNpc(gone, run, w);
+        ok = ok && gone.keyNpcRead && !gone.keyNpcAlive && !gone.keyNpcCorpse;
+        // Before the hold (step 0) and on the gossip row itself nobody is searched for.
+        Run before = Start(&plan, 0);
+        Facts none;
+        fx::ReadKeyNpc(none, before, w);
+        Run atGossip = Start(&plan, 3);
+        Facts none2;
+        fx::ReadKeyNpc(none2, atGossip, w);
+        ok = ok && !none.keyNpcRead && !none2.keyNpcRead;
+        if (!ok)
+            failures.push_back("#1055: a crew-guard hold's units carry whom they are on, and the key NPC is read from the hold to his gossip row");
+        else
+            std::printf("crew guard read: victim crew kept, key NPC alive/corpse/gone, only between the hold and his gossip: ok\n");
+    }
 }
 
 // #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the

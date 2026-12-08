@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 4194304 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). The next free bits: 4194304 and 16777216 (8388608 is kPlanFlagCrewGuard; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -214,6 +214,15 @@ namespace ai
     // and pauses "event not done". Any other kind, a hold without kPlanFlagDoneData and a hold with kPlanFlagEncounter
     // (its data is a state, not a phase) are refused (BadParam).
     constexpr std::uint32_t kPlanFlagDoneDataAtLeast = 2097152;
+    // hold only: the event has friendly NPCs the party defends (Zul'Farrak's pyramid: Sergeant Bly's freed crew) and one KEY NPC whose
+    // death ends the event for good: the row's `item` is the key NPC's creature entry (Weegli Blastfuse 7607: only he opens the End
+    // Door, and the script gives him no second life for hours). While such a hold runs, a hostile unit whose victim is a friendly NPC of
+    // the world (not a party bot or pet) and that stands within kCrewGuardYd of it is the hold's to fight even outside its radius
+    // (DungeonRunPolicy.h CrewGuardUnit, HoldStep), and the fight leash lets the tank stand beside such an NPC (HoldLeashTick). The key
+    // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
+    // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later. A row with this
+    // flag and no `item`, and any other kind with it, is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagCrewGuard = 8388608;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -646,6 +655,8 @@ namespace ai
         if ((step.flags & kPlanFlagDeadGossipOk) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagCrewGuard) && (step.kind != PlanStepKind::Hold || step.item == 0))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)
