@@ -422,6 +422,11 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
+            if (not is_stand and boss_pos is not None and math.dist(boss_pos, here) > 0.5
+                    and (inscope or in_scope(pos_row) or in_scope(boss_row))):
+                # an approached stand boss leaves the party on his spot: the approach may start there instead of the stand
+                check(q, [boss_pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+                      'walk into boss' if kind == 'boss' else 'walk into pull')
             if is_stand and kind == 'boss':
                 boss_pos, boss_row = here, q   # the party may walk on from the boss spot, not the stand
                 if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
@@ -474,7 +479,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                                 f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
                         findings.append(Finding(q[0], q[1], kind, 'join', pid, d, 'warning', text))
             if not is_stand:
-                pos, pos_row = here, q
+                pos, pos_row, boss_pos, boss_row = here, q, None, None
     return findings
 
 

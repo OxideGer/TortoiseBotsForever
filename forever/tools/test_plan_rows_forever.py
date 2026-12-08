@@ -1883,9 +1883,10 @@ def final_plan(name, skip=()):
 
     `skip` (a name, a path, or a fragment of a name) leaves migrations out: the plan as it was before them."""
     base_path, _mp = shipped()[name]
-    table = read_plan(base_path)
-    rows = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
-    units = [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    with open(base_path, encoding='utf-8') as f:
+        base_text = f.read()
+    # the whole base file in statement order: a base that inserts its rows and then updates them loads the updated ones
+    rows, units = apply_migration({}, [], base_text, name, source=os.path.basename(base_path))
     skip_set = {skip} if isinstance(skip, str) else set(skip)
     base_name = os.path.basename(base_path)
     for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):

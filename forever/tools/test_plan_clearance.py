@@ -486,6 +486,14 @@ class Tbf1061(unittest.TestCase):
             errs, _ = PC.clearance(steps, units, 0, spawn_data=([pack, boss], {}), scope=sc)
             self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e for e in errs), (sc, errs))
 
+    def test_plain_pull_after_a_stand_boss_checks_the_boss_side(self):
+        pack = dict(guid=1, entry=101, x=50.0, y=50.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=100.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 100.0, 0.0, 8192), entry=110),
+                 (0, 2): row('pull', 0.0, 100.0)}
+        errs, _ = PC.clearance(steps, [unit(2, 0, 999, 0.0, 100.0)], 0, spawn_data=([pack, boss], {}))
+        self.assertTrue(any('seq 2 walk into pull' in e and 'living 101 1' in e for e in errs), errs)
+
     def test_direct_move_is_not_a_stand(self):
         # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
         # boss running as a plain pull, so its walk is checked
@@ -562,6 +570,28 @@ class Tbf1061(unittest.TestCase):
             finally:
                 T.ROOT = saved
         self.assertEqual(rows[(0, 1)]['x'], 99.0)   # the route update beside another plan's header was applied
+
+    def test_final_plan_replays_a_base_files_updates(self):
+        import tempfile
+        import test_plan_rows_forever as T
+        cols = ('`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, '
+                '`entries`, `comment`')
+        plan_cols = '`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`'
+        with tempfile.TemporaryDirectory() as tmp:
+            wdir = os.path.join(tmp, 'sql', 'world')
+            os.makedirs(wdir)
+            with open(os.path.join(wdir, '2026_11_20_00_tortoisebots_plan_temp_base.sql'), 'w', encoding='utf-8') as f:
+                f.write(f"INSERT INTO `ai_dungeon_plan` ({plan_cols}) VALUES\n('temp_base', 389, '', '', '', 'test', '');\n"
+                        f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES\n"
+                        "('temp_base', 0, 1, 'move', 0, 10.0, 0.0, 0.0, 0, 0, 0, 0, 0, '', '');\n"
+                        "UPDATE `ai_dungeon_step` SET `x` = 99.0 WHERE `plan` = 'temp_base' AND `leg` = 0 AND `seq` = 1;\n")
+            saved = T.ROOT
+            try:
+                T.ROOT = tmp
+                rows, _ = T.final_plan('temp_base')
+            finally:
+                T.ROOT = saved
+        self.assertEqual(rows[(0, 1)]['x'], 99.0)   # the base file's own UPDATE is replayed, not only its INSERTs
 
     def test_overlay_applies_duplicate_key_updates(self):
         import test_plan_rows_forever as T
