@@ -416,6 +416,17 @@ int main()
     CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 20.0f, 0.0f));
     CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));
     CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f));
+    // The route's ground to the ring edge, not the landing's distance: a straight 20 yd walk from the centre of a
+    // 14.5 yd ring leaves after 14.5 yd, a walk that ends inside reports -1 and a start outside reports 0.
+    ai::AoeHazardCircle const routeRing{ 0.0f, 0.0f, 0.0f, 14.5f };
+    std::vector<ai::AoePoint> const longRoute = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } };
+    CHECK(ai::RouteInsideLengthYd(routeRing, longRoute) > 14.49f && ai::RouteInsideLengthYd(routeRing, longRoute) < 14.51f);
+    std::vector<ai::AoePoint> const shortRoute = { { 0.0f, 0.0f, 0.0f }, { 0.0f, 10.0f, 0.0f } };
+    CHECK(ai::RouteInsideLengthYd(routeRing, shortRoute) < 0.0f);
+    std::vector<ai::AoePoint> const outsideRoute = { { 0.0f, 20.0f, 0.0f }, { 0.0f, 30.0f, 0.0f } };
+    CHECK(ai::RouteInsideLengthYd(routeRing, outsideRoute) == 0.0f);
+    std::vector<ai::AoePoint> const bentRoute = { { 0.0f, 5.0f, 0.0f }, { 0.0f, 10.0f, 0.0f }, { 0.0f, 12.0f, 0.0f }, { 0.0f, 17.0f, 0.0f } };
+    CHECK(ai::RouteInsideLengthYd(routeRing, bentRoute) > 9.49f && ai::RouteInsideLengthYd(routeRing, bentRoute) < 9.51f); // 5 + 2 + 2.5 yd
     std::cout << "  [PASS] proximity mines: derived ring, listed entries, roles (lead time for the tank), landings and walks\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";

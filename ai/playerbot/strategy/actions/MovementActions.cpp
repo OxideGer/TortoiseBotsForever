@@ -5188,6 +5188,28 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
     return false;
 }
 
+// A mine's escape route must hold to the lead time's budget: it leaves the
+// ring (the bot's run speed times the lead) and does not bend back toward the
+// mine on the way, judged on the path that will be dispatched rather than on
+// the straight line to the landing.
+static bool MineEscapeRouteFits(std::vector<WorldPosition> const& route, const WorldPosition& centre, float ringYd)
+{
+    if (route.size() < 2)
+        return false;
+    std::vector<ai::AoePoint> points;
+    points.reserve(route.size());
+    for (WorldPosition const& p : route)
+        points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
+    for (std::size_t i = 1; i < points.size(); ++i)
+        if (ai::WalkCrossesAoeCentre(centre.getX(), centre.getY(), centre.getZ(),
+                points[i - 1].x, points[i - 1].y, points[i - 1].z,
+                points[i].x, points[i].y, points[i].z))
+            return false;
+    ai::AoeHazardCircle const circle{ centre.getX(), centre.getY(), centre.getZ(), ringYd };
+    float const exitYd = ai::RouteInsideLengthYd(circle, points);
+    return exitYd >= 0.0f && exitYd <= ringYd + 0.5f;
+}
+
 bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius)
 {
     Unit* target = AI_VALUE(Unit*, "current target");
@@ -5372,7 +5394,13 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             WorldPosition out = cand;
             if (!bot->IsWithinLOS(out.getX(), out.getY(), out.getZ() + bot->GetCollisionHeight()))
                 continue;
-            if (!botPos.canPathTo(out, bot))
+            if (hazardIsMine)
+            {
+                std::vector<WorldPosition> const route = botPos.getPathTo(out, bot);
+                if (!out.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
+                    continue;
+            }
+            else if (!botPos.canPathTo(out, bot))
                 continue;
             bool nearUnpulled = false;
             for (ObjectGuid const& guid : possibleTargets)
@@ -5445,10 +5473,13 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 cand.setZ(cand.GetHeight());
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
-                if (!botPos.canPathTo(cand, bot))
-                    continue;
-                if (hazardIsMine && WalkCrossesAoeCentre(hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(),
-                        botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), cand.getZ()))
+                if (hazardIsMine)
+                {
+                    std::vector<WorldPosition> const route = botPos.getPathTo(cand, bot);
+                    if (!cand.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
+                        continue;
+                }
+                else if (!botPos.canPathTo(cand, bot))
                     continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
             }

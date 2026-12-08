@@ -170,6 +170,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),", block)
         self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));", block)
         self.assertIn("ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))", block)
+        # the ring is not registered while the bot stands inside it: that would clip its own step-out (ClipPath)
+        self.assertIn("if (InsideAoeHazard(ring, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))", block)
         self.assertIn("continue;", block)
 
     def test_landings_clear_every_mine_ring_and_ignore_mines_as_unpulled_hostiles(self):
@@ -177,7 +179,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
         self.assertIn("damagingHazards.push_back(ProximityMineCircle(", fn)
         # a mine's escape never cuts across it (the route rule is on both the ordered and the widened landing pick)
-        self.assertGreaterEqual(fn.count("if (hazardIsMine && WalkCrossesAoeCentre("), 2)
+        self.assertGreaterEqual(fn.count("if (hazardIsMine && WalkCrossesAoeCentre("), 1)
+        self.assertGreaterEqual(fn.count("MineEscapeRouteFits(route, hazardCenter, radius)"), 2)
         self.assertIn("hazardIsMine = true;", body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n"))
         # its own scan, wide enough for the widest landing: the cached 15 yd trigger list does not reach it (Codex review of #1083)
         self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine, kWidestAoeStepYd))", fn)

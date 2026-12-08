@@ -487,6 +487,53 @@ namespace ai
         return closest < start - 0.5f;
     }
 
+    // How much ground a route (the bot's position first, then its waypoints)
+    // covers before it first leaves the circle it starts inside. The exit on a
+    // segment is interpolated, so a sparse navmesh leg is measured by the ground
+    // it crosses, not by its waypoints. 0 when the route already starts outside;
+    // -1 when it ends inside.
+    inline float RouteInsideLengthYd(const AoeHazardCircle& circle, const std::vector<AoePoint>& route)
+    {
+        if (route.empty() || circle.radius <= 0.0f)
+            return 0.0f;
+        float const sx = route.front().x - circle.x;
+        float const sy = route.front().y - circle.y;
+        float const sz = route.front().z - circle.z;
+        float const radiusSq = circle.radius * circle.radius;
+        if (sx * sx + sy * sy + sz * sz >= radiusSq)
+            return 0.0f;
+        float total = 0.0f;
+        AoePoint prev = route.front();
+        for (std::size_t i = 1; i < route.size(); ++i)
+        {
+            AoePoint const& cur = route[i];
+            float const dx = cur.x - prev.x, dy = cur.y - prev.y, dz = cur.z - prev.z;
+            float const seg = std::sqrt(dx * dx + dy * dy + dz * dz);
+            float const ex = cur.x - circle.x, ey = cur.y - circle.y, ez = cur.z - circle.z;
+            if (ex * ex + ey * ey + ez * ez >= radiusSq)
+            {
+                float const ax = prev.x - circle.x, ay = prev.y - circle.y, az = prev.z - circle.z;
+                float const qa = dx * dx + dy * dy + dz * dz;
+                float const qb = 2.0f * (ax * dx + ay * dy + az * dz);
+                float const qc = ax * ax + ay * ay + az * az - radiusSq;
+                float exitT = 1.0f;
+                if (qa > 0.0f)
+                {
+                    float const disc = qb * qb - 4.0f * qa * qc;
+                    if (disc >= 0.0f)
+                    {
+                        float const t = (-qb + std::sqrt(disc)) / (2.0f * qa); // the outward crossing
+                        exitT = t >= 0.0f && t <= 1.0f ? t : 1.0f;
+                    }
+                }
+                return total + seg * exitT;
+            }
+            total += seg;
+            prev = cur;
+        }
+        return -1.0f;
+    }
+
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
     // measure and the core's for the mine's events), so a landing of a step-out (from
     // this mine or another hazard) never lands in another mine's ring.
