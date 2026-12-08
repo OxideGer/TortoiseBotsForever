@@ -75,6 +75,7 @@
 #include "MotionMaster.h"
 #include "Corpse.h"
 #include "host/TbPoolHelpers.h"
+#include "host/TbPetHelpers.h"
 #include "host/pool/TbPoolDb.h"
 #include "host/pool/TbPoolDayRhythm.h"
 #include "ObjectAccessor.h"
@@ -2608,7 +2609,13 @@ void BotMgr::Update(uint32 diff)
     _alwaysOrder.reserve(_bots.size());
     _turnOrder.reserve(_bots.size());
     for (auto const& [guid, bot] : _bots)
+    {
+        // The core's login pet resummon is the one pet load the module does not choose and the core does not gate
+        // on combat; keep it out of a tick the bot can die in (host/TbPetHelpers.h, DeferPetResummonInDanger).
+        if (Player* me = bot.session ? bot.session->GetPlayer() : nullptr)
+            tbhost::pet::DeferPetResummonInDanger(me);
         (Budgetable(bot) ? _turnOrder : _alwaysOrder).push_back(guid);
+    }
 
     for (ObjectGuid const& guid : _alwaysOrder)
         if (auto it = _bots.find(guid); it != _bots.end())
