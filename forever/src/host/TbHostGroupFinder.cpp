@@ -518,18 +518,15 @@ public:
                 " players); only five-player dungeons are filled");
             return;
         }
-        // Every recognized five-player activity the listing names, among the ones the player is still inside the carry-XP
-        // line for: the fill must fit the lowest of their floors, and a dungeon the player is already past has no kill XP to
-        // keep, so it must not switch the cap off for the others. No such floor reads 0 (any level).
-        std::uint32_t xpMobLevel = 0;
+        // Every recognized five-player activity the listing names: the fill caps its crew at the lowest of their floors
+        // that the player is still inside the carry-XP line for, recomputed while the listing runs (#1079).
+        std::vector<std::uint32_t> xpFloors;
         for (uint32 id : activities)
             if (Activity const* other = FindListedActivity(id))
-                if (other->kind == ActivityKind::Dungeon && other->size == 5 &&
-                    lfgfill::CarryXpSpreadOk(player->GetLevel(), other->minLevel))
-                    xpMobLevel = xpMobLevel ? std::min(xpMobLevel, std::uint32_t(other->minLevel))
-                                            : std::uint32_t(other->minLevel);
+                if (other->kind == ActivityKind::Dungeon && other->size == 5)
+                    xpFloors.push_back(std::uint32_t(other->minLevel));
         lfg::ListingFill const started = lfg::StartListingFill(player, activity->id, activity->name, RoleOfPlayer(player),
-            activity->size, xpMobLevel);
+            activity->size, xpFloors);
         if (!started.ok)
             LogLine("listing by " + player->GetName() + " was not filled: " + started.code + " (" + started.detail + ")");
     }

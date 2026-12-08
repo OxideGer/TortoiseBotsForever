@@ -43,9 +43,10 @@ void RegisterScripts();
 bool CarryXpBlockOn();
 
 // A Group Finder listing a player posted: arm the fill timer for that player's group. `activity` is the client's plain
-// activity id (the table lives in host/TbGroupFinderPure.h); `role` is the player's own role. `xpMobLevel` is the lowest
-// floor among every five-player activity the listing names (0 = unknown): the fill keeps its bots within 12 levels of
-// it while Classic.DungeonCarryXpBlock is on. The timer starts at zero, so real players who apply before it runs out are
+// activity id (the table lives in host/TbGroupFinderPure.h); `role` is the player's own role. `xpFloors` holds every
+// five-player floor the listing names: the fill keeps its bots within 12 levels of the lowest of those the player is
+// still inside the line for, and recomputes that as the listing runs (a level-up or a re-post updates it while
+// Classic.DungeonCarryXpBlock is on). The timer starts at zero, so real players who apply before it runs out are
 // in the group first.
 struct ListingFill
 {
@@ -57,7 +58,7 @@ struct ListingFill
 };
 
 ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string const& dungeonName, std::uint8_t role,
-    std::uint8_t size, std::uint32_t xpMobLevel);
+    std::uint8_t size, std::vector<std::uint32_t> const& xpFloors);
 
 // The listing came down: stop the timer. Bots already grouped stay with the player; the entry keeps watching them so
 // they are released when the player leaves the party or the world.

@@ -11,6 +11,7 @@
 // (BotMgr::BindMaster clears free, TbBotMgr.cpp:493-506).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -269,6 +270,19 @@ inline bool CarryXpSpreadOk(std::uint32_t memberLevel, std::uint32_t mobLevel)
 inline std::uint32_t CarryXpCap(std::uint32_t playerLevel, std::uint32_t mobLevel)
 {
     return CarryXpSpreadOk(playerLevel, mobLevel) ? mobLevel : 0;
+}
+
+// The floor a listing's crew must fit, recomputed against the player's current level: the lowest advertised floor the
+// player is still inside the line for. A listed dungeon the player has already outgrown has no kill XP to keep and must
+// not switch the cap off for the others; none in line reads 0 (any level). The listing carries every advertised five-player
+// floor, so a level-up drops only the floors it has outgrown.
+inline std::uint32_t EffectiveXpFloor(std::uint32_t playerLevel, std::vector<std::uint32_t> const& floors)
+{
+    std::uint32_t cap = 0;
+    for (std::uint32_t floor : floors)
+        if (floor && CarryXpSpreadOk(playerLevel, floor))
+            cap = cap ? std::min(cap, floor) : floor;
+    return cap;
 }
 
 // The best candidate for one slot: a bot whose own spec covers the role first, then the smallest level gap to the

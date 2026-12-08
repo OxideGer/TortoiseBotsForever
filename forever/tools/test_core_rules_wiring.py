@@ -15,6 +15,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PURE = ROOT / "forever/src/host/TbCoreRulesPure.h"
+PURE_LFG = ROOT / "forever/src/host/TbLfgFillPure.h"
 GF_PURE = ROOT / "forever/src/host/TbGroupFinderPure.h"
 SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
 HOOKS = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
@@ -74,20 +75,22 @@ class Wiring(unittest.TestCase):
         self.assertIn("XpMobLevel(entry, player)", fill[call:fill.index(";", call)])
         helper = fill.index("std::uint32_t XpMobLevel(Entry const& entry")
         body = fill[helper:fill.index("\n}\n", helper)]
-        self.assertIn("entry.xpMobLevel", body)
+        self.assertIn("entry.xpFloors", body)
+        self.assertIn("EffectiveXpFloor(player->GetLevel(), entry.xpFloors)", body,
+                      "a live listing's cap is recomputed against the player's current level")
         self.assertIn("LowestDungeonFloor", body)
         self.assertIn("CarryXpBlockOn", body)
         self.assertIn('GetBoolDefault("Classic.DungeonCarryXpBlock"', fill)
+        self.assertIn("inline std::uint32_t EffectiveXpFloor", read(PURE_LFG))
         hook_body = hooks[hooks.index("OnGroupFinderListing"):hooks.index("OnGroupFinderSearch")]
         self.assertIn("FindListedActivity(id)", hook_body)
-        self.assertIn("std::min(xpMobLevel", hook_body)
-        self.assertIn("lfgfill::CarryXpSpreadOk(player->GetLevel(), other->minLevel)", hook_body,
-                      "a listed dungeon the player is already past must not switch the cap off for the others")
-        self.assertIn("activity->size, xpMobLevel", hook_body)
+        self.assertIn("xpFloors.push_back(std::uint32_t(other->minLevel))", hook_body,
+                      "the fill needs every advertised floor, not one: a level-up drops only the floors outgrown")
+        self.assertIn("activity->size, xpFloors", hook_body)
         self.assertIn("lfg::CarryXpBlockOn()", hooks)
         start = fill.index("ListingFill StartListingFill")
         repost = fill[fill.index("if (entry.listing)", start):fill.index("already-listed", start)]
-        self.assertIn("entry.xpMobLevel = xpMobLevel", repost)
+        self.assertIn("entry.xpFloors = xpFloors", repost)
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))

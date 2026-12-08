@@ -184,6 +184,16 @@ int main()
         CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 60, 469, false, 17).index == 0);
     }
 
+    // ---- a listing's floor is recomputed against the player's current level, so a level-up drops only the floors outgrown ----
+    {
+        CHECK(lfg::EffectiveXpFloor(29, { 17, 24 }) == 17);   // Deadmines and Gnomeregan: both in line
+        CHECK(lfg::EffectiveXpFloor(30, { 17, 24 }) == 24);   // Deadmines is outgrown; Gnomeregan still counts
+        CHECK(lfg::EffectiveXpFloor(60, { 17, 24 }) == 0);    // both outgrown: any level
+        CHECK(lfg::EffectiveXpFloor(35, { 13, 42 }) == 42);   // Ragefire is past the line, Uldaman is not
+        CHECK(lfg::EffectiveXpFloor(35, {}) == 0);            // nothing advertised: no cap
+        CHECK(lfg::EffectiveXpFloor(30, { 0, 18 }) == 18);    // an unknown floor adds no cap
+    }
+
     // ---- release and completion ----
     {
         lfg::PlayerFacts player;

@@ -60,7 +60,7 @@ struct Entry
     std::string playerName;
     std::uint32_t dungeon = 0;       // the LFG dungeon id, or the Group Finder activity id
     std::string dungeonName;
-    std::uint32_t xpMobLevel = 0;    // a listing's lowest advertised floor (#1079); 0 = unknown
+    std::vector<std::uint32_t> xpFloors;   // a listing's advertised five-player floors (#1079); empty = unknown
     std::uint8_t role = 0;
     std::uint8_t size = 5;
     bool listing = false;            // the entry came from a Group Finder listing
@@ -311,17 +311,18 @@ void DropLostClaims(Entry& entry, Player* player)
     }
 }
 
-// The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries the lowest
-// floor among every five-player activity it names (the hook resolves them); a manual `.bot lfg join` stores the client's
-// LFG dungeon id, whose map names the five-player rows. A raid, a map with no five-player row, or a server with the rule
-// off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own level. PickCandidate drops
-// the cap when the waiting player is already past the line (`CarryXpCap`): then the party has no kill XP to keep.
+// The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries every
+// five-player floor it advertises (the hook resolves them) and the cap is the lowest of those the waiting player is still
+// inside the carry-XP line for (`EffectiveXpFloor`), so a level-up or a listing naming several dungeons never drops a floor
+// that still matters; a manual `.bot lfg join` stores the client's LFG dungeon id, whose map names the five-player rows.
+// A raid, a map with no five-player row, or a server with the rule off reads 0: no cap. Only an entry that resolves to
+// neither falls back to the player's own level.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
     if (!CarryXpBlockOn())
         return 0;
     if (entry.listing)
-        return entry.xpMobLevel;
+        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), entry.xpFloors) : 0;
     if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
         return groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID));
     return player ? player->GetLevel() : 0;
@@ -552,7 +553,7 @@ lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool cla
 }
 
 ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string const& dungeonName, std::uint8_t role,
-    std::uint8_t size, std::uint32_t xpMobLevel)
+    std::uint8_t size, std::vector<std::uint32_t> const& xpFloors)
 {
     ListingFill result;
     if (!EnsureConfigured())
@@ -619,7 +620,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
             // floor, so a switch to a lower-level dungeon cannot leave the old floor in place (#1079).
             entry.dungeon = activity;
             entry.dungeonName = dungeonName;
-            entry.xpMobLevel = xpMobLevel;
+            entry.xpFloors = xpFloors;
             entry.role = role;
             entry.size = 5;
             result.code = "already-listed";
@@ -629,7 +630,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
         // A manual `.bot lfg` entry becomes the listing's fill: the bots already grouped stay.
         entry.dungeon = activity;
         entry.dungeonName = dungeonName;
-        entry.xpMobLevel = xpMobLevel;
+        entry.xpFloors = xpFloors;
         entry.role = role;
         entry.size = 5;
         entry.listing = true;
@@ -651,7 +652,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
     entry.playerName = player->GetName();
     entry.dungeon = activity;
     entry.dungeonName = dungeonName;
-    entry.xpMobLevel = xpMobLevel;
+    entry.xpFloors = xpFloors;
     entry.role = role;
     entry.size = 5;
     entry.listing = true;
