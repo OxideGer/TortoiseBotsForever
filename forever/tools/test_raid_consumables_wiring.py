@@ -149,7 +149,7 @@ def check_weapon_slot_is_the_tables_own_enchant(src):
 
 
 def check_weapon_family_gates_both_modes(src):
-    bag = func(src[HOST], "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)")
+    bag = func(src[HOST], "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem)")
     assert "ai::raidcons::BagRow(role, category, bot->GetLevel()" in bag
     assert "MainHandFacts(equipped)" in bag
     apply = func(src[HOST], "bool ApplyFree(Player* bot, ai::raidcons::Category category)")

@@ -62,7 +62,11 @@ bool RaidConsumableAction::Pick()
     {
         // The host also picks the target: a weapon row's item is used ON the main hand (and only when the row fits it), so
         // the cast can never run with no item target while the category stays due.
-        ai::raidcons::BagUse const use = tbhost::raidcons::BagUseFor(bot, category);
+        ai::raidcons::BagUse use = tbhost::raidcons::BagUseFor(bot, category);
+        // The first food the bags offer can sit on its refusal cooldown while another table food is usable (a levelling bot
+        // may carry two): ask again without it instead of leaving the category alone for the whole 30 seconds.
+        if (use.item && !RetryReady(category, use.item))
+            use = tbhost::raidcons::BagUseFor(bot, category, use.item);
         if (!use.item || !RetryReady(category, use.item))
             continue;
         selectedItem = use.item;

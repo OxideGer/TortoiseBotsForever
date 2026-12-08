@@ -76,8 +76,10 @@ bool RoleOf(Player* bot, ai::raidcons::Role& role);
 
 // Mode 1: the item of that category already in the bot's bags (0 when none), by the table's order, and the equipped item
 // its use goes on: a weapon row's item is used ON the main hand, whose weapon must be of the family the row names (an unfit
-// weapon answers no item, so nothing is cast at nothing); every other category answers no target. Never creates an item.
-ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category);
+// weapon answers no item, so nothing is cast at nothing); every other category answers no target. `avoidItem` is left out
+// of the search (0 = none): the caller's next pick after a refused item, so a food the game refused does not block another
+// table food the bags also hold. Never creates an item.
+ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem = 0);
 
 // Mode 2: a triggered cast of one checked index row's spell, chosen for the bot's own role and the category asked for (a
 // weapon row casts on the main-hand item, and only when that weapon is of the family the row names; on the open-world

@@ -41,11 +41,11 @@ inline std::vector<int> DueCategories(Player* bot)
     return due;
 }
 
-inline ai::raidcons::BagUse BagUseFor(Player* bot, int category)
+inline ai::raidcons::BagUse BagUseFor(Player* bot, int category, std::uint32_t avoidItem = 0)
 {
     if (!Valid(category))
         return {};
-    return TortoiseBots::raidcons::BagUseFor(bot, static_cast<ai::raidcons::Category>(category));
+    return TortoiseBots::raidcons::BagUseFor(bot, static_cast<ai::raidcons::Category>(category), avoidItem);
 }
 
 inline bool ApplyFree(Player* bot, int category)

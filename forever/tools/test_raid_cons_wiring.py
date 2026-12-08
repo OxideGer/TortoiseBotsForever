@@ -169,7 +169,7 @@ def check_weapon_item_uses_the_main_hand_target(src):
     assert "if (category == Category::Weapon && !WeaponRowFits(row.weapon, mainHand))" in row_rule
 
     host = code_only(src[HOST])
-    body = func(host, "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)")
+    body = func(host, "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem)")
     # The weapon row's target is the equipped main hand, chosen through the same row rule as the free cast.
     assert "ai::raidcons::BagUseTargetOf(category)" in body
     assert "ai::raidcons::BagRow(role, category, bot->GetLevel()" in body
@@ -178,7 +178,7 @@ def check_weapon_item_uses_the_main_hand_target(src):
     assert "return use;" in body
 
     compat = code_only(src[COMPAT_F])
-    assert "inline ai::raidcons::BagUse RaidConsBagUseForCompat(Player* bot, int category)" in compat
+    assert "inline ai::raidcons::BagUse RaidConsBagUseForCompat(Player* bot, int category, std::uint32_t avoidItem = 0)" in compat
     assert "TortoiseBots::raidcons::BagUseFor(" in compat
 
     action = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Execute(Event& event)")
@@ -202,7 +202,7 @@ def check_refused_use_waits_on_one_cooldown(src):
     assert "ai::raidcons::kRefusedUseRetryKey" in action
     pick = func(action, "bool RaidConsumableAction::Pick()")
     assert "RetryReady(category, 0)" in pick, "a free mode category waits on its own cooldown"
-    assert "RetryReady(category, use.item)" in pick, "an item mode row waits on its item's cooldown"
+    assert "if (!use.item || !RetryReady(category, use.item))" in pick, "an item mode row waits on its item's cooldown"
     execute = func(action, "bool RaidConsumableAction::Execute(Event& event)")
     assert "RetryRefused(category, 0)" in execute, "a refused free cast must start its category's cooldown"
     assert "RetryRefused(selectedCategory, selectedItem)" in execute, "a refused item use must start its item's cooldown"
@@ -270,9 +270,15 @@ def check_group_gate(src):
 
 
 def check_owned_items_only(src):
-    body = func(code_only(src[HOST]), "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)")
+    body = func(code_only(src[HOST]), "ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem)")
     assert "bot->GetItemCount(item, false) != 0" in body
     assert "ai::raidcons::BagRow(role, category, bot->GetLevel()" in body
+    # A refused food must not block another table food the bags hold (#1074): the avoided item is left out of the search,
+    # and the action asks again without the item it just found unusable.
+    assert "item != avoidItem && bot->GetItemCount(item, false) != 0" in body
+    pick = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Pick()")
+    assert "if (use.item && !RetryReady(category, use.item))" in pick
+    assert "use = tbhost::raidcons::BagUseFor(bot, category, use.item);" in pick
 
 
 def check_compat_twin_is_inert(src):

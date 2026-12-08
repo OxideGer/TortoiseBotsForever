@@ -423,7 +423,7 @@ bool RoleOf(Player* bot, ai::raidcons::Role& role)
 #endif
 }
 
-ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
+ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem)
 {
     ai::raidcons::BagUse use;
     if (!Enabled() || !bot)
@@ -440,7 +440,7 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
             indexViews.data(), indexViews.size());
     bool const weaponUse = ai::raidcons::BagUseTargetOf(category) == ai::raidcons::BagUseTarget::EquippedWeapon;
     Item* const equipped = weaponUse ? MainHandItem(bot) : nullptr;
-    auto held = [bot](std::uint32_t item) { return bot->GetItemCount(item, false) != 0; };
+    auto held = [bot, avoidItem](std::uint32_t item) { return item != avoidItem && bot->GetItemCount(item, false) != 0; };
     auto bagRow = [&](Role role)
     {
         return ai::raidcons::BagRow(role, category, bot->GetLevel(), MainHandFacts(equipped),
