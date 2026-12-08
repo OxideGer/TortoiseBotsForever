@@ -2084,6 +2084,187 @@ def test_blackfathom_swim_rows():
     return problems
 
 
+# TBF #941: leg 8 pull group 0 (3 Blood Drinkers 5649, a Witch Doctor 5650 and a Shadowhunter 7246) wiped the party in the live runs.
+ZF_LEG8_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql')
+ZF_REST_FULL = 1048576         # kPlanFlagRestFull (ai/playerbot/DungeonPlanPolicy.h): a rest row to 95 % health and mana
+ZF_PACK0_STAND_YD = (20.0, 22.0)   # the stand's distance to the nearest unit of its own pack: inside a 30 yd opener's reach less the run's 5 yd margin and a walk's 3 yd arrival tolerance (25 - 3)
+ZF_REST_PACK0_YD = 25.0        # the rest's distance to the nearest unit of the pack: out of its reach
+ZF_SPAWNS = os.path.join(ROOT, 'data', 'plans', 'spawns-map209.tsv')
+ZF_NEXT_PACK_YD = 40.0         # ... and its distance to every unit of the packs after it and to the boss (old stand: 26 yd)
+
+
+def zf_base_rows():
+    """The zulfarrak plan file's step rows (by (leg, seq)) and unit rows."""
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak.sql'))):
+        table = read_plan(path)
+        base = ({(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]},
+                [dict(u) for u in table['ai_dungeon_step_unit'][1]])
+    return base
+
+
+def zf_rows_after_migrations():
+    """The zulfarrak step and unit rows after the plan file and every zulfarrak fix migration, in name order."""
+    rows, units = zf_base_rows()
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_zulfarrak_*.sql'))):
+        rows, units = zf_apply_fix(rows, units, open(path, encoding='utf-8').read())
+    return rows, units
+
+
+def test_zulfarrak_leg8_pull_group0():
+    """TBF #941: the pack of 3 Blood Drinkers, a Witch Doctor and a Shadowhunter at leg 8 pull group 0 is pulled from a stand
+    inside the run's approach range of it but out of reach of the next pack and the Velratha room, after a rest to the full
+    lines, with the plan's pull and unit rows kept and no 60 yd hop; the migration changes only leg 8 and writes the same
+    rows when it runs twice."""
+    problems = []
+    rows, units = zf_rows_after_migrations()
+    base_rows, base_units = zf_base_rows()
+    ordered = sorted(rows.items())
+    leg8 = [(k[1], v) for k, v in ordered if k[0] == 8]
+    if [k for k, _ in leg8] != list(range(len(leg8))):
+        problems.append(f'leg 8 seqs are not 0..{len(leg8) - 1}')
+    pulls = {str(r['comment']): q for q, r in leg8 if r['kind'] == 'pull'}
+    if 'pull group 0' not in pulls:
+        return problems + ['leg 8 has no pull group 0']
+    q0 = pulls['pull group 0']
+    pull0 = rows[(8, q0)]
+    # The step number of the pull (the scarab's stand, pull and the move back before the rest moved it from 91 to 94).
+    if [k for k, _ in ordered].index((8, q0)) != 94:
+        problems.append(f"pull group 0 is step {[k for k, _ in ordered].index((8, q0))}, not 94")
+    pack = [u for u in units if int(u['leg']) == 8 and int(u['seq']) == q0]
+    if sorted(int(u['entry']) for u in pack) != [5649, 5649, 5649, 5650, 7246] or str(pull0['entries']) != '5649,5650,7246':
+        problems.append('pull group 0 no longer pulls its 5 units (3 x 5649, 5650, 7246)')
+    # The row right before the pull stays a move (the stand: the run's stand discipline reads the move before a pull, a rest
+    # there would switch it off); the full-flag rest (the party came from a fight at 36 % health and rested 30 s before the
+    # first wipe) is the row before that stand, on the route point before it.
+    stand = rows.get((8, q0 - 1))
+    rest = rows.get((8, q0 - 2))
+    if stand is None or stand['kind'] != 'move':
+        problems.append(f"the row right before pull group 0 is not the stand move: {None if stand is None else stand['kind']}")
+        stand = None
+    if rest is None or rest['kind'] != 'rest' or int(rest['flags']) != ZF_REST_FULL:
+        problems.append(f"the row before the stand is not a rest to the full lines (flag {ZF_REST_FULL}): "
+                        f"{None if rest is None else (rest['kind'], rest['flags'])}")
+    elif stand is not None:
+        prev_move = next((rows[(8, q)] for q in range(q0 - 3, -1, -1) if rows[(8, q)]['kind'] == 'move'), None)
+        if prev_move is None or math.dist(zf_xyz(prev_move), zf_xyz(rest)) > 1.0:
+            problems.append('the rest is not at the route point before the stand')
+        elif math.dist(zf_xyz(stand), zf_xyz(rest)) > 20.0:
+            problems.append('the rest is more than 20 yd from the stand')
+        else:
+            near_rest = min(math.dist(zf_xyz(rest)[:2], (float(u['x']), float(u['y']))) for u in pack)
+            if near_rest < ZF_REST_PACK0_YD:
+                problems.append(f'the rest is {near_rest:.1f} yd from the nearest unit of its pack (want {ZF_REST_PACK0_YD:.0f}+)')
+    if stand is not None:
+        near = min(math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y']))) for u in pack)
+        if not ZF_PACK0_STAND_YD[0] <= near <= ZF_PACK0_STAND_YD[1]:
+            problems.append(f'the stand is {near:.1f} yd from the nearest unit of its pack (want '
+                            f'{ZF_PACK0_STAND_YD[0]:.0f}-{ZF_PACK0_STAND_YD[1]:.0f})')
+        for u in units:
+            if (int(u['leg']), int(u['seq'])) > (8, q0):
+                d = math.dist(zf_xyz(stand)[:2], (float(u['x']), float(u['y'])))
+                if d < ZF_NEXT_PACK_YD:
+                    problems.append(f"the stand is {d:.1f} yd from unit {u['entry']} of leg {u['leg']} seq {u['seq']} "
+                                    f"(want {ZF_NEXT_PACK_YD:.0f}+)")
+        boss = next(r for _, r in leg8 if r['kind'] == 'boss')
+        d = math.dist(zf_xyz(stand)[:2], zf_xyz(boss)[:2])
+        if d < ZF_NEXT_PACK_YD:
+            problems.append(f'the stand is {d:.1f} yd from the Velratha room (want {ZF_NEXT_PACK_YD:.0f}+)')
+    # The scarab 7269 (spawn 20081600, hostile, random movement) wanders within 11 yd of the stand: a pull row owns it, before the rest.
+    scarab = next(((q, r) for q, r in leg8 if r['kind'] == 'pull' and str(r['entries']) == '7269'), None)
+    if scarab is None or scarab[0] >= q0 - 2:
+        problems.append('no pull of the scarab 7269 before the rest and the stand of pull group 0')
+    elif not any(int(u['leg']) == 8 and int(u['seq']) == scarab[0] and int(u['entry']) == 7269 for u in units):
+        problems.append('the scarab pull has no unit row')
+    else:
+        # The scarab's own stand is the move right before its pull, inside a 30 yd opener's 25 yd with its 5 yd wander and a walk's
+        # 3 yd arrival to spare; the party walks BACK to the rest point (a move at the rest's coordinates right before the rest), so it
+        # rests where the plan put the rest whatever the pull did with its position; the scarab is pulled before the rest.
+        sstand = rows.get((8, scarab[0] - 1))
+        spawn = next(u for u in units if int(u['leg']) == 8 and int(u['seq']) == scarab[0] and int(u['entry']) == 7269)
+        if sstand is None or sstand['kind'] != 'move':
+            problems.append("the row right before the scarab's pull is not its stand move")
+        elif math.dist(zf_xyz(sstand)[:2], (float(spawn['x']), float(spawn['y']))) > 25.0 - 5.0 - 3.0:
+            problems.append("the scarab's stand is more than 17 yd from its spawn (25 yd less its wander and a walk's arrival)")
+        back = rows.get((8, q0 - 3))
+        if rest is None or back is None or back['kind'] != 'move' or math.dist(zf_xyz(back), zf_xyz(rest)) > 1.0 or q0 - 3 <= scarab[0]:
+            problems.append('no move back to the rest point after the scarab pull and right before the rest')
+    # Pull group 1 has its own authored stand (the move right before it) inside a 30 yd opener's reach of every unit of its pack.
+    q1 = pulls.get('pull group 1')
+    if q1 is None:
+        problems.append('leg 8 has no pull group 1')
+    else:
+        stand1 = rows.get((8, q1 - 1))
+        pack1 = [u for u in units if int(u['leg']) == 8 and int(u['seq']) == q1 and u['role'] == 'pack']
+        if not any(int(u['leg']) == 8 and int(u['seq']) == q1 and u['role'] == 'patrol' and int(u['entry']) == 5650 for u in units) \
+                or '5650' not in str(rows[(8, q1)]['entries']).split(','):
+            problems.append('pull group 1 does not own the patrolling Witch Doctor 5650 (spawn 20081598, 1631.85 1158.54)')
+        if stand1 is None or stand1['kind'] != 'move':
+            problems.append('the row right before pull group 1 is not its stand move')
+        else:
+            for u in pack1:
+                d = math.dist(zf_xyz(stand1)[:2], (float(u['x']), float(u['y'])))
+                if not ZF_PACK0_STAND_YD[0] <= d <= ZF_PACK0_STAND_YD[1]:
+                    problems.append(f"pull group 1's stand is {d:.1f} yd from its unit {u['entry']} at {u['x']} {u['y']} "
+                                    f"(want {ZF_PACK0_STAND_YD[0]:.0f}-{ZF_PACK0_STAND_YD[1]:.0f})")
+    # No spawn the plan has not yet taken up (a unit row of a step at or before the one that stands there: a later step's pack is
+    # alive when the stand fights) may stand within the joiner reach (16.5 yd) plus its wander (5 yd for a random mover) of the rest,
+    # the stand of pull group 0 or the stand of pull group 1, patrollers included (their loop passes the pack): the scarab 7269 was
+    # 11.1 yd from the first stand and the Witch Doctor 5650 patrolling past group 1 was 13.6 yd from the second and owned only by
+    # leg 9's first pull.
+    if stand is not None and q1 is not None and os.path.exists(ZF_SPAWNS):
+        spawns = []
+        for line in open(ZF_SPAWNS, encoding='utf-8'):
+            if line.startswith('#') or not line.strip():
+                continue
+            f_ = line.rstrip('\n').split('\t')
+            spawns.append((f_[0], int(f_[1]), float(f_[2]), float(f_[3]), int(f_[5])))
+        for name, at, pt in (('the rest', q0 - 2, rest), ('the stand of pull group 0', q0 - 1, stand),
+                             ('the stand of pull group 1', q1 - 1, rows.get((8, q1 - 1)))):
+            if pt is None:
+                continue
+            taken = [u for u in units if (int(u['leg']), int(u['seq'])) <= (8, at + 1)]
+            for g, e, sx, sy, mv in spawns:
+                reach = 16.5 + (5.0 if mv == 1 else 0.0)
+                d = math.dist(zf_xyz(pt)[:2], (sx, sy))
+                if d <= reach and not any(int(u['entry']) == e and abs(float(u['x']) - sx) < 0.02 and abs(float(u['y']) - sy) < 0.02
+                                           for u in taken):
+                    problems.append(f'spawn {g} (entry {e}, movement {mv}) is taken up by no step up to the pull of {name} and is '
+                                    f'{d:.1f} yd from it (joiner reach {reach:.1f})')
+    # No hop over the loader's 60 yd between moves into leg 8 (a rest row is no move).
+    moves = [(k, zf_xyz(r)) for k, r in ordered if r['kind'] in ('move', 'move_direct')]
+    for (ka, a), (kb, b) in zip(moves, moves[1:]):
+        if kb[0] == 8 and math.dist(a, b) > ZF_LONG_HOP_YD:
+            problems.append(f'leg 8 seq {kb[1]} is {math.dist(a, b):.0f} yd from the move before it {ka}')
+
+    # Nothing else of leg 8 changed: the same pulls with the same unit rows, the same first route points and boss.
+    def pull_units(r, us, comment):
+        step = next(((k[0], k[1]) for k, v in r.items() if k[0] == 8 and v['kind'] == 'pull' and str(v['comment']) == comment), None)
+        return sorted((u['entry'], u['x'], u['y'], u['z'], u['role']) for u in us
+                      if step and (int(u['leg']), int(u['seq'])) == step and (comment != 'pull group 1' or u['role'] == 'pack'))
+    for comment in ('pull group 0', 'pull group 1', 'pull group 2'):
+        if pull_units(rows, units, comment) != pull_units(base_rows, base_units, comment):
+            problems.append(f'leg 8 {comment} changed its unit rows')
+
+    def route(r):
+        # pull group 1 also names the patrolling 5650 now (its entries are compared without it); the rest and the scarab pull are new rows
+        return [(v['kind'], v['x'], v['y'], v['z'], '5649' if str(v['comment']) == 'pull group 1' else v['entries'])
+                for k, v in sorted(r.items()) if k[0] == 8 and v['kind'] != 'rest' and str(v['entries']) != '7269']
+    if route(rows)[:4] != route(base_rows)[:4] or route(rows)[-5:] != route(base_rows)[-5:]:
+        problems.append('leg 8 route points, later pulls or boss changed')
+    # The migration: leg 8 only, idempotent.
+    if os.path.exists(ZF_LEG8_FIX):
+        text = open(ZF_LEG8_FIX, encoding='utf-8').read()
+        for m in re.finditer(r"(?:DELETE FROM|UPDATE) `(ai_dungeon_\w+)`[^;]*?`leg` = (\d+)", text):
+            if m.group(2) != '8':
+                problems.append(f'the migration touches {m.group(1)} of leg {m.group(2)}')
+        if re.search(r"(DELETE FROM|UPDATE) `ai_dungeon_(plan|leg)`", text):
+            problems.append('the migration touches the plan or leg rows')
+        again_rows, again_units = zf_apply_fix(rows, units, text)
+        if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+            problems.append('the leg 8 migration is not idempotent')
+    return problems
+
+
 # TBF #975: the swim route to Old Serra'kis (the survey bfd-diag-300c): the boss stands in 18.8 yd of water and is reached by an
 # open-water route that starts in the mid pool and runs west around the rock bands; the migration puts its points before the boss row.
 BFD_ROUTE_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_08_00_tortoisebots_plan_blackfathom_deeps_serrakis_swim_route.sql')
@@ -2496,6 +2677,11 @@ def main():
     bad += bool(problems)
     problems = test_plan_migration_strings_fit_their_columns()
     print('plan migration strings fit their columns:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_leg8_pull_group0()
+    print('zulfarrak leg 8 pull group 0:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

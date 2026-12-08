@@ -282,6 +282,21 @@ pinned by `test_zulfarrak_leg9_and_chest_fix` in `forever/tools/test_plan_rows_f
 summoned in this world until ForeverCore has the Mallet. Still open: ten other plan moves more than 60 yd from the move
 before them (loader warning).
 
+**Zul'Farrak: leg 8 pull group 0 (2026-12-06, TBF #941).** The pack at 1636-1644 1105-1110 is 3 Sandfury Blood Drinkers (5649,
+Blood Leech, a 10 yd drain), a Witch Doctor (5650) and a Shadowhunter (7246). In the first full run the party came off the
+Witch Doctor camp at 36 % health, rested about 30 s and pulled it 2 s after reaching the stand with no rest of its own: five
+deaths (three Blood Drinkers and two Skeletons of Zum'rah from Velratha's room) and a wipe at step 91; the second try rested to
+the ordinary lines first and cleared it (kills 2, party minimum 61 %). The stand (1633.6 1130.7) was 21 yd from the pack,
+26 yd from pull group 1's Blood Drinker and 35 yd from Velratha's room, so the fight ran on into the next pack. The 12-06 zf-2 run that "looped" at this step started by teleport at step 85 with legs 0-7 uncleared, so
+every walk-back from the entrance pulled the packs of those legs: it is not a plan result. The ids: 5648 is the Sandfury
+Shadowcaster, 5649 the Blood Drinker, 5650 the Witch Doctor. Fixed by `2026_12_06_01_tortoisebots_plan_zulfarrak_leg8_pull.sql`:
+the pack is pulled from a stand 1614.5 1108.5 on the walk to the old stand (21.8 yd from the nearest unit: inside a 30 yd opener's reach less the run's 5 yd margin with 3.2 yd to spare for a walk's 3 yd arrival tolerance, so stand discipline does not search a closer stand; 55 yd from the next pack, 64 yd from Velratha's room; the walk to it from the route point before is complete on the server's navmesh query and the point is 0.08 yd off the mesh), after a
+`rest` row with the full flag (1048576) on the route point before it (1599.2 1097.067, 38 yd from the pack; the stand stays the move right before the pull, so the stand discipline still finds it); a full rest that runs out its 60 s under the ordinary end lines pauses the run (`DungeonRunPolicy.h`, tested in `test_dungeon_run_policy.cpp`); the scarab 7269 (spawn 20081600 at 1609.93 1119.82, random movement, 5 yd wander, hostile: the zf-13 fight-ends name it) stood 11 yd from that stand with no row owning it, so a pull row for it comes first, from a stand of its own 14.8 yd from its spawn (seq 4 and 5), and the party walks back to the rest point (seq 6) to rest there (seq 7); the Witch Doctor 5650 that patrols past group 1 (spawn 20081598) was owned only by leg 9's first pull and joined group 1's fight, so it is now a `patrol` unit of pull group 1; the old stand was the move right before pull group 1 in the first version of this fix and so became its authored stand, 26 and 36 yd from its Blood Drinkers, out of a 30 yd opener's reach: pull group 1 now has a stand of its own at 1627.5 1145.7 (21.7 yd from both). Rows are: scarab stand 4, scarab pull 5, move back 6, rest 7, stand 8, pull group 0 seq 9 (step 94), pull group 1's stand 10, pull group 1 seq 11, pull group 2 seq 14, the boss seq 15; pinned by
+`test_zulfarrak_leg8_pull_group0` in `forever/tools/test_plan_rows_forever.py`. Not done, on purpose: the run has no line-of-sight
+or range pull (the stand-pull gate needs the tank's shot range, `leadShotYd`, which this build does not read) and a split by
+entry does not split a social pack. The shared patrol lanes stay too: a Soul Eater 7247 walks the whole route and a patroller 8095's lane passes within 7 yd of the stand, and no step owns either, so they can reach the rest at the stand (the old stand had the same lanes). The plan's crowd control lists (`cc_priority` 7246,5648) are unchanged, and the live check
+should say whether the Witch Doctor also needs one.
+
 **Zul'Farrak: third live run (2026-12-06, TBF #953).** The stairs paused twice. Leg 12 seq 11 walked to (1889.094 1244.127 28.903),
 4.73 yd above the stairs' floor at that x and y (z 24.18; the z 28.9 floor is 4.8 yd further up the ramp): `off-mesh`. It is now
 (1888.750 1248.970 28.900), 0.01 yd off the mesh with a complete route in and out. The hold at leg 12 seq 17 read the pyramid
