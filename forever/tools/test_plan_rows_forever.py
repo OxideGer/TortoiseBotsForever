@@ -1784,7 +1784,9 @@ def _writes_plan_steps(text, name):
 
     The plan predicate counts quoted and bare (`` WHERE `plan` = 'x' `` and `WHERE plan = 'x'`). A DELETE or UPDATE whose plan
     predicate cannot be read counts as this plan's: `apply_migration` then raises instead of the overlay skipping a valid
-    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan."""
+    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan.
+    Any other statement writing a step table (REPLACE INTO, a shape the parser does not model) counts as this plan's too, so
+    apply_migration raises instead of the overlay passing stale rows."""
     for stmt in _split_sql_statements(text):
         if not re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
             continue
@@ -1794,6 +1796,10 @@ def _writes_plan_steps(text, name):
         elif re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
             if _statement_plan(stmt) in (None, name):
                 return True
+        elif re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue   # schema and session statements: apply_migration skips them too
+        else:
+            return True
     return False
 
 

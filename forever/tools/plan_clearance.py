@@ -36,10 +36,11 @@ Rules, per row inside `scope`:
     a STAND pull has no exemption: no move may pass within 10 yd of its own units (the stand exists to keep the party away). The first
     point of a `hops` walk is the party's last spot and the last the row; a `move_direct` / `move_hop_exact` walks the straight line
     itself (supplied hops are not its route), so `hops` is ignored there;
-  * stand: the move (`move`, `move_direct`, `move_hop_exact`) right before a stand pull (flag 8192, on a `pull` or a `boss` row) with
-    only `rest` rows between (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from
-    every living unit and lane except the pull's own, and the party stays there for the row's fight;
-  * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
+  * stand: a stand pull (flag 8192, on a `pull` or a `boss` row) takes its stand only from the row IMMEDIATELY before it, and that
+    row must be a plain `move` of the same leg (runtime/DungeonRunPolicy.h StandPullStand): a rest, a `move_direct`, a
+    `move_hop_exact` or any other row between means no stand, and the flagged row runs as a plain pull. The stand point must stay
+    `stand_yd` (25, an error) from every living unit and lane except the pull's own, and the party stays there for the row's fight;
+  * rest: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
     does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
     `join_warn_yd` (25) a WARNING. A living patrol lane counts the same (waive kind `join`, id the path id); a lane is exempt on the
@@ -279,7 +280,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             continue
         matched = {int(u['entry']) for u in units if (int(u['leg']), int(u['seq'])) == q}
         here = (float(r['x']), float(r['y']), float(r['z']))
-        for want in [entry] + [int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))]:
+        for want in dict.fromkeys([entry] + [int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))]):
             if want in matched:
                 continue
             for d, guid in sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid'])
@@ -361,6 +362,18 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                           if all((o := owner.get(s['guid'])) is not None and o <= key for s in lane_members.get(pid, ())))
 
     order = sorted(steps)
+    at = {q: i for i, q in enumerate(order)}
+
+    def stand_of(i):
+        """The stand the live runner takes for row `order[i]` (runtime/DungeonRunPolicy.h StandPullStand): the row immediately before
+        it, when that row is a plain `move` of the same leg and this row is a pull or boss with the stand flag. None otherwise: a
+        rest, a direct or exact hop or any other row between leaves the flagged row running as a plain pull."""
+        q = order[i]
+        r = steps[q]
+        if i == 0 or r['kind'] not in ('pull', 'boss') or not int(r['flags']) & STAND_PULL_FLAG:
+            return None
+        prev = order[i - 1]
+        return prev if prev[0] == q[0] and steps[prev]['kind'] == 'move' else None
 
     def next_non_rest(i):
         q = order[i]
@@ -371,18 +384,15 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
 
     def stand_pull(i):
         nxt = next_non_rest(i)
-        if (nxt is not None and steps[nxt]['kind'] in ('pull', 'boss')
-                and int(steps[nxt]['flags']) & STAND_PULL_FLAG):
-            return nxt
-        return None
+        return nxt if nxt is not None and stand_of(at[nxt]) == order[i] else None
 
     def approach_pull(i):
         """The plain pull or boss row that the move `order[i]` leads straight into: only the LAST move into a plain pull or boss
         (rest rows may sit between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally.
         A stand pull has no exemption at all: the stand exists to keep the party away from its units. None otherwise."""
         nxt = next_non_rest(i)
-        if nxt is not None and (steps[nxt]['kind'] in ('pull', 'boss')
-                                and not int(steps[nxt]['flags']) & STAND_PULL_FLAG):
+        if (nxt is not None and steps[nxt]['kind'] in ('pull', 'boss')
+                and stand_of(at[nxt]) != order[i]):
             return nxt
         return None
 
@@ -410,7 +420,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
         elif kind in ('pull', 'boss'):
             own, own_lanes = own_of(q)
-            is_stand = bool(int(r['flags']) & STAND_PULL_FLAG)   # a stand pull is a pull OR a boss row (kPlanFlagStandPull)
+            is_stand = stand_of(i) is not None   # a stand pull is a pull OR a boss row, with a plain move right before it
             if not is_stand and pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,

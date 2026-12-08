@@ -31,8 +31,8 @@ def run(steps, units, spawns=SPAWNS, **kw):
 def plan(pull_first):
     if not pull_first:
         steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('move', 5.0, -5.0), (0, 2): row('move', 40.0, 20.0),
-                 (0, 3): row('rest', 40.0, 20.0, 1048576), (0, 4): row('pull', 100.0, 0.0, 8192)}
-        return steps, [unit(4, 0, 102, 100.0, 0.0)]
+                 (0, 3): row('pull', 100.0, 0.0, 8192)}
+        return steps, [unit(3, 0, 102, 100.0, 0.0)]
     # pack 1 and the patroller are pulled by an earlier row of the plan
     steps = {(0, 0): row('move', 0.0, 60.0), (0, 1): row('pull', 0.0, 0.0), (0, 2): row('pull', 50.0, -30.0),
              (0, 3): row('move', 5.0, -5.0), (0, 4): row('move', 40.0, 20.0), (0, 5): row('rest', 40.0, 20.0, 1048576),
@@ -156,16 +156,16 @@ class Rules(unittest.TestCase):
         near[0]['wander'] = 5.0
         self.assertTrue(run(steps, [], spawns=near, walk_yd=10.0))
 
-    def test_rest_row_is_checked_unless_it_is_a_stand(self):
+    def test_rest_row_is_checked_and_is_never_a_stand(self):
         spawns = self.P0 + [dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7)]
         steps = {(0, 0): row('move', 52.7, 0.0), (0, 1): row('rest', 52.7, 0.0, 1048576)}
         errs = run(steps, [], spawns=spawns)
         self.assertTrue(any('seq 1 rest' in e and 'lane 7' in e and '2.7 yd' in e for e in errs), errs)
-        # the same rest right before a stand pull is the stand (checked once, on its move row)
+        # a rest right before a stand pull does not become the stand: the live runner takes the immediately preceding plain move
         steps[(0, 2)] = row('pull', 200.0, 0.0, 8192)
         errs = run(steps, [unit(2, 0, 104, 200.0, 0.0)], spawns=spawns)
-        self.assertFalse(any('rest' in e for e in errs), errs)
-        self.assertTrue(any('seq 0 stand' in e for e in errs), errs)
+        self.assertTrue(any('seq 1 rest' in e for e in errs), errs)
+        self.assertFalse(any('stand' in e for e in errs), errs)
 
     def test_boss_row_between_is_no_stand(self):
         steps = {(0, 0): row('move', 40.0, 10.0), (0, 1): row('boss', 40.0, 10.0), (0, 2): row('pull', 100.0, 0.0, 8192)}
@@ -451,6 +451,30 @@ class Tbf1061(unittest.TestCase):
         steps3 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580)}
         errs3, _ = PC.clearance(steps3, [unit(0, 0, 8580, 0.0, 0.0)], 0, spawn_data=([near_twin, own_boss], {}))
         self.assertTrue(any('living 8580 5' in e and 'joins the fight' in e for e in errs3), errs3)
+        # a repeated primary entry in `entries` claims no second spawn
+        boss4 = dict(guid=8, entry=8580, x=0.0, y=0.0, z=0.0, move=0, path=0)
+        twin4 = dict(guid=7, entry=8580, x=4.0, y=0.0, z=0.0, move=0, path=0)
+        steps4 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8580')}
+        errs4, _ = PC.clearance(steps4, [], 0, spawn_data=([boss4, twin4], {}))
+        self.assertTrue(any('living 8580 7' in e and 'joins the fight' in e for e in errs4), errs4)
+
+    def test_direct_move_is_not_a_stand(self):
+        # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
+        # boss running as a plain pull, so its walk is checked
+        pack = dict(guid=1, entry=101, x=0.0, y=3.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=0.0, y=20.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 100.0, 100.0), (0, 1): row('move_direct', 0.0, 5.0),
+                 (0, 2): dict(row('boss', 0.0, 20.0, 8192), entry=110)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
+        self.assertFalse(any('stand' in e for e in errs), errs)
+        self.assertTrue(any('seq 2 walk into boss' in e and 'living 101 1' in e for e in errs), errs)
+
+    def test_overlay_rejects_replacing_step_rows(self):
+        # REPLACE INTO would swap the rows the server loads; the overlay must not pass the old ones
+        import test_plan_rows_forever as T
+        text = "REPLACE INTO `ai_dungeon_step` (`plan`, `leg`, `seq`) VALUES ('p', 0, 0);"
+        self.assertTrue(T._writes_plan_steps(text, 'p'))
+        self.assertRaises(ValueError, T.apply_migration, {}, [], text, 'p')
 
     def test_overlay_applies_duplicate_key_updates(self):
         import test_plan_rows_forever as T
