@@ -284,7 +284,7 @@ inline bool MeleePrefersAgility(uint8_t playerClass)
 
 // Whether the spells a class (and spec tab, -1 = unknown) casts are of the school a +damage stat names (the ItemModType 85-89 ids). Frost
 // damage adds nothing to a shadow priest or a fire mage, so a school the spec does not cast is worth 0. Mage: arcane, fire, frost by tab;
-// warlock: shadow, and fire as well for demonology (Immolate) and destruction; priest: shadow; shaman: fire and nature; druid: nature and arcane. With no tab the
+// warlock: shadow and fire (every tree keeps Immolate up); priest: shadow; shaman: fire and nature; druid: nature and arcane. With no tab the
 // class's schools all count; an unknown class (0) has none.
 inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type, int specTab = -1)
 {
@@ -295,9 +295,7 @@ inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type, int specTab = -1
         if (specTab == 1) return type == StatFireDamage;
         if (specTab == 2) return type == StatFrostDamage;
         return type == StatFireDamage || type == StatFrostDamage || type == StatArcaneDamage;
-    case 9: // Warlock
-        if (specTab == 0) return type == StatShadowDamage;                                // affliction
-        if (specTab == 1) return type == StatShadowDamage || type == StatFireDamage;     // demonology: Immolate too
+    case 9: // Warlock: every tree casts shadow bolts and Immolate
         return type == StatShadowDamage || type == StatFireDamage;
     case 5:  return type == StatShadowDamage;
     case 7:  return type == StatFireDamage || type == StatNatureDamage;

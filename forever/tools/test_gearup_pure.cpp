@@ -621,10 +621,11 @@ void TestSchoolBlockAndTank()
         CHECK(g::ScoreItem(frost, g::Role::Caster, 8, -1) > 0 && g::ScoreItem(fire, g::Role::Caster, 8, -1) > 0);
         g::ItemFacts shadow;
         shadow.Add(g::StatShadowDamage, 20);
-        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 0) == 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 0) > 0);   // affliction
-        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 2) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 2) > 0);   // destruction
-        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 1) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 1) > 0);   // demonology: Immolate
-        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 0) == 0);
+        for (int tab = 0; tab < 3; ++tab)   // every warlock tree casts shadow bolts and Immolate
+            CHECK(g::ScoreItem(fire, g::Role::Caster, 9, tab) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, tab) > 0);
+        g::ItemFacts frostOnly;
+        frostOnly.Add(g::StatFrostDamage, 20);
+        CHECK(g::ScoreItem(frostOnly, g::Role::Caster, 9, 0) == 0);
     }
     // Twenty frost damage is worth nothing to a shadow priest and so never beats twelve general spell power.
     {
