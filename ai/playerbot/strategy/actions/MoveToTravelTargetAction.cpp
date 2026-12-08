@@ -933,9 +933,21 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
     if (!onMesh.ClosestCorrectPoint(2.0f, 3.0f, bot->GetInstanceId()))
     {
         WorldPosition hop = botPos;
-        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
+        if (!hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()))
+            return false;
+        // A dock, pier or other off-mesh footing answers the same corrected point every tick. Hopping there
+        // again teleports nowhere and clears the move budget, so the travel target never drops: refuse the
+        // repeat and let the failed moves accumulate (#1152, Rageie at Rut'theran).
+        time_t const now = time(nullptr);
+        if (ai::MeshHopRepeats(lastHopX, lastHopY, lastHopZ, lastHopAt, hop.getX(), hop.getY(), hop.getZ(), now))
+            return false;
+        if (!ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
             bot->TeleportTo(hop.GetMapId(), hop.getX(), hop.getY(), hop.getZ(), bot->GetOrientation()))
         {
+            lastHopX = hop.getX();
+            lastHopY = hop.getY();
+            lastHopZ = hop.getZ();
+            lastHopAt = now;
             sPlayerbotAIConfig.logEvent(ai, "TravelMeshHop", std::to_string((int32)botPos.distance(hop)), "");
             return true;
         }

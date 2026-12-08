@@ -98,6 +98,24 @@ namespace ai
 
     constexpr float kStandPullEdgeMarginYd = 1.0f; // a walk back ends this far inside the edge; past it by this, walk back
 
+    // #1088 r3 (Maraudon orange step 285): the leash gives way to a creature keep-out ring (AiPlayerbot.AvoidCreatureAuras). The
+    // leash holds the party at the stand and walks a member back onto it; when the pulled pack sits on the stand, that point is
+    // inside the ring the member's own keep-out step must leave. The ring wins: a walk whose END point is ringed is refused (the
+    // host's PartyWalkAllowed, one check point for the stand leash and the fight tether), and a ringed hold or walk-to point
+    // releases the member (Free) instead of holding it where the ring pushes it out again. `endPointRinged` is the caller's world
+    // read (PossibleTriggersValue::EndPointRinged); this header only decides. A refused walk is asked again on the caller's own
+    // throttle, so a member is never frozen: with every walk refused it stays Free.
+    inline bool StandPullWalkRefusedByRing(bool avoidAuras, bool endPointRinged)
+    {
+        return avoidAuras && endPointRinged;
+    }
+
+    // The reach verdict with the ring: a ringed Hold/EdgeMove/WalkBack gives way to Free; Free stays Free.
+    inline StandPullReach StandPullRingVerdict(StandPullReach verdict, bool avoidAuras, bool endPointRinged)
+    {
+        return StandPullWalkRefusedByRing(avoidAuras, endPointRinged) ? StandPullReach::Free : verdict;
+    }
+
     // Whether a unit at `target` yd from the stand can be reached from the member's edge point (kStandPullEdgeMarginYd inside
     // the edge, where every leash walk ends): the unit within the reach of that point, not of the edge itself (r5 review: a
     // unit between the two left melee holding 1 yd short of it).

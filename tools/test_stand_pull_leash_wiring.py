@@ -22,7 +22,7 @@ def body(text, start, end="\n}\n"):
 
 class StandPullLeashWiringTest(unittest.TestCase):
     def test_supervise_guards_cast_before_the_walk(self):
-        fn = body(ORDERS, "void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        fn = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         cast = fn.index("bot->IsNonMeleeSpellCast(false, false, true)")
         call = fn.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)")
         move = fn.index("MovePointCompat(")
@@ -30,7 +30,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertLess(call, move)
 
     def test_healer_guard_reads_range_and_sight_of_the_tank(self):
-        fn = body(ORDERS, "void SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        fn = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         heal = fn.index("PlayerbotAI::IsHeal(bot, true)")
         self.assertIn('ai->GetRange("spell")', fn[heal:])
         self.assertIn("IsInLineOfSightCompat(", fn[heal:])
@@ -137,7 +137,7 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(ring, fn.index("return 2;"))
 
     def test_ring_helper_reads_live_hostile_mines_of_the_listed_entries_only(self):
-        fn = body(REACH, "bool StandPullWalkEntersMineRing(", "\n}\n")
+        fn = body(REACH, "bool ai::StandPullWalkEntersMineRing(", "\n}\n")
         self.assertIn("sPlayerbotAIConfig.avoidCreatureAuras", fn)
         self.assertIn("for (ai::ProximityMine const& mine : ai::kProximityMines)", fn)
         self.assertIn("mine.mapId != bot->GetMapId()", fn)
