@@ -78,7 +78,7 @@ void TestAllCombos(bool print)
 {
     BotNamePools pools = BuiltIn();
     Rng rng;
-    uint8_t const races[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    uint8_t const races[] = { 1, 2, 3, 4, 5, 6, 7, 8, 95, 96 };
     uint8_t const classes[] = { 1, 2, 3, 4, 5, 7, 8, 9, 11 };
     char const* const style_names[] = { "rp", "compound", "fun" };
     for (uint32_t style = 0; style < NAME_STYLE_COUNT; ++style)
