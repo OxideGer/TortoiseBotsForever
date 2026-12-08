@@ -173,6 +173,37 @@ int main()
         CHECK(!sp::ParseSpecArg(sp::ClassWarrior, "3", tab));
     }
 
+    // 7. #1029: a role order and a protection-tab spec order settle each other so the last one wins.
+    CHECK(sp::ProtectionTreeTab(sp::ClassWarrior) == 2);
+    CHECK(sp::ProtectionTreeTab(sp::ClassPaladin) == 1);
+    CHECK(sp::ProtectionTreeTab(sp::ClassDruid) == -1);   // feral is bear and cat at once
+    CHECK(sp::ProtectionTreeTab(sp::ClassShaman) == -1);
+    {
+        // `.tb spec <paladin> protection` on an automatic role: the tab is a tank order, so the role follows it.
+        sp::RoleSpecOrder s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, -1});
+        CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting && s.specTab == 1);
+        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {false, 0, false, 2, -1});
+        CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting);
+        // `.tb spec <druid> 1` names no single role (bear and cat share the feral tree).
+        s = sp::SettleRoleSpecOrder(sp::ClassDruid, {false, 0, false, 1, -1});
+        CHECK(!s.roleSet);
+        // An owner's dps role order supersedes a stored protection tab this write does not name.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, true, -2, 1});
+        CHECK(s.specTab == -1 && s.role == hy::RoleDps);
+        // A run's or a group fill's temporary dps leaves the stored tab alone (its lasting role still holds it).
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, false, -2, 1});
+        CHECK(s.specTab == -2);
+        // An owner's tank order, and a write that names neither, leave it too.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, true, -2, 1});
+        CHECK(s.specTab == -2);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, -2, 1});
+        CHECK(s.specTab == -2 && !s.roleSet);
+        // The order written last wins end to end: dps clears the tab, a later protection tab takes the tank role back.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, true, -2, 1});
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, s.specTab});
+        CHECK(s.roleSet && s.role == hy::RoleTank && s.specTab == 1);
+    }
+
     if (g_fail)
     {
         std::printf("RESULT: FAIL (%d of %d checks)\n", g_fail, g_checks);

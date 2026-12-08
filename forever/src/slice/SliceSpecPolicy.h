@@ -124,6 +124,48 @@ inline int PickSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab,
     return DefaultClassSpecTab(classId);
 }
 
+// The tab a class's protection (tank) kit plays, where the tank kit is a talent tree of its own: warrior 2, paladin 1. A druid's feral tree
+// is bear and cat at once, so its tab names no single role. -1 = the class has no such tree.
+inline int ProtectionTreeTab(unsigned classId)
+{
+    if (classId == ClassWarrior)
+        return 2;
+    if (classId == ClassPaladin)
+        return 1;
+    return -1;
+}
+
+// The two writes that name a role and a spec tab (issue #1029): `.tb role` / `.bot role` set a role, `.tb spec` a tab, and `.bot role <spec>`
+// both. A later order settles the earlier one, as a bare `.bot role` word drops the tab an earlier spec word set, so the two never disagree
+// about the kit the bot plays.
+struct RoleSpecOrder
+{
+    bool roleSet = false;     // this write sets a role
+    std::uint8_t role = 0;    // 1 tank, 2 healer, 4 damage (SliceHybridPolicy.h)
+    bool lasting = false;     // the bot's own order; a role a run, the dungeon finder or a group fill holds leaves it false
+    int specTab = -2;         // -2 untouched, -1 cleared, 0..2 forced
+    int storedSpecTab = -1;   // the forced tab before this write
+};
+
+inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
+{
+    int const protTab = ProtectionTreeTab(classId);
+    // A protection-tab write is a tank order when the write names no role: the tab says the bot plays the tank kit, so the role follows (the
+    // way a `.bot role <protection>` word sets both). Without this an owner's earlier dps role would still disarm the tab it just set.
+    if (protTab >= 0 && order.specTab == protTab && !order.roleSet)
+    {
+        order.roleSet = true;
+        order.role = 1 /*RoleTank*/;
+        order.lasting = true;
+    }
+    // The bot's own non-tank role order supersedes a stored protection tab this write does not name: the role is the newer order, so the tab
+    // goes with it (the talents' own read and the gear follow the role), and a later protection-tab write re-sets both.
+    if (protTab >= 0 && order.roleSet && order.lasting && order.specTab == -2 && order.role != 0 &&
+        (order.role & 1 /*RoleTank*/) == 0 && order.storedSpecTab == protTab)
+        order.specTab = -1;
+    return order;
+}
+
 inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab, std::uint8_t effectiveRole, int tab0, int tab1, int tab2,
                              bool roleIsOrdered = true)
 {
@@ -136,9 +178,7 @@ inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSp
     // that still holds the tank bit, or none, keeps the forced tab.
     if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
     {
-        bool const forcedTankTree =
-            (classId == ClassWarrior && forcedSpecTab == 2) ||
-            (classId == ClassPaladin && forcedSpecTab == 1);
+        bool const forcedTankTree = forcedSpecTab == ProtectionTreeTab(classId);
         if (forcedTankTree && roleIsOrdered && (effectiveRole & 1 /*RoleTank*/) == 0)
         {
             if (effectiveRole & 4 /*RoleDps*/)
