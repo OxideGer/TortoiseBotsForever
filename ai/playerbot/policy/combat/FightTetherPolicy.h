@@ -179,16 +179,64 @@ namespace ai
         return FightTetherDist(px, py, pz, t.ax, t.ay, t.az) <= FightTetherBoundYd(t, m);
     }
 
+    // The walk back (wx, wy, wz) shortened out of a hazard that covers only its end: the point on the member -> (wx, wy, wz) line at
+    // hr + 1 yd from the hazard's centre on the member's side, when the walk may use it (FightTetherPointAllowed, and a healer also
+    // inside its heal range less kFightTetherHealMarginYd of its reference). The hazard is a column of `hr` about (hx, hy, hz), so the
+    // point keeps the walk's own height (wz). False when no such point lies on the way: the member already stands within a yard of the
+    // hazard or inside it, the hazard covers the whole walk, or the point is outside the bound (no walk, as without the shortening).
+    inline bool FightTetherHazardShortPoint(FightTether const& t, FightTetherMember const& m, float wx, float wy, float wz,
+        float hx, float hy, float hz, float hr, float& ox, float& oy, float& oz)
+    {
+        if (hr < 0.0f)
+            return false;
+        float const dz = wz - hz;
+        float const radius = hr + 1.0f;
+        float const radiusYd2 = radius * radius - dz * dz;
+        if (radiusYd2 <= 0.0f)
+            return false;
+        float const dx = wx - m.x, dy = wy - m.y;
+        float const a = dx * dx + dy * dy;
+        if (a <= 0.0004f)
+            return false;
+        float const mx = m.x - hx, my = m.y - hy;
+        float const b = 2.0f * (dx * mx + dy * my);
+        float const c = mx * mx + my * my - radiusYd2;
+        float const disc = b * b - 4.0f * a * c;
+        if (disc < 0.0f)
+            return false;
+        // The first crossing from the member's side; a root outside the walk means the hazard does not start before its end.
+        float const k = (-b - std::sqrt(disc)) / (2.0f * a);
+        if (k <= 0.0f || k >= 1.0f)
+            return false;
+        float const px = m.x + dx * k;
+        float const py = m.y + dy * k;
+        if (!FightTetherPointAllowed(t, m, px, py, wz))
+            return false;
+        if (m.role == FightTetherRole::Healer)
+        {
+            float rx, ry, rz;
+            FightTetherReference(t, m, rx, ry, rz);
+            if (FightTetherDist(px, py, wz, rx, ry, rz) > m.healRangeYd - kFightTetherHealMarginYd)
+                return false;
+        }
+        ox = px;
+        oy = py;
+        oz = wz;
+        return true;
+    }
+
     // Whether the member may go for a unit at (ux, uy, uz) with a reach of reachYd (a spell's range, the melee reach): not when it
-    // would have to stand past the bound to reach it (the bound itself, on the anchor's line to the unit, is the farthest it stands).
-    // This is the full envelope, not a rounded one: the ranged approach's own stop distance, its sight and the bound are enforced
-    // when the firing point is picked, and a pick stricter than the walk benches units the walk could reach (a 30 yd spell at a
-    // 30 yd bound lost a 1 yd band to a 4 yd slack). A melee member is only asked about a runner (FightTetherApplies).
+    // would have to stand past the bound to reach it. A ranged or healer member's walk back ends kFightTetherEdgeMarginYd inside the
+    // bound (FightTetherWalkBack), so its pick uses the same envelope, the bound less that margin: a pick at the bound plus the reach
+    // is picked, its walk refused, and the unit is held kFightTetherTargetHoldMs for nothing. A melee member's walk is the chase's,
+    // which ends at the bound itself, and it is only asked about a runner (FightTetherApplies).
     inline bool FightTetherMayReach(FightTether const& t, FightTetherMember const& m, float ux, float uy, float uz, float reachYd)
     {
         if (!FightTetherApplies(t, m))
             return true;
         float const bound = FightTetherBoundYd(t, m);
-        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= bound + std::max(0.0f, reachYd);
+        // The edge FightTetherWalkBack stops at (its `inside`), so the pick reaches no farther than the walk that serves it.
+        float const standingYd = m.role == FightTetherRole::Melee ? bound : std::max(1.0f, bound - kFightTetherEdgeMarginYd);
+        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= standingYd + std::max(0.0f, reachYd);
     }
 }

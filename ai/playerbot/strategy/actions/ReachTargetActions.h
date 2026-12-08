@@ -500,6 +500,12 @@ namespace ai
             if (MoveIntoRangeAlongPath(target, distance))
                 return true;
 
+            // The core chase is a walk like the others: a unit the member would have to leave the fight tether's bound for is no chase
+            // either, and the chase of this target ends where one runs. Every reach (the melee and spell ones also ask before this)
+            // funnels through here, friendly targets included.
+            if (FightTetherReachHeld(ai, bot, target, distance))
+                return false;
+
             return ChaseTo(target, distance, target ? bot->GetAbsoluteAngle(target) : 0.0f);
         }
 

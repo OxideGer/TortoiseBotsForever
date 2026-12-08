@@ -414,18 +414,36 @@ bool ai::FightTetherAllowsPoint(PlayerbotAI* ai, Player* bot, float x, float y, 
 
 namespace
 {
-// An active hazard (fire, a ground effect) at the member's feet or at the walk's end: hazard avoidance comes first, the tether waits.
-bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+// An active hazard (fire, a ground effect) covering the member's own feet or the walk's end: hazard avoidance comes first, so a hazard
+// at the feet is no walk at all, while one that covers only the end hands back its centre and radius for the walk to be shortened
+// (FightTetherHazardShortPoint). `atMember` tells the two apart.
+bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float z,
+    float& hx, float& hy, float& hz, float& hr, bool& atMember)
 {
+    atMember = false;
     AiObjectContext* const context = ai->GetAiObjectContext();
     if (!context)
         return false;
     WorldPosition const here(bot);
     WorldPosition const end(bot->GetMapId(), x, y, z);
+    bool found = false;
     for (HazardPosition const& hazard : context->GetValue<std::list<HazardPosition>>("hazards")->Get())
-        if (here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second)
+    {
+        if (here.distance(hazard.first) <= hazard.second)
+        {
+            atMember = true;
             return true;
-    return false;
+        }
+        if (!found && end.distance(hazard.first) <= hazard.second)
+        {
+            found = true;
+            hx = hazard.first.getX();
+            hy = hazard.first.getY();
+            hz = hazard.first.getZ();
+            hr = hazard.second;
+        }
+    }
+    return found;
 }
 }
 
@@ -471,9 +489,12 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
     float rx = 0.0f, ry = 0.0f, rz = 0.0f;
     FightTetherReference(tether, m, rx, ry, rz);
-    // A hazard at the walk point is no walk; the rejection is still counted below, like a ring's: a point a hazard covers for good
-    // (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point forever.
-    bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz);
+    // The hazard covering the walk point, if any: hazard avoidance comes first at the member's own feet, and one that covers only the
+    // point the walk heads for shortens the walk below. The rejection is still counted, like a ring's: a point a hazard covers for
+    // good (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point.
+    float hx = 0.0f, hy = 0.0f, hz = 0.0f, hr = 0.0f;
+    bool hazardAtMember = false;
+    bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz, hx, hy, hz, hr, hazardAtMember);
     float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
     if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
         ++walked.noHeadway;
@@ -492,7 +513,16 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         lastWalk.clear();
     lastWalk[key] = now;
     if (hazardNear)
-        return false;
+    {
+        // Only the walk's end is covered: walk as close to it as the hazard allows, on the member's side, as long as that point is
+        // still a point the tether allows. A hazard at the member's own feet is the escape action's, and no point at all is no walk.
+        float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+        if (hazardAtMember || !FightTetherHazardShortPoint(tether, m, wx, wy, wz, hx, hy, hz, hr, ox, oy, oz))
+            return false;
+        wx = ox;
+        wy = oy;
+        wz = oz;
+    }
     // #1088 r3: a walk into a creature keep-out ring is never made (the host's PartyWalkAllowed refuses it too, the single check
     // point of both leash walks). The veto comes after the headway and the throttle on purpose: a blocked point is a walk that makes
     // no headway, so the existing direct walk (the reference's own spot, tried after kFightTetherDirectAfterWalks) and the backoff
