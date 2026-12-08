@@ -474,6 +474,33 @@ int main()
         CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, false, false, false, false, true, true));
     }
 
+    // The open-world food serves every class (#1074): the table has food rows only for melee, ranged and caster, so a tank
+    // or healer bot eats the best row it is old enough for instead of nothing. The raid/dungeon path keeps its own role.
+    {
+        std::vector<rc::RowView> const index = {
+            Row(rc::Role::Melee, rc::Category::Food, 20452, 1248401, kFoodAura, 45),
+            Row(rc::Role::Ranged, rc::Category::Food, 18254, 1248396, 1248421, 35),
+            Row(rc::Role::Caster, rc::Category::Food, 13931, 1249513, 1249520, 35),
+        };
+        // A role with its own row keeps it.
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Melee, true, 50, index.data(), index.size()) == rc::Role::Melee);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Ranged, true, 35, index.data(), index.size()) == rc::Role::Ranged);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Caster, true, 60, index.data(), index.size()) == rc::Role::Caster);
+        // A tank or healer takes the best food row at its level: the level-45 row from 45, the level-35 one below it.
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Tank, true, 50, index.data(), index.size()) == rc::Role::Melee);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Healer, true, 45, index.data(), index.size()) == rc::Role::Melee);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Tank, true, 44, index.data(), index.size()) == rc::Role::Ranged);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Healer, true, 36, index.data(), index.size()) == rc::Role::Ranged);
+        // Below every food row's level there is nothing to eat, and the role stays its own.
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Tank, true, 30, index.data(), index.size()) == rc::Role::Tank);
+        // The raid/dungeon path never substitutes.
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Tank, false, 50, index.data(), index.size()) == rc::Role::Tank);
+        CHECK(rc::OpenWorldFoodRole(rc::Role::Healer, false, 50, index.data(), index.size()) == rc::Role::Healer);
+        // The substituted role makes the food row due and pickable for a tank at its own level.
+        std::vector<std::uint8_t> const tankDue = Due({}, false, 46, index, rc::Role::Melee);
+        CHECK(Has(tankDue, rc::Category::Food));
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     std::printf("RESULT: %s (%d checks)\n", g_fail == 0 ? "PASS" : "FAIL", g_checks);
     return g_fail == 0 ? 0 : 1;

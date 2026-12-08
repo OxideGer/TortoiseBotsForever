@@ -1489,8 +1489,9 @@ TortoiseBots.AutoFood = 1
 #        Description: The food category is also due in the open world for a bot below the server's maximum level (alive, out
 #                     of combat, never on a raid, dungeon or battleground map), so a levelling bot eats Forever's Well Fed
 #                     food and keeps its XP boost. Acts only while TortoiseBots.RaidConsumables is 1 or 2 (the feature is off
-#                     at its default 0); the table's food rows (min level 35 and 45) serve this path, and the open-world food
-#                     needs no real player in the group.
+#                     at its default 0); the table's food rows (min level 35 and 45) serve this path - a tank or healer
+#                     bot, whose role has no food row, eats the best row it meets the level of, since the Well Fed aura
+#                     is the point - and the open-world food needs no real player in the group.
 #        Default:     1
 #
 #    TortoiseBots.RaidConsumables.FreeForOwned

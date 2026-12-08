@@ -78,7 +78,8 @@ bool RoleOf(Player* bot, ai::raidcons::Role& role);
 ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category);
 
 // Mode 2: a triggered cast of one checked index row's spell, chosen for the bot's own role and the category asked for (a
-// weapon row casts on the main-hand item, and only when that weapon is of the family the row names). The generated table is
+// weapon row casts on the main-hand item, and only when that weapon is of the family the row names; on the open-world
+// levelling food path the food row may come from another role, #1074). The generated table is
 // never accepted at this boundary: a row the startup check dropped is not in the index and cannot be cast. False when the
 // mode is not Free for this bot, the map or the bot's state refuses (dead, in combat), the category is not due (already
 // held, or a flask or elixir covers it), the index has no row for the role and category at the bot's level on a weapon the
@@ -91,7 +92,9 @@ bool Held(Player* bot, ai::raidcons::Category category, std::uint32_t& auraId);
 
 // The categories due on this bot, as the table's words (flask, battle, guardian, food, weapon, scroll), in that order:
 // what `.tb state` prints as `consmiss=`. Empty while the feature is off, every category's map gate refuses, the bot is
-// dead or in combat, or it has no role. The food category may be due in the open world for a levelling bot (#1074).
+// dead or in combat, or it has no role. The food category may be due in the open world for a levelling bot, every role
+// included: the table has food rows only for melee, ranged and caster, so a tank or healer bot eats the best one it meets
+// the level of (#1074).
 std::vector<std::string> MissingCategories(Player* bot);
 
 // The slots the table declares uncovered for this bot's role, as the table's words, in the table's order: what `.tb

@@ -431,6 +431,10 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
     if (!RoleOf(bot, role))
         return use;
     EnsureIndex();
+    // The open-world levelling food serves every class, not only the roles the table has a food row for (#1074).
+    if (category == Category::Food)
+        role = ai::raidcons::OpenWorldFoodRole(role, OpenWorldLevellingFood(bot, category), bot->GetLevel(),
+            indexViews.data(), indexViews.size());
     bool const weaponUse = ai::raidcons::BagUseTargetOf(category) == ai::raidcons::BagUseTarget::EquippedWeapon;
     Item* const equipped = weaponUse ? MainHandItem(bot) : nullptr;
     auto held = [bot](std::uint32_t item) { return bot->GetItemCount(item, false) != 0; };
@@ -468,6 +472,9 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
     bool const weaponHeld = TableWeaponEnchant(bot) != 0;
     Item* const equipped = category == Category::Weapon ? MainHandItem(bot) : nullptr;
     ai::raidcons::MainHand const mainHand = MainHandFacts(equipped);
+    if (category == Category::Food)
+        role = ai::raidcons::OpenWorldFoodRole(role, OpenWorldLevellingFood(bot, category), bot->GetLevel(),
+            indexViews.data(), indexViews.size());
     ai::raidcons::RowView const* row = ai::raidcons::DueFreeCastRow(role, category, bot->GetLevel(), heldAuras,
         weaponHeld, mainHand, indexViews.data(), indexViews.size());
     if (!row)
@@ -531,7 +538,21 @@ std::vector<std::string> MissingCategories(Player* bot)
         if (row.aura != 0 && bot->HasAura(row.aura))
             heldAuras.push_back(row.aura);
 
-    for (std::uint8_t id : ai::raidcons::DueCategories(role, heldAuras, TableWeaponEnchant(bot) != 0, bot->GetLevel(), indexViews.data(), indexViews.size()))
+    bool const weaponHeld = TableWeaponEnchant(bot) != 0;
+    std::vector<std::uint8_t> due = ai::raidcons::DueCategories(role, heldAuras, weaponHeld, bot->GetLevel(),
+        indexViews.data(), indexViews.size());
+    // A tank or healer has no food row of its own; the open-world levelling food still applies to it (#1074), so the
+    // food category is due whenever the role whose row it eats has one.
+    Role const foodRole = ai::raidcons::OpenWorldFoodRole(role, OpenWorldLevellingFood(bot, Category::Food),
+        bot->GetLevel(), indexViews.data(), indexViews.size());
+    if (foodRole != role)
+        for (std::uint8_t food : ai::raidcons::DueCategories(foodRole, heldAuras, weaponHeld, bot->GetLevel(),
+            indexViews.data(), indexViews.size()))
+            if (food == static_cast<std::uint8_t>(Category::Food) &&
+                std::find(due.begin(), due.end(), food) == due.end())
+                due.insert(std::lower_bound(due.begin(), due.end(), food), food);
+
+    for (std::uint8_t id : due)
     {
         Category const category = static_cast<Category>(id);
         if (!CategoryMapAllows(bot, category))

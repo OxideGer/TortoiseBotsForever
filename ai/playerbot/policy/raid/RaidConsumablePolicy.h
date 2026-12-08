@@ -457,5 +457,33 @@ inline RowView const* DueFreeCastRow(Role role, Category category, std::uint32_t
     return nullptr;
 }
 
+// The role whose FOOD row an open-world levelling bot eats (#1074): its own role whenever the table has a food row for it
+// at or below its level, else the role of the best food row the table has there (the highest minLevel, table order on a
+// tie). Only melee, ranged and caster carry food rows, and the Well Fed aura - stamina, spirit and, on Forever, the XP
+// boost - is what this path is for, so a tank or healer bot eats the table's food instead of nothing. The raid/dungeon
+// path passes false and keeps the bot's own role.
+inline Role OpenWorldFoodRole(Role role, bool openWorldLevelling, std::uint32_t level,
+    RowView const* rows, std::size_t count)
+{
+    if (!openWorldLevelling)
+        return role;
+    Role best = Role::Count;
+    std::uint8_t bestLevel = 0;
+    for (std::size_t i = 0; rows && i < count; ++i)
+    {
+        RowView const& row = rows[i];
+        if (row.category != Category::Food || level < row.minLevel)
+            continue;
+        if (row.role == role)
+            return role;
+        if (best == Role::Count || row.minLevel > bestLevel)
+        {
+            best = row.role;
+            bestLevel = row.minLevel;
+        }
+    }
+    return best == Role::Count ? role : best;
+}
+
 } // namespace raidcons
 } // namespace ai
