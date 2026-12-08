@@ -119,6 +119,14 @@ class FightTetherWiringTest(unittest.TestCase):
         for fn in (leash, tether):
             self.assertLess(fn.index("PartyWalkAllowed(bot, wx, wy, wz)"), fn.index("MovePointCompat("))
 
+    def test_walk_back_waits_for_hazard_avoidance(self):
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        self.assertLess(sup.index("FightTetherWalkBack("), sup.index("FightTetherHazardNear(ai, bot, wx, wy, wz)"))
+        self.assertLess(sup.index("FightTetherHazardNear("), sup.index("lastWalk[key] = now;"))
+        helper = body(REACH_CPP, "bool FightTetherHazardNear(")
+        self.assertIn('"hazards"', helper)
+        self.assertIn("here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second", helper)
+
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())
 

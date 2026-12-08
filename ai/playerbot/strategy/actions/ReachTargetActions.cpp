@@ -361,6 +361,23 @@ bool ai::FightTetherAllowsPoint(PlayerbotAI* ai, Player* bot, float x, float y, 
     return FightTetherPointAllowed(tether, m, x, y, z);
 }
 
+namespace
+{
+// An active hazard (fire, a ground effect) at the member's feet or at the walk's end: hazard avoidance comes first, the tether waits.
+bool FightTetherHazardNear(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+{
+    AiObjectContext* const context = ai->GetAiObjectContext();
+    if (!context)
+        return false;
+    WorldPosition const here(bot);
+    WorldPosition const end(bot->GetMapId(), x, y, z);
+    for (HazardPosition const& hazard : context->GetValue<std::list<HazardPosition>>("hazards")->Get())
+        if (here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second)
+            return true;
+    return false;
+}
+}
+
 bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
     if (!ai || !bot || !bot->IsAlive() || !ai->CanMove())
@@ -403,6 +420,8 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
     float rx = 0.0f, ry = 0.0f, rz = 0.0f;
     FightTetherReference(tether, m, rx, ry, rz);
+    if (FightTetherHazardNear(ai, bot, wx, wy, wz))
+        return false;
     float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
     if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
         ++walked.noHeadway;

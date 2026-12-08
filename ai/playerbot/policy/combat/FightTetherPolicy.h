@@ -173,8 +173,8 @@ namespace ai
     }
 
     // Whether the member may go for a unit at (ux, uy, uz) with a reach of reachYd (a spell's range, the melee reach): not when it
-    // would have to stand past the bound to reach it (the point kFightTetherEdgeMarginYd inside the bound, on the anchor's line to
-    // the unit, is the farthest it stands; a ranged reach is counted kFightTetherReachSlackYd short, it aims inside its range). A
+    // would have to stand past the bound to reach it (the bound itself, on the anchor's line to the unit, is the farthest it stands; a
+    // ranged reach is counted kFightTetherReachSlackYd short, it aims inside its range). A
     // melee member is only asked about a runner (FightTetherApplies).
     inline bool FightTetherMayReach(FightTether const& t, FightTetherMember const& m, float ux, float uy, float uz, float reachYd)
     {
@@ -182,6 +182,6 @@ namespace ai
             return true;
         float const bound = FightTetherBoundYd(t, m);
         float const reach = m.role == FightTetherRole::Melee ? reachYd : std::max(0.0f, reachYd - kFightTetherReachSlackYd);
-        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= std::max(1.0f, bound - kFightTetherEdgeMarginYd) + reach;
+        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= bound + reach;
     }
 }

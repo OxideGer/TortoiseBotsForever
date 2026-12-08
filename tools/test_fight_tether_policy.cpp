@@ -130,8 +130,9 @@ int main()
     {
         FightTether t = TankTether();
         FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);
-        CHECK(FightTetherMayReach(t, mage, 50.0f, 0, 0, 30.0f));   // 27 + 30 - 4 slack reaches 50 from the edge
-        CHECK(!FightTetherMayReach(t, mage, 54.0f, 0, 0, 30.0f));  // the slack: a reach aims inside its range
+        CHECK(FightTetherMayReach(t, mage, 56.0f, 0, 0, 30.0f));   // the bound 30 + 30 - 4 slack: the full bound counts, no edge margin
+        CHECK(FightTetherMayReach(t, mage, 52.0f, 0, 0, 26.0f));   // a 26 yd spell: 30 + 22 reaches an enemy 52 yd out (it can cast from 29 yd)
+        CHECK(!FightTetherMayReach(t, mage, 58.0f, 0, 0, 30.0f));  // the slack: a reach aims inside its range
         CHECK(!FightTetherMayReach(t, mage, 70.0f, 0, 0, 30.0f));
         // A healer's reach is its heal-bounded one.
         FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
