@@ -339,9 +339,6 @@ static_assert(ai::kLiquidStatusInWater == static_cast<uint32>(LIQUID_MAP_IN_WATE
 // One "replay kept the stored leg" line per bot per this many seconds: the
 // lead measures how often the raw fallback below still runs.
 static constexpr time_t kRouteReplayLogSeconds = 60;
-// #1152: how far above the ground or water under it a stored route point may lie before the leg is refused (a ledge or
-// a bridge reads well under this; a bad travel point thousands of yards up does not).
-static constexpr float kStoredLegMaxAirYd = 15.0f;
 static constexpr float kRouteReplayReachYd = 3.0f;
 static constexpr float kRouteReplayReachZYd = 5.0f;
 
@@ -1397,7 +1394,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         {
             // #1152: a stored point far above any ground or water under it (a bad travel point, z 17478 over
             // Northshire) would launch a straight line into the sky, and the bot hangs there until the stuck teleport.
-            // Check the end and the highest stored point; refuse the leg instead of flying it.
+            // Check the end and the highest stored point. A map with no static surface under a point answers
+            // INVALID_HEIGHT (-100000): that is a missing sample, not a floor far below, so the leg is kept (a bot
+            // taxi-landed on Rut'theran's dock stood on one and was refused every tick). A real air point is not
+            // flown: walk the stored prefix before it, so the same leg is not refused again from the same spot. Only
+            // a floating point right ahead (no prefix to walk) fails the move, and the caller's retry budget drops
+            // the target instead of replaying the leg forever.
+            std::size_t airAt = path.size();
             if (Map* const map = bot->GetMap())
             {
                 std::size_t highest = path.size() - 1;
@@ -1406,26 +1409,40 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                         highest = i;
                 for (std::size_t const i : { path.size() - 1, highest })
                 {
+                    if (i >= airAt)
+                        continue;
                     float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(), path[i].getX(),
                         path[i].getY(), path[i].getZ());
-                    if (surface <= INVALID_HEIGHT || path[i].getZ() - surface > kStoredLegMaxAirYd)
+                    if (ai::StoredLegHangsInTheAir(path[i].getZ(), surface))
                     {
-                        TB_LOG_DETAIL("TortoiseBots: %s: route replay refused a stored leg in the air (%.1f %.1f %.1f, "
-                            "surface %.1f)", bot->GetName().c_str(), path[i].getX(), path[i].getY(), path[i].getZ(),
-                            surface);
-                        replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
-                        dispatchMove.setPath(TravelPath());
-                        return false;
+                        TB_LOG_DETAIL("TortoiseBots: %s: route replay bypasses a stored point in the air (%.1f %.1f "
+                            "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[i].getX(),
+                            path[i].getY(), path[i].getZ(), surface, static_cast<uint32>(i),
+                            static_cast<uint32>(path.size()));
+                        airAt = i;
                     }
                 }
             }
-            time_t const now = time(nullptr);
-            if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
+            if (airAt < path.size())
             {
-                replayLog.routeReplayLogAt = now;
-                TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
-                    (bot->GetName().c_str()), static_cast<uint32>(path.size()),
-                    path.back().getX(), path.back().getY(), path.back().getZ());
+                path.resize(airAt);
+                if (path.size() < 2)
+                {
+                    replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+                    dispatchMove.setPath(TravelPath());
+                    return false;
+                }
+            }
+            else
+            {
+                time_t const now = time(nullptr);
+                if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
+                {
+                    replayLog.routeReplayLogAt = now;
+                    TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
+                        (bot->GetName().c_str()), static_cast<uint32>(path.size()),
+                        path.back().getX(), path.back().getY(), path.back().getZ());
+                }
             }
         }
     }
