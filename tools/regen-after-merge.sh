@@ -263,6 +263,9 @@ if [ "$had_pending" = 1 ]; then
         fi
     done
     rm -f "$validated"
+    # From here the index is published: a later failure must not roll back over it (that would discard
+    # a save the final worktree check is asking the developer to review).
+    touched=0
     echo "tbf-regen: generated files rebuilt, checked and staged:"
     git status --short -- forever/data/run-knobs-139.tsv $generated
     if ! git diff --quiet -- $generated forever/data/run-knobs-139.tsv; then
