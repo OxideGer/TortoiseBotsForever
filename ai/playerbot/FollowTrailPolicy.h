@@ -226,6 +226,25 @@ namespace ai
         return hasFloor && inSight && abs(spotZ - ownerZ) <= kOwnerBesideMaxDzYd && abs(spotZ - floorZ) <= kOwnerBesideFloorYd;
     }
 
+    // #577 (Menethil): the near point can sit on the floor BELOW a pier edge (the core's search finds the water's
+    // bed 4 yd down, `OwnerBesideSpotSane` allows a 6 yd level gap and the floor is right under it), and the catch-up then ports the
+    // bot into the sea (z 1.08 against the pier at 5.3). The point is used only at his own level; off by more, his own spot is.
+    constexpr float kOwnerCatchUpLevelYd = 2.5f;
+    inline bool OwnerCatchUpLevelOk(float ownerZ, float spotZ)
+    {
+        float const dz = spotZ - ownerZ;
+        return dz <= kOwnerCatchUpLevelYd && dz >= -kOwnerCatchUpLevelYd;
+    }
+
+    // #577 (live round 3): just after he steps off the tram, a lift or a boat, the near point beside him can resolve to
+    // the floor under the station (the tram's trench) or the water beside a pier; the catch-up then lands the bot under
+    // the world it must walk on. While he stood on a platform in the last 30 s, the landing is his own world position.
+    constexpr std::uint32_t kOwnerCatchUpAfterAboardMs = 30000;
+    inline bool OwnerCatchUpOwnSpot(std::uint32_t lastAboardMs, std::uint32_t nowMs)
+    {
+        return lastAboardMs != 0 && nowMs - lastAboardMs <= kOwnerCatchUpAfterAboardMs;
+    }
+
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
     // a bot that keeps setting a new best gap is walking fine and is left alone, and a follower of a player-led run in a dungeon is never
     // brought over such a distance (the teleport would skip the corridor and its packs between pulls). "Setting a new best gap" means getting
@@ -319,6 +338,7 @@ namespace ai
         std::uint32_t nextStepMs = 0;     // the step it heads for, by its time stamp (the deque drops steps at the front)
         std::uint32_t issuedStepMs = 0;   // the step the last walk move went to
         std::uint32_t joinStepMs = 0;     // the step it joined his way at: reached on the navmesh route the probe found, not on a straight line
+        std::uint32_t lastAboardMs = 0;   // when he last stood on a transport (OwnerCatchUpOwnSpot's window; 0: never)
         std::uint32_t probeMs = 0;        // the next route probe is not before this
         std::uint8_t noRoute = 0;         // probes running that found no walking route to him
         OwnerFarTrack farTrack;           // the best gap while the bot is far (OwnerFarClosingIn)
@@ -340,6 +360,7 @@ namespace ai
             probeMs = 0;
             farTrack = OwnerFarTrack();
             closingIn = false;
+            lastAboardMs = 0;
             ownerKey = 0;
             mapId = 0xFFFFFFFFu;
             instanceId = 0xFFFFFFFFu;

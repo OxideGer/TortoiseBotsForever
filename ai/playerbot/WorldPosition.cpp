@@ -364,8 +364,19 @@ void WorldPosition::set(const ObjectGuid& guid, const uint32 mapId, const uint32
         break;
     }
     case HighGuid::GameObject:
+    {
         // A spawn record by a bare guid counter is not derivable from a ForeverCore guid: the spawn id is not the counter.
+        // The live map object is: a game object guid built by the map resolves to it while its map holds the object.
+        if (Map* map = sMapMgr->FindMap(mapId, instanceId))
+        {
+            if (GameObject* go = map->GetGameObject(guid))
+            {
+                set(go);
+                return;
+            }
+        }
         break;
+    }
     case HighGuid::Creature:
     {
         setMapId(mapId);

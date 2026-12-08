@@ -154,6 +154,7 @@ namespace ai
         bool Follow(Unit* target, float distance = 0);
         bool Follow(Unit* target, float distance, float angle);
         float MoveDelay(float distance);
+        void HoldTransportFollow();
         bool FollowOnTransport(Unit* target);
 
         void WaitForReach(float distance);
