@@ -389,7 +389,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             return nxt
         return None
 
-    pos, pos_row, boss_pos = None, None, None   # boss_pos: a stand boss may be approached, so the next walk starts there too
+    pos, pos_row, boss_pos, boss_row = None, None, None, None   # boss_pos/boss_row: a stand boss may be approached, so the next walk starts there too
     in_scope = lambda k: scope is None or scope(k)
     for i, q in enumerate(order):
         r = steps[q]
@@ -404,13 +404,14 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             pull_in_scope = lead_pull is not None and in_scope(lead_pull)
             if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row) or pull_in_scope):   # a walk belongs to both its end rows and the pull it leads into
                 check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
-            if boss_pos is not None and math.dist(boss_pos, here) > 0.5 and (inscope or in_scope(pos_row)):
+            if (boss_pos is not None and math.dist(boss_pos, here) > 0.5
+                    and (inscope or in_scope(pos_row) or in_scope(boss_row) or pull_in_scope)):
                 # the run approached the unseen stand boss: the party may walk on from his spot instead of the stand
                 check(q, [boss_pos, here], (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if s_pull is not None and (inscope or in_scope(s_pull)):
                 own, own_lanes = own_of(s_pull)
                 check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
-            pos, pos_row, boss_pos = here, q, None
+            pos, pos_row, boss_pos, boss_row = here, q, None, None
         elif kind == 'rest':
             if inscope and stand_pull(i) is None:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
@@ -421,13 +422,13 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
-            elif (is_stand and kind == 'boss' and pos is not None and math.dist(pos, here) > 0.5
-                  and (inscope or in_scope(pos_row))):
-                # a stand BOSS is not held at the stand when he is out of sight (the unseen stand wait is a pull-row rule,
-                # DungeonRunPolicy.h unseenAtStand): the run hops from the stand to the boss point, so that line is checked too
-                check(q, [pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
-                      'walk into boss')
-                boss_pos = here   # the party may walk on from the boss spot, not the stand
+            if is_stand and kind == 'boss':
+                boss_pos, boss_row = here, q   # the party may walk on from the boss spot, not the stand
+                if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
+                    # a stand BOSS is not held at the stand when he is out of sight (the unseen stand wait is a pull-row rule,
+                    # DungeonRunPolicy.h unseenAtStand): the run hops from the stand to the boss point, so that line is checked too
+                    check(q, [pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+                          'walk into boss')
             if inscope:
                 # the joiner rule: a living unit this row does not own, close to the fight's own positions, joins it. The own positions
                 # are the unit rows and the spawns the row owns (a boss spawn can stand off the row's point); a boss row with neither

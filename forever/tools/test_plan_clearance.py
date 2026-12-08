@@ -476,6 +476,16 @@ class Tbf1061(unittest.TestCase):
         errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
         self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
 
+    def test_scoped_check_keeps_the_stand_boss_departure(self):
+        pack = dict(guid=1, entry=101, x=50.0, y=50.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=100.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 100.0, 0.0, 8192), entry=110),
+                 (0, 2): row('move', 0.0, 100.0), (0, 3): row('pull', 0.0, 100.0)}
+        units = [unit(3, 0, 999, 0.0, 100.0)]
+        for sc in (PC.scope_rows((0, 1, 1)), PC.scope_rows((0, 3, 3))):   # the boss row, or the pull it leads to
+            errs, _ = PC.clearance(steps, units, 0, spawn_data=([pack, boss], {}), scope=sc)
+            self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e for e in errs), (sc, errs))
+
     def test_direct_move_is_not_a_stand(self):
         # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
         # boss running as a plain pull, so its walk is checked
@@ -518,6 +528,16 @@ class Tbf1061(unittest.TestCase):
                 "SELECT `plan`, `leg`, `seq` FROM `ai_dungeon_step_copy`;")
         self.assertTrue(T._writes_plan_steps(text, 'p'))
         self.assertRaises(ValueError, T.apply_migration, {}, [], text, 'p')
+
+    def test_overlay_reads_values_tuples_across_line_breaks(self):
+        import test_plan_rows_forever as T
+        cols = ('`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, '
+                '`entries`, `comment`')
+        text = (f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES\n"
+                "('p', 0, 1, 'move', 0, 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, '', '')\n"
+                ", ('p', 0, 2, 'move', 0, 2.0, 0.0, 0.0, 0, 0, 0, 0, 0, '', '');")
+        got, _ = T.apply_migration({}, [], text, 'p')
+        self.assertEqual(sorted(got), [(0, 1), (0, 2)])   # the tuple after the leading comma is read, not dropped
 
     def test_final_plan_applies_route_updates_beside_a_plan_header(self):
         import tempfile

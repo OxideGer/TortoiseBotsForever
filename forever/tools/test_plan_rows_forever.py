@@ -1579,6 +1579,42 @@ def _apply_duplicate_update(row, values_row, text, source, stmt):
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
 
 
+def _split_values_tuples(text, source, stmt):
+    """The top-level `(...)` tuples of an INSERT's VALUES text, whatever the line breaks or separators: quote-aware, and any text
+    between tuples other than commas or whitespace raises (the overlay never drops a tuple it cannot read)."""
+    out, depth, start, in_sq, i = [], 0, None, False, 0
+    while i < len(text):
+        ch = text[i]
+        if in_sq:
+            if ch == '\\' and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '(':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append(text[start:i + 1])
+                start = None
+            elif depth < 0 or start is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        elif depth == 0 and not ch.isspace() and ch != ',':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        i += 1
+    if depth != 0 or not out:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return out
+
+
 def apply_migration(rows, units, text, name, source='<migration>'):
     """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
 
@@ -1653,11 +1689,13 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             dup_part = m_dup.group(1).strip() if m_dup else None
             if m_dup:
                 values = values[:m_dup.start()]
-            norm = re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt[:m_ins.start(3)] + values, count=1, flags=re.I) + ";\n"
+            tuples = _split_values_tuples(values, source, stmt)
+            norm = (re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt[:m_ins.start(3)], count=1, flags=re.I)
+                    + ",\n".join(tuples) + ";\n")
             norm = re.sub(r"^INSERT\s+IGNORE\s+", "INSERT ", norm, count=1, flags=re.I)   # the parser knows the plain form
             parsed = P.parse_sql(norm)
-            if tbl not in parsed or not parsed[tbl][1]:
-                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if tbl not in parsed or len(parsed[tbl][1]) != len(tuples):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a tuple the parser did not read is never dropped
             if tbl == 'ai_dungeon_step':
                 for s in parsed[tbl][1]:
                     if s.get('plan') != name:
