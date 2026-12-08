@@ -805,6 +805,20 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         owner = bot;
     auto const act = [&](char const* key, Event event) { return ai->DoSpecificAction(key, event, true); };
 
+    // A sight pull's move that outlived its pull (the pull ended between the queue and this tick, or a newer one picked another point):
+    // it moves nobody, so it can neither carry the tank back to the abandoned point nor leave a stay there. Reported as carried out: a
+    // late refusal would pause the run over an order only the sight pull itself dropped.
+    if (o.losSerial != 0)
+    {
+        run::RunRec* const losRec = RunOf(bot);
+        if (!losRec || losRec->run.losPhase != DungeonRun::LosPullPhase::Go ||
+            !DungeonRun::LosPullHoldIs(losRec->run, losRec->run.step, o.losSerial))
+        {
+            sLog.outString("TortoiseBots: %s's sight-pull move is dropped (the pull it belonged to ended)", bot->GetName().c_str());
+            return "ok";
+        }
+    }
+
     // #846: only a stay, come or direct step places a hold. Every other order ends the claim, so a later lift never
     // touches a stay the run did not place (a player's own `stay`, a pull's anchor), and a remembered hold is not put
     // back over the newer order either.
@@ -2127,15 +2141,19 @@ void ReleaseLosPullHold(ObjectGuid leader)
     if (found == RunHolds().end())
         return;
     run::RunRec* const runRec = RunOf(bot);
-    if (!runRec || runRec->leader != bot->GetGUID() ||
+    if (!runRec || runRec->leader != bot->GetGUID() || DungeonRun::LosPullKeepsHold(runRec->run) ||
         !DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial))
         return;
     PlayerbotAI* const ai = AiOf(bot);
-    RunHolds().erase(found);
     if (!ai)
         return;
+    bool const inCombat = bot->IsInCombat();
     bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
-    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, bot->IsInCombat()));
+    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
+    // In a fight the record stays: the out-of-combat resume drops it and puts the bot's own movement back (a record erased here would
+    // silence that recovery). Out of the fight the drop is this call's own.
+    if (!inCombat)
+        RunHolds().erase(found);
     sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
 }
 

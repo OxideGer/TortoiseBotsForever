@@ -179,10 +179,21 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 160])
         rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
         self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
+        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run) ||", rel)  # only once the pull is over
         self.assertIn("ai->LiftRunHold(", rel)
-        self.assertIn("bot->IsInCombat()", rel)                            # in a fight, not only out of it
+        self.assertIn("bot->IsInCombat()", rel)                           # in a fight, not only out of it
+        # In a fight the record stays, so the out-of-combat resume still puts the bot's own movement back.
+        self.assertLess(rel.index("if (!inCombat)"), rel.index("RunHolds().erase(found);"))
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
+    def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
+        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        i = run.index("if (o.losSerial != 0)")
+        part = run[i:i + 600]
+        self.assertIn("DungeonRun::LosPullPhase::Go", part)                # only while the move's own phase is live
+        self.assertIn("DungeonRun::LosPullHoldIs(losRec->run, losRec->run.step, o.losSerial)", part)
+        self.assertIn('return "ok";', part)                                # never a late refusal the run would pause over
+        self.assertLess(i, run.index("bool const holdOrder ="))            # before any state change
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
