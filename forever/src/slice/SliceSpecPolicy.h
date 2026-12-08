@@ -160,16 +160,17 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
         order.role = 1 /*RoleTank*/;
         order.lasting = true;
     }
-    // A spec write onto another tree undoes the tank role that the protection tree gave (the active and the lasting role alike): the bot's
-    // own protection order made it a tank, and a later holy, retribution, arms or fury spec order is the newer one. Both roles must read tank:
-    // a role a run, the dungeon finder or a group fill holds for a while (a temporary dps on a lasting tank, or the reverse) is that feature's
-    // own, and clearing it mid-run would leave the run's record and its restore behind.
+    // A spec write onto another tree is the newer order for the role too: a holy, retribution, arms or fury order makes the bot the role that
+    // tree plays instead of the tank the protection order set. The lasting role follows always, so a temporary role a run or a fill releases
+    // returns to the named tree's role, not to the tank that was replaced; the active role is written only while it is that tank (a temporary
+    // dps on a lasting tank stays active until its feature releases it), and an explicit damage or healing role also keeps a Defensive Stance
+    // or a held shield from reading the bot as a tank again.
     if (protTab >= 0 && !order.roleSet && order.specTab >= 0 && order.specTab != protTab &&
-        order.storedRole == 1 /*RoleTank*/ && order.storedLasting == 1 /*RoleTank*/)
+        order.storedLasting == 1 /*RoleTank*/)
     {
-        order.roleSet = true;
-        order.role = 0;
+        order.role = classId == ClassWarrior ? 4 /*RoleDps*/ : (order.specTab == 0 ? 2 /*RoleHealer*/ : 4 /*RoleDps*/);
         order.lasting = true;
+        order.roleSet = order.storedRole == 1 /*RoleTank*/;
     }
     // The bot's own non-tank role order supersedes a stored protection tab this write does not name: the role is the newer order, so the tab
     // goes with it (the talents' own read and the gear follow the role), and a later protection-tab write re-sets both.

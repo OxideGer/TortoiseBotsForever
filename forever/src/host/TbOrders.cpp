@@ -2324,8 +2324,6 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     if (eff.roleSet)
     {
         PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, eff.role);
-        if (eff.lasting)
-            PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, eff.role);
         if (hostBot)
         {
             if (eff.role)
@@ -2334,6 +2332,10 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
                 Roles().erase(guid);
         }
     }
+    // `lasting` may stand alone: a spec order onto another tree writes the bot's own role while a run's or a group fill's temporary
+    // active role stays until its feature releases it, and the release then restores the named tree's role, not the tank it replaced.
+    if (eff.lasting)
+        PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, eff.role);
     int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
     bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;
     if (eff.specTab >= -1)

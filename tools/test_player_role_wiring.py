@@ -78,9 +78,9 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("eff.roleSet && hostBot", body)
         self.assertIn("if (hostBot)", body)
         self.assertIn("PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid)", body,
-                      "the settle needs the lasting role: a spec order that replaces the protection tree clears the tank role it gave")
+                      "the settle needs the lasting role: a spec order onto another tree rewrites the tank role the protection order gave")
         self.assertIn("PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid)", body,
-                      "the settle clears that tank role only while it is the active one (a run's temporary role is left alone)")
+                      "the settle writes the active role only while it is that tank (a run's temporary role stays active)")
         # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated.
         self.assertIn("ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());", body)
         # The gear mode is refitted only when the tab really changed, so a bare role does not re-gear a hire.

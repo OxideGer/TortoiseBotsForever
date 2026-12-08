@@ -205,34 +205,36 @@ int main()
         CHECK(dps.specTab == -1 && dps.role == hy::RoleDps && dps.lasting);
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, dps.specTab});
         CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting && s.specTab == 1);
-        // Protection then another tree: the later spec order undoes the tank role the protection tree gave (both roles), so a holy or
-        // retribution paladin, or an arms or fury warrior, is not read as the party's tank while it plays that other kit.
+        // Protection then another tree: the newer spec order writes that tree's role, so a holy paladin is a healer and a retribution
+        // paladin, an arms warrior or a fury warrior is damage, and none of them is read as the party's tank while it plays that kit
+        // (an explicit damage role also outranks a Defensive Stance or a shield left over).
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleTank, hy::RoleTank});
-        CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting && s.specTab == 0);
+        CHECK(s.roleSet && s.role == hy::RoleHealer && s.lasting && s.specTab == 0);
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 2, hy::RoleTank, hy::RoleTank});
-        CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting);
+        CHECK(s.roleSet && s.role == hy::RoleDps && s.lasting);
         s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {false, 0, false, 0, 2, hy::RoleTank, hy::RoleTank});
-        CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting);
-        // A temporary role (a run, the dungeon finder, a group fill) is that feature's own: a temporary dps on a lasting tank and a
-        // temporary tank on a lasting non-tank both leave the roles alone, so a run's assignment and its restore stay intact.
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleTank, hy::RoleDps});
-        CHECK(!s.roleSet);
+        CHECK(s.roleSet && s.role == hy::RoleDps && s.lasting);
+        // A temporary role (a run, the dungeon finder, a group fill) stays active until its feature releases it, but the lasting role
+        // follows the newer spec order, so the release returns the tree's role and not the tank that was replaced.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 1, hy::RoleTank, hy::RoleDps});
+        CHECK(!s.roleSet && s.lasting && s.role == hy::RoleDps);
+        // A temporary tank over a lasting non-tank is not the protection order's role: the settle leaves both alone.
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleNone, hy::RoleTank});
-        CHECK(!s.roleSet);
+        CHECK(!s.roleSet && !s.lasting);
         // `.tb spec auto` names no tree, so the tank role the protection order set stays (the kit follows the role).
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, -1, 1, hy::RoleTank});
-        CHECK(!s.roleSet);
-        // Protection again re-sets the tank order after such a clear.
+        CHECK(!s.roleSet && !s.lasting);
+        // Protection again re-sets the tank order after such a change.
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, 0, hy::RoleNone});
         CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting);
-        // The engine-visible chain: protection stores the lasting tank role, then holy clears it in the same settle the write takes.
+        // The engine-visible chain: protection stores the lasting tank role, then holy writes the healer role in the same settle.
         sp::RoleSpecOrder prot = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, -1, hy::RoleNone});
         CHECK(prot.roleSet && prot.role == hy::RoleTank && prot.lasting);
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, prot.specTab, prot.lasting, prot.role});
-        CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting && s.specTab == 0);
-        // The kit follows the surviving tab once the role is gone: holy or retribution, never the protection kit the cleared role named.
+        CHECK(s.roleSet && s.role == hy::RoleHealer && s.lasting && s.specTab == 0);
+        // The kit follows the tab and the new role: holy or retribution, never the protection kit the old role named.
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, s.specTab, s.role, 0, 5, 31) == 0);
-        CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 2, hy::RoleNone, 0, 5, 31) == 2);
+        CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 2, hy::RoleDps, 0, 5, 31) == 2);
     }
 
     if (g_fail)
