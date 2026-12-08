@@ -4298,6 +4298,62 @@ def test_razorfen_downs_leg2_start():
     return problems
 
 
+SFK_DELETED_POOL_GUIDS = {'20018183', '25072732'}   # entry 3872 and 3873 at -185.458 2139.980, deleted by 2026_11_19_61 and _95
+
+
+def test_shadowfang_keep_no_unit_on_a_deleted_spawn():
+    """TBF #1078: ForeverCore's duplicate-boss fix (2026_11_19_61, _95) deleted the Deathsworn Captain pool at -185.458 2139.980
+    (spawns 20018183 entry 3872 and 25072732 entry 3873). The map 33 spawn list must not carry those guids, and no unit row of
+    the newest shadowfang_keep plan may stand on that spot (leg 6 step 51 stood on it and waited for a mob that is gone)."""
+    problems = []
+    spawns, _paths = P.read_spawns(33)
+    for sp in spawns:
+        if str(sp['guid']) in SFK_DELETED_POOL_GUIDS:
+            problems.append(f"spawns-map33.tsv still lists deleted spawn {sp['guid']} (entry {sp['entry']})")
+    plan_path = shipped()['shadowfang_keep'][0]
+    table = P.parse_sql(open(plan_path, encoding='utf-8').read())
+    for u in table.get('ai_dungeon_step_unit', (None, []))[1]:
+        on_spot = abs(float(u['x']) + 185.458) < 0.01 and abs(float(u['y']) - 2139.980) < 0.01
+        if on_spot and int(u['entry']) in (3872, 3873):
+            problems.append(f"{os.path.basename(plan_path)}: leg {u['leg']} seq {u['seq']} idx {u['idx']} unit {u['entry']} "
+                            f"stands on the deleted pool spot")
+    return problems
+
+
+def test_shadowfang_keep_regenerates_from_applied_input():
+    """TBF #1078 (Codex medium): the shipped 2026_12_09_02 file is the tool's output on the applied 2026_11_23_27 file with
+    --applied-input (the old gallery fix is already in the applied rows, so PLAN_FIXES is not replayed). The regeneration must
+    reproduce the shipped file byte for byte."""
+    import subprocess, tempfile
+    applied = os.path.join(ROOT, 'sql', 'world', '2026_11_23_27_tortoisebots_plan_shadowfang_keep.sql')
+    shipped_path = shipped()['shadowfang_keep'][0]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'sfk.sql')
+        run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--sql', applied, '--out', out,
+                              '--applied-input'], capture_output=True, text=True)
+        if run.returncode != 0:
+            return [f'plan_rows_forever.py --applied-input failed: {run.stderr.strip()[-300:]}']
+        if open(out, encoding='utf-8').read() != open(shipped_path, encoding='utf-8').read():
+            return [f'{os.path.basename(shipped_path)} is not the current output of plan_rows_forever.py --applied-input']
+    return []
+
+
+def test_applied_input_is_limited_to_its_plan():
+    """TBF #1078 (Codex medium): --applied-input re-anchors an applied migration and prunes its pulls without units, so it is
+    only allowed for the plans in APPLIED_INPUT_PLANS. Stratholme Undead keeps its scripted wave pull (leg 4 step 32)."""
+    import subprocess, tempfile
+    strat = shipped().get('stratholme_undead')
+    if strat is None:
+        return ['stratholme_undead is not a shipped plan']
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'strat.sql')
+        run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--sql', strat[0], '--out', out,
+                              '--applied-input'], capture_output=True, text=True)
+        if run.returncode == 0 or 'only for' not in run.stderr:
+            return ['--applied-input did not refuse stratholme_undead']
+    return []
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -4434,6 +4490,21 @@ def main():
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
+    applied_problems = test_applied_input_is_limited_to_its_plan()
+    print('applied-input is limited to its plan:', 'PASS' if not applied_problems else 'FAIL')
+    for problem in applied_problems:
+        print('   ', problem)
+    bad += bool(applied_problems)
+    problems = test_shadowfang_keep_regenerates_from_applied_input()
+    print('shadowfang_keep regenerates from the applied input:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    deleted_problems = test_shadowfang_keep_no_unit_on_a_deleted_spawn()
+    print('shadowfang_keep no unit on a deleted spawn:', 'PASS' if not deleted_problems else 'FAIL')
+    for problem in deleted_problems:
+        print('   ', problem)
+    bad += bool(deleted_problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
