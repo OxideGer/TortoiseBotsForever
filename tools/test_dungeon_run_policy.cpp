@@ -11127,8 +11127,8 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             Tick(r, f);
             ++ticks;
         }
-        // The tick that reads the lead at the point still has the walk in flight, so it holds the clock too; the 60 s then start there.
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 61);
+        // The clock resumes on the tick that reads the lead at the point: the walk is over there (dist 0), so the 60 s start there.
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60);
         CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
     }
 
@@ -11159,7 +11159,7 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             ++walkTicks;
         }
         CHECK(r.state == State::Running && r.orderSent && r.step == 0);
-        CHECK(r.gossipNoNpcMs == 55000); // the walk in, its last 20 yd inside the ring included, spent nothing
+        CHECK(r.gossipNoNpcMs == 56000); // the walk in (its last 20 yd inside the ring included) spent nothing; the arrival tick counted
         unsigned ticks = 0;
         while (r.state == State::Running && ticks < 200)
         {
@@ -11167,7 +11167,36 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             Tick(r, f);
             ++ticks;
         }
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 5); // the 5 s left, once the lead stands at the point
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 4); // the rest of the 60 s, once the lead stands at the point
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // A walk that arrives while the carrier is still busy leaves the Walk phase in place: that is no walk in flight, so the clock
+    // runs and the row still pauses when its timeout is spent (it could not freeze the deadline for good).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.leadX = 60.0f; // the walk in, the carrier never frees
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(ticks >= 48 && ticks <= 54); // the 50 yd walk (held) plus the 5 s left at the point
         CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 }

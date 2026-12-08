@@ -24871,10 +24871,11 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         return;
     }
     // The clock counts real elapsed time since the first refusal (the waits and the orders in flight), but only while the lead bot
-    // stands within kGossipWalkYd of the step's point and no walk to that point is under way (#1064): an approach walk, or the walk
-    // back after a wipe, does not spend the row's timeout (also its last stretch inside the ring: the step walks to the point until
-    // it arrives, so a walk still in flight is the approach, not the wait). ResetStep clears the clock: a resume is a new try.
-    bool const walking = r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z;
+    // stands within kGossipWalkYd of the step's point and none of the way to it is left (#1064): an approach walk, or the walk back
+    // after a wipe, does not spend the row's timeout. The distance is read too: a walk that already arrived leaves the Walk phase in
+    // place (the carrier may still be busy), and that stale phase is no walk in flight, or the clock would freeze for good.
+    bool const walking = r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z &&
+        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) > kArriveYd;
     if (r.gossipNoNpcSince && !walking && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kGossipWalkYd)
         r.gossipNoNpcMs += dt;
     // One deadline from the first refusal, whatever the step is doing: a retry in flight that nobody answers, a busy carrier and the gaps
