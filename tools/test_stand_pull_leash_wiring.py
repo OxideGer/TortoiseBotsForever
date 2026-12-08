@@ -180,7 +180,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("damagingHazards.push_back(ProximityMineCircle(", fn)
         # a mine's escape is scored on its route (both the ordered and the widened landing pick), never on the
         # straight line, and the straight-line bend veto is gone: a corridor corner outside the ring is fine
-        self.assertEqual(fn.count("MineEscapeRouteFits(route, hazardCenter, radius)"), 2)
+        self.assertEqual(fn.count("mineRouteFits(route)"), 2)
+        self.assertIn("ai::MineEscapeRouteFits(mineRing, points)", fn)
         self.assertNotIn("WalkCrossesAoeCentre(", fn)
         self.assertIn("hazardIsMine = true;", body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n"))
         # its own scan, wide enough for the widest landing: the cached 15 yd trigger list does not reach it (Codex review of #1083)
@@ -195,7 +196,7 @@ class ProximityMineWiringTest(unittest.TestCase):
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
         self.assertIn("MoveTo2(out, false, IsReaction(), false, true, nullptr, nullptr, &route)", fn)
-        self.assertIn("nullptr, nullptr, &route);", fn)  # the widened pick's landing route
+        self.assertIn("nullptr, nullptr, &landingRoutes[pick])", fn)  # the widened pick's landing route
         mto2 = body(move, "bool MovementAction::MoveTo2(", "\n}\n")
         exact = mto2.index("if (exactPath)")
         self.assertLess(exact, mto2.index("ResolveMovePath(startPos, endPos, mover, lastMove)"))

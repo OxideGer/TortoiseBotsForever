@@ -5207,20 +5207,6 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
     return false;
 }
 
-// A mine's escape route must hold to the lead time's budget, judged on the
-// path that will be dispatched rather than on the straight line to the landing
-// (AvoidAoePolicy.h MineEscapeRouteFits).
-static bool MineEscapeRouteFits(std::vector<WorldPosition> const& route, const WorldPosition& centre, float ringYd)
-{
-    if (route.size() < 2)
-        return false;
-    std::vector<ai::AoePoint> points;
-    points.reserve(route.size());
-    for (WorldPosition const& p : route)
-        points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
-    return ai::MineEscapeRouteFits(ai::AoeHazardCircle{ centre.getX(), centre.getY(), centre.getZ(), ringYd }, points);
-}
-
 bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius)
 {
     Unit* target = AI_VALUE(Unit*, "current target");
@@ -5328,6 +5314,18 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         cand.setZ(cand.GetHeight());
         return cand;
     };
+    // The ring a mine's escape is scored against, and its route as the
+    // policy's point list: the route must leave the ring within the lead's
+    // travel and never come back in (AvoidAoePolicy.h MineEscapeRouteFits).
+    ai::AoeHazardCircle const mineRing{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
+    auto mineRouteFits = [&mineRing](std::vector<WorldPosition> const& route)
+    {
+        std::vector<ai::AoePoint> points;
+        points.reserve(route.size());
+        for (WorldPosition const& p : route)
+            points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
+        return ai::MineEscapeRouteFits(mineRing, points);
+    };
     for (int pass = 0; pass < 3; ++pass)
     {
         // First pass keeps the failed-heading veto; the retries drop it. The
@@ -5405,7 +5403,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             if (hazardIsMine)
             {
                 route = botPos.getPathTo(out, bot);
-                if (!out.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
+                if (!out.isPathTo(route) || !mineRouteFits(route))
                     continue;
             }
             else if (!botPos.canPathTo(out, bot))
@@ -5495,13 +5493,14 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 if (hazardIsMine)
                 {
                     route = botPos.getPathTo(cand, bot);
-                    if (!cand.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
+                    if (!cand.isPathTo(route) || !mineRouteFits(route))
                         continue;
                 }
                 else if (!botPos.canPathTo(cand, bot))
                     continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
-                landingRoutes.push_back(std::move(route));
+                if (hazardIsMine)
+                    landingRoutes.push_back(std::move(route));
             }
         }
         AoeHazardCircle const current{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
@@ -5509,11 +5508,10 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (pick >= 0)
         {
             AoeLanding const& out = landings[pick];
-            std::vector<WorldPosition> const& route = landingRoutes[pick];
-            bool const moved = route.empty()
-                ? MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true)
-                : MoveTo2(WorldPosition(bot->GetMapId(), out.x, out.y, out.z), false, IsReaction(), false, true,
-                    nullptr, nullptr, &route);
+            bool const moved = hazardIsMine
+                ? MoveTo2(WorldPosition(bot->GetMapId(), out.x, out.y, out.z), false, IsReaction(), false, true,
+                    nullptr, nullptr, &landingRoutes[pick])
+                : MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true);
             if (moved)
             {
                 lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
