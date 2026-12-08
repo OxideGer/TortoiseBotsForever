@@ -14709,6 +14709,20 @@ inline bool StandPullWipeOffStand(const Run& r, const Facts& f, bool deathSpotKn
     return deathSpotKnown && ai::PlanDistance(r.leadDeathX, r.leadDeathY, r.leadDeathZ, st->x, st->y, st->z) > kHoldReturnYd;
 }
 
+// #1104: the point a stand-row return goes back to: the row's own stand (the move row right before the pull row). A run
+// placed on the pull row itself (the live host sets startStep to it) never walked that row, so LastReachedBefore and
+// WalkBackPoint's start-step floor name the pull row (the pack's point, where the tank ended the fight) instead. The
+// stand is the target when the party walked it (the checkpoint) or the run was placed on the pull row; every other
+// return, and a stand-row wipe on the way to a stand it has not reached, keeps `fallback`.
+inline std::size_t StandRowReturnPoint(const Run& r, std::size_t fallback)
+{
+    if (!r.wipeReturnStandRow || r.step == 0 || !StandPullRowStand(r))
+        return fallback;
+    std::size_t const stand = r.step - 1;
+    bool const walked = r.routeKnown && r.checkpoint != static_cast<std::size_t>(-1) && r.checkpoint >= stand;
+    return (walked || r.startStep == r.step) ? stand : fallback;
+}
+
 // A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
 // be walked (frozen, held for a summon or return, off the plan's map or copy, in a fight, on a crowd-control wait, or
 // moved by a route return or summon walk).
@@ -19895,7 +19909,9 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     const PlanStep* cur = Current(r);
     if (!cur)
         return;
-    std::size_t const last = WalkBackPoint(r); // (WalkBackPoint: also the noPathSkips case)
+    // #1104: a stand-row return walks back to its stand even when the run was placed on the pull row (WalkBackPoint's
+    // start-step floor names the pull row then, and its `last == r.step` below would schedule no walk at all).
+    std::size_t const last = StandRowReturnPoint(r, WalkBackPoint(r)); // (WalkBackPoint: also the noPathSkips case)
     // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
     if (PlacedRunRescue(r, f))
         return;
@@ -20194,7 +20210,7 @@ inline std::size_t WipeReturnReached(const Run& r)
     std::size_t last = LastReachedBefore(r, r.step);
     if (r.startStep > 0 && r.startStep <= r.step && (last == static_cast<std::size_t>(-1) || last < r.startStep))
         last = r.startStep;
-    return last;
+    return StandRowReturnPoint(r, last); // #1104: a stand-row return's own stand, a placed run's included
 }
 
 // The point the run entered the wipe's leg at: its first run move point, else the last move point before the leg (a
@@ -20443,7 +20459,8 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
         if (i != static_cast<std::size_t>(-1) && std::find(out.begin(), out.end(), i) == out.end())
             out.push_back(i);
     };
-    for (std::size_t j = last + 1; j-- > r.startStep;)
+    // #1104: the floor is the stand for a placed stand-row return (its stand lies before the placed start step).
+    for (std::size_t j = last + 1; j-- > std::min(r.startStep, last);)
     {
         const PlanStep& p = r.plan->steps[j];
         if (p.kind != PlanStepKind::Move || PointInLiquid(&f, p.x, p.y, p.z))
@@ -20762,9 +20779,9 @@ inline bool StandReturnWalksBack(Run& r, const Facts& f, const std::string& why,
     r.rescueHoldMs = 0;
     r.wipeReturnDue = false;
     r.wipeReturnOwed = false;
-    r.wipeReturnStandRow = false;
     r.note = "wipe return: " + why + ": the party walks back to the stand";
-    StartWalkBack(r, f); // its own note (the way back) stands over this one when it has any
+    StartWalkBack(r, f); // the latch names the stand; its own note (the way back) stands over this one when it has any
+    r.wipeReturnStandRow = false;
     return true;
 }
 
@@ -35932,7 +35949,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // #1104: a stand-row near wipe raises the bodies lying beside the party first (the hold below); once
                 // ghosts are all that is left down, the full wipe's bounded ghost recovery takes them over, so a corpse
                 // path that does not come back never ends in the regroup's revive pause.
-                bool const ghostOnly = !wipeReturnReleases && f.dead > 0 && f.ghosts == f.dead;
+                bool const ghostOnly = !wipeReturnReleases && f.ghosts > 0 &&
+                    (f.ghosts == f.dead || r.regroupMs >= kRegroupReviveMs);
                 if ((wipeReturnReleases || ghostOnly) && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
@@ -36283,17 +36301,19 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // retry, an approach resumed in place): the run's events say so, never a silent drop. Read before the walk
         // back goes: one that finds nothing to walk (the lead bot already stands on its point) drops nothing.
         bool const wipeReturnDropped = wipeReturn && !r.walkBackDue;
-        if (r.walkBackDue && standRowReturn)
-        {
-            // #1104: a refused stand-row return is given up to the walk back, never paused: nothing stays owed while
-            // the party walks to the stand (the refusal is already a run event).
-            r.wipeReturnDue = false;
-            r.wipeReturnOwed = false;
-            r.wipeReturnStandRow = false;
-        }
         if (r.walkBackDue)
         {
+            // #1104: a refused stand-row return is given up to the walk back, never paused: nothing stays owed while
+            // the party walks to the stand (the refusal is already a run event). The latch names the stand for the
+            // walk and goes with it.
+            if (standRowReturn)
+            {
+                r.wipeReturnDue = false;
+                r.wipeReturnOwed = false;
+            }
             StartWalkBack(r, f, abandoned);
+            if (standRowReturn)
+                r.wipeReturnStandRow = false;
             if (r.walkBack)
                 return order; // the next tick reads the facts for the first point
         }

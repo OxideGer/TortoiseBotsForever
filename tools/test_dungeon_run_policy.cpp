@@ -14096,6 +14096,61 @@ static void TestStandPullStuckGhostIsFetched_1104()
     CHECK(r.note.find("still a ghost after") != std::string::npos);
 }
 
+// T14: a run placed on the pull row itself (the live host sets startStep to it): the stand-row return still goes to the
+// row's stand, not the pull point, and its walk back is the stand. Fails before the fix: WipeReturnReached and
+// StartWalkBack's start-step floor named the pull row, so the party returned to the pack, or no walk was scheduled.
+static void TestStandPullPlacedRunReturnsToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.startStep = 2; // the live host's placed start: on the pull row itself
+    r.routeKnown = false;
+    r.checkpoint = static_cast<std::size_t>(-1);
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1); // the stand's row, not the pull row
+    CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
+    CHECK(StandRow1104Land(r, up) == 1);
+    CHECK(r.step == 1);
+    // Refused before the arming: the walk back is the stand (the pull row would schedule none).
+    Run w = Start(&plan, 2);
+    w.startStep = 2;
+    w.routeKnown = false;
+    w.checkpoint = static_cast<std::size_t>(-1);
+    StandRow1104Wipe(w, 105.0f);
+    w.strandStep = w.step;
+    Facts up2 = StandRow1104Up(105.0f);
+    CHECK(Tick(w, up2).empty());
+    CHECK(w.state == State::Running);
+    CHECK(w.walkBack && w.walkBackIdx == 1);
+}
+
+// T15: a stand-row near wipe with one ghost and one corpse the revive did not release: past the regroup's revive budget
+// the ghost is handed to the bounded recovery instead of the pause. Fails before the fix: the mixed roster never
+// reached the ghost recovery, and the regroup paused at its revive budget with the ghost still down.
+static void TestStandPullMixedGhostAndCorpseIsRecovered_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"}; // Ann is released; Bo's corpse stays down
+    CHECK(Tick(r, mixed) == "revive party"); // no resurrector: the release goes out
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty() && r.state == State::Running;
+        ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.state == State::Running); // never the regroup's pause
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64227,6 +64282,8 @@ int main()
     TestStandPullReturnNeverTeleportsOutOfAFight_1104();
     TestStandPullWipeFourthDeathKeepsTheStandRow_1104();
     TestStandPullStuckGhostIsFetched_1104();
+    TestStandPullPlacedRunReturnsToTheStand_1104();
+    TestStandPullMixedGhostAndCorpseIsRecovered_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
