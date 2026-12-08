@@ -60,12 +60,14 @@ class RoleWiring(unittest.TestCase):
             self.assertIn(text, body)
             return body.index(text)
 
+        settle = at("SettleRoleSpecOrder(")
         plan = at("PlanTankOrder(")
-        role = at("if (write.roleSet)")
-        stored = at("PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, write.role);")
-        spec = at("PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);")
-        kit = at("ApplyKit(ai, write.roleSet ? write.role : ai->GetForcedRole(), write.roleSet);")
+        role = at("if (eff.roleSet)")
+        stored = at("PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, eff.role);")
+        spec = at("PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, eff.specTab);")
+        kit = at("ApplyKit(ai, eff.roleSet ? eff.role : ai->GetForcedRole(), eff.roleSet);")
         refit = at("autogear::RefitRecordedGearMode(bot);")
+        self.assertLess(settle, plan, "the role/spec order settles before the tank-kit refusal and the writes")
         self.assertLess(plan, role, "the tank-kit refusal comes before a role is stored")
         self.assertLess(role, stored)
         self.assertLess(stored, spec, "the role is stored before the spec tab")
@@ -73,12 +75,12 @@ class RoleWiring(unittest.TestCase):
         self.assertLess(kit, refit, "the gear refit follows the kit rebuild")
         # A real player has no bot kit: the tank rule and the role map are for bot characters.
         self.assertIn("bool const hostBot = BotMgr::Instance().IsBot(guid);", body)
-        self.assertIn("write.roleSet && hostBot", body)
+        self.assertIn("eff.roleSet && hostBot", body)
         self.assertIn("if (hostBot)", body)
         # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated.
         self.assertIn("ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());", body)
         # The gear mode is refitted only when the tab really changed, so a bare role does not re-gear a hire.
-        self.assertIn("bool const specChanged = write.specTab >= -1 && write.specTab != oldSpecTab;", body)
+        self.assertIn("bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;", body)
         self.assertIn("if (specChanged)\n            autogear::RefitRecordedGearMode(bot);", body)
 
     def test_gm_paths_share_the_write(self):
