@@ -169,6 +169,30 @@ namespace ai
         return RescueDestination::None;
     }
 
+    // The isolated-zone verdict for one rescue destination. `storedZoneId` is the zone the destination's own data
+    // names (a validated alt level-zone spot's row, the home bind's stored area), 0 when it names none;
+    // `liveZoneId`/`liveAreaId` are the terrain answers the caller read for the point, 0 when the map answered
+    // nothing. A cold, unloaded map answers nothing at all, so a listed destination could otherwise pass the filter
+    // unseen: the stored zone is judged beside the live ones, and a point none of them places is unplaceable, which
+    // the caller skips.
+    enum class RescuePointVerdict : std::uint8_t
+    {
+        Allowed,
+        Listed,
+        Unplaceable
+    };
+
+    inline RescuePointVerdict JudgeRescuePoint(std::uint32_t storedZoneId, std::uint32_t liveZoneId,
+        std::uint32_t liveAreaId, bool (*isListed)(std::uint32_t))
+    {
+        if (!storedZoneId && !liveZoneId && !liveAreaId)
+            return RescuePointVerdict::Unplaceable;
+        if ((storedZoneId && isListed(storedZoneId)) || (liveZoneId && isListed(liveZoneId)) ||
+            (liveAreaId && isListed(liveAreaId)))
+            return RescuePointVerdict::Listed;
+        return RescuePointVerdict::Allowed;
+    }
+
     // Deaths needed before a misplaced bot is moved (a town loop overrides this). An isolated custom start has no
     // walk out at any level, so one death there is enough; a guarded town reports no area level of its own (the
     // guards, not the zone, are the evidence), so only a sub-10 bot takes the one-death shortcut there.

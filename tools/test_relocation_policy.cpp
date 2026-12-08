@@ -18,12 +18,14 @@ using ai::CheckHopeless;
 using ai::CheckRescueScope;
 using ai::ChooseRescueDestination;
 using ai::HopelessFacts;
+using ai::JudgeRescuePoint;
 using ai::RelocateDeathMinimum;
 using ai::RelocateDecision;
 using ai::RelocateEligible;
 using ai::RelocateRefusal;
 using ai::RescueDestination;
 using ai::RescueDestinationFacts;
+using ai::RescuePointVerdict;
 using ai::RescueScope;
 
 namespace pure = tbhost::altlevelzone::pure;
@@ -224,6 +226,27 @@ int main()
         CHECK(ChooseRescueDestination(false, facts) == RescueDestination::Start);
     }
     std::cout << "  [PASS] a rescue never lands in a listed isolated start zone\n";
+
+    // The point filter behind that choice: the destination's stored zone answers for a cold tile (area 0), a point
+    // nothing places is skipped rather than allowed, and a zone or area outside the list passes.
+    {
+        auto const listed = [](std::uint32_t id) { return id == 40 || id == 41; };
+        bool (*const isListed)(std::uint32_t) = listed;
+
+        // area 0, a listed zone: skipped.
+        CHECK(JudgeRescuePoint(40, 0, 0, isListed) == RescuePointVerdict::Listed);
+        // area 0 and no zone at all: nothing places the point, so it is skipped.
+        CHECK(JudgeRescuePoint(0, 0, 0, isListed) == RescuePointVerdict::Unplaceable);
+        // area 0, an unlisted stored zone: allowed.
+        CHECK(JudgeRescuePoint(12, 0, 0, isListed) == RescuePointVerdict::Allowed);
+        // A live answer outside the list is allowed even without a stored zone; listed live answers are not.
+        CHECK(JudgeRescuePoint(0, 12, 12, isListed) == RescuePointVerdict::Allowed);
+        CHECK(JudgeRescuePoint(0, 40, 0, isListed) == RescuePointVerdict::Listed);
+        CHECK(JudgeRescuePoint(12, 12, 41, isListed) == RescuePointVerdict::Listed);
+        // With no list configured the caller never reaches the filter; the empty list itself is a host short-circuit
+        // (pinned by forever/tools/test_relocate_wiring.py) so an unplaceable point still rescues there.
+    }
+    std::cout << "  [PASS] a rescue skips only a listed destination or one nothing places\n";
 
     // The rescue lands in a level-fitting zone other than the one the bot stands in, never a capital or the other
     // team's home zone.

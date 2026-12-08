@@ -355,7 +355,7 @@ bool TryRelocate(Player* bot, std::uint32_t sameMap, PointAllowed pointAllowed)
             [pointAllowed](std::size_t index)
             {
                 pure::Spot const& spot = g_spots[index];
-                return !pointAllowed(spot.map, spot.x, spot.y, spot.z);
+                return !pointAllowed(spot.zone, spot.map, spot.x, spot.y, spot.z);
             }), near.end());
     bool teleportRefused = false;
     std::vector<std::size_t> const plan = pure::AttemptPlan(g_spots, near, {}, [](std::size_t count)

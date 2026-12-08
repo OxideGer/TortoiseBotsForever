@@ -20,6 +20,7 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 
+#include "DB2Stores.h"
 #include "Group.h"
 #include "Log.h"
 #include "Map.h"
@@ -108,27 +109,48 @@ void DropTravelTarget(PlayerbotAI* ai)
     target->SetExpireIn(1000);
 }
 
-// The racial start a sub-10 bot belongs at; the home bind when the store has no row for the race and class, when
-// the start is a zone the operator listed, or when one lies off the map a live farm order pins the bot to. Both
-// destinations are checked: a rescue that lands in a listed zone has not moved the bot out of the deaths it is
-// answering.
-bool IsolatedRescuePoint(WorldLocation const& loc)
+// The zone a stored area id belongs to: a home bind names its graveyard area, not the zone. 0 when the store has no
+// row, which the filter then reads as no stored answer.
+uint32 StoredZoneOf(uint32 areaId)
 {
-    // The first answer for a cold tile comes from the grid alone, before its world models are loaded: ask again and
-    // judge the point by the area a player standing there gets, the same cold/loaded read the level-zone index makes.
-    WorldPosition const pos(loc);
-    pos.GetArea();
-    AreaTableEntry const* const area = pos.GetArea();
-    if (!area)
-        return false;   // no terrain answer: not evidence of a listed zone
-    uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
-    return PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->ID);
+    if (!areaId)
+        return 0;
+    AreaTableEntry const* const area = sAreaTableStore.LookupEntry(areaId);
+    return area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
 }
 
-// The validated rescue point filter the level-10-and-up move takes: the same list check as the lowbie destinations.
-bool RescuePointAllowed(uint32 mapId, float x, float y, float z)
+// True when the point must be skipped as (or possibly) a listed isolated zone. `storedZoneId` is the zone the
+// destination's own data names (a validated spot's row, the home bind's area), 0 when it names none. The terrain read
+// for a cold destination can answer nothing, so the filter judges the stored zone, the live zone and the live area,
+// and skips a point none of them places: a listed destination cannot be ruled out that way. One read only - asking
+// twice does not warm a tile the map no longer holds.
+bool IsolatedRescuePoint(WorldLocation const& loc, uint32 storedZoneId)
 {
-    return !IsolatedRescuePoint(WorldLocation(mapId, x, y, z));
+    if (sPlayerbotAIConfig.isolatedStartZones.empty())
+        return false;   // the shipped default: no zone is isolated, so the point costs no terrain read
+    AreaTableEntry const* const area = WorldPosition(loc).GetArea();
+    uint32 const liveAreaId = area ? area->ID : 0;
+    uint32 const liveZoneId = area ? (area->ParentAreaID ? area->ParentAreaID : area->ID) : 0;
+    switch (ai::JudgeRescuePoint(storedZoneId, liveZoneId, liveAreaId, PlayerbotAIConfig::IsIsolatedCustomZone))
+    {
+        case ai::RescuePointVerdict::Allowed:
+            return false;
+        case ai::RescuePointVerdict::Listed:
+            return true;
+        case ai::RescuePointVerdict::Unplaceable:
+            break;
+    }
+    TC_LOG_INFO("tortoisebots",
+        "TortoiseBots: rescue skips map {} ({:.1f}, {:.1f}, {:.1f}): its stored zone and its terrain area are both "
+        "unknown", loc.GetMapId(), loc.GetPositionX(), loc.GetPositionY(), loc.GetPositionZ());
+    return true;
+}
+
+// The validated rescue point filter the level-10-and-up move takes: the same list check as the lowbie destinations,
+// judged by the spot's own row zone as well as its terrain answer.
+bool RescuePointAllowed(uint32 storedZoneId, uint32 mapId, float x, float y, float z)
+{
+    return !IsolatedRescuePoint(WorldLocation(mapId, x, y, z), storedZoneId);
 }
 
 bool TeleportToDestination(Player* bot, PlayerInfo const* info, ai::RescueDestination destination)
@@ -145,6 +167,11 @@ bool TeleportToDestination(Player* bot, PlayerInfo const* info, ai::RescueDestin
     return false;
 }
 
+// The racial start a sub-10 bot belongs at; the home bind when the store has no row for the race and class, when
+// the start is a zone the operator listed, or when one lies off the map a live farm order pins the bot to. Both
+// destinations are checked: a rescue that lands in a listed zone has not moved the bot out of the deaths it is
+// answering.
+//
 // sameMapOnly: a live farm order pins the rescue to the bot's own map (both destinations are checked, so a start
 // on the map does not license a home bind on another continent).
 bool MoveToStart(Player* bot, bool sameMapOnly)
@@ -157,12 +184,14 @@ bool MoveToStart(Player* bot, bool sameMapOnly)
     ai::RescueDestinationFacts facts;
     facts.startUsable = info != nullptr;
     facts.homeBindUsable = true;
+    // The store's racial start names no zone of its own; the home bind's stored area names one.
+    uint32 const homeBindZone = StoredZoneOf(bot->m_homebindAreaId);
     if (info)
     {
-        facts.startIsolated = IsolatedRescuePoint(info->createPosition.Loc);
+        facts.startIsolated = IsolatedRescuePoint(info->createPosition.Loc, 0);
         facts.startOnOrderMap = onOrderMap(info->createPosition.Loc);
     }
-    facts.homeBindIsolated = IsolatedRescuePoint(bot->m_homebind);
+    facts.homeBindIsolated = IsolatedRescuePoint(bot->m_homebind, homeBindZone);
     facts.homeBindOnOrderMap = onOrderMap(bot->m_homebind);
 
     bool const allowIsolatedZones = sPlayerbotAIConfig.allowIsolatedCustomStartingZones;
@@ -267,7 +296,8 @@ bool LowbieHome(Player* bot)
         return false;
     if (!ai::ShouldSendLowbieHome(bot->GetLevel(), true, areaLevel, homeLevel))
         return false;
-    if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones && IsolatedRescuePoint(bot->m_homebind))
+    if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
+        IsolatedRescuePoint(bot->m_homebind, StoredZoneOf(bot->m_homebindAreaId)))
     {
         TC_LOG_INFO("tortoisebots",
             "TortoiseBots: lowbie {} level {} stays: its home bind is in AiPlayerbot.IsolatedStartZones",
