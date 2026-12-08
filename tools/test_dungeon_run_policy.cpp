@@ -11127,8 +11127,48 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             Tick(r, f);
             ++ticks;
         }
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60); // exactly the row's 60 s, none spent on the walk
+        // The tick that reads the lead at the point still has the walk in flight, so it holds the clock too; the 60 s then start there.
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 61);
         CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // The clock also holds while the step's own walk to the point is still under way inside the ring (#1064 review): 5 s of
+    // the row's timeout left, the lead walks in from 50 yd, and the last stretch inside kGossipWalkYd spends nothing either; the
+    // pause comes only after the lead stands at the point for the 5 s that are left.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true; // the carrier never frees at the point: the clock runs without an order
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.carrierBusy = false;
+        f.leadX = 60.0f; // 50 yd from the point at x=10: the step walks in
+        unsigned walkTicks = 0;
+        while (r.state == State::Running && !r.orderSent && walkTicks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++walkTicks;
+        }
+        CHECK(r.state == State::Running && r.orderSent && r.step == 0);
+        CHECK(r.gossipNoNpcMs == 55000); // the walk in, its last 20 yd inside the ring included, spent nothing
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 5); // the 5 s left, once the lead stands at the point
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 }
 

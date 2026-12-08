@@ -3500,9 +3500,9 @@ struct Run
     std::vector<std::string> lootBagsFull;
     // gossip with ai::kPlanFlagWaitForNpc (#1008): the wait for an NPC the by-entry search did not find. gossipNoNpcSince: the clock runs
     // (real elapsed ms, ticked by GossipStep) from the first such refusal of the step until it ends; gossipNoNpcMs: that clock, which
-    // holds while the lead bot is farther than kGossipWalkYd from the step's point (#1064: an approach walk spends no timeout);
-    // gossipRetryMs: ms since the last refusal (the order goes out again every kGossipNpcRetryMs). ResetStep clears all of it: a
-    // resume after the wait's own pause is an explicit new try, and a wipe replays the event, so the NPC walks again.
+    // holds while a walk to the step's point is under way or the lead bot is farther than kGossipWalkYd from it (#1064: an approach
+    // walk spends no timeout); gossipRetryMs: ms since the last refusal (the order goes out again every kGossipNpcRetryMs). ResetStep
+    // clears all of it: a resume after the wait's own pause is an explicit new try, and a wipe replays the event, so the NPC walks again.
     bool gossipNoNpcSince = false;
     std::uint32_t gossipNoNpcMs = 0;
     std::uint32_t gossipRetryMs = 0;
@@ -24871,9 +24871,11 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         return;
     }
     // The clock counts real elapsed time since the first refusal (the waits and the orders in flight), but only while the lead bot
-    // stands within kGossipWalkYd of the step's point (#1064): an approach walk, or the walk back after a wipe, does not spend the
-    // row's timeout. ResetStep clears the clock: a resume is an explicit new try.
-    if (r.gossipNoNpcSince && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kGossipWalkYd)
+    // stands within kGossipWalkYd of the step's point and no walk to that point is under way (#1064): an approach walk, or the walk
+    // back after a wipe, does not spend the row's timeout (also its last stretch inside the ring: the step walks to the point until
+    // it arrives, so a walk still in flight is the approach, not the wait). ResetStep clears the clock: a resume is a new try.
+    bool const walking = r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z;
+    if (r.gossipNoNpcSince && !walking && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kGossipWalkYd)
         r.gossipNoNpcMs += dt;
     // One deadline from the first refusal, whatever the step is doing: a retry in flight that nobody answers, a busy carrier and the gaps
     // between orders all run into it (an answer that arrives this tick is read first: a refusal goes through GossipWaitForNpc, an ACK ends the step).
