@@ -295,17 +295,26 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
 
     order = sorted(steps)
 
-    def approach_pull(i):
-        """The plain pull row that the move `order[i]` leads straight into: only the LAST move into a plain pull (rest rows may sit
-        between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally. A stand pull has no
-        exemption at all: the stand exists to keep the party away from its units. None otherwise."""
+    def next_non_rest(i):
         q = order[i]
         j = i + 1
         while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
             j += 1
-        if (j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull'
-                and not int(steps[order[j]]['flags']) & STAND_PULL_FLAG):
-            return order[j]
+        return order[j] if j < len(order) and order[j][0] == q[0] else None
+
+    def stand_pull(i):
+        nxt = next_non_rest(i)
+        if nxt is not None and steps[nxt]['kind'] == 'pull' and int(steps[nxt]['flags']) & STAND_PULL_FLAG:
+            return nxt
+        return None
+
+    def approach_pull(i):
+        """The plain pull row that the move `order[i]` leads straight into: only the LAST move into a plain pull (rest rows may sit
+        between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally. A stand pull has no
+        exemption at all: the stand exists to keep the party away from its units. None otherwise."""
+        nxt = next_non_rest(i)
+        if nxt is not None and steps[nxt]['kind'] == 'pull' and not int(steps[nxt]['flags']) & STAND_PULL_FLAG:
+            return nxt
         return None
 
     pos, pos_row = None, None
@@ -317,27 +326,18 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         inscope = scope is None or scope(q)
         if kind in MOVE_KINDS:
             n_pull = approach_pull(i)
+            s_pull = stand_pull(i)
+            lead_pull = n_pull or s_pull
             own, own_lanes = own_of(n_pull) if n_pull else ((), ())
-            # a stand: the move right before a stand pull (only rest rows between; a boss or any other row between means no stand)
-            j = i + 1
-            while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
-                j += 1
-            is_stand = bool(j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull'
-                            and int(steps[order[j]]['flags']) & STAND_PULL_FLAG)
-            if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):   # a walk belongs to both its end rows
+            pull_in_scope = lead_pull is not None and in_scope(lead_pull)
+            if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row) or pull_in_scope):   # a walk belongs to both its end rows and the pull it leads into
                 check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
-            if inscope:
-                if is_stand:
-                    own, own_lanes = own_of(order[j])
-                    check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
+            if s_pull is not None and (inscope or in_scope(s_pull)):
+                own, own_lanes = own_of(s_pull)
+                check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
             pos, pos_row = here, q
         elif kind == 'rest':
-            j = i + 1
-            while j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'rest':
-                j += 1
-            before_stand = (j < len(order) and order[j][0] == q[0] and steps[order[j]]['kind'] == 'pull'
-                            and int(steps[order[j]]['flags']) & STAND_PULL_FLAG)
-            if inscope and not before_stand:   # a rest before a stand pull is the stand, checked on its move row
+            if inscope and stand_pull(i) is None:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
         elif kind == 'boss':
             pos, pos_row = here, q
