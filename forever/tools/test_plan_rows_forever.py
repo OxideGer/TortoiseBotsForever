@@ -34,7 +34,7 @@ sys.path.insert(0, HERE)
 import plan_rows_forever as P  # noqa: E402
 import plan_clearance as PC  # noqa: E402
 
-ROOT = os.path.dirname(HERE)                  # .../forever
+ROOT = os.environ.get('TORTOISEBOTS_ROOT') or os.path.dirname(HERE)  # .../forever
 REPO = os.path.dirname(ROOT)                  # the checkout
 PLAN_FILES = sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql')))
 WIDTH = {('ai_dungeon_plan', 'plan'): 32, ('ai_dungeon_plan', 'source'): 64, ('ai_dungeon_plan', 'comment'): 255,
@@ -83,8 +83,9 @@ def shipped():
     """{plan: (path, map)}: the newest file of every plan (an older file is superseded by name order).
     A later migration that only updates a plan's rows (no ai_dungeon_plan row of its own) is not a plan."""
     out = {}
-    for path in PLAN_FILES:
-        text = open(path, encoding='utf-8').read()
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql'))):
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
         table = P.parse_sql(text)
         if 'ai_dungeon_plan' not in table:
             continue
@@ -96,8 +97,8 @@ def shipped():
 
 
 def read_plan(path):
-    table = P.parse_sql(open(path, encoding='utf-8').read())
-    return table
+    with open(path, encoding='utf-8') as f:
+        return P.parse_sql(f.read())
 
 
 def header_counts(path, name):
@@ -1444,27 +1445,529 @@ ZF_FIX_LEGS = (9, 11)          # the only legs the fix migration may write
 ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
 
 
-def zf_apply_fix(rows, units, text):
-    """The zulfarrak step and unit rows after the fix migration: its DELETEs, its INSERTs, its UPDATE."""
-    table = P.parse_sql(text)
+def _split_sql_statements(text):
+    """Split SQL text into statements on ';' outside single quotes, backticks and comments."""
+    out, buf = [], []
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            buf.append(ch)
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            buf.append(ch)
+            if ch == '`':
+                in_bt = False
+        elif ch == '-' and i + 1 < n and text[i + 1] == '-':
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        elif ch == "'":
+            in_sq = True
+            buf.append(ch)
+        elif ch == '`':
+            in_bt = True
+            buf.append(ch)
+        elif ch == ';':
+            stmt = ''.join(buf).strip()
+            if stmt:
+                out.append(stmt)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    stmt = ''.join(buf).strip()
+    if stmt:
+        out.append(stmt)
+    return out
+
+
+def _split_outside(text, sep_pattern):
+    """Split `text` on `sep_pattern` only at parenthesis depth 0 outside quotes."""
+    rx = re.compile(sep_pattern, re.I)
+    out, start = [], 0
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            if ch == '`':
+                in_bt = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '`':
+            in_bt = True
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            m = rx.match(text, i)
+            if m:
+                out.append(text[start:i].strip())
+                i = m.end()
+                start = i
+                continue
+        i += 1
+    out.append(text[start:].strip())
+    return out
+
+
+def _parse_sql_literal(expr):
+    """Parse a SQL string or numeric literal; returns None if not a simple literal."""
+    expr = expr.strip()
+    if len(expr) >= 2 and expr[0] == "'" and expr[-1] == "'":
+        inner = expr[1:-1]
+        # verify no unescaped single quote inside
+        i, n, buf = 0, len(inner), []
+        while i < n:
+            if inner[i] == "'":
+                if i + 1 < n and inner[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                    continue
+                return None
+            buf.append(inner[i])
+            i += 1
+        return ''.join(buf)
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", expr):
+        return float(expr) if '.' in expr else int(expr)
+    return None
+
+
+# The shipped schema's defaults (forever/sql/world/2026_11_20_00_tortoisebots_plans.sql, plus `door` from
+# 2026_11_23_01_tortoisebots_step_door.sql): an INSERT may omit these columns and the server fills them, so the overlay must carry
+# them too or clearance reads a missing `flags`. None: the column has no default, so its INSERT must name it (the server rejects the
+# INSERT that leaves it out).
+STEP_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'kind': None, 'entry': 0, 'x': 0, 'y': 0, 'z': 0, 'radius': 0, 'item': 0,
+                'param': 0, 'door': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
+UNIT_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'idx': None, 'entry': None, 'x': None, 'y': None, 'z': None,
+                'role': 'pack', 'comment': ''}
+
+
+def _canonical_col(col, columns, source, stmt):
+    """The schema's spelling of a column (MySQL resolves a column name case-insensitively), or raise for a column it has not."""
+    name = col.lower()
+    if name not in columns:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return name
+
+
+def _canonical_row(row, columns, source, stmt):
+    """The row keyed by the schema's column names; an unknown column, or the same column named twice, raises."""
+    out = {}
+    for col, value in row.items():
+        name = _canonical_col(col, columns, source, stmt)
+        if name in out:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        out[name] = value
+    return out
+
+
+def _fill_schema_defaults(row, columns, source, stmt):
+    """Add every defaulted column the INSERT left out (a column whose default is None must be in the INSERT: the server needs it)."""
+    for col, default in columns.items():
+        if col not in row:
+            if default is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            row[col] = default
+
+
+def _apply_duplicate_update(row, values_row, text, source, stmt, columns):
+    """Apply an INSERT's ON DUPLICATE KEY UPDATE assignments to the row already in the table: `col` = VALUES(`col`) takes the
+    inserted tuple's value, a literal sets it, `col` = `col` changes nothing; any other expression raises, so the overlay never
+    validates a row the server will not load. A `plan` assignment is a cross-plan move the overlay cannot model: it raises."""
+    for item in _split_outside(text, r"\s*,\s*"):
+        mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+        if not mc:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        col, rhs = _canonical_col(mc.group(1), columns, source, stmt), mc.group(2).strip()
+        if col == 'plan':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a row changing plan: not modelled (TBF #1098)
+        if (mv := re.fullmatch(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", rhs, re.I)):
+            row[col] = values_row[_canonical_col(mv.group(1), columns, source, stmt)]
+        elif (lit := _parse_sql_literal(rhs)) is not None:
+            row[col] = lit
+        elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), columns, source, stmt) == col:
+            row[col] = int(row[col]) | int(mb.group(2))
+        elif re.fullmatch(rf"`?{re.escape(col)}`?", rhs, re.I):
+            pass
+        else:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+
+
+def _split_values_tuples(text, source, stmt):
+    """The top-level `(...)` tuples of an INSERT's VALUES text, whatever the line breaks or separators: quote-aware, and any text
+    between tuples other than commas or whitespace raises (the overlay never drops a tuple it cannot read)."""
+    out, depth, start, in_sq, i = [], 0, None, False, 0
+    while i < len(text):
+        ch = text[i]
+        if in_sq:
+            if ch == '\\' and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '(':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append(text[start:i + 1])
+                start = None
+            elif depth < 0 or start is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        elif depth == 0 and not ch.isspace() and ch != ',':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        i += 1
+    if depth != 0 or not out:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return out
+
+
+def apply_migration(rows, units, text, name, source='<migration>'):
+    """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
+
+    An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
+    a plain INSERT there raises, since the server would not load it. A ROLLBACK puts the rows back to the BEGIN: the server keeps
+    only the committed ones, so the overlay never validates rows a rolled-back migration left behind (TBF #1098). Savepoints are
+    not modelled: `ROLLBACK TO` raises."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
-    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'zulfarrak' AND `leg` = (\d+);",
-                         text):
-        leg = int(m.group(2))
-        if m.group(1) == 'ai_dungeon_step':
-            rows = {k: v for k, v in rows.items() if k[0] != leg}
-        else:
-            units = [u for u in units if int(u['leg']) != leg]
-    for s in table.get('ai_dungeon_step', (None, []))[1]:
-        rows[(int(s['leg']), int(s['seq']))] = dict(s)
-    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
-                         r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
-        row = rows.get((int(m.group(4)), int(m.group(5))))
-        if row is not None:
-            row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    snapshot = None   # the rows at BEGIN: a ROLLBACK restores them (MySQL keeps a rolled-back transaction's writes nowhere)
+    for stmt in _split_sql_statements(text):
+        if re.match(r"^(?:START\s+TRANSACTION|BEGIN)\b", stmt, re.I):
+            # MySQL has no nested transactions: a second BEGIN commits the open one, so the current rows become the snapshot
+            snapshot = ({k: dict(v) for k, v in rows.items()}, [dict(u) for u in units])
+            continue
+        if re.match(r"^COMMIT\b", stmt, re.I):
+            snapshot = None
+            continue
+        if re.match(r"^ROLLBACK\b", stmt, re.I):
+            if re.match(r"^ROLLBACK\s+(?:TO|AND)\b", stmt, re.I):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # savepoint / chained rollback: not modelled
+            if snapshot is not None:
+                rows, units = snapshot
+                snapshot = None
+            continue
+        if re.match(r"^(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue
+        m_del = re.match(r"^DELETE\s+FROM\s+`?(\w+)`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+        if m_del:
+            tbl, where = m_del.group(1), m_del.group(2)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = None
+            for clause in _split_outside(where, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?leg`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq_eq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>=\s*(\d+)", clause, re.I)):
+                    seq_ge = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<\s*(\d+)", clause, re.I)):
+                    seq_lt = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<=\s*(\d+)", clause, re.I)):
+                    seq_le = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
+                    seq_gt = int(mc.group(1))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+
+            def _match_del(rl, rq):
+                if leg is not None and rl != leg:
+                    return False
+                if leg_in is not None and rl not in leg_in:
+                    return False
+                if seq_eq is not None and rq != seq_eq:
+                    return False
+                if seq_ge is not None and rq < seq_ge:
+                    return False
+                if seq_lt is not None and rq >= seq_lt:
+                    return False
+                if seq_le is not None and rq > seq_le:
+                    return False
+                if seq_gt is not None and rq <= seq_gt:
+                    return False
+                return True
+
+            if tbl == 'ai_dungeon_step':
+                rows = {k: v for k, v in rows.items() if not _match_del(k[0], k[1])}
+            else:
+                units = [u for u in units if not _match_del(int(u['leg']), int(u['seq']))]
+            continue
+
+        m_ins = re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(\w+)`?\s*\(([^)]*)\)\s*VALUES\s+(.+)$", stmt, re.I | re.S)
+        if m_ins:
+            tbl = m_ins.group(1)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            ignore = bool(re.match(r"^INSERT\s+IGNORE", stmt, re.I))
+            values = m_ins.group(3)
+            m_dup = re.search(r"\bON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.+)$", values, re.I | re.S)
+            dup_part = m_dup.group(1).strip() if m_dup else None
+            if m_dup:
+                values = values[:m_dup.start()]
+            tuples = _split_values_tuples(values, source, stmt)
+            norm = (re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt[:m_ins.start(3)], count=1, flags=re.I)
+                    + ",\n".join(tuples) + ";\n")
+            norm = re.sub(r"^INSERT\s+IGNORE\s+", "INSERT ", norm, count=1, flags=re.I)   # the parser knows the plain form
+            parsed = P.parse_sql(norm)
+            if tbl not in parsed or len(parsed[tbl][1]) != len(tuples):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a tuple the parser did not read is never dropped
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
+            inserted = [_canonical_row(r, cols, source, stmt) for r in parsed[tbl][1]]
+            for r in inserted:
+                _fill_schema_defaults(r, cols, source, stmt)   # the columns this INSERT leaves out load with the schema's default
+            if tbl == 'ai_dungeon_step':
+                for s in inserted:
+                    if s.get('plan') != name:
+                        continue
+                    key = (int(s['leg']), int(s['seq']))
+                    if key in rows:
+                        # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
+                        if dup_part:
+                            _apply_duplicate_update(rows[key], s, dup_part, source, stmt, cols)
+                            new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
+                            if new_key != key:
+                                if new_key in rows:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                rows[new_key] = rows.pop(key)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
+                        rows[key] = dict(s)
+            else:
+                by_key = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in units}
+                for u in inserted:
+                    if u.get('plan') != name:
+                        continue
+                    key = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if key in by_key:
+                        if dup_part:
+                            _apply_duplicate_update(by_key[key], u, dup_part, source, stmt, cols)
+                            new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
+                            if new_key != key:
+                                if new_key in by_key:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                by_key[new_key] = by_key.pop(key)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
+                        units.append(dict(u))
+                        by_key[key] = units[-1]
+            continue
+
+        m_upd = re.match(r"^UPDATE\s+`?(\w+)`?\s+SET\s+", stmt, re.I | re.S)
+        if m_upd and m_upd.group(1) in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+            tbl = m_upd.group(1)
+            parts = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")   # a quoted SET value may hold the word WHERE
+            if len(parts) < 2:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            set_part, where_part = parts[0], " WHERE ".join(parts[1:])
+            plan_val = leg = leg_in = seq = kind = None
+            abs_guards = []
+            for clause in _split_outside(where_part, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?leg`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
+                    kind = mc.group(1)
+                elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
+                    abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None or seq is None or (leg is None and leg_in is None):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
+            assigns = []
+            for item in _split_outside(set_part, r"\s*,\s*"):
+                mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+                if not mc:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                col, rhs = _canonical_col(mc.group(1), cols, source, stmt), mc.group(2).strip()
+                lit = _parse_sql_literal(rhs)
+                if lit is not None:
+                    assigns.append((col, 'set', lit))
+                elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), cols, source, stmt) == col:
+                    assigns.append((col, 'bitor', int(mb.group(2))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if any(col == 'plan' for col, _op, _val in assigns):
+                # a row leaving its plan: the destination plan's replay never sees it, so the overlay refuses both (TBF #1098)
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+
+            def _apply_to(row):
+                if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
+                    return False
+                for col, op, val in assigns:
+                    if op == 'bitor':
+                        row[col] = int(row[col]) | val
+                    else:
+                        row[col] = val
+                return True
+
+            leg_match = lambda rl: (leg is None or rl == leg) and (leg_in is None or rl in leg_in)
+            if tbl == 'ai_dungeon_step':
+                for key in [k for k in list(rows) if k[1] == seq and leg_match(k[0])]:
+                    row = rows[key]
+                    if kind is not None and row['kind'] != kind:
+                        continue
+                    if not _apply_to(row):
+                        continue
+                    dest = (int(row['leg']), int(row['seq']))
+                    if dest != key:
+                        if dest in rows:   # the primary key: the server rejects the UPDATE too
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                        rows.pop(key)
+                        rows[dest] = row
+            else:
+                for u in list(units):
+                    if int(u['seq']) != seq or not leg_match(int(u['leg'])):
+                        continue
+                    before = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if not _apply_to(u):
+                        continue
+                    after = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if after != before and any(
+                            v is not u and (int(v['leg']), int(v['seq']), int(v['idx'])) == after for v in units):
+                        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            continue
+
+        if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
     return rows, units
+
+
+def _statement_plan(stmt):
+    """The plan a DELETE or UPDATE of a step table writes, or None when its plan predicate cannot be read (quoted or bare)."""
+    m_upd = re.match(r"^UPDATE\s+`?\w+`?\s+SET\s+", stmt, re.I | re.S)
+    if m_upd:
+        parts = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")   # a quoted SET value may hold the word WHERE
+        if len(parts) < 2:
+            return None
+        where = " WHERE ".join(parts[1:])
+    else:
+        m_del = re.match(r"^DELETE\s+FROM\s+`?\w+`?\s+WHERE\s+", stmt, re.I | re.S)
+        if not m_del:
+            return None
+        where = stmt[m_del.end():]
+    for clause in _split_outside(where, r"\s+AND\s+"):
+        mc = re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)
+        if mc:
+            return mc.group(1)
+    return None
+
+
+def _statement_sets_plan(stmt):
+    """True when an UPDATE of a step table assigns the `plan` column: a cross-plan transfer the overlay refuses (TBF #1098)."""
+    m_upd = re.match(r"^UPDATE\s+`?\w+`?\s+SET\s+", stmt, re.I | re.S)
+    if not m_upd:
+        return False
+    set_part = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")[0]   # a quoted SET value may hold the word WHERE
+    return any(re.match(r"^`?plan`?\s*=", item, re.I) for item in _split_outside(set_part, r"\s*,\s*"))
+
+
+def _writes_plan_steps(text, name):
+    """True when `text` has an INSERT, DELETE or UPDATE of the step tables for plan `name`.
+
+    The plan predicate counts quoted and bare (`` WHERE `plan` = 'x' `` and `WHERE plan = 'x'`). A DELETE or UPDATE whose plan
+    predicate cannot be read counts as this plan's: `apply_migration` then raises instead of the overlay skipping a valid
+    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan --
+    except a cross-plan move (an UPDATE that assigns `plan`): it changes both plans, and apply_migration refuses it rather than
+    passing the destination plan without the row. Any other statement writing a step table (REPLACE INTO, a shape the parser does
+    not model) counts as this plan's too, so apply_migration raises instead of the overlay passing stale rows."""
+    for stmt in _split_sql_statements(text):
+        if not re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
+            continue
+        if re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if not re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\s*\([^)]*\)\s*VALUES\b",
+                            stmt, re.I | re.S):
+                return True   # INSERT ... SELECT or another form the parser cannot read: apply_migration raises
+            if f"'{name}'" in stmt:
+                return True
+        elif re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if _statement_plan(stmt) in (None, name) or _statement_sets_plan(stmt):
+                return True
+        elif re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue   # schema and session statements: apply_migration skips them too
+        else:
+            return True
+    return False
+
+
+def final_plan(name, skip=()):
+    """(steps {(leg, seq): row}, units [row]) of `name` after its newest plan file and every later migration naming it.
+
+    `skip` (a name, a path, or a fragment of a name) leaves migrations out: the plan as it was before them."""
+    base_path, _mp = shipped()[name]
+    with open(base_path, encoding='utf-8') as f:
+        base_text = f.read()
+    # the whole base file in statement order: a base that inserts its rows and then updates them loads the updated ones
+    rows, units = apply_migration({}, [], base_text, name, source=os.path.basename(base_path))
+    skip_set = {skip} if isinstance(skip, str) else set(skip)
+    base_name = os.path.basename(base_path)
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        bname = os.path.basename(path)
+        if bname <= base_name or any(s == path or s in bname for s in skip_set):
+            continue
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        if not _writes_plan_steps(text, name):
+            continue
+        rows, units = apply_migration(rows, units, text, name, source=bname)
+    return rows, units
+
+
+def zf_apply_fix(rows, units, text):
+    """The zulfarrak step and unit rows after the fix migration: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, units, text, 'zulfarrak')
 
 
 def zf_xyz(row):
@@ -2671,7 +3174,10 @@ def test_zulfarrak_stairs_event():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_EVENT_HOLDS):
         problems.append(f'the event migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the event migration is not idempotent')
     probe = []
     for line in open(ZF_MESH_POINTS, encoding='utf-8'):
@@ -3096,39 +3602,18 @@ ZF_STAIRS_ROWS = {(12, 11): 'move', (12, 17): 'hold', (13, 0): 'hold'}   # the o
 
 
 def zf_apply_updates(rows, text):
-    """The rows after a migration's `UPDATE ai_dungeon_step SET `col` = number, ... WHERE plan, leg, seq, kind` statements."""
-    rows = {k: dict(v) for k, v in rows.items()}
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND "
-                         r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S):
-        row = rows.get((int(m.group(2)), int(m.group(3))))
-        if row is None:
-            continue
-        assert row['kind'] == m.group(4), f'update of leg {m.group(2)} seq {m.group(3)} names kind {m.group(4)}'
-        for col, val in re.findall(r"`(\w+)` = ([-\d.]+)", m.group(1)):
-            row[col] = val
-    return rows
+    """The rows after a migration's UPDATE statements: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, (), text, 'zulfarrak')[0]
 
 
 def zf_final_rows(skip=()):
-    """(the plan file's rows, the rows after EVERY zulfarrak migration on the tree, in filename order): the plan file, then each
-    other `*zulfarrak*.sql` file's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a
-    later one adds, e.g. a leg 8 change). An UPDATE of a row the applied plan does not have is skipped."""
-    base = None
-    later = []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
-                    [u for u in table['ai_dungeon_step_unit'][1]])
-            later = []
-        elif not any(s in os.path.basename(path) for s in skip):
-            later.append(path)
-    rows, units = base
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return base[0], rows
+    """(the plan file's rows, the rows after every zulfarrak migration on the tree, in filename order): the plan file, then each
+    later migration's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a later one adds, e.g. a
+    leg 8 change); `skip` leaves migrations out (a file name, a path, or a fragment of the name)."""
+    base_path, _mp = shipped()['zulfarrak']
+    base = {(int(s['leg']), int(s['seq'])): dict(s) for s in read_plan(base_path)['ai_dungeon_step'][1]}
+    rows, _ = final_plan('zulfarrak', skip=skip)
+    return base, rows
 
 
 def test_zulfarrak_stairs_fix():
@@ -3150,7 +3635,10 @@ def test_zulfarrak_stairs_fix():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_STAIRS_ROWS):
         problems.append(f'the stairs migration writes rows {sorted(touched)}, not {sorted(ZF_STAIRS_ROWS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the stairs migration is not idempotent')
     # (1) the stairs move: moved up the ramp, still between its neighbours, listed on the mesh.
     old, new = zf_xyz(before[(12, 11)]), zf_xyz(rows[(12, 11)])
@@ -4207,21 +4695,8 @@ def zf_final_plan(skip=None):
     """(steps {(leg, seq): row}, units [row]) of zulfarrak after the plan file and every later zulfarrak migration in filename
     order (like zf_final_rows, with the unit rows too); `skip` leaves one migration, or a tuple of them, out: the plan as it was
     before them."""
-    skips = {skip} if isinstance(skip, str) else set(skip or ())
-    rows, units, later = None, None, []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            rows = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
-            units = list(table['ai_dungeon_step_unit'][1])
-            later = []
-        elif path not in skips:
-            later.append(path)
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return rows, units
+    skips = (skip,) if isinstance(skip, str) else tuple(skip or ())
+    return final_plan('zulfarrak', skip=skips)
 
 
 def zf_wait_guard_problems(rows, units, wait_key, accounted=()):

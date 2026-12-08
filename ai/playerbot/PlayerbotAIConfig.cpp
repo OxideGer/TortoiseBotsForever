@@ -18,6 +18,7 @@
 #include "../../runtime/DecisionCaptureLimits.h"
 #include "../../runtime/GossipOrderPolicy.h"
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <zlib.h>
@@ -126,6 +127,11 @@ void LoadListString(std::string value, T& list)
 
         list.push_back(string);
     }
+}
+
+bool PlayerbotAIConfig::IsIsolatedCustomZone(uint32 zoneOrAreaId)
+{
+    return sPlayerbotAIConfig.isolatedStartZones.find(zoneOrAreaId) != sPlayerbotAIConfig.isolatedStartZones.end();
 }
 
 void PlayerbotAIConfig::LoadDungeonRunKeys()
@@ -982,7 +988,6 @@ bool PlayerbotAIConfig::Initialize()
     altBotsLogoutWithOwner = config.GetBoolDefault("AiPlayerbot.AltBotsLogoutWithOwner", false);
     bombRunoutDistance = config.GetFloatDefault("AiPlayerbot.BombRunoutDistance", 30.0f);
     hazardEvasionDistance = config.GetFloatDefault("AiPlayerbot.HazardEvasionDistance", 12.0f);
-    enableCustomRaidTactics = config.GetBoolDefault("AiPlayerbot.EnableCustomRaidTactics", true);
     summonAtInnkeepersEnabled = config.GetBoolDefault("AiPlayerbot.SummonAtInnkeepersEnabled", true);
     randomBotMaxLevel = config.GetIntDefault("AiPlayerbot.RandomBotMaxLevel", 60);
     randomBotLoginAtStartup = config.GetBoolDefault("AiPlayerbot.RandomBotLoginAtStartup", true);
@@ -1013,6 +1018,23 @@ bool PlayerbotAIConfig::Initialize()
             nameWeights.c_str(), randomBotNameStyleWeights[0], randomBotNameStyleWeights[1], randomBotNameStyleWeights[2]);
     randomBotNamesFile = config.GetStringDefault("AiPlayerbot.RandomBotNamesFile", "");
     allowIsolatedCustomStartingZones = config.GetBoolDefault("AiPlayerbot.AllowIsolatedCustomStartingZones", false);
+    isolatedStartZones.clear();
+    for (std::string const& token : split(config.GetStringDefault("AiPlayerbot.IsolatedStartZones", ""), ','))
+    {
+        size_t const first = token.find_first_not_of(" \t");
+        if (first == std::string::npos)
+            continue;
+        size_t const last = token.find_last_not_of(" \t");
+        std::string const text = token.substr(first, last - first + 1);
+        char* end = nullptr;
+        unsigned long long const value = std::strtoull(text.c_str(), &end, 10);
+        if (!end || *end != '\0' || text[0] == '-' || value == 0 || value > 0xFFFFFFFFull)
+        {
+            sLog.outError("AiPlayerbot.IsolatedStartZones entry '%s' is not a zone id; ignored", token.c_str());
+            continue;
+        }
+        isolatedStartZones.insert(static_cast<uint32>(value));
+    }
     relocateHopelessDeaths = config.GetBoolDefault("AiPlayerbot.RelocateHopelessDeaths", true);
     deathReleasePauseMinSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMinSec", 3)));
     deathReleasePauseMaxSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMaxSec", 10)));
@@ -1020,7 +1042,6 @@ bool PlayerbotAIConfig::Initialize()
     huntRares = config.GetBoolDefault("AiPlayerbot.HuntRares", true);
     abandonedInstanceGraceSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.AbandonedInstanceGraceSec", 90)));
     repopAtGraveyard = config.GetBoolDefault("AiPlayerbot.RepopAtGraveyard", true);
-    turtleMountAtLevel = static_cast<uint32>(config.GetIntDefault("AiPlayerbot.TurtleMountAtLevel", 18));
     levelUpMounts = config.GetBoolDefault("AiPlayerbot.LevelUpMounts", true);
     randomBotShopMounts = config.GetBoolDefault("AiPlayerbot.RandomBotShopMounts", false);
     poolGearTopUpOnLevel = config.GetBoolDefault("AiPlayerbot.PoolGearTopUpOnLevel", false);
