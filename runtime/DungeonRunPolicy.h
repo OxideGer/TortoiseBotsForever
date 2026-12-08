@@ -22437,6 +22437,20 @@ inline std::string StepFightHeldText(Run const& r, Facts const& f, OwnUnitFact c
     return text;
 }
 
+// Where a held record unit stands, for the pause that names it (#1080: a Gnomeregan stand pull ended "pack left alive: 6212
+// 100%" after three re-pulls with no place in the note, so a unit on the floor below, behind geometry or home out of the
+// pull's reach could not be told apart): its coordinates, how far from the lead bot it stands, and how far above or below
+// it. Empty for a unit the lookup did not find (its last read is no place to name).
+inline std::string StepFightPlaceText(Run const& r, Facts const& f, OwnUnitFact const& u)
+{
+    if (StepFightUnreadHolds(r, u) || !f.leadAlive)
+        return std::string();
+    float const dz = u.z - f.leadZ;
+    return " at " + Num(u.x) + " " + Num(u.y) + " " + Num(u.z) + ", " +
+        Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z)) + " yd from the lead bot, " + Num(std::fabs(dz)) +
+        (dz < 0.0f ? " yd below it" : " yd above it");
+}
+
 // Whether one of the row's own spawns still holds it: alive, hostile, attackable, and neither passed, unreachable, left
 // for the step, nor a patroller the wait gave up on. A neutral or unattackable body (a mine on no unit row) never holds
 // a row, and neither does a spawn whose fight the row already engaged (Facts::stepFightUnits holds that one) nor a
@@ -22794,8 +22808,8 @@ inline bool StepFightHoldTick(Run& r, Facts const& f, std::uint32_t dt, std::str
             if (!StepFightRecordHolds(r, f, u))
                 continue;
             ++n;
-            if (list.size() < 200)
-                list += (list.empty() ? "" : ", ") + StepFightHeldText(r, f, u);
+            if (list.size() < 300)
+                list += (list.empty() ? "" : ", ") + StepFightHeldText(r, f, u) + StepFightPlaceText(r, f, u);
         }
         return std::make_pair(n, list);
     };

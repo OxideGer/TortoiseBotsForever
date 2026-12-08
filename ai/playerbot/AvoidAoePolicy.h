@@ -19,6 +19,7 @@
 // No core includes.
 
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace ai
@@ -327,5 +328,67 @@ namespace ai
     {
         float const step = radius + targetReach + botReach + 1.5f;
         return step < kMaxTankDragStepYd ? step : kMaxTankDragStepYd;
+    }
+
+    // ---- Proximity mines (#1080) -------------------------------------------
+    //
+    // A hostile, attackable creature that a pack summons at its own feet and
+    // that blows up on any player who comes near. None of the sensors above
+    // sees it: it carries no periodic-trigger aura, is no trap object and lays
+    // no cloud, so a party that stood still while the pack fought around it was
+    // blown up where it stood. Gnomeregan, Dark Iron Land Mine 8035: the Dark
+    // Iron Agent 6212 casts spell 11802 on itself every 20-24 s in combat
+    // (smart_scripts entry 6212), which summons the mine for 1 minute; the mine
+    // arms for about 11 s (script 803500, aura 11816), then its out-of-combat
+    // and in-combat line-of-sight events (ids 1 and 2, range 10 yd) cast
+    // Detonation 4043 and it kills itself. The 12-08 live run lost its healer
+    // to one at the stand and the whole party after it. There is no spawn row
+    // for it, so no plan row can route round it: the bots step out of its ring.
+    struct ProximityMine
+    {
+        std::uint32_t mapId;
+        std::uint32_t entry;
+        float triggerYd; // the range of its line-of-sight events (centre to centre)
+    };
+
+    constexpr ProximityMine kProximityMines[] = {
+        { 90, 8035, 10.0f }, // Gnomeregan, Dark Iron Land Mine
+    };
+
+    // Extra yards past the trigger range the bots keep out, so a step-out that
+    // lands on the rim does not stand inside the range after the core's own
+    // combat-reach rounding.
+    constexpr float kProximityMineMarginYd = 2.0f;
+
+    inline ProximityMine const* FindProximityMine(std::uint32_t mapId, std::uint32_t entry)
+    {
+        for (ProximityMine const& mine : kProximityMines)
+            if (mine.mapId == mapId && mine.entry == entry)
+                return &mine;
+        return nullptr;
+    }
+
+    // The ring the bots keep out of: trigger range plus margin. Never past
+    // kMaxAoeAvoidRadiusYd (the sensors' own reach).
+    inline float ProximityMineRingYd(ProximityMine const& mine)
+    {
+        float const ring = mine.triggerYd + kProximityMineMarginYd;
+        return ring < kMaxAoeAvoidRadiusYd ? ring : kMaxAoeAvoidRadiusYd;
+    }
+
+    // Whether a mine counts for this bot: alive, hostile to it, and the bot is
+    // no tank in combat (the tank holds the pack that carries the mines and
+    // takes the blast; the others step out of the ring).
+    inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat)
+    {
+        return toggleOn && mineAlive && mineHostile && !(isTank && inCombat);
+    }
+
+    // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
+    // measure and the core's for the mine's events), so a landing of a step-out (from
+    // this mine or another hazard) never lands in another mine's ring.
+    inline AoeHazardCircle ProximityMineCircle(ProximityMine const& mine, float mx, float my, float mz)
+    {
+        return AoeHazardCircle{ mx, my, mz, ProximityMineRingYd(mine) };
     }
 } // namespace ai

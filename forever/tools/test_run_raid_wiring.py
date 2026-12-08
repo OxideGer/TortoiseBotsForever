@@ -283,6 +283,10 @@ def check_boundaries():
                "ai/playerbot/MovementModePolicy.h", "ai/playerbot/PullJoinWindowPolicy.h",
                "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
                "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
+               # A pack's summoned proximity mine (Gnomeregan's Dark Iron Land Mine, #1080) is an avoid-aoe hazard: its table
+               # and rules, the trigger list that names it and the stand-pull leash's walk check change with it.
+               "ai/playerbot/AvoidAoePolicy.h", "ai/playerbot/strategy/values/PossibleTargetsValue.cpp",
+               "ai/playerbot/strategy/actions/ReachTargetActions.cpp",
                # Copying the player's jumps and the catch-up (issue #956) are the follow's own feature: the trail policy that
                # holds the per-bot state and the gates, and Karrz's two ported rule headers, change with it.
                "ai/playerbot/FollowTrailPolicy.h", "ai/playerbot/strategy/actions/FollowActions.h", "ai/playerbot/policy/move/OwnerTrailPolicy.h",

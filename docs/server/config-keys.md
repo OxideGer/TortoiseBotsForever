@@ -727,7 +727,7 @@ relates_to:
 | `AiPlayerbot.OnyxiaWhelpsAndEggs` | `1` | bool | no | **not wired** — nothing in the Forever build reads it |
 | `AiPlayerbot.DungeonTactics` | `1` | bool | yes | `forever/src/slice/SliceBossTactics.cpp` |
 | `AiPlayerbot.RaidReactions` | `0` | bool | yes | `ai/playerbot/CombatSpreadPolicy.h`, `ai/playerbot/strategy/generic/ReactionStrategy.cpp`, `forever/src/host/TbTactics.cpp` +1 more |
-| `AiPlayerbot.AvoidCreatureAuras` | `1` | bool | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h`, `ai/playerbot/strategy/triggers/GenericTriggers.cpp` +2 more |
+| `AiPlayerbot.AvoidCreatureAuras` | `1` | bool | yes | `ai/playerbot/strategy/actions/MovementActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.cpp`, `ai/playerbot/strategy/actions/ReachTargetActions.h` +3 more |
 | `AiPlayerbot.AllowRepairedTaxiPaths` | `0` | bool | yes | `ai/playerbot/TaxiRouteGuard.h` |
 | `AiPlayerbot.BotInstantFlight` | `0` | bool | yes | `ai/playerbot/TaxiRouteGuard.h` |
 | `AiPlayerbot.TurnInRpg` | `0` | bool | yes | `ai/playerbot/strategy/actions/RpgSubActions.cpp` |
