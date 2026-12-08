@@ -396,45 +396,12 @@ WorldObject* PlatformObjectOf(Unit const* unit)
     return found.base ? found.obj : nullptr;
 }
 
-bool StandsOnDeck(Player const* bot, WorldObject const* platform)
+bool PlatformStopped(WorldObject const* platform)
 {
-    // No collision model, no deck to stand on (review of 87349867f, medium): SampleDeckZAt answers the origin height for
-    // such a platform, so any bot near that height would read as on the deck. FindBoardingPoint refuses it the same way.
-    GameObject const* go = platform ? platform->ToGameObject() : nullptr;
-    if (!bot || !go || !go->m_model)
+    if (!platform || !platform->IsInWorld())
         return false;
-    float deckZ = 0.0f;
-    bool const hasDeckZ = platform && SampleTransportDeckZ(bot, platform, deckZ);
-    return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
-}
-
-// #577 (live round 4): the map's own ground under a unit's feet. The platform's model is dynamic and a type-11 lift's
-// deck is a game object, neither of which this maps; a master whose transport pointer is cleared while the lift still
-// carries his position (the acknowledgement of his own teleport is pending) stands at the deck's (x, y) over the shaft,
-// where the static height is the pit floor, not his level.
-bool StaticGroundUnder(WorldObject* object, float levelBandYd, float& outGroundZ)
-{
-    if (!object || !object->IsInWorld())
-        return false;
-    if (Player* const player = object->ToPlayer())
-        if (player->IsBeingTeleported())
-            return false;
-    Map* const map = object->GetMap();
-    if (!map)
-        return false;
-    float const z = object->GetPositionZ();
-    float const groundZ = map->GetStaticHeight(object->GetPhaseShift(), object->GetPositionX(), object->GetPositionY(),
-        z + levelBandYd + 0.5f);
-    if (groundZ <= INVALID_HEIGHT || std::fabs(groundZ - z) > levelBandYd)
-        return false;
-    outGroundZ = groundZ;
-    return true;
-}
-
-bool StandsOnStaticGround(WorldObject* object, float levelBandYd)
-{
-    float groundZ = 0.0f;
-    return StaticGroundUnder(object, levelBandYd, groundZ);
+    FoundTransport const found = FindByGuid(platform->GetMap(), platform->GetGUID());
+    return found.base && found.stopped;
 }
 
 // #577: the deck surface under the (x, y) of `bot`, searched from above both the bot and the platform's origin, so a
@@ -526,25 +493,6 @@ bool AttachPassengerOnDeck(Player* bot, WorldObject const* platform)
     TC_LOG_INFO("tortoisebots", "[W5] ride-attach bot={} platform={} local-z={} reseat={}",
         bot->GetName(), found.guid.ToString(), bot->GetTransOffsetZ(), onDeck ? 0 : 1);
     return true;
-}
-
-bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform)
-{
-    stopped = false;
-    distanceToPlatform = std::numeric_limits<float>::max();
-    if (!bot || !platform)
-        return false;
-    FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());
-    if (!found.base)
-        return false;
-    stopped = found.stopped;
-    distanceToPlatform = Dist2D(bot->GetPositionX(), bot->GetPositionY(), platform->GetPositionX(), platform->GetPositionY());
-    return true;
-}
-
-float MaxBoardReachYd()
-{
-    return kMaxBoardReachYd;
 }
 
 bool StartRide(Player* bot, uint32_t transportEntry, std::string* stateOut, uint32_t orderSeq)
