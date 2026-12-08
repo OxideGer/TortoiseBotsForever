@@ -164,6 +164,11 @@ class FightTetherWiringTest(unittest.TestCase):
         helper = body(REACH_CPP, "bool FightTetherHazardNear(")
         self.assertIn('"hazards"', helper)
         self.assertIn("here.distance(hazard.first) <= hazard.second || end.distance(hazard.first) <= hazard.second", helper)
+        # A hazard-blocked point still counts in the headway (the direct walk and the backoff engage): the veto comes after them,
+        # like the ring's, and before the target hold.
+        self.assertLess(sup.index("bool const hazardNear = FightTetherHazardNear("), sup.index("++walked.noHeadway"))
+        self.assertLess(sup.index("++walked.noHeadway"), sup.index("if (hazardNear)"))
+        self.assertLess(sup.index("if (hazardNear)"), sup.index("walked.holdOn = true;"))
 
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())

@@ -30,7 +30,6 @@ namespace ai
     constexpr float kFightTetherStopShortYd = 5.0f;    // a direct or out-of-sight walk ends this far from the reference, not on its feet
     constexpr float kFightTetherHealMarginYd = 2.0f;   // a healer keeps this much inside its heal range of the tank
     constexpr float kFightTetherCastOverYd = 8.0f;     // a cast under way is walked away from only this far past the bound
-    constexpr float kFightTetherReachSlackYd = 4.0f;   // a ranged reach aims inside its range and may walk on for sight: the pick allows for it
     constexpr std::uint32_t kFightTetherTargetHoldMs = 8000;  // a unit the member was walked back from needs no walk for this long (no walk out, walk back loop)
     constexpr std::uint32_t kFightTetherBackoffMs = 10000;    // a walk back that makes no headway for kFightTetherNoHeadwayWalks gives the member to its own movement this long
     constexpr unsigned kFightTetherDirectAfterWalks = 3;      // walks with no headway: the next goes to the reference's own spot (a point the navmesh knows)
@@ -181,15 +180,15 @@ namespace ai
     }
 
     // Whether the member may go for a unit at (ux, uy, uz) with a reach of reachYd (a spell's range, the melee reach): not when it
-    // would have to stand past the bound to reach it (the bound itself, on the anchor's line to the unit, is the farthest it stands; a
-    // ranged reach is counted kFightTetherReachSlackYd short, it aims inside its range). A
-    // melee member is only asked about a runner (FightTetherApplies).
+    // would have to stand past the bound to reach it (the bound itself, on the anchor's line to the unit, is the farthest it stands).
+    // This is the full envelope, not a rounded one: the ranged approach's own stop distance, its sight and the bound are enforced
+    // when the firing point is picked, and a pick stricter than the walk benches units the walk could reach (a 30 yd spell at a
+    // 30 yd bound lost a 1 yd band to a 4 yd slack). A melee member is only asked about a runner (FightTetherApplies).
     inline bool FightTetherMayReach(FightTether const& t, FightTetherMember const& m, float ux, float uy, float uz, float reachYd)
     {
         if (!FightTetherApplies(t, m))
             return true;
         float const bound = FightTetherBoundYd(t, m);
-        float const reach = m.role == FightTetherRole::Melee ? reachYd : std::max(0.0f, reachYd - kFightTetherReachSlackYd);
-        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= bound + reach;
+        return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= bound + std::max(0.0f, reachYd);
     }
 }

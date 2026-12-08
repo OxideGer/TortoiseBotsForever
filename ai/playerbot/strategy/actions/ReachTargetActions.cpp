@@ -433,8 +433,9 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
     float rx = 0.0f, ry = 0.0f, rz = 0.0f;
     FightTetherReference(tether, m, rx, ry, rz);
-    if (FightTetherHazardNear(ai, bot, wx, wy, wz))
-        return false;
+    // A hazard at the walk point is no walk; the rejection is still counted below, like a ring's: a point a hazard covers for good
+    // (the bot's own spot in a damaging liquid, the escape action's to leave) must not freeze the walk-back on the same point forever.
+    bool const hazardNear = FightTetherHazardNear(ai, bot, wx, wy, wz);
     float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
     if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
         ++walked.noHeadway;
@@ -452,6 +453,8 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     if (lastWalk.size() > 4096)
         lastWalk.clear();
     lastWalk[key] = now;
+    if (hazardNear)
+        return false;
     // #1088 r3: a walk into a creature keep-out ring is never made (the host's PartyWalkAllowed refuses it too, the single check
     // point of both leash walks). The veto comes after the headway and the throttle on purpose: a blocked point is a walk that makes
     // no headway, so the existing direct walk (the reference's own spot, tried after kFightTetherDirectAfterWalks) and the backoff

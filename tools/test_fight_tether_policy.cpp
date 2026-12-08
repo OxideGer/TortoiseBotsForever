@@ -130,14 +130,16 @@ int main()
     {
         FightTether t = TankTether();
         FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);
-        CHECK(FightTetherMayReach(t, mage, 56.0f, 0, 0, 30.0f));   // the bound 30 + 30 - 4 slack: the full bound counts, no edge margin
-        CHECK(FightTetherMayReach(t, mage, 52.0f, 0, 0, 26.0f));   // a 26 yd spell: 30 + 22 reaches an enemy 52 yd out (it can cast from 29 yd)
-        CHECK(!FightTetherMayReach(t, mage, 58.0f, 0, 0, 30.0f));  // the slack: a reach aims inside its range
+        CHECK(FightTetherMayReach(t, mage, 56.0f, 0, 0, 30.0f));   // the bound 30 + the full 30 yd reach: no edge margin on the pick
+        CHECK(FightTetherMayReach(t, mage, 60.0f, 0, 0, 30.0f));   // the envelope's edge: the walk's own stop distance is enforced when it picks
+        CHECK(FightTetherMayReach(t, mage, 52.0f, 0, 0, 26.0f));   // a 26 yd spell: 30 + 26 reaches an enemy 52 yd out
+        CHECK(!FightTetherMayReach(t, mage, 60.5f, 0, 0, 30.0f));  // past it: no pick, no reach
         CHECK(!FightTetherMayReach(t, mage, 70.0f, 0, 0, 30.0f));
-        // A healer's reach is its heal-bounded one.
+        // A healer's reach is the same full envelope (its bound is the tether, its heal range only bounds its recovery walk).
         FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
         healer.healRangeYd = 20.0f;
-        CHECK(!FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
+        CHECK(FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
+        CHECK(!FightTetherMayReach(t, healer, 50.5f, 0, 0, 20.0f));
     }
 
     // A stand pull with the tank fetching the pack far out: the healer next to the tank is inside, though far from the stand (live healing first).
