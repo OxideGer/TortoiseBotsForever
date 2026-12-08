@@ -24,6 +24,8 @@ shared actions (strategy/actions and strategy/generic: racials, wands, ...) reso
            still appears elsewhere in the class's strategy code are marked `*`.
   STALE    an allow.csv row that is no longer needed (the name resolves, or no action uses it). Fails the run so
            the list cannot rot.
+  Not seen: spell names built at run time (the Polymorph variants in CastPolymorphAction::Execute) and names outside
+           action and cast-site code; DYNAMIC lists the constructor arguments that are not literals.
   UNCLASSIFIED / DYNAMIC  a constructor base this tool has no rule for, or a spell argument that is not a literal.
            UNCLASSIFIED fails the run (add the base to SPELL_BASES or NOT_SPELL_BASES); DYNAMIC is reported only.
 """
@@ -392,7 +394,12 @@ def failures(result):
     out = []
     for klass, data in result['classes'].items():
         for name, places in sorted(data['unknown'].items()):
-            out.append('%s: spell name "%s" is not on Forever for that class (%s)' % (klass, name, places[0]))
+            if klass == 'common':
+                out.append('shared/pet spell name "%s" is not in the snapshot (%s); if the spell exists on Forever, '
+                           'refresh the snapshot with forever/tools/spell_audit_extract.py, else add an allow.csv row '
+                           'with a reason' % (name, places[0]))
+            else:
+                out.append('%s: spell name "%s" is not on Forever for that class (%s)' % (klass, name, places[0]))
     out.extend('%s %s' % (k, d) for k, d in result['problems'] if k == 'UNCLASSIFIED')
     out.extend('allow.csv row no longer needed: %s / %s' % key for key in result['stale'])
     return out
