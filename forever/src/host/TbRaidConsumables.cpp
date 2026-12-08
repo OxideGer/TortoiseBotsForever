@@ -475,6 +475,9 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
                 break;
     if (!row)
         return use;
+    // A buff the bot already carries would only be refreshed, and the XP boost comes with a fresh meal (#1074).
+    if (category == Category::Food && row->aura != 0 && bot->HasAura(row->aura))
+        return use;
     use.item = row->item;
     // A weapon row is used ON the weapon: the main hand is the item target the core needs, so an unfit weapon was already
     // refused above rather than leaving the use with no target.
@@ -500,10 +503,19 @@ std::vector<std::uint32_t> FoodBagItems(Player* bot)
     ai::raidcons::MainHand const noWeapon;
     auto add = [&](Role role)
     {
-        ai::raidcons::RowView const* const row = ai::raidcons::BagRow(role, Category::Food, bot->GetLevel(), noWeapon,
-            indexViews.data(), indexViews.size(), held);
-        if (row && std::find(items.begin(), items.end(), row->item) == items.end())
-            items.push_back(row->item);
+        for (ai::raidcons::RowView const& row : indexViews)
+        {
+            if (row.role != role || row.category != Category::Food || bot->GetLevel() < row.minLevel ||
+                !held(row.item))
+                continue;
+            // A buff the bot already carries would only be refreshed, and the core's script grants the XP boost on a fresh
+            // meal: offer another food instead (#1074).
+            if (row.aura != 0 && bot->HasAura(row.aura))
+                continue;
+            if (std::find(items.begin(), items.end(), row.item) == items.end())
+                items.push_back(row.item);
+            return;
+        }
     };
     // The order BagUseFor's food pick uses: its own row, the best row at its level, then the table's other food roles.
     add(own);
@@ -539,11 +551,20 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
     bool const weaponHeld = TableWeaponEnchant(bot) != 0;
     Item* const equipped = category == Category::Weapon ? MainHandItem(bot) : nullptr;
     ai::raidcons::MainHand const mainHand = MainHandFacts(equipped);
-    if (category == Category::Food)
-        role = ai::raidcons::OpenWorldFoodRole(role, OpenWorldLevellingFood(bot, category), bot->GetLevel(),
+    ai::raidcons::RowView const* row = nullptr;
+    if (openWorldFood)
+    {
+        // Every role's food in the pick order, the first row whose buff is not already on the bot: a refresh would spend
+        // nothing but the cast and grant no XP boost (#1074).
+        Role const best = ai::raidcons::OpenWorldFoodRole(role, true, bot->GetLevel(), indexViews.data(), indexViews.size());
+        for (Role candidate : { role, best, Role::Tank, Role::Melee, Role::Ranged, Role::Caster, Role::Healer })
+            if ((row = ai::raidcons::DueFreeCastRow(candidate, category, bot->GetLevel(), heldAuras, weaponHeld, mainHand,
+                indexViews.data(), indexViews.size(), true)))
+                break;
+    }
+    else
+        row = ai::raidcons::DueFreeCastRow(role, category, bot->GetLevel(), heldAuras, weaponHeld, mainHand,
             indexViews.data(), indexViews.size());
-    ai::raidcons::RowView const* row = ai::raidcons::DueFreeCastRow(role, category, bot->GetLevel(), heldAuras,
-        weaponHeld, mainHand, indexViews.data(), indexViews.size(), openWorldFood);
     if (!row)
         return false;
 
@@ -611,7 +632,8 @@ std::vector<std::string> MissingCategories(Player* bot)
             return missing;
         bool foodAvailable = false;
         for (Row const& row : rows)
-            if (row.category == Category::Food && row.minLevel <= bot->GetLevel())
+            if (row.category == Category::Food && row.minLevel <= bot->GetLevel() &&
+                (row.aura == 0 || !bot->HasAura(row.aura)))
                 foodAvailable = true;
         if (!foodAvailable)
             return missing;

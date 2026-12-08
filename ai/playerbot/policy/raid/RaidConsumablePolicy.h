@@ -33,6 +33,7 @@
 // NotCoveredPerRole).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -462,6 +463,10 @@ inline RowView const* DueFreeCastRow(Role role, Category category, std::uint32_t
     {
         RowView const& row = rows[i];
         if (row.role != role || row.category != category || level < row.minLevel)
+            continue;
+        // A row's buff already on the bot is no use: eating it only refreshes that aura, and Forever's XP boost comes with a
+        // fresh meal, so the open-world path must offer another food (#1074).
+        if (row.aura != 0 && std::find(heldAuras.begin(), heldAuras.end(), row.aura) != heldAuras.end())
             continue;
         if (category == Category::Weapon && !WeaponRowFits(row.weapon, mainHand))
             continue;

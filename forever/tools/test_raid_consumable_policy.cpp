@@ -532,10 +532,13 @@ int main()
         rc::MainHand const noWeapon;
         CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, { kFoodAura }, false, noWeapon,
             index.data(), index.size()) == nullptr);
-        rc::RowView const* forced = rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, { kFoodAura }, false,
+        // The same buff on the bot would only be refreshed, which never carries the XP boost: no row, forced or not.
+        CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, { kFoodAura }, false,
+            noWeapon, index.data(), index.size(), true) == nullptr);
+        rc::RowView const* forced = rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, {}, false,
             noWeapon, index.data(), index.size(), true);
         CHECK(forced && forced->item == 20452);
-        CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 44, { kFoodAura }, false, noWeapon,
+        CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 44, {}, false, noWeapon,
             index.data(), index.size(), true) == nullptr);
     }
 

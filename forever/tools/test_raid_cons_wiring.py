@@ -286,7 +286,8 @@ def check_owned_items_only(src):
     # the action walks the list through the item precheck, holding a refused one on its own cooldown.
     foods = func(code_only(src[HOST]), "std::vector<std::uint32_t> FoodBagItems(Player* bot)")
     assert "ai::raidcons::OpenWorldFoodRole(" in foods
-    assert "ai::raidcons::BagRow(role, Category::Food, bot->GetLevel(), noWeapon," in foods
+    # A food whose buff is already on the bot is skipped: eating it only refreshes the aura and carries no XP boost.
+    assert "row.aura != 0 && bot->HasAura(row.aura)" in foods
     pick = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Pick()")
     assert "tbhost::raidcons::FoodBagItems(bot)" in pick
     assert "if (UseItemIdAction::isPossible())" in pick
@@ -311,7 +312,8 @@ def check_well_fed_suppresses_outdoor_food(src):
     for fn in ("std::vector<std::uint32_t> FoodBagItems(Player* bot)", "bool ApplyFree(Player* bot, ai::raidcons::Category category)"):
         assert "WellFedXpGranted(bot)" in func(host, fn), fn
     apply = func(host, "bool ApplyFree(Player* bot, ai::raidcons::Category category)")
-    assert "indexViews.data(), indexViews.size(), openWorldFood)" in apply
+    assert "for (Role candidate : { role, best," in apply
+    assert "indexViews.data(), indexViews.size(), true)" in apply
     policy = code_only(src[POLICY])
     assert "inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;" in policy
     assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
