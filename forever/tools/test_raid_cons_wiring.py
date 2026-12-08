@@ -11,10 +11,12 @@ test_raid_consumables_wiring.py pin those). This file pins the round-2 wiring th
     (`RaidConsApplyFreeCompat`): a player's bot without `FreeForOwned` stays in items mode, so a server that turns free
     mode on for everyone never gives an owner's bot something for nothing;
   * a use the game refuses waits on one named cooldown (`RefusedUseRetry`) instead of repeating every three seconds;
-  * the bot's own state gates it: never in combat, never mid-cast, never dead, alive, in a raid map (a dungeon with the
-    key, never a battleground), and only in a group that holds a real player (a raid of bots alone is not the ticket);
-  * a category is only taken when the table says it is due (a held flask keeps the elixirs away and the reverse), and a
-    bot never drinks a consumable it does not own (mode 1 reads `BagUseFor`, whose ownership test is the item count);
+  * the bot's own state gates it: never in combat, never mid-cast, never dead, alive, on a map the category allows (a raid,
+    a dungeon with the key, or the open world for the levelling food of #1074, never a battleground), and only in a group
+    that holds a real player - except the open-world levelling food, which needs none;
+  * a category is only taken when the table says it is due (a flask stacks with elixirs, so only the same category is
+    exclusive), and a bot never drinks a consumable it does not own (mode 1 reads `BagUseFor`, whose ownership test is the
+    item count);
   * the keys are registered in the full context headers, listed in the slice generator (and the generated context is
     current), the two new .cpp files are on the slice build list, and the slice factory adds the strategy only when
     `TortoiseBots.RaidConsumables` is not 0;
@@ -226,16 +228,24 @@ def check_state_gates(src):
     # The due list itself refuses combat, death, the wrong map and a group without a real player.
     body = func(code_only(src[HOST]), "std::vector<std::string> MissingCategories(Player* bot)")
     assert "!bot->IsAlive() || bot->IsInCombat()" in body
-    assert "MapAllows(bot)" in body
+    # The map gate is per category (#1074): the food category may be due in the open world for a levelling bot.
+    assert "CategoryMapAllows(bot, category)" in body
 
 
 def check_map_gate(src):
     policy = code_only(src[POLICY])
     body = func(policy, "inline bool MapAllowed(")
     assert "if (bg)\n        return false;" in body
+    # The per-category rule (#1074): only FOOD reaches the open world, and only below the cap with the key on.
+    category = func(policy, "inline bool CategoryMapAllowed(")
+    assert "if (category != Category::Food)" in category
+    assert "levellingFood && belowMaxLevel && !raid && !dungeon && !bg" in category
+    host_category = func(code_only(src[HOST]), "bool CategoryMapAllows(Player* bot, ai::raidcons::Category category)")
+    assert "ai::raidcons::CategoryMapAllowed(" in host_category
+    assert "map->IsRaid(), map->IsDungeon()," in host_category
+    assert "map->IsBattleground()" in host_category
     host_body = func(code_only(src[HOST]), "bool MapAllows(Player* bot)")
-    assert "ai::raidcons::MapAllowed(" in host_body
-    assert "map->IsRaid(), map->IsDungeon(), map->IsBattleground()" in host_body
+    assert "CategoryMapAllows(bot, ai::raidcons::Category::Food)" in host_body
 
 
 def check_group_gate(src):
@@ -244,7 +254,13 @@ def check_group_gate(src):
     assert "GetMembers()" in body
     assert "BotMgr::Instance().IsBot(" in body
     assert "inline std::vector<int> RaidConsDueCompat(Player* bot)" in src[COMPAT_F]
-    assert "if (!TortoiseBots::raidcons::GroupHasRealPlayer(bot))" in code_only(src[COMPAT_F])
+    # A real player's group is the raid/dungeon ticket; the open-world levelling food of #1074 needs none.
+    compat = code_only(src[COMPAT_F])
+    assert "bool const grouped = TortoiseBots::raidcons::GroupHasRealPlayer(bot);" in compat
+    assert "if (!grouped && !TortoiseBots::raidcons::OpenWorldLevellingFood(bot, category))" in compat
+    assert "bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category);" in src[HOST_H]
+    trigger = code_only(src[TRIGGER_H])
+    assert "OpenWorldLevellingFood(bot, category)" in trigger
 
 
 def check_owned_items_only(src):

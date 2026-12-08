@@ -519,7 +519,7 @@ std::vector<std::string> MissingCategories(Player* bot)
     std::vector<std::string> missing;
     if (!Enabled() || !bot)
         return missing;
-    if (!bot->IsAlive() || !bot->IsInCombat())
+    if (!bot->IsAlive() || bot->IsInCombat())
         return missing;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
