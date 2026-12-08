@@ -46,8 +46,14 @@ on_exit() {
         fi
         echo "tbf-regen: FAILED (exit $rc); fix the error above and run this script again" >&2
     fi
+    if [ -n "${validated:-}" ]; then
+        rm -f "$validated"
+    fi
 }
 trap on_exit EXIT
+# A signal skips the EXIT trap unless it is trapped; route it through exit so the rollback runs.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Regenerating from conflict markers is wrong, and the knob table is an input to the config generator.
 unmerged=$(git diff --name-only --diff-filter=U)
@@ -211,7 +217,25 @@ if [ "$had_pending" = 1 ]; then
     # Stage every rebuilt output, not only the conflicted paths: a generator can also change a file that
     # merged cleanly, and the commits must not keep its stale copy. The input gate above guarantees that
     # no unrelated file is dirty, so these are the only changes from this run.
+    # Record what the checks just validated, then confirm git staged exactly those bytes: an edit that
+    # lands between the checks and git add must not be resolved into the merge unnoticed.
+    validated=$(mktemp)
+    for path in $generated forever/data/run-knobs-139.tsv; do
+        printf '%s %s\n' "$path" "$(git hash-object -- "$path")" >> "$validated"
+    done
     git add -- $generated forever/data/run-knobs-139.tsv
+    for path in $generated forever/data/run-knobs-139.tsv; do
+        want=$(awk -v p="$path" '$1 == p {print $2; exit}' "$validated")
+        staged=$(git rev-parse ":$path" 2>/dev/null || true)
+        if [ "$staged" != "$want" ]; then
+            rm -f "$validated"
+            # The index now holds unchecked bytes; leave it visible instead of rolling back to it.
+            touched=0
+            echo "tbf-regen: $path changed while staging; review it before committing" >&2
+            exit 1
+        fi
+    done
+    rm -f "$validated"
     echo "tbf-regen: generated files rebuilt, checked and staged:"
     git status --short -- forever/data/run-knobs-139.tsv $generated
     if ! git diff --quiet -- $generated forever/data/run-knobs-139.tsv; then

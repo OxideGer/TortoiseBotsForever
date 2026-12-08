@@ -17,8 +17,10 @@ driver, and merges branches that both change the files under test. Asserts that:
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -55,9 +57,12 @@ if pathlib.Path(".fail-check").exists():
 sys.exit(0)
 """,
     "tools/gen_decision_capture.py": """\
-import pathlib, sys
+import pathlib, sys, time
 if pathlib.Path(".fail-regen").exists():
     sys.exit(1)
+if pathlib.Path(".slow-regen").exists():
+    pathlib.Path("runtime/DecisionCaptureFields.gen.h").write_text("slow\\n")
+    time.sleep(1)
 if "--check" in sys.argv:
     sys.exit(0)
 pathlib.Path("runtime/DecisionCaptureFields.gen.h").write_text("merged header\\n")
@@ -362,6 +367,31 @@ class MergeDriverTest(unittest.TestCase):
         (self.root / ".fail-check").unlink()
         self.run_script("regen-after-merge.sh")
         self.assertIn("fixed", (self.root / KNOBS).read_text(encoding="utf-8"))
+
+    def test_interrupted_run_rolls_back(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+
+        (self.root / ".slow-regen").write_text("slow\n", encoding="utf-8")
+        proc = subprocess.Popen([str(self.root / "tools/regen-after-merge.sh")], cwd=self.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            if (self.root / GENERATED).read_text(encoding="utf-8") == "slow\n":
+                break
+            time.sleep(0.05)
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=20)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours version\n")
+
+        (self.root / ".slow-regen").unlink()
+        self.assertIn("generated files rebuilt, checked and staged",
+                      self.run_script("regen-after-merge.sh").stdout)
 
     def test_deleted_generator_blocks_regen(self):
         self.git("rm", "-q", "--cached", "tools/gen_decision_capture.py")
