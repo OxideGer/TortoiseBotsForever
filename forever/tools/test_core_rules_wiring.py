@@ -71,8 +71,15 @@ class Wiring(unittest.TestCase):
         self.assertIn("XpMobLevel(entry, player)", fill[call:fill.index(";", call)])
         helper = fill.index("std::uint32_t XpMobLevel(Entry const& entry")
         body = fill[helper:fill.index("\n}\n", helper)]
-        self.assertIn("FindActivity(entry.dungeon)", body)
+        self.assertIn("entry.xpMobLevel", body)
         self.assertIn("LowestDungeonFloor", body)
+        self.assertIn("CarryXpBlockOn", body)
+        self.assertIn('GetBoolDefault("Classic.DungeonCarryXpBlock"', fill)
+        hook_body = hooks[hooks.index("OnGroupFinderListing"):hooks.index("OnGroupFinderSearch")]
+        self.assertIn("FindListedActivity(id)", hook_body)
+        self.assertIn("std::min(xpMobLevel", hook_body)
+        self.assertIn("activity->size, xpMobLevel", hook_body)
+        self.assertIn("lfg::CarryXpBlockOn()", hooks)
 
     def test_player_led_start_appends_the_warning(self):
         cmd = strip_comments(read(RUNCMD))

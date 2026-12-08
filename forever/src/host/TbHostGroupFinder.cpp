@@ -335,8 +335,9 @@ bool TryForm(Player* searcher)
     }
 
     // The listing below carries every five-player dungeon whose band holds the searcher, so the crew must fit the lowest
-    // of their floors: a bot more than 12 levels above any advertised dungeon would deny that party its kill XP.
-    std::uint32_t const xpMobLevel = LowestInBandDungeonFloor(searcher->GetLevel());
+    // of their floors: a bot more than 12 levels above any advertised dungeon would deny that party its kill XP. A server
+    // with Classic.DungeonCarryXpBlock off applies no cap (0).
+    std::uint32_t const xpMobLevel = lfg::CarryXpBlockOn() ? LowestInBandDungeonFloor(searcher->GetLevel()) : 0;
     std::vector<ObjectGuid> picked;
     std::vector<std::uint8_t> pickedRoles;
     for (std::uint8_t role : kCrewRoles)
@@ -516,8 +517,14 @@ public:
                 " players); only five-player dungeons are filled");
             return;
         }
+        // Every recognized five-player activity the listing names; the fill must fit the lowest of their floors (#1079).
+        std::uint32_t xpMobLevel = activity->minLevel;
+        for (uint32 id : activities)
+            if (Activity const* other = FindListedActivity(id))
+                if (other->kind == ActivityKind::Dungeon && other->size == 5)
+                    xpMobLevel = std::min(xpMobLevel, std::uint32_t(other->minLevel));
         lfg::ListingFill const started = lfg::StartListingFill(player, activity->id, activity->name, RoleOfPlayer(player),
-            activity->size);
+            activity->size, xpMobLevel);
         if (!started.ok)
             LogLine("listing by " + player->GetName() + " was not filled: " + started.code + " (" + started.detail + ")");
     }

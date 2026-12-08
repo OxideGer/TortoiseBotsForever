@@ -19,6 +19,7 @@
 #include "host/TbEngineBrain.h"
 #include "TbBotMgr.h"
 
+#include "Config.h"
 #include "DB2Stores.h"
 #include "Group.h"
 #include "LFG.h"
@@ -42,6 +43,12 @@ namespace TortoiseBots
 {
 namespace lfg
 {
+// The core's own switch (#1079). The pinned core defaults it on; an older core without the key keeps the default.
+bool CarryXpBlockOn()
+{
+    return sConfigMgr->GetBoolDefault("Classic.DungeonCarryXpBlock", true);
+}
+
 namespace
 {
 // One bot the fill put in a party, and the slot it fills.
@@ -59,6 +66,7 @@ struct Entry
     std::string playerName;
     std::uint32_t dungeon = 0;       // the LFG dungeon id, or the Group Finder activity id
     std::string dungeonName;
+    std::uint32_t xpMobLevel = 0;    // a listing's lowest advertised floor (#1079); 0 = unknown
     std::uint8_t role = 0;
     std::uint8_t size = 5;
     bool listing = false;            // the entry came from a Group Finder listing
@@ -294,19 +302,16 @@ void DropLostClaims(Entry& entry, Player* player)
     }
 }
 
-// The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing stores the
-// module's Group Finder activity id (its band floor is the dungeon's lowest mobs); a manual `.bot lfg join` stores the
-// client's LFG dungeon id, whose map names the five-player rows. A raid (or a map with no five-player row) reads 0:
-// the carry-XP block does not apply. Only an entry that resolves to neither falls back to the player's own level.
+// The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries the lowest
+// floor among every five-player activity it names (the hook resolves them); a manual `.bot lfg join` stores the client's
+// LFG dungeon id, whose map names the five-player rows. A raid, a map with no five-player row, or a server with the rule
+// off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own level.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
-    // Resolve each source in its own store: the two id spaces are unrelated.
-    if (entry.listing)
-    {
-        if (groupfinder::Activity const* activity = groupfinder::FindActivity(entry.dungeon))
-            return activity->kind == groupfinder::ActivityKind::Dungeon ? activity->minLevel : 0;
+    if (!CarryXpBlockOn())
         return 0;
-    }
+    if (entry.listing)
+        return entry.xpMobLevel;
     if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
         return groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID));
     return player ? player->GetLevel() : 0;
@@ -537,7 +542,7 @@ lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool cla
 }
 
 ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string const& dungeonName, std::uint8_t role,
-    std::uint8_t size)
+    std::uint8_t size, std::uint32_t xpMobLevel)
 {
     ListingFill result;
     if (!EnsureConfigured())
@@ -607,6 +612,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
         // A manual `.bot lfg` entry becomes the listing's fill: the bots already grouped stay.
         entry.dungeon = activity;
         entry.dungeonName = dungeonName;
+        entry.xpMobLevel = xpMobLevel;
         entry.role = role;
         entry.size = 5;
         entry.listing = true;
@@ -628,6 +634,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
     entry.playerName = player->GetName();
     entry.dungeon = activity;
     entry.dungeonName = dungeonName;
+    entry.xpMobLevel = xpMobLevel;
     entry.role = role;
     entry.size = 5;
     entry.listing = true;
