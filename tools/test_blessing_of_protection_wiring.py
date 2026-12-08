@@ -33,6 +33,14 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         self.assertIsNotNone(match, "CastBlessingOfProtectionOnPartyAction no longer passes a spell name")
         self.assertEqual(match.group(1), NEW_NAME)
 
+    def test_target_is_chosen_by_the_bop_rule(self):
+        # #1082: the action picks its own target (never the tank, never Forbearance, lowest health first) through the pure rule.
+        self.assertIn("Unit* GetTarget() override", PALADIN_ACTIONS)
+        self.assertIn("PickBopTarget(candidates)", PALADIN_ACTIONS)
+        self.assertIn("candidate.isTank = ai->IsTank((Player*)victim);", PALADIN_ACTIONS)
+        self.assertIn("candidate.forbearance = ai->HasAura(\"forbearance\", victim);", PALADIN_ACTIONS)
+        self.assertIn("kBopProtectHealthPct = 30.0f", (ROOT / "ai/playerbot/policy/class/BopTargetPolicy.h").read_text(encoding="utf-8"))
+
     def test_victim_escape_word_uses_forever_name(self):
         self.assertIn('case VictimEscape::AskProtection: return "%s";' % NEW_NAME, VICTIM_ESCAPE)
 

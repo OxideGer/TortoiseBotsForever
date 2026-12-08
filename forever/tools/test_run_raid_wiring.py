@@ -308,7 +308,9 @@ def check_boundaries():
                # #1065: the paladin protection action and its victim-escape word are renamed to the Forever spell name
                # (one-word edits; the paladin action file and the Hire intro comment are touched by the same rename).
                "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
-               "runtime/policy/hire/HireIntroPolicy.h"}
+               "runtime/policy/hire/HireIntroPolicy.h",
+               # #1082: the Blessing of Protection target choice (the pure rule, its standalone test is tools/test_bop_target_policy.cpp)
+               "ai/playerbot/policy/class/BopTargetPolicy.h"}
 
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 
