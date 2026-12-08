@@ -278,8 +278,8 @@ class RaidConsumablesWiring(unittest.TestCase):
 # pure policy function, and the pure test must then fail to build or fail a case.
 MUTATIONS = (
     ("host-no-combat", "combat-guard", HOST,
-     "ai::raidcons::FreeCastStateOk(ModeFor(bot), MapAllows(bot), bot->IsAlive(), bot->IsInCombat())",
-     "ai::raidcons::FreeCastStateOk(ModeFor(bot), MapAllows(bot), true, false)"),
+     "ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat())",
+     "ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), true, false)"),
     ("host-held-any-enchant", "held-weapon-enchant", HOST,
      "return TableWeaponEnchant(bot) != 0;",
      "return MainHandItem(bot) && MainHandItem(bot)->GetEnchantmentId(TEMP_ENCHANTMENT_SLOT) != 0;"),
