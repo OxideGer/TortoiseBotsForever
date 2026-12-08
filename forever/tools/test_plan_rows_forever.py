@@ -4709,6 +4709,8 @@ def test_gnomeregan_group7_side_packs_1133():
     text = open(GN_G7_FIX, encoding='utf-8').read()
     after_rows, after_units = gn_final_plan()
     q, stand, hits = gn_g7_side_hits(after_rows, after_units)
+    if q is None or stand is None:
+        return problems + ['the final plan has no `pull group 7;` row with a stand row before it']
     for guid, entry, d in hits:
         problems.append(f'{q[0]} seq {q[1]}: living {entry} {guid} at {d:.1f} yd from the stand (want {GN_G7_SIDE_YD:g} or more)')
     if hits:
@@ -4731,6 +4733,11 @@ def test_gnomeregan_group7_side_packs_1133():
         problems.append(f'leg 3 seq 29 owns {sorted(own29)}, not the east pack')
     if own31 != {20030335, 20033459}:
         problems.append(f'leg 3 seq 31 owns {sorted(own31)}, not the south pack')
+    # the nearest living spawn the fix leaves at the stand is the 6232 20030254 at 42.7 yd (a stand moved closer fails here)
+    live = sorted((math.dist(stand, (s['x'], s['y'], s['z'])), s['guid']) for s in spawns
+                  if owners.get(s['guid']) != q and not (owners.get(s['guid']) is not None and owners[s['guid']] < q))
+    if not live or live[0][1] != 20030254 or abs(live[0][0] - 42.7) > 0.05:
+        problems.append(f'the nearest living spawn left of the group 7 stand is not 6232 20030254 at 42.7 yd: {live[:3]}')
     # the renumbering: every old leg 3 row from seq 29 on is the new row at seq + 3, byte for byte apart from the seq
     without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
     for (leg, seq) in sorted(before_rows):
