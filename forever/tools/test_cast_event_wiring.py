@@ -54,8 +54,8 @@ class CastEventWiringTest(unittest.TestCase):
         self.assertIn("SPELL_EFFECT_SKINNING", body)
         self.assertIn("TARGET_FLAG_DEST_LOCATION", body)
         self.assertIn("who.forcedRole = GetForcedRole();", body)
-        # The spec is a real read of the spent talents (AiFactory::GetPlayerSpecTab), not the value cached at login.
-        self.assertIn("AiFactory::GetPlayerSpecTab(bot)", body)
+        # The spec is the tree the active kit plays (AiFactory::GetKitSpecTab: forced tab, forced role, spent points), not the value cached at login.
+        self.assertIn("AiFactory::GetKitSpecTab(bot, this)", body)
         self.assertNotIn("GetTalentSpec", body)
 
     def test_window_is_per_bot(self):

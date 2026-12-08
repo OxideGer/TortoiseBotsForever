@@ -2409,7 +2409,7 @@ void PlayerbotAI::NoteCastEvent(SpellInfo const* info, Unit* unitTarget)
     m_castTally.Note(key, who, uint64(time(0)), CastEventWindow(), closed, [this] {
         castevent::CastLabels labels;
         labels.role = IsTank(bot) ? castevent::Role::Tank : IsHeal(bot) ? castevent::Role::Healer : castevent::Role::Dps;
-        labels.tree = AiFactory::GetPlayerSpecTab(bot);
+        labels.tree = AiFactory::GetKitSpecTab(bot, this);
         return labels;
     });
     WriteCastRows(closed);

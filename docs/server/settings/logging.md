@@ -237,7 +237,7 @@ The row, after the usual columns (time, bot, event, position, race, class, level
 | `info1` | the spell name |
 | `info2` | the spell id |
 | `info3` | `rank=<n> target=<self\|ally\|enemy\|ground> combat=<0\|1>`; `rank=0` means the spell has no rank chain |
-| `info4` | `role=<tank\|healer\|dps> spec=<talent tree>`, the tree the bot's kit plays (a forced tab first, else the tree with the most spent points, else the class default); `spec=?` when the read fails |
+| `info4` | `role=<tank\|healer\|dps> spec=<talent tree>`, the tree the bot's kit plays (a forced tab or a forced role first, else the tree with the most spent points, else the class default), so a Retribution paladin ordered to heal reads `holy`; `spec=?` when the read fails |
 | `info5` | `count=<casts in the window>` |
 
 Example: `2026-12-08 21:04:11+00,Bot,Cast,"POINT(...)",1,8,34.00,"Frostbolt","116","rank=3 target=enemy combat=1","role=dps spec=frost","count=14"`.
