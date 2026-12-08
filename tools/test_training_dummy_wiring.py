@@ -11,6 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 GLUE = (ROOT / "ai/playerbot/strategy/values/AttackersValue.cpp").read_text()
 PAT = (ROOT / "ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
+DPS = (ROOT / "ai/playerbot/strategy/values/DpsTargetValue.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/TrainingDummyPolicy.h").read_text()
 
 
@@ -36,6 +37,11 @@ class TrainingDummyWiringTest(unittest.TestCase):
         scan = body(FACTS, "void HopCandidates(", "bool GroundUnder(")
         self.assertIn("ai::AttackersValue::IsTrainingDummyUnit(unit)", scan)
         self.assertLess(scan.index("IsTrainingDummyUnit"), scan.index("fx::HopObs h;"))
+
+    def test_dps_raid_mark_pick_skips_unordered_dummy(self):
+        self.assertEqual(DPS.count("RtiTargetValue::CalculateFocus();"), 2)
+        self.assertIn("rti && AttackersValue::IgnoresTrainingDummy(rti, bot)", DPS)
+        self.assertIn("rti && !AttackersValue::IgnoresTrainingDummy(rti, bot)", DPS)
 
     def test_old_id_list_is_gone(self):
         for token in ("HEROIC_TRAINING_DUMMY", "APPRENTICE_TRAINING_DUMMY", "EXPERT_TRAINING_DUMMY", "TRAINING_DUMMY_NPC_ENTRY",
