@@ -309,6 +309,13 @@ def check_boundaries():
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
                "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # The stand-pull leash and the fight tether (#945/#1049) are that feature's own engine code: its leash and tether
+               # policies, the run-to-AI bridge, the reach that asks them, the ranged approach whose firing point the bound
+               # constrains, and the hunter's kite landing behind the bound.
+               "ai/playerbot/policy/combat/FightTetherPolicy.h", "ai/playerbot/policy/combat/StandPullLeashPolicy.h",
+               "ai/playerbot/policy/combat/RangedApproachPolicy.h",
+               "ai/playerbot/FightTetherGlue.h",
+               "ai/playerbot/strategy/hunter/HunterActions.cpp",
                # #1065: the paladin protection action and its victim-escape word are renamed to the Forever spell name
                # (one-word edits; the paladin action file and the Hire intro comment are touched by the same rename).
                "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
