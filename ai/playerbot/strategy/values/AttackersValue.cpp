@@ -783,6 +783,15 @@ bool AttackersValue::IsTrainingDummyUnit(Unit* unit)
     return IsTrainingDummy(creature->GetEntry(), tpl ? std::string_view(tpl->Name) : std::string_view(creature->GetName()), immobile);
 }
 
+bool AttackersValue::IgnoresTrainingDummy(Unit* target, Player* bot)
+{
+    PlayerbotAI* botAi = target && bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+    if (!botAi || !IsTrainingDummyUnit(target))
+        return false;
+    bool const orderedTarget = botAi->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID();
+    return IgnoreTrainingDummy(true, orderedTarget);
+}
+
 bool AttackersValue::IgnoreTarget(Unit* target, Player* playerToCheckAgainst)
 {
     if (!PlayerbotAIStorage::Instance().GetAI(playerToCheckAgainst))
@@ -897,8 +906,7 @@ bool AttackersValue::IgnoreTarget(Unit* target, Player* playerToCheckAgainst)
         // Training dummies are never picked on the bot's own: not as an attacker, a target or a grind target.
         // They never die, so a bot that took one stood in the capital and hit it for good. An explicit attack
         // order (a commander's `attack`, the bench's dummy trial) is the one way onto a dummy.
-        bool const orderedTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID();
-        if (IgnoreTrainingDummy(IsTrainingDummyUnit(target), orderedTarget))
+        if (IgnoresTrainingDummy(target, playerToCheckAgainst))
             return true;
     }
 

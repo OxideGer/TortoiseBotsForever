@@ -9,6 +9,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GLUE = (ROOT / "ai/playerbot/strategy/values/AttackersValue.cpp").read_text()
+PAT = (ROOT / "ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/TrainingDummyPolicy.h").read_text()
 
 
@@ -20,9 +21,15 @@ def body(text, start, end):
 class TrainingDummyWiringTest(unittest.TestCase):
     def test_ignore_target_uses_the_policy_with_the_explicit_order(self):
         ignore = body(GLUE, "bool AttackersValue::IgnoreTarget(", "std::string AttackersValue::Format()")
-        self.assertIn("IgnoreTrainingDummy(IsTrainingDummyUnit(target), orderedTarget)", ignore)
-        self.assertIn('GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID()', ignore)
+        self.assertIn("IgnoresTrainingDummy(target, playerToCheckAgainst)", ignore)
         self.assertNotIn("DUMMY_ATTACK_NUMBER", ignore)
+        helper = body(GLUE, "bool AttackersValue::IgnoresTrainingDummy(", "bool AttackersValue::IgnoreTarget(")
+        self.assertIn("IgnoreTrainingDummy(true, orderedTarget)", helper)
+        self.assertIn('GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID()', helper)
+
+    def test_possible_attack_targets_gate_skips_no_dummy_assist(self):
+        gate = PAT.index("AttackersValue::IgnoresTrainingDummy(target, player)")
+        self.assertLess(gate, PAT.index("if (checkAttackerValid)"))
 
     def test_old_id_list_is_gone(self):
         for token in ("HEROIC_TRAINING_DUMMY", "APPRENTICE_TRAINING_DUMMY", "EXPERT_TRAINING_DUMMY", "TRAINING_DUMMY_NPC_ENTRY",
