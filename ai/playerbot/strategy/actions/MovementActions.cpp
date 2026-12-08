@@ -339,6 +339,9 @@ static_assert(ai::kLiquidStatusInWater == static_cast<uint32>(LIQUID_MAP_IN_WATE
 // One "replay kept the stored leg" line per bot per this many seconds: the
 // lead measures how often the raw fallback below still runs.
 static constexpr time_t kRouteReplayLogSeconds = 60;
+// #1152: how far above the ground or water under it a stored route point may lie before the leg is refused (a ledge or
+// a bridge reads well under this; a bad travel point thousands of yards up does not).
+static constexpr float kStoredLegMaxAirYd = 15.0f;
 static constexpr float kRouteReplayReachYd = 3.0f;
 static constexpr float kRouteReplayReachZYd = 5.0f;
 
@@ -1392,6 +1395,30 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
         else
         {
+            // #1152: a stored point far above any ground or water under it (a bad travel point, z 17478 over
+            // Northshire) would launch a straight line into the sky, and the bot hangs there until the stuck teleport.
+            // Check the end and the highest stored point; refuse the leg instead of flying it.
+            if (Map* const map = bot->GetMap())
+            {
+                std::size_t highest = path.size() - 1;
+                for (std::size_t i = 1; i < path.size(); ++i)
+                    if (path[i].getZ() > path[highest].getZ())
+                        highest = i;
+                for (std::size_t const i : { path.size() - 1, highest })
+                {
+                    float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(), path[i].getX(),
+                        path[i].getY(), path[i].getZ());
+                    if (surface <= INVALID_HEIGHT || path[i].getZ() - surface > kStoredLegMaxAirYd)
+                    {
+                        TB_LOG_DETAIL("TortoiseBots: %s: route replay refused a stored leg in the air (%.1f %.1f %.1f, "
+                            "surface %.1f)", bot->GetName().c_str(), path[i].getX(), path[i].getY(), path[i].getZ(),
+                            surface);
+                        replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+                        dispatchMove.setPath(TravelPath());
+                        return false;
+                    }
+                }
+            }
             time_t const now = time(nullptr);
             if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
             {
