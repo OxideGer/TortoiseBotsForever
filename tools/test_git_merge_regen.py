@@ -31,6 +31,7 @@ FILES = {
     GENERATED: "ours base\n",
     "docs/server/config-keys.md": "base keys\n",
     "forever/conf/aiplayerbot.conf.dist": "base conf\n",
+    "conf-input.txt": "base conf\n",
     KNOBS: "alpha\tnote A\nbravo\tnote B\ncharlie\tnote C\ndelta\tnote D\n"
            "echo\tnote E\nfoxtrot\tnote F\ngolf\tnote G\nhotel\tnote H\n",
 }
@@ -39,8 +40,9 @@ KNOB_STUBS = {
 import pathlib, sys
 if "--check" in sys.argv:
     sys.exit(0)
-pathlib.Path("forever/conf/aiplayerbot.conf.dist").write_text("base conf\\n")
-pathlib.Path("docs/server/config-keys.md").write_text("base keys\\n")
+text = pathlib.Path("conf-input.txt").read_text()
+pathlib.Path("forever/conf/aiplayerbot.conf.dist").write_text(text)
+pathlib.Path("docs/server/config-keys.md").write_text(text)
 """,
     "forever/tools/test_run_knobs.py": """\
 import sys
@@ -117,6 +119,8 @@ class MergeDriverTest(unittest.TestCase):
 
     def test_generated_file_stays_unresolved_until_regen_commits_it(self):
         self.git("checkout", "-q", "-b", "theirs")
+        (self.root / "conf-input.txt").write_text("merged conf input\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "theirs conf input")
         self.commit_change("theirs")
         self.git("checkout", "-q", "main")
         self.commit_change("ours")
@@ -154,6 +158,9 @@ class MergeDriverTest(unittest.TestCase):
         self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "merged header\n")
         committed = self.git("show", "HEAD:" + GENERATED)
         self.assertEqual(committed, "merged header\n")
+        # A generator also changed a file that merged cleanly: it must be in the commit, not left stale.
+        self.assertEqual(self.git("show", "HEAD:forever/conf/aiplayerbot.conf.dist"),
+                         "merged conf input\n")
         changelog = self.git("show", "HEAD:CHANGELOG.md")
         self.assertIn("ours entry", changelog)
         self.assertIn("theirs entry", changelog)
@@ -296,9 +303,11 @@ class MergeDriverTest(unittest.TestCase):
         self.assertNotEqual(merge.returncode, 0)
         self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
 
-        regen = self.run_script("regen-after-merge.sh")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
         self.assertIn("does not match this conflict", regen.stdout)
-        self.assertIn("not recorded", regen.stdout)
+        self.assertIn("resolve these generated conflicts by hand", regen.stdout)
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "mod version\n")
         self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
 
     def test_regen_keeps_pending_on_failure(self):

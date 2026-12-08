@@ -55,29 +55,29 @@ tools/regen-after-merge.sh
 ```
 
 The script runs every generator once, then each generator's `--check` (and the run-knob table test).
-Only when all of them pass does it stage the generated files (resolving git's conflict for them) and
-clear the pending list; any failure keeps the list and the conflict so you can fix the source and run it
-again. It stages a file only when the pending entry is one of the driver-managed files and that file is
-still unmerged in this worktree, so an entry left by an aborted merge cannot sweep unrelated edits into
-a commit. The authored run-knob table is never staged by the script; it prints a reminder when the
-citation refresh changed it.
+Only when all of them pass does it stage every output (the three generated files and the refreshed
+run-knob table, which the generators read) and clear the pending list; any failure keeps the list and
+the conflict so you can fix the source and run it again.
+
+It stages a conflicted generated file only when the pending record's ours/theirs blobs still match the
+unmerged index stages. That rejects an entry left by an aborted merge, and a modify/delete conflict on
+the same path (which never runs the driver). A generated conflict without a matching record is left
+alone and the script stops before generating, so a modify/delete conflict keeps its surviving copy
+until you resolve it by hand. Because the generators read the working tree, the script also refuses
+while any generator input has uncommitted edits (other than the three generated outputs): otherwise the
+checks could pass on bytes that the commit does not record. Stage or discard those edits first.
 
 Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
 only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to
 review. Review the staged files and commit the merge:
 
 ```sh
-git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
-        forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h
 git commit --no-edit
 ```
 
 If the merge is stopped for other conflicts, resolve **and stage** those first, then run the regen
 step before `git commit`; it refuses to regenerate from conflict-marker sources or an unmerged knob
-table. It also refuses while any generator input has uncommitted edits (other than the three generated
-outputs): the generators read the working tree, so it would otherwise check bytes that the commit does
-not record. Stage or discard those edits first. The knob table's own citation refresh is left unstaged,
-so stage it before running the script again. If a merge commit already exists (for example you regenerated after committing), use
+table. If a merge commit already exists (for example you regenerated after committing), use
 `git commit --amend --no-edit`.
 
 The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the

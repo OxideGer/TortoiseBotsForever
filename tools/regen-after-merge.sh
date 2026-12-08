@@ -93,6 +93,21 @@ if [ -s "$pending" ]; then
     done < "$pending"
 fi
 
+# An unmerged generated path with no matching record has to be resolved by hand: generating over a
+# modify/delete conflict would overwrite the surviving copy before the user decides whether it stays.
+missing=""
+for path in $unmerged_generated; do
+    case " $live " in
+        *" $path "*) ;;
+        *) missing="$missing $path" ;;
+    esac
+done
+if [ -n "$missing" ]; then
+    echo "tbf-regen: resolve these generated conflicts by hand (no matching pending record), then run this script again:" >&2
+    printf '  %s\n' $missing >&2
+    exit 1
+fi
+
 had_pending=0
 if [ -n "$live" ]; then
     had_pending=1
@@ -100,8 +115,6 @@ if [ -n "$live" ]; then
     for path in $live; do
         printf '  %s\n' "$path"
     done
-elif [ -n "$unmerged_generated" ]; then
-    echo "tbf-regen: generated conflicts are unmerged but not recorded in $pending; not staging them" >&2
 else
     echo "tbf-regen: nothing pending; validating the generated files"
 fi
@@ -125,18 +138,23 @@ run python3 forever/tools/gen_aiplayerbot_conf.py --check
 run python3 tools/gen_decision_capture.py --check
 
 if [ "$had_pending" = 1 ]; then
-    # Staging resolves git's conflict entries for the driver-handled paths before the commit is made.
-    git add -- $live
+    # Stage every rebuilt output, not only the conflicted paths: a generator can also change a file that
+    # merged cleanly, and the commits must not keep its stale copy. The input gate above guarantees that
+    # no unrelated file is dirty, so these are the only changes from this run.
+    git add -- $generated forever/data/run-knobs-139.tsv
     echo "tbf-regen: generated files rebuilt, checked and staged:"
+    git status --short -- forever/data/run-knobs-139.tsv $generated
+    if ! git diff --quiet -- $generated forever/data/run-knobs-139.tsv; then
+        echo "tbf-regen: output still differs from the index; review and stage it by hand:" >&2
+        git status --short -- forever/data/run-knobs-139.tsv $generated >&2
+        exit 1
+    fi
+    echo "tbf-regen: commit the merge (git commit --no-edit)"
 else
     echo "tbf-regen: generated files rebuilt and checked (nothing to stage):"
+    git status --short -- forever/data/run-knobs-139.tsv $generated
+    if ! git diff --quiet -- forever/data/run-knobs-139.tsv; then
+        echo "tbf-regen: the run-knob table's citations changed; review and stage it yourself"
+    fi
 fi
-git status --short -- forever/data/run-knobs-139.tsv $generated
 rm -f "$pending"
-
-if ! git diff --quiet -- forever/data/run-knobs-139.tsv; then
-    echo "tbf-regen: the run-knob table's citations changed; review and stage it yourself"
-fi
-if [ "$had_pending" = 1 ]; then
-    echo "tbf-regen: commit the merge (git commit --no-edit)"
-fi
