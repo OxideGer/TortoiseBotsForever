@@ -14030,6 +14030,72 @@ static void TestStandPullReturnNeverTeleportsOutOfAFight_1104()
     CHECK(r.strandDue && r.wipeReturnStandRow); // the return still waits
 }
 
+// T12: a fourth death restarts the stand row's regroup while the lead bot is still the party's resurrector. The carried
+// debt is the stand row's still, so the restart holds for the resurrection again instead of releasing the bodies as a
+// full wipe's return. Fails before the fix: the restart read the carried debt as a full wipe's and released them.
+static void TestStandPullWipeFourthDeathKeepsTheStandRow_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    // The regroup's first tick records three dead; the lead bot stands alive with its priest's resurrection.
+    Facts three = Party(105.0f);
+    three.dead = 3;
+    three.alive = 2;
+    three.deadNames = {"Ann", "Bo", "Cy"};
+    three.rezHold = true;
+    three.rezMembers = RezRoster(false, 500); // member 1: a living priest with its mana
+    for (std::size_t const i : {std::size_t(0), std::size_t(2), std::size_t(3)})
+    {
+        three.rezMembers[i].dead = true;
+        three.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, three).empty()); // the hold, no revive
+    CHECK(r.regroupDead == 3);
+    CHECK(!r.reviveSent);
+    // A fourth death on a quiet tick ends that regroup and starts it over: the same stand row's return is owed.
+    Facts four = three;
+    four.dead = 4;
+    four.alive = 1;
+    four.deadNames = {"Ann", "Bo", "Cy", "Di"};
+    four.rezMembers[4].dead = true;
+    four.rezMembers[4].corpseYd = 5.0f;
+    CHECK(Tick(r, four).empty());
+    CHECK(r.regroup && r.autoRegroups == 2);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow); // the stand row's debt, not the full wipe's
+    // ... and the restarted regroup holds for the resurrection again.
+    CHECK(Tick(r, four).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+}
+
+// T13: the bodies of a stand-row near wipe are raised and one ghost stays down: the bounded ghost recovery raises and
+// fetches it instead of the regroup's revive pause. Fails before the fix: the regroup sent `revive party` (the host
+// leaves a released bot alone) and paused after kRegroupReviveMs.
+static void TestStandPullStuckGhostIsFetched_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghost = Party(105.0f);
+    ghost.dead = 1;
+    ghost.alive = 4;
+    ghost.deadNames = {"Ann"};
+    ghost.ghosts = 1;
+    ghost.ghostNames = {"Ann"};
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty() && r.state == State::Running;
+        ms += kTickMs)
+        Tick(r, ghost, kTickMs);
+    CHECK(r.state == State::Running); // never the regroup's pause
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+    CHECK(r.note.find("still a ghost after") != std::string::npos);
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64159,6 +64225,8 @@ int main()
     TestStandPullWipePromotedToFullWipe_1104();
     TestStandPullWipeGhostDoesNotHoldTheBodies_1104();
     TestStandPullReturnNeverTeleportsOutOfAFight_1104();
+    TestStandPullWipeFourthDeathKeepsTheStandRow_1104();
+    TestStandPullStuckGhostIsFetched_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

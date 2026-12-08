@@ -20038,9 +20038,11 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
     std::string listed;
     for (std::string const& name : names)
         listed += (listed.empty() ? "" : ", ") + name;
+    // #1104: the return's own name (a stand row's near wipe is no full wipe's).
+    std::string const label = r.wipeReturnStandRow ? "the return to the stand" : "the full wipe's return";
     if (f.ghosts > 0 && r.regroupMs < kWipeGhostRunBackMs)
     {
-        r.note = "the full wipe's return: waiting for " + listed + " (running back as ghosts)";
+        r.note = label + ": waiting for " + listed + " (running back as ghosts)";
         return true;
     }
     // Past the run back (or a raise still landing): the run raises what is down where it stands and teleports it
@@ -20058,7 +20060,7 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
         std::uint32_t& tries = r.ghostRescueTries[name];
         if (tries >= kStrandTries)
         {
-            Pause(r, "the full wipe's return: " + name + " was still down " + std::to_string(kWipeGhostRunBackMs / 1000) +
+            Pause(r, label + ": " + name + " was still down " + std::to_string(kWipeGhostRunBackMs / 1000) +
                 " s after the wipe and " + std::to_string(kStrandTries) + " revive+teleports did not bring it back (cmd revive " +
                 name + ", then .bot run resume)");
             return true;
@@ -20070,9 +20072,9 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
     }
     if (waiting)
         r.note = f.ghosts > 0
-            ? "the full wipe's return: " + listed + " still a ghost after " + std::to_string(kWipeGhostRunBackMs / 1000) +
+            ? label + ": " + listed + " still a ghost after " + std::to_string(kWipeGhostRunBackMs / 1000) +
                 " s: revived where it stands and teleported to the lead bot"
-            : "the full wipe's return: waiting for " + listed + " (revived, teleporting to the lead bot)";
+            : label + ": waiting for " + listed + " (revived, teleporting to the lead bot)";
     return waiting;
 }
 
@@ -35927,10 +35929,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (f.dead > 0 || !f.leadAlive)
             {
                 r.wipeUpMs = 0;
-                // #1104: a stand-row near wipe is no full wipe's here either: one released member's own run back never
-                // holds the bodies lying beside the party (a stuck ghost would keep them down for its whole bound). Its
-                // ghost is a fallen member like any other and the regroup below raises the rest.
-                if (wipeReturnReleases && WipeGhostReturn(r, f))
+                // #1104: a stand-row near wipe raises the bodies lying beside the party first (the hold below); once
+                // ghosts are all that is left down, the full wipe's bounded ghost recovery takes them over, so a corpse
+                // path that does not come back never ends in the regroup's revive pause.
+                bool const ghostOnly = !wipeReturnReleases && f.dead > 0 && f.ghosts == f.dead;
+                if ((wipeReturnReleases || ghostOnly) && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
                     if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
@@ -36327,6 +36330,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // regroup goes back to its start step (RearmEventOnWipe).
         std::size_t const rearmed = RearmEventOnWipe(r, f) ? r.step : static_cast<std::size_t>(-1);
         bool const deathSpotKnown = r.leadDied; // BeginRegroup clears it
+        // #1104: a fourth death ends the stand row's regroup and starts it over below: the debt it owed is the stand
+        // row's still, so the restart never turns it into the full wipe's release.
+        bool const standOwed = r.wipeReturnStandRow;
         ResetStep(r);
         RearmRescueAfterDeath(r);
         BeginRegroup(r);
@@ -36335,10 +36341,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // too, the party up again by the time the regroup starts. #1104: a wipe-level loss on a stand-pull PULL row
         // with the lead bot off the row's stand owes it too (StandPullWipeOffStand), so the re-pull goes out from the
         // stand, never from where the tank ended the fight.
-        bool const standRowReturn = rearmed == static_cast<std::size_t>(-1) && StandPullWipeOffStand(r, f, deathSpotKnown);
-        bool const otherReturn = allDead || r.wipeReturnOwed || NearWipeLeadLost(f);
-        r.wipeReturnDue = WipeReturnApplies(f) && (otherReturn || standRowReturn);
-        r.wipeReturnStandRow = r.wipeReturnDue && !otherReturn; // #1104: owed only by the stand rule
+        bool const standRowReturn = rearmed == static_cast<std::size_t>(-1) &&
+            (standOwed || StandPullWipeOffStand(r, f, deathSpotKnown));
+        bool const fullWipeReturn = allDead || NearWipeLeadLost(f) || (r.wipeReturnOwed && !standOwed);
+        r.wipeReturnDue = WipeReturnApplies(f) && (fullWipeReturn || standRowReturn);
+        r.wipeReturnStandRow = r.wipeReturnDue && !fullWipeReturn; // #1104: owed only by the stand rule
         if (r.wipeReturnDue)
             r.wipeReturnOwed = true; // #968 r4: the near-wipe's return is owed like the latch's (the regroup's revive)
         // The lead bot among the dead: as WaitForFallen, the living party holds
