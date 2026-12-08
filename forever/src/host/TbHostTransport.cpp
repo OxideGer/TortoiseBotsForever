@@ -408,6 +408,35 @@ bool StandsOnDeck(Player const* bot, WorldObject const* platform)
     return ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd);
 }
 
+// #577 (live round 4): the map's own ground under a unit's feet. The platform's model is dynamic and a type-11 lift's
+// deck is a game object, neither of which this maps; a master whose transport pointer is cleared while the lift still
+// carries his position (the acknowledgement of his own teleport is pending) stands at the deck's (x, y) over the shaft,
+// where the static height is the pit floor, not his level.
+bool StaticGroundUnder(WorldObject* object, float levelBandYd, float& outGroundZ)
+{
+    if (!object || !object->IsInWorld())
+        return false;
+    if (Player* const player = object->ToPlayer())
+        if (player->IsBeingTeleported())
+            return false;
+    Map* const map = object->GetMap();
+    if (!map)
+        return false;
+    float const z = object->GetPositionZ();
+    float const groundZ = map->GetStaticHeight(object->GetPhaseShift(), object->GetPositionX(), object->GetPositionY(),
+        z + levelBandYd + 0.5f);
+    if (groundZ <= INVALID_HEIGHT || std::fabs(groundZ - z) > levelBandYd)
+        return false;
+    outGroundZ = groundZ;
+    return true;
+}
+
+bool StandsOnStaticGround(WorldObject* object, float levelBandYd)
+{
+    float groundZ = 0.0f;
+    return StaticGroundUnder(object, levelBandYd, groundZ);
+}
+
 // #577: the deck surface under the (x, y) of `bot`, searched from above both the bot and the platform's origin, so a
 // passenger that a moving-platform teleport left yards above or below the deck still finds the surface it belongs on.
 static bool SampleDeckZUnderBot(Player const* bot, WorldObject const* platform, float fromZPad, float& outDeckZ)

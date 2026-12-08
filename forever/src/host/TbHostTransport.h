@@ -57,6 +57,13 @@ float MaxBoardReachYd();
 // platform's passenger, or already stands within the ride's band of the deck.
 bool ResetPassengerOnDeck(Player* bot, WorldObject const* platform);
 
+// #577 (live round 4): the static ground under a unit's feet: the map's own height at its (x, y), searched from a little
+// above the feet, without the platform's model or any game-object floor. False when there is none within levelBandYd of
+// the feet, or for a player whose teleport has not landed. A master whose transport pointer is already cleared while the
+// lift or tram still carries his position is over the deck or the shaft here, not on ground.
+bool StaticGroundUnder(WorldObject* object, float levelBandYd, float& outGroundZ);
+bool StandsOnStaticGround(WorldObject* object, float levelBandYd);
+
 // #577 item 4: a bot that already stands on that platform's deck (as a hire landing was teleported there) becomes its
 // passenger where it stands, the way the ride boards; a bot ported onto a platform that moved during the port is put on
 // the deck surface (<= 10 yd away) explicitly and boards there. False farther off the deck, on a platform without a

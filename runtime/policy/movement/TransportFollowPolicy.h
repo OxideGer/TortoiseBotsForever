@@ -16,9 +16,14 @@
 //   onto his own world position (his deck point) and the existing board seam makes
 //   it a passenger. A moving platform is never walked toward (a lift or ship under
 //   way holds the bot), and a platform far above or below the bot is waited for.
-// - Leaving: the master stands off the platform within reach and on the bot's
-//   level: one straight step from the bot's spot to his, then ordinary following.
-//   Otherwise the bot stays aboard and the next stop retries.
+// - Leaving: at a stop, and only onto ground that is really there: the master
+//   stands off the platform on the map's own ground (not still over the deck with
+//   a teleport pending) within reach and on the bot's level, or the stop has its
+//   own exit onto ground beside it (the tram's station floor beyond its trench)
+//   far from him. Never while the platform is under way: the bot rides to the
+//   next stop and leaves there. After an exit a bot that makes no headway toward
+//   the master is put on his own spot once he is on the ground (see
+//   ExitRecoveryDue).
 //
 // The gates are the donor's: only a master on a different transport starts
 // anything, only within sight, and a vehicle seat is not a deck.
@@ -36,7 +41,8 @@ namespace ai::TransportFollowPolicy
         Leave = 2,      // the bot is aboard and the master stands off it in reach and on its level: step off and walk on
         Wait = 3,       // out of reach, a moving platform, or the master is falling: hold and retry
         DetachStale = 4,// transport state with no transport behind it: clear it, never teleport
-        Approach = 5    // the master's platform is stopped and on the bot's level: follow him, then step onto his spot
+        Approach = 5,   // the master's platform is stopped and on the bot's level: follow him, then step onto his spot
+        LeaveHere = 6   // the bot's own stop stands over solid ground and the master is out of reach: step off where it stands
     };
 
     // How far the one straight step reaches, and how level with the bot the master must be for it: on a deck, at a
@@ -48,6 +54,29 @@ namespace ai::TransportFollowPolicy
     // (a ship or zeppelin) has no other way to answer "the bot stands on the deck": standing where he stands is it.
     constexpr float kAtMasterSpotYd = 1.0f;
     constexpr float kAtMasterSpotLevelYd = 1.0f;
+    // The master's spot is ground the bot can walk on only when it is the map's own ground within this band of his feet.
+    // A master whose transport pointer is already gone while the lift or tram still carries his position (a teleport
+    // whose acknowledgement has not landed) is over the deck or the shaft: the static height under him is far below.
+    constexpr float kMasterGroundLevelYd = 2.5f;
+    // A stop's own exit: the station floor beside the stopped deck may lie this far below its level (the tram's car
+    // over its track trench). The lift's bottom deck stands 5.5 yd over the pit and its top deck over the whole shaft:
+    // refused. The exit is looked for on the line from the bot toward the master (never under the deck itself: the live
+    // round-4 step-off landed in the tram's trench), at most kStopExitSearchYd away.
+    constexpr float kStopExitGroundYd = 3.5f;
+    constexpr float kStopExitSearchYd = 20.0f;
+    // A bot below a stopped deck within one step's 2D reach climbs onto the master's spot: the Great Lift's bottom
+    // stop is boarded from the pit floor 4.6-8.2 yd under the deck (the live bottoms hold there).
+    constexpr float kBoardStepClimbYd = 8.5f;
+
+    // After a platform exit the bot can stand on the wrong surface (the mesa above the lift, the floor under the
+    // tram). For this long after either side was last a passenger it watches its gap to the master; no headway for
+    // kExitRecoveryStuckMs while the master stands on the ground puts it on his own spot, at most once per
+    // kExitRecoveryCooldownMs.
+    constexpr std::uint32_t kExitRecoveryWindowMs = 60000;
+    constexpr std::uint32_t kExitRecoveryStuckMs = 5000;
+    constexpr std::uint32_t kExitRecoveryCooldownMs = 15000;
+    constexpr float kExitRecoveryGapYd = 3.0f;
+    constexpr float kExitRecoveryProgressYd = 1.0f;
 
     struct TransportFollowInput
     {
@@ -57,6 +86,11 @@ namespace ai::TransportFollowPolicy
         bool sameTransport = true;      // both on the same platform, or both on none
         bool botStaleTransport = false; // transport movement state left behind with no transport pointer
         bool masterFalling = false;     // the master is in the air (jumped off a deck, dropped down a shaft)
+        // The master's feet stand on the map's own ground (the host seam's static-height check), not on or over a deck.
+        bool masterGrounded = false;
+        // The stopped platform's own exit: the map's own ground at the bot's level within a short walk toward the master
+        // (the tram's station floor beside the car), the host seam's edge search.
+        bool botStopOnGround = false;
         float distance2d = 0.0f;        // the bot's feet to the master's (exact, no combat reach)
         float levelGap = 0.0f;          // |bot z - master z|
         float sightDistance = 60.0f;
@@ -77,6 +111,52 @@ namespace ai::TransportFollowPolicy
     inline bool BoardingWindowOpen(TransportFollowInput const& in)
     {
         return in.platformStopped && in.distanceToPlatform <= in.maxBoardRange;
+    }
+
+    // Whether the Approach's one straight step fits: within 2D reach and no further from the master's level than a
+    // step onto a stopped deck climbs (the pit under the Great Lift's bottom stop). The target is his own spot, so the
+    // step never crosses a shaft from far above or below.
+    inline bool ApproachStepFits(float distance2d, float levelGap)
+    {
+        return distance2d <= kFollowStepReachYd && levelGap <= kBoardStepClimbYd;
+    }
+
+    // The post-exit watch: no headway toward the master for kExitRecoveryStuckMs while aside from him.
+    struct ExitRecoveryWatch
+    {
+        float bestGap = -1.0f;          // the smallest gap seen since the last progress
+        std::uint32_t progressMs = 0;   // when the gap last shrank by kExitRecoveryProgressYd
+        std::uint32_t lastMs = 0;       // the last recovery (the cooldown)
+    };
+
+    inline void ResetExitRecovery(ExitRecoveryWatch& watch)
+    {
+        watch.bestGap = -1.0f;
+        watch.progressMs = 0;
+    }
+
+    // One look. `eligible`: the master stands on the map's own ground and nothing else owns either side's movement
+    // (the caller's brakes). Returns true when the bot is to be put on the master's own spot now.
+    inline bool ExitRecoveryDue(ExitRecoveryWatch& watch, bool eligible, float gap, std::uint32_t nowMs)
+    {
+        if (!eligible || gap <= kExitRecoveryGapYd)
+        {
+            ResetExitRecovery(watch);
+            return false;
+        }
+        if (watch.bestGap < 0.0f || gap < watch.bestGap - kExitRecoveryProgressYd)
+        {
+            watch.bestGap = gap;
+            watch.progressMs = nowMs;
+            return false;
+        }
+        if (watch.progressMs == 0 || nowMs - watch.progressMs < kExitRecoveryStuckMs)
+            return false;
+        if (watch.lastMs != 0 && nowMs - watch.lastMs < kExitRecoveryCooldownMs)
+            return false;
+        watch.lastMs = nowMs;
+        ResetExitRecovery(watch);
+        return true;
     }
 
     // Whether the bot stands on the master's own spot: the straight step lands exactly there, so this is the deck point
@@ -133,13 +213,18 @@ namespace ai::TransportFollowPolicy
         {
             if (!in.botAboard)
                 return TransportFollowStep::None;
-            // Step off only onto ground the master stands on: not while it falls (a jump off a zeppelin), and only to
-            // his own spot when it is within the one step's reach and on the bot's level (the mesa above the lift's top
-            // stop and the shaft below its bottom one are another floor).
-            if (in.masterFalling)
+            // Step off only at a stop: a passenger never walks off a deck under way, it rides to the next one.
+            if (in.masterFalling || !in.botPlatformStopped)
                 return TransportFollowStep::Wait;
-            if (in.distance2d <= kFollowStepReachYd && in.levelGap <= kFollowStepLevelYd)
+            // Onto the master's own spot only when he stands on the ground there: within the one step's reach and on
+            // the bot's level (the mesa above the lift's top stop and the shaft below its bottom one are another floor),
+            // and not while his position is still the deck's with a teleport pending.
+            if (in.masterGrounded && in.distance2d <= kFollowStepReachYd && in.levelGap <= kFollowStepLevelYd)
                 return TransportFollowStep::Leave;
+            // The master is out of the step's reach (or still over the deck), but this stop has an exit of its own onto
+            // solid ground beside it: step off there and let ordinary following walk the rest.
+            if (in.botStopOnGround)
+                return TransportFollowStep::LeaveHere;
             return TransportFollowStep::Wait;
         }
 

@@ -1,9 +1,11 @@
 // Standalone test for the follow-time transport decision
 // (runtime/policy/movement/TransportFollowPolicy.h): walk onto the master's boat, zeppelin, tram or lift the way he
-// walked, board beside his own spot, step off to his own spot when he stands within reach and on the bot's level, wait
-// for a moving platform or a platform out of reach, and drop stale transport state instead of freezing. No deck point
-// is sampled for the follow: the navmesh near a deck answers the wrong surface (the mesa above the Great Lift, the coast
-// beside the Theramore pier, the floor under the tram).
+// walked, board beside his own spot, step off at a stop onto his own spot when it is ground under his feet and within
+// reach (or off the stop itself when it stands over ground: the tram's station), wait for a moving platform or a
+// platform out of reach, and drop stale transport state instead of freezing. A bot that still makes no headway after
+// an exit is put on the master's own spot (ExitRecoveryDue). No deck point is sampled for the follow: the navmesh near
+// a deck answers the wrong surface (the mesa above the Great Lift, the coast beside the Theramore pier, the floor under
+// the tram).
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_transport_follow_policy.cpp -o /tmp/test_transport_follow
@@ -174,21 +176,88 @@ static void TestMasterOutOfSight()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
 }
 
-// The master steps off onto solid ground: the bot steps off onto his own spot. The gates are the one step's reach
-// (15 yd 2D) and the bot's level (3 yd), inclusive.
+// The master steps off onto solid ground: the bot steps off onto his own spot. The gates are the stop (never off a deck
+// under way), his spot being the map's own ground (not the deck's position with his teleport pending), the one step's
+// reach (15 yd 2D) and the bot's level (3 yd), all inclusive.
 static void TestLeave()
 {
     TransportFollowInput in = Base();
     in.botAboard = true;
     in.sameTransport = false;
+    in.botPlatformStopped = true;
+    in.masterGrounded = true;
     in.distance2d = 15.0f;
     in.levelGap = 3.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Leave);
+
+    // Live round 4, the Great Lift's top exit: the master's transport pointer is gone while the deck still carries his
+    // position, so the static ground under him is the pit, not his level. Stepping there walked bots up the mesa.
+    in.masterGrounded = false;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.masterGrounded = true;
+
+    // Live round 4, mid-shaft: the master left while the lift was under way. A passenger never walks off a moving deck.
+    in.botPlatformStopped = false;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.botPlatformStopped = true;
 
     in.distance2d = 15.1f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
     in.distance2d = 5.0f;
     in.levelGap = 3.1f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
+// #577 (live round 4), the Deeprun Tram at Ironforge: the master left the car for the station 40-50 yd away, far beyond
+// the step's reach. The stopped stop itself stands over the station floor, so the bot steps off where it stands and the
+// ordinary follow walks the rest. A stop over water or a shaft (a boat's hull, a lift's deck) is never left this way.
+static void TestLeaveHere()
+{
+    TransportFollowInput in = Base();
+    in.botAboard = true;
+    in.sameTransport = false;
+    in.botPlatformStopped = true;
+    in.distance2d = 45.0f;
+    in.levelGap = 0.5f;
+    in.masterGrounded = true;      // he walks the station floor already
+    in.botStopOnGround = true;     // ... and the car stands over it
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::LeaveHere);
+
+    // His own spot within the step wins: one step onto it, no separate stop exit.
+    in.distance2d = 12.0f;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Leave);
+
+    // Under way, or over nothing: wait. The next stop retries.
+    in.distance2d = 45.0f;
+    in.botPlatformStopped = false;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.botPlatformStopped = true;
+    in.botStopOnGround = false;
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
+// #577 (live round 4), the Great Lift's bottom stop: the bots held 4.6-8.2 yd under the deck, above the 3 yd step. One
+// step climbs onto the master's own spot from there; farther above or below is another floor.
+static void TestApproachStepFits()
+{
+    using ai::TransportFollowPolicy::ApproachStepFits;
+    CHECK(ApproachStepFits(15.0f, 8.5f));
+    CHECK(!ApproachStepFits(15.1f, 8.5f));
+    CHECK(!ApproachStepFits(15.0f, 8.6f));
+
+    TransportFollowInput in = Base();
+    in.masterAboard = true;
+    in.sameTransport = false;
+    in.distance2d = 6.0f;
+    in.levelGap = 8.2f;            // the live bottom boarding hold: one step climbs
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    CHECK(ApproachStepFits(in.distance2d, in.levelGap));
+    in.levelGap = 8.6f;            // past the climb: the follow holds (the caller's ApproachStepFits)
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Approach);
+    CHECK(!ApproachStepFits(in.distance2d, in.levelGap));
+    in.levelGap = 29.0f;           // the mesa over the top stop: never approached at all
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+    in.levelGap = 1100.0f;         // the tram's car over its origin
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 }
 
@@ -258,6 +327,8 @@ static void TestNoLeaveToAFallingOrDistantMaster()
     TransportFollowInput in = Base();
     in.botAboard = true;
     in.sameTransport = false;
+    in.botPlatformStopped = true;
+    in.masterGrounded = true;
     in.masterFalling = true;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
     in.masterFalling = false;
@@ -268,6 +339,44 @@ static void TestNoLeaveToAFallingOrDistantMaster()
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Leave);
     in.distance2d = 15.1f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
+}
+
+// #577 (live round 4), the post-exit backstop: a bot that makes no headway toward a master who stands on the ground is
+// put on his own spot after 5 s without progress, at most once per 15 s. Headway (a yard closer) restarts the clock; an
+// ineligible look (combat, a ride, the air) or a gap already closed restarts it too.
+static void TestExitRecoveryDue()
+{
+    using ai::TransportFollowPolicy::ExitRecoveryDue;
+    using ai::TransportFollowPolicy::ExitRecoveryWatch;
+    using ai::TransportFollowPolicy::ResetExitRecovery;
+
+    ExitRecoveryWatch watch;
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 1000));       // the first look starts the clock
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 5999));       // 4.999 s: not yet
+    CHECK(ExitRecoveryDue(watch, true, 10.0f, 6000));        // 5 s without headway: put it on his spot
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 7000));       // the watch restarts...
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 11999));      // ... after 5 s, but the cooldown holds
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 12000));
+    CHECK(!ExitRecoveryDue(watch, true, 10.0f, 20999));      // 15 s after the last one
+    CHECK(ExitRecoveryDue(watch, true, 10.0f, 21000));
+
+    ResetExitRecovery(watch);
+    CHECK(!ExitRecoveryDue(watch, true, 20.0f, 30000));
+    CHECK(!ExitRecoveryDue(watch, true, 18.5f, 34000));      // 1.5 yd closer: real headway, the clock restarts
+    CHECK(!ExitRecoveryDue(watch, true, 18.5f, 38000));      // 4 s since it
+    CHECK(ExitRecoveryDue(watch, true, 18.5f, 39000));       // 5 s, and the cooldown has long passed
+
+    ResetExitRecovery(watch);
+    CHECK(!ExitRecoveryDue(watch, false, 20.0f, 50000));     // ineligible: no clock
+    CHECK(!ExitRecoveryDue(watch, true, 20.0f, 51000));      // the first eligible look starts it
+    CHECK(!ExitRecoveryDue(watch, true, 20.0f, 55999));
+    CHECK(ExitRecoveryDue(watch, true, 20.0f, 56000));
+
+    ResetExitRecovery(watch);
+    CHECK(!ExitRecoveryDue(watch, true, 3.0f, 60000));       // beside him: nothing to recover
+    CHECK(!ExitRecoveryDue(watch, true, 30.0f, 61000));
+    CHECK(!ExitRecoveryDue(watch, true, 30.0f, 66000));      // the previous block's cooldown still holds
+    CHECK(ExitRecoveryDue(watch, true, 30.0f, 71000));       // 5 s without headway, 15 s after the last recovery
 }
 
 // #577: the ride's own walk before a boarding step ends on the first floor at the deck's level on the line from
@@ -349,11 +458,14 @@ int main()
     TestPlatformOutOfReach();
     TestMasterOutOfSight();
     TestLeave();
+    TestLeaveHere();
+    TestApproachStepFits();
     TestNoLeaveOutOfSight();
     TestDifferentPlatforms();
     TestAtMasterSpot();
     TestStaleTransport();
     TestNoLeaveToAFallingOrDistantMaster();
+    TestExitRecoveryDue();
     TestDeckEdgePoint();
     TestPassengerOffDeck();
     TestBesideHirer();

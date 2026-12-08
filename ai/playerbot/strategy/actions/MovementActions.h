@@ -156,6 +156,10 @@ namespace ai
         float MoveDelay(float distance);
         void HoldTransportFollow();
         bool FollowOnTransport(Unit* target);
+        // The step off a platform can land the bot on the wrong surface (the mesa above a lift, the floor under the
+        // tram). For a minute after either side was last a passenger, a bot that makes no headway toward a master who
+        // stands on the ground is put on his own spot. False while nothing is watched or the bot keeps closing in.
+        bool RecoverStuckAfterTransport(Unit* target);
 
         void WaitForReach(float distance);
         void WaitForReach(const Movement::PointsArray& path);

@@ -223,8 +223,8 @@ class TransportFollowWiring(unittest.TestCase):
         # step onto his own world position. No deck sample, no path, no deck edge.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         approach = body[body.index("TransportFollowStep::Approach:"):body.index("TransportFollowStep::Board:")]
-        self.assertIn("in.distance2d > ai::TransportFollowPolicy::kFollowStepReachYd", approach)
-        self.assertIn("in.levelGap > ai::TransportFollowPolicy::kFollowStepLevelYd", approach)
+        self.assertIn("!ai::TransportFollowPolicy::ApproachStepFits(in.distance2d, in.levelGap)", approach)
+        self.assertNotIn("kFollowStepLevelYd", approach)
         self.assertIn("LogFollowRide(bot, target, FollowRideFollow, in.distance2d, in.levelGap);\n                return false;",
                       approach)
         self.assertIn("LogFollowRide(bot, target, FollowRideStep, in.distance2d, in.levelGap);", approach)
@@ -253,7 +253,8 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("if (last == state)\n            return;", logger)
         self.assertLess(logger.index("if (last == state)"), logger.index("sLog.outString("))
         self.assertIn("if (state == FollowRideNone)\n            return;", logger)
-        for state in ("FollowRideFollow", "FollowRideStep", "FollowRideBoard", "FollowRideLeave", "FollowRideHold"):
+        for state in ("FollowRideFollow", "FollowRideStep", "FollowRideBoard", "FollowRideLeave",
+                      "FollowRideLeaveHere", "FollowRideHold"):
             with self.subTest(state=state):
                 self.assertIn(state + ", in.distance2d, in.levelGap);", body)
         # Back to no decision: silent, and the next ride logs again.
@@ -289,6 +290,79 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("memo.stopped == stopped", find)
         self.assertLess(find.index("DeckSampleReusable("), find.index("SampleBoardingPoint(bot, transportObj, memo.point)"))
 
+
+    def test_the_stop_and_its_ground_gate_the_step_off(self):
+        # #577 (live round 4): the lift's top exit and the tram's Ironforge stop both read the master off the deck
+        # already while his position was still the deck's (his own teleport pending), so the step landed on the mesa and
+        # under the station floor. A step off needs a stopped deck, his spot on the map's own ground, and either that
+        # spot within the step's reach or the stopped deck itself over ground (the tram's station).
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn("in.masterGrounded = tbhost::ride::StandsOnStaticGround(target, "
+                      "ai::TransportFollowPolicy::kMasterGroundLevelYd);", body)
+        # The stop's own exit never drops onto the deck's own spot (the tram's track trench): the ride's edge search
+        # walks from the bot toward the master and takes the first ground at the bot's level.
+        self.assertIn("ai::FindDeckEdgePoint(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),", body)
+        self.assertIn("ai::TransportFollowPolicy::kStopExitGroundYd, floorAt, edge)", body)
+        self.assertIn("stopExitSpot = G3D::Vector3(edge.x, edge.y, edge.z);", body)
+        self.assertIn("in.botStopOnGround = true;", body)
+        self.assertNotIn("StaticGroundUnder(bot,", body)
+        self.assertLess(body.index("in.botPlatformStopped = false;"), body.index("ai::FindDeckEdgePoint("))
+        self.assertLess(body.index("ai::FindDeckEdgePoint("), body.index("DecideTransportFollow(in)"))
+        self.assertLess(body.index("StandsOnStaticGround(target,"), body.index("DecideTransportFollow(in)"))
+        policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        decide = function(policy, "inline TransportFollowStep DecideTransportFollow(TransportFollowInput const& in)")
+        self.assertLess(decide.index("if (in.masterFalling || !in.botPlatformStopped)"),
+                        decide.index("return TransportFollowStep::Leave;"))
+        self.assertLess(decide.index("if (in.masterGrounded &&"), decide.index("return TransportFollowStep::Leave;"))
+        self.assertIn("if (in.botStopOnGround)", decide)
+        self.assertLess(decide.index("return TransportFollowStep::Leave;"),
+                        decide.index("return TransportFollowStep::LeaveHere;"))
+        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
+        ground = function(seam, "bool StaticGroundUnder(WorldObject* object, float levelBandYd, float& outGroundZ)")
+        self.assertIn("map->GetStaticHeight(object->GetPhaseShift(), object->GetPositionX(), "
+                      "object->GetPositionY(),", ground)
+        self.assertIn("std::fabs(groundZ - z) > levelBandYd", ground)
+        self.assertIn("player->IsBeingTeleported()", ground)
+        self.assertIn("return StaticGroundUnder(object, levelBandYd, groundZ);",
+                      function(seam, "bool StandsOnStaticGround(WorldObject* object, float levelBandYd)"))
+        header = (ROOT / "forever/src/host/TbHostTransport.h").read_text()
+        self.assertIn("bool StaticGroundUnder(WorldObject* object, float levelBandYd, float& outGroundZ);", header)
+        # The stop's own exit steps off where the bot stands, straight down onto that ground.
+        leave_here = body[body.index("TransportFollowStep::LeaveHere:"):body.index("TransportFollowStep::Leave:")]
+        self.assertIn("G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), stopExitSpot };",
+                      leave_here)
+        self.assertLess(leave_here.index("botPlatform->RemovePassenger(bot);"),
+                        leave_here.index("init.MovebyPath(walk);"))
+        self.assertIn("init.SetTransportExit();", leave_here)
+
+    def test_a_stuck_bot_after_a_ride_is_put_on_the_masters_spot(self):
+        # #577 (live round 4): a step off can still land on the wrong surface (the mesa above the Great Lift, the floor
+        # under the tram), and the follow's own steps never teleport (a platform is off the navmesh). Once both stand
+        # off every platform and the master is on the ground, a bot that makes no headway is put on his spot.
+        body = function(MOVE, "bool MovementAction::RecoverStuckAfterTransport(Unit* target)")
+        self.assertIn("ai::TransportFollowPolicy::ExitRecoveryDue(track.watch, true, gap, nowMs)", body)
+        self.assertIn("bot->TeleportTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), "
+                      "target->GetPositionZ(),", body)
+        self.assertIn("bot->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET);", body)
+        self.assertIn("LogFollowRide(bot, target, FollowRideRecover,", body)
+        self.assertIn("if (bot->GetTransport() || target->GetTransport())", body)
+        eligible = MOVE[MOVE.index("bool ExitRecoveryEligible(Player* bot, Unit* target)"):]
+        eligible = eligible[:eligible.index("\n    }\n")]
+        self.assertIn("tbhost::ride::StandsOnStaticGround(target, "
+                      "ai::TransportFollowPolicy::kMasterGroundLevelYd)", eligible)
+        self.assertIn("map->IsDungeon()", eligible)
+        self.assertIn("bot->IsBeingTeleported()", eligible)
+        follow = MOVE[MOVE.index("bool MovementAction::Follow(Unit* target, float distance, float angle)"):]
+        self.assertLess(follow.index("if (FollowOnTransport(target))"),
+                        follow.index("RecoverStuckAfterTransport(target)"))
+        self.assertLess(follow.index("RecoverStuckAfterTransport(target)"),
+                        follow.index("WorldPosition botPos(bot);"))
+        # The follow step itself still never teleports.
+        self.assertNotIn("TeleportTo(", function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)"))
+        policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        self.assertIn("kExitRecoveryWindowMs = 60000", policy)
+        self.assertIn("kExitRecoveryCooldownMs = 15000", policy)
+
 class TransportFollowHolds(unittest.TestCase):
     def test_waits_hold_and_consume_the_follow_step(self):
         # Review of 3cd066baa: a wait used to return false, and Follow() then ran the core follow, which checks neither
@@ -299,7 +373,7 @@ class TransportFollowHolds(unittest.TestCase):
         wait = body[body.index("TransportFollowStep::Wait:"):body.index("TransportFollowStep::Approach:")]
         self.assertIn("HoldTransportFollow();\n            return true;", wait)
         approach = body[body.index("TransportFollowStep::Approach:"):body.index("TransportFollowStep::Board:")]
-        self.assertIn("in.distance2d > ai::TransportFollowPolicy::kFollowStepReachYd", approach)
+        self.assertIn("!ai::TransportFollowPolicy::ApproachStepFits(in.distance2d, in.levelGap)", approach)
         self.assertIn("return false;", approach)
         self.assertIn("if (!masterPlatformObject)", approach)
         self.assertIn("HoldTransportFollow();\n                return true;", approach)
