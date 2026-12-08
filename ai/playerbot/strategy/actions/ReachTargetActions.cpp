@@ -2,6 +2,7 @@
 #include "ReachTargetActions.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
 #include "playerbot/policy/combat/FightTetherPolicy.h"
+#include "playerbot/strategy/values/PossibleTargetsValue.h"   // #1088 r3: the keep-out ring read of a leash point
 #include "playerbot/FightTetherGlue.h"
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
@@ -95,6 +96,18 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
             if (verdict == StandPullReach::Free)
                 return 0;
         }
+    }
+    // #1088 r3 (Maraudon orange step 285): the creature keep-out ring wins over the leash. A ringed hold point (where the member
+    // stands) or ringed walk-to point is no place to hold it or send it: the member is released (Free), so its own reach and the
+    // keep-out step decide, and a refused walk is asked again on the reach's normal tick (no clock of its own).
+    if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
+    {
+        bool const here = verdict == StandPullReach::Hold;
+        bool const endRinged = PossibleTriggersValue::EndPointRinged(ai, here ? facts.bx : wx, here ? facts.by : wy,
+            here ? facts.bz : wz, nullptr, false);
+        verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
+        if (verdict == StandPullReach::Free)
+            return 0;
     }
     // Held, walked to the edge or walked back: a chase of THIS target under way ends first (the core's chase follows a
     // fleeing or evading unit past the edge). Only that chase: a dodge, a follow or a run walk is left alone.

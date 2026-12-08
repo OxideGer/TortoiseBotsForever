@@ -113,11 +113,29 @@ class FightTetherWiringTest(unittest.TestCase):
 
     def test_both_leash_walks_ask_the_one_walk_allowed_check(self):
         # When #1083 lands, StandPullWalkEntersMineRing goes into PartyWalkAllowed (whichever PR lands second adds the call).
-        self.assertIn("bool PartyWalkAllowed(Player*, float, float, float)", ORDERS)
+        self.assertIn("bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)", ORDERS)
         leash = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         tether = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
         for fn in (leash, tether):
-            self.assertLess(fn.index("PartyWalkAllowed(bot, wx, wy, wz)"), fn.index("MovePointCompat("))
+            self.assertLess(fn.index("PartyWalkAllowed(ai, wx, wy, wz)"), fn.index("MovePointCompat("))
+
+    def test_the_leash_walk_gives_way_to_a_keepout_ring(self):
+        # #1088 r3 (Maraudon orange step 285): the party's leash walks are refused on an end point inside a creature keep-out ring
+        # (the pulled sludge pack sat on the stand), and the decision is the policy's, with the toggle read at the call site.
+        walk = body(ORDERS, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)")
+        self.assertIn("sPlayerbotAIConfig.avoidCreatureAuras", walk)
+        self.assertIn("PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false)", walk)
+        self.assertNotIn("MineRing", walk)  # #1083 adds its own ring here when it lands second
+        verdict = body(REACH_CPP, "int ai::StandPullLeashVerdict(")
+        held = verdict.index("facts.bx : wx")
+        self.assertIn("StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged)", verdict)
+        self.assertLess(held, verdict.index("StandPullRingVerdict("))          # the hold reads where the member stands ...
+        self.assertIn("EndPointRinged(ai, here ? facts.bx : wx", verdict)        # ... the walks read the point they head for
+        self.assertIn("return 0;", verdict[verdict.index("StandPullRingVerdict("):])  # Free: the member is released
+        # The walk-back is still asked before any point move, and the ring check needs no timer of its own.
+        for fn in (verdict, walk):
+            for word in ("backoff", "retryMs", "RingBackoff"):
+                self.assertNotIn(word, fn)
 
     def test_walk_back_waits_for_hazard_avoidance(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")

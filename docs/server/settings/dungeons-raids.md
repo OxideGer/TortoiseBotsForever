@@ -93,6 +93,8 @@ Two creatures are listed:
 - Bots step out of the ring, and a path or a landing point keeps 1 yard more, so a bot does not walk back to the rim.
 - Gap-closer abilities (Charge, Intercept, Feral Charge and the like) refuse a landing point inside the ring.
 - A bot held outside the creature for 3 seconds sets it aside for 30 seconds and fights something else.
+- The ring wins over a dungeon run's leash walks: a stand-pull walk back or a fight-tether walk whose end point lies inside the ring is not made,
+  and a member held or walked to a point inside it is released, so it casts from where its own step-out put it (`AiPlayerbot.DungeonRunFightTetherYd`).
 - An explicit attack order on that creature is never refused and never set aside.
 
 Off: bots treat the creatures like any other mob.
