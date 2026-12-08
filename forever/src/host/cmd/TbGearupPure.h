@@ -31,6 +31,8 @@ enum class Role : uint8_t
     Healer,
     Melee,
     Caster,
+    Ranged,   // a hunter's bow/gun kit: agility, ranged attack power, a ranged weapon
+    Dps,      // only what the word `dps` parses to; ResolveRole turns it into the class's own damage role before any scoring
 };
 
 // The ItemModType ids the weights read (ItemTemplate.h). Numeric so this header needs no core include.
@@ -45,17 +47,22 @@ enum StatType : uint8_t
     StatDodge = 13,
     StatParry = 14,
     StatBlock = 15,
-    StatHitSpell = 18,
-    StatCritSpell = 21,
-    StatHit = 31,
-    StatCrit = 32,
+    StatHit = 31,    // Forever stores spell hit and spell crit as these generic ratings too (no item row holds 18/21), so the
+    StatCrit = 32,   // caster and healer weights read 31/32 as their spell hit and crit
     StatExpertise = 37,
     StatAttackPower = 38,
+    StatRangedAttackPower = 39,
     StatSpellHealing = 41,
     StatSpellDamage = 42,
     StatManaRegen = 43,
     StatArmorPenetration = 44,
     StatSpellPower = 45,
+    StatBlockValue = 48,
+    StatFireDamage = 85,    // the Classic school damage stats (ClassicItemStatPolicy.h 85-89)
+    StatNatureDamage = 86,
+    StatFrostDamage = 87,
+    StatShadowDamage = 88,
+    StatArcaneDamage = 89,
 };
 
 inline constexpr uint32_t kMaxItemStats = 10;   // MAX_ITEM_PROTO_STATS
@@ -70,6 +77,8 @@ inline char const* RoleName(Role role)
     case Role::Healer: return "healer";
     case Role::Melee: return "melee";
     case Role::Caster: return "caster";
+    case Role::Ranged: return "ranged";
+    case Role::Dps: return "dps";
     default: return "none";
     }
 }
@@ -82,7 +91,8 @@ inline std::string LowerWord(std::string_view text)
     return out;
 }
 
-// tank | healer | melee | caster, with the words a test driver is likely to type as aliases.
+// tank | healer | melee | caster | ranged | dps, with the words a test driver is likely to type as aliases. `dps` is the class's own damage
+// role (a mage's is caster, a rogue's melee, a hunter's ranged): the word is class-blind, ResolveRole turns it into that role per character.
 inline bool ParseRole(std::string_view word, Role& role)
 {
     std::string const w = LowerWord(word);
@@ -90,16 +100,20 @@ inline bool ParseRole(std::string_view word, Role& role)
         role = Role::Tank;
     else if (w == "healer" || w == "heal" || w == "healing" || w == "resto")
         role = Role::Healer;
-    else if (w == "melee" || w == "dps" || w == "physical")
+    else if (w == "melee" || w == "physical")
         role = Role::Melee;
-    else if (w == "caster" || w == "spell" || w == "ranged")
+    else if (w == "caster" || w == "spell")
         role = Role::Caster;
+    else if (w == "ranged")
+        role = Role::Ranged;
+    else if (w == "dps")
+        role = Role::Dps;
     else
         return false;
     return true;
 }
 
-// The class's usual kit when the command names no role.
+// The class's usual kit when the command names no role and the character has no talents to read.
 inline Role DefaultRole(uint8_t playerClass)
 {
     switch (playerClass)
@@ -109,14 +123,84 @@ inline Role DefaultRole(uint8_t playerClass)
     case 9:  // Warlock
     case 11: // Druid
         return Role::Caster;
+    case 3:  // Hunter
+        return Role::Ranged;
     case 1:  // Warrior
     case 2:  // Paladin
-    case 3:  // Hunter
     case 4:  // Rogue
     case 7:  // Shaman
         return Role::Melee;
     default:
         return Role::Melee;
+    }
+}
+
+// Points spent in the three talent tabs (AiFactory::GetPlayerSpecTabs).
+struct TalentTabs
+{
+    int32_t points[3] = { 0, 0, 0 };
+
+    bool Empty() const { return points[0] <= 0 && points[1] <= 0 && points[2] <= 0; }
+};
+
+// The role of the talent tab with the most points (the lower tab on a tie), or Role::None with no talents spent. Tank builds that share a
+// tab with a damage build (bear, shaman tank) are told apart by the forced role the caller reads first, not here.
+inline Role RoleForTalents(uint8_t playerClass, TalentTabs const& talents)
+{
+    if (talents.Empty())
+        return Role::None;
+    int tab = 0;
+    for (int i = 1; i < 3; ++i)
+        if (talents.points[i] > talents.points[tab])
+            tab = i;
+    switch (playerClass)
+    {
+    case 1: // Warrior: arms, fury, protection
+        return tab == 2 ? Role::Tank : Role::Melee;
+    case 2: // Paladin: holy, protection, retribution
+        return tab == 0 ? Role::Healer : tab == 1 ? Role::Tank : Role::Melee;
+    case 3: // Hunter
+        return Role::Ranged;
+    case 4: // Rogue
+        return Role::Melee;
+    case 5: // Priest: discipline, holy, shadow
+        return tab == 2 ? Role::Caster : Role::Healer;
+    case 7: // Shaman: elemental, enhancement, restoration
+        return tab == 0 ? Role::Caster : tab == 1 ? Role::Melee : Role::Healer;
+    case 8: // Mage
+    case 9: // Warlock
+        return Role::Caster;
+    case 11: // Druid: balance, feral, restoration
+        return tab == 0 ? Role::Caster : tab == 1 ? Role::Melee : Role::Healer;
+    default:
+        return Role::None;
+    }
+}
+
+// The role a character is geared for. `asked` is what the command named (None for nothing): a tank or healer word stands as typed, `melee`
+// and `caster` are explicit, `ranged` is a hunter's kit (and the old caster reading for every other class), and `dps` is the class's own
+// damage role: the talent tree's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
+// or None) comes first, then the talent tree, then the class default, so a priest with a holy tree is geared as a healer.
+inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, TalentTabs const& talents)
+{
+    Role const fromTalents = RoleForTalents(playerClass, talents);
+    auto const damageRole = [&]() {
+        if (fromTalents == Role::Melee || fromTalents == Role::Caster || fromTalents == Role::Ranged)
+            return fromTalents;
+        return DefaultRole(playerClass);
+    };
+    switch (asked)
+    {
+    case Role::Dps:
+        return damageRole();
+    case Role::Ranged:
+        return playerClass == 3 ? Role::Ranged : Role::Caster;
+    case Role::None:
+        if (forced == Role::Tank || forced == Role::Healer)
+            return forced;
+        return fromTalents != Role::None ? fromTalents : DefaultRole(playerClass);
+    default:
+        return asked;
     }
 }
 
@@ -169,7 +253,10 @@ struct ItemFacts
     };
 
     uint32_t armour = 0;
+    uint8_t armourSubClass = 0;   // ITEM_SUBCLASS_ARMOR_* of an armour piece (1 cloth .. 4 plate), 0 for anything else
+    uint32_t blockValue = 0;      // a shield's own block value (the core's classic block), not the ITEM_MOD_BLOCK_VALUE stat
     uint32_t weaponDps = 0;
+    bool rangedWeapon = false;    // a bow, gun, crossbow, wand or thrown weapon
     // ItemTemplate::GetClassicCasterPower, the tooltip's implicit spell power or healing (and its third as spell damage).
     int32_t spellPower = 0;
     int32_t spellHealing = 0;
@@ -184,8 +271,16 @@ struct ItemFacts
     }
 };
 
-// One point of a stat is worth this under the role. A stat the role does not value scores 0.
-inline int32_t StatWeight(Role role, uint8_t type)
+// Classes whose melee kit is agility-first: a rogue's and a feral druid's attack power and crit come from agility. Strength is the
+// warrior's, paladin's and shaman's.
+inline bool MeleePrefersAgility(uint8_t playerClass)
+{
+    return playerClass == 4 || playerClass == 11;
+}
+
+// One point of a stat is worth this under the role. A stat the role does not value scores 0. `playerClass` (0 = unknown) only tells a
+// rogue's or feral druid's melee kit from a warrior's.
+inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0)
 {
     switch (role)
     {
@@ -197,6 +292,7 @@ inline int32_t StatWeight(Role role, uint8_t type)
         case StatDodge: return 6;
         case StatParry: return 6;
         case StatBlock: return 5;
+        case StatBlockValue: return 3;
         case StatAgility: return 2;
         case StatStrength: return 2;
         case StatHit: return 2;
@@ -211,20 +307,35 @@ inline int32_t StatWeight(Role role, uint8_t type)
         case StatSpellPower: return 6;
         case StatSpellHealing: return 6;
         case StatManaRegen: return 2;
-        case StatCritSpell: return 2;
+        case StatCrit: return 2;   // the generic crit rating is the spell crit on a healer
         case StatStamina: return 1;
         default: return 0;
         }
     case Role::Melee:
+    {
+        bool const agile = MeleePrefersAgility(playerClass);
         switch (type)
         {
-        case StatStrength: return 8;
-        case StatAgility: return 6;
+        case StatStrength: return agile ? 4 : 8;
+        case StatAgility: return agile ? 8 : 6;
         case StatAttackPower: return 2;
         case StatHit: return 5;
         case StatCrit: return 5;
         case StatExpertise: return 3;
         case StatArmorPenetration: return 2;
+        case StatStamina: return 1;
+        default: return 0;
+        }
+    }
+    case Role::Ranged:
+        switch (type)
+        {
+        case StatAgility: return 8;
+        case StatRangedAttackPower: return 3;
+        case StatAttackPower: return 2;
+        case StatHit: return 5;
+        case StatCrit: return 5;
+        case StatIntellect: return 1;
         case StatStamina: return 1;
         default: return 0;
         }
@@ -234,8 +345,13 @@ inline int32_t StatWeight(Role role, uint8_t type)
         case StatIntellect: return 8;
         case StatSpellPower: return 6;
         case StatSpellDamage: return 6;
-        case StatHitSpell: return 6;
-        case StatCritSpell: return 6;
+        case StatFireDamage:
+        case StatNatureDamage:
+        case StatFrostDamage:
+        case StatShadowDamage:
+        case StatArcaneDamage: return 4;   // one school of the caster's spells
+        case StatHit: return 6;            // the generic hit and crit ratings are the spell ones on a caster
+        case StatCrit: return 6;
         case StatSpirit: return 3;
         case StatManaRegen: return 2;
         case StatStamina: return 1;
@@ -247,12 +363,14 @@ inline int32_t StatWeight(Role role, uint8_t type)
 }
 
 // One point of weapon DPS is worth this under the role. Without the term a weapon whose template carries no stat pair (many
-// random-stat and vendor greens) scores 0 whatever its damage, and the item-id tie-break then picks the lowest id.
-inline int32_t DpsWeight(Role role)
+// random-stat and vendor greens) scores 0 whatever its damage, and the item-id tie-break then picks the lowest id. A hunter's damage is
+// its ranged weapon's: a melee weapon is worth little to it.
+inline int32_t DpsWeight(Role role, bool rangedWeapon = false)
 {
     switch (role)
     {
     case Role::Melee: return 4;   // a melee's damage tier is its main upgrade
+    case Role::Ranged: return rangedWeapon ? 5 : 1;
     case Role::Tank: return 2;    // threat, below the stamina and avoidance kit
     case Role::Healer: return 1;
     case Role::Caster: return 1;  // a wand or staff still hits
@@ -260,19 +378,39 @@ inline int32_t DpsWeight(Role role)
     }
 }
 
-inline int32_t ScoreItem(ItemFacts const& facts, Role role)
+// The armour subclass a class wears once it has its top tier (ITEM_SUBCLASS_ARMOR_*): a hunter and a shaman wear mail from level 40. 0 when
+// the class has no tier above what it started in (the score then ignores the armour type).
+inline uint8_t PreferredArmourSubClass(uint8_t playerClass, uint32_t level)
+{
+    if ((playerClass == 3 || playerClass == 7) && level >= 40)
+        return 3;   // mail
+    return 0;
+}
+
+// What a piece of the preferred armour type adds: more than any leather piece's stat edge, so a character wears the heavier type wherever the
+// pool holds one and falls back to the lighter type only in a slot that has none.
+inline constexpr int32_t kPreferredArmourBonus = 300;
+
+inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass = 0, uint32_t level = 0)
 {
     int32_t score = 0;
     for (uint8_t i = 0; i < facts.statCount && i < kMaxItemStats; ++i)
-        score += facts.stats[i].value * StatWeight(role, facts.stats[i].type);
+        score += facts.stats[i].value * StatWeight(role, facts.stats[i].type, playerClass);
     // Armour is the tank's own stat; a tenth of it keeps it beside the stat weights instead of drowning them.
     if (role == Role::Tank)
+    {
         score += int32_t((facts.armour * 3) / 10);
-    score += int32_t(facts.weaponDps) * DpsWeight(role);
+        // A shield's own block value (the ITEM_MOD_BLOCK_VALUE stat line is only an enchant-style extra on it).
+        score += int32_t(facts.blockValue) * StatWeight(role, StatBlockValue);
+    }
+    score += int32_t(facts.weaponDps) * DpsWeight(role, facts.rangedWeapon);
     // The core applies a flagged weapon's implicit caster power on equip; the role's spell weights read it like a stat line.
     score += facts.spellPower * StatWeight(role, StatSpellPower);
     score += facts.spellHealing * StatWeight(role, StatSpellHealing);
     score += facts.spellDamage * StatWeight(role, StatSpellDamage);
+    uint8_t const preferred = PreferredArmourSubClass(playerClass, level);
+    if (preferred && facts.armourSubClass == preferred && role != Role::Tank)
+        score += kPreferredArmourBonus;
     return score;
 }
 
