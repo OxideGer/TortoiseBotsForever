@@ -474,6 +474,74 @@ static void TestFallBetweenTurnsIsCharged()
     CHECK(!kb::FallRanUnseen(4.0f, 4.0f, 5.03f));     // a one-yard "fall" has no damage to charge
 }
 
+// ---- #1062: a teleport is never taken for the fall, water over an unmeshed bed, a re-throw keeps its apex -------------
+
+// A drop faster than free fall from the launch height was a teleport down, not the grounded fall (#1062: the same-instance
+// teleport that lands on the fall's own column passes OnTheFallsPath).
+static void TestFasterThanAFall()
+{
+    CHECK(kb::FasterThanAFall(20.0f, 0.0f, 100));      // 20 yd in 100 ms: no fall from rest does that
+    CHECK(!kb::FasterThanAFall(20.0f, 0.0f, 1500));    // a real 20 yd fall takes about that long
+    CHECK(!kb::FasterThanAFall(5.0f, 4.5f, 50));       // half a yard: a step, not a teleport
+    CHECK(kb::FallDistanceYd(0) == 0.0f);
+    // Terminal velocity caps the bound: 60.148 yd/s after 3.1 s, so 300 yd in 10 s is a fall.
+    CHECK(!kb::FasterThanAFall(300.0f, 0.0f, 9500));
+    CHECK(kb::FasterThanAFall(300.0f, 0.0f, 1000));
+}
+
+static void TestTeleportOntoTheFallsColumnIsNotTheFall()
+{
+    // The fall: vertical at (14, 10) from z 5.03 to -3.4. A same-instance teleport to the floor lands inside it, so
+    // OnTheFallsPath alone takes it for the fall's landing.
+    CHECK(kb::OnTheFallsPath(14.0f, 10.0f, -3.4f, 14.0f, 10.0f, 5.03f, -3.4f, 2.0f, kb::kFallArrivedYd));
+    // ... and the descent is faster than a fall could be. The host drops the grounding on this (or on a seen teleport).
+    CHECK(kb::FasterThanAFall(5.03f, -3.4f, 100));
+}
+
+// Water over an unmeshed bed: the map floor has no navmesh, but the liquid is between the feet and it. Today the NoSupport
+// early return wins and the bot hangs; it must fall into the water (or refuse for magma or slime).
+static void TestWaterOverAnUnmeshedBed()
+{
+    kb::Floors lake;
+    lake.mapFloorFound = true;
+    lake.mapFloorZ = 0.0f;
+    lake.mapFloorNav = false;
+    lake.liquidFound = true;
+    lake.liquidLevel = 8.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(20.0f), [&] { return lake; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    CHECK(g.intoWater);
+    CHECK(g.groundZ > 6.9f && g.groundZ < 7.1f);      // the surface minus the swim depth
+    kb::Floors lava = lake;
+    lava.liquidDamaging = true;
+    CHECK(kb::DecideGround(OwnLanding(20.0f), [&] { return lava; }, NoHazard).why == kb::Ground::Hazard);
+    kb::Floors dry = lake;
+    dry.liquidFound = false;
+    CHECK(kb::DecideGround(OwnLanding(20.0f), [&] { return dry; }, NoHazard).why == kb::Ground::NoSupport);
+}
+
+// A new knockback replaces the fall in the air: it carries the interrupted height, so a re-throw never under-charges. A
+// teleport, another map or instance, and the fall itself never carry.
+static void TestRethrowCarriesApex()
+{
+    CHECK(kb::RethrowCarriesApex(true, false, true, false));
+    CHECK(!kb::RethrowCarriesApex(true, true, true, false));   // a teleport never carries
+    CHECK(!kb::RethrowCarriesApex(false, false, true, false)); // another map or instance is not this throw
+    CHECK(!kb::RethrowCarriesApex(true, false, true, true));   // the grounding fall is not a re-throw
+    CHECK(!kb::RethrowCarriesApex(true, false, false, false)); // not flying: nothing to carry
+}
+
+// The probe-only floor (the map lookup failed): the missing test for the review LOW, with the floor at 0 and a 10 yd drop.
+static void TestProbeOnlyFloorAtZero()
+{
+    kb::Floors f;
+    f.probeFound = true;
+    f.probeZ = 0.0f;
+    kb::GroundStep g = kb::DecideGround(OwnLanding(10.0f), [&] { return f; }, NoHazard);
+    CHECK(g.why == kb::Ground::Drop);
+    CHECK(g.groundZ > -0.1f && g.groundZ < 0.1f);
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -503,6 +571,11 @@ int main()
     TestOpenWorldIsNeverGrounded();
     TestMoveDuringTheFallIsNotTheFalls();
     TestFallBetweenTurnsIsCharged();
+    TestFasterThanAFall();
+    TestTeleportOntoTheFallsColumnIsNotTheFall();
+    TestWaterOverAnUnmeshedBed();
+    TestRethrowCarriesApex();
+    TestProbeOnlyFloorAtZero();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
