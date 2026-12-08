@@ -2590,10 +2590,13 @@ def test_gnomeregan_ramp_walk_clear_1094():
         unwaived, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
         if not any(re.search(r'\bseq 45 stand\b', e) and '20033498' in e for e in unwaived):
             problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
-        errors, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
+        errors, warnings_out = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
         for e in errors:
             if re.search(r'\bseq (45|46|47)\b', e):
                 problems.append('plan_clearance: ' + e)
+        # printed, not enforced (the helper's contract): the walk and stand lie on lane 800334960, the ramp the plan has always
+        # walked (the shipped plan warns 0.0-0.1 yd on it), and the party must walk that floor
+        PC.print_warnings(warnings_out)
     return problems
 
 
