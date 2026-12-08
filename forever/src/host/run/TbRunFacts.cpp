@@ -678,6 +678,15 @@ fx::CreatureObs ObserveCreature(Ctx& c, Creature* creature)
     o.victimLead = victim == c.lead;
     o.victim = victim ? c.H(victim->GetGUID()) : 0;
     o.victimHealer = victim && victim->IsPlayer() && PlayerbotAI::IsHeal(static_cast<Player*>(victim));
+    // On a friendly creature of the world (a freed prisoner of the event, kPlanFlagCrewGuard): not a player, a pet or a guardian.
+    if (o.hostile && victim && victim->IsCreature() && victim->GetOwnerGUID().IsEmpty() && victim->IsAlive() &&
+        sServerFacade.IsFriendlyTo(victim, c.lead))
+    {
+        o.victimCrew = true;
+        o.crewX = victim->GetPositionX();
+        o.crewY = victim->GetPositionY();
+        o.crewZ = victim->GetPositionZ();
+    }
     return o;
 }
 

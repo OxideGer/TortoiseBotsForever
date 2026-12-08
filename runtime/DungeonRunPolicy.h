@@ -875,6 +875,29 @@ constexpr float kHoldLeashMaxYd = 60.0f;   // no leash past this: a lead bot thi
 constexpr std::uint32_t kHoldLeashRepeatMs = 4000;
 constexpr std::uint32_t kHoldSweepFightMs = 60000;
 constexpr std::size_t kHoldSweepGuidCap = 128; // the units a sweeping hold remembers having seen (Run::holdSweepGuids)
+// A hold with kPlanFlagCrewGuard (Zul'Farrak's pyramid event, TBF #1055): the freed crew of Sergeant Bly fights the waves at the ramp head
+// and dies alone when the party holds behind them (zf-13, zf-14, zf-16: Weegli, the only one who opens the End Door, was never found
+// again). A hostile unit whose victim is a friendly NPC of the world, standing within kCrewGuardYd of that NPC, is the hold's to fight
+// when the NPC stands within the hold's radius + kCrewGuardYd of its spot: the party engages it at once, wherever it stands in the
+// read, and the fight leash lets the tank stand within kCrewLeashYd of such an NPC. #977's leash still brings the tank back to the spot
+// from any other chase.
+constexpr float kCrewGuardYd = 10.0f;
+constexpr float kCrewLeashYd = 15.0f;
+// The key NPC of such a hold (the row's `item`) seen alive and then read dead (the corpse of that very creature), or gone this long,
+// stops the run with the reason (KeyNpcTick) instead of letting its gossip find him missing minutes later. A despawn or a lost read
+// is told apart from a death by this wait and its own words.
+constexpr std::uint32_t kKeyNpcGoneMs = 30000;
+// A tank this far from a crew-guard hold's spot is out of its crew fight whatever stands near it: the leash exemption ends (CrewFightAtLead).
+constexpr float kCrewLeashMaxOverYd = 10.0f;
+// A friendly NPC of the event counts for the crew guard only this far (plus the hold's radius) from the spot: all five of Bly's crew
+// stand within 6.1 yd of the Zul'Farrak spot, and a farther one would take the party down the ramp (zf-3, zf-4).
+constexpr float kCrewNpcOverYd = 4.0f;
+// A crew-guard hold's sweep (and its read) stays this far outside the radius: the old tiers reach the stairs' base (50 yd).
+constexpr float kCrewSweepOverYd = 10.0f;
+// The tank taking a crew attacker's aggro ends that unit's attack on the crew: the exemption outlives the last read of it by this long.
+constexpr std::uint32_t kCrewFightGraceMs = 6000;
+constexpr float kKeyNpcRangeYd = 300.0f;
+constexpr std::uint32_t kWeegliBlastfuseEntry = 7607; // the notes name what his death costs
 constexpr std::uint32_t kEventStartMs = 30000;    // an encounter hold whose data does not leave "not started" in this time failed
 // A hold done by its units (no done flag) whose units were all dead before it began (no unit seen alive in the radius, no
 // awake one, corpses in sight): it ends this long after the first look at the spot, on a tick with the spot in sight (HoldStep; ZF r15-19z33: Bly's crew
@@ -1316,6 +1339,11 @@ struct UnitFact
     // A hold's units of a kPlanFlagEscortNpc event: its victim is the event's NPC (Facts::eventNpcGuid). The escort's
     // attackers go before the party's own fight (HoldStep's pull, CheckGuard's pick).
     bool victimNpc = false;
+    // A hold's units: its victim is a friendly NPC of the world (a freed prisoner of the event: not a party bot, pet or the lead) and
+    // where that NPC stands (kPlanFlagCrewGuard: CrewGuardUnit).
+    bool victimCrew = false;
+    float crewX = 0.0f, crewY = 0.0f, crewZ = 0.0f;
+    bool victimKey = false; // ... and that creature is the event's key NPC (Facts::keyNpcGuid): the first to be taken off him
     // Facts::partyAttackers only: its victim is a living tank other than the lead bot (an off-tank holds it).
     bool victimTank = false;
     // ... and in a raid's boss fight (RaidBossRulesFight) the victim bot's name (empty for a pet): RaidGuardTick never
@@ -2510,6 +2538,13 @@ struct Facts
     // ... and his own name (the gossip row's NPC template), read when he is not alive: the notes that end the event on
     // his death name him, not a plan fixed string. Empty when no entry could be named.
     std::string eventNpcName;
+    // A kPlanFlagCrewGuard event's key NPC (the hold row's `item`, read from the first such hold to the plan's gossip row of the same
+    // entry): searched this tick, a living one in the world, a dead one read (proof of his death), and his template's name.
+    bool keyNpcRead = false;
+    bool keyNpcAlive = false;
+    std::uint64_t keyNpcGuid = 0;       // the living one's handle (a unit whose victim it is: UnitFact::victimKey)
+    bool keyNpcCorpse = false;          // a dead one of the creature seen alive (Run::keyNpcGuid) was read: proof of his death
+    std::string keyNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
     std::vector<UnitFact> escortAttackers;
@@ -4407,6 +4442,14 @@ struct Run
     bool eventDownBaseSet = false;
     // A units hold of an event whose start NPC (the gossip step before it) is read dead or gone: kEscortNpcGoneMs of reads stops the event.
     std::uint32_t eventNpcGoneMs = 0;
+    // A kPlanFlagCrewGuard event's key NPC: seen alive since the first such hold (a run begun past the event never saw him, and his
+    // gossip row says what it finds), how long he has been read gone, and that the stop for his death was given (once: a resume goes on).
+    std::uint32_t keyNpcEntry = 0;      // the key NPC the state below belongs to (CrewKeyEntry); another one starts it over
+    bool keyNpcSeen = false;
+    std::uint64_t keyNpcGuid = 0;       // the creature seen alive: only its own corpse is his death (an old corpse of the entry is none)
+    std::uint32_t keyNpcGoneMs = 0;
+    bool keyNpcNoted = false;
+    std::uint32_t crewFightGraceMs = 0; // the fight at the crew a tank stands in (HoldLeashTick) outlives its last attacker read by this long
     bool eventStarted = false;   // the done data left "not started", or an event unit was seen awake
     // A kPlanFlagResetToGossip hold's event was seen awake this run. ResetStep does not clear it: a wipe clears
     // eventStarted and the reset read must still see that the event had started (a second wipe, a regroup tick
@@ -26221,6 +26264,128 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
     return true;
 }
 
+// A kPlanFlagCrewGuard event's key NPC entry at this step (the nearest such hold at or before the step, its `item`), 0 outside it:
+// from the hold on until the plan's gossip row for the same entry (a gossip with him that finds him missing says so itself).
+inline const PlanStep* CrewKeyHold(const Run& r)
+{
+    if (!r.plan || r.step >= r.plan->steps.size())
+        return nullptr;
+    for (std::size_t i = r.step + 1; i-- > 0;)
+    {
+        const PlanStep& p = r.plan->steps[i];
+        if (p.kind != PlanStepKind::Hold || !(p.flags & ai::kPlanFlagCrewGuard) || !p.item)
+            continue;
+        for (std::size_t j = i + 1; j <= r.step; ++j)
+            if (r.plan->steps[j].kind == PlanStepKind::Gossip && r.plan->steps[j].entry == p.item)
+                return nullptr;
+        return &p;
+    }
+    return nullptr;
+}
+
+inline std::uint32_t CrewKeyEntry(const Run& r)
+{
+    const PlanStep* const hold = CrewKeyHold(r);
+    return hold ? hold->item : 0;
+}
+
+// A hostile unit that is on a friendly NPC of the event (kPlanFlagCrewGuard) and so the hold's to fight, wherever it stands in the read: its
+// victim stands within the hold's radius + kCrewGuardYd of the spot, and it within kCrewGuardYd of that victim.
+inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
+{
+    if (!(s.flags & ai::kPlanFlagCrewGuard) || !u.victimCrew || !u.hostile || !u.attackable || u.evading || u.polymorphed)
+        return false;
+    return ai::PlanDistance(u.crewX, u.crewY, u.crewZ, s.x, s.y, s.z) <= s.radius + kCrewNpcOverYd &&
+        ai::PlanDistance(u.x, u.y, u.z, u.crewX, u.crewY, u.crewZ) <= kCrewGuardYd &&
+        ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kCrewSweepOverYd; // the row's read bound: never down the ramp
+}
+
+// A unit on the hold's key NPC that the crew guard may take (CrewGuardUnit's own reach): only on a flagged hold, never by victimKey alone
+// (the watch reads the key NPC on every step from the hold to his gossip row, flagged or not).
+inline bool KeyNpcAttacker(const ai::PlanStep& s, const UnitFact& u)
+{
+    return u.victimKey && CrewGuardUnit(s, u);
+}
+
+// The lead bot stands beside a friendly NPC of the event that a unit is on (CrewGuardUnit): the fight there is the hold's, so the fight
+// leash does not bring the tank back to the spot (HoldLeashTick).
+inline bool CrewLeashBounded(const ai::PlanStep& s, const Facts& f)
+{
+    // A fixed bound from the spot: a tank chasing something else far down the ramp is leashed back whatever stands near it.
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= s.radius + kCrewLeashMaxOverYd;
+}
+
+inline bool CrewFightAtLead(const ai::PlanStep& s, const Facts& f)
+{
+    if (!CrewLeashBounded(s, f))
+        return false;
+    for (const UnitFact& u : f.units)
+        if (CrewGuardUnit(s, u) && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.crewX, u.crewY, u.crewZ) <= kCrewLeashYd)
+            return true;
+    return false;
+}
+
+// What the death of a key NPC costs, for the stop's words.
+inline std::string KeyNpcDeadWhy(std::uint32_t entry, const std::string& name)
+{
+    std::string const who = name.empty() ? "the event's key NPC (" + std::to_string(entry) + ")" : name;
+    if (entry == kWeegliBlastfuseEntry)
+        return who + " is dead: the End Door cannot be opened (respawn in about 5 h)";
+    return who + " is dead: the event cannot be finished until he respawns";
+}
+
+// What a key NPC that is gone (not dead: no corpse read) costs, for the stop's words.
+inline std::string KeyNpcGoneWhy(std::uint32_t entry, const std::string& name)
+{
+    std::string const who = name.empty() ? "the event's key NPC (" + std::to_string(entry) + ")" : name;
+    return who + " is gone from the world (not read for " + std::to_string(kKeyNpcGoneMs / 1000) + " s): the event cannot be finished without him";
+}
+
+// A kPlanFlagCrewGuard event's key NPC, read on every tick from its hold to his gossip row (CrewKeyEntry). Nothing is concluded before he
+// was read alive (a run begun past the event reads nobody, or an old corpse of the entry, and leaves it to his gossip); then the corpse
+// of that very creature stops the run on that tick with the reason, and kKeyNpcGoneMs of reads that find nobody stop it with the other
+// words, once each; a resume goes on (the plan's own rows say what is left). True: stopped.
+inline bool KeyNpcTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    // The watch belongs to one key NPC: a plan's other crew-guard event (another entry) starts over, the same one's second hold and a resume do not.
+    std::uint32_t const entry = CrewKeyEntry(r);
+    if (entry != r.keyNpcEntry)
+    {
+        r.keyNpcEntry = entry;
+        r.keyNpcSeen = false;
+        r.keyNpcGuid = 0;
+        r.keyNpcNoted = false;
+        r.keyNpcGoneMs = 0;
+        r.crewFightGraceMs = 0;
+    }
+    if (!entry || !f.keyNpcRead)
+    {
+        r.keyNpcGoneMs = 0;
+        return false;
+    }
+    if (f.keyNpcAlive)
+    {
+        r.keyNpcSeen = true;
+        r.keyNpcGuid = f.keyNpcGuid;
+        r.keyNpcGoneMs = 0;
+        return false;
+    }
+    if (r.keyNpcNoted || !r.keyNpcSeen)
+        return false;
+    if (f.keyNpcCorpse)
+    {
+        r.keyNpcNoted = true;
+        Pause(r, KeyNpcDeadWhy(CrewKeyEntry(r), f.keyNpcName) + ": .bot run resume goes on, .bot run stop ends the run");
+        return true;
+    }
+    r.keyNpcGoneMs += dt;
+    if (r.keyNpcGoneMs < kKeyNpcGoneMs)
+        return false;
+    r.keyNpcNoted = true;
+    Pause(r, KeyNpcGoneWhy(CrewKeyEntry(r), f.keyNpcName) + ": .bot run resume goes on, .bot run stop ends the run");
+    return true;
+}
+
 // The escort NPC's own stand, ticked with the event: whether he still stands where he was last read and for how long
 // (escortNpcStandMs). A rest waits for it (EscortRestHolds): the party rests where the NPC stops (a scripted pause, a
 // hold), never beside him on his road.
@@ -26422,6 +26587,8 @@ inline bool HoldSweepNearDue(const Run& r)
 // The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd). HoldGuardTarget bounds its pick tighter: radius + kHoldLeashOverYd - kHoldGuardInsideYd.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
+    if ((s.flags & ai::kPlanFlagCrewGuard) != 0)
+        return s.radius + kCrewSweepOverYd; // a crew-guard row's read and sweeps stay near the crew
     return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
 }
 // Whether the unit stands within the radius of the hold's spot (a unit beyond it is the sweep's).
@@ -26845,6 +27012,28 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                     break;
                 }
     }
+    // A unit on a friendly NPC of the event (kPlanFlagCrewGuard: the freed crew at the ramp head) is fought at once, wherever it stands in
+    // the read: the crew dies alone when the party only holds its circle, and the End Door opens only with Weegli alive (TBF #1055).
+    if (!idle && (s.flags & ai::kPlanFlagCrewGuard))
+    {
+        std::vector<UnitFact> crew;
+        for (const UnitFact& u : f.units)
+            if (CrewGuardUnit(s, u))
+                crew.push_back(u);
+        // The one on the key NPC first, whoever stands nearer; else the nearest.
+        std::vector<UnitFact> onKey;
+        for (const UnitFact& u : crew)
+            if (KeyNpcAttacker(s, u))
+                onKey.push_back(u);
+        const UnitFact* onCrew = PickPull(r, onKey, 0);
+        if (!onCrew)
+            onCrew = PickPull(r, crew, 0);
+        if (onCrew)
+        {
+            idle = StepUnit(f, onCrew->guid); // the pick is of a copy: the pull takes the fact list's own unit
+            hurry = idle != nullptr;
+        }
+    }
     if (!idle && HoldSweeps(s))
     {
         // The data hold's units are read out to kHoldReadYd (HoldReadRadius): the idle pull takes only a unit inside the radius.
@@ -26891,21 +27080,49 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                 else if (ShootableFromLead(f, u))
                     shot.push_back(u);
             }
-            const UnitFact* swept = PickPull(r, reach, 0);
+            // A crew-guard row's sweep stays within radius + kCrewSweepOverYd of the spot, every tier.
+            bool const crewRow = (s.flags & ai::kPlanFlagCrewGuard) != 0;
+            auto const inBound = [&s, crewRow](const UnitFact& u)
+            {
+                return !crewRow || ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kCrewSweepOverYd;
+            };
+            std::vector<UnitFact> boundReach, boundShot, boundAll;
+            for (const UnitFact& u : reach)
+                if (inBound(u))
+                    boundReach.push_back(u);
+            for (const UnitFact& u : shot)
+                if (inBound(u))
+                    boundShot.push_back(u);
+            for (const UnitFact& u : f.units)
+                if (inBound(u))
+                    boundAll.push_back(u);
+            const UnitFact* swept = PickPull(r, boundReach, 0);
             if (!swept)
-                swept = PickPull(r, shot, 0);
+                swept = PickPull(r, boundShot, 0);
             if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
-                swept = PickPull(r, f.units, 0);
+                swept = PickPull(r, boundAll, 0);
             if (swept)
             {
                 idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
-                r.holdSweepFightMs = kHoldSweepFightMs;
+                if (!crewRow)
+                    r.holdSweepFightMs = kHoldSweepFightMs; // a crew-guard row keeps its fight leash on during the sweep's fight
             }
             hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
         }
     }
     else if (!idle)
-        idle = PickPull(r, f.units, 0);
+    {
+        // A crew-guard row reads out to radius + kCrewSweepOverYd (HoldReadRadius) for its crew attackers; an ordinary unit is the idle
+        // pull's only inside the radius, as on any other exact hold.
+        std::vector<UnitFact> inside;
+        const bool crewRow = (s.flags & ai::kPlanFlagCrewGuard) != 0;
+        for (const UnitFact& u : f.units)
+            if (!crewRow || HoldUnitInside(s, u))
+                inside.push_back(u);
+        const UnitFact* const nearest = crewRow ? PickPull(r, inside, 0) : PickPull(r, f.units, 0);
+        if (nearest)
+            idle = StepUnit(f, nearest->guid);
+    }
     r.eventIdleMs = idle ? r.eventIdleMs + dt : 0;
     if (idle && (hurry || r.eventIdleMs >= kHoldIdlePullMs))
     {
@@ -28078,6 +28295,10 @@ inline const PlanStep* InHoldArea(const Run& r, const Facts& f)
         return nullptr;
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s->x, s->y, s->z) > s->radius)
     {
+        // A crew-guard hold's tank in the fight at the crew (HoldLeashTick lets it stand there) is in the hold's area up to the leash's bound,
+        // so the engage still reaches a second unit on the crew while it fights beyond the radius.
+        if ((s->flags & ai::kPlanFlagCrewGuard) != 0 && CrewLeashBounded(*s, f))
+            return s;
         // An escort hold whose NPC walked off the point is held around the NPC now (HoldStep follows him): the lead bot
         // within a follow's reach of him is in the hold's area.
         bool const escort = (s->flags & ai::kPlanFlagEscortNpc) != 0 && f.eventNpcRead && f.eventNpcAlive &&
@@ -28200,9 +28421,31 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
     float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z);
     if (away > kHoldLeashMaxYd)
         return false;
+    // The tank beside a friendly NPC of the event that a unit is on (kPlanFlagCrewGuard) is in the hold's own fight. The state is kept on
+    // every tick, inside the leash's edge too: an aggro taken there must still count when the tank crosses the edge closing on the mob.
+    bool crewFight = false;
+    if ((s.flags & ai::kPlanFlagCrewGuard) != 0)
+    {
+        crewFight = CrewFightAtLead(s, f);
+        if (crewFight)
+            r.crewFightGraceMs = kCrewFightGraceMs;
+        else if (r.crewFightGraceMs > 0 && CrewLeashBounded(s, f))
+        {
+            // The attacker's victim switched to the tank (it took the aggro): the fight at the crew goes on for a moment.
+            r.crewFightGraceMs -= std::min(dt, r.crewFightGraceMs);
+            crewFight = true;
+        }
+        else
+            r.crewFightGraceMs = 0;
+    }
     if (away <= s.radius + kHoldLeashOverYd)
     {
         r.holdLeashMs = kHoldLeashRepeatMs; // the next time it is beyond, the order goes out at once
+        return false;
+    }
+    if (crewFight)
+    {
+        r.holdLeashMs = kHoldLeashRepeatMs;
         return false;
     }
     if (r.holdLeashMs < kHoldLeashRepeatMs)
@@ -28244,14 +28487,15 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
     auto const awake = [hold, sweeps](const UnitFact& u)
     {
         return u.hostile && u.attackable && u.engaged && !u.evading && !u.polymorphed && u.distLead <= kGuardYd &&
-            (!sweeps || HoldUnitInside(*hold, u));
+            (!sweeps || HoldUnitInside(*hold, u) || CrewGuardUnit(*hold, u));
     };
     bool holding = f.leadHit;
     for (const UnitFact& u : f.units)
         if (awake(u) && u.victimLead)
             holding = true;
     // A healer's attacker first, then any awake unit, then the tank's own.
-    auto const rank = [](const UnitFact& u) { return u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
+    // A unit on the event's key NPC (a crew-guard hold) goes before every other.
+    auto const rank = [hold](const UnitFact& u) { return KeyNpcAttacker(*hold, u) ? -1 : u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
     const UnitFact* best = nullptr;
     for (const UnitFact& u : f.units)
     {
@@ -28261,7 +28505,9 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
         // re-sent and charged to the pick-ups' budget, and a unit the escort order did not take would take every one.
         if (u.victimNpc || CcOrderOut(r, u.guid))
             continue;
-        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
+        // A unit on the event's key NPC is not held back by the tank's own fight (only by being the one it was sent at last).
+        // A unit on the key NPC may be sent at again though it was the last one (a refused attack leaves the latch): the engage's own spacing and budget bound it.
+        if (!f.leadStaying && !KeyNpcAttacker(*hold, u) && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
             continue;
         if (!best || rank(u) < rank(*best) || (rank(u) == rank(*best) && u.distLead < best->distLead))
             best = &u;
@@ -29123,6 +29369,14 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
             return true;
     }
     const UnitFact* u = hold ? HoldGuardTarget(r, f) : GuardTarget(r, f);
+    // A unit on a crew-guard hold's key NPC is the tank's engage before any pick-up (a healer's one bypasses the pick-up's wait, and
+    // would keep the engage from being asked at all): the pick-up goes after it.
+    if (hold && u)
+    {
+        const UnitFact* const keyEngage = HoldEngageTarget(r, f);
+        if (keyEngage && KeyNpcAttacker(*InHoldArea(r, f), *keyEngage) && r.guardOrders < kGuardOrdersPerFight) // only while the engage can go out: a spent budget leaves the pick-up
+            u = nullptr;
+    }
     // A raid trash fight's healer guard: every add on a healer the guard would take counts, not only GuardPick's nearest
     // one (GuardPickHealerAdd), so a covered or capped nearer add does not stall the off-tank fallback for a farther one.
     // With the lead bot dead the off-tank round robin takes every loose mob (GuardTarget's dead-lead branch) and the
@@ -35250,6 +35504,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // An escort's NPC read dead or gone stops the run on this tick, wherever the event's steps stand: its holds, its
     // walk legs between them, and a fight on either (not only the hold's own read).
     if (EscortNpcGoneTick(r, f, dt))
+        return order;
+    // A crew-guard event's key NPC (Weegli) read dead or gone stops the run at once, wherever the event's steps stand.
+    if (KeyNpcTick(r, f, dt))
         return order;
     // The NPC the party defends, for the world hook the tank's own taunt value reads (BotCommands::RunEscortNpc): latched
     // on every tick of the event, its walk legs too, and cleared on the ticks outside it.
