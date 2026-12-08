@@ -34,8 +34,8 @@ class FarGhostWiring(unittest.TestCase):
         self.assertIn("tried->second >= kStrandTries", owned)
         # the party's revive stays off an owned member (a refused teleport must never fall through to a release)
         tick_end = policy[policy.index("// #1045: the party's revive would raise a far body"):]
-        self.assertIn('if (order == "revive party")', tick_end[:200 + 200])
-        self.assertIn("FarRescueOwned(r, f)", tick_end[:600])
+        self.assertIn('if (order == "revive party" && !f.leadOffFloor && !f.leadInCombat && !EngagedPlanBoss(r, f))', tick_end[:900])
+        self.assertIn("FarRescueOwned(r, f)", tick_end[:1100])
 
     def test_the_glue_raises_and_teleports_the_named_ghosts(self):
         glue = text("forever/src/host/run/TbRun.cpp")
