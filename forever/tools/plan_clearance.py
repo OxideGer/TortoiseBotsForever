@@ -309,11 +309,12 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         return None
 
     def approach_pull(i):
-        """The plain pull row that the move `order[i]` leads straight into: only the LAST move into a plain pull (rest rows may sit
-        between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally. A stand pull has no
-        exemption at all: the stand exists to keep the party away from its units. None otherwise."""
+        """The plain pull or boss row that the move `order[i]` leads straight into: only the LAST move into a plain pull or boss
+        (rest rows may sit between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally.
+        A stand pull has no exemption at all: the stand exists to keep the party away from its units. None otherwise."""
         nxt = next_non_rest(i)
-        if nxt is not None and steps[nxt]['kind'] == 'pull' and not int(steps[nxt]['flags']) & STAND_PULL_FLAG:
+        if nxt is not None and (steps[nxt]['kind'] == 'boss'
+                                or (steps[nxt]['kind'] == 'pull' and not int(steps[nxt]['flags']) & STAND_PULL_FLAG)):
             return nxt
         return None
 
@@ -339,18 +340,16 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         elif kind == 'rest':
             if inscope and stand_pull(i) is None:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
-        elif kind == 'boss':
-            pos, pos_row = here, q
-        elif kind == 'pull':
+        elif kind in ('pull', 'boss'):
             own, own_lanes = own_of(q)
-            if (not int(r['flags']) & STAND_PULL_FLAG and pos is not None and math.dist(pos, here) > 0.5
-                    and (inscope or in_scope(pos_row))):
-                # the walk INTO a plain pull (the party walks onto its own pack)
+            is_stand = (kind == 'pull' and bool(int(r['flags']) & STAND_PULL_FLAG))
+            if not is_stand and pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
+                # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
-                      'walk into pull')
+                      'walk into boss' if kind == 'boss' else 'walk into pull')
             if inscope:
-                # the joiner rule: a living unit this row does not own, close to the pull's own units, joins the fight
-                base = unit_pts.get(q, [])
+                # the joiner rule: a living unit this row does not own, close to the pull's own units (or the boss point), joins the fight
+                base = unit_pts.get(q) or ([here] if kind == 'boss' else [])
                 for s in packs:
                     if s['guid'] in own or not alive(owner.get(s['guid']), q) or s['entry'] in neutral:
                         continue
@@ -361,10 +360,10 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                     if used_pins is not None and jkey in waive and d < join_warn_yd:
                         used_pins.add(jkey)
                     if d < join_error_yd and (fl is None or d < fl):
-                        errors.append(f"leg {q[0]} seq {q[1]} pull: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
+                        errors.append(f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
                                       f"and joins the fight (want {join_error_yd:g} or more)")
                     elif d < join_warn_yd and (fl is None or d < fl):
-                        warnings.append(f"leg {q[0]} seq {q[1]} pull: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
+                        warnings.append(f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
                                         f"and may join the fight (want {join_warn_yd:g} or more)")
                 # a living patrol lane near the pull's own units: its patroller joins the fight (the walk and stand rules measure from
                 # the party). Only the lane of a patroller this row pulls LAST is exempt: another living patroller on it still counts.
@@ -378,12 +377,12 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                         used_pins.add(jkey)
                     unpulled = lane_end.get(pid) is None and not unpulled_lanes
                     if d < join_error_yd and (fl is None or d < fl) and not unpulled:
-                        errors.append(f"leg {q[0]} seq {q[1]} pull: the living lane {pid} passes {d:.1f} yd from the pull's own units "
+                        errors.append(f"leg {q[0]} seq {q[1]} {kind}: the living lane {pid} passes {d:.1f} yd from the pull's own units "
                                       f"and its patroller joins the fight (want {join_error_yd:g} or more)")
                     elif d < join_warn_yd and (fl is None or d < fl):
-                        warnings.append(f"leg {q[0]} seq {q[1]} pull: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
+                        warnings.append(f"leg {q[0]} seq {q[1]} {kind}: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
                                         f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
-            if not int(r['flags']) & STAND_PULL_FLAG:
+            if not is_stand:
                 pos, pos_row = here, q
     return errors, warnings
 
