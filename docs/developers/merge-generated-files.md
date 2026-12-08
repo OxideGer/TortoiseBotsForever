@@ -58,7 +58,7 @@ The script runs every generator once, then each generator's `--check` (and the r
 Only when all of them pass does it stage every output (the three generated files and the refreshed
 run-knob table, which the generators read) and clear the pending list. A failure keeps the list and the
 conflict and restores the outputs the run had written, so you can fix the source and run it again from
-the same state.
+the same state; once the outputs are staged, a later failure leaves them staged for review instead.
 
 It stages a conflicted generated file only when the pending record's ours/theirs blobs still match the
 unmerged index stages. That rejects an entry left by an aborted merge, and a modify/delete conflict on
