@@ -79,6 +79,8 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
     def test_cast_rechecks_the_cached_target(self):
         bop = PALADIN_ACTIONS[PALADIN_ACTIONS.index("class CastBlessingOfProtectionOnPartyAction"):PALADIN_ACTIONS.index("class UpdatePaladinPveStrategiesAction")]
         self.assertIn("ProtectionTargetStillAllowed(ai, target)", bop)
+        escape = (ROOT / "forever/src/slice/SliceVictimEscape.cpp").read_text(encoding="utf-8")
+        self.assertIn("player->GetHealthPct() <= kBopProtectHealthPct", escape)   # a topped-up ally is no longer an emergency
         self.assertIn('"blessing of protection target")->Reset()', bop)
 
     def test_paladin_rows_use_the_bop_trigger(self):

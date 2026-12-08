@@ -21,8 +21,8 @@ namespace ai
     // non-tank on that boss's threat list. False when no boss in scope is on the victim.
     bool ProtectionVetoedByEncounter(PlayerbotAI* ai, Player* victim);
 
-    // The cast-time recheck of a cached Blessing of Protection target: still a player, no protected tank, no encounter
-    // veto on it now (the boss's threat may have changed since the target value was calculated).
+    // The cast-time recheck of a cached Blessing of Protection target: still a player at or below the protect health, no
+    // protected tank, no encounter veto on it now (the boss's threat may have changed since the target value was calculated).
     bool ProtectionTargetStillAllowed(PlayerbotAI* ai, Unit* target);
 
     // This bot is such a boss's non-tank victim.

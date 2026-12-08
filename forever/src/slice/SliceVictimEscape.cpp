@@ -11,6 +11,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/VictimEscapePolicy.h"
+#include "playerbot/policy/class/BopTargetPolicy.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/VictimEscapeActions.h"
 #include "playerbot/strategy/values/ThreatValues.h"
@@ -452,7 +453,9 @@ bool IsProtectedTankMember(PlayerbotAI* ai, Player* member)
 bool ProtectionTargetStillAllowed(PlayerbotAI* ai, Unit* target)
 {
     Player* const player = target ? target->ToPlayer() : nullptr;
-    return player && !IsProtectedTankMember(ai, player) && !ProtectionVetoedByEncounter(ai, player);
+    // The emergency must still hold: another healer may have topped the ally up since the target value was cached.
+    return player && player->GetHealthPct() <= kBopProtectHealthPct && !IsProtectedTankMember(ai, player) &&
+        !ProtectionVetoedByEncounter(ai, player);
 }
 
 bool ProtectionVetoedByEncounter(PlayerbotAI* ai, Player* victim)
