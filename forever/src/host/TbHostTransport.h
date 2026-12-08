@@ -50,16 +50,6 @@ bool StandsOnDeck(Player const* bot, WorldObject const* platform);
 // bot's 2D distance to its origin, compared by the caller with MaxBoardReachYd(). False when the platform is not found.
 bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stopped, float& distanceToPlatform);
 float MaxBoardReachYd();
-// Whether the ride's sampler finds a deck point of that platform at the bot's own height (the boarding point ApproachDeck
-// walks to). The follow step's approach gate (#577 review of a56efce9f): measured from the platform, not the master.
-bool HasBoardingPoint(Player const* bot, WorldObject const* platform);
-// One approach step toward the platform's deck, as the ride walks onto a deck: a sampled deck point nearest the bot, a
-// walk to the floor edge at the deck's level next to it (the deck itself is off the navmesh; a path straight to the
-// deck point can end on the polygon below a deck at station-floor height), then a straight step onto the deck at its
-// own z. Nothing is relaunched while the bot is already moving. Only while the platform stands at its stop (the ride's
-// boarding window): once it leaves, a walk under way is stopped and the answer is false. False too when no deck point
-// or no level floor edge is found.
-bool ApproachDeck(Player* bot, WorldObject const* platform);
 
 // #577: a passenger attached off its deck (a catch-up teleport that landed while the platform moved:
 // local z +4.4 / -3.39 on the Deeprun Tram lift) can neither board nor step off. Re-seat it on the deck surface under it,

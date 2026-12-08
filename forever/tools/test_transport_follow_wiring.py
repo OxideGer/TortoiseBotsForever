@@ -49,27 +49,33 @@ class TransportFollowWiring(unittest.TestCase):
     def test_safe_step_off_inputs(self):
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         self.assertIn("in.masterFalling = target->HasUnitMovementFlag(MOVEMENTFLAG_FALLING);", body)
-        # Feet to feet, not the combat-reach distance (review of 1139adb93).
-        self.assertIn("in.distance3d = bot->GetExactDist(target);", body)
+        # Feet to feet, not the combat-reach distance (review of 1139adb93), and the vertical gate is a level gap.
         self.assertIn("in.distance2d = bot->GetExactDist2d(target);", body)
+        self.assertIn("in.levelGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());", body)
+        self.assertNotIn("in.distance3d", body)
 
     def test_deck_rules_are_the_ride_seams(self):
-        # Review of 1139adb93 (highs 1 and 2): the approach and the on-deck check are the host ride seam's own.
+        # Review of 1139adb93 (highs 1 and 2): the on-deck check is the host ride seam's own, or the bot stands exactly
+        # on the master's own spot after the straight step (a ship has no collision model to sample a deck from).
+        # #577 live rounds 2 and 3: no navmesh point and no deck point is consulted for the follow step at all.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
-        self.assertIn("in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);", body)
-        self.assertIn("if (masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject))\n                return true;", body)
+        self.assertIn("in.botOnMasterDeck = masterPlatformObject &&", body)
+        self.assertIn("tbhost::ride::StandsOnDeck(bot, masterPlatformObject) ||", body)
+        self.assertIn("ai::TransportFollowPolicy::AtMasterSpot(in.distance2d, in.levelGap));", body)
+        for gone in ("ApproachDeck(", "HasBoardingPoint(", "FindDeckEdge(", "PathGenerator", "deckPointFound",
+                     "approachUnderWay", "ExitLandingUsable", "ExitStepToMasterUsable"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, body)
         seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
         on_deck = function(seam, "bool StandsOnDeck(Player const* bot, WorldObject const* platform)")
         self.assertIn("SampleTransportDeckZ(bot, platform, deckZ)", on_deck)
         self.assertIn("ai::IsOnTransportDeck(hasDeckZ, bot->GetPositionZ(), deckZ, kMaxDeckZDiffYd)", on_deck)
-        approach = function(seam, "bool ApproachDeck(Player* bot, WorldObject const* platform)")
-        self.assertIn("FindBoardingPoint(bot, platform, p)", approach)
-        # #577: far, the walk ends on the floor edge next to the deck, never on the navmesh answer for
-        # the off-mesh deck point (which can be the polygon under the deck, or an approach point in the shaft).
-        self.assertIn("FindDeckEdge(bot, p, edge)", approach)
-        self.assertNotIn("PathGenerator", approach)
-        self.assertIn("MovePoint(0, edge.x, edge.y, edge.z, /*generatePath=*/true)", approach)
-        self.assertIn("MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false)", approach)
+        for gone in ("bool HasBoardingPoint(", "bool ApproachDeck("):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, seam)
+        header = (ROOT / "forever/src/host/TbHostTransport.h").read_text()
+        self.assertNotIn("HasBoardingPoint", header)
+        self.assertNotIn("ApproachDeck", header)
 
     def test_the_walk_ends_on_the_floor_edge_next_to_the_deck(self):
         # #577: a path to a deck point at station-floor height can end on the polygon below (the tram
@@ -106,30 +112,22 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertLess(leave.index("RemovePassenger(bot);"), leave.index("LaunchMoveSpline("))
         self.assertIn("init.SetTransportExit();", leave)
 
-    def test_exit_path_is_planned_before_detaching(self):
-        # #577: the deck is off the navmesh, so the way down is planned FROM the master (the reverse direction): the
-        # incomplete answer's landing is the one straight step, and a refused plan must not become a walk after the
-        # detach.
+    def test_the_exit_walks_straight_to_the_master(self):
+        # #577 (live rounds 2 and 3): the deck is off the navmesh and every plan or sampled landing near it answered the
+        # wrong surface (the mesa above the Great Lift, the coast north-east of the Theramore pier, the floor under the
+        # tram). The exit is one straight MovebyPath from the bot's spot to the master's own world position, which is on
+        # ground the bot can walk on; the policy has already checked the 15 yd / 3 yd level gates.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertIn("PathGenerator path(target);", leave)
-        self.assertIn("path.CalculatePath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ())", leave)
-        self.assertLess(leave.index("path.CalculatePath("), leave.index("RemovePassenger(bot);"))
-        self.assertLess(leave.index("ExitLandingUsable("), leave.index("RemovePassenger(bot);"))
-        # #577: the landing is also level with the master and with the deck; off the level, the
-        # master's own spot is the straight step when he is within reach and level, else the bot holds aboard.
-        self.assertIn("ExitLandingUsable(planned, noPath, points.size(),", leave)
-        self.assertIn("landing.z - target->GetPositionZ(), landing.z - bot->GetPositionZ()", leave)
-        self.assertLess(leave.index("ExitStepToMasterUsable("), leave.index("RemovePassenger(bot);"))
-        self.assertIn("target->GetPositionZ() - bot->GetPositionZ()", leave)
-        self.assertIn("HoldTransportFollow();", leave[leave.index("ExitStepToMasterUsable("):])
-        self.assertIn("path.GetActualEndPosition()", leave)
-        self.assertNotIn("path.GetPathType() == PATHFIND_NORMAL, points.size()", leave)
-        self.assertIn("init.MovebyPath(walk);", leave)
-        self.assertNotIn("init.MoveTo(", leave)
-        # An incomplete plan walks the one straight step to its landing, not the master->bot path it came back with.
-        self.assertIn("walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), landing };", leave)
-        self.assertIn("walk.assign(points.rbegin(), points.rend());", leave)
+        self.assertNotIn("PathGenerator", leave)
+        self.assertNotIn("CalculatePath", leave)
+        self.assertNotIn("landing", leave)
+        self.assertIn("G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),", leave)
+        self.assertIn("G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) };", leave)
+        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("init.MovebyPath(walk);"))
+        self.assertIn("init.SetTransportExit();", leave)
+        # No plan can refuse after the detach: there is no plan.
+        self.assertNotIn("HoldTransportFollow();", leave)
 
     def test_an_off_deck_passenger_is_reseated_before_the_decision(self):
         # #577: a passenger attached +4.4 / -3.39 yd off the deck (a catch-up teleport that landed
@@ -209,30 +207,57 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn('else if (master->GetTransport())\n            reason = "master aboard";', mgr)
         self.assertLess(mgr.index('reason = "master aboard";'), mgr.index("me->TeleportTo(master->GetWorldLocation())"))
 
-    def test_approach_only_in_the_boarding_window(self):
-        # Review of 05d514bec (high): no walk toward a deck that has left its stop; a walk under way is stopped.
-        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
-        approach = function(seam, "bool ApproachDeck(Player* bot, WorldObject const* platform)")
-        self.assertIn("FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());", approach)
-        gate = approach[approach.index("if (!found.base || !found.stopped)"):]
-        self.assertLess(gate.index("StopMoving();"), gate.index("return false;"))
-        self.assertLess(approach.index("!found.stopped"), approach.index("if (bot->isMoving())\n        return true;"))
-
-    def test_approach_is_judged_by_the_boarding_point(self):
-        # Review of a56efce9f (medium): the approach is measured from the platform's boarding point, not the master;
-        # the deck is sampled by the ride's own boarding-point search, only while the bot stands.
-        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
-        self.assertIn("in.deckPointFound = !in.approachUnderWay && tbhost::ride::HasBoardingPoint(bot, masterPlatformObject);", body)
-        self.assertIn("in.heightGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());", body)
-        self.assertLess(body.index("HasBoardingPoint("), body.index("DecideTransportFollow(in)"))
-        seam = (ROOT / "forever/src/host/TbHostTransport.cpp").read_text()
-        self.assertIn("return bot && platform && FindBoardingPoint(bot, platform, p);",
-                      function(seam, "bool HasBoardingPoint(Player const* bot, WorldObject const* platform)"))
+    def test_never_moves_toward_a_moving_platform(self):
+        # Review of 05d514bec (high): no walk toward a deck that has left its stop. The decision waits before it ever
+        # approaches, and the wait branch holds the follow generator (never the ordinary follow toward a moving deck).
         policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        decide = function(policy, "inline TransportFollowStep DecideTransportFollow(TransportFollowInput const& in)")
+        self.assertLess(decide.index("if (!in.platformStopped)"), decide.index("TransportFollowStep::Approach"))
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        wait = body[body.index("TransportFollowStep::Wait:"):body.index("TransportFollowStep::Approach:")]
+        self.assertIn("HoldTransportFollow();\n            return true;", wait)
+
+    def test_the_approach_follows_the_master_not_a_sampled_point(self):
+        # #577 (live rounds 2 and 3): every navmesh answer near a deck snapped to the wrong surface. The approach is the
+        # ordinary follow toward the master until within the one step's reach (15 yd 2D, 3 yd level), then one straight
+        # step onto his own world position. No deck sample, no path, no deck edge.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        approach = body[body.index("TransportFollowStep::Approach:"):body.index("TransportFollowStep::Board:")]
+        self.assertIn("in.distance2d > ai::TransportFollowPolicy::kFollowStepReachYd", approach)
+        self.assertIn("in.levelGap > ai::TransportFollowPolicy::kFollowStepLevelYd", approach)
+        self.assertIn("LogFollowRide(bot, target, FollowRideFollow, in.distance2d, in.levelGap);\n                return false;",
+                      approach)
+        self.assertIn("LogFollowRide(bot, target, FollowRideStep, in.distance2d, in.levelGap);", approach)
+        self.assertIn("bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), "
+                      "target->GetPositionZ(),\n                false);", approach)
+        self.assertNotIn("PathGenerator", approach)
+        self.assertNotIn("MovePoint(0, edge", approach)
+        policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
+        self.assertIn("constexpr float kFollowStepReachYd = 15.0f;", policy)
+        self.assertIn("constexpr float kFollowStepLevelYd = 3.0f;", policy)
         decide = policy[policy.index("if (!in.masterAboard)"):]
-        aboard = decide[decide.index("if (in.botOnMasterDeck)"):]
-        # Boarding comes before any distance gate, and the master's 3D distance gates only the step off.
-        self.assertNotIn("in.distance3d", aboard)
+        self.assertNotIn("in.distance3d", decide)
+        self.assertNotIn("deckPointFound", decide)
+        self.assertNotIn("approachUnderWay", decide)
+        self.assertNotIn("heightGap", decide)
+
+    def test_the_follow_ride_decision_is_logged_on_change(self):
+        # #577 item 4: one INFO line per bot and decision change, never per tick, so the next live run reads Board,
+        # Leave and the holds without Detail logging.
+        body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
+        self.assertIn('TC_LOG_INFO("tortoisebots", "[W5] follow-ride bot={} master={} decision={} dist2d={:.1f} dz={:.1f}",',
+                      MOVE)
+        logger = function(MOVE, "void LogFollowRide(Player* bot, Unit* target, int state, float distance2d, float levelGap)")
+        self.assertIn("static thread_local std::unordered_map<std::uint64_t, int> lastState;", logger)
+        self.assertIn("int& last = lastState[bot->GetGUID().GetCounter()];", logger)
+        self.assertIn("if (last == state)\n            return;", logger)
+        self.assertLess(logger.index("if (last == state)"), logger.index("TC_LOG_INFO("))
+        self.assertIn("if (state == FollowRideNone)\n            return;", logger)
+        for state in ("FollowRideFollow", "FollowRideStep", "FollowRideBoard", "FollowRideLeave", "FollowRideHold"):
+            with self.subTest(state=state):
+                self.assertIn(state + ", in.distance2d, in.levelGap);", body)
+        # Back to no decision: silent, and the next ride logs again.
+        self.assertIn("LogFollowRide(bot, target, FollowRideNone, in.distance2d, in.levelGap);", body)
 
 
     def test_board_only_on_a_modeled_deck_in_the_boarding_window(self):
@@ -249,8 +274,12 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertIn("tbhost::ride::BoardingWindow(bot, masterPlatformObject, in.platformStopped, in.distanceToPlatform);", body)
         self.assertIn("in.maxBoardRange = tbhost::ride::MaxBoardReachYd();", body)
         self.assertLess(body.index("BoardingWindow("), body.index("DecideTransportFollow(in)"))
+        # A bot that is itself on another platform must not walk off it while it moves.
+        self.assertIn("in.botPlatformStopped = false;", body)
+        self.assertIn("tbhost::ride::BoardingWindow(bot, botPlatformObject, in.botPlatformStopped, botPlatformDistance);", body)
         policy = (ROOT / "runtime/policy/movement/TransportFollowPolicy.h").read_text()
         self.assertIn("return BoardingWindowOpen(in) ? TransportFollowStep::Board : TransportFollowStep::Wait;", policy)
+        self.assertIn("if (in.botAboard && !in.botPlatformStopped)", policy)
 
     def test_the_deck_sample_is_reused_while_nothing_moved(self):
         # Review of 87349867f (low): ~530 ray casts per sample, asked every follow tick while a bot waits.
@@ -262,15 +291,20 @@ class TransportFollowWiring(unittest.TestCase):
 
 class TransportFollowHolds(unittest.TestCase):
     def test_waits_hold_and_consume_the_follow_step(self):
-        # Review of 3cd066baa: a wait, a refused approach and a refused exit used to return false, and Follow() then ran
-        # the core follow, which checks neither transports nor a falling target. They now stop and return true.
+        # Review of 3cd066baa: a wait used to return false, and Follow() then ran the core follow, which checks neither
+        # transports nor a falling target. It now stops and returns true. The approach is the ordinary follow when the
+        # bot is out of step reach (a return of false is intended there), and holds only when it has no platform object
+        # to board.
         body = function(MOVE, "bool MovementAction::FollowOnTransport(Unit* target)")
         wait = body[body.index("TransportFollowStep::Wait:"):body.index("TransportFollowStep::Approach:")]
         self.assertIn("HoldTransportFollow();\n            return true;", wait)
         approach = body[body.index("TransportFollowStep::Approach:"):body.index("TransportFollowStep::Board:")]
-        self.assertIn("HoldTransportFollow();\n            return true;", approach)
+        self.assertIn("in.distance2d > ai::TransportFollowPolicy::kFollowStepReachYd", approach)
+        self.assertIn("return false;", approach)
+        self.assertIn("if (!masterPlatformObject)", approach)
+        self.assertIn("HoldTransportFollow();\n                return true;", approach)
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertLess(leave.index("HoldTransportFollow();"), leave.index("RemovePassenger(bot);"))
+        self.assertNotIn("HoldTransportFollow();", leave)
         hold = function(MOVE, "void MovementAction::HoldTransportFollow()")
         self.assertIn("FOLLOW_MOTION_TYPE", hold)
         self.assertIn("bot->StopMoving();", hold)

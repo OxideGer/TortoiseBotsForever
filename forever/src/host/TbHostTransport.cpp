@@ -316,8 +316,8 @@ bool SampleBoardingPoint(Player const* bot, WorldObject const* transportObj, ai:
     return ai::PickBoardingPoint(samples, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), kMaxDeckZDiffYd, out);
 }
 
-// The last deck sample per bot (#577 review of 87349867f, low): a follower waiting beside its master's platform asks for
-// the boarding point every follow tick, and ApproachDeck asks again; ~530 ray casts each. The sample is reused while
+// The last deck sample per bot (#577 review of 87349867f, low): a ride asking for its boarding point every tick would
+// cast ~530 rays each; the follow step no longer samples a deck (live rounds 2 and 3). The sample is reused while
 // neither the bot nor the platform moved, its stop state is the same, and it is fresh (TransportFollowPolicy
 // DeckSampleReusable). Per thread: a map
 // updates its bots on one thread, so no lock; a bot read on another thread just samples again.
@@ -516,53 +516,6 @@ bool BoardingWindow(Player const* bot, WorldObject const* platform, bool& stoppe
 float MaxBoardReachYd()
 {
     return kMaxBoardReachYd;
-}
-
-bool HasBoardingPoint(Player const* bot, WorldObject const* platform)
-{
-    ai::DeckPoint p;
-    return bot && platform && FindBoardingPoint(bot, platform, p);
-}
-
-bool ApproachDeck(Player* bot, WorldObject const* platform)
-{
-    if (!bot || !platform)
-        return false;
-    // Only in the boarding window, as a ride boards (review of 05d514bec, high): the platform stands at its stop. Once it
-    // leaves (a lift going up, a zeppelin departing), a walk already under way toward its deck is stopped, never carried
-    // on into the shaft or the water.
-    FoundTransport const found = FindByGuid(bot->GetMap(), platform->GetGUID());
-    if (!found.base || !found.stopped)
-    {
-        if (bot->isMoving())
-        {
-            bot->GetMotionMaster()->Clear();
-            bot->StopMoving();
-        }
-        return false;
-    }
-    if (bot->isMoving())
-        return true;
-    ai::DeckPoint p;
-    if (!FindBoardingPoint(bot, platform, p))
-        return false;
-    float const d = Dist2D(bot->GetPositionX(), bot->GetPositionY(), p.x, p.y);
-    if (ai::ChooseDeckApproach(d, kDirectStepYd) == ai::DeckApproachMode::Direct)
-    {
-        bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
-        return true;
-    }
-    // #577: far, walk the navmesh to the floor edge NEXT TO the deck, never to the deck point itself:
-    // the path's answer for that off-mesh point can be the polygon under the deck (the tram trench, the shaft), and the
-    // bot walked off the floor and under it. From the edge the deck is one straight step at the deck's own z.
-    ai::DeckPoint edge;
-    if (!FindDeckEdge(bot, p, edge))
-        return false;
-    if (Dist2D(bot->GetPositionX(), bot->GetPositionY(), edge.x, edge.y) < 2.0f)
-        bot->GetMotionMaster()->MovePoint(0, p.x, p.y, p.z, /*generatePath=*/false);
-    else
-        bot->GetMotionMaster()->MovePoint(0, edge.x, edge.y, edge.z, /*generatePath=*/true);
-    return true;
 }
 
 bool StartRide(Player* bot, uint32_t transportEntry, std::string* stateOut, uint32_t orderSeq)

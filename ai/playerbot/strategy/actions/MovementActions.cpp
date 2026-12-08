@@ -71,8 +71,11 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
 #include <atomic>
+#include <cstdint>
 #include <limits>
+#include <unordered_map>
 #include "Phasing/PhasingHandler.h"
+#include "Log.h"
 
 using namespace ai;
 
@@ -4032,6 +4035,51 @@ float MovementAction::MoveDelay(float distance)
     return distance / bot->GetSpeed(MOVE_RUN);
 }
 
+namespace
+{
+    // #577: one INFO line per bot and decision change, never per tick, so the next live run reads the follow's ride
+    // decisions without Detail logging. "follow" is the ordinary follow toward the master (to the pier or station edge
+    // next to his deck), "step" the one straight step onto his own world position, "board" and "leave" the two seams,
+    // "hold" a wait for a stop or a level, "detach" a cleared stale transport state. Returning to no decision is silent.
+    enum FollowRideLog : int
+    {
+        FollowRideNone = 0,
+        FollowRideFollow = 1,
+        FollowRideStep = 2,
+        FollowRideBoard = 3,
+        FollowRideLeave = 4,
+        FollowRideHold = 5,
+        FollowRideDetach = 6
+    };
+
+    char const* FollowRideLogName(int state)
+    {
+        switch (state)
+        {
+            case FollowRideFollow: return "follow";
+            case FollowRideStep: return "step";
+            case FollowRideBoard: return "board";
+            case FollowRideLeave: return "leave";
+            case FollowRideHold: return "hold";
+            case FollowRideDetach: return "detach";
+            default: return "none";
+        }
+    }
+
+    void LogFollowRide(Player* bot, Unit* target, int state, float distance2d, float levelGap)
+    {
+        static thread_local std::unordered_map<std::uint64_t, int> lastState;
+        int& last = lastState[bot->GetGUID().GetCounter()];
+        if (last == state)
+            return;
+        last = state;
+        if (state == FollowRideNone)
+            return;
+        TC_LOG_INFO("tortoisebots", "[W5] follow-ride bot={} master={} decision={} dist2d={:.1f} dz={:.1f}",
+            bot->GetName(), target->GetName(), FollowRideLogName(state), distance2d, levelGap);
+    }
+}
+
 // The follow step's hold while a transport decision says wait: the walk under way stops and the follow generator goes,
 // so nothing carries the bot on until the decision changes (review of 3cd066baa).
 void MovementAction::HoldTransportFollow()
@@ -4050,12 +4098,11 @@ bool MovementAction::FollowOnTransport(Unit* target)
 
     // #577: a passenger whose attach landed while its platform moved (a catch-up teleport onto a
     // moving lift) carries an offset off the deck (+4.4 / -3.39 yd on the Deeprun Tram) and can neither board nor step
-    // off: the deck check answers "not on the deck", the platform is the same, and the Leave plan asks for a path out of
-    // a position the navmesh has no polygon for. Put it back on the deck surface under it first, or detach it when the
-    // hull has none there, and decide on the corrected state.
-    if (WorldObject* const botPlatformObject = tbhost::ride::PlatformObjectOf(bot))
+    // off: the deck check answers "not on the deck" and the platform is the same. Put it back on the deck surface under
+    // it first, or detach it when the hull has none there, and decide on the corrected state.
+    WorldObject* const botPlatformObject = tbhost::ride::PlatformObjectOf(bot);
+    if (botPlatformObject)
         tbhost::ride::ResetPassengerOnDeck(bot, botPlatformObject);
-
     // Either platform implementation counts: a ship or zeppelin, and the Deeprun Tram and the city lifts (animated
     // type-11 game objects) (review of 666975d9f, high 1). A vehicle seat is a TransportBase too: a bot carried by one
     // stays the core's vehicle business, and a master riding one has no deck to step onto.
@@ -4075,60 +4122,81 @@ bool MovementAction::FollowOnTransport(Unit* target)
     // Feet to feet (review of 1139adb93): GetDistance subtracts both combat reaches.
     in.distance2d = bot->GetExactDist2d(target);
     in.sightDistance = sPlayerbotAIConfig.sightDistance;
-    in.distance3d = bot->GetExactDist(target);
+    in.levelGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());
     in.boardDistance = kTransportBoardDistance;
-    // The deck surface under the bot's feet, by the ride's own check (TbHostTransport.cpp StandsOnDeck).
-    in.botOnMasterDeck = masterPlatformObject && tbhost::ride::StandsOnDeck(bot, masterPlatformObject);
-    // Board only inside the ride's own boarding window (review of 87349867f, medium): the platform at its stop and its
-    // origin within the ride's board reach, as a ride boards (TransportWaitPolicy DecideTransportWait).
-    if (in.botOnMasterDeck)
+    // Where the master stands, by the ride's own deck check (TbHostTransport.cpp StandsOnDeck), or on his own spot after
+    // the straight step: a hull with no collision model to sample a deck from (a ship) answers no deck, and standing
+    // where he stands is the only deck point there is.
+    in.botOnMasterDeck = masterPlatformObject &&
+        (tbhost::ride::StandsOnDeck(bot, masterPlatformObject) ||
+            ai::TransportFollowPolicy::AtMasterSpot(in.distance2d, in.levelGap));
+    // The platform's stop gates both the approach and the board (review of 87349867f, medium): the master's deck must
+    // stand still at its stop, as a ride boards (TransportWaitPolicy DecideTransportWait).
+    if (masterPlatformObject && in.masterAboard)
     {
         tbhost::ride::BoardingWindow(bot, masterPlatformObject, in.platformStopped, in.distanceToPlatform);
         in.maxBoardRange = tbhost::ride::MaxBoardReachYd();
     }
-    // The approach is judged by the platform's boarding point, not the master's distance (review of a56efce9f): a
-    // master 20 yd along a docked deck no longer strands the bot at the gangway. The deck is sampled only while the
-    // bot stands; a walk under way is judged by the height gap to the master's deck.
-    if (masterPlatformObject && !in.botOnMasterDeck)
+    // A bot that is itself a passenger of another platform must not walk off it while it moves (a bot on a departing
+    // ship whose master stands on the dock). An unknown platform holds too: never walk off a deck that cannot be read.
+    if (in.botAboard && !in.sameTransport)
     {
-        in.approachUnderWay = bot->isMoving();
-        in.heightGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());
-        in.deckPointFound = !in.approachUnderWay && tbhost::ride::HasBoardingPoint(bot, masterPlatformObject);
+        in.botPlatformStopped = false;
+        float botPlatformDistance = 0.0f;
+        if (botPlatformObject)
+            tbhost::ride::BoardingWindow(bot, botPlatformObject, in.botPlatformStopped, botPlatformDistance);
     }
 
     switch (ai::TransportFollowPolicy::DecideTransportFollow(in))
     {
         case ai::TransportFollowPolicy::TransportFollowStep::None:
+            LogFollowRide(bot, target, FollowRideNone, in.distance2d, in.levelGap);
             return false;
         case ai::TransportFollowPolicy::TransportFollowStep::DetachStale:
             // State with no transport behind it freezes every later move: drop
             // it here, without a teleport, and let ordinary following resume.
+            LogFollowRide(bot, target, FollowRideDetach, in.distance2d, in.levelGap);
             ClearStaleTransportStateCompat(bot);
             return false;
         case ai::TransportFollowPolicy::TransportFollowStep::Wait:
-            // Out of reach in 3D, or a falling master: a HOLD, not a hand-off
-            // (review of 3cd066baa): the core follow checks neither transports
-            // nor a falling target, so ordinary following would walk a
-            // passenger off toward the master. Stop and consume the follow
-            // step; this step looks again next tick.
+            // Out of reach, a moving platform, or a falling master: a HOLD,
+            // not a hand-off (review of 3cd066baa): the core follow checks
+            // neither transports nor a falling target, so ordinary following
+            // would walk a passenger off toward the master or up a lift shaft.
+            // Stop and consume the follow step; this step looks again next tick.
+            LogFollowRide(bot, target, FollowRideHold, in.distance2d, in.levelGap);
             HoldTransportFollow();
             return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Approach:
-            // Onto the deck the way a ride walks onto one (review of 1139adb93,
-            // high 1): a sampled deck point, the navmesh path to the dock edge,
-            // then a straight step. A refused approach (the platform left its stop, no deck point, no
-            // path) holds too: following would path toward a master on a
-            // departing lift or ship.
-            if (masterPlatformObject && tbhost::ride::ApproachDeck(bot, masterPlatformObject))
+            // #577 (live rounds 2 and 3): a deck is off the navmesh, so every navmesh answer near it (a sampled deck
+            // point, a dock edge, a boarding point) snapped to the wrong surface: the mesa above the Great Lift's top
+            // stop, the coast north-east of the Theramore pier, the floor under the tram. The follow walks where the
+            // master walked instead: the ordinary follow toward his world position brings the bot to the pier or
+            // station edge at his level, and the landing is his own spot.
+            if (bot->isMoving() || in.distance2d > ai::TransportFollowPolicy::kFollowStepReachYd ||
+                in.levelGap > ai::TransportFollowPolicy::kFollowStepLevelYd)
+            {
+                LogFollowRide(bot, target, FollowRideFollow, in.distance2d, in.levelGap);
+                return false;
+            }
+            // One straight step onto where he stands. Never a sampled point, never a path: the platform stands at its
+            // stop (the decision above), so the step lands on his deck.
+            if (!masterPlatformObject)
+            {
+                LogFollowRide(bot, target, FollowRideHold, in.distance2d, in.levelGap);
+                HoldTransportFollow();
                 return true;
-            HoldTransportFollow();
+            }
+            LogFollowRide(bot, target, FollowRideStep, in.distance2d, in.levelGap);
+            bot->GetMotionMaster()->MovePoint(0, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                false);
             return true;
         case ai::TransportFollowPolicy::TransportFollowStep::Board:
         {
-            // On the deck: a passenger where it stands (no relocation), and the
-            // core's transport-enter movement in the platform's frame, as a
-            // vehicle seat is entered, so every client that sees the bot learns
-            // it is aboard (review of 1139adb93, high 3).
+            // On the deck (or on his own spot after the step): a passenger where it stands (no relocation), and the
+            // core's transport-enter movement in the platform's frame, as a vehicle seat is entered, so every client
+            // that sees the bot learns it is aboard (review of 1139adb93, high 3).
+            LogFollowRide(bot, target, FollowRideBoard, in.distance2d, in.levelGap);
             bot->GetMotionMaster()->Clear();
             if (botPlatform)
                 botPlatform->RemovePassenger(bot);
@@ -4141,58 +4209,23 @@ bool MovementAction::FollowOnTransport(Unit* target)
                 init.SetFacing(local.GetOrientation());
                 init.SetTransportEnter();
             });
-            sLog.outDetail("[BOT TRANSPORT] %s boards with %s", bot->GetName().c_str(), target->GetName().c_str());
             return true;
         }
         case ai::TransportFollowPolicy::TransportFollowStep::Leave:
         {
-            // #577: the deck is not on the navmesh, so a path planned FROM it came back non-normal (PATHFIND_INCOMPLETE
-            // with the nearest dock edge, or PATHFIND_NOPATH) and the bot stayed cargo. The way down is planned from the
-            // master's side instead: ask the navmesh for a path from the master to the bot. An incomplete answer ends at
-            // the nearest walkable point on the master's side (a dock edge or a landing); that one straight step off the
-            // deck is the leave, and ordinary following takes over from there. The plan is made before the detach, so a
-            // refused plan leaves the bot aboard (nothing walks into the shaft, and the next tick retries).
-            PathGenerator path(target);
-            bool const planned = path.CalculatePath(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-            PathType const pathType = path.GetPathType();
-            bool const noPath = (pathType & (PATHFIND_NOPATH | PATHFIND_NOT_USING_PATH)) != 0;
-            Movement::PointsArray const points = path.GetPath();
-            G3D::Vector3 const landing = path.GetActualEndPosition();
-            float const landingYd = std::hypot(landing.x - bot->GetPositionX(), landing.y - bot->GetPositionY());
-            // #577: the landing is level with the master and with the deck (the bot's own deck
-            // surface). An answer 29 yd above the lift's top stop, or below the bottom one, is another floor: the
-            // straight step to it would climb off the deck or drop, never leave it.
-            bool const landingUsable = ai::TransportFollowPolicy::ExitLandingUsable(planned, noPath, points.size(),
-                landingYd, landing.z - target->GetPositionZ(), landing.z - bot->GetPositionZ());
-            // No usable landing: the master's own spot is the straight step when he stands at the deck's level within
-            // the ride's reach; off its level (the mesa above, the shaft below) the bot stays aboard and retries.
-            bool const stepToMaster = !landingUsable && ai::TransportFollowPolicy::ExitStepToMasterUsable(
-                bot->GetExactDist2d(target), target->GetPositionZ() - bot->GetPositionZ());
-            if (!landingUsable && !stepToMaster)
-            {
-                // No landing on the master's side at his and the deck's level (an open shaft): stay aboard and hold. A
-                // later tick retries once the transport stops where the master stands.
-                HoldTransportFollow();
-                return true;
-            }
-            // The plan runs master -> bot; the walk runs bot -> landing -> master. A complete path is reversed whole; an
-            // incomplete one is the one straight step to its landing; a landing off the level is replaced by the master's
-            // own spot.
-            Movement::PointsArray walk;
-            if (landingUsable && pathType == PATHFIND_NORMAL && points.size() >= 2)
-                walk.assign(points.rbegin(), points.rend());
-            else if (landingUsable)
-                walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), landing };
-            else
-                walk = { G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),
-                    G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) };
+            // #577: a deck is off the navmesh, so this is one straight step from the bot's spot to the master's own
+            // world position, both on the same level (the decision above). No path plan, no sampled deck point: the
+            // master already stands on the ground the bot can walk on.
+            LogFollowRide(bot, target, FollowRideLeave, in.distance2d, in.levelGap);
+            Movement::PointsArray const walk = {
+                G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()),
+                G3D::Vector3(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) };
             botPlatform->RemovePassenger(bot);
             bot->GetMotionMaster()->LaunchMoveSpline([walk](Movement::MoveSplineInit& init)
             {
                 init.MovebyPath(walk);
                 init.SetTransportExit();
             });
-            sLog.outDetail("[BOT TRANSPORT] %s steps off with %s", bot->GetName().c_str(), target->GetName().c_str());
             return true;
         }
     }

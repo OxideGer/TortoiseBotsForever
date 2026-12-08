@@ -236,6 +236,15 @@ namespace ai
         return dz <= kOwnerCatchUpLevelYd && dz >= -kOwnerCatchUpLevelYd;
     }
 
+    // #577 (live round 3): just after he steps off the tram, a lift or a boat, the near point beside him can resolve to
+    // the floor under the station (the tram's trench) or the water beside a pier; the catch-up then lands the bot under
+    // the world it must walk on. While he stood on a platform in the last 30 s, the landing is his own world position.
+    constexpr std::uint32_t kOwnerCatchUpAfterAboardMs = 30000;
+    inline bool OwnerCatchUpOwnSpot(std::uint32_t lastAboardMs, std::uint32_t nowMs)
+    {
+        return lastAboardMs != 0 && nowMs - lastAboardMs <= kOwnerCatchUpAfterAboardMs;
+    }
+
     // Karrz's far rule brings a bot more than kCatchUpFarYards from the player even while it walks closer (a long port). Two limits of ours:
     // a bot that keeps setting a new best gap is walking fine and is left alone, and a follower of a player-led run in a dungeon is never
     // brought over such a distance (the teleport would skip the corridor and its packs between pulls). "Setting a new best gap" means getting
@@ -329,6 +338,7 @@ namespace ai
         std::uint32_t nextStepMs = 0;     // the step it heads for, by its time stamp (the deque drops steps at the front)
         std::uint32_t issuedStepMs = 0;   // the step the last walk move went to
         std::uint32_t joinStepMs = 0;     // the step it joined his way at: reached on the navmesh route the probe found, not on a straight line
+        std::uint32_t lastAboardMs = 0;   // when he last stood on a transport (OwnerCatchUpOwnSpot's window; 0: never)
         std::uint32_t probeMs = 0;        // the next route probe is not before this
         std::uint8_t noRoute = 0;         // probes running that found no walking route to him
         OwnerFarTrack farTrack;           // the best gap while the bot is far (OwnerFarClosingIn)
@@ -350,6 +360,7 @@ namespace ai
             probeMs = 0;
             farTrack = OwnerFarTrack();
             closingIn = false;
+            lastAboardMs = 0;
             ownerKey = 0;
             mapId = 0xFFFFFFFFu;
             instanceId = 0xFFFFFFFFu;

@@ -331,6 +331,13 @@ static void TestLiveCheckNumbers()
     CHECK(OwnerCatchUpLevelOk(5.3f, 3.0f));
     CHECK(!OwnerCatchUpLevelOk(5.3f, 1.08f));                        // the live bot in the sea
     CHECK(!OwnerCatchUpLevelOk(5.3f, 8.0f));
+    // #577 (live round 3): after he steps off a platform, the landing is his own spot for 30 s, then the near point again.
+    CHECK(OwnerCatchUpOwnSpot(1000u, 1000u));
+    CHECK(OwnerCatchUpOwnSpot(1000u, 30999u));
+    CHECK(OwnerCatchUpOwnSpot(1000u, 31000u));
+    CHECK(!OwnerCatchUpOwnSpot(1000u, 31001u));
+    CHECK(!OwnerCatchUpOwnSpot(0u, 1u));                             // never aboard: the near point
+    CHECK(OwnerCatchUpOwnSpot(4294967295u, 10u));                    // a clock wrap is still just after the ride
 }
 
 static void TestProbeNeedsAReason()
@@ -430,11 +437,13 @@ static void TestResetClearsTheState()
     st.walk.active = true;
     st.catchUp.strikes = 9;
     st.ownerKey = 7;
+    st.lastAboardMs = 5;
     st.Reset();
     CHECK(st.trail.steps.empty());
     CHECK(!st.walk.active);
     CHECK(st.catchUp.strikes == 0);
     CHECK(st.ownerKey == 0);
+    CHECK(st.lastAboardMs == 0);
 }
 
 int main()
