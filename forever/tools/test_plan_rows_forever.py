@@ -1558,15 +1558,35 @@ def _parse_sql_literal(expr):
     return None
 
 
+# The shipped schema's defaults (forever/sql/world/2026_11_20_00_tortoisebots_plans.sql): an INSERT may omit these columns and the
+# server fills them, so the overlay must carry them too or clearance reads a missing `flags`. None: the column has no default, so its
+# INSERT must name it (the server rejects the INSERT that leaves it out).
+STEP_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'kind': None, 'entry': 0, 'x': 0, 'y': 0, 'z': 0, 'radius': 0, 'item': 0,
+                'param': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
+UNIT_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'idx': None, 'entry': None, 'x': None, 'y': None, 'z': None,
+                'role': 'pack', 'comment': ''}
+
+
+def _fill_schema_defaults(row, columns, source, stmt):
+    """Add every defaulted column the INSERT left out (a column whose default is None must be in the INSERT: the server needs it)."""
+    for col, default in columns.items():
+        if col not in row:
+            if default is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            row[col] = default
+
+
 def _apply_duplicate_update(row, values_row, text, source, stmt):
     """Apply an INSERT's ON DUPLICATE KEY UPDATE assignments to the row already in the table: `col` = VALUES(`col`) takes the
     inserted tuple's value, a literal sets it, `col` = `col` changes nothing; any other expression raises, so the overlay never
-    validates a row the server will not load."""
+    validates a row the server will not load. A `plan` assignment is a cross-plan move the overlay cannot model: it raises."""
     for item in _split_outside(text, r"\s*,\s*"):
         mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
         if not mc:
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
         col, rhs = mc.group(1), mc.group(2).strip()
+        if col == 'plan':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a row changing plan: not modelled (TBF #1098)
         if (mv := re.fullmatch(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", rhs, re.I)):
             row[col] = values_row[mv.group(1)]
         elif (lit := _parse_sql_literal(rhs)) is not None:
@@ -1713,6 +1733,9 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             parsed = P.parse_sql(norm)
             if tbl not in parsed or len(parsed[tbl][1]) != len(tuples):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a tuple the parser did not read is never dropped
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
+            for r in parsed[tbl][1]:
+                _fill_schema_defaults(r, cols, source, stmt)   # the columns this INSERT leaves out load with the schema's default
             if tbl == 'ai_dungeon_step':
                 for s in parsed[tbl][1]:
                     if s.get('plan') != name:
@@ -1722,9 +1745,6 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
                         if dup_part:
                             _apply_duplicate_update(rows[key], s, dup_part, source, stmt)
-                            if str(rows[key].get('plan', name)) != name:
-                                rows.pop(key)   # the update moved the row to another plan
-                                continue
                             new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
                             if new_key != key:
                                 if new_key in rows:   # the primary key: the server rejects the INSERT too
@@ -1743,9 +1763,6 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     if key in by_key:
                         if dup_part:
                             _apply_duplicate_update(by_key[key], u, dup_part, source, stmt)
-                            if str(by_key[key].get('plan', name)) != name:
-                                units.remove(by_key.pop(key))   # the update moved the row to another plan
-                                continue
                             new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
                             if new_key != key:
                                 if new_key in by_key:   # the primary key: the server rejects the INSERT too
@@ -1784,8 +1801,6 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if plan_val is None or seq is None or (leg is None and leg_in is None):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
-            if plan_val != name:
-                continue
             assigns = []
             for item in _split_outside(set_part, r"\s*,\s*"):
                 mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
@@ -1799,6 +1814,11 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     assigns.append((col, 'bitor', int(mb.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if any(col == 'plan' for col, _op, _val in assigns):
+                # a row leaving its plan: the destination plan's replay never sees it, so the overlay refuses both (TBF #1098)
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
 
             def _apply_to(row):
                 if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
@@ -1818,9 +1838,6 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         continue
                     if not _apply_to(row):
                         continue
-                    if str(row.get('plan', name)) != name:
-                        rows.pop(key)   # the row moved to another plan: no longer this plan's
-                        continue
                     dest = (int(row['leg']), int(row['seq']))
                     if dest != key:
                         if dest in rows:   # the primary key: the server rejects the UPDATE too
@@ -1833,9 +1850,6 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         continue
                     before = (int(u['leg']), int(u['seq']), int(u['idx']))
                     if not _apply_to(u):
-                        continue
-                    if str(u.get('plan', name)) != name:
-                        units.remove(u)   # the row moved to another plan: no longer this plan's
                         continue
                     after = (int(u['leg']), int(u['seq']), int(u['idx']))
                     if after != before and any(
@@ -1868,14 +1882,24 @@ def _statement_plan(stmt):
     return None
 
 
+def _statement_sets_plan(stmt):
+    """True when an UPDATE of a step table assigns the `plan` column: a cross-plan transfer the overlay refuses (TBF #1098)."""
+    m_upd = re.match(r"^UPDATE\s+`?\w+`?\s+SET\s+", stmt, re.I | re.S)
+    if not m_upd:
+        return False
+    set_part = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")[0]   # a quoted SET value may hold the word WHERE
+    return any(re.match(r"^`?plan`?\s*=", item, re.I) for item in _split_outside(set_part, r"\s*,\s*"))
+
+
 def _writes_plan_steps(text, name):
     """True when `text` has an INSERT, DELETE or UPDATE of the step tables for plan `name`.
 
     The plan predicate counts quoted and bare (`` WHERE `plan` = 'x' `` and `WHERE plan = 'x'`). A DELETE or UPDATE whose plan
     predicate cannot be read counts as this plan's: `apply_migration` then raises instead of the overlay skipping a valid
-    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan.
-    Any other statement writing a step table (REPLACE INTO, a shape the parser does not model) counts as this plan's too, so
-    apply_migration raises instead of the overlay passing stale rows."""
+    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan --
+    except a cross-plan move (an UPDATE that assigns `plan`): it changes both plans, and apply_migration refuses it rather than
+    passing the destination plan without the row. Any other statement writing a step table (REPLACE INTO, a shape the parser does
+    not model) counts as this plan's too, so apply_migration raises instead of the overlay passing stale rows."""
     for stmt in _split_sql_statements(text):
         if not re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
             continue
@@ -1886,7 +1910,7 @@ def _writes_plan_steps(text, name):
             if f"'{name}'" in stmt:
                 return True
         elif re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
-            if _statement_plan(stmt) in (None, name):
+            if _statement_plan(stmt) in (None, name) or _statement_sets_plan(stmt):
                 return True
         elif re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
             continue   # schema and session statements: apply_migration skips them too

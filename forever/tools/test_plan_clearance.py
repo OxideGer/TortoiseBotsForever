@@ -476,6 +476,24 @@ class Tbf1061(unittest.TestCase):
         errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
         self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
 
+    def test_stand_departure_from_the_row_point_walks_the_supplied_hops(self):
+        # after a stand boss the party may leave from the boss point (TbRunFactsPure.h reads a navmesh path from the lead bot there):
+        # a next move back to the stand makes the stand-side line empty, so only that departure is walked, and it must be its hops
+        pack = dict(guid=1, entry=101, x=50.0, y=50.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=100.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 100.0, 0.0, 8192), entry=110),
+                 (0, 2): row('move', 0.0, 0.0)}
+        straight, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
+        self.assertFalse(any('living 101 1' in e for e in straight), straight)   # the straight line back passes 50 yd away
+        hops = {(0, 2): [(100.0, 0.0, 0.0), (50.0, 50.0, 0.0), (0.0, 0.0, 0.0)]}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}), hops=hops)
+        self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
+        # the same departure into a plain pull right after the stand row (walk into pull)
+        steps2 = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 100.0, 0.0, 8192), entry=110),
+                  (0, 2): row('pull', 0.0, 0.0)}
+        errs2, _ = PC.clearance(steps2, [], 0, spawn_data=([pack, boss], {}), hops=hops)
+        self.assertTrue(any('seq 2 walk into pull' in e and 'living 101 1' in e for e in errs2), errs2)
+
     def test_scoped_check_keeps_the_stand_boss_departure(self):
         pack = dict(guid=1, entry=101, x=50.0, y=50.0, z=0.0, move=0, path=0)
         boss = dict(guid=2, entry=110, x=100.0, y=0.0, z=0.0, move=0, path=0)
@@ -556,10 +574,30 @@ class Tbf1061(unittest.TestCase):
         self.assertNotIn((0, 1), moved)
         self.assertRaises(ValueError, T.apply_migration, moved, [],
                           "UPDATE `ai_dungeon_step` SET `leg` = 0, `seq` = 2 WHERE `plan` = 'p' AND `leg` = 1 AND `seq` = 1;", 'p')
-        # an update that moves the row to another plan drops it from this plan
-        gone, _ = T.apply_migration(rows, [], "UPDATE `ai_dungeon_step` SET `plan` = 'q' WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;", 'p')
-        self.assertNotIn((0, 1), gone)
-        self.assertIn((0, 2), gone)
+        # an update that moves the row to another plan is a cross-plan transfer: the overlay cannot model it and refuses, for the
+        # source and for the destination plan alike
+        move_plan = "UPDATE `ai_dungeon_step` SET `plan` = 'q' WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;"
+        self.assertTrue(T._writes_plan_steps(move_plan, 'q'))
+        self.assertRaises(ValueError, T.apply_migration, rows, [], move_plan, 'p')
+        self.assertRaises(ValueError, T.apply_migration, {}, [], move_plan, 'q')
+
+    def test_overlay_fills_insert_columns_the_schema_defaults(self):
+        import test_plan_rows_forever as T
+        # the shipped schema defaults flags, entries, comment and the rest; the server loads such an INSERT, so the overlay must too
+        text = ("INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `x`, `y`, `z`) VALUES\n"
+                "('p', 0, 1, 'pull', 0.0, 60.0, 0.0);\n")
+        rows, _ = T.apply_migration({}, [], text, 'p')
+        got = rows[(0, 1)]
+        self.assertEqual((got['flags'], got['entry'], got['radius'], got['timeout_s'], got['entries'], got['comment']),
+                         (0, 0, 0, 0, '', ''))
+        self.assertEqual(PC.clearance(rows, [], 0, spawn_data=([], {}))[0], [])   # clearance reads flags off this row
+        utext = ("INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `entry`, `x`, `y`, `z`) VALUES\n"
+                 "('p', 0, 1, 0, 110, 0.0, 60.0, 0.0);\n")
+        _, units = T.apply_migration(rows, [], utext, 'p')
+        self.assertEqual((units[0]['role'], units[0]['comment']), ('pack', ''))
+        with self.assertRaises(ValueError):   # a NOT NULL column without a default still has to be in the INSERT
+            T.apply_migration({}, [], "INSERT INTO `ai_dungeon_step_unit` (`plan`, `leg`, `seq`, `idx`, `x`, `y`, `z`) "
+                                      "VALUES ('p', 0, 1, 0, 0.0, 60.0, 0.0);", 'p')
 
     def test_overlay_rejects_an_insert_select_on_a_step_table(self):
         import test_plan_rows_forever as T

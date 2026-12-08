@@ -44,7 +44,8 @@ Rules, per row inside `scope`:
     `stand_yd` (25, an error) from every living unit and lane except the pull's own, and the party stays there for the row's fight.
     A stand row is not always held there: when its target stays unseen after the stand wait the run walks from the stand to its
     point (a stand BOSS at once, a stand pull past its cap) by a navmesh path, so that route is checked (the row's supplied hops,
-    else the straight line) and the next move is checked from the stand and from the row's point;
+    else the straight line), and the row after it is checked from the stand and from the row's point, each by its own supplied
+    hops (else the straight line);
   * rest: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
     does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
@@ -407,8 +408,9 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if (alt_pos is not None and math.dist(alt_pos, here) > 0.5
                     and (inscope or in_scope(pos_row) or in_scope(alt_row) or pull_in_scope)):
-                # the run approached the stand row's point: the party may walk on from that spot instead of the stand
-                check(q, [alt_pos, here], (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
+                # the run approached the stand row's point: the party may walk on from that spot instead of the stand, by the
+                # same navmesh walk (the row's supplied hops, else the straight line)
+                check(q, walk_poly(q, alt_pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if s_pull is not None and (inscope or in_scope(s_pull)):
                 own, own_lanes = own_of(s_pull)
                 check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
@@ -425,8 +427,9 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                       'walk into boss' if kind == 'boss' else 'walk into pull')
             if (not is_stand and alt_pos is not None and math.dist(alt_pos, here) > 0.5
                     and (inscope or in_scope(pos_row) or in_scope(alt_row))):
-                # an approached stand row leaves the party on its point: the approach may start there instead of the stand
-                check(q, [alt_pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+                # an approached stand row leaves the party on its point: the approach may start there instead of the stand,
+                # by the same navmesh walk (the row's supplied hops, else the straight line)
+                check(q, walk_poly(q, alt_pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
             if is_stand:
                 # a stand row is not always held there: when its target stays unseen after the stand wait the run walks from the
