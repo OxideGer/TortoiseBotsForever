@@ -318,6 +318,7 @@ namespace ai
             case 221331:
             case 221334:
             case 221391:
+            case 221393:  // Tyrannikus (one spawn since the first Incursion migration, so the one-each cleanup never named it)
                 return true;
             default:
                 return false;

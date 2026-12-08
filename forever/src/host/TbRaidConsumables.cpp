@@ -346,6 +346,18 @@ bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)
         bot->GetLevel() < MaxLevelCompat();
 }
 
+// Any of Forever's Well Fed XP-boost auras on the bot, whichever food gave it (#1074): the open-world levelling food is not
+// due then, because the auras exclude each other and another one would only spend a ration to replace the same boost.
+bool WellFedXpActive(Player* bot)
+{
+    if (!bot)
+        return false;
+    for (std::uint32_t aura : ai::raidcons::kWellFedXpAuras)
+        if (bot->HasAura(aura))
+            return true;
+    return false;
+}
+
 bool GroupHasRealPlayer(Player* bot)
 {
     if (!bot)
@@ -430,6 +442,9 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
         return use;
     if (!CategoryMapAllows(bot, category))
         return use;
+    // The boost is already on from some food: spend no ration on another (#1074), open world only.
+    if (category == Category::Food && OpenWorldLevellingFood(bot, category) && WellFedXpActive(bot))
+        return use;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
         return use;
@@ -468,6 +483,9 @@ std::vector<std::uint32_t> FoodBagItems(Player* bot)
     std::vector<std::uint32_t> items;
     if (!bot || !CategoryMapAllows(bot, Category::Food) || !OpenWorldLevellingFood(bot, Category::Food))
         return items;
+    // A Well Fed aura is already on (from this table or another food): nothing to eat (#1074).
+    if (WellFedXpActive(bot))
+        return items;
     Role own = Role::Count;
     if (!RoleOf(bot, own))
         return items;
@@ -495,6 +513,8 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
         return false;
     if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat()))
         return false;
+    if (category == Category::Food && OpenWorldLevellingFood(bot, category) && WellFedXpActive(bot))
+        return false;   // the Well Fed boost is already on, from this table or another food (#1074)
     Role role = Role::Count;
     if (!RoleOf(bot, role))
         return false;
@@ -594,6 +614,9 @@ std::vector<std::string> MissingCategories(Player* bot)
             if (food == static_cast<std::uint8_t>(Category::Food) &&
                 std::find(due.begin(), due.end(), food) == due.end())
                 due.insert(std::lower_bound(due.begin(), due.end(), food), food);
+    // A Well Fed aura is already on, from this table or from other food: the open-world levelling food is not due (#1074).
+    if (OpenWorldLevellingFood(bot, Category::Food) && WellFedXpActive(bot))
+        due.erase(std::remove(due.begin(), due.end(), static_cast<std::uint8_t>(Category::Food)), due.end());
 
     for (std::uint8_t id : due)
     {

@@ -284,6 +284,18 @@ def check_owned_items_only(src):
     assert "RetryRefused(category, item);" in pick
 
 
+def check_well_fed_suppresses_outdoor_food(src):
+    host = code_only(src[HOST])
+    body = func(host, "bool WellFedXpActive(Player* bot)")
+    assert "ai::raidcons::kWellFedXpAuras" in body
+    assert "bot->HasAura(aura)" in body
+    # Both the due list and both use paths refuse the open-world food while a Well Fed aura is on (#1074).
+    for fn in ("std::vector<std::string> MissingCategories(Player* bot)", "std::vector<std::uint32_t> FoodBagItems(Player* bot)"):
+        assert "WellFedXpActive(bot)" in func(host, fn), fn
+    policy = code_only(src[POLICY])
+    assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
+
+
 def check_compat_twin_is_inert(src):
     # The Turtle build has no Define.h on its include path (a bare core include there is a fatal error), so the twin must
     # stand on the standard library alone: this round's first Turtle build stopped on exactly that.
@@ -320,6 +332,7 @@ CHECKS = {
     "owned-items": check_owned_items_only,
     "twin": check_compat_twin_is_inert,
     "docs": check_docs_match_the_wiring,
+    "well-fed": check_well_fed_suppresses_outdoor_food,
 }
 
 
@@ -372,6 +385,9 @@ class RaidConsumablesWiring(unittest.TestCase):
 
     def test_the_docs_describe_the_wiring(self):
         check_docs_match_the_wiring(self.src)
+
+    def test_a_well_fed_aura_suppresses_the_outdoor_food(self):
+        check_well_fed_suppresses_outdoor_food(self.src)
 
 
 # (name, check, source, old, new): one source mutation the named check must reject.

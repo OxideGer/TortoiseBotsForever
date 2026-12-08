@@ -174,6 +174,7 @@ int main()
         CHECK(GrindPreyDenied(221331));
         CHECK(GrindPreyDenied(221334));
         CHECK(GrindPreyDenied(221391));
+        CHECK(GrindPreyDenied(221393));   // Tyrannikus, an Incursion boss spawned once from the first migration
         // Rank decides nothing here: AiPlayerbot.HuntRares (default 1) hunts a rare of the bot's level, and instance
         // bosses keep their own gates, so a rank 1-4 entry that is not listed stays a candidate.
         CHECK(!GrindPreyDenied(1));     // any ordinary entry

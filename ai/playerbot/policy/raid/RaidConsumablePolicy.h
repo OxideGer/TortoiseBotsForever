@@ -419,6 +419,14 @@ inline bool FreeCastStateOk(Mode mode, bool mapAllowed, bool alive, bool inComba
 inline constexpr std::uint32_t kRefusedUseRetryMs = 30000;
 inline constexpr char const* kRefusedUseRetryKey = "raid consumable retry cd ";
 
+// Forever's Well Fed XP-boost auras (2026_11_05_05, made mutually exclusive by 2026_11_13_81). The table carries three of
+// them, but a bot can wear one from food eaten elsewhere (the auto-food upkeep), and eating another would spend a ration to
+// replace a boost that is already on: the open-world levelling food is not due while any of these is held (#1074).
+inline constexpr std::uint32_t kWellFedXpAuras[] = {
+    1248406, 1248420, 1248421, 1248422, 1248688, 1249519, 1249520,
+    1249521, 1249523, 1249907, 1249926, 1249927, 1319310,
+};
+
 // The named retry cooldown of one refused use: ready on the first attempt, then held until the wait has passed. Pure, so
 // the action's gate is tested without a core.
 struct RefusedUseRetry

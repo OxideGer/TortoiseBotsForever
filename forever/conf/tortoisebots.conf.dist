@@ -1491,7 +1491,8 @@ TortoiseBots.AutoFood = 1
 #                     food and keeps its XP boost. Acts only while TortoiseBots.RaidConsumables is 1 or 2 (the feature is off
 #                     at its default 0); the table's food rows (min level 35 and 45) serve this path - a tank or healer
 #                     bot, whose role has no food row, eats the best row it meets the level of, since the Well Fed aura
-#                     is the point - and the open-world food needs no real player in the group.
+#                     is the point - and the open-world food needs no real player in the group. It is not eaten
+#                     while any of Forever's Well Fed auras is already on the bot: the auras exclude each other.
 #        Default:     1
 #
 #    TortoiseBots.RaidConsumables.FreeForOwned

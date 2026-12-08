@@ -90,5 +90,24 @@ class FreeGrindTargetWiringTest(unittest.TestCase):
                                 "the refusal does not skip the candidate: " + statement)
 
 
+TRAVEL = (ROOT / "ai/playerbot/TravelMgr.cpp").read_text()
+DENY = "GrindPreyDenied(GetEntry())"
+
+
+class GrindDenyWiringTest(unittest.TestCase):
+    """The deny list (#1074) answers in every place a free bot could walk into a listed spawn."""
+
+    def test_the_grind_destination_refuses_the_list(self):
+        self.assertIn(DENY, body(TRAVEL, "bool GrindTravelDestination::IsActive(", "\n}\n"))
+
+    def test_autonomous_boss_travel_refuses_the_list(self):
+        # The listed Incursion bosses are single-spawn elites, so they also earn a BossTravelDestination; the free bot's
+        # target pick refuses the fight, and the trip must not be made at all.
+        self.assertIn(DENY, body(TRAVEL, "bool BossTravelDestination::IsPossible(", "\n}\n"))
+
+    def test_the_free_pick_sets_the_fact_from_the_entry(self):
+        self.assertIn("facts.deniedPrey = ai::GrindPreyDenied(creature->GetEntry());", GRIND)
+
+
 if __name__ == "__main__":
     unittest.main()

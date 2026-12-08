@@ -996,6 +996,11 @@ bool BossTravelDestination::IsPossible(const PlayerTravelInfo& info) const
     if (!info.GetBoolValue("can fight boss"))
         return false;
 
+    // Never walk a party to a grind deny-list spawn (#1074): the free bot's target pick refuses the fight there, so the trip
+    // could only park the group in aggro range of a boss it will not pull.
+    if (GrindPreyDenied(GetEntry()))
+        return false;
+
     if ((int32)tbhost::travel::CreatureMaxLevel(GetEntry()) > info.GetLevel() + 3)
         return false;
 
