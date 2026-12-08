@@ -1309,7 +1309,12 @@ struct UnitFact
     std::string victimName;
     // Facts::partyAttackers only:
     bool hitting = false;      // it hits its victim now: in melee reach of it, or standing and casting (not running in)
-    bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false)
+    // The engaged read: the name of its victim when that is a party bot (empty for a pet or nobody). The line-of-sight pull ties a
+    // hit it cannot see (an instant shot) to that bot's own health.
+    std::string victimBot;
+    bool victimPet = false;    // its victim is a party bot's pet (the lead bot's own too), not a bot (victimHealer false); the engaged read too
+    // Rooted or stunned (the engaged read): it stands still because it cannot move, not because it shoots from where it is.
+    bool immobile = false;
     // ... `hitting` only by a spell cast from where it stands, not in melee reach of its victim (Facts::partyAttackers),
     bool castingAtRange = false;
     // ... and for such a caster farther than kGuardNoWalkYd from the lead bot: how many living hostile creatures out of
@@ -2586,6 +2591,9 @@ struct Facts
     // AiPlayerbot.DungeonRunRetreatAt2Dead (RetreatTick): on (1), two dead in a fight the party is losing pull the
     // living back to the last stand once. Off (0, the default): nothing changes.
     bool retreatAt2Dead = false;
+    // AiPlayerbot.DungeonRunLosPull (LosPullTick): on (1), a pull whose ranged units stand back and shoot at the party has
+    // the party step out of their sight and hold until they close in (see LosPullTick). Off (0, the default): nothing changes.
+    bool losPull = false;
     // The lead bot's ranged weapon shot range (its PullStrategy::GetRange(),
     // pull action "shoot" only); 0 for a spell pull, a body pull ("reach pull":
     // no ranged weapon, skill, spell or ammo) or when it could not be read. At or
@@ -2767,10 +2775,27 @@ inline std::uint32_t PartyDead(const Facts& f);
 inline bool PartyAllDead(const Facts& f);
 inline bool LivingPlayer(const Facts& f);
 struct Run;
+inline void LosPullEnd(Run& r, const std::string& why);
+inline bool LosPullKeepsHold(const Run& r);
 inline bool WindowWipe(const Run& r, const Facts& f);
 inline bool PartyGathered(const Facts& f);
 inline bool WipeReturnDecided(const Run& r);
 inline void NoteWipeReturnRefused(Run& r, std::string const& why);
+
+// AiPlayerbot.DungeonRunLosPull (LosPullTick): a ranged unit that stands back and shoots at the party, as the glue's
+// search for a point out of its sight reads it.
+struct LosShooter
+{
+    std::uint64_t guid = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+// ... and the watch on one engaged unit: where it stood last tick and how long it has stood there.
+struct LosWatch
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::uint32_t stillMs = 0;
+};
+enum class LosPullPhase : std::uint8_t { Watch, Search, Go, Hold, Spent };
 
 // A bot's own stand point in a hold (HoldStands): the glue walks it there and
 // keeps it on "stay" until the list changes.
@@ -4057,6 +4082,35 @@ struct Run
     std::uint32_t retreatMs = 0;
     std::uint32_t retreatOrders = 0;
     bool retreatDone = false;
+    // The line-of-sight pull (LosPullTick, AiPlayerbot.DungeonRunLosPull): one a fight, on one step. losWatch: each engaged unit's
+    // stand-still clock. losShooters/losRef: what the glue's search (losPullWanted, answered by LosPullPicked) reads: the ranged
+    // units to hide from and the stand the point must lie within kLosPullMaxYd of. losX..: the point the party moves to.
+    LosPullPhase losPhase = LosPullPhase::Watch;
+    std::size_t losStep = static_cast<std::size_t>(-1);
+    std::unordered_map<std::uint64_t, LosWatch> losWatch;
+    // Each living bot's health percent last tick and how long ago one of them lost health (the evidence of a hit that shows no cast).
+    std::unordered_map<std::string, std::uint32_t> losMemberHp;
+    // The sight check at the point (LosPullTick asks, `losSightWanted`; LosSightAnswered answers): the names of the bots a shooter still
+    // sees there (the lead bot and the followers alike). The hold starts only when none is seen.
+    bool losSightWanted = false;
+    bool losSightKnown = false;
+    std::uint32_t losSightMs = 0;
+    std::uint32_t losGatherMs = 0;   // ms the lead bot has stood at the point (the followers' time to come into cover; kLosPullGatherMs)
+    std::string losExposed;
+    std::string losRejects;   // the last search that found no point: its rejected points by kind (LosRejectCounts), for the glue's log line
+    std::unordered_map<std::string, std::uint32_t> losHurtMs;   // bot name -> ms since it last lost health (absent: not seen losing any)
+    bool losPullWanted = false;
+    std::vector<LosShooter> losShooters;
+    float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
+    float losX = 0.0f, losY = 0.0f, losZ = 0.0f;
+    // The point of the last sight-pull move and its step: kept past the fight's end (the host drops the hold that move placed
+    // instead of putting it back, LosPullMoveIs).
+    bool losMoveSet = false;
+    std::size_t losMoveStep = static_cast<std::size_t>(-1);
+    float losMoveX = 0.0f, losMoveY = 0.0f, losMoveZ = 0.0f;
+    std::uint32_t losMs = 0;     // the phase's clock
+    std::uint32_t losOrders = 0; // `move` orders sent this fight
+    std::string losOrder;        // the last `move` (OrderRefused tells it from the walk's)
     // The rest under way ends at the light lines (RestLinesFor: the next fight is a small pull, or there is none ahead).
     bool restLight = false;
     // The step before was a pull or boss whose fight the party won (FightStep: "pack cleared", "boss down" after a
@@ -10941,6 +10995,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         r.note = "retreat refused (" + answer + "): fighting";
         return;
     }
+    // The line-of-sight pull's move (LosPullTick): refused, the fight goes on as the bots' own; no pause.
+    if (r.losPhase == LosPullPhase::Go && !r.losOrder.empty() && order == r.losOrder)
+    {
+        LosPullEnd(r, "line-of-sight pull refused (" + answer + "): fighting");
+        return;
+    }
     // The test speed leash's hold on the lead bot's own spot (SpeedLeashTick) refused: cmd move refuses before it
     // touches the lead bot, so its walk is still under way. The walk goes on, the leash spent for the step; never a
     // pause (Karazhan Crypt kcleg6-t1028 step 293: the lead bot swam under the shaft's ramp lip, the floor snap lifted
@@ -14362,7 +14422,8 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.tankReleased = r.standLeashReleased;
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
-    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased;
+    // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
+    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased || LosPullKeepsHold(r);
     return l;
 }
 
@@ -32343,6 +32404,7 @@ inline std::string EscortWaitTick(Run& r, const Facts& f, std::uint32_t dt)
 
 inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines, bool combatForRounds);
 inline void EndRetreat(Run& r);
+inline void EndLosPull(Run& r);
 inline std::string JoinerReport(const Run& r);
 
 // The healer the fight's leash reads (#904): the living healer farthest from the lead bot among those below the
@@ -32879,6 +32941,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     {
         ClearFightProgress(r); // FightProgressTick watches one fight
         EndRetreat(r);         // ... and so does the retreat at two dead (RetreatTick)
+        EndLosPull(r);         // ... and the line-of-sight pull (LosPullTick)
     }
     bool const firstUnattackable = unattackable && !r.unattackableFight;
     r.unattackableFight = unattackable;
@@ -33208,6 +33271,470 @@ inline void EndRetreat(Run& r)
     r.retreatMs = 0;
     r.retreatOrders = 0;
     r.retreatDone = false;
+}
+
+// ---------------------------------------------------------------------------
+// The line-of-sight pull (AiPlayerbot.DungeonRunLosPull, default 0). When the units of a pull stand back and shoot (wipe loops: Scarlet Monastery wings, Razorfen
+// Kraul, the Zul'Farrak Antu'sul camp), the tank runs out to them and into the next pack. On: in a pull step's fight, a
+// unit hitting the party that stands still for kLosPullStillMs and farther than kLosPullFarYd from every living bot (a melee unit never
+// does) starts the line-of-sight pull, once a fight: the glue (LosPullTick asks, `losPullWanted`; LosPullPicked answers)
+// reads candidate points around the stand (the stand-pull row's own stand, else the lead bot's spot) and the run picks the nearest
+// one that is
+//   - within kLosPullMaxYd of the stand,
+//   - on dry ground the lead bot reaches on a complete navmesh path that crosses no pack not cleared yet,
+//   - out of the line of sight of every such unit (the glue's ray from the point to each one),
+//   - and kLosPullIdleYd or more from every living hostile out of combat (another pack not pulled yet).
+// The party moves there (one party-wide `move`, as the retreat does: the lead bot ends on "stay") and holds until a shooter has
+// closed to within kLosPullCloseYd of the lead bot (it gets the tank's attack then), a unit stands in melee on the lead bot, a
+// tank is under kLosPullTankLowPct of its health, a living healer is hit, or kLosPullHoldMs have passed; then the fight is the
+// bots' own again. The guard, crowd control and focus rules run on every tick but the one that sends the move. No point found
+// (or the move refused, or not reached in kLosPullGoMs): the pull goes on as before, nothing held. Off: nothing at all.
+constexpr float kLosPullFarYd = 8.0f;
+constexpr std::uint32_t kLosPullStillMs = 3000;
+constexpr float kLosPullStillMoveYd = 1.0f;
+constexpr float kLosPullMaxYd = 15.0f;
+constexpr float kLosPullIdleYd = kApproachStandHostileYd;
+constexpr std::uint32_t kLosPullSearchWaitMs = 2000;
+constexpr std::uint32_t kLosPullGoMs = 10000;
+constexpr std::uint32_t kLosPullGatherMs = 10000;   // at the point, the party has this long to be out of their sight, else the pull ends
+constexpr std::uint32_t kLosPullResendMs = 5000;
+constexpr std::uint32_t kLosPullHoldMs = 15000;
+constexpr float kLosPullCloseYd = 8.0f;
+constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue is asked this often whether every bot is out of their sight
+constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
+constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
+constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
+constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
+
+// A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
+// have a line of sight to it.
+struct LosCandidate
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool reachable = false;
+    bool wet = false;
+    std::uint32_t seenBy = 0;
+    float pathYd = 0.0f;
+    std::vector<PathPoint> path;
+    // A living follower's own way to the point fails the same rules (the glue reads it for a point the lead bot's way passes): the followers
+    // only follow the tank, by their own way, which can pass a pack the tank's does not.
+    bool followerBad = false;
+};
+
+// Why a point is no line-of-sight point, by kind (None: it is one). The order is the order the checks run in; a point seen by a
+// shooter has no path read (the glue skips it), so sight comes before the path.
+enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, BesideWay, UnclearedPack, FollowerWay, Count };
+
+inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
+    std::uint32_t team)
+{
+    if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + 0.5f)
+        return LosReject::TooFar;
+    if (c.wet)
+        return LosReject::Wet;
+    if (c.seenBy > 0)
+        return LosReject::Seen;
+    if (!c.reachable)
+        return LosReject::NoPath;
+    if (c.pathYd > kLosPullMaxPathYd)
+        return LosReject::Detour;
+    for (const StandHostile& h : idle)
+        if (ai::PlanDistance(c.x, c.y, c.z, h.x, h.y, h.z) < kLosPullIdleYd)
+            return LosReject::IdleNear;
+    // ... and none beside the way there: every stretch of the path, not only its end (a pack not in the plan).
+    for (const StandHostile& h : idle)
+        for (std::size_t k = 1; k < c.path.size(); ++k)
+            if (SegmentDistance(c.path[k - 1], c.path[k], h.x, h.y, h.z) < kLosPullPathIdleYd)
+                return LosReject::BesideWay;
+    std::unordered_set<std::size_t> notCleared = r.notCleared;
+    notCleared.erase(r.step);
+    if (r.plan && PathCrossesUnclearedPack(*r.plan, LiveFrom(r, false), c.path, team, notCleared))
+        return LosReject::UnclearedPack;
+    if (c.followerBad)
+        return LosReject::FollowerWay;
+    return LosReject::None;
+}
+
+// Why a point is no line-of-sight point ("" when it is one).
+inline std::string LosPointReject(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
+    std::uint32_t team)
+{
+    switch (LosPointRejectKind(r, c, idle, team))
+    {
+        case LosReject::TooFar: return "too far from the stand";
+        case LosReject::Wet: return "in liquid";
+        case LosReject::Seen: return "in sight of a ranged unit";
+        case LosReject::NoPath: return "no path";
+        case LosReject::Detour: return "a detour: its path is longer than " + Num(kLosPullMaxPathYd) + " yd";
+        case LosReject::IdleNear: return "another pack close by";
+        case LosReject::BesideWay: return "a pack beside its path";
+        case LosReject::UnclearedPack: return "its path passes an uncleared pack";
+        case LosReject::FollowerWay: return "a follower's way to it fails the same rules";
+        default: return std::string();
+    }
+}
+
+// The whole route is clear: the lead bot's way to the point (LosPointRejectKind: complete and dry, not a detour, past no pack, no pack beside it)
+// and every living follower's own way, read from where it stands, by the same rules. The move's re-check and the search both ask this.
+inline bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vector<LosCandidate>& followers,
+    const std::vector<StandHostile>& idle, std::uint32_t team)
+{
+    if (LosPointRejectKind(r, lead, idle, team) != LosReject::None)
+        return false;
+    for (const LosCandidate& f : followers)
+        if (LosPointRejectKind(r, f, idle, team) != LosReject::None)
+            return false;
+    return true;
+}
+
+// The rejected points of a search by kind, for the run log: "12 seen by a shooter, 4 no or partial path, ..." (only the kinds
+// with a count; "none read" for no point read at all), so a live A/B shows why the pull never fired.
+inline std::string LosRejectCounts(const Run& r, const std::vector<LosCandidate>& candidates,
+    const std::vector<StandHostile>& idle, std::uint32_t team)
+{
+    std::uint32_t n[static_cast<std::size_t>(LosReject::Count)] = {};
+    for (const LosCandidate& c : candidates)
+        ++n[static_cast<std::size_t>(LosPointRejectKind(r, c, idle, team))];
+    static const char* const names[] = {"", "too far from the stand", "wet", "seen by a shooter", "no or partial path",
+        "detour", "too near idle hostiles", "beside its path", "past an uncleared pack", "a follower's way"};
+    std::string out;
+    for (std::size_t k = 1; k < static_cast<std::size_t>(LosReject::Count); ++k)
+        if (n[k])
+            out += (out.empty() ? "" : ", ") + std::to_string(n[k]) + " " + names[k];
+    return out.empty() ? std::string("none read") : out;
+}
+
+// The nearest (shortest path) point that passes LosPointReject; -1 for none.
+inline int PickLosPoint(const Run& r, const std::vector<LosCandidate>& candidates, const std::vector<StandHostile>& idle,
+    std::uint32_t team)
+{
+    int best = -1;
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        if (LosPointReject(r, candidates[i], idle, team).empty() &&
+            (best < 0 || candidates[i].pathYd < candidates[static_cast<std::size_t>(best)].pathYd))
+            best = static_cast<int>(i);
+    return best;
+}
+
+// The state of the pull ends with the fight (and with a step change or the key going off).
+inline void EndLosPull(Run& r)
+{
+    r.losPhase = LosPullPhase::Watch;
+    r.losWatch.clear();
+    r.losMemberHp.clear();
+    r.losHurtMs.clear();
+    r.losRejects.clear();
+    r.losSightWanted = false;
+    r.losSightKnown = false;
+    r.losSightMs = 0;
+    r.losGatherMs = 0;
+    r.losExposed.clear();
+    r.losPullWanted = false;
+    r.losShooters.clear();
+    r.losMs = 0;
+    r.losOrders = 0;
+    r.losOrder.clear();
+}
+
+// While the party moves to the point and holds there the lead bot's run hold is kept: the host's fight lift (a mob on a party
+// member, which the trigger guarantees) would let the tank walk back into their sight.
+inline bool LosPullKeepsHold(const Run& r)
+{
+    return r.losPhase == LosPullPhase::Go || r.losPhase == LosPullPhase::Hold;
+}
+
+// The hold at (x, y, z) on `step` is the one the last sight-pull move placed: after the fight it is not put back.
+inline bool LosPullMoveIs(const Run& r, std::size_t step, float x, float y, float z)
+{
+    return r.losMoveSet && r.losMoveStep == step && ai::PlanDistance(x, y, z, r.losMoveX, r.losMoveY, r.losMoveZ) <= 0.5f;
+}
+
+// How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
+inline void LosPullEnd(Run& r, const std::string& why)
+{
+    r.losPhase = LosPullPhase::Spent;
+    r.losSightWanted = false;
+    r.note = why;
+    Run::EventNote event;
+    event.name = "los-pull-end";
+    event.why = why;
+    r.runEvents.push_back(event);
+}
+
+// The glue's answer to the search (Run::losPullWanted): the candidates it read and the living hostiles out of combat near the
+// stand. A point goes to the Go phase; none spends the pull and the fight goes on as the bots' own.
+inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, const std::vector<StandHostile>& idle,
+    std::uint32_t team)
+{
+    r.losPullWanted = false;
+    if (r.losPhase != LosPullPhase::Search)
+        return;
+    int const pick = PickLosPoint(r, candidates, idle, team);
+    r.losMs = 0;
+    if (pick < 0)
+    {
+        r.losRejects = LosRejectCounts(r, candidates, idle, team);
+        LosPullEnd(r, "line-of-sight pull: no point out of their sight within " + Num(kLosPullMaxYd) + " yd of the stand (" +
+            std::to_string(candidates.size()) + " read; rejected: " + r.losRejects + "): fighting as before");
+        return;
+    }
+    r.losRejects.clear();
+    const LosCandidate& c = candidates[static_cast<std::size_t>(pick)];
+    r.losX = c.x;
+    r.losY = c.y;
+    r.losZ = c.z;
+    r.losMoveSet = true;
+    r.losMoveStep = r.step;
+    r.losMoveX = c.x;
+    r.losMoveY = c.y;
+    r.losMoveZ = c.z;
+    r.losPhase = LosPullPhase::Go;
+    r.losOrders = 0;
+    r.losSightWanted = false;
+    r.losSightKnown = false;
+    r.losSightMs = 0;
+    r.losGatherMs = 0;
+    r.losExposed.clear();
+}
+
+// The glue's answer to the sight check (Run::losSightWanted): the names of the bots a shooter still sees where they stand (none: every bot
+// is out of sight).
+inline void LosSightAnswered(Run& r, const std::vector<std::string>& exposed)
+{
+    r.losSightWanted = false;
+    r.losSightMs = 0;
+    if (r.losPhase != LosPullPhase::Go)
+        return;
+    r.losSightKnown = true;
+    r.losExposed.clear();
+    for (const std::string& name : exposed)
+        r.losExposed += (r.losExposed.empty() ? "" : ", ") + name;
+}
+
+// The units hitting the party that stand back: their stand-still clocks move on, and the ones past kLosPullFarYd of every
+// living bot come back (a unit that moved, or came in, starts over).
+inline std::vector<LosShooter> LosPullShooters(Run& r, const Facts& f, std::uint32_t dt, bool& stillEnough)
+{
+    std::vector<LosShooter> out;
+    std::unordered_map<std::uint64_t, LosWatch> next;
+    stillEnough = false;
+    // A bot that lost health since last tick: the evidence of a hit that shows no cast (an instant shot, a thrown weapon). Kept per
+    // bot: a unit counts as hurting only through its own victim.
+    for (auto& h : r.losHurtMs)
+        h.second = std::min<std::uint32_t>(h.second + dt, 0xFFFFFFFEu);
+    for (const MemberFact& m : f.members)
+    {
+        auto const was = r.losMemberHp.find(m.name);
+        if (was != r.losMemberHp.end() && m.healthPct < was->second)
+            r.losHurtMs[m.name] = 0u;
+        r.losMemberHp[m.name] = m.healthPct;
+    }
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        // A unit on a pet is measured to the bots only (a pet is nowhere in the facts), and a rooted or stunned one stands still
+        // because it cannot move: neither is a shooter.
+        if (!u.guid || !u.hostile || !u.hitsParty || u.victimPet || u.immobile || u.evading || u.fleeing || u.polymorphed ||
+            !u.attackable)
+            continue;
+        // Targeting a bot is not hitting it: the unit reaches a party member (UnitFact::reachesTarget: melee reach, a cast, a recent hit), or its own
+        // victim lost health in the last kLosPullHurtMs (another bot's loss says nothing about this unit).
+        if (!u.reachesTarget)
+        {
+            auto const h = u.victimBot.empty() ? r.losHurtMs.end() : r.losHurtMs.find(u.victimBot);
+            if (h == r.losHurtMs.end() || h->second >= kLosPullHurtMs)
+                continue;
+        }
+        float nearest = f.leadAlive ? ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ) : 1000.0f;
+        for (const MemberFact& m : f.members)
+            nearest = std::min(nearest, ai::PlanDistance(u.x, u.y, u.z, m.x, m.y, m.z));
+        if (nearest <= kLosPullFarYd)
+            continue;
+        LosWatch w;
+        w.x = u.x;
+        w.y = u.y;
+        w.z = u.z;
+        auto const was = r.losWatch.find(u.guid);
+        if (was != r.losWatch.end() &&
+            ai::PlanDistance(u.x, u.y, u.z, was->second.x, was->second.y, was->second.z) <= kLosPullStillMoveYd)
+        {
+            w.x = was->second.x;
+            w.y = was->second.y;
+            w.z = was->second.z;
+            w.stillMs = was->second.stillMs + dt;
+        }
+        stillEnough = stillEnough || w.stillMs >= kLosPullStillMs;
+        next[u.guid] = w;
+        out.push_back(LosShooter{u.guid, u.x, u.y, u.z});
+    }
+    r.losWatch = std::move(next);
+    return out;
+}
+
+// One fight tick of the line-of-sight pull. True only on a tick that sends an order of its own (the move, the tank's attack):
+// every other tick the guard, crowd control and focus rules run as before.
+inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt, std::string& order)
+{
+    if (!f.losPull)
+    {
+        if (r.losPhase != LosPullPhase::Watch || !r.losWatch.empty() || !r.losMemberHp.empty() || r.losPullWanted)
+            EndLosPull(r);
+        return false;
+    }
+    if (r.losStep != r.step)
+    {
+        EndLosPull(r);
+        r.losStep = r.step;
+    }
+    if (s.kind != PlanStepKind::Pull || f.raid.on || InEvent(r) || EventHoldAhead(r) || !f.leadAlive || !f.leadIsTank ||
+        f.dead + 1 >= kWipeDead)
+    {
+        if (r.losPhase == LosPullPhase::Go || r.losPhase == LosPullPhase::Hold)
+            r.losPhase = LosPullPhase::Spent;
+        r.losWatch.clear();
+        r.losPullWanted = false;
+        r.losSightWanted = false;
+        return false;
+    }
+    switch (r.losPhase)
+    {
+        case LosPullPhase::Spent:
+            return false;
+        case LosPullPhase::Watch:
+        {
+            bool still = false;
+            std::vector<LosShooter> const shooters = LosPullShooters(r, f, dt, still);
+            if (!still)
+                return false;
+            // The point is searched around the stand-pull row's own stand when the lead bot fights from it, else around where
+            // the lead bot stands.
+            const PlanStep* const st = StandPullRowStand(r);
+            bool const atStand = st && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) <= ai::kStandPullTankRoamYd;
+            r.losRefX = atStand ? st->x : f.leadX;
+            r.losRefY = atStand ? st->y : f.leadY;
+            r.losRefZ = atStand ? st->z : f.leadZ;
+            r.losShooters = shooters;
+            r.losPhase = LosPullPhase::Search;
+            r.losPullWanted = true;
+            r.losMs = 0;
+            return false;
+        }
+        case LosPullPhase::Search:
+            r.losMs += dt;
+            if (r.losMs >= kLosPullSearchWaitMs)
+            {
+                r.losPullWanted = false;
+                LosPullEnd(r, "line-of-sight pull: the search got no answer, fighting as before");
+            }
+            return false;
+        case LosPullPhase::Go:
+        case LosPullPhase::Hold:
+            break;
+    }
+    // A unit on the tank or a tank in trouble: the fight is the bots' own at once, nothing is held for the sight rule.
+    bool tankLow = false;
+    for (const MemberFact& m : f.members)
+        tankLow = tankLow || (m.tank && m.healthPct < kLosPullTankLowPct);
+    if (f.leadHasAttacker || tankLow)
+    {
+        LosPullEnd(r, f.leadHasAttacker ? std::string("line-of-sight pull: a unit is on the tank, fighting")
+                                        : std::string("line-of-sight pull: the tank is under ") + std::to_string(kLosPullTankLowPct) +
+                " % health, fighting");
+        return false;
+    }
+    // A living healer hit: the fight is the bots' own, nothing is held for the sight rule.
+    for (const UnitFact& u : f.partyAttackers)
+        if (u.victimHealer && u.hitting)
+        {
+            LosPullEnd(r, "line-of-sight pull: a healer is hit, fighting");
+            return false;
+        }
+    r.losMs += dt;
+    if (r.losPhase == LosPullPhase::Go)
+    {
+        float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.losX, r.losY, r.losZ);
+        // At the point only after the move went out (a tank already within the arrival yards of a point still gets it: the move places the
+        // hold), and the hold starts only when the glue says no shooter sees any bot there: the lead bot's own spot is no proof for the
+        // followers, who only follow it.
+        bool const arrived = r.losOrders > 0 && away <= kArriveYd;
+        if (arrived)
+            r.losGatherMs += dt;
+        else
+        {
+            // Off the point (the tank walked away, or not there yet): an earlier answer says nothing about where it stands now, and the
+            // followers' time starts over when it is back.
+            r.losGatherMs = 0;
+            r.losSightKnown = false;
+            r.losSightWanted = false;
+            r.losSightMs = 0;
+            r.losExposed.clear();
+        }
+        if (arrived && r.losSightKnown && r.losExposed.empty())
+        {
+            r.losPhase = LosPullPhase::Hold;
+            r.losMs = 0;
+        }
+        else if (arrived && r.losGatherMs >= kLosPullGatherMs)
+        {
+            LosPullEnd(r, "line-of-sight pull: " + (r.losExposed.empty() ? std::string("the party") : r.losExposed) +
+                              " still in their sight after " + std::to_string(kLosPullGatherMs / 1000) + " s at the point, fighting");
+            return false;
+        }
+        else if (!arrived && r.losMs >= kLosPullGoMs)
+        {
+            LosPullEnd(r, "line-of-sight pull: the point was not reached in " + std::to_string(kLosPullGoMs / 1000) + " s, fighting");
+            return false;
+        }
+        else
+        {
+            // Only the tick that sends the move is held: the guard, crowd control and focus rules run on the others.
+            if (r.losOrders == 0 || (r.losOrders < 2 && r.losMs >= kLosPullResendMs && !arrived))
+            {
+                ++r.losOrders;
+                order = MoveOrder(r.losX, r.losY, r.losZ, false);
+                r.losOrder = order;
+                r.note = "line-of-sight pull: the party steps out of sight of " + std::to_string(r.losShooters.size()) +
+                    " ranged unit(s) at " + Num(r.losX) + " " + Num(r.losY) + " " + Num(r.losZ) + " (" + Num(away) + " yd)";
+                return true;
+            }
+            if (arrived)
+            {
+                // Ask whether every bot is out of their sight now (once a second; the followers are still coming).
+                r.losSightMs += dt;
+                if (!r.losSightWanted && (!r.losSightKnown || r.losSightMs >= kLosPullSightEveryMs))
+                    r.losSightWanted = true;
+            }
+            return false;
+        }
+    }
+    // Hold: until a shooter closes in or the time is up (a unit on the tank and a hit healer ended it above).
+    const UnitFact* closest = nullptr;
+    float closestYd = 0.0f;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (!u.guid || !u.hostile || !u.attackable)
+            continue;
+        bool const shooter = std::any_of(r.losShooters.begin(), r.losShooters.end(),
+            [&](const LosShooter& h) { return h.guid == u.guid; });
+        float const yd = ai::PlanDistance(u.x, u.y, u.z, f.leadX, f.leadY, f.leadZ);
+        if (shooter && yd <= kLosPullCloseYd && (!closest || yd < closestYd))
+        {
+            closest = &u;
+            closestYd = yd;
+        }
+    }
+    if (closest || r.losMs >= kLosPullHoldMs)
+    {
+        if (closest)
+        {
+            order = "attack " + std::to_string(closest->guid);
+            LosPullEnd(r, "line-of-sight pull: " + std::to_string(closest->entry) + " came in (" + Num(closestYd) +
+                " yd), the tank takes it");
+        }
+        else
+            LosPullEnd(r, "line-of-sight pull: held " + std::to_string(kLosPullHoldMs / 1000) + " s, fighting");
+        return !order.empty();
+    }
+    return false;
 }
 
 // Whether every bot of the party died within kWipeWindowMs (Run::diedAtMs), each death after the last counted wipe, with
@@ -34648,6 +35175,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         // Two dead in a fight being lost: the living pull back to the last stand once (RetreatTick, key off by default).
         if (RetreatTick(r, f, *s, dt, order))
+            return order;
+        if (LosPullTick(r, f, *s, dt, order))
             return order;
         r.note = autoRegroup ? std::to_string(f.dead) + " dead: fighting on, a regroup follows"
                : r.wipeStopDue
