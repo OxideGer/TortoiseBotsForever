@@ -605,6 +605,13 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
         Entry& entry = itr->second;
         if (entry.listing)
         {
+            // A re-post carries the new listing: the pending fill keeps its timer but follows the newest dungeon and its
+            // floor, so a switch to a lower-level dungeon cannot leave the old floor in place (#1079).
+            entry.dungeon = activity;
+            entry.dungeonName = dungeonName;
+            entry.xpMobLevel = xpMobLevel;
+            entry.role = role;
+            entry.size = 5;
             result.code = "already-listed";
             result.detail = "that listing already has a fill timer";
             return result;

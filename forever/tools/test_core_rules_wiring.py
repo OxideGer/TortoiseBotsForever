@@ -80,6 +80,9 @@ class Wiring(unittest.TestCase):
         self.assertIn("std::min(xpMobLevel", hook_body)
         self.assertIn("activity->size, xpMobLevel", hook_body)
         self.assertIn("lfg::CarryXpBlockOn()", hooks)
+        start = fill.index("ListingFill StartListingFill")
+        repost = fill[fill.index("if (entry.listing)", start):fill.index("already-listed", start)]
+        self.assertIn("entry.xpMobLevel = xpMobLevel", repost)
 
     def test_player_led_start_appends_the_warning(self):
         cmd = strip_comments(read(RUNCMD))
