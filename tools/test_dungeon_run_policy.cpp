@@ -6573,6 +6573,101 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         CHECK(r.state == State::Paused && r.step == 0);
     }
 
+    // Mutation gap (tbf-1064): the flag check inside LootQuestOnlyAllAnswered is load-bearing, not just the callers'. The same
+    // state (every bot confirmed quest-only) on a row WITHOUT the flag must not count as done; with the flag it does. The refusal
+    // path never reaches the helper on an unflagged row (it pauses at the first answer), so the predicate is checked directly.
+    {
+        PlanStep unflagged = Step(PlanStepKind::Loot, 1, 2, 3);
+        unflagged.entry = 128403;
+        DungeonPlan p;
+        p.steps = {unflagged, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&p);
+        r.lootQuestOnly = true;
+        r.lootTried = {"Tanky", "Healy"};
+        r.lootQuestRefused = {"Tanky", "Healy"};
+        CHECK(!LootQuestOnlyAllAnswered(r, unflagged));
+        PlanStep flagged = unflagged;
+        flagged.flags = ai::kPlanFlagQuestOnlyOk;
+        CHECK(LootQuestOnlyAllAnswered(r, flagged));
+        // ... and the row itself pauses on the first quest-only answer instead of asking the next bot.
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && !LootQuestOnlyAllAnswered(r, unflagged));
+    }
+
+    // tbf-1064 decision 2: a bot whose bags are full cannot take the items either, so on a quest-only row it is skipped like a
+    // quest-only answer (the next bot is asked) and the step is still done only when one bot answered quest-only; the note names
+    // the full-bag bot.
+    char const* bagsFull = "failed: Nothing in it for this bot: its bags are full (refused: bags-full).";
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)}; // two bots: Tanky's bag is full, Healy has room
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = bagsFull;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.lootBagsFull == std::vector<std::string>{"Tanky"});
+        f.taskReply = 0;
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "loot ") == 0 && order.find(" Healy") != std::string::npos && r.step == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("counted as looted") != std::string::npos);
+        CHECK(r.note.find("Tanky's bags were full: not looted by it") != std::string::npos);
+    }
+    // The order itself refused bags-full (OrderRefused path) is handed to the next bot the same way.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        std::string const first = Tick(r, f);
+        CHECK(first.compare(0, 5, "loot ") == 0 && first.find(" Tanky") != std::string::npos);
+        OrderRefused(r, first, bagsFull);
+        CHECK(r.state == State::Running && r.step == 0);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+    }
+    // Every bot bags-full and none answered quest-only: the step pauses (no "nothing for us"), naming the full bags.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        for (int i = 0; i < 3; ++i)
+        {
+            f.taskReply = 0;
+            CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+            f.taskReply = 2;
+            f.taskText = bagsFull;
+            Tick(r, f);
+        }
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("bags are full") != std::string::npos);
+        CHECK(r.note.find("counted as looted") == std::string::npos);
+    }
+    // A row WITHOUT the flag pauses on bags-full exactly as before (no bot is asked after it).
+    {
+        PlanStep mixed = Step(PlanStepKind::Loot, 1, 2, 3);
+        mixed.entry = 128403;
+        DungeonPlan unflagged;
+        unflagged.steps = {mixed, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&unflagged);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = bagsFull;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && r.lootTried.size() == 1 && r.lootBagsFull.empty());
+    }
+
     // The match is the stable code, not the sentence.
     CHECK(LootQuestOnlyText("x (refused: not-for-quest)") && LootQuestOnlyText("x (refused: no-quest-items)"));
     CHECK(!LootQuestOnlyText("Nothing in it for this bot: the contents are quest-only") && !LootQuestOnlyText("(refused: in-use)"));
@@ -11006,6 +11101,35 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         OrderRefused(r, order, "not-allowed: Weegli is not on AiPlayerbot.BotGossipNpcs.");
         CHECK(r.state == State::Paused);
     }
+
+    // tbf-1064 decision 1: the clock holds while the lead walks to the point (an approach walk, the walk back after a wipe). 120 s
+    // of walking in, still more than kGossipWalkYd out, spends none of the timeout; the same 60 s within reach does.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody); // the clock starts here, within reach of the point at x=10
+        f.leadX = 170.0f;               // the lead walked away / came back from far off
+        for (int i = 0; i < 120; ++i)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f; // the walk gains ground every tick (no stall): 170 -> 50 yd, still > 30 yd from the point
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.gossipNoNpcMs == 0); // not one second of the walk counted
+        f.leadX = 10.0f; // at the point: the walk is over and the clock runs again
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60); // exactly the row's 60 s, none spent on the walk
+        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+    }
 }
 
 // use_on: Zul'Farrak's gong 141832, rung with the Mallet of Zul'Farrak 9240.
@@ -11101,35 +11225,6 @@ static void TestUseOnNoResendOnceTheActStarted()
     DungeonPlan withBoss;
     withBoss.steps = {GongRow(), boss};
     Run s = Start(&withBoss);
-
-    // tbf-1064 decision 1: the clock holds while the lead walks to the point (an approach walk, the walk back after a wipe). 120 s
-    // of walking in, still more than kGossipWalkYd out, spends none of the timeout; the same 60 s within reach does.
-    {
-        Run r = Start(&plan);
-        Facts f = Party(0);
-        std::string const order = Tick(r, f);
-        CHECK(order == "gossip 7607 Tanky 1");
-        OrderRefused(r, order, nobody); // the clock starts here, within reach of the point at x=10
-        f.leadX = 170.0f;               // the lead walked away / came back from far off
-        for (int i = 0; i < 120; ++i)
-        {
-            f.taskReply = 0;
-            f.leadX -= 1.0f; // the walk gains ground every tick (no stall): 170 -> 50 yd, still > 30 yd from the point
-            Tick(r, f);
-        }
-        CHECK(r.state == State::Running && r.step == 0);
-        CHECK(r.gossipNoNpcMs == 0); // not one second of the walk counted
-        f.leadX = 10.0f; // at the point: the walk is over and the clock runs again
-        unsigned ticks = 0;
-        while (r.state == State::Running && ticks < 200)
-        {
-            f.taskReply = 0;
-            Tick(r, f);
-            ++ticks;
-        }
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60); // exactly the row's 60 s, none spent on the walk
-        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
-    }
     Facts g = Party(1650.9f);
     g.carrierHasItem = true;
     CHECK(!Tick(s, g).empty());

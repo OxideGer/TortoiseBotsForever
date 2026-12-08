@@ -3494,6 +3494,10 @@ struct Run
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
     bool lootQuestOnly = false;         // the refusal was a chest of quest items only (#1008): the next bot is asked, done when none is left
     std::vector<std::string> lootQuestRefused; // the bots that answered quest-only (each confirmed, none assumed)
+    // #1064: the bots that answered bags-full on a quest-only chest (no item): the bag has no room, so the bot cannot take the
+    // items either; the next bot is asked like a quest-only answer and the step is still done only on a quest-only answer.
+    // Cleared with lootQuestRefused (ResetStep).
+    std::vector<std::string> lootBagsFull;
     // gossip with ai::kPlanFlagWaitForNpc (#1008): the wait for an NPC the by-entry search did not find. gossipNoNpcSince: the clock runs
     // (real elapsed ms, ticked by GossipStep) from the first such refusal of the step until it ends; gossipNoNpcMs: that clock, which
     // holds while the lead bot is farther than kGossipWalkYd from the step's point (#1064: an approach walk spends no timeout);
@@ -5413,6 +5417,7 @@ inline void ResetStep(Run& r)
     r.lootRights = false;
     r.lootQuestOnly = false;
     r.lootQuestRefused.clear();
+    r.lootBagsFull.clear();
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -10003,23 +10008,46 @@ inline bool LootQuestOnlyRefusal(const PlanStep& s, const std::string& text)
     return s.kind == PlanStepKind::Loot && (s.flags & ai::kPlanFlagQuestOnlyOk) && !s.item && LootQuestOnlyText(text);
 }
 
+// #1064: the loot code's own full-bag refusal (LootRefusalText's "its bags are full", code "(refused: bags-full)"). On a row the
+// plan marks quest-only (no item) the bot cannot take the items for a reason that says nothing about the chest, so it is asked
+// next like a quest-only answer; a step is still done only when one bot answered quest-only. Matched on the stable code.
+constexpr const char* kLootBagsFullCode = "(refused: bags-full)";
+inline bool LootBagsFullText(const std::string& text)
+{
+    return text.find(kLootBagsFullCode) != std::string::npos;
+}
+
+inline bool LootBagsFullRefusal(const PlanStep& s, const std::string& text)
+{
+    return s.kind == PlanStepKind::Loot && (s.flags & ai::kPlanFlagQuestOnlyOk) && !s.item && LootBagsFullText(text);
+}
+
 // A quest-only answer is one bot's. LootRefused asks the next living bot (NextLootBot, lootTried); the step is done, with a
-// note, only when every one of them has answered quest-only and the step names no item (a step that needs an item pauses
-// naming it as before, after every bot was asked).
+// note, only when every one of them has answered quest-only or bags-full (#1064: a full bag says nothing about the chest) and at
+// least one answered quest-only, and the step names no item (a step that needs an item pauses naming it as before, after every
+// bot was asked). Every bot bags-full is no proof either: it pauses as a plain refusal.
 inline bool LootQuestOnlyAllAnswered(const Run& r, const PlanStep& s)
 {
     if (s.kind != PlanStepKind::Loot || s.item || !(s.flags & ai::kPlanFlagQuestOnlyOk) || !r.lootQuestOnly || r.lootTried.empty())
         return false;
-    for (const std::string& name : r.lootTried) // every bot asked gave a confirmed quest-only answer (none was cut by a fight)
-        if (std::find(r.lootQuestRefused.begin(), r.lootQuestRefused.end(), name) == r.lootQuestRefused.end())
+    bool anyQuestOnly = false;
+    for (const std::string& name : r.lootTried) // every bot asked gave a confirmed answer (none was cut by a fight)
+    {
+        bool const questOnly = std::find(r.lootQuestRefused.begin(), r.lootQuestRefused.end(), name) != r.lootQuestRefused.end();
+        if (!questOnly && std::find(r.lootBagsFull.begin(), r.lootBagsFull.end(), name) == r.lootBagsFull.end())
             return false;
-    return true;
+        anyQuestOnly = anyQuestOnly || questOnly;
+    }
+    return anyQuestOnly;
 }
 
 inline std::string LootQuestOnlyNote(const Run& r, const PlanStep& s)
 {
-    return "loot " + std::to_string(s.entry) + ": nothing in it for the party (the contents are quest-only and none of the " +
+    std::string note = "loot " + std::to_string(s.entry) + ": nothing in it for the party (the contents are quest-only and none of the " +
         std::to_string(r.lootTried.size()) + " bot(s) asked needs them): counted as looted";
+    for (const std::string& name : r.lootBagsFull)
+        note += "; " + name + "'s bags were full: not looted by it";
+    return note;
 }
 
 inline bool LootCutByFightText(const std::string& text)
@@ -10052,15 +10080,22 @@ inline std::string LootAlreadyOpenNote(const Run& r, const PlanStep& s)
 // A loot order was refused or failed: the step does not pause yet. The next
 // tick (TaskStep, with the facts) counts it done if a party bot carries the
 // item, tries the bot whose turn it is or another one for a refusal on the
-// loot rules, and pauses only when none is left.
-inline void LootRefused(Run& r, const std::string& text)
+// loot rules, and pauses only when none is left. A full-bag answer on a
+// quest-only row (#1064) is asked next too, recorded apart: it is no proof of
+// the chest.
+inline void LootRefused(Run& r, const PlanStep& s, const std::string& text)
 {
     r.lootRefusal = text;
     r.lootRights = text.find(kLootRightsText) != std::string::npos;
-    r.lootQuestOnly = LootQuestOnlyText(text);
-    if (r.lootQuestOnly && !r.lootTried.empty() &&
-        std::find(r.lootQuestRefused.begin(), r.lootQuestRefused.end(), r.lootTried.back()) == r.lootQuestRefused.end())
-        r.lootQuestRefused.push_back(r.lootTried.back()); // the bot this answer came from (the last one asked)
+    bool const bagsFull = LootBagsFullRefusal(s, text);
+    r.lootQuestOnly = LootQuestOnlyText(text) || bagsFull;
+    if (r.lootQuestOnly && !r.lootTried.empty())
+    {
+        std::string const& who = r.lootTried.back(); // the bot this answer came from (the last one asked)
+        std::vector<std::string>& answered = bagsFull ? r.lootBagsFull : r.lootQuestRefused;
+        if (std::find(answered.begin(), answered.end(), who) == answered.end())
+            answered.push_back(who);
+    }
     r.orderSent = false;
     EnterPhase(r, Phase::Begin);
     r.note = text + ": looking for another bot to take it";
@@ -11599,9 +11634,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     }
     if (s && (s->kind == PlanStepKind::Loot || s->kind == PlanStepKind::UseItem) && s->item)
         r.pendingMissing = s->item;
-    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 && (LootRefusalOpen(answer) || LootQuestOnlyRefusal(*s, answer)))
+    if (s && s->kind == PlanStepKind::Loot && order.compare(0, 5, "loot ") == 0 &&
+        (LootRefusalOpen(answer) || LootQuestOnlyRefusal(*s, answer) || LootBagsFullRefusal(*s, answer)))
     {
-        LootRefused(r, "cmd " + order + " refused: " + answer);
+        LootRefused(r, *s, "cmd " + order + " refused: " + answer);
         return;
     }
     if (s && s->kind == PlanStepKind::Gossip && order.compare(0, 7, "gossip ") == 0)
@@ -24644,9 +24680,10 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         }
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
-        if (s.kind == PlanStepKind::Loot && (LootRefusalOpen(f.taskText) || LootQuestOnlyRefusal(s, f.taskText)))
+        if (s.kind == PlanStepKind::Loot &&
+            (LootRefusalOpen(f.taskText) || LootQuestOnlyRefusal(s, f.taskText) || LootBagsFullRefusal(s, f.taskText)))
         {
-            LootRefused(r, kind + " failed: " + f.taskText);
+            LootRefused(r, s, kind + " failed: " + f.taskText);
             return;
         }
         if (s.kind == PlanStepKind::Loot && LootCutByFightText(f.taskText))
