@@ -24534,6 +24534,52 @@ static void TestIslandLeavesDirectStepsAlone()
 }
 
 
+// #1139: a direct step's own order refused for no line of sight walks the lead
+// bot back to the leg's last plain move point, never across another direct
+// step, once a step; a second refusal of that step (a resume included) and a
+// leg with no plain move point before it pause with today's text.
+static void TestDirectLosWalksBackOnce()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run r = Start(&plan, 2);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Running);
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+    CHECK(r.directLosRetryStep == 2);
+    CHECK(r.note.find("the point of step 2") != std::string::npos);
+    // A resume of the same step keeps the latch: the same refusal pauses.
+    r.walkBack = false;
+    ResetStep(r);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no-los") != std::string::npos);
+    // No plain move point in the step's leg before it: the pause, as today.
+    DungeonPlan other;
+    other.steps = {withLeg(Step(PlanStepKind::Move, 10), 4), withLeg(Step(PlanStepKind::Move, 20), 4),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run o = Start(&other, 2);
+    OrderRefused(o, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(o.state == State::Paused);
+    // Another direct step on the way back is a hole: never walked back across.
+    DungeonPlan hole;
+    hole.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::MoveDirect, 15), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+    Run h = Start(&hole, 2);
+    OrderRefused(h, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(h.state == State::Paused);
+    // A refusal that is not no-los is the pause as today, with no latch.
+    Run n = Start(&plan, 2);
+    OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
+    CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
+}
+
 // Codex/Opus on 269503e0: one partial path toward one point does not prove an
 // island (an unreachable ledge, a closed door, a point off the mesh). From the
 // main mesh with no second sign, the walk back and the approach hop do what
@@ -64155,6 +64201,7 @@ int main()
     TestEscapeWaitIsNotATry();
     TestEscapeSegmentCheck();
     TestIslandLeavesDirectStepsAlone();
+    TestDirectLosWalksBackOnce();
     TestSingleIslandReadingChangesNothing();
     TestSecondReadingConfirmsTheIsland();
     TestWalkBackNoSpotPassesThePoint();

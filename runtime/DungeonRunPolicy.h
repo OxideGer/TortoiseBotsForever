@@ -4325,6 +4325,9 @@ struct Run
     bool routeCheck = false;
     float routeSpotX = 0.0f, routeSpotY = 0.0f, routeSpotZ = 0.0f;
     std::uint32_t walkBackRefusals = 0; // passing refusals of that point
+    // The step whose own direct step a no-los refusal already walked back for (DirectLosWalkBack): once a step, a
+    // resume does not give it back (ResetStep leaves it; Start's fresh Run clears it).
+    std::size_t directLosRetryStep = static_cast<std::size_t>(-1);
     // The island escape (IslandEscape): the living lead bot's last spot a
     // navmesh path left (Facts::leadPathGood; run-wide) and whether this tick's
     // read was such a path, the straight hops off the island sent this step, the
@@ -11369,6 +11372,58 @@ inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::stri
     return true;
 }
 
+// The last plain `move` point before the current step in its own leg: where a
+// direct step refused for no line of sight walks the lead bot back to, from
+// where the plan's row was meant to be taken. The scan starts at the step
+// before the current one, within the leg, and a direct step (a navmesh hole)
+// met on the way ends it: never walked back across another hole. -1: none.
+inline std::size_t DirectLosLaunchPoint(const Run& r)
+{
+    if (!r.plan || r.step == 0 || r.step > r.plan->steps.size() || r.startStep >= r.step)
+        return static_cast<std::size_t>(-1);
+    std::uint8_t const leg = r.plan->steps[r.step].leg;
+    for (std::size_t i = r.step; i-- > r.startStep;)
+    {
+        const PlanStep& p = r.plan->steps[i];
+        if (p.kind == PlanStepKind::MoveDirect)
+            return static_cast<std::size_t>(-1);
+        if (p.kind == PlanStepKind::Move && p.leg == leg && IsRunMovePoint(r, i))
+            return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// The current direct step's own order refused for no line of sight, with no
+// walk back on and a plain move point before it in its leg: the lead bot walks
+// back there (the way the row was meant to be taken), then the direct step goes
+// out again on its own. Once a step (Run::directLosRetryStep: a resume keeps
+// the latch): a second refusal, a walk back already on or no such point is the
+// generic pause as before. True when the walk back was started.
+inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::string& answer)
+{
+    const PlanStep* s = Current(r);
+    if (!r.plan || r.state != State::Running || r.walkBack || !s || s->kind != PlanStepKind::MoveDirect)
+        return false;
+    if (order != MoveOrder(s->x, s->y, s->z, true) || answer.compare(0, 6, "no-los") != 0 ||
+        r.directLosRetryStep == r.step)
+        return false;
+    std::size_t const idx = DirectLosLaunchPoint(r);
+    if (idx == static_cast<std::size_t>(-1))
+        return false;
+    r.directLosRetryStep = r.step;
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = idx;
+    r.walkBackDirect = false;
+    r.walkBackRestarted = false;
+    r.walkBackRefusals = 0;
+    r.approachHops = 0;
+    r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
+    EnterPhase(r, Phase::Begin);
+    r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + answer + "): walking the lead bot back to the point of step " +
+        std::to_string(idx + 1) + ", then the direct step once more";
+    return true;
+}
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -11969,6 +12024,11 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
 
     // The far swim walk refused (the too-far legs spent or none cut): the approach's way out, not the pause.
     if (SwimFarWalkRefused(r, order, answer, facts))
+        return;
+
+    // The step's own direct order refused for no line of sight: walk the lead bot back to its leg's last plain
+    // move point, once, then the direct step goes out again (DirectLosWalkBack).
+    if (DirectLosWalkBack(r, order, answer))
         return;
 
     if (r.walkBack && r.plan && r.walkBackIdx < r.step)
