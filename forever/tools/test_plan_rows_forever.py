@@ -1094,6 +1094,80 @@ def test_zulfarrak_stairs_event():
     return problems
 
 
+ZF_WEEGLI_WAIT = os.path.join(ROOT, 'sql', 'world', '2026_12_09_00_tortoisebots_plan_zulfarrak_weegli_wait.sql')
+ZF_WAIT_FOR_NPC = 4194304        # ai::kPlanFlagWaitForNpc (ai/playerbot/DungeonPlanPolicy.h)
+
+
+def test_zulfarrak_weegli_wait():
+    """TBF #1008 (zf-13 step 263): Weegli Blastfuse (7607) walks to the gossip row's point only when the pyramid phase reads 8,
+    the same second the run's order searched 40 yd around the bot. The gossip row carries kPlanFlagWaitForNpc and a timeout that
+    outlasts his walk (28 yd at a walk is about 12 s; 90 s is the margin), and the migration changes that one row only."""
+    problems = []
+    if not os.path.exists(ZF_WEEGLI_WAIT):
+        return [f'{os.path.basename(ZF_WEEGLI_WAIT)} is missing']
+    text = open(ZF_WEEGLI_WAIT, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the Weegli migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != {(15, 2)}:
+        problems.append(f'the Weegli migration writes rows {sorted(touched)}, not leg 15 seq 2')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the Weegli migration is not idempotent')
+    row = rows[(15, 2)]
+    if row['kind'] != 'gossip' or int(row['entry']) != 7607:
+        problems.append(f'leg 15 seq 2 is no longer Weegli\'s gossip (kind {row["kind"]}, entry {row["entry"]})')
+    if not int(row['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('Weegli\'s gossip row does not carry the wait-for-npc flag 4194304: a no-npc answer in the second the event ends pauses the run')
+    if int(row['timeout_s']) < 60:
+        problems.append(f'Weegli\'s gossip waits only {row["timeout_s"]} s for him (under 60)')
+    if int(before[(15, 2)]['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('the plan file already carried the flag: the migration changes nothing')
+    for m in re.finditer(r"`comment` = '((?:[^']|'')*)'", text):
+        if len(m.group(1).replace("''", "'")) > 255:
+            problems.append('a comment of the Weegli migration is over 255 characters')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagWaitForNpc = {ZF_WAIT_FOR_NPC};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagWaitForNpc = 4194304')
+    return problems
+
+
+ZF_QUEST_ONLY_CHESTS = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_quest_only_chests.sql')
+ZF_QUEST_ONLY_OK = 8388608       # ai::kPlanFlagQuestOnlyOk (ai/playerbot/DungeonPlanPolicy.h)
+ZF_GONE_IS_DONE = 256
+
+
+def test_zulfarrak_quest_only_chests():
+    """TBF #1008 round 5: the run acts on a quest-only refusal only for a row the plan attests. Every chest step of leg 11 (entry 128403)
+    carries the flag next to flag 256 and no item, no other loot row carries it, and the migration writes those 31 rows only."""
+    problems = []
+    if not os.path.exists(ZF_QUEST_ONLY_CHESTS):
+        return [f'{os.path.basename(ZF_QUEST_ONLY_CHESTS)} is missing']
+    text = open(ZF_QUEST_ONLY_CHESTS, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the quest-only migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the quest-only migration is not idempotent')
+    chests = {k for k, v in before.items() if v['kind'] == 'loot' and int(v['entry']) == 128403}
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != chests or len(chests) != 31:
+        problems.append(f'the quest-only migration writes {len(touched)} rows, the plan has {len(chests)} chest steps (31 expected)')
+    for key, row in rows.items():
+        flagged = bool(int(row['flags']) & ZF_QUEST_ONLY_OK)
+        if key in chests:
+            if not flagged or not int(row['flags']) & ZF_GONE_IS_DONE or int(row['item']) != 0:
+                problems.append(f'chest step leg {key[0]} seq {key[1]} lacks flag 8388608 with 256, or names an item (flags {row["flags"]}, item {row["item"]})')
+        elif flagged:
+            problems.append(f'leg {key[0]} seq {key[1]} carries the quest-only flag but is no chest step of entry 128403')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagQuestOnlyOk = {ZF_QUEST_ONLY_OK};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagQuestOnlyOk = 8388608')
+    return problems
+
+
 def sql_row_strings(row):
     """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
     (numbers, NULL, expressions)."""
@@ -2317,6 +2391,16 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_weegli_wait()
+    print('zulfarrak weegli wait:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_quest_only_chests()
+    print('zulfarrak quest-only chests:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
