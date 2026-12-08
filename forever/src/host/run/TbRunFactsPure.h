@@ -89,6 +89,7 @@ struct Config
     std::uint32_t routeReturnFightCeilingSec = 120;
     bool walkBackAfterWonFight = false;
     bool retreatAt2Dead = false;
+    bool losPull = false;
     float packClearMarginYd = 0.0f;
     std::uint32_t packClearRepulls = 0;
     std::uint32_t nearWipeStop = 0;
@@ -143,6 +144,7 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.routeReturnFightCeilingMs = c.routeReturnFightCeilingSec * 1000u;
     f.walkBackAfterWonFight = c.walkBackAfterWonFight;
     f.retreatAt2Dead = c.retreatAt2Dead;
+    f.losPull = c.losPull;
     f.packClearMarginYd = c.packClearMarginYd;
     f.packClearRepulls = c.packClearRepulls;
     f.linkedDeath = c.linkedDeath;
@@ -1517,6 +1519,9 @@ struct EngagedObs
     std::uint32_t health = 0, maxHealth = 0;
     bool partyHits = false;         // a party bot or pet has it as its victim
     bool hitsParty = false;         // its victim is a party bot or pet
+    bool victimPet = false;         // ... and that victim is a pet (UnitFact::victimPet)
+    std::string victimBot;          // ... and that victim is a bot: its name (UnitFact::victimBot)
+    bool immobile = false;          // rooted or stunned (UnitFact::immobile)
     bool reachesTarget = false;     // it is within melee reach of that victim, or casts a spell at a party bot or pet (UnitFact::reachesTarget)
     bool caster = false;
     bool creature = false;          // a creature (not a player)
@@ -1546,6 +1551,9 @@ inline UnitFact EngagedFact(EngagedObs const& e)
     u.maxHealth = e.maxHealth;
     u.partyHits = e.partyHits;
     u.hitsParty = e.hitsParty;
+    u.victimPet = e.victimPet;
+    u.victimBot = e.victimBot;
+    u.immobile = e.immobile;
     u.reachesTarget = e.reachesTarget;
     u.caster = e.caster;
     u.creatureType = e.creatureType;

@@ -274,6 +274,7 @@ struct Facts
   standDiscipline: bool
   walkBackAfterWonFight: bool
   retreatAt2Dead: bool
+  losPull: bool
   leadShotYd: float
   shotStandGuid: std::uint64_t
   shotStandKnown: bool
@@ -353,6 +354,16 @@ struct LeadAttackerFact
   held: bool
   normalRank: bool
   respawnSec: std::uint32_t
+struct LosShooter
+  guid: std::uint64_t
+  x: float
+  y: float
+  z: float
+struct LosWatch
+  x: float
+  y: float
+  z: float
+  stillMs: std::uint32_t
 struct MemberFact
   name: std::string
   yd: float
@@ -1060,6 +1071,33 @@ struct Run
   retreatMs: std::uint32_t
   retreatOrders: std::uint32_t
   retreatDone: bool
+  losPhase: LosPullPhase
+  losStep: std::size_t
+  losWatch: std::unordered_map<std::uint64_t, LosWatch>
+  losMemberHp: std::unordered_map<std::string, std::uint32_t>
+  losSightWanted: bool
+  losSightKnown: bool
+  losSightMs: std::uint32_t
+  losGatherMs: std::uint32_t
+  losExposed: std::string
+  losRejects: std::string
+  losHurtMs: std::unordered_map<std::string, std::uint32_t>
+  losPullWanted: bool
+  losShooters: std::vector<LosShooter>
+  losRefX: float
+  losRefY: float
+  losRefZ: float
+  losX: float
+  losY: float
+  losZ: float
+  losMoveSet: bool
+  losMoveStep: std::size_t
+  losMoveX: float
+  losMoveY: float
+  losMoveZ: float
+  losMs: std::uint32_t
+  losOrders: std::uint32_t
+  losOrder: std::string
   restLight: bool
   fightForwardDue: bool
   fightForwardWanted: std::size_t
@@ -1534,7 +1572,9 @@ struct UnitFact
   victimTank: bool
   victimName: std::string
   hitting: bool
+  victimBot: std::string
   victimPet: bool
+  immobile: bool
   castingAtRange: bool
   campIdle: std::uint32_t
   distSpot: float
@@ -1665,6 +1705,7 @@ struct PartialRouteStall
   stalled: std::uint32_t
 enum CcFamily: None=0,Polymorph=1,Shackle=2,Banish=3,Sap=4,Hibernate=5,FreezingTrap=6,Seduction=7,Repentance=8,Fear=9,ScareBeast=10
 enum LootFfa: Idle=0,Ordered=1,Looting=2,Restoring=3
+enum LosPullPhase: Watch=0,Search=1,Go=2,Hold=3,Spent=4
 enum MemberFact::OffMapBlock: Busy=0,OpenWorld=1
 enum OwnUnitState: Unknown=0,Alive=1,Dead=2,Gone=3
 enum Phase: Begin=0,Gather=1,Walk=2,AwaitPull=3,AwaitTask=4,Rest=5,Wait=6,Hold=7

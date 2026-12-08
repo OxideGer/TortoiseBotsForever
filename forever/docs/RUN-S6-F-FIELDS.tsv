@@ -241,6 +241,7 @@ standClearance	1988	A	forced	2	forced off whatever the conf says: the readers of
 standDiscipline	1993	A	forced	4	forced off whatever the conf says: the readers of these features (aggro estimate, firing stand, totems, nests, straggler pull) are not ported
 walkBackAfterWonFight	1999	A	config	2	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
 retreatAt2Dead	2002	A	config	1	PlayerbotAIConfig (aiplayerbot.conf keys DungeonRun*), copied once per read
+losPull	2562	A	config	1	PlayerbotAIConfig DungeonRunLosPull (default 0), copied once per read
 leadShotYd	2007	A	filled	10	PullStrategy::GetRangedOpeningRange of the lead bot, on an authored stand-pull step only (fx::LeadShotYd, #942); 0 elsewhere and under 20 yd
 shotStandGuid	2013	no	filled	1	no firing-stand reader: a stand request reads as none found (fx::AnswerShotStandUnread, #942)
 shotStandKnown	2014	no	skipped	5	not read by an RFC run (firing stand, shot, stand-pull): the Facts() default stands
