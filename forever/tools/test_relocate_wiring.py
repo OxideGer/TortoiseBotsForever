@@ -37,6 +37,11 @@ class RescueDestinations(unittest.TestCase):
         self.assertIn("IsolatedRescuePoint(bot->m_homebind)", body)
         self.assertIn("ChooseRescueDestination", body)
 
+    def test_a_cold_tile_is_read_twice(self):
+        # The first terrain answer for a cold tile is the grid one; the filter must judge the loaded answer.
+        helper = region(HOST, "bool IsolatedRescuePoint(", "// The validated rescue point filter")
+        self.assertGreaterEqual(helper.count("GetArea()"), 2)
+
     def test_farm_order_bounds_both_destinations(self):
         body = region(HOST, "bool MoveToStart(", "// A bot working a farm order")
         self.assertIn("sameMapOnly", body)

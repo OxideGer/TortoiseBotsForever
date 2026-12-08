@@ -114,7 +114,11 @@ void DropTravelTarget(PlayerbotAI* ai)
 // answering.
 bool IsolatedRescuePoint(WorldLocation const& loc)
 {
-    AreaTableEntry const* const area = WorldPosition(loc).GetArea();
+    // The first answer for a cold tile comes from the grid alone, before its world models are loaded: ask again and
+    // judge the point by the area a player standing there gets, the same cold/loaded read the level-zone index makes.
+    WorldPosition const pos(loc);
+    pos.GetArea();
+    AreaTableEntry const* const area = pos.GetArea();
     if (!area)
         return false;   // no terrain answer: not evidence of a listed zone
     uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
