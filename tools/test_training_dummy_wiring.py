@@ -1,0 +1,46 @@
+"""Issue #1072: the attackers value asks TrainingDummyPolicy for dummies, and the Turtle id list is gone.
+
+(a) IgnoreTarget passes over a dummy through the policy, and the bot's explicit attack target is what lets an order through.
+(b) The old #define id list (cmangos 190013-190015 and Turtle 50514-50516) is not in the glue any more.
+(c) The glue's immobile test feeds the policy (default movement, root, the dummy script), and the pure header lists Forever's entries.
+"""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+GLUE = (ROOT / "ai/playerbot/strategy/values/AttackersValue.cpp").read_text()
+POLICY = (ROOT / "ai/playerbot/policy/combat/TrainingDummyPolicy.h").read_text()
+
+
+def body(text, start, end):
+    i = text.index(start)
+    return text[i:text.index(end, i + len(start))]
+
+
+class TrainingDummyWiringTest(unittest.TestCase):
+    def test_ignore_target_uses_the_policy_with_the_explicit_order(self):
+        ignore = body(GLUE, "bool AttackersValue::IgnoreTarget(", "std::string AttackersValue::Format()")
+        self.assertIn("IgnoreTrainingDummy(IsTrainingDummyUnit(target), orderedTarget)", ignore)
+        self.assertIn('GetValue<ObjectGuid>("explicit attack target")->Get() == target->GetGUID()', ignore)
+        self.assertNotIn("DUMMY_ATTACK_NUMBER", ignore)
+
+    def test_old_id_list_is_gone(self):
+        for token in ("HEROIC_TRAINING_DUMMY", "APPRENTICE_TRAINING_DUMMY", "EXPERT_TRAINING_DUMMY", "TRAINING_DUMMY_NPC_ENTRY",
+                      "THERAMORE_COMBAT_DUMMY", "NAXXRAMAS_COMBAT_DUMMY", "50514", "190013"):
+            self.assertNotIn(token, GLUE)
+
+    def test_unit_helper_feeds_the_policy_immobile_facts(self):
+        helper = body(GLUE, "bool AttackersValue::IsTrainingDummyUnit(", "bool AttackersValue::IgnoreTarget(")
+        for token in ("IDLE_MOTION_TYPE", "UNIT_STATE_ROOT", "npc_training_dummy", "IsTrainingDummy("):
+            self.assertIn(token, helper)
+
+    def test_policy_lists_forever_entries(self):
+        listed = body(POLICY, "kTrainingDummyEntries[] = {", "};")
+        for entry in ("176443", "177469", "5652"):
+            self.assertIn(entry, listed)
+        for entry in ("50514", "50515", "50516", "190013"):
+            self.assertNotIn(entry, listed)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,6 +26,9 @@ namespace ai
 
         static bool IsValid(Unit* target, Player* player, Player* owner = nullptr, bool checkInCombat = true, bool validatePossibleTarget = true);
         static bool IgnoreTarget(Unit* target, Player* playerToCheckAgainst);
+        // A training dummy (TrainingDummyPolicy.h): a listed entry, or a "Training/Target/Boss Dummy" name on a creature
+        // that cannot move. IgnoreTarget passes over one unless it is the bot's explicit attack target.
+        static bool IsTrainingDummyUnit(Unit* unit);
         // AiPlayerbot.DungeonRunCharmYield: true while `target` is a member of `player`'s group/raid that a creature
         // currently charms (Hakkar's Cause Insanity 24327). Every pick and attack path asks this before it takes the
         // member: the charm makes it hostile, and the raid killed its own charmed damage dealers in 3-7 s without it.
