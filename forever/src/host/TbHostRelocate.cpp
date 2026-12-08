@@ -121,6 +121,12 @@ bool IsolatedRescuePoint(WorldLocation const& loc)
     return PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->ID);
 }
 
+// The validated rescue point filter the level-10-and-up move takes: the same list check as the lowbie destinations.
+bool RescuePointAllowed(uint32 mapId, float x, float y, float z)
+{
+    return !IsolatedRescuePoint(WorldLocation(mapId, x, y, z));
+}
+
 bool TeleportToDestination(Player* bot, PlayerInfo const* info, ai::RescueDestination destination)
 {
     switch (destination)
@@ -212,25 +218,17 @@ bool Hopeless(Player* bot, PlayerbotAI* ai, ai::RescueScope const& scope)
         return false;
     }
 
-    // A live order keeps the bot on its own continent: a sub-10 bot whose
-    // start lies elsewhere stays put, and an older one is only rescued to a
-    // spot on the map it already farms.
+    // A live order keeps the bot on its own continent: every destination is judged against that map, so a sub-10
+    // bot whose start and bind both lie elsewhere stays put, and an older one is only rescued to a spot on the map
+    // it already farms.
     bool const orderHolds = LiveFarmOrder(bot);
     bool moved = false;
     if (bot->GetLevel() < ai::LOWBIE_GRAVEYARD_MAX_LEVEL)
-    {
-        PlayerInfo const* const info = sObjectMgr->GetPlayerInfo(bot->GetRace(), bot->GetClass());
-        if (orderHolds && info && info->createPosition.Loc.GetMapId() != bot->GetMapId())
-        {
-            TC_LOG_INFO("tortoisebots", "TortoiseBots: farm order keeps {} level {} on map {}: its start is on map {}",
-                bot->GetName(), bot->GetLevel(), bot->GetMapId(), info->createPosition.Loc.GetMapId());
-            return false;
-        }
         moved = MoveToStart(bot, orderHolds);
-    }
     else
         moved = tbhost::altlevelzone::TryRelocate(bot,
-            orderHolds ? bot->GetMapId() : tbhost::altlevelzone::pure::kAnyMap);
+            orderHolds ? bot->GetMapId() : tbhost::altlevelzone::pure::kAnyMap,
+            sPlayerbotAIConfig.allowIsolatedCustomStartingZones ? nullptr : &RescuePointAllowed);
     if (!moved)
         return false;
 
@@ -270,6 +268,13 @@ bool LowbieHome(Player* bot)
         TC_LOG_INFO("tortoisebots",
             "TortoiseBots: lowbie {} level {} stays: its home bind is in AiPlayerbot.IsolatedStartZones",
             bot->GetName(), bot->GetLevel());
+        return false;
+    }
+    if (LiveFarmOrder(bot) && bot->m_homebind.GetMapId() != bot->GetMapId())
+    {
+        TC_LOG_INFO("tortoisebots",
+            "TortoiseBots: farm order keeps lowbie {} level {} on map {}: its home bind is on map {}",
+            bot->GetName(), bot->GetLevel(), bot->GetMapId(), bot->m_homebind.GetMapId());
         return false;
     }
 

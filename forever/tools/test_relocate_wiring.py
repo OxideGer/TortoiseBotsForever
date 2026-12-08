@@ -44,6 +44,23 @@ class RescueDestinations(unittest.TestCase):
         self.assertIn("homeBindOnOrderMap", body)
         hopeless = region(HOST, "bool Hopeless(", "// A sub-10 bot woken")
         self.assertIn("MoveToStart(bot, orderHolds)", hopeless)
+        # The selector sees both destinations: the old start-only early return would hide a same-map bind.
+        self.assertNotIn("its start is on map", hopeless)
+
+    def test_level_ten_rescue_points_are_filtered(self):
+        hopeless = region(HOST, "bool Hopeless(", "// A sub-10 bot woken")
+        self.assertIn("&RescuePointAllowed", hopeless)
+        self.assertIn("allowIsolatedCustomStartingZones ? nullptr", hopeless)
+        alt = read(ROOT / "forever/src/host/TbHostAltLevelZone.cpp")
+        body = region(alt, "bool TryRelocate(", "} // namespace altlevelzone")
+        self.assertIn("PointAllowed pointAllowed", body)
+        self.assertIn("remove_if", body)
+        self.assertIn("spot.map, spot.x, spot.y, spot.z", body)
+
+    def test_lowbie_home_stays_on_the_farm_map(self):
+        home = region(HOST, "bool LowbieHome(", "} // namespace")
+        self.assertIn("LiveFarmOrder(bot)", home)
+        self.assertIn("bot->m_homebind.GetMapId() != bot->GetMapId()", home)
 
     def test_party_survives_a_refused_rescue(self):
         hopeless = region(HOST, "bool Hopeless(", "// A sub-10 bot woken")
