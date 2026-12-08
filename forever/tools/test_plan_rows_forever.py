@@ -2275,6 +2275,24 @@ def test_shadowfang_keep_leg6_walks_avoid_patroller_lane():
     return [e for e in errs if str(e).startswith('leg 6 ') and ' walk' in str(e) and 'lane 800164430' in str(e)]
 
 
+def test_shadowfang_keep_regenerates_from_applied_input():
+    """TBF #1078 (Codex medium): the shipped 2026_12_09_02 file is the tool's output on the applied 2026_11_23_27 file with
+    --applied-input (the old gallery fix is already in the applied rows, so PLAN_FIXES is not replayed). The regeneration must
+    reproduce the shipped file byte for byte."""
+    import subprocess, tempfile
+    applied = os.path.join(ROOT, 'sql', 'world', '2026_11_23_27_tortoisebots_plan_shadowfang_keep.sql')
+    shipped_path = shipped()['shadowfang_keep'][0]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'sfk.sql')
+        run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--sql', applied, '--out', out,
+                              '--applied-input'], capture_output=True, text=True)
+        if run.returncode != 0:
+            return [f'plan_rows_forever.py --applied-input failed: {run.stderr.strip()[-300:]}']
+        if open(out, encoding='utf-8').read() != open(shipped_path, encoding='utf-8').read():
+            return [f'{os.path.basename(shipped_path)} is not the current output of plan_rows_forever.py --applied-input']
+    return []
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2373,6 +2391,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_shadowfang_keep_regenerates_from_applied_input()
+    print('shadowfang_keep regenerates from the applied input:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

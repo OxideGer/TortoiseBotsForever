@@ -396,11 +396,6 @@ def fix_shadowfang_keep_patroller_first(steps, units, log):
                "points (step 50 now), before the walk past its lane; the packs' pulls follow")
 
 
-def fix_shadowfang_keep_all(steps, units, log):
-    fix_shadowfang_keep(steps, units, log)
-    fix_shadowfang_keep_patroller_first(steps, units, log)
-
-
 def fix_razorfen_kraul(steps, units, log):
     """Route fixes to the Turtle plan for this world's mesh.
 
@@ -838,11 +833,17 @@ def fix_blackfathom_deeps(steps, units, log):
                    f"{point['x']:.1f} {point['y']:.1f}, {yd:.1f} yd from its pack, with its {len(moved)} unit rows")
 
 
+# Fixes made after a plan's migration was applied. The exporter's run applies PLAN_FIXES then these; a re-anchor of the
+# applied file (--applied-input) applies only these, because PLAN_FIXES asserts the exporter's own input.
+LATER_FIXES = {
+    'shadowfang_keep': [fix_shadowfang_keep_patroller_first],
+}
+
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
     'gnomeregan': fix_gnomeregan,
     'deadmines': fix_deadmines,
-    'shadowfang_keep': fix_shadowfang_keep_all,
+    'shadowfang_keep': fix_shadowfang_keep,
     'blackfathom_deeps': fix_blackfathom_deeps,
 }
 
@@ -1228,7 +1229,7 @@ def write(path, header, plan, P, steps, units):
             continue
         cols = list(P[t][0])
         # A gossip row's door is a column the older exports do not carry; the writer adds it when a plan sets one.
-        if t == 'ai_dungeon_step' and any('door' in r for r in rows):
+        if t == 'ai_dungeon_step' and 'door' not in cols and any('door' in r for r in rows):
             cols.append('door')
         for r in rows:
             for c in cols:
@@ -1260,6 +1261,8 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--plan', default='', help='the plan of a migration that carries several (default: the file holds one)')
     ap.add_argument('--source', default='', help='the plan row source text (at most 64 characters)')
+    ap.add_argument('--applied-input', action='store_true',
+                    help='the --sql file is an applied migration (already carries PLAN_FIXES): apply only LATER_FIXES')
     ap.add_argument('--from-steps', action='store_true',
                     help='the export has no ai_dungeon_step_unit rows (a Turtle route): make them from this map\'s '
                          'spawns, take out the Turtle-only entries and legs, and put the object steps on their spawns')
@@ -1419,8 +1422,10 @@ def main():
             if u['leg'] == leg:
                 u['seq'] = remap[u['seq']]
     fix = PLAN_FIXES.get(plan['plan'])
-    if fix:
-        fix(steps, units, log)
+    later = list(LATER_FIXES.get(plan['plan'], []))
+    fixes = later if a.applied_input else ([fix] if fix else []) + later
+    for f in fixes:
+        f(steps, units, log)
     # idx again 0.. inside each step
     units.sort(key=lambda u: (u['leg'], u['seq'], u['idx']))
     n = defaultdict(int)
