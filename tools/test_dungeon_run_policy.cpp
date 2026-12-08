@@ -13606,6 +13606,229 @@ static void TestWipeReturnSaysWhyItRefused()
     CHECK(r.strandDue && r.strandWipe);
 }
 
+// Issue #1104 (live Maraudon orange step 285): after a wipe-level loss on a stand-pull PULL row with the lead bot off
+// the row's stand, the regroup owes the wipe's return: the party is teleported back to the stand (or walks there when
+// the return does not apply), and the re-pull goes out from the stand again with the hold and leash armed as on first
+// arrival.
+// The row: step 1 the stand (50), step 2 the stand-pull pull row (80). The lead bot ends the fight at 105: 55 yd from
+// the stand and 25 yd from the pull point, inside the old walk-back shortcut (toStep <= kApproachYd and <= toLast).
+static DungeonPlan StandRow1104Plan(std::uint32_t flags = ai::kPlanFlagStandPull)
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f),
+        PullStep(80.0f, {1}, flags)};
+    return plan;
+}
+
+// The fight over, three dead and the lead bot alive `leadX` yd along the row: a wipe-level loss the regroup starts.
+static void StandRow1104Wipe(Run& r, float leadX)
+{
+    Facts fight = Party(leadX);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(leadX);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1);
+    CHECK(Tick(r, dead) == "revive party");
+}
+
+// The party up and gathered on the lead bot (the regroup's end reads it).
+static Facts StandRow1104Up(float leadX)
+{
+    Facts up = Party(leadX);
+    up.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : up.members)
+        m.x = leadX;
+    up.maxMemberYd = 2;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    return up;
+}
+
+// The rescue orders to the landing (a read clear each tick; the members first, the lead bot last), then the glue's
+// teleport read back at the point. Returns the number of lead-bot teleports sent.
+static int StandRow1104Land(Run& r, Facts& up)
+{
+    std::vector<std::string> sent;
+    for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) && sent.size() < 5; ++i)
+    {
+        RescueReadClear(up, r);
+        std::string const o = Tick(r, up);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5); // the four members, then the lead bot
+    CHECK(sent[0].compare(0, 11, "rescue Ann ") == 0);
+    bool leadSent = false;
+    for (std::string const& o : sent)
+        leadSent = leadSent || o.compare(0, 12, "rescue from ") == 0;
+    CHECK(leadSent);
+    up.leadX = r.plan->steps[r.strandIdx].x;
+    up.leadY = r.plan->steps[r.strandIdx].y;
+    up.leadZ = r.plan->steps[r.strandIdx].z;
+    for (std::uint32_t ms = 0; ms <= kStrandSettleMs && r.strandOn; ms += kTickMs)
+        Tick(r, up);
+    CHECK(!r.strandOn);
+    return leadSent ? 1 : 0;
+}
+
+// T1: the wipe return lands the party back at the stand with its own note (D6), the run continues from the stand's
+// step, and the re-pull goes out from the stand with the leash armed (D7). Fails before the fix: the near wipe of a
+// stand-pull row with the lead bot alive owed no return and the walk back's shortcut left the party at the tank's spot.
+static void TestStandPullWipeReturnsToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow); // the regroup owes the stand's return
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1);
+    CHECK(r.note == "the wipe on the stand pull of step 3: every bot is teleported to the last reached point (step 2) "
+        "and the pull goes out from the stand again");
+    CHECK(StandRow1104Land(r, up) == 1);
+    CHECK(r.step == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    // Back on the pull row, the party at the stand, its pack in shot: the pull goes out from the stand, leash armed.
+    Facts pull = Party(50.0f);
+    pull.pullStand = true;
+    pull.leadShotYd = 29.5f;
+    pull.seen = true;
+    UnitFact own;
+    own.guid = 9;
+    own.entry = 1;
+    own.distLead = 20.0f;
+    own.losLead = true;
+    own.hostile = true;
+    own.attackable = true;
+    pull.units = {own};
+    pull.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : pull.members)
+        m.x = 50.0f;
+    pull.maxMemberYd = 2;
+    CHECK(Tick(r, pull).empty()); // the stand's move row is done: the run is on the pull row
+    CHECK(r.step == 2);
+    CHECK(Tick(r, pull) == "pullback 9");
+    CHECK(r.standLeashOn);
+}
+
+// T2: the same wipe on a plain pull row (no stand flag) keeps today's way back: no return, and the walk back's own
+// shortcut leaves the party where it is. Pins that every other row is unchanged.
+static void TestPlainPullWipeKeepsTodaysWayBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan(0);
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue && !r.walkBack);
+    CHECK(r.note.find("the wipe on the stand pull") == std::string::npos); // no stand-row return, no walk it sends
+}
+
+// T3: a lead bot on the stand (within kHoldReturnYd) owes nothing: no return, no stand-row latch.
+static void TestStandPullWipeOnTheStandOwesNothing_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 55.0f); // 5 yd from the stand
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(55.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue);
+}
+
+// T4: a living real player in the party keeps the walk back (WipeReturnApplies is false): the party walks to the stand
+// instead (D4), the fallback of D2. Fails before the fix: the walk back's shortcut left it at the tank's spot.
+static void TestStandPullWipeWithAPlayerWalksToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    dead.players.push_back(visitor);
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.walkBackDue);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow); // the return does not apply to a player's party
+    CHECK(Tick(r, dead) == "revive party");
+    Facts up = StandRow1104Up(105.0f);
+    up.players.push_back(visitor);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue);
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the walk back's point is the stand, the shortcut skipped
+}
+
+// T5: a stand-row return refused by a reason no wait clears does not pause (D5): the run falls to the walk back to
+// the stand. Fails before the fix: the refusal paused "the party does not walk back into it".
+static void TestStandPullRefusedReturnWalksBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    r.strandStep = r.step; // WipeReturnWhy: the step was already teleported to (no wait clears it)
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.state == State::Running); // never the pause
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+}
+
+// T6: the bounds stand (D8): three wipe-level losses on the stand row with the return landing in between, and the third
+// pauses by the existing area rule. Never more than the two returns.
+static void TestStandPullWipeLoopStillPauses_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    int returns = 0;
+    for (int i = 0; i < 2; ++i)
+    {
+        StandRow1104Wipe(r, 105.0f);
+        CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+        Facts up = StandRow1104Up(105.0f);
+        CHECK(Tick(r, up).empty());
+        CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1);
+        returns += StandRow1104Land(r, up);
+        CHECK(r.step == 1);
+        Facts stand = Party(50.0f);
+        Tick(r, stand); // back on the pull row for the next wipe
+        CHECK(r.step == 2);
+    }
+    CHECK(returns == 2);
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    Tick(r, dead);
+    CHECK(r.state == State::Paused && r.note.find("wipe loop at ") == 0);
+    CHECK(!r.wipeReturnDue && !r.strandDue); // no third return
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -63724,6 +63947,12 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
+    TestStandPullWipeReturnsToTheStand_1104();
+    TestPlainPullWipeKeepsTodaysWayBack_1104();
+    TestStandPullWipeOnTheStandOwesNothing_1104();
+    TestStandPullWipeWithAPlayerWalksToTheStand_1104();
+    TestStandPullRefusedReturnWalksBack_1104();
+    TestStandPullWipeLoopStillPauses_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

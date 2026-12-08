@@ -4177,6 +4177,9 @@ struct Run
     // t=215 came before the last two deaths and the wipe event): a full wipe seen at any tick owes the return, and a
     // regroup already running ends with it, the party up again by then or not.
     bool wipeReturnOwed = false;
+    // #1104: the return is owed only by StandPullWipeOffStand (a wipe-level loss on a stand-pull PULL row with the lead
+    // bot off the row's stand): its refusal falls to the walk back to the stand, never to the pause.
+    bool wipeReturnStandRow = false;
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
