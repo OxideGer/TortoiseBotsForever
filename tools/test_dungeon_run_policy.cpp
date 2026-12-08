@@ -11101,6 +11101,35 @@ static void TestUseOnNoResendOnceTheActStarted()
     DungeonPlan withBoss;
     withBoss.steps = {GongRow(), boss};
     Run s = Start(&withBoss);
+
+    // tbf-1064 decision 1: the clock holds while the lead walks to the point (an approach walk, the walk back after a wipe). 120 s
+    // of walking in, still more than kGossipWalkYd out, spends none of the timeout; the same 60 s within reach does.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody); // the clock starts here, within reach of the point at x=10
+        f.leadX = 170.0f;               // the lead walked away / came back from far off
+        for (int i = 0; i < 120; ++i)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f; // the walk gains ground every tick (no stall): 170 -> 50 yd, still > 30 yd from the point
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.gossipNoNpcMs == 0); // not one second of the walk counted
+        f.leadX = 10.0f; // at the point: the walk is over and the clock runs again
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60); // exactly the row's 60 s, none spent on the walk
+        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+    }
     Facts g = Party(1650.9f);
     g.carrierHasItem = true;
     CHECK(!Tick(s, g).empty());

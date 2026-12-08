@@ -3495,7 +3495,8 @@ struct Run
     bool lootQuestOnly = false;         // the refusal was a chest of quest items only (#1008): the next bot is asked, done when none is left
     std::vector<std::string> lootQuestRefused; // the bots that answered quest-only (each confirmed, none assumed)
     // gossip with ai::kPlanFlagWaitForNpc (#1008): the wait for an NPC the by-entry search did not find. gossipNoNpcSince: the clock runs
-    // (real elapsed ms, ticked by GossipStep) from the first such refusal of the step until it ends; gossipNoNpcMs: that clock;
+    // (real elapsed ms, ticked by GossipStep) from the first such refusal of the step until it ends; gossipNoNpcMs: that clock, which
+    // holds while the lead bot is farther than kGossipWalkYd from the step's point (#1064: an approach walk spends no timeout);
     // gossipRetryMs: ms since the last refusal (the order goes out again every kGossipNpcRetryMs). ResetStep clears all of it: a
     // resume after the wait's own pause is an explicit new try, and a wipe replays the event, so the NPC walks again.
     bool gossipNoNpcSince = false;
@@ -24829,8 +24830,11 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         NextStep(r, what + ": door " + std::to_string(s.door) + " reads open: done");
         return;
     }
-    if (r.gossipNoNpcSince)
-        r.gossipNoNpcMs += dt; // real elapsed time since the first refusal: the waits and the orders in flight
+    // The clock counts real elapsed time since the first refusal (the waits and the orders in flight), but only while the lead bot
+    // stands within kGossipWalkYd of the step's point (#1064): an approach walk, or the walk back after a wipe, does not spend the
+    // row's timeout. ResetStep clears the clock: a resume is an explicit new try.
+    if (r.gossipNoNpcSince && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kGossipWalkYd)
+        r.gossipNoNpcMs += dt;
     // One deadline from the first refusal, whatever the step is doing: a retry in flight that nobody answers, a busy carrier and the gaps
     // between orders all run into it (an answer that arrives this tick is read first: a refusal goes through GossipWaitForNpc, an ACK ends the step).
     if (r.gossipNoNpcSince && f.taskReply == 0 && r.gossipNoNpcMs >= s.timeoutS * 1000)
