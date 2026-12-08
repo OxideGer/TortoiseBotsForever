@@ -336,7 +336,10 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
         if (missing.empty())
             break;
         std::uint8_t const need = missing.front();
-        lfgfill::Choice const choice = lfgfill::PickCandidate(facts, need, player->GetLevel(), playerTeam, S().allowBorrow);
+        // #1079: the dungeon is not known in the manual fill, so the player's own level stands for its mobs: a bot more
+        // than 12 levels above it would deny the party its kill XP (Classic.DungeonCarryXpBlock).
+        lfgfill::Choice const choice =
+            lfgfill::PickCandidate(facts, need, player->GetLevel(), playerTeam, S().allowBorrow, player->GetLevel());
         if (choice.index < 0)
         {
             if (entry.reported.insert(need).second)

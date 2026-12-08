@@ -153,6 +153,20 @@ int main()
         CHECK(borrowed.borrowed);
     }
 
+    // ---- the carry-XP spread (Classic.DungeonCarryXpBlock): a member 13+ levels above the mobs gives the party no kill XP ----
+    {
+        CHECK(lfg::CarryXpSpreadOk(30, 18));     // 12 above: still inside the block
+        CHECK(!lfg::CarryXpSpreadOk(31, 18));    // 13 above: refused
+        CHECK(lfg::CarryXpSpreadOk(60, 0));      // mobs unknown: always fine
+
+        std::vector<lfg::CandidateFacts> bots(2, EligibleBot());
+        bots[0].level = 31;                      // natural tank, 13 above the mobs
+        bots[1].level = 25;                      // natural tank, inside the block
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false, 18).index == 1);
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false, 0).index == 0);   // unknown mobs: today's choice
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false).index == 0);      // default stays today's
+    }
+
     // ---- release and completion ----
     {
         lfg::PlayerFacts player;

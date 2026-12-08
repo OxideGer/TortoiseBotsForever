@@ -3,7 +3,8 @@
 //
 // The fill takes free host bots one at a time and groups them with the player who waits, until the party has the
 // composition the core's own finder asks for: 1 tank, 1 healer, 3 damage (DungeonFinding/LFG.h:28-33). The player's
-// declared role takes one of those slots. The eligibility list: in the world, a free bot, ungrouped, not in a
+// declared role takes one of those slots. A five-player fill is an XP run, so a bot more than 12 levels above the mobs
+// is never taken (`CarryXpSpreadOk`, Forever's Classic.DungeonCarryXpBlock). The eligibility list: in the world, a free bot, ungrouped, not in a
 // battleground or its queue, not teleporting, not on a taxi, not in combat, alive, level 10 or more, or the player's own
 // bot, which keeps its master. `IsFreeBot` is the hold against taking a bot that is already commanded or grouped
 // (BotMgr::BindMaster clears free, TbBotMgr.cpp:493-506).
@@ -253,17 +254,27 @@ struct Choice
     bool borrowed = false;  // eligible only through borrowing
 };
 
+// The core's carry-XP block (Classic.DungeonCarryXpBlock, on by default): in a five-player party a member more than 12
+// levels above the mobs gives the whole party no kill XP. 12 above is still inside the block; 13 is refused. `mobLevel`
+// 0 means the mobs are unknown (the level band is unknown, or a raid), and then every level is fine.
+inline bool CarryXpSpreadOk(std::uint32_t memberLevel, std::uint32_t mobLevel)
+{
+    return mobLevel == 0 || memberLevel <= mobLevel + 12;
+}
+
 // The best candidate for one slot: a bot whose own spec covers the role first, then the smallest level gap to the
 // player, then the lowest index (the caller passes the bots in guid order). A borrowed bot never beats a natural one.
+// `xpMobLevel` is the level of the mobs the run will fight (0 = unknown): a candidate the carry-XP block would refuse
+// (`CarryXpSpreadOk`) is skipped. Every five-player fill today is an XP run; a raid passes 0.
 inline Choice PickCandidate(std::vector<CandidateFacts> const& bots, std::uint8_t role, std::uint32_t playerLevel,
-    std::uint32_t playerTeam, bool allowBorrow)
+    std::uint32_t playerTeam, bool allowBorrow, std::uint32_t xpMobLevel = 0)
 {
     Choice best;
     std::uint32_t bestGap = 0;
     bool bestNatural = false;
     for (std::size_t i = 0; i < bots.size(); ++i)
     {
-        if (!CandidateEligible(bots[i], role, playerTeam, allowBorrow))
+        if (!CandidateEligible(bots[i], role, playerTeam, allowBorrow) || !CarryXpSpreadOk(bots[i].level, xpMobLevel))
             continue;
         bool const natural = (bots[i].naturalRoles & role) != 0;
         std::uint32_t const gap = bots[i].level > playerLevel ? bots[i].level - playerLevel : playerLevel - bots[i].level;

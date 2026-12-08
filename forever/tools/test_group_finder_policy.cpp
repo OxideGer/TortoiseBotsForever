@@ -16,6 +16,14 @@ static int g_checks = 0, g_fail = 0;
 
 int main()
 {
+    // ---- the plan map's lowest five-player floor (the player-led start's carry-XP warning) ----
+    CHECK(gf::LowestDungeonFloor(48) == 20);                 // Blackfathom Deeps
+    CHECK(gf::LowestDungeonFloor(189) == 26);                // Scarlet Monastery, the Graveyard wing
+    CHECK(gf::LowestDungeonFloor(309) == 0);                 // Zul'Gurub only: a raid
+    CHECK(gf::LowestDungeonFloor(999999) == 0);
+    CHECK(gf::LowestDungeon(48) != nullptr);
+    CHECK(std::string(gf::LowestDungeon(48)->name) == "Blackfathom Deeps");
+
     // ---- the activity table reads both forms the client sends ----
     CHECK(gf::FindActivity(796) != nullptr);
     CHECK(gf::FindActivity(796)->mapId == 43);

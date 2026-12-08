@@ -101,6 +101,30 @@ inline bool LevelInBand(Activity const& activity, std::uint32_t level)
     return level >= activity.minLevel && level <= activity.maxLevel;
 }
 
+// The five-player dungeon on `mapId` with the lowest floor (`minLevel`), the level of the map's lowest mobs; ties take
+// the lowest activity id so two calls always agree. nullptr when the map has no five-player dungeon (a raid, or no row).
+inline Activity const* LowestDungeon(std::uint32_t mapId)
+{
+    Activity const* best = nullptr;
+    for (Activity const& activity : kActivities)
+    {
+        if (activity.kind != ActivityKind::Dungeon || activity.size != 5 || activity.mapId != mapId)
+            continue;
+        if (!best || activity.minLevel < best->minLevel ||
+            (activity.minLevel == best->minLevel && activity.id < best->id))
+            best = &activity;
+    }
+    return best;
+}
+
+// The floor of the five-player dungeons on `mapId` (LowestDungeon's minLevel); 0 = none. #1079: the player-led start
+// warns a member more than 12 levels above it (Classic.DungeonCarryXpBlock denies the party its kill XP there).
+inline std::uint32_t LowestDungeonFloor(std::uint32_t mapId)
+{
+    Activity const* lowest = LowestDungeon(mapId);
+    return lowest ? lowest->minLevel : 0;
+}
+
 // The five-player dungeon a player of that level may be listed for: the highest band that holds the level, then the
 // lowest activity id so two calls always agree. Raids are not filled or listed by bots: a party holds five.
 inline Activity const* DungeonForLevel(std::uint32_t level)
