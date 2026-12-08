@@ -214,6 +214,23 @@ inline GroundStep FloorFor(float landZ, Floors const& f, float jumpHeightLimit)
     bool const mapUsable = f.mapFloorFound && f.mapFloorNav;
     if (!f.probeFound && f.mapFloorFound && !f.mapFloorNav && landZ - f.mapFloorZ > kGroundAboveYd)
     {
+        // No navmesh at the map floor, but liquid between the feet and it: never the bed under the water. Magma and slime
+        // refuse; water is fallen into (below its surface, no fall damage).
+        if (f.liquidFound && f.liquidLevel < landZ && f.liquidLevel > f.mapFloorZ)
+        {
+            if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }
+            // The bed here has no navmesh, like any map-only floor: a surface deeper than the jump limit is a deck over a pool the
+            // height lookup missed, not a landing (the same bound TeleportLandingZ applies to a map-only floor).
+            if (landZ - f.liquidLevel > jumpHeightLimit)
+            {
+                out.why = Ground::NoSupport;
+                return out;
+            }
+            out.why = Ground::Drop;
+            out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;
+            out.intoWater = true;
+            return out;
+        }
         out.why = Ground::NoSupport;
         return out;
     }
@@ -267,6 +284,17 @@ inline void RestartFlight(State& state, Sample const& s)
     state.y = s.y;
 }
 
+// A new knockback replaced the fall's spline in the air while the bot stayed on the fall's column: the flight's x/y restart from here,
+// but the highest point the interrupted fall reached still counts (the core keeps the highest z since the fall began,
+// Player::UpdateFallInformationIfNeed), so the landing is never under-charged. An apex at or below 0 is as real as any other.
+inline void RestartFlightKeepingApex(State& state, Sample const& s)
+{
+    float const apex = state.apexZ;
+    RestartFlight(state, s);
+    if (apex > state.apexZ)
+        state.apexZ = apex;
+}
+
 // The bot's own footing, from what the host read under it: the nearest navmesh polygon (its horizontal offset from the bot and its z)
 // and the collision floor under its x/y. Pure.
 inline bool IsSupported(bool polyFound, float polyDxyYd, float polyZ, bool collisionFound, float collisionZ, float feetZ)
@@ -281,6 +309,34 @@ inline bool FallArrived(float landZ, float targetZ)
 {
     float const d = landZ - targetZ;
     return (d < 0.0f ? -d : d) <= kFallArrivedYd;
+}
+
+// Free fall with the core's own constants (Movement::gravity = 19.2911 yd/s², terminal velocity = 60.148 yd/s): the distance
+// fallen from rest after `ms`, gravity until the terminal speed and that speed after.
+inline float FallDistanceYd(uint32_t ms)
+{
+    constexpr float kGravity = 19.2911f;
+    constexpr float kTerminalVelocity = 60.148f;
+    float const seconds = float(ms) / 1000.0f;
+    float const terminalSeconds = kTerminalVelocity / kGravity;
+    if (seconds <= terminalSeconds)
+        return 0.5f * kGravity * seconds * seconds;
+    float const terminalDrop = 0.5f * kGravity * terminalSeconds * terminalSeconds;
+    return terminalDrop + kTerminalVelocity * (seconds - terminalSeconds);
+}
+
+// The bot is lower than any fall from `fromZ` could have taken it in `elapsedMs`: a teleport down was taken for the grounded fall.
+// The bound is generous (half a second of extra fall plus the arrived tolerance), so a real fall is never dropped.
+inline bool FasterThanAFall(float fromZ, float z, uint32_t elapsedMs)
+{
+    return fromZ - z > FallDistanceYd(elapsedMs + 500) + kFallArrivedYd;
+}
+
+// A new knockback replaced the grounding fall in the air: it carries the interrupted height, so its landing is charged from the
+// higher apex (only ever under-charged before). A teleport, another map or instance, and the fall itself never carry.
+inline bool RethrowCarriesApex(bool sameInstance, bool teleporting, bool flyingNow, bool fallSpline)
+{
+    return sameInstance && !teleporting && flyingNow && !fallSpline;
 }
 
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
