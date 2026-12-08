@@ -182,9 +182,13 @@ def check_weapon_item_uses_the_main_hand_target(src):
     assert "TortoiseBots::raidcons::BagUseFor(" in compat
 
     action = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Execute(Event& event)")
-    # The target travels with the item, and the item use is the one that takes an item target.
+    # The target travels with the item, and the bag item itself is cast: the item cheat's no-item shortcut refuses the
+    # ration the bot really carries (#1074).
     assert "RaidConsBagItemForCompat" not in code_only(src[ACTION_CPP])
-    assert "UseItem(event.GetOwner(), selectedItem, selectedTarget)" in action
+    assert "UseItem(event.GetOwner()" not in action
+    assert "bot->GetItemByEntry(selectedItem, ItemSearchLocation::Inventory)" in action
+    assert "tbhost::itemcast::CastItemSpell(ai, bot, spellId, selectedItem, 0," in action
+    assert "bagItem, nullptr, nullptr, selectedTarget, foodOrDrink)" in action
     pick = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Pick()")
     assert "tbhost::raidcons::BagUseFor(bot, category)" in pick
     assert "selectedTarget = use.target;" in pick
@@ -419,8 +423,8 @@ MUTATIONS = (
      "if (weaponUse)\n        use.target = equipped;",
      "use.target = equipped;"),
     ("weapon-null-target-path", "weapon-target", ACTION_CPP,
-     "UseItem(event.GetOwner(), selectedItem, selectedTarget)",
-     "UseItemIdAction::Execute(event)"),
+     "bagItem, nullptr, nullptr, selectedTarget, foodOrDrink)",
+     "bagItem, nullptr, nullptr, nullptr, foodOrDrink)"),
     ("weapon-family-ignored", "weapon-target", POLICY,
      "if (category == Category::Weapon && !WeaponRowFits(row.weapon, mainHand))",
      "if (false)"),

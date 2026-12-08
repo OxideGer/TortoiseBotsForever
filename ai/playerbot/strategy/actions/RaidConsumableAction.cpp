@@ -1,5 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "RaidConsumableAction.h"
+#include "host/TbItemCast.h"
+#include "host/TbItemTemplateHelpers.h"
 #include "host/TbRaidConsHelpers.h"
 #include "playerbot/policy/raid/RaidConsumablePolicy.h"
 
@@ -13,6 +15,21 @@ std::string RetryKey(ai::raidcons::Category category, uint32 itemId)
     if (itemId)
         return std::string(ai::raidcons::kRefusedUseRetryKey) + std::to_string(itemId);
     return std::string(ai::raidcons::kRefusedUseRetryKey) + ai::raidcons::CategoryWord(category);
+}
+
+// The bag item's first on-use spell, as a player's use sends it (0 when it has none the core can cast).
+uint32 BagItemOnUseSpell(Item* item)
+{
+    if (!item)
+        return 0;
+    for (ItemEffectEntry const* effect : item->GetTemplate()->Effects)
+        if (effect->TriggerType == ITEM_SPELLTRIGGER_ON_USE || effect->TriggerType == ITEM_SPELLTRIGGER_ON_NO_DELAY_USE)
+        {
+            uint32 const spellId = tbhost::GetItemEffectSpellId(effect);
+            if (spellId && sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+                return spellId;
+        }
+    return 0;
 }
 }
 
@@ -144,11 +161,22 @@ bool RaidConsumableAction::Execute(Event& event)
 
     if (!selectedItem)
         return false;
-    MakeVerbose(event.GetOwner() != nullptr);
-    // The item target is the equipped main hand for a weapon row, exactly as a player's client sends it; with no target the
-    // core refuses the enchant. A refusal starts the named cooldown, so it is not repeated on the next trigger.
-    if (UseItem(event.GetOwner(), selectedItem, selectedTarget))
-        return true;
+    // The bags' own copy is cast as itself. The generic use path skips owning an item while the bot has the item cheat (the
+    // pool's default list), which leaves the core's item cast without an Item* and refuses every ration the bot really
+    // carries: mode 1 would never eat or drink (#1074). The item target stays the equipped main hand for a weapon row,
+    // exactly as a player's client sends it. A refusal starts the named cooldown, so it is not repeated on the next trigger.
+    Item* const bagItem = bot->GetItemByEntry(selectedItem, ItemSearchLocation::Inventory);
+    uint32 const spellId = BagItemOnUseSpell(bagItem);
+    if (bagItem && spellId)
+    {
+        ItemTemplate const* const proto = bagItem->GetTemplate();
+        bool const foodOrDrink = proto->GetClass() == ITEM_CLASS_CONSUMABLE &&
+            (proto->GetSubClass() == 11 || proto->GetSubClass() == 59);   // ItemSubclassConsumable: food, drink
+        tbhost::itemcast::ItemSpellUse const use = tbhost::itemcast::CastItemSpell(ai, bot, spellId, selectedItem, 0,
+            bagItem, nullptr, nullptr, selectedTarget, foodOrDrink);
+        if (use.cast)
+            return true;
+    }
     RetryRefused(selectedCategory, selectedItem);
     return false;
 }
