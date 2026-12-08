@@ -41,8 +41,14 @@ on_exit() {
             for path in $clean_paths; do
                 git checkout -- "$path" >/dev/null 2>&1 || true
             done
-            # test_run_knobs.py --fix moves citations before the full check runs.
-            git checkout -- forever/data/run-knobs-139.tsv >/dev/null 2>&1 || true
+            # test_run_knobs.py --fix moves citations before the full check runs. Restore the table
+            # only when it still holds what --fix wrote: a save that landed during the run is kept.
+            knob=forever/data/run-knobs-139.tsv
+            if [ -n "${knob_after_fix:-}" ] && [ "$(git hash-object -- "$knob" 2>/dev/null)" = "$knob_after_fix" ]; then
+                git checkout -- "$knob" >/dev/null 2>&1 || true
+            elif [ -n "${knob_after_fix:-}" ]; then
+                echo "tbf-regen: $knob changed during the run; leaving it in place" >&2
+            fi
         fi
         echo "tbf-regen: FAILED (exit $rc); fix the error above and run this script again" >&2
     fi
@@ -207,11 +213,32 @@ run python3 forever/tools/gen_aiplayerbot_conf.py
 # runtime/DecisionCaptureFields.gen.h comes from the run-leader policy structs.
 run python3 tools/gen_decision_capture.py
 # run-knobs-139.tsv: --fix moves the file:line citations of the run rows; the full test then validates them.
+knob_after_fix=""
 run python3 forever/tools/test_run_knobs.py --fix
+knob_after_fix=$(git hash-object -- forever/data/run-knobs-139.tsv)
 
 run python3 forever/tools/test_run_knobs.py
 run python3 forever/tools/gen_aiplayerbot_conf.py --check
 run python3 tools/gen_decision_capture.py --check
+
+# A source saved after the first gate would be read by the generators but not recorded by the commit.
+# Re-check the inputs now (the four outputs may legitimately differ because the run wrote them).
+stray_ignored=$(git $quote ls-files --others --ignored --exclude-standard -- ai forever runtime CMakeLists.txt \
+    | grep -E '\.(c|cc|cpp|h|hpp|py|csv|tsv|txt)$' || true)
+late=""
+for path in $(git $quote diff --name-only) \
+        $(git $quote ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt) \
+        $stray_ignored; do
+    case "$path" in
+        docs/server/config-keys.md|forever/conf/aiplayerbot.conf.dist|runtime/DecisionCaptureFields.gen.h|forever/data/run-knobs-139.tsv) ;;
+        *) late="$late $path" ;;
+    esac
+done
+if [ -n "$late" ]; then
+    echo "tbf-regen: these inputs changed during regeneration; review them and run this script again:" >&2
+    printf '  %s\n' $late >&2
+    exit 1
+fi
 
 if [ "$had_pending" = 1 ]; then
     # Stage every rebuilt output, not only the conflicted paths: a generator can also change a file that

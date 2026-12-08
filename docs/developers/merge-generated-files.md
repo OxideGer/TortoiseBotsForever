@@ -66,9 +66,10 @@ the same path (which never runs the driver). A generated conflict without a matc
 alone and the script stops before generating, so a modify/delete conflict keeps its surviving copy
 until you resolve it by hand. Because the generators read the working tree, the script also refuses
 while any generator input has uncommitted edits (other than the three generated outputs): otherwise the
-checks could pass on bytes that the commit does not record. Stage or discard those edits first. It also
-refuses when a generated file that merged cleanly has unstaged edits, or when the driver's copy of a
-conflicted file was edited in place, so the generators do not overwrite them.
+checks could pass on bytes that the commit does not record. It checks the inputs again after generating,
+so an edit saved while the script ran also stops it. Stage or discard those edits first. It also refuses
+when a generated file that merged cleanly has unstaged edits, or when the driver's copy of a conflicted
+file was edited in place, so the generators do not overwrite them.
 
 Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
 only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to
