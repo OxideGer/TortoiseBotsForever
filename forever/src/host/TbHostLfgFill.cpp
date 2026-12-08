@@ -299,15 +299,22 @@ void ReleaseClaims(Entry& entry, char const* why)
 }
 
 // Whether a party member is already inside an instance (or on its way in): a re-post must not take a member out of a run
-// that is under way, so the cap release waits until the party is back out.
+// that is under way, so the cap release waits until the party is back out. A far teleport leaves the old map before the
+// destination map is entered, and FindPlayer misses that member, so the connected player is asked and a teleport counts.
 bool PartyInInstance(Group* group)
 {
     if (!group)
         return false;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
-        if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
-            if (member->GetMap() && member->GetMap()->Instanceable())
-                return true;
+    {
+        Player* member = ObjectAccessor::FindConnectedPlayer(slot.guid);
+        if (!member)
+            continue;
+        if (member->IsBeingTeleported())
+            return true;
+        if (member->GetMap() && member->GetMap()->Instanceable())
+            return true;
+    }
     return false;
 }
 

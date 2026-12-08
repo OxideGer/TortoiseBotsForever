@@ -510,12 +510,16 @@ public:
         if (!activity)
         {
             LogLine("listing by " + player->GetName() + " names no known dungeon activity; it is not filled");
+            lfg::CancelListingFill(player);
             return;
         }
         if (activity->size != 5)
         {
             LogLine("listing by " + player->GetName() + " is " + activity->name + " (" + std::to_string(activity->size) +
                 " players); only five-player dungeons are filled");
+            // The core has already replaced the stored listing, so the previous one's fill must stop: its dungeon is
+            // gone from the group, and its cap must not keep releasing bots a raid listing never named.
+            lfg::CancelListingFill(player);
             return;
         }
         // Every recognized five-player activity the listing names: the fill caps its crew at the lowest floor among the

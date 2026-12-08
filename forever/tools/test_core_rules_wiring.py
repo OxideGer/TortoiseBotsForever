@@ -109,11 +109,24 @@ class Wiring(unittest.TestCase):
                       "a solo re-post drops a stale claim without ungrouping a bot from the party it stayed with")
         self.assertIn("bool const defer = PartyInInstance(playerGroup)", release,
                       "a re-post must not take a member out of a party already inside an instance")
+        party = fill[fill.index("bool PartyInInstance(Group* group)"):]
+        party = party[:party.index("\n}\n")]
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(slot.guid)", party,
+                      "a member in a far teleport is off its old map and FindPlayer misses it: the guard must see it")
+        self.assertIn("member->IsBeingTeleported()", party,
+                      "a member on its way into an instance must defer the release like one already inside")
         self.assertIn("if (defer)\n            break;", release,
                       "the instance check must stop the release, not just be computed")
         update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
         self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", update,
                       "a re-post made inside an instance retries its cap release once the party is out")
+
+    def test_an_unfillable_listing_stops_the_previous_fill(self):
+        hooks = strip_comments(read(HOOKS))
+        body = hooks[hooks.index("void OnGroupFinderListing"):hooks.index("void OnGroupFinderSearch")]
+        self.assertEqual(body.count("lfg::CancelListingFill(player)"), 3,
+                         "a delisted, unknown-activity or non-five-player relist must stop the previous listing's "
+                         "fill: its dungeon is no longer listed and its cap must not keep releasing bots")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))
