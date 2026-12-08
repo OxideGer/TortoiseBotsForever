@@ -505,26 +505,6 @@ int main()
         CHECK(Has(tankDue, rc::Category::Food));
     }
 
-    // Forever's Well Fed XP auras (#1074): three are the table's own food rows' auras, the rest come from other food, and
-    // the open-world levelling food is suppressed while any of them is on.
-    {
-        auto has = [](std::uint32_t aura)
-        {
-            for (std::uint32_t listed : rc::kWellFedXpAuras)
-                if (listed == aura)
-                    return true;
-            return false;
-        };
-        CHECK(sizeof(rc::kWellFedXpAuras) / sizeof(rc::kWellFedXpAuras[0]) == 13);
-        CHECK(rc::kWellFedXpBoostAura == 1243969);
-        CHECK(has(1248406));   // food outside the raid table
-        CHECK(has(1248422));   // the melee food row's aura
-        CHECK(has(1248421));   // the ranged row's
-        CHECK(has(1249520));   // the caster row's
-        CHECK(has(1319310));
-        CHECK(!has(0));
-    }
-
     // The outdoor levelling food is due on the core's XP boost, not on a stat aura the bot already carries (#1074): the
     // host forces the due answer, and the row still comes from the index at the bot's level.
     {

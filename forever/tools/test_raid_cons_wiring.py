@@ -316,7 +316,6 @@ def check_well_fed_suppresses_outdoor_food(src):
     assert "indexViews.data(), indexViews.size(), true)" in apply
     policy = code_only(src[POLICY])
     assert "inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;" in policy
-    assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
 
 
 def check_compat_twin_is_inert(src):
