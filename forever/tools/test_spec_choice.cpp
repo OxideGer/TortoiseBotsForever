@@ -75,6 +75,12 @@ int main()
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank, 0, 5, 31) == 1);    // forced protection + tank role stays protection
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank | hy::RoleDps, 0, 5, 31) == 1);  // a role that still holds the tank bit keeps it
 
+    // A role the group only inferred (an LFG assignment) does not disarm a forced tank spec: the gear resolver reads the ordered
+    // role only, so both stay on the forced tab.
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleHealer, 0, 5, 31, false) == 1);
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, false) == 1);
+    CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 40, 2, hy::RoleDps, 0, 5, 31, false) == 2);
+
     // 3b. A forced role names the class's single tree for that role, so the
     // role alone re-targets gear without a respec.
     // Healer: holy/restoration, even with the points in a damage tree.

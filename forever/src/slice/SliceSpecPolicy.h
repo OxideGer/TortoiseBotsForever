@@ -124,19 +124,21 @@ inline int PickSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab,
     return DefaultClassSpecTab(classId);
 }
 
-inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab, std::uint8_t effectiveRole, int tab0, int tab1, int tab2)
+inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab, std::uint8_t effectiveRole, int tab0, int tab1, int tab2,
+                             bool roleIsOrdered = true)
 {
     int const tab = PickSpecTab(classId, level, forcedSpecTab, tab0, tab1, tab2);
-    // A forced spec wins, except that a forced tank tree gives way to a forced non-tank role: the order names the role, and the
-    // tank kits cast Righteous Fury / hold threat, which a dps or healer order does not want (issue #1029: a protection hire
-    // ordered `.tb role <bot> dps` kept its protection kit and recast the aura). A role that still holds the tank bit, or none,
-    // keeps the forced tab.
+    // A forced spec wins, except that a forced tank tree gives way to an ordered non-tank role: the order names the role, and the
+    // tank kits cast Righteous Fury / hold threat, which a dps or healer order does not want (issue #1029: a protection hire ordered
+    // `.tb role <bot> dps` kept its protection kit and recast the aura). A role the group only inferred (an LFG assignment) leaves the
+    // forced tab alone, so the combat kit and the gear resolver (`GetKitSpecTab`, which reads the ordered role only) agree. A role that
+    // still holds the tank bit, or none, keeps the forced tab.
     if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
     {
         bool const forcedTankTree =
             (classId == ClassWarrior && forcedSpecTab == 2) ||
             (classId == ClassPaladin && forcedSpecTab == 1);
-        if (forcedTankTree && (effectiveRole & 1 /*RoleTank*/) == 0)
+        if (forcedTankTree && roleIsOrdered && (effectiveRole & 1 /*RoleTank*/) == 0)
         {
             if (effectiveRole & 4 /*RoleDps*/)
                 return classId == ClassWarrior ? 0 : 2;                 // arms / retribution

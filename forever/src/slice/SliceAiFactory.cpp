@@ -315,6 +315,9 @@ int KitSpecTab(Player const* player, PlayerbotAI* const facade)
     int8 const forced = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(player->GetGUID());
     std::map<uint32, int32> const tabs = AiFactory::GetPlayerSpecTabs(player);
     uint8 const role = EffectiveRole(player, facade);
+    // Only an explicit role order may disarm a forced tank spec: an LFG or group-inferred role leaves it, so the gear resolver
+    // (GetKitSpecTab, ordered role only) and this combat kit stay on the same spec (issue #1029).
+    uint8 const ordered = facade ? OrderedRole(player, facade) : OrderedRoleNoFacade(player);
     return TortoiseBots::slice::spec::ResolveKitSpecTab(
         unsigned(player->GetClass()),
         player->GetLevel(),
@@ -322,7 +325,8 @@ int KitSpecTab(Player const* player, PlayerbotAI* const facade)
         role,
         tabs.at(0),
         tabs.at(1),
-        tabs.at(2));
+        tabs.at(2),
+        ordered != 0);
 }
 }
 
