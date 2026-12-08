@@ -2239,6 +2239,28 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
     return problems
 
 
+SFK_DELETED_POOL_GUIDS = {'20018183', '25072732'}   # entry 3872 and 3873 at -185.458 2139.980, deleted by 2026_11_19_61 and _95
+
+
+def test_shadowfang_keep_no_unit_on_a_deleted_spawn():
+    """TBF #1078: ForeverCore's duplicate-boss fix (2026_11_19_61, _95) deleted the Deathsworn Captain pool at -185.458 2139.980
+    (spawns 20018183 entry 3872 and 25072732 entry 3873). The map 33 spawn list must not carry those guids, and no unit row of
+    the newest shadowfang_keep plan may stand on that spot (leg 6 step 51 stood on it and waited for a mob that is gone)."""
+    problems = []
+    spawns, _paths = P.read_spawns(33)
+    for sp in spawns:
+        if str(sp['guid']) in SFK_DELETED_POOL_GUIDS:
+            problems.append(f"spawns-map33.tsv still lists deleted spawn {sp['guid']} (entry {sp['entry']})")
+    plan_path = shipped()['shadowfang_keep'][0]
+    table = P.parse_sql(open(plan_path, encoding='utf-8').read())
+    for u in table.get('ai_dungeon_step_unit', (None, []))[1]:
+        on_spot = abs(float(u['x']) + 185.458) < 0.01 and abs(float(u['y']) - 2139.980) < 0.01
+        if on_spot and int(u['entry']) in (3872, 3873):
+            problems.append(f"{os.path.basename(plan_path)}: leg {u['leg']} seq {u['seq']} idx {u['idx']} unit {u['entry']} "
+                            f"stands on the deleted pool spot")
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2337,6 +2359,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_camp_fix()
     print('dire_maul_east camp fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_shadowfang_keep_no_unit_on_a_deleted_spawn()
+    print('shadowfang_keep no unit on a deleted spawn:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
