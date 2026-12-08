@@ -18,3 +18,16 @@ leg	seq	kind	id	floor_yd	class	reason
 0	27	lane	800873920	0.0	patroller	the walk into pull group 19 follows lane 800873920; one 4514 body
 0	27	join	800873920	4.5	patroller	4514 20087392 walks lane 800873920 4.6 yd from pull group 19; one extra body, left to the camp's own pull
 0	28	lane	800873920	4.5	patroller	the climb from pull group 19 to the group 20 approach starts on lane 800873920; one 4514 body
+0	28	lane	800873450	0.0	patroller	the walk to the camp follows lane 800873450 (4442 20087345; pull group 10 owns it as a patrol-role row, which a pull never waits for): if it is still out when the party passes, one body
+0	29	lane	800873450	0.3	patroller	the walk into pull group 10 passes lane 800873450 (patrol-role row of the pull; one body if it is still out)
+0	29	join	800873450	1.9	patroller	4442 20087345 walks lane 800873450 through the camp; one extra body, killed with the pack when it is there
+0	30	lane	800873450	3.1	patroller	the walk into pull groups 20-22 passes lane 800873450 (the same patroller, if it is still out)
+0	31	lane	800873450	0.3	patroller	the approach move passes lane 800873450 (the same patroller, if it is still out)
+0	32	lane	800873450	0.3	patroller	the walk into pull group 23 passes lane 800873450 (the same patroller, if it is still out)
+0	32	pack	20087384	6.8	patroller	the 4525 20087384 stands 13.7 yd from pull group 23 and is taken inside its radius; its unit row is leg 3 pull group 8 (a spawn has one unit row)
+0	32	join	20087384	13.6	patroller	4525 20087384 joins pull group 23's fight (inside its radius); one extra body, dead before leg 3 pull group 8
+0	33	pack	20087384	6.8	patroller	the approach point stands 6.9 yd from the 4525 20087384 (a joiner of pull group 23, dead by then)
+0	35	join	800873790	9.7	patroller	4515 20087379 walks lane 800873790 9.8 yd from pull groups 28-29 (a patrol-role row of the pull; one body if it is still out)
+0	36	lane	800873790	0.0	patroller	the walk into the last 4442 pull passes lane 800873790 (the same 4515 patroller, if it is still out)
+0	36	join	800873790	3.5	patroller	4515 20087379 walks lane 800873790 3.6 yd from the last 4442 pull; one extra body if it is still out
+1	0	lane	800873450	8.8	patroller	the hop from the Roogug boss row to leg 1 passes lane 800873450 (the 4442, if it is still out)

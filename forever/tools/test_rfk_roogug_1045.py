@@ -45,11 +45,19 @@ class RoogugJoiners(unittest.TestCase):
     def test_the_changed_rows_are_clearance_clean_with_their_pins(self):
         steps, units = merged()
         pins = PC.load_pins(PINS)
+        # A: the plan as the migration writes it (the patrol-role rows own their patrollers)
         errors, _ = PC.clearance(steps, units, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
         self.assertEqual(errors, [])
-        # a patrol lane no row pulls is an error here too (unpulled_lanes): the stretch's patrollers are owned by its rows or pinned
-        # no pin outlives its finding (a deleted finding leaves its pin to be deleted too)
-        self.assertEqual(PC.unused_pins(pins, steps, units, 47, scope=SCOPE, unpulled_lanes=True), [])
+        # B: the two owned patrollers survive their pulls (a pull never waits for a patrol-role spawn): every finding that follows
+        # is pinned too, with its floor
+        bare = [u for u in units if not (int(u['leg']) == 0 and int(u['seq']) >= FIRST and u['role'] == 'patrol')]
+        self.assertEqual(len(units) - len(bare), 2)
+        errors, _ = PC.clearance(steps, bare, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
+        self.assertEqual(errors, [])
+        # no pin outlives its finding in both readings (a deleted finding leaves its pin to be deleted too)
+        a = set(PC.unused_pins(pins, steps, units, 47, scope=SCOPE, unpulled_lanes=True))
+        b = set(PC.unused_pins(pins, steps, bare, 47, scope=SCOPE, unpulled_lanes=True))
+        self.assertEqual(sorted(a & b), [])
 
     def test_the_plan_files_own_rows_fail_the_same_check(self):
         """BEFORE: the rows this migration replaces carry the joiner findings (mutation proof of the check above)."""
@@ -66,8 +74,11 @@ class RoogugJoiners(unittest.TestCase):
             own.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
         pulls = [(k, r) for k, r in sorted(steps.items()) if k[0] == 0 and k[1] >= FIRST and r['kind'] == 'pull']
         self.assertEqual([k[1] for k, _ in pulls], [29, 30, 32, 33, 34, 35, 36])
-        expect = {29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440, 4525], 33: [4623, 4623],
+        expect = {29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440], 33: [4623, 4623],
                   34: [4442, 4523, 4523], 35: [4442, 4442, 4515], 36: [4442]}
+        # the 4525 20087384 stays leg 3 pull group 8's unit row (a spawn has one), inside group 23's radius
+        r32 = steps[(0, 32)]
+        self.assertLessEqual(math.hypot(2189.81 - float(r32['x']), 1608.4 - float(r32['y'])), float(r32['radius']))
         for (leg, seq), row in pulls:
             got = sorted(int(u['entry']) for u in own[(leg, seq)])
             self.assertEqual(got, expect[seq], (seq, got))
