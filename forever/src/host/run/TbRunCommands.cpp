@@ -11,6 +11,8 @@
 
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbH3.h"
+#include "host/TbGroupFinderPure.h"
+#include "host/TbLfgFillPure.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
@@ -19,6 +21,8 @@
 #include "runtime/DecisionCapture.h"
 
 #include "GameTime.h"
+#include "Group.h"
+#include "ObjectAccessor.h"
 #include "Player.h"
 
 #include <algorithm>
@@ -241,11 +245,34 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (!check.code.empty())
             return Fail(handler, args, "run", check.code, check.detail);
         // `leader` is the tank bot either way; with `lead=player` the sender is the player who leads and walks (a bot-led run is the default, D1).
-        StartOutcome const started = leadWord == playerled::LeadWord::Player ? StartPlayerLedRun(SenderPlayer(handler), leader, check.plan, nowMs)
-                                                                             : StartRun(leader, check.plan, nowMs, check.fromStep,
-                                                                                   check.untilStep, check.untilText);
+        StartOutcome started = leadWord == playerled::LeadWord::Player ? StartPlayerLedRun(SenderPlayer(handler), leader, check.plan, nowMs)
+                                                                     : StartRun(leader, check.plan, nowMs, check.fromStep,
+                                                                           check.untilStep, check.untilText);
         if (!started.code.empty())
             return Fail(handler, args, "run", started.code, started.detail);
+        // #1079: a player-led start never blocks on the carry-XP block, but a member more than 12 levels above the plan
+        // map's lowest five-player mobs gets no kill XP from them (Classic.DungeonCarryXpBlock, on by default), so the
+        // reply says it once per such member. Bot-led starts are unchanged.
+        if (leadWord == playerled::LeadWord::Player)
+            if (Player* sender = SenderPlayer(handler))
+                if (Group* group = sender->GetGroup())
+                {
+                    std::uint32_t const floor = groupfinder::LowestDungeonFloor(check.plan->map);
+                    groupfinder::Activity const* lowest = groupfinder::LowestDungeon(check.plan->map);
+                    if (floor && lowest)
+                        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+                        {
+                            Player* member = ObjectAccessor::FindPlayer(slot.guid);
+                            std::uint32_t const level = member ? std::uint32_t(member->GetLevel()) : 0;
+                            if (!member || lfgfill::CarryXpSpreadOk(level, floor))
+                                continue;
+                            if (!started.warn.empty())
+                                started.warn += "; ";
+                            started.warn += slot.name + " (level " + std::to_string(level) + ") is more than 12 levels above " +
+                                lowest->name + "'s lowest mobs (level " + std::to_string(floor) +
+                                "): with Classic.DungeonCarryXpBlock on, the party gets no kill XP from those mobs";
+                        }
+                }
         Rec end("run");
         end.S("verb", "start");
         if (!started.warn.empty())

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Wiring pins for #1079: the boot line and the 12-level carry-XP rule.
+
+The boot log and the dungeon fills cannot run without a server, so these pin the shape of the live side; the decisions
+themselves are tested standalone by test_core_rules_line.cpp, test_group_finder_policy.cpp and test_lfg_fill_policy.cpp:
+  1 TbScripts.cpp logs CoreRulesLine right after the module's own boot line, outside the SLICE1 block
+  2 TbCoreRulesPure.h names all nine Classic.* keys, in the line's order
+  3 both fill callers pass a mob level to PickCandidate (the minLevel of a dungeon, the player's level in the manual fill)
+  4 the player-led start appends the carry-XP warning to the reply, and never blocks the start
+"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PURE = ROOT / "forever/src/host/TbCoreRulesPure.h"
+SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
+HOOKS = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
+FILL = ROOT / "forever/src/host/TbHostLfgFill.cpp"
+RUNCMD = ROOT / "forever/src/host/run/TbRunCommands.cpp"
+
+KEYS = [
+    "Classic.EnemyDamage.OutdoorPct",
+    "Classic.EnemyDamage.HighDungeonPct",
+    "Classic.CreatureHealth.RaiseAt60Pct",
+    "Classic.CreatureHealth.RaiseFromLevel",
+    "Classic.DungeonCarryXpBlock",
+    "Classic.Respawn.Level1to10Pct",
+    "Classic.Respawn.Level11to20Pct",
+    "Classic.Respawn.Level21to30Pct",
+    "Classic.Respawn.Level31to60Pct",
+]
+
+
+def read(path):
+    return pathlib.Path(path).read_text()
+
+
+def strip_comments(source):
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    return re.sub(r"//[^\n]*", "", source)
+
+
+class Wiring(unittest.TestCase):
+    def test_boot_line_is_logged_outside_the_slice_block(self):
+        source = strip_comments(read(SCRIPTS))
+        spike = source.index("TortoiseBots (ForeverCore port, spike)")
+        call = source.index("corerules::CoreRulesLine", spike)
+        slice_block = source.index("#ifdef TORTOISEBOTS_SLICE1", spike)
+        self.assertLess(call, slice_block, "the core rules line is a core fact: it must sit outside the SLICE1 block")
+        between = source[spike:call]
+        self.assertIn("kCoreRuleKeys", between)
+        self.assertIn("GetIntDefault", between)
+        self.assertIn('TC_LOG_INFO("server.loading", "{}", TortoiseBots::corerules::CoreRulesLine', source[call - 120:call + 120])
+
+    def test_key_array_names_all_nine_keys_in_order(self):
+        pure = read(PURE)
+        start = pure.index("kCoreRuleKeys")
+        block = pure[start:pure.index("};", start)]
+        self.assertEqual(re.findall(r'"(Classic\.[^"]+)"', block), KEYS)
+
+    def test_both_fill_callers_pass_a_mob_level(self):
+        hooks = strip_comments(read(HOOKS))
+        fill = strip_comments(read(FILL))
+        call = hooks.index("PickCandidate(facts, role, searcher->GetLevel()")
+        self.assertIn("xpMobLevel", hooks[call:hooks.index(";", call)])
+        self.assertIn("activity->minLevel", hooks[call - 400:call])
+        call = fill.index("PickCandidate(facts, need, player->GetLevel()")
+        tail = fill[call:fill.index(";", call)]
+        self.assertEqual(tail.count("player->GetLevel()"), 2)
+
+    def test_player_led_start_appends_the_warning(self):
+        cmd = strip_comments(read(RUNCMD))
+        start = cmd.index("StartPlayerLedRun")
+        call = cmd.index("LowestDungeonFloor", start)
+        reply = cmd.index("ReplyRun(handler, args, *started.rec", call)
+        self.assertLess(start, call)
+        self.assertLess(call, reply)
+        guarded = cmd[cmd.rindex("leadWord == playerled::LeadWord::Player", 0, call):call]
+        self.assertIn("leadWord == playerled::LeadWord::Player", guarded)
+        tail = cmd[call:reply]
+        self.assertIn('"; "', tail)
+        self.assertIn("started.warn", tail)
+        self.assertIn("Classic.DungeonCarryXpBlock on", tail)
+        self.assertNotIn("return Fail", tail.split("started.warn")[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
