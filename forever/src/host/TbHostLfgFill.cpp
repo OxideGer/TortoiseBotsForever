@@ -294,6 +294,19 @@ void DropLostClaims(Entry& entry, Player* player)
     }
 }
 
+// The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing stores the
+// module's Group Finder activity id (its band floor is the dungeon's lowest mobs); a manual `.bot lfg join` stores the
+// client's LFG dungeon id, whose map names the five-player rows. A raid (or a map with no five-player row) reads 0:
+// the carry-XP block does not apply. Only an entry that resolves to neither falls back to the player's own level.
+std::uint32_t XpMobLevel(Entry const& entry, Player* player)
+{
+    if (groupfinder::Activity const* activity = groupfinder::FindActivity(entry.dungeon))
+        return activity->kind == groupfinder::ActivityKind::Dungeon ? activity->minLevel : 0;
+    if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
+        return groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID));
+    return player ? player->GetLevel() : 0;
+}
+
 void Fill(Entry& entry, Player* player, std::uint32_t& budget)
 {
     Group* group = player->GetGroup();
@@ -336,10 +349,10 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
         if (missing.empty())
             break;
         std::uint8_t const need = missing.front();
-        // #1079: the dungeon is not known in the manual fill, so the player's own level stands for its mobs: a bot more
-        // than 12 levels above it would deny the party its kill XP (Classic.DungeonCarryXpBlock).
+        // #1079: a bot more than 12 levels above the dungeon's lowest mobs would deny the party its kill XP
+        // (Classic.DungeonCarryXpBlock).
         lfgfill::Choice const choice =
-            lfgfill::PickCandidate(facts, need, player->GetLevel(), playerTeam, S().allowBorrow, player->GetLevel());
+            lfgfill::PickCandidate(facts, need, player->GetLevel(), playerTeam, S().allowBorrow, XpMobLevel(entry, player));
         if (choice.index < 0)
         {
             if (entry.reported.insert(need).second)
