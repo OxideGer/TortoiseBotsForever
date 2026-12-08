@@ -22,11 +22,16 @@ class QuestScopeWiring(unittest.TestCase):
             self.assertNotIn("GetExpansion() != 0", text, rel)
 
     def test_travel_giver_rows_use_the_pickup_eligibility(self):
-        # One call per file, in the quest relation rows: a spawned starter with no spawned ender never becomes a
-        # travel destination, exactly as pickup refuses it.
+        # One gated row build per file: a spawned starter with no spawned ender never becomes a travel destination,
+        # exactly as pickup refuses it, while turn-in rows keep the scope rule (item-started quests keep their NPC).
         for rel in TRAVEL_FILES:
             text = (ROOT / rel).read_text()
-            self.assertEqual(text.count("if (!tbhost::quest::IsVanillaEligible(quest))"), 1, rel)
+            self.assertEqual(
+                text.count("ai::QuestRelationRowInTravelScope(giver, inScope, pickupEligible)"), 1, rel
+            )
+            self.assertIn(
+                "bool const pickupEligible = giver && tbhost::quest::IsVanillaEligible(quest);", text, rel
+            )
             self.assertIn("#include \"host/TbQuestHelpers.h\"", text, rel)
 
     def test_travel_objective_rows_use_the_shared_scope_helper(self):
@@ -44,6 +49,7 @@ class QuestScopeWiring(unittest.TestCase):
     def test_policy_exposes_the_shared_scope_helper(self):
         text = (ROOT / "ai/playerbot/policy/quest/QuestFilterPolicy.h").read_text()
         self.assertIn("bool QuestInBotScope(", text)
+        self.assertIn("bool QuestRelationRowInTravelScope(", text)
         self.assertIn("bool IsDeniedForeverQuest(", text)
 
 

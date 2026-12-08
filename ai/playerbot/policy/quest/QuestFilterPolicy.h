@@ -103,6 +103,14 @@ inline bool QuestInBotScope(std::uint32_t questId, std::int32_t expansion, std::
     return inScope && !(expansion == -2 && IsDeniedForeverQuest(questId, title));
 }
 
+// One travel relation row: a starter (giver) row is a pickup destination and needs the pickup's spawned giver+ender
+// eligibility, so a spawned starter with no spawned ender is never offered. A turn-in row keeps the scope rule only:
+// an item-started quest has no spawned giver (UseQuestGiverItem accepts it) but still has a reward NPC to walk to.
+inline bool QuestRelationRowInTravelScope(bool starter, bool inScope, bool pickupEligible)
+{
+    return inScope && (!starter || pickupEligible);
+}
+
 inline bool IsVanillaOrCustomQuest(std::uint32_t questId, std::int32_t expansion, bool hasSpawnedGiver, bool hasSpawnedEnder, std::string_view title)
 {
     if (!hasSpawnedGiver || !hasSpawnedEnder)

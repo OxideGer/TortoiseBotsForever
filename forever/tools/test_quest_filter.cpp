@@ -40,9 +40,17 @@ int main()
     assert(ai::IsVanillaOrCustomQuest(97004u, -2, true, true, "Testament of the Fallen"));
     assert(ai::IsVanillaOrCustomQuest(93521u, -2, true, true, "Challenger of the Gods"));
 
-    // A spawned starter with no spawned ender is not a travel destination either: the giver rows of both travel
+    // A spawned starter with no spawned ender is not a travel destination either: the starter rows of both travel
     // builders call this same giver+ender gate as the pickup action, so travel cannot offer a refused quest.
     assert(!ai::IsVanillaOrCustomQuest(94774u, -2, true, false, "Divine Grace"));
+
+    // Travel relation rows: a starter row needs the pickup eligibility; a turn-in row keeps the scope rule only, so
+    // an item-started quest (no spawned giver) still walks to its reward NPC.
+    assert(!ai::QuestRelationRowInTravelScope(true, true, false));
+    assert(ai::QuestRelationRowInTravelScope(false, true, false));
+    assert(!ai::QuestRelationRowInTravelScope(true, false, true));
+    assert(ai::QuestRelationRowInTravelScope(true, true, true));
+    assert(!ai::QuestRelationRowInTravelScope(false, false, true));
 
     // Vanilla Expansion == 0 with spawned giver and ender is accepted, even with a test-like title:
     // the deny list is Expansion -2 only.
