@@ -95,6 +95,16 @@ int main()
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleDps)) == 2);
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 40, 2, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleNone)) == 2);
 
+    // #1029: this same resolution feeds the Righteous Fury rule (PaladinKitDropsRighteousFury): a temporary dps role keeps a forced
+    // protection tank on its tank kit, so its aura stays, while the owner's dps order and any non-protection spec drop it.
+    CHECK(!hy::PaladinKitDropsRighteousFury(sp::ClassPaladin,
+        sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleTank))));  // run demotion
+    CHECK(hy::PaladinKitDropsRighteousFury(sp::ClassPaladin,
+        sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31, hy::RoleIsOwnOrder(hy::RoleDps, hy::RoleDps))));    // owner dps
+    // `.tb spec` writes no role: a cleared spec (-1) with retribution talents resolves to retribution, protection talents to protection.
+    CHECK(hy::PaladinKitDropsRighteousFury(sp::ClassPaladin, sp::ResolveKitSpecTab(sp::ClassPaladin, 40, -1, hy::RoleNone, 0, 5, 31)));
+    CHECK(!hy::PaladinKitDropsRighteousFury(sp::ClassPaladin, sp::ResolveKitSpecTab(sp::ClassPaladin, 40, -1, hy::RoleNone, 0, 31, 5)));
+
     // 3b. A forced role names the class's single tree for that role, so the
     // role alone re-targets gear without a respec.
     // Healer: holy/restoration, even with the points in a damage tree.

@@ -135,21 +135,12 @@ int main()
         CHECK(hy::PickSubstituteTankGuid(party, false) == 60);
     }
 
-    // #1029: a paladin ordered out of the tank role drops its Righteous Fury aura; a tank order or a release keeps it.
-    CHECK(hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleDps));
-    CHECK(hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleHealer));
-    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleTank));
-    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleNone));
-    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassWarrior, hy::RoleDps));
-
-    // #1029: `.tb spec` writes no role, so a spec write that leaves the protection tree drops the aura by itself; a protection or a
-    // cleared spec (the role or the talents decide) keeps it.
-    CHECK(hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 0));     // holy
-    CHECK(hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 2));     // retribution
-    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, 1));    // protection
-    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, -1));   // cleared: nothing is forced
-    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassPaladin, -2));   // no spec write
-    CHECK(!hy::DropsRighteousFuryOnSpec(hy::ClassWarrior, 2));    // no paladin aura
+    // #1029: Righteous Fury belongs to the protection kit alone; the call site decides on the kit the engine plays after the write.
+    CHECK(hy::PaladinKitDropsRighteousFury(hy::ClassPaladin, 0));   // holy
+    CHECK(hy::PaladinKitDropsRighteousFury(hy::ClassPaladin, 2));   // retribution
+    CHECK(!hy::PaladinKitDropsRighteousFury(hy::ClassPaladin, 1));  // protection
+    CHECK(!hy::PaladinKitDropsRighteousFury(hy::ClassWarrior, 0));  // other classes have no such aura
+    CHECK(!hy::PaladinKitDropsRighteousFury(hy::ClassDruid, 2));
 
     // ---- 2. Multi-healer assignment policy ----
     ai::HealingBands const bands{30.0f, 60.0f, 85.0f, 95.0f};

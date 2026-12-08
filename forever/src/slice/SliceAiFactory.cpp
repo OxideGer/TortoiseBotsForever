@@ -376,6 +376,13 @@ int AiFactory::GetKitSpecTab(const Player* player, PlayerbotAI* const facade)
         TortoiseBots::slice::hybrid::RoleIsOwnOrder(ordered, lasting));
 }
 
+int AiFactory::GetCombatKitSpecTab(const Player* player, PlayerbotAI* const facade)
+{
+    // The combat kit's own resolution (KitSpecTab: the group-inferred role counts). A facade that belongs to another player must not lend
+    // its role (the loot roll reads every member's AI in turn), as in GetKitSpecTab.
+    return KitSpecTab(player, facade && player && facade->GetBot() == player ? facade : nullptr);
+}
+
 // The full factory's text (AiFactory.cpp:633-642), compiled here because AiFactory.cpp is not in the slice: non-tank bots of a party with a real
 // player master or of a commanded party back off the tank's threat. The full factory also calls BotCommands::NoteCommanderThreat (the commander's
 // "this strategy came from the binding" mark, undone when the commander unbinds); the slice has no unbind, so the mark is not kept (NEEDS FROM

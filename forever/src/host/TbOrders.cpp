@@ -2281,22 +2281,12 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
                 Roles()[guid] = write.role;
             else
                 Roles().erase(guid);
-            // #1029: a paladin ordered out of the tank role drops the tank's threat aura. The rebuilt kit (retribution or holy) never
-            // casts it again, so one already up would otherwise keep generating threat under the new role.
-            if (TortoiseBots::slice::hybrid::DropsRighteousFuryOnRole(unsigned(bot->GetClass()), write.role))
-                bot->RemoveAurasDueToSpell(25780);
         }
     }
     int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
     bool const specChanged = write.specTab >= -1 && write.specTab != oldSpecTab;
     if (write.specTab >= -1)
         PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);
-
-    // #1029: a spec write that leaves the protection tree drops the tank's threat aura as a role write does. The queued `.tb spec` path sets
-    // no role, so an automatic-role protection paladin would otherwise keep Righteous Fury while the rebuilt holy or retribution kit never
-    // casts it again, and the stale aura still reads as the party's substitute tank.
-    if (TortoiseBots::slice::hybrid::DropsRighteousFuryOnSpec(unsigned(bot->GetClass()), write.specTab))
-        bot->RemoveAurasDueToSpell(25780);
 
     if (engine)
     {
@@ -2314,6 +2304,15 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     // spent outside the word's tree). A bare role (specTab -1) never respecs here.
     if (write.specTab >= 0)
         TortoiseBots::talents::RespecForSpec(bot, write.specTab, specChanged);
+
+    // #1029: Righteous Fury (25780) belongs to the kit the engine plays, so the decision is taken on that kit after the writes (the engine
+    // builds it above). A role a run or a group fill holds for a while keeps a forced protection tree, a `.tb spec` write sets no role, and a
+    // cleared spec lets the role or the talents decide; the role or the written tab alone would strip the tank's aura or leave it on a
+    // damage kit. A real player's character has no bot kit, so its own aura is never touched.
+    if (hostBot && bot->GetClass() == CLASS_PALADIN &&
+        TortoiseBots::slice::hybrid::PaladinKitDropsRighteousFury(unsigned(bot->GetClass()),
+            AiFactory::GetCombatKitSpecTab(bot, ai)))
+        bot->RemoveAurasDueToSpell(25780);
 
     code.clear();
     detail.clear();

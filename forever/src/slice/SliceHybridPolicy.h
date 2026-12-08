@@ -88,21 +88,14 @@ struct GroupMemberRoleInfo
     std::uint8_t defaultRole = RoleNone;
 };
 
-// A paladin ordered out of the tank role drops Righteous Fury (25780): the aura is the tank's threat buff, and the role change rebuilds a
-// retribution (dps) or holy (healer) kit that never casts it again (issue #1029), so one already up must not keep its threat under the new
-// role. A tank order and a release (role none) keep it: the kit may still resolve to protection.
-inline bool DropsRighteousFuryOnRole(unsigned classId, std::uint8_t role)
+// Righteous Fury (25780) belongs to the paladin's protection kit alone (tab 1): it is the tank's threat buff, a holy (0) or retribution (2)
+// kit never casts it, and one already up under another kit still generates threat and reads the bot as the party's substitute tank (issue
+// #1029). The decision is taken on the kit the engine plays after a role or spec write, never on the role or the written tab alone: a role a
+// run or a group fill sets for a while, a `.tb spec` write (which sets no role) and a cleared spec all pick their kit through the role and
+// the talents. Every other class has no such aura.
+inline bool PaladinKitDropsRighteousFury(unsigned classId, int kitSpecTab)
 {
-    return classId == ClassPaladin && (role == RoleDps || role == RoleHealer);
-}
-
-// A paladin whose spec write leaves the protection tree drops Righteous Fury (25780) too: `.tb spec` writes no role, so an automatic-role
-// protection paladin would otherwise keep the tank's threat aura while the rebuilt holy (0) or retribution (2) kit never casts it again, and
-// the stale aura still makes it the party's substitute tank (issue #1029). A protection spec (1), a cleared one (-1: the role or the talents
-// decide) and every other class leave the aura alone.
-inline bool DropsRighteousFuryOnSpec(unsigned classId, int forcedSpecTab)
-{
-    return classId == ClassPaladin && forcedSpecTab >= 0 && forcedSpecTab <= 2 && forcedSpecTab != 1;
+    return classId == ClassPaladin && kitSpecTab != 1;
 }
 
 // Whether the active role is the bot's own (PlayerbotAIStorage's lasting role: a `.tb role` / `.bot role` order, or the role it was hired
