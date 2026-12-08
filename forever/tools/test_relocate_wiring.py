@@ -49,7 +49,7 @@ class RescueDestinations(unittest.TestCase):
         self.assertIn("RescuePointVerdict::Unplaceable", helper)
         self.assertIn("return true;", helper)
         terrain = region(HOST, "bool LoadedTerrainAt(", "// True when the point must be skipped")
-        self.assertIn("sMapMgr.FindMap", terrain)
+        self.assertIn("sMapMgr->FindMap", terrain)
         self.assertIn("IsGridLoaded", terrain)
         self.assertIn("GetZoneAndAreaId", terrain)
         alt = read(ROOT / "forever/src/host/TbHostAltLevelZone.cpp")

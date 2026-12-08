@@ -129,7 +129,7 @@ bool LoadedTerrainAt(WorldLocation const& loc, uint32& zoneId, uint32& areaId)
 {
     zoneId = 0;
     areaId = 0;
-    Map* const map = sMapMgr.FindMap(loc.GetMapId(), 0);
+    Map* const map = sMapMgr->FindMap(loc.GetMapId(), 0);
     if (!map || !map->IsGridLoaded(loc.GetPositionX(), loc.GetPositionY()))
         return false;
     sTerrainMgr.GetZoneAndAreaId(PhasingHandler::GetEmptyPhaseShift(), zoneId, areaId, loc.GetMapId(),
