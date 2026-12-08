@@ -574,6 +574,14 @@ run::RunRec* RunOf(Player* bot)
 // where it stood (DME 12-08 seq 25: priest, mage, rogue and hunter 13-17 yd from the stand for 35 s). The tank is never walked
 // (it picks up what hits the party; only a chase of a unit past the chase edge that is on nobody else ends), and a member that
 // must go out to reach a unit is left to its own reach.
+// #1049: the one "walk allowed" check point of the party's leash walks: the stand-pull leash and the fight tether both ask it before they move
+// a member, so a walk one refuses the other does not make (a step out of a ring and a walk back into it would ping-pong). Nothing refuses a
+// walk yet. When #1083 (the Gnomeregan mine rings) lands, StandPullWalkEntersMineRing goes here: whichever PR lands second adds the call.
+bool PartyWalkAllowed(Player*, float, float, float)
+{
+    return true;
+}
+
 // Returns whether it walked the member this tick (the fight tether below does not walk it again: one owner per member per tick).
 bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
 {
@@ -600,6 +608,8 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
                 return false;
         }
     }
+    if (!PartyWalkAllowed(bot, wx, wy, wz))
+        return false;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
     return true;
@@ -612,6 +622,8 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
 {
     float wx = 0.0f, wy = 0.0f, wz = 0.0f;
     if (leashWalked || !bot || !ai || !ai::FightTetherSupervise(ai, bot, wx, wy, wz))
+        return;
+    if (!PartyWalkAllowed(bot, wx, wy, wz))
         return;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);

@@ -399,7 +399,11 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // with still none the member is left to its own movement a while.
     if (!FightTetherWalkBack(tether, m, wx, wy, wz, walked.noHeadway >= kFightTetherDirectAfterWalks))
         return false; // a cast under way
-    float const dist = FightTetherDist(m.x, m.y, m.z, tether.ax, tether.ay, tether.az);
+    // Headway is measured to the spot the walk heads for (a healer walks to the living tank, whatever the anchor: with the tank out
+    // fetching a pack, a walk toward it takes the healer away from the stand and is still headway).
+    float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+    FightTetherReference(tether, m, rx, ry, rz);
+    float const dist = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
     if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
         ++walked.noHeadway;
     else

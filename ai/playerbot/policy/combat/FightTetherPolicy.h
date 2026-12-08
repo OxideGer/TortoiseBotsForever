@@ -27,6 +27,7 @@ namespace ai
 {
     constexpr float kFightTetherYd = 30.0f;            // the bound from the anchor (AiPlayerbot.DungeonRunFightTetherYd)
     constexpr float kFightTetherEdgeMarginYd = 3.0f;   // a walk back ends this far inside the bound; a kite lands inside it too
+    constexpr float kFightTetherStopShortYd = 5.0f;    // a direct or out-of-sight walk ends this far from the reference, not on its feet
     constexpr float kFightTetherHealMarginYd = 2.0f;   // a healer keeps this much inside its heal range of the tank
     constexpr float kFightTetherCastOverYd = 8.0f;     // a cast under way is walked away from only this far past the bound
     constexpr float kFightTetherReachSlackYd = 4.0f;   // a ranged reach aims inside its range and may walk on for sight: the pick allows for it
@@ -117,33 +118,44 @@ namespace ai
         return FightTetherDist(m.x, m.y, m.z, t.ax, t.ay, t.az) > FightTetherBoundYd(t, m);
     }
 
-    // The walk back: true with the point (wx, wy, wz) on the way from the member to its reference (the tank for a healer, else the
-    // anchor), kFightTetherEdgeMarginYd inside the bound; its height is the reference's (a point between two floors is no ground).
-    // `direct`: the point is the reference's own spot (a walk back that made no headway: a wall or another floor between). A cast
-    // under way is left to finish unless the member is more than kFightTetherCastOverYd past the bound.
+    // The spot a walk back heads for: the living tank for a healer, else the anchor (the supervision measures its headway to it too).
+    inline void FightTetherReference(FightTether const& t, FightTetherMember const& m, float& rx, float& ry, float& rz)
+    {
+        if (m.role == FightTetherRole::Healer && t.tankAlive)
+        {
+            rx = t.tx; ry = t.ty; rz = t.tz;
+            return;
+        }
+        rx = t.ax; ry = t.ay; rz = t.az;
+    }
+
+    // The walk back: true with the point (wx, wy, wz) on the way from the member to its reference (FightTetherReference),
+    // kFightTetherEdgeMarginYd inside the bound; its height is the reference's (a point between two floors is no ground).
+    // `direct`: the point is on the way to the reference itself (a walk back that made no headway: a wall or another floor between),
+    // and so is one for a healer out of sight only: it ends kFightTetherStopShortYd short of the reference, not on the tank's feet (a
+    // member already that close gets no walk). A cast under way is left to finish unless the member is more than
+    // kFightTetherCastOverYd past the bound.
     inline bool FightTetherWalkBack(FightTether const& t, FightTetherMember const& m, float& wx, float& wy, float& wz, bool direct = false)
     {
         if (!FightTetherOutside(t, m))
             return false;
         float bound = FightTetherBoundYd(t, m);
-        float rx = t.ax, ry = t.ay, rz = t.az;
+        float rx, ry, rz;
+        FightTetherReference(t, m, rx, ry, rz);
         if (m.role == FightTetherRole::Healer && t.tankAlive)
-        {
-            // A healer goes to the living tank, inside its heal range (the tank is the anchor but for a stand pull).
-            rx = t.tx; ry = t.ty; rz = t.tz;
             bound = FightTetherHealYd(t, m);
-        }
         float const d = FightTetherDist(m.x, m.y, m.z, rx, ry, rz);
         if (m.casting && d <= bound + kFightTetherCastOverYd)
             return false;
         float const inside = std::max(1.0f, bound - kFightTetherEdgeMarginYd);
+        float stop = inside;
         if (direct || d <= inside)
         {
-            // Out only by sight (a healer behind a wall), or sent straight to the spot: the reference's own spot is the point.
-            wx = rx; wy = ry; wz = rz;
-            return true;
+            if (d <= kFightTetherStopShortYd)
+                return false;
+            stop = kFightTetherStopShortYd;
         }
-        float const k = inside / d;
+        float const k = stop / d;
         wx = rx + (m.x - rx) * k;
         wy = ry + (m.y - ry) * k;
         wz = rz;

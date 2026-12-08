@@ -163,10 +163,31 @@ int main()
         CHECK(FightTetherWalkBack(t, mage, wx, wy, wz));
         CHECK(wz == 0.0f && wx > 0.0f && wx < 50.0f);               // the point stands on the tank's floor, not in the air between
         CHECK(FightTetherWalkBack(t, mage, wx, wy, wz, true));
-        CHECK(wx == 0.0f && wy == 0.0f && wz == 0.0f);
+        CHECK(wz == 0.0f && wx > 0.0f); CHECK(Dist(wx, wy, wz, 0, 0, 0) > 3.0f && Dist(wx, wy, wz, 0, 0, 0) < 5.01f); // 5 yd from the tank, not on its feet (3D: the member is on another floor; z is the tank's)
         FightTetherMember healer = At(FightTetherRole::Healer, 15.0f);
         healer.seesTank = false;
-        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz) && wx == 0.0f); // out of sight only: the tank's spot
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));       // out of sight only: toward the tank, ending 5 yd short of it
+        CHECK(Dist(wx, wy, wz, 0, 0, 0) > kFightTetherStopShortYd - 0.01f && Dist(wx, wy, wz, 0, 0, 0) < kFightTetherStopShortYd + 0.01f);
+        healer.x = 4.0f;                                         // already within 5 yd: no walk to make
+        CHECK(!FightTetherWalkBack(t, healer, wx, wy, wz));
+    }
+
+    // The healer's walk heads for the living tank, not the anchor: its reference is the tank, so a walk toward a moving tank is headway.
+    {
+        FightTether t;
+        t.on = true;
+        FightTetherAnchor(t, true, 0, 0, 0, true, 60, 0, 0);     // the stand armed at the origin, the tank fetching the pack 60 yd out
+        FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
+        healer.healRangeYd = 40.0f;                              // 50 yd from the tank: out of heal reach
+        float rx = 0, ry = 0, rz = 0, wx = 0, wy = 0, wz = 0;
+        FightTetherReference(t, healer, rx, ry, rz);
+        CHECK(rx == 60.0f);
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz));
+        CHECK(Dist(wx, wy, wz, 60, 0, 0) < Dist(healer.x, healer.y, healer.z, 60, 0, 0) - kFightTetherHeadwayYd); // toward the tank: closer to the reference...
+        CHECK(Dist(wx, wy, wz, 0, 0, 0) > Dist(healer.x, healer.y, healer.z, 0, 0, 0));                           // ...though farther from the stand
+        FightTetherMember mage = At(FightTetherRole::Ranged, 40.0f);
+        FightTetherReference(t, mage, rx, ry, rz);
+        CHECK(rx == 0.0f); // a ranged member's reference is the anchor
     }
 
     // A cast under way is left to finish within kFightTetherCastOverYd of the bound, never beyond it (the mage stood 55 yd out for 90 s).

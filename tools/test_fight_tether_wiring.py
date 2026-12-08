@@ -105,6 +105,20 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertLess(ask, fn.index('"move_reach"'))
         self.assertIn("FightTetherNoteRefusedReach(ai, bot, target);\n                return true;", fn)
 
+    def test_headway_is_measured_to_the_reference_the_walk_heads_for(self):
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        self.assertIn("FightTetherReference(tether, m, rx, ry, rz);", sup)
+        self.assertIn("FightTetherDist(m.x, m.y, m.z, rx, ry, rz)", sup)
+        self.assertNotIn("FightTetherDist(m.x, m.y, m.z, tether.ax, tether.ay, tether.az)", sup)
+
+    def test_both_leash_walks_ask_the_one_walk_allowed_check(self):
+        # When #1083 lands, StandPullWalkEntersMineRing goes into PartyWalkAllowed (whichever PR lands second adds the call).
+        self.assertIn("bool PartyWalkAllowed(Player*, float, float, float)", ORDERS)
+        leash = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        tether = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
+        for fn in (leash, tether):
+            self.assertLess(fn.index("PartyWalkAllowed(bot, wx, wy, wz)"), fn.index("MovePointCompat("))
+
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())
 
