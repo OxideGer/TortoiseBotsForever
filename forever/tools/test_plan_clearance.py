@@ -445,6 +445,27 @@ class Tbf1061(unittest.TestCase):
         boss2 = dict(guid=3, entry=8582, x=4.0, y=-4.0, z=0.0, move=0, path=0)
         steps2 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8582')}
         self.assertFalse(any('8582' in e for e in PC.clearance(steps2, [], 0, spawn_data=([boss, boss2], {}))[0]))
+        # a unit row names the boss's spawn: another spawn of the same entry stays a living joiner
+        own_boss = dict(guid=6, entry=8580, x=0.0, y=0.0, z=0.0, move=0, path=0)
+        near_twin = dict(guid=5, entry=8580, x=2.0, y=0.0, z=0.0, move=0, path=0)
+        steps3 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580)}
+        errs3, _ = PC.clearance(steps3, [unit(0, 0, 8580, 0.0, 0.0)], 0, spawn_data=([near_twin, own_boss], {}))
+        self.assertTrue(any('living 8580 5' in e and 'joins the fight' in e for e in errs3), errs3)
+
+    def test_overlay_applies_duplicate_key_updates(self):
+        import test_plan_rows_forever as T
+        cols = ('`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, '
+                '`entries`, `comment`')
+        vals = "('p', 0, 1, 'move', 0, 0.0, 5.0, 0.0, 0, 0, 0, 0, 0, '', '')"
+        rows = {(0, 1): dict(plan='p', leg=0, seq=1, kind='move', entry=0, x=100.0, y=0.0, z=0.0, radius=0, item=0, param=0,
+                             flags=0, timeout_s=0, entries='', comment='')}
+        dup = f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES\n{vals}\nON DUPLICATE KEY UPDATE `x` = 200.0, `y` = VALUES(`x`);"
+        got, _ = T.apply_migration(rows, [], dup, 'p')
+        self.assertEqual((got[(0, 1)]['x'], got[(0, 1)]['y']), (200.0, 0.0))   # the server's row, not the VALUES tuple
+        with self.assertRaises(ValueError):   # a plain INSERT of a key the table already holds does not load on the server
+            T.apply_migration(rows, [], f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES\n{vals};", 'p')
+        ignored, _ = T.apply_migration(rows, [], f"INSERT IGNORE INTO `ai_dungeon_step` ({cols}) VALUES\n{vals};", 'p')
+        self.assertEqual(ignored[(0, 1)]['x'], 100.0)
 
     def test_boss_joiner_measures_from_the_boss_spawn(self):
         # the boss stands 14 yd off his row's point and an enemy 14 yd beyond him: 14 yd from the boss, not 28 from the point

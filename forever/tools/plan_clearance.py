@@ -18,8 +18,9 @@ Liveness (plan order, legs ascending, seq ascending):
     is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. Any
     living unowned spawn sharing a waypoint `path` with a patroller a row owns is also owned by that row (walks with the pull).
     A patrol lane stays alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack:
-    it stays alive until its own row (the joiner rule below finds it). A boss row owns the nearest spawn of its `entry` (or of one of
-    its `entries`) within 15 yd of its point even without a unit row, so the boss is never his own joiner and is dead after the row;
+    it stays alive until its own row (the joiner rule below finds it). A boss row without a unit row for a target entry owns the
+    nearest spawn of that entry within 15 yd of the row's point (the boss, or an add it kills first), so the boss is never his own
+    joiner and is dead after the row; extra spawns of the same entry stay living joiners;
   * UNOWNED units are ALWAYS alive: a spawn no row owns is alive for the whole plan. A lane no row pulls (a patroller no row owns,
     or a lane with no spawn row) is only ever a WARNING (`UNPULLED lane`, never hidden: dire_maul_north's corridor Brute was such a
     patrol and wiped a run); `unpulled_lanes=True` makes them errors. Pool alternates (guid >= 25000000) are left out; `neutral`
@@ -268,24 +269,26 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
     unit_pts = collections.defaultdict(list)
     for u in units:
         unit_pts[(int(u['leg']), int(u['seq']))].append((float(u['x']), float(u['y']), float(u['z'])))
-    # A boss row with no unit row for the boss still owns the spawn it kills: the nearest spawn of its `entry`, or of one of its
-    # `entries` (the adds it kills first), within BOSS_OWN_YD of the row's point. Without it the boss stands as a living joiner in
-    # his own fight and stays alive for every later row (TBF #1098). A spawn a row already owns is left alone: a later row's unit
-    # there is an enemy that really joins.
+    # A boss row that no unit row names for a target entry still owns the nearest spawn of it: the boss it kills, or an add it
+    # kills first (`entries`). A unit row names the spawn, so nothing more is claimed for that entry: another spawn of the same
+    # entry stays a living joiner (TBF #1098).
     for q in sorted(steps):
         r = steps[q]
         entry = int(r.get('entry') or 0)
         if r['kind'] != 'boss' or not entry:
             continue
-        want = {entry} | {int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))}
+        matched = {int(u['entry']) for u in units if (int(u['leg']), int(u['seq'])) == q}
         here = (float(r['x']), float(r['y']), float(r['z']))
-        for d, guid in sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid']) for s in packs if s['entry'] in want):
-            if d > BOSS_OWN_YD:
-                break
-            if guid in owner:
+        for want in [entry] + [int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))]:
+            if want in matched:
                 continue
-            owner[guid] = q
-            per_row[q].append(guid)
+            for d, guid in sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid'])
+                                  for s in packs if s['entry'] == want and s['guid'] not in owner):
+                if d > BOSS_OWN_YD:
+                    break
+                owner[guid] = q
+                per_row[q].append(guid)
+                break
     findings = []
 
     def alive(o, q):

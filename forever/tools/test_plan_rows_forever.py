@@ -1558,8 +1558,32 @@ def _parse_sql_literal(expr):
     return None
 
 
+def _apply_duplicate_update(row, values_row, text, source, stmt):
+    """Apply an INSERT's ON DUPLICATE KEY UPDATE assignments to the row already in the table: `col` = VALUES(`col`) takes the
+    inserted tuple's value, a literal sets it, `col` = `col` changes nothing; any other expression raises, so the overlay never
+    validates a row the server will not load."""
+    for item in _split_outside(text, r"\s*,\s*"):
+        mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+        if not mc:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        col, rhs = mc.group(1), mc.group(2).strip()
+        if (mv := re.fullmatch(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", rhs, re.I)):
+            row[col] = values_row[mv.group(1)]
+        elif (lit := _parse_sql_literal(rhs)) is not None:
+            row[col] = lit
+        elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and mb.group(1) == col:
+            row[col] = int(row[col]) | int(mb.group(2))
+        elif re.fullmatch(rf"`?{re.escape(col)}`?", rhs, re.I):
+            pass
+        else:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+
+
 def apply_migration(rows, units, text, name, source='<migration>'):
-    """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`."""
+    """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
+
+    An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
+    a plain INSERT there raises, since the server would not load it."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
     for stmt in _split_sql_statements(text):
@@ -1623,18 +1647,44 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             tbl = m_ins.group(1)
             if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
                 continue
-            norm = re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt, count=1, flags=re.I) + ";\n"
+            ignore = bool(re.match(r"^INSERT\s+IGNORE", stmt, re.I))
+            values = m_ins.group(3)
+            m_dup = re.search(r"\bON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.+)$", values, re.I | re.S)
+            dup_part = m_dup.group(1).strip() if m_dup else None
+            if m_dup:
+                values = values[:m_dup.start()]
+            norm = re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt[:m_ins.start(3)] + values, count=1, flags=re.I) + ";\n"
+            norm = re.sub(r"^INSERT\s+IGNORE\s+", "INSERT ", norm, count=1, flags=re.I)   # the parser knows the plain form
             parsed = P.parse_sql(norm)
             if tbl not in parsed or not parsed[tbl][1]:
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if tbl == 'ai_dungeon_step':
                 for s in parsed[tbl][1]:
-                    if s.get('plan') == name:
-                        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+                    if s.get('plan') != name:
+                        continue
+                    key = (int(s['leg']), int(s['seq']))
+                    if key in rows:
+                        # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
+                        if dup_part:
+                            _apply_duplicate_update(rows[key], s, dup_part, source, stmt)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
+                        rows[key] = dict(s)
             else:
+                by_key = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in units}
                 for u in parsed[tbl][1]:
-                    if u.get('plan') == name:
+                    if u.get('plan') != name:
+                        continue
+                    key = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if key in by_key:
+                        if dup_part:
+                            _apply_duplicate_update(by_key[key], u, dup_part, source, stmt)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
                         units.append(dict(u))
+                        by_key[key] = units[-1]
             continue
 
         m_upd = re.match(r"^UPDATE\s+`?(\w+)`?\s+SET\s+", stmt, re.I | re.S)
