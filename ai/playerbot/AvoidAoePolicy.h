@@ -385,12 +385,24 @@ namespace ai
     }
 
     // How far from the bot a mine can still matter to a step-out: the widest landing the search tries
-    // (kAoeFallbackWideStepYd) plus the mine's ring. The cached 15 yd trigger list does not reach that far, so a landing
-    // is judged against a scan of this radius (Codex review of #1083: a mine 18 yd off, absent from the list, with a
-    // candidate 14 yd that way landing 4 yd from it).
+    // (kAoeFallbackWideStepYd, or the tank drag step cap kMaxTankDragStepYd for a landing away from another hazard) plus
+    // the mine's ring. The cached 15 yd trigger list does not reach that far, so a landing is judged against a scan of this
+    // radius (Codex review of #1083: a mine 18 yd off, absent from the list, with a candidate 14 yd that way landing 4 yd
+    // from it).
     inline float ProximityMineScanYd(ProximityMine const& mine)
     {
-        return kAoeFallbackWideStepYd + ProximityMineRingYd(mine) + 1.0f;
+        float const widest = kAoeFallbackWideStepYd > kMaxTankDragStepYd ? kAoeFallbackWideStepYd : kMaxTankDragStepYd;
+        return widest + ProximityMineRingYd(mine) + 1.0f;
+    }
+
+    // The radius a live mine is registered with as a movement hazard (chase, follow and position moves keep their end
+    // points and paths out of it): the ring plus a yard, so a bot that just stepped out is not chased back to the rim
+    // (the keep-out rows' own margin, kCreatureAuraHazardMargin).
+    constexpr float kProximityMineHazardMarginYd = 1.0f;
+
+    inline float ProximityMineHazardYd(ProximityMine const& mine)
+    {
+        return ProximityMineRingYd(mine) + kProximityMineHazardMarginYd;
     }
 
     // Whether a straight walk from A to B goes into the hazard's ring: it ends inside it, or it starts outside and passes

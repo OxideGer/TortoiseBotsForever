@@ -159,6 +159,17 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat())", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
+    def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
+        # Codex review of #1083: a melee bot that stepped out must not be chased back into the ring.
+        trig = (ROOT / "ai/playerbot/strategy/triggers/GenericTriggers.cpp").read_text()
+        fn = body(trig, "bool AoeThreatNearbyTrigger::IsActive()", "\n}\n")
+        mine = fn.index("FindProximityMine(listed->GetMapId(), listed->GetEntry())")
+        self.assertLess(mine, fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));"))
+        block = fn[mine:fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));")]
+        self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),", block)
+        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine));", block)
+        self.assertIn("continue;", block)
+
     def test_landings_clear_every_mine_ring_and_ignore_mines_as_unpulled_hostiles(self):
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")

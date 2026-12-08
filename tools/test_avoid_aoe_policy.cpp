@@ -357,6 +357,12 @@ int main()
     // with a candidate 14 yd that way (4 yd from it) is inside the scan and its ring (Codex review of #1083).
     CHECK(ai::ProximityMineScanYd(*mine) >= kAoeFallbackWideStepYd + ai::ProximityMineRingYd(*mine));
     CHECK(ai::ProximityMineScanYd(*mine) > 18.0f && 18.0f > kMaxAoeAvoidRadiusYd);
+    // ... and out to the tank drag step too (30 yd, a landing away from another hazard): a mine 38 yd ahead with a 30 yd
+    // candidate that way lands 8 yd from it (Codex review of #1083).
+    CHECK(ai::ProximityMineScanYd(*mine) >= kMaxTankDragStepYd + ai::ProximityMineRingYd(*mine));
+    CHECK(LandingInsideHazard(std::vector<AoeHazardCircle>{ai::ProximityMineCircle(*mine, 38.0f, 0.0f, 0.0f)}, 30.0f, 0.0f, 0.0f));
+    // The movement hazard a live mine is registered with reaches a yard past the ring, so a chase is not drawn back to its rim.
+    CHECK(ai::ProximityMineHazardYd(*mine) == ai::ProximityMineRingYd(*mine) + ai::kProximityMineHazardMarginYd);
     AoeHazardCircle const farMine = ai::ProximityMineCircle(*mine, 18.0f, 0.0f, 0.0f);
     CHECK(LandingInsideHazard(std::vector<AoeHazardCircle>{farMine}, 14.0f, 0.0f, 0.0f));
     // A leash walk that starts and ends clear of a ring but crosses it is a walk into the mine (Codex review of #1083).
