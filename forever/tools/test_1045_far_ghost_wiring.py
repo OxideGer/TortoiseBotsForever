@@ -24,8 +24,17 @@ class FarGhostWiring(unittest.TestCase):
         start = policy.index("inline bool FarGhostRaise(")
         rule = policy[start:policy.index("// A full party's wipe (every member dead", start)]
         self.assertIn("!f.reviveRouteReturn || !f.players.empty()", rule)
-        self.assertIn("corpseYd <= kReviveBringOutYd", rule)
+        self.assertIn("EngagedPlanBoss(r, f)", rule)
         self.assertIn("r.ghostRescues.push_back(name)", rule)
+        # who the rescue owns: far non-sentinel dead bodies of a bot-only party (an unread member slot defers), tries left
+        owned = policy[policy.index("inline std::vector<std::string> FarRescueOwned("):start]
+        self.assertIn("f.unreadMemberSlots != 0", owned)
+        self.assertIn("corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd", owned)
+        self.assertIn("tried->second >= kStrandTries", owned)
+        # the party's revive stays off an owned member (a refused teleport must never fall through to a release)
+        tick_end = policy[policy.index("// #1045: the party's revive would raise a far body"):]
+        self.assertIn('if (order == "revive party")', tick_end[:200 + 200])
+        self.assertIn("FarRescueOwned(r, f)", tick_end[:600])
 
     def test_the_glue_raises_and_teleports_the_named_ghosts(self):
         glue = text("forever/src/host/run/TbRun.cpp")
