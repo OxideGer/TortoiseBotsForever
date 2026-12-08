@@ -14228,6 +14228,69 @@ static void TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104()
     CHECK(off.walkBack && off.walkBackIdx == 1);
 }
 
+// T18: the ghosts' takeover is the corpse revive's own deadline, the resurrection hold's time included: at 250 s of
+// regroup with the hold's 120 s on the clock the regroup still owns the bodies, and the ghost is fetched at its bound
+// without the pause. Fails before the fix: the takeover ran at the bare 240 s of regroup time, the hold's time skipped.
+static void TestStandPullGhostRecoveryWaitsForTheCorpseDeadline_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"};
+    CHECK(Tick(r, mixed) == "revive party"); // the plain regroup's release
+    r.reviveBaseMs = 120000; // the hold gave up 120 s into the regroup
+    for (std::uint32_t ms = 0; ms <= 250000; ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.note.find("the return to the stand") == std::string::npos); // the corpses are still the regroup's
+    CHECK(r.ghostRescues.empty());
+    CHECK(r.state == State::Running);
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    for (std::uint32_t ms = 0; ms <= 70000 && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"})); // the recovery at the corpse deadline, not the pause
+    CHECK(r.state == State::Running);
+}
+
+// T19: past the deadline a release is not re-sent over a resurrection being cast: the ghost's own recovery goes on and
+// the body is left to the resurrector. Fails before the fix: the ghost branch re-sent `revive party` at its 60 s
+// re-send over the cast.
+static void TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"};
+    CHECK(Tick(r, mixed) == "revive party");
+    for (std::uint32_t ms = 0; ms <= 294000; ms += kTickMs)
+        Tick(r, mixed, kTickMs); // past the takeover, short of the next 60 s release
+    mixed.rezInProgress = true; // a resurrector is casting on the body
+    bool released = false;
+    bool fetched = false;
+    for (std::uint32_t ms = 0; ms <= 8000 && !fetched; ms += kTickMs)
+    {
+        released = released || Tick(r, mixed, kTickMs) == "revive party";
+        fetched = r.note.find("still a ghost after 300 s") != std::string::npos;
+    }
+    CHECK(!released); // the 60 s re-send is held off, the cast is never cut
+    CHECK(fetched); // the ghost's own recovery goes on
+    CHECK(r.state == State::Running); // never the regroup's pause
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64363,6 +64426,8 @@ int main()
     TestStandPullMixedGhostAndCorpseIsRecovered_1104();
     TestStandPullGhostRescueLandingDoesNotPause_1104();
     TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104();
+    TestStandPullGhostRecoveryWaitsForTheCorpseDeadline_1104();
+    TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

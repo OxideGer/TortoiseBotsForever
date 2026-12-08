@@ -35962,13 +35962,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // path that does not come back never ends in the regroup's revive pause.
                 // A rescue already sent (a worldport reads the member absent for a tick) stays with the recovery too:
                 // the regroup's revive pause must not fire over a teleport that is landing.
+                // The takeover is the corpse revive's own deadline (kRegroupReviveMs from the resurrection hold giving
+                // up, the pause's own reading): a hold still inside its budget keeps the bodies, and no release goes out
+                // over a resurrection being cast.
                 bool const ghostOnly = !wipeReturnReleases &&
                     (!r.ghostRescueTries.empty() ||
-                        (f.ghosts > 0 && (f.ghosts == f.dead || r.regroupMs >= kRegroupReviveMs)));
+                        (f.ghosts > 0 && (f.ghosts == f.dead ||
+                            r.regroupMs > kRegroupReviveMs + r.reviveBaseMs)));
                 if ((wipeReturnReleases || ghostOnly) && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
-                    if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
+                    if (f.dead > f.ghosts && !f.rezInProgress && (!r.reviveSent || r.regroupMs % 60000 < dt))
                     {
                         r.reviveSent = true;
                         order = "revive party";
