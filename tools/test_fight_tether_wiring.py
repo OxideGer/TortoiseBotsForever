@@ -236,6 +236,7 @@ class FightTetherWiringTest(unittest.TestCase):
         # And the chase's own end for a far or out-of-sight unit is that unit's spot (ChaseTo hands it to a walk there).
         self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"),
                         fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"))
+        self.assertIn("botPosition.distance(targetPosition) > sPlayerbotAIConfig.sightDistance", fn)  # ChaseTo's own measure
         self.assertIn("!bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS)", fn)
         hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
         self.assertLess(hold.index("if (!ReadFightTether("), hold.index("FightTetherMayReach("))

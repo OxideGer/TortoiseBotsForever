@@ -508,8 +508,11 @@ namespace ai
                 if (FightTetherReachHeld(ai, bot, target, distance))
                     return false;
                 // A far or out-of-sight unit is handed to a walk to its own spot inside ChaseTo, so that spot is the walk's end: one
-                // the bound does not hold back is no chase, or the member walks out of the bound and is walked back from there.
-                bool const handOff = bot->GetDistance(target) > sPlayerbotAIConfig.sightDistance ||
+                // the bound does not hold back is no chase, or the member walks out of the bound and is walked back from there. The
+                // measure is the one ChaseTo takes (centre to centre), not Unit::GetDistance's edge-to-edge.
+                WorldPosition const botPosition(bot);
+                WorldPosition const targetPosition(target);
+                bool const handOff = botPosition.distance(targetPosition) > sPlayerbotAIConfig.sightDistance ||
                     !bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS);
                 if (handOff && !FightTetherAllowsPoint(ai, bot, target->GetPositionX(), target->GetPositionY(),
                         target->GetPositionZ()))
