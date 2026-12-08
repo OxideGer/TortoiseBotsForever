@@ -46,6 +46,8 @@ struct Record
     float groundFromZ = 0.0f;
     bool groundIntoWater = false;   // the fall ends in water: no fall damage
     int groundRetries = 0;          // an interrupted fall is re-grounded once, then snapped
+    // #1062: IsBeingTeleported() seen on a sample since the grounding started (a teleport may take several samples to land).
+    bool groundTeleportSeen = false;
     // The snap is a near teleport (it reaches the clients and drops the queued fall); the damage is charged when it lands.
     bool snapPending = false;
     uint32 snapUntilMs = 0;
@@ -260,17 +262,33 @@ void Update(Player* bot, engine::Brain* brain)
     // A grounding fall is vertical at the x/y it was grounded at. A bot anywhere else was moved by something else (a teleport above or
     // below it on the same instance, a summon, a new throw): the grounding is dropped, and the watcher starts clean from here, so the
     // move is neither taken for the fall's landing nor charged the old knockback's apex.
-    if ((record.groundFall || record.groundPending) &&
-        (sample.mapId != record.groundMapId || sample.instanceId != record.groundInstanceId ||
-         !kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ,
-             kSnapMoveToleranceYd, kb::kFallArrivedYd)))
+    bool const sameInstance = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId;
+    if (record.groundFall || record.groundPending)
     {
-        TC_LOG_INFO("tortoisebots", "thrown: {} was moved during its grounding fall (z {:.1f}): grounding dropped", bot->GetName(), sample.z);
-        record.groundFall = false;
-        record.groundPending = false;
-        record.groundIntoWater = false;
-        record.groundRetries = 0;
-        record.flight = State();
+        // A teleport may take several samples to land: one seen since the grounding started is remembered.
+        if (bot->IsBeingTeleported())
+            record.groundTeleportSeen = true;
+        bool const moved = !sameInstance ||
+            !kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ,
+                kSnapMoveToleranceYd, kb::kFallArrivedYd);
+        // #1062: the flag alone can be missed, and a same-instance teleport that lands on the fall's own column passes OnTheFallsPath:
+        // a drop no fall could have made since the launch is a teleport down too.
+        bool const teleported = record.groundTeleportSeen || bot->IsBeingTeleported();
+        bool const fellTooFast = kb::FasterThanAFall(record.groundFromZ, sample.z, sample.nowMs - record.groundLaunchMs);
+        if (moved || teleported || fellTooFast)
+        {
+            if (teleported || fellTooFast)
+                TC_LOG_INFO("tortoisebots", "thrown: {} was teleported during its grounding fall (z {:.1f}): grounding dropped",
+                    bot->GetName(), sample.z);
+            else
+                TC_LOG_INFO("tortoisebots", "thrown: {} was moved during its grounding fall (z {:.1f}): grounding dropped", bot->GetName(), sample.z);
+            record.groundFall = false;
+            record.groundPending = false;
+            record.groundIntoWater = false;
+            record.groundRetries = 0;
+            record.groundTeleportSeen = false;
+            record.flight = State();
+        }
     }
 
     Step const step = Observe(record.flight, sample, [bot] { return InWaterAt(bot); });
@@ -287,6 +305,7 @@ void Update(Player* bot, engine::Brain* brain)
                 // A new knockback replaced the queued fall: it is a flight of its own, grounded again if it too ends in the air.
                 record.groundFall = false;
                 record.groundPending = false;
+                record.groundTeleportSeen = false;
                 ++record.thrown;
             }
             if (brain)
@@ -318,6 +337,7 @@ void Update(Player* bot, engine::Brain* brain)
                 record.groundApexZ = std::max(record.groundApexZ, step.apexZ);
                 record.groundFall = false;
                 record.groundPending = false;
+                record.groundTeleportSeen = false;
                 SnapToFloor(bot, record, ground.groundZ, ground.intoWater, sample.nowMs);
                 TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall was interrupted twice)",
                     bot->GetName(), step.landZ, ground.groundZ);
@@ -329,6 +349,7 @@ void Update(Player* bot, engine::Brain* brain)
                 record.groundRetries = retry ? record.groundRetries + 1 : 0;
                 record.groundFall = true;
                 record.groundPending = true;
+                record.groundTeleportSeen = false;
                 record.groundApexZ = retry ? std::max(record.groundApexZ, step.apexZ) : step.apexZ;
                 record.groundFloorZ = ground.groundZ;
                 record.groundFromZ = step.landZ;
@@ -356,6 +377,7 @@ void Update(Player* bot, engine::Brain* brain)
             record.groundPending = false;
             record.groundIntoWater = false;
             record.groundRetries = 0;
+            record.groundTeleportSeen = false;
             record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
@@ -377,6 +399,7 @@ void Update(Player* bot, engine::Brain* brain)
         bool const intoWater = record.groundIntoWater;
         record.groundIntoWater = false;
         record.groundRetries = 0;
+        record.groundTeleportSeen = false;
         record.falldmg = intoWater || !bot->IsAlive() ? 0 : ChargeFall(bot, record.groundApexZ);
         TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} after an unseen fall ({} fall damage)", bot->GetName(), sample.z, record.falldmg);
     }
@@ -391,6 +414,7 @@ void Update(Player* bot, engine::Brain* brain)
             dx * dx + dy * dy <= kSnapMoveToleranceYd * kSnapMoveToleranceYd && std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd;
         record.groundPending = false;
         record.groundFall = false;
+        record.groundTeleportSeen = false;
         if (same && bot->IsAlive() && !bot->IsBeingTeleported())
         {
             kb::GroundStep const now = DecideNow(bot, true, false);

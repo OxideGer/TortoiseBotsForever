@@ -283,6 +283,27 @@ inline bool FallArrived(float landZ, float targetZ)
     return (d < 0.0f ? -d : d) <= kFallArrivedYd;
 }
 
+// Free fall with the core's own constants (Movement::gravity = 19.2911 yd/s², terminal velocity = 60.148 yd/s): the distance
+// fallen from rest after `ms`, gravity until the terminal speed and that speed after.
+inline float FallDistanceYd(uint32_t ms)
+{
+    constexpr float kGravity = 19.2911f;
+    constexpr float kTerminalVelocity = 60.148f;
+    float const seconds = float(ms) / 1000.0f;
+    float const terminalSeconds = kTerminalVelocity / kGravity;
+    if (seconds <= terminalSeconds)
+        return 0.5f * kGravity * seconds * seconds;
+    float const terminalDrop = 0.5f * kGravity * terminalSeconds * terminalSeconds;
+    return terminalDrop + kTerminalVelocity * (seconds - terminalSeconds);
+}
+
+// The bot is lower than any fall from `fromZ` could have taken it in `elapsedMs`: a teleport down was taken for the grounded fall.
+// The bound is generous (half a second of extra fall plus the arrived tolerance), so a real fall is never dropped.
+inline bool FasterThanAFall(float fromZ, float z, uint32_t elapsedMs)
+{
+    return fromZ - z > FallDistanceYd(elapsedMs + 500) + kFallArrivedYd;
+}
+
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
 // bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
 // dropped instead of being taken for the fall's landing.
