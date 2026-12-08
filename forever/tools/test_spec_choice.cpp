@@ -255,6 +255,14 @@ int main()
         CHECK(s.specTab == -2);
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, false, -2, 2, hy::RoleDps, hy::RoleDps});
         CHECK(s.specTab == -2);
+        // A newer healer or damage role order drops a pinned tab of the other role too: a retribution paladin ordered to heal plays holy,
+        // a holy paladin ordered to damage plays retribution, and a fury warrior keeps its damage tree (same role).
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleHealer, true, -2, 2, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -1);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, true, -2, 0, hy::RoleHealer, hy::RoleHealer});
+        CHECK(s.specTab == -1);
+        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {true, hy::RoleDps, true, -2, 1, hy::RoleDps, hy::RoleDps});
+        CHECK(s.specTab == -2);
     }
 
     if (g_fail)

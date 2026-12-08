@@ -172,16 +172,18 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
         order.lasting = true;
         order.roleSet = true;
     }
-    // The bot's own non-tank role order supersedes a stored protection tab this write does not name: the role is the newer order, so the tab
-    // goes with it (the talents' own read and the gear follow the role), and a later protection-tab write re-sets both.
-    if (protTab >= 0 && order.roleSet && order.lasting && order.specTab == -2 && order.role != 0 &&
-        (order.role & 1 /*RoleTank*/) == 0 && order.storedSpecTab == protTab)
-        order.specTab = -1;
-    // The mirror for an owner's lasting tank order: the tank tree it names is the newer order, so a stored tab in another tree goes and the
-    // role's own tree plays. The tab is cleared, not written: a role word never re-spends the talents.
-    if (protTab >= 0 && order.roleSet && order.lasting && order.role == 1 /*RoleTank*/ && order.specTab == -2 &&
-        order.storedSpecTab >= 0 && order.storedSpecTab != protTab)
-        order.specTab = -1;
+    // A lasting role order that names no tab also drops a stored tab another role plays: an owner's dps or healer order on a protection tab,
+    // a tank order on a retribution tab, a healer order on a retribution tab. The role is the newer order, so the role's own tree plays; the
+    // tab is cleared, not written (a role word never re-spends the talents). A tab of another tree the same role plays (fury for damage) stays.
+    // Only warriors and paladins reach here: their trees each play one role.
+    if (protTab >= 0 && order.roleSet && order.lasting && order.specTab == -2 && order.role != 0 && order.storedSpecTab >= 0)
+    {
+        std::uint8_t const tabRole = classId == ClassWarrior
+            ? (order.storedSpecTab == 2 ? 1 /*RoleTank*/ : 4 /*RoleDps*/)
+            : (order.storedSpecTab == 0 ? 2 /*RoleHealer*/ : (order.storedSpecTab == 1 ? 1 /*RoleTank*/ : 4 /*RoleDps*/));
+        if (tabRole != order.role)
+            order.specTab = -1;
+    }
     return order;
 }
 
