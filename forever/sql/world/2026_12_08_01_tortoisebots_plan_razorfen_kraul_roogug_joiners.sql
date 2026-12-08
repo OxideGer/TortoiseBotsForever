@@ -12,11 +12,11 @@
 --   owner is leg 1 pull group 39, and the corridor patroller 4514 20087392 of lane 800873920 beside the unchanged rows 25-27) are pinned with reasons in forever/data/plans/pins-razorfen_kraul.tsv.
 -- Not live-checked. The reason the dev run paused at steps 29 and 38 is run-side (a member revived away from the party walks back
 --   through the lower floor's packs, TBF #1045 part 2); this migration only removes the rows' own joiners.
--- Idempotent: it deletes leg 0's rows from seq 28 on (units child first) and inserts them again, the boss row included.
+-- Idempotent: it deletes leg 0's rows seq 28 to 42, the stretch it replaces (units child first; a later row stays) and inserts them again, the boss row included.
 
 START TRANSACTION;
-DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 28;
-DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` >= 28;
+DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` BETWEEN 28 AND 42;
+DELETE FROM `ai_dungeon_step` WHERE `plan` = 'razorfen_kraul' AND `leg` = 0 AND `seq` BETWEEN 28 AND 42;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('razorfen_kraul', 0, 28, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 20 approach'),
 ('razorfen_kraul', 0, 29, 'pull', 0, 2104.140, 1601.530, 80.710, 24.000, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, row unchanged (the 4516 12.7 yd from its east unit and the 4442 patroller of lane 800873450 join its fight: pinned)'),

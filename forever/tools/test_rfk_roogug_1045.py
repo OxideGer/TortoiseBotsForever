@@ -22,7 +22,8 @@ import test_plan_rows_forever as T  # noqa: E402
 ROOT = os.path.dirname(HERE)
 MIGRATION = os.path.join(ROOT, 'sql', 'world', '2026_12_08_01_tortoisebots_plan_razorfen_kraul_roogug_joiners.sql')
 PINS = os.path.join(ROOT, 'data', 'plans', 'pins-razorfen_kraul.tsv')
-FIRST = 28          # the migration replaces leg 0 from this seq on
+FIRST = 28          # the migration replaces leg 0's rows FIRST..LAST_OLD (the stretch the plan file holds); a later row stays
+LAST_OLD = 42
 SCOPE = PC.scope_rows((0, 24, 37))
 OLD_SCOPE = PC.scope_rows((0, 24, 41))
 
@@ -34,9 +35,9 @@ def plan_file():
 def merged():
     """The plan file with leg 0's rows from seq 28 on replaced by the migration's (what the server holds once it ran)."""
     base, mig = plan_file(), T.read_plan(MIGRATION)
-    steps = {(int(r['leg']), int(r['seq'])): r for r in base['ai_dungeon_step'][1] if not (int(r['leg']) == 0 and int(r['seq']) >= FIRST)}
+    steps = {(int(r['leg']), int(r['seq'])): r for r in base['ai_dungeon_step'][1] if not (int(r['leg']) == 0 and FIRST <= int(r['seq']) <= LAST_OLD)}
     steps.update({(int(r['leg']), int(r['seq'])): r for r in mig['ai_dungeon_step'][1]})
-    units = [u for u in base['ai_dungeon_step_unit'][1] if not (int(u['leg']) == 0 and int(u['seq']) >= FIRST)]
+    units = [u for u in base['ai_dungeon_step_unit'][1] if not (int(u['leg']) == 0 and FIRST <= int(u['seq']) <= LAST_OLD)]
     units += list(mig['ai_dungeon_step_unit'][1])
     return steps, units
 
@@ -114,6 +115,14 @@ class RoogugJoiners(unittest.TestCase):
                 if inside and not mine:
                     strays.append((seq, sp['guid'], sp['entry']))
         self.assertEqual(strays, [(29, 20087345, 4442), (32, 20087384, 4525)])
+
+    def test_the_deletes_stay_inside_the_stretch_they_replace(self):
+        """Both DELETEs are bounded to seq 28-42 (the plan file's leg 0 ends at 42): a step or unit row appended after it survives."""
+        sql = open(MIGRATION).read()
+        self.assertEqual(sql.count("`seq` BETWEEN 28 AND 42;"), 2)
+        self.assertNotIn("`seq` >=", sql)
+        base = plan_file()
+        self.assertEqual(max(int(r['seq']) for r in base['ai_dungeon_step'][1] if int(r['leg']) == 0), LAST_OLD)
 
     def test_every_unit_row_stands_on_a_spawn(self):
         import plan_rows_forever as P
