@@ -807,7 +807,10 @@ void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)
 bool LosPullMoveLive(Player* bot, Order const& o)
 {
     run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
-    return rec && (rec->run.losPhase == DungeonRun::LosPullPhase::Go || rec->run.losPhase == DungeonRun::LosPullPhase::Hold) &&
+    // An ended record is no run to belong to (a former leader's record stays for status and events, and RunOf may return it first).
+    if (!rec || rec->stopped || rec->run.state == DungeonRun::State::Done)
+        return false;
+    return (rec->run.losPhase == DungeonRun::LosPullPhase::Go || rec->run.losPhase == DungeonRun::LosPullPhase::Hold) &&
         DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
 }
 
