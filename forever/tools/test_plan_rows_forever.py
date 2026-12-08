@@ -1667,6 +1667,9 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
                         if dup_part:
                             _apply_duplicate_update(rows[key], s, dup_part, source, stmt)
+                            if str(rows[key].get('plan', name)) != name:
+                                rows.pop(key)   # the update moved the row to another plan
+                                continue
                             new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
                             if new_key != key:
                                 if new_key in rows:   # the primary key: the server rejects the INSERT too
@@ -1685,6 +1688,9 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     if key in by_key:
                         if dup_part:
                             _apply_duplicate_update(by_key[key], u, dup_part, source, stmt)
+                            if str(by_key[key].get('plan', name)) != name:
+                                units.remove(by_key.pop(key))   # the update moved the row to another plan
+                                continue
                             new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
                             if new_key != key:
                                 if new_key in by_key:   # the primary key: the server rejects the INSERT too
@@ -1755,16 +1761,31 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     row = rows[key]
                     if kind is not None and row['kind'] != kind:
                         continue
-                    if _apply_to(row) and int(row['seq']) != seq:
-                        dest = (key[0], int(row['seq']))
-                        if dest in rows:   # the plan, leg, seq primary key: the server rejects the UPDATE too
+                    if not _apply_to(row):
+                        continue
+                    if str(row.get('plan', name)) != name:
+                        rows.pop(key)   # the row moved to another plan: no longer this plan's
+                        continue
+                    dest = (int(row['leg']), int(row['seq']))
+                    if dest != key:
+                        if dest in rows:   # the primary key: the server rejects the UPDATE too
                             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
                         rows.pop(key)
                         rows[dest] = row
             else:
-                for u in units:
-                    if int(u['seq']) == seq and leg_match(int(u['leg'])):
-                        _apply_to(u)
+                for u in list(units):
+                    if int(u['seq']) != seq or not leg_match(int(u['leg'])):
+                        continue
+                    before = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if not _apply_to(u):
+                        continue
+                    if str(u.get('plan', name)) != name:
+                        units.remove(u)   # the row moved to another plan: no longer this plan's
+                        continue
+                    after = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if after != before and any(
+                            v is not u and (int(v['leg']), int(v['seq']), int(v['idx'])) == after for v in units):
+                        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             continue
 
         if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
@@ -1804,6 +1825,9 @@ def _writes_plan_steps(text, name):
         if not re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
             continue
         if re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if not re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\s*\([^)]*\)\s*VALUES\b",
+                            stmt, re.I | re.S):
+                return True   # INSERT ... SELECT or another form the parser cannot read: apply_migration raises
             if f"'{name}'" in stmt:
                 return True
         elif re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):

@@ -15,8 +15,9 @@ committed lists (tests). Distances are exact (point-to-segment, segment-to-segme
 
 Liveness (plan order, legs ascending, seq ascending):
   * a spawn dies at the first pull row whose unit rows stand on it (same entry, within 0.6 yd). A mover (a patroller or wanderer)
-    is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. Any
-    living unowned spawn sharing a waypoint `path` with a patroller a row owns is also owned by that row (walks with the pull).
+    is matched where the capture saw it: a unit row of its entry within `roam_yd` (15) of its spawn or patrol lane pulls it. Only a
+    unit row makes a spawn a row's own (the live runner tells escorts by creature formation, which these lists do not carry): another
+    spawn on the same waypoint path stays alive, since two independent patrols can share a path.
     A patrol lane stays alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack:
     it stays alive until its own row (the joiner rule below finds it). A boss row without a unit row for a target entry owns the
     nearest spawn of that entry within 15 yd of the row's point (the boss, or an add it kills first), so the boss is never his own
@@ -39,7 +40,9 @@ Rules, per row inside `scope`:
   * stand: a stand pull (flag 8192, on a `pull` or a `boss` row) takes its stand only from the row IMMEDIATELY before it, and that
     row must be a plain `move` of the same leg (runtime/DungeonRunPolicy.h StandPullStand): a rest, a `move_direct`, a
     `move_hop_exact` or any other row between means no stand, and the flagged row runs as a plain pull. The stand point must stay
-    `stand_yd` (25, an error) from every living unit and lane except the pull's own, and the party stays there for the row's fight;
+    `stand_yd` (25, an error) from every living unit and lane except the pull's own, and the party stays there for the row's fight.
+    A stand BOSS is not held there when he is out of sight (the unseen stand wait is a pull-row rule): the hop from the stand to his
+    point is checked, and the next move is checked from the stand and from his point;
   * rest: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
     does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
@@ -177,8 +180,9 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
 
     A spawn is pulled by a row when one of that row's unit rows stands on it (same entry, within 0.6 yd). A mover (movetype != 0) is
     matched where it was seen: with `roam_yd` > 0 a unit row of its entry within `roam_yd` of its spawn (a wanderer) or of its patrol
-    lane (a patroller) pulls it, the nearest not yet pulled mover first. Any unowned spawn sharing a waypoint `path` with an owned
-    patroller is co-owned by that row. A spawn no row owns has no owner: it is alive for the whole plan."""
+    lane (a patroller) pulls it, the nearest not yet pulled mover first. Only a unit row makes a spawn a row's own: the live runner
+    tells escorts by creature formation, which these lists do not carry, so another spawn on the same waypoint path stays alive (two
+    independent patrols can share a path). A spawn no row owns has no owner: it is alive for the whole plan."""
     paths = paths or {}
     by_entry = collections.defaultdict(list)
     for s in spawns:
@@ -213,17 +217,6 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
         if best[1] not in per_row[key]:
             per_row[key].append(best[1])
         owner.setdefault(best[1], key)
-    by_guid = {s['guid']: s for s in spawns}
-    by_path = collections.defaultdict(list)
-    for s in spawns:
-        if s['path']:
-            by_path[s['path']].append(s)
-    for key in sorted(per_row):
-        for pid in {by_guid[g]['path'] for g in per_row[key] if g in by_guid and by_guid[g]['path']}:
-            for s in by_path.get(pid, ()):
-                if s['guid'] not in owner:
-                    owner[s['guid']] = key
-                    per_row[key].append(s['guid'])
     return owner, per_row
 
 
@@ -396,7 +389,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             return nxt
         return None
 
-    pos, pos_row = None, None
+    pos, pos_row, boss_pos = None, None, None   # boss_pos: a stand boss may be approached, so the next walk starts there too
     in_scope = lambda k: scope is None or scope(k)
     for i, q in enumerate(order):
         r = steps[q]
@@ -411,10 +404,13 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             pull_in_scope = lead_pull is not None and in_scope(lead_pull)
             if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row) or pull_in_scope):   # a walk belongs to both its end rows and the pull it leads into
                 check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
+            if boss_pos is not None and math.dist(boss_pos, here) > 0.5 and (inscope or in_scope(pos_row)):
+                # the run approached the unseen stand boss: the party may walk on from his spot instead of the stand
+                check(q, [boss_pos, here], (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if s_pull is not None and (inscope or in_scope(s_pull)):
                 own, own_lanes = own_of(s_pull)
                 check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
-            pos, pos_row = here, q
+            pos, pos_row, boss_pos = here, q, None
         elif kind == 'rest':
             if inscope and stand_pull(i) is None:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
@@ -431,6 +427,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 # DungeonRunPolicy.h unseenAtStand): the run hops from the stand to the boss point, so that line is checked too
                 check(q, [pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss')
+                boss_pos = here   # the party may walk on from the boss spot, not the stand
             if inscope:
                 # the joiner rule: a living unit this row does not own, close to the fight's own positions, joins it. The own positions
                 # are the unit rows and the spawns the row owns (a boss spawn can stand off the row's point); a boss row with neither

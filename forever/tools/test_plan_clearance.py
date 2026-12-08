@@ -467,6 +467,15 @@ class Tbf1061(unittest.TestCase):
         self.assertTrue(any('seq 1 walk into boss' in e and 'living 101 1' in e for e in errs), errs)
         self.assertFalse(any('stand' in e for e in errs), errs)   # outside the 25 yd stand rule
 
+    def test_walk_after_a_stand_boss_starts_from_either_origin(self):
+        # stand at (0,0), an out-of-sight boss at (100,0): the next walk may leave from the boss spot, crossing the pack at (50,50)
+        pack = dict(guid=1, entry=101, x=50.0, y=50.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=100.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 100.0, 0.0, 8192), entry=110),
+                 (0, 2): row('move', 0.0, 100.0)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
+        self.assertTrue(any('seq 2 walk' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
+
     def test_direct_move_is_not_a_stand(self):
         # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
         # boss running as a plain pull, so its walk is checked
@@ -492,6 +501,23 @@ class Tbf1061(unittest.TestCase):
         rows = {(0, 1): dict(row0, seq=1, x=1.0), (0, 2): dict(row0, seq=2, x=2.0)}
         text = "UPDATE `ai_dungeon_step` SET `seq` = 2 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;"
         self.assertRaises(ValueError, T.apply_migration, rows, [], text, 'p')
+        # a leg move is rekeyed under the whole primary key, and a move onto a taken key raises
+        moved, _ = T.apply_migration(rows, [], "UPDATE `ai_dungeon_step` SET `leg` = 1 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;", 'p')
+        self.assertEqual(moved[(1, 1)]['leg'], 1)
+        self.assertNotIn((0, 1), moved)
+        self.assertRaises(ValueError, T.apply_migration, moved, [],
+                          "UPDATE `ai_dungeon_step` SET `leg` = 0, `seq` = 2 WHERE `plan` = 'p' AND `leg` = 1 AND `seq` = 1;", 'p')
+        # an update that moves the row to another plan drops it from this plan
+        gone, _ = T.apply_migration(rows, [], "UPDATE `ai_dungeon_step` SET `plan` = 'q' WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;", 'p')
+        self.assertNotIn((0, 1), gone)
+        self.assertIn((0, 2), gone)
+
+    def test_overlay_rejects_an_insert_select_on_a_step_table(self):
+        import test_plan_rows_forever as T
+        text = ("INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`) "
+                "SELECT `plan`, `leg`, `seq` FROM `ai_dungeon_step_copy`;")
+        self.assertTrue(T._writes_plan_steps(text, 'p'))
+        self.assertRaises(ValueError, T.apply_migration, {}, [], text, 'p')
 
     def test_final_plan_applies_route_updates_beside_a_plan_header(self):
         import tempfile
@@ -600,10 +626,12 @@ class Tbf1061(unittest.TestCase):
         errs, _ = PC.clearance(steps, units, 0, spawn_data=([pat_a, pat_b], lane))
         self.assertTrue(any('seq 1' in e and 'lane 7' in e and 'joins the fight' in e for e in errs), errs)
         self.assertTrue(any('seq 2 walk' in e and 'lane 7' in e for e in errs), errs)
-        # (5b) unowned pathed spawn B on lane 7 is owned by row 1 (not a joiner on row 1, and dead after row 1)
+        # (5b) an unlisted pathed spawn B on lane 7 is not row 1's own (only a unit row owns a spawn): the lane is a living, unpulled
+        # warning on the pull and on the next walk, never silently cleared
         steps_b = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 10.0, 8192), (0, 2): row('move', 110.0, 10.0)}
         errs_b, warns_b = PC.clearance(steps_b, [unit(1, 0, 103, 100.0, 10.0)], 0, spawn_data=([pat_a, pat_b], lane))
-        self.assertEqual(errs_b + warns_b, [], errs_b + warns_b)
+        self.assertTrue(any('seq 1' in w and 'UNPULLED lane 7' in w for w in warns_b), warns_b)
+        self.assertTrue(any('seq 2 walk' in w and 'UNPULLED lane 7' in w for w in warns_b), warns_b)
         # (5c) static pack 10 yd from patrol pull stays a joiner; spawn at unit spot with another entry stays unowned
         static = dict(guid=5, entry=105, x=100.0, y=20.0, z=0.0, move=0, path=0)
         twin_other = dict(guid=6, entry=106, x=100.0, y=10.0, z=0.0, move=0, path=0)
