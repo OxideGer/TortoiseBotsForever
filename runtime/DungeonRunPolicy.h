@@ -10043,10 +10043,13 @@ inline bool LootQuestOnlyAllAnswered(const Run& r, const PlanStep& s)
 
 inline std::string LootQuestOnlyNote(const Run& r, const PlanStep& s)
 {
+    // The count is the bots with room: a full-bag bot's need for the contents was never read (the loot code checks the bag
+    // first), so it is named apart instead of being counted as one that does not need them.
+    std::size_t const withRoom = r.lootTried.size() > r.lootBagsFull.size() ? r.lootTried.size() - r.lootBagsFull.size() : 0;
     std::string note = "loot " + std::to_string(s.entry) + ": nothing in it for the party (the contents are quest-only and none of the " +
-        std::to_string(r.lootTried.size()) + " bot(s) asked needs them): counted as looted";
+        std::to_string(withRoom) + " bot(s) with room needs them): counted as looted";
     for (const std::string& name : r.lootBagsFull)
-        note += "; " + name + "'s bags were full: not looted by it";
+        note += "; " + name + "'s bags were full: not looted by it, and its need for them was not read";
     return note;
 }
 

@@ -6622,7 +6622,7 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         Tick(r, f);
         CHECK(r.state == State::Running && r.step == 1);
         CHECK(r.note.find("counted as looted") != std::string::npos);
-        CHECK(r.note.find("Tanky's bags were full: not looted by it") != std::string::npos);
+        CHECK(r.note.find("Tanky's bags were full: not looted by it, and its need for them was not read") != std::string::npos);
     }
     // The order itself refused bags-full (OrderRefused path) is handed to the next bot the same way.
     {
