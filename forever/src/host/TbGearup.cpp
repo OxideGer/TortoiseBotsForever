@@ -40,6 +40,8 @@
 #include "Config.h"
 #include "WorldSession.h"
 #include "playerbot/AiFactory.h"
+#include "playerbot/PlayerbotAI.h"
+#include "runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/world/PoolRegistryPolicy.h"
 
 namespace TortoiseBots
@@ -102,13 +104,27 @@ gearup::ItemFacts FactsOf(ItemTemplate const* proto)
     return facts;
 }
 
-int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target)
+// The spec tab the combat kit plays the bot with (AiFactory::GetKitSpecTab: an ordered spec, else the tab with the most points, a forced
+// tank/healer role folded in), or -1 for a character with no talents and no ordered spec: it has no spec to read, so gearup falls back
+// to the class default instead of the kit's placeholder tab.
+int KitSpecTab(Player* target)
 {
-    return gearup::ScoreItem(FactsOf(sObjectMgr->GetItemTemplate(itemId)), role, uint8(target->GetClass()));
+    bool talented = false;
+    for (auto const& tab : AiFactory::GetPlayerSpecTabs(target))
+        if (tab.second > 0)
+            talented = true;
+    if (!talented && PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(target->GetGUID()) < 0)
+        return -1;
+    return AiFactory::GetKitSpecTab(target, PlayerbotAIStorage::Instance().GetAI(target));
+}
+
+int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target, int specTab)
+{
+    return gearup::ScoreItem(FactsOf(sObjectMgr->GetItemTemplate(itemId)), role, uint8(target->GetClass()), specTab);
 }
 
 // The role the character is geared for: the word the command named (`dps` and `ranged` read per class), else the forced tank/healer role,
-// else the talent tree with the most points, else the class default (TbGearupPure.h ResolveRole).
+// else the combat kit's spec tab (the talent tree with the most points or an ordered spec), else the class default (TbGearupPure.h ResolveRole).
 gearup::Role RoleFor(Player* target, gearup::Role asked)
 {
     gearup::Role forced = gearup::Role::None;
@@ -119,11 +135,7 @@ gearup::Role RoleFor(Player* target, gearup::Role asked)
         forced = gearup::Role::Healer;
     else if (wanted == 4)   // BOT_ROLE_DPS
         forced = gearup::Role::Dps;
-    gearup::TalentTabs talents;
-    for (auto const& tab : AiFactory::GetPlayerSpecTabs(target))
-        if (tab.first < 3)
-            talents.points[tab.first] = tab.second;
-    return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, talents);
+    return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, KitSpecTab(target));
 }
 
 // The granted instance is the only thing this slot may leave behind; a refusal takes it out again.
@@ -374,6 +386,7 @@ struct Tally
 
 void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level, bool replace, Player* sender, Tally& tally)
 {
+    int const specTab = KitSpecTab(target);
     bool const canDualWield = target->CanDualWield();
     bool mainHandIsTwoHanded = false;
     if (Item* const mainHand = target->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_MAINHAND))
@@ -396,8 +409,8 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         // not just the main-hand slot, so a two-hander that loses to the worn pair never enters the pool (a one-hander can still win).
         Item* const wornOffhand = target->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
         bool const gateTwoHand = !replace && slot == EQUIPMENT_SLOT_MAINHAND && wornOffhand != nullptr;
-        int32 const wornMainScore = current ? ScoreItem(wornEntry, role, target) : 0;
-        int32 const wornOffhandScore = wornOffhand ? ScoreItem(wornOffhand->GetEntry(), role, target) : 0;
+        int32 const wornMainScore = current ? ScoreItem(wornEntry, role, target, specTab) : 0;
+        int32 const wornOffhandScore = wornOffhand ? ScoreItem(wornOffhand->GetEntry(), role, target, specTab) : 0;
 
         std::vector<gearup::Candidate> pool;
         for (ai::GearItemCandidate const& candidate : gear::SlotCandidates(slot))
@@ -409,7 +422,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                     candidate.requiredLevel, candidate.quality, candidate.inventoryType, candidate.itemClass,
                     candidate.subClass, 0 }, level))
                 continue;
-            int32 const candidateScore = ScoreItem(candidate.itemId, role, target);
+            int32 const candidateScore = ScoreItem(candidate.itemId, role, target, specTab);
             if (gateTwoHand && candidate.inventoryType == INVTYPE_2HWEAPON &&
                 !gearup::TwoHandBeatsPair(candidateScore, wornMainScore, wornOffhandScore))
                 continue;
@@ -467,7 +480,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             worn.itemId = wornEntry;
             worn.itemLevel = static_cast<uint16>(currentProto->GetBaseItemLevel());
             worn.quality = static_cast<uint8>(currentProto->GetQuality());
-            worn.score = ScoreItem(wornEntry, role, target);
+            worn.score = ScoreItem(wornEntry, role, target, specTab);
             worn.armourRank = gearup::ArmourRank(uint8(currentProto->GetClass()), uint8(currentProto->GetSubClass()),
                 uint8(target->GetClass()), level);
         }
@@ -514,7 +527,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             {
                 ++tally.kept;
                 gearup::ReserveSlot(current->GetEntry(), picked);
-                say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role, target) : 0);
+                say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role, target, specTab) : 0);
             }
             else
             {
@@ -529,7 +542,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         // the character can never wear, so only a grant or a swap can spend a try here.
         constexpr size_t kMaxAttempts = 4;
         uint32 const firstCandidate = attempts.front().itemId;
-        int32 const firstScore = ScoreItem(firstCandidate, role, target);
+        int32 const firstScore = ScoreItem(firstCandidate, role, target, specTab);
         std::string firstWhy;
         uint32 chosen = 0;
         int32 chosenScore = 0;
@@ -544,7 +557,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                 continue;
             }
             chosen = itemId;
-            chosenScore = ScoreItem(itemId, role, target);
+            chosenScore = ScoreItem(itemId, role, target, specTab);
             ++tally.equipped;
             if (answer.replaced)
                 ++tally.replaced;
@@ -569,7 +582,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             {
                 ++tally.kept;
                 gearup::ReserveSlot(wornEntry, picked);
-                say("kept", wornEntry, ScoreItem(wornEntry, role, target));
+                say("kept", wornEntry, ScoreItem(wornEntry, role, target, specTab));
             }
             else
             {

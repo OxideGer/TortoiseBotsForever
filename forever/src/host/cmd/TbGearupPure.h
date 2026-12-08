@@ -135,24 +135,13 @@ inline Role DefaultRole(uint8_t playerClass)
     }
 }
 
-// Points spent in the three talent tabs (AiFactory::GetPlayerSpecTabs).
-struct TalentTabs
+// The role of a talent tab (0..2) of the class: the tab the combat kit reads for the bot (AiFactory::GetKitSpecTab: the ordered spec, else the
+// tab with the most points, with a forced tank/healer role folded in), or Role::None for -1 (no talents and no ordered spec). Tank builds that
+// share a tab with a damage build (bear, shaman tank) are told apart by the forced role the caller reads first, not here.
+inline Role RoleForTab(uint8_t playerClass, int tab)
 {
-    int32_t points[3] = { 0, 0, 0 };
-
-    bool Empty() const { return points[0] <= 0 && points[1] <= 0 && points[2] <= 0; }
-};
-
-// The role of the talent tab with the most points (the lower tab on a tie), or Role::None with no talents spent. Tank builds that share a
-// tab with a damage build (bear, shaman tank) are told apart by the forced role the caller reads first, not here.
-inline Role RoleForTalents(uint8_t playerClass, TalentTabs const& talents)
-{
-    if (talents.Empty())
+    if (tab < 0 || tab > 2)
         return Role::None;
-    int tab = 0;
-    for (int i = 1; i < 3; ++i)
-        if (talents.points[i] > talents.points[tab])
-            tab = i;
     switch (playerClass)
     {
     case 1: // Warrior: arms, fury, protection
@@ -179,11 +168,11 @@ inline Role RoleForTalents(uint8_t playerClass, TalentTabs const& talents)
 
 // The role a character is geared for. `asked` is what the command named (None for nothing): a tank or healer word stands as typed, `melee`
 // and `caster` are explicit, `ranged` is a hunter's kit (and the old caster reading for every other class), and `dps` is the class's own
-// damage role: the talent tree's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
-// or Dps, or None) comes first, then the talent tree, then the class default, so a priest with a holy tree is geared as a healer.
-inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, TalentTabs const& talents)
+// damage role: the spec tab's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
+// or Dps, or None) comes first, then the combat kit's spec tab (`specTab`, -1 for none), then the class default, so a priest with a holy tree is geared as a healer.
+inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, int specTab)
 {
-    Role const fromTalents = RoleForTalents(playerClass, talents);
+    Role const fromTalents = RoleForTab(playerClass, specTab);
     auto const damageRole = [&]() {
         if (fromTalents == Role::Melee || fromTalents == Role::Caster || fromTalents == Role::Ranged)
             return fromTalents;
@@ -279,25 +268,32 @@ inline bool MeleePrefersAgility(uint8_t playerClass)
     return playerClass == 4 || playerClass == 11;
 }
 
-// Whether a class's spells are of the school a +damage stat names (the ItemModType 85-89 ids): a mage casts fire, frost and arcane, a
-// warlock shadow and fire, a priest shadow, a shaman fire, nature and frost, a druid nature and arcane. Frost damage adds nothing to a
-// shadow priest, so a school it does not cast is worth 0. Unknown class (0): no school.
-inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type)
+// Whether the spells a class (and spec tab, -1 = unknown) casts are of the school a +damage stat names (the ItemModType 85-89 ids). Frost
+// damage adds nothing to a shadow priest or a fire mage, so a school the spec does not cast is worth 0. Mage: arcane, fire, frost by tab;
+// warlock: shadow, and fire as well for destruction; priest: shadow; shaman: fire and nature; druid: nature and arcane. With no tab the
+// class's schools all count; an unknown class (0) has none.
+inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type, int specTab = -1)
 {
     switch (playerClass)
     {
-    case 8:  return type == StatFireDamage || type == StatFrostDamage || type == StatArcaneDamage;
-    case 9:  return type == StatShadowDamage || type == StatFireDamage;
+    case 8: // Mage
+        if (specTab == 0) return type == StatArcaneDamage;
+        if (specTab == 1) return type == StatFireDamage;
+        if (specTab == 2) return type == StatFrostDamage;
+        return type == StatFireDamage || type == StatFrostDamage || type == StatArcaneDamage;
+    case 9: // Warlock
+        if (specTab == 0 || specTab == 1) return type == StatShadowDamage;
+        return type == StatShadowDamage || type == StatFireDamage;
     case 5:  return type == StatShadowDamage;
-    case 7:  return type == StatFireDamage || type == StatNatureDamage || type == StatFrostDamage;
+    case 7:  return type == StatFireDamage || type == StatNatureDamage;
     case 11: return type == StatNatureDamage || type == StatArcaneDamage;
     default: return false;
     }
 }
 
 // One point of a stat is worth this under the role. A stat the role does not value scores 0. `playerClass` (0 = unknown) only tells a
-// rogue's or feral druid's melee kit from a warrior's.
-inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0)
+// rogue's or feral druid's melee kit from a warrior's, and `specTab` which school a caster's damage stat counts for.
+inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0, int specTab = -1)
 {
     switch (role)
     {
@@ -366,7 +362,7 @@ inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0)
         case StatNatureDamage:
         case StatFrostDamage:
         case StatShadowDamage:
-        case StatArcaneDamage: return ClassCastsSchool(playerClass, type) ? 4 : 0;   // one school of the caster's spells
+        case StatArcaneDamage: return ClassCastsSchool(playerClass, type, specTab) ? 4 : 0;   // one school of the caster's spells
         case StatHit: return 6;            // the generic hit and crit ratings are the spell ones on a caster
         case StatCrit: return 6;
         case StatSpirit: return 3;
@@ -412,11 +408,11 @@ inline uint8_t ArmourRank(uint8_t itemClass, uint8_t subClass, uint8_t playerCla
     return preferred && itemClass == 4 /* ITEM_CLASS_ARMOR */ && subClass == preferred ? 1 : 0;
 }
 
-inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass = 0)
+inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass = 0, int specTab = -1)
 {
     int32_t score = 0;
     for (uint8_t i = 0; i < facts.statCount && i < kMaxItemStats; ++i)
-        score += facts.stats[i].value * StatWeight(role, facts.stats[i].type, playerClass);
+        score += facts.stats[i].value * StatWeight(role, facts.stats[i].type, playerClass, specTab);
     // Armour is the tank's own stat; a tenth of it keeps it beside the stat weights instead of drowning them.
     if (role == Role::Tank)
     {

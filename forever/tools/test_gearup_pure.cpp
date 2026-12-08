@@ -412,16 +412,20 @@ void TestReplacedPieceDestroy()
 
 // ---- the gear audit (12-08): role words, agility/ranged weights, caster hit/crit as 31/32, school damage, talent-tree role, armour type ----
 
-g::TalentTabs Tabs(int32_t a, int32_t b, int32_t c)
+// The spec tab the combat kit would read for a bot with these points: the tab with the most (the lower one on a tie), -1 with none.
+int Tabs(int32_t a, int32_t b, int32_t c)
 {
-    g::TalentTabs t;
-    t.points[0] = a;
-    t.points[1] = b;
-    t.points[2] = c;
-    return t;
+    if (a <= 0 && b <= 0 && c <= 0)
+        return -1;
+    int best = 0;
+    int32_t const points[3] = { a, b, c };
+    for (int i = 1; i < 3; ++i)
+        if (points[i] > points[best])
+            best = i;
+    return best;
 }
 
-g::Role Resolve(uint8_t playerClass, char const* word, g::TalentTabs talents = {}, g::Role forced = g::Role::None)
+g::Role Resolve(uint8_t playerClass, char const* word, int talents = -1, g::Role forced = g::Role::None)
 {
     g::Role asked = g::Role::None;
     if (word && *word)
@@ -478,10 +482,14 @@ void TestRoleFromTalents()
     CHECK(Resolve(3, "", Tabs(0, 31, 0)) == g::Role::Ranged);
     CHECK(Resolve(3, "") == g::Role::Ranged);
     CHECK(Resolve(4, "", Tabs(31, 0, 0)) == g::Role::Melee);
+    // An ordered Protection spec on a paladin with Retribution points: the combat kit's tab (1) is what counts, so gearup gives the tank kit.
+    CHECK(g::ResolveRole(2, g::Role::None, g::Role::None, 1) == g::Role::Tank);
+    CHECK(g::ResolveRole(2, g::Role::Melee, g::Role::None, 1) == g::Role::Melee);   // an explicit word still wins
     // A tie goes to the lower tab; a bot with no talents is not read as a tank (a low-level shaman gets the melee default).
     CHECK(Resolve(2, "", Tabs(20, 20, 0)) == g::Role::Healer);
     CHECK(Resolve(7, "") == g::Role::Melee);
-    CHECK(g::RoleForTalents(7, Tabs(0, 0, 0)) == g::Role::None);
+    CHECK(g::RoleForTab(7, Tabs(0, 0, 0)) == g::Role::None);
+    CHECK(g::RoleForTab(7, -1) == g::Role::None);
     // The forced tank/healer role outranks the tree, and a named word outranks both.
     CHECK(Resolve(7, "", Tabs(0, 31, 0), g::Role::Tank) == g::Role::Tank);
     CHECK(Resolve(2, "", Tabs(0, 0, 31), g::Role::Healer) == g::Role::Healer);
@@ -580,6 +588,25 @@ void TestSchoolBlockAndTank()
         item.Add(c.school, 20);
         CHECK((g::ScoreItem(item, g::Role::Caster, c.playerClass) > 0) == c.counts);
         CHECK(g::ScoreItem(item, g::Role::Melee, 1) == 0);
+    }
+    // By spec: a fire mage keeps general spell power over frost-only damage, a frost mage the other way, an unknown spec counts both.
+    {
+        g::ItemFacts frost;
+        frost.Add(g::StatFrostDamage, 20);
+        g::ItemFacts fire;
+        fire.Add(g::StatFireDamage, 20);
+        g::ItemFacts spellPower;
+        spellPower.Add(g::StatSpellPower, 10);
+        CHECK(g::ScoreItem(spellPower, g::Role::Caster, 8, 1) > g::ScoreItem(frost, g::Role::Caster, 8, 1));   // fire mage
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 8, 1) > g::ScoreItem(spellPower, g::Role::Caster, 8, 1));
+        CHECK(g::ScoreItem(frost, g::Role::Caster, 8, 2) > g::ScoreItem(spellPower, g::Role::Caster, 8, 2));   // frost mage
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 8, 2) == 0);
+        CHECK(g::ScoreItem(frost, g::Role::Caster, 8, 0) == 0);   // arcane mage
+        CHECK(g::ScoreItem(frost, g::Role::Caster, 8, -1) > 0 && g::ScoreItem(fire, g::Role::Caster, 8, -1) > 0);
+        g::ItemFacts shadow;
+        shadow.Add(g::StatShadowDamage, 20);
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 0) == 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 0) > 0);   // affliction
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 2) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 2) > 0);   // destruction
     }
     // Twenty frost damage is worth nothing to a shadow priest and so never beats twelve general spell power.
     {
