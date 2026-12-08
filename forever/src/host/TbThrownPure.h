@@ -219,6 +219,13 @@ inline GroundStep FloorFor(float landZ, Floors const& f, float jumpHeightLimit)
         if (f.liquidFound && f.liquidLevel < landZ && f.liquidLevel > f.mapFloorZ)
         {
             if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }
+            // The bed here has no navmesh, like any map-only floor: a surface deeper than the jump limit is a deck over a pool the
+            // height lookup missed, not a landing (the same bound TeleportLandingZ applies to a map-only floor).
+            if (landZ - f.liquidLevel > jumpHeightLimit)
+            {
+                out.why = Ground::NoSupport;
+                return out;
+            }
             out.why = Ground::Drop;
             out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;
             out.intoWater = true;

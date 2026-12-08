@@ -190,13 +190,15 @@ def check_ground(pure, thrown, brain, brain_h):
                    "was teleported during its grounding fall"):
         if needle not in drop:
             raise AssertionError("the grounding drop misses " + needle)
-    if ("record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);" not in start or
-            "record.carryApex = false;" not in start):
-        raise AssertionError("a re-throw start does not take the carried apex")
-    if "if (record.carryApex)" not in start or "record.carryApexZ = 0.0f;" in start:
+    if ("float const interruptedApex = record.carryApex ? record.carryApexZ : record.groundApexZ;" not in start or
+            "record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);" not in start):
+        raise AssertionError("a re-throw start does not take the interrupted apex")
+    if "record.carryApexZ > 0.0f" in start or "carryApexZ = 0.0f" in start:
         raise AssertionError("the carried apex uses a zero sentinel: an apex at or below 0 is real")
     if "record.carryApex = true;" not in drop:
         raise AssertionError("the grounding drop does not set the carried apex")
+    if "if (landZ - f.liquidLevel > jumpHeightLimit)" not in pure:
+        raise AssertionError("deep water over an unmeshed bed is not bounded by the jump limit")
     if "inline void RestartFlightKeepingApex(State& state, Sample const& s)" not in pure:
         raise AssertionError("the in-air replacement restart does not keep the apex")
     note = thrown[thrown.index("void NoteTeleport(ObjectGuid guid)"):]
@@ -403,11 +405,14 @@ def mutation_proofs():
             PURE, THROWN.replace("record.carryApexZ = std::max(record.groundApexZ, record.flight.apexZ);", "record.carryApexZ = 0.0f;"),
             BRAIN, BRAIN_H)),
         ("ground: rethrow apex not taken", lambda: check_ground(
-            PURE, THROWN.replace("record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);", ""), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);", ""), BRAIN, BRAIN_H)),
         ("ground: carry sentinel", lambda: check_ground(
-            PURE, THROWN.replace("if (record.carryApex)", "if (record.carryApexZ > 0.0f)"), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("record.carryApex ? record.carryApexZ : record.groundApexZ",
+                                 "record.carryApexZ > 0.0f ? record.carryApexZ : record.groundApexZ"), BRAIN, BRAIN_H)),
         ("ground: carry flag not set", lambda: check_ground(
             PURE, THROWN.replace("record.carryApex = true;", ""), BRAIN, BRAIN_H)),
+        ("ground: deep water not bounded", lambda: check_ground(
+            PURE.replace("if (landZ - f.liquidLevel > jumpHeightLimit)", "if (false)"), THROWN, BRAIN, BRAIN_H)),
         ("ground: water over an unmeshed bed", lambda: check_ground(
             PURE.replace("out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;",
                          "out.groundZ = f.mapFloorZ;"), THROWN, BRAIN, BRAIN_H)),

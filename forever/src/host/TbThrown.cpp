@@ -316,15 +316,16 @@ void Update(Player* bot, engine::Brain* brain)
             else
             {
                 // A new knockback replaced the queued fall: it is a flight of its own, grounded again if it too ends in the air.
+                // The interrupted height still counts: the carried apex when the drop block caught the replacement in the air, or the
+                // original knockback's apex when the replacement's first sample is still inside the fall's column as this start.
+                bool const interrupted = record.carryApex || record.groundFall || record.groundPending;
+                float const interruptedApex = record.carryApex ? record.carryApexZ : record.groundApexZ;
                 record.groundFall = false;
                 record.groundPending = false;
                 record.groundTeleportSeen = false;
-                // A re-throw that replaced the grounding fall in the air carries the interrupted height (never a teleport).
-                if (record.carryApex)
-                {
-                    record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);
-                    record.carryApex = false;
-                }
+                record.carryApex = false;
+                if (interrupted)
+                    record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);
                 ++record.thrown;
             }
             if (brain)

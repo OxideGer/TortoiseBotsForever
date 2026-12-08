@@ -532,6 +532,14 @@ static void TestWaterOverAnUnmeshedBed()
     kb::Floors dry = lake;
     dry.liquidFound = false;
     CHECK(kb::DecideGround(OwnLanding(20.0f), [&] { return dry; }, NoHazard).why == kb::Ground::NoSupport);
+    // A surface deeper than the jump limit is a deck over a pool the height lookup missed: refused like a map-only floor.
+    kb::Floors deep;
+    deep.mapFloorFound = true;
+    deep.mapFloorZ = 0.0f;
+    deep.mapFloorNav = false;
+    deep.liquidFound = true;
+    deep.liquidLevel = 10.0f;
+    CHECK(kb::DecideGround(OwnLanding(100.0f), [&] { return deep; }, NoHazard).why == kb::Ground::NoSupport);
 }
 
 // A new knockback replaces the fall in the air: it carries the interrupted height, so a re-throw never under-charges. A
