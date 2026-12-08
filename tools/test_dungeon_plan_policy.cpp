@@ -123,6 +123,29 @@ static void TestNormalize()
     CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None);
     CHECK(pull.radius == kPlanDefaultPackRadius);
     CHECK(pull.timeoutS == kPlanDefaultTimeoutS);
+    // #1028: a timeout_s the row left at 0 is marked as the loader's default (no cap on a patrol wait); an authored one is not.
+    CHECK(pull.timeoutDefaulted);
+    CHECK(NormalizePlanStep(pull) == PlanStepRefusal::None && pull.timeoutDefaulted); // a second pass keeps the mark
+    PlanStep own = Step(0, 7, PlanStepKind::Pull);
+    own.entries = {4851};
+    own.timeoutS = 240;
+    CHECK(NormalizePlanStep(own) == PlanStepRefusal::None && own.timeoutS == 240 && !own.timeoutDefaulted);
+
+    // #1028: kPlanFlagStandPullNoWalk (16777216) only on a pull row that is also a stand pull (8192).
+    CHECK(kPlanFlagStandPullNoWalk == 16777216);
+    PlanStep noWalk = Step(0, 8, PlanStepKind::Pull);
+    noWalk.entries = {4851};
+    noWalk.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk;
+    CHECK(NormalizePlanStep(noWalk) == PlanStepRefusal::None);
+    noWalk.flags = kPlanFlagStandPullNoWalk; // no stand pull
+    CHECK(NormalizePlanStep(noWalk) == PlanStepRefusal::BadParam);
+    PlanStep noWalkBoss = Step(0, 9, PlanStepKind::Boss);
+    noWalkBoss.entry = 7228;
+    noWalkBoss.flags = kPlanFlagStandPull | kPlanFlagStandPullNoWalk; // a boss row
+    CHECK(NormalizePlanStep(noWalkBoss) == PlanStepRefusal::BadParam);
+    PlanStep noWalkMove = Step(0, 10, PlanStepKind::Move);
+    noWalkMove.flags = kPlanFlagStandPullNoWalk;
+    CHECK(NormalizePlanStep(noWalkMove) == PlanStepRefusal::BadParam);
 
     PlanStep boss = Step(0, 2, PlanStepKind::Boss);
     CHECK(NormalizePlanStep(boss) == PlanStepRefusal::MissingEntry);
