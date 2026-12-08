@@ -11379,7 +11379,7 @@ inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::stri
 // met on the way ends it: never walked back across another hole. -1: none.
 inline std::size_t DirectLosLaunchPoint(const Run& r)
 {
-    if (!r.plan || r.step == 0 || r.step > r.plan->steps.size() || r.startStep >= r.step)
+    if (!r.plan || r.step == 0 || r.step >= r.plan->steps.size() || r.startStep >= r.step)
         return static_cast<std::size_t>(-1);
     std::uint8_t const leg = r.plan->steps[r.step].leg;
     for (std::size_t i = r.step; i-- > r.startStep;)
