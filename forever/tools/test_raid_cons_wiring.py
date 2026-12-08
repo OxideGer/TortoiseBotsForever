@@ -239,11 +239,15 @@ def check_map_gate(src):
     # The per-category rule (#1074): only FOOD reaches the open world, and only below the cap with the key on.
     category = func(policy, "inline bool CategoryMapAllowed(")
     assert "if (category != Category::Food)" in category
-    assert "levellingFood && belowMaxLevel && !raid && !dungeon && !bg" in category
+    assert "levellingFood && belowMaxLevel && worldMap && !raid && !dungeon && !bg" in category
     host_category = func(code_only(src[HOST]), "bool CategoryMapAllows(Player* bot, ai::raidcons::Category category)")
     assert "ai::raidcons::CategoryMapAllowed(" in host_category
     assert "map->IsRaid(), map->IsDungeon()," in host_category
     assert "map->IsBattleground()" in host_category
+    # An arena is none of raid, dungeon or battleground in the core's map types: the open world is IsWorldMap only.
+    assert "map->IsWorldMap()" in host_category
+    host_open = func(code_only(src[HOST]), "bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)")
+    assert "!map->IsWorldMap()" in host_open
     host_body = func(code_only(src[HOST]), "bool MapAllows(Player* bot)")
     assert "CategoryMapAllows(bot, ai::raidcons::Category::Food)" in host_body
 
@@ -257,6 +261,8 @@ def check_group_gate(src):
     # A real player's group is the raid/dungeon ticket; the open-world levelling food of #1074 needs none.
     compat = code_only(src[COMPAT_F])
     assert "bool const grouped = TortoiseBots::raidcons::GroupHasRealPlayer(bot);" in compat
+    # The early exit (no group and no open-world food: nothing is ever due) and the per-category group filter.
+    assert "if (!grouped && !TortoiseBots::raidcons::OpenWorldLevellingFood(bot, ai::raidcons::Category::Food))" in compat
     assert "if (!grouped && !TortoiseBots::raidcons::OpenWorldLevellingFood(bot, category))" in compat
     assert "bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category);" in src[HOST_H]
     trigger = code_only(src[TRIGGER_H])
@@ -371,7 +377,7 @@ MUTATIONS = (
      "bot->GetItemCount(item, false) != 0",
      "true"),
     ("no-group-gate", "group-gate", COMPAT_F,
-     "if (!TortoiseBots::raidcons::GroupHasRealPlayer(bot))",
+     "if (!grouped && !TortoiseBots::raidcons::OpenWorldLevellingFood(bot, ai::raidcons::Category::Food))",
      "if (false)"),
     ("no-cast-guard", "state-gates", ACTION_CPP,
      "bot->IsNonMeleeSpellCast(",

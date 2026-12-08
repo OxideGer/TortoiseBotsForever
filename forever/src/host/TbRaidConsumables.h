@@ -50,17 +50,19 @@ void BuildIndex();
 // mode only with FreeForOwned on.
 ai::raidcons::Mode ModeFor(Player* bot);
 
-// raid map, or a dungeon with the key, never a battleground; plus mode not Off for at least one category (the food
-// category in the open world when TortoiseBots.RaidConsumables.LevellingFood is on and the bot is below the maximum level).
+// raid map, or a dungeon with the key, never a battleground or an arena; plus mode not Off for at least one category (the
+// food category in the open world when TortoiseBots.RaidConsumables.LevellingFood is on and the bot is below the maximum
+// level).
 bool MapAllows(Player* bot);
 
 // Whether one category may run on this bot's map now (#1074): every category uses the raid/dungeon gate, and the FOOD
-// category is also allowed in the open world for a bot below the server's maximum level when LevellingFood is on.
+// category is also allowed on a world map for a bot below the server's maximum level when LevellingFood is on.
 bool CategoryMapAllows(Player* bot, ai::raidcons::Category category);
 
 // Whether this category's due answer may run WITHOUT a real player in the group: only the food category on the open-world
-// levelling path (a plain outdoor map, LevellingFood on, below the maximum level). The raid/dungeon path keeps
-// GroupHasRealPlayer. The brain's due wrappers use it; MissingCategories itself stays group-agnostic for `.tb state`.
+// levelling path (the core's own world map, LevellingFood on, below the maximum level; an arena is not one). The
+// raid/dungeon path keeps GroupHasRealPlayer. The brain's due wrappers use it; MissingCategories itself stays
+// group-agnostic for `.tb state`.
 bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category);
 
 // Whether the bot's group holds a real player (a character the bot manager does not own): round 2's brain gate — the bot

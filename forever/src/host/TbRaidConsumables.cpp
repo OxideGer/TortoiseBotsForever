@@ -322,7 +322,8 @@ bool CategoryMapAllows(Player* bot, ai::raidcons::Category category)
     if (!map)
         return false;
     return ai::raidcons::CategoryMapAllowed(ModeFor(bot), category, map->IsRaid(), map->IsDungeon(),
-        map->IsBattleground(), config.dungeons, config.levellingFood, bot->GetLevel() < MaxLevelCompat());
+        map->IsBattleground(), config.dungeons, config.levellingFood, bot->GetLevel() < MaxLevelCompat(),
+        map->IsWorldMap());
 }
 
 bool MapAllows(Player* bot)
@@ -337,7 +338,9 @@ bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)
     if (!bot || category != ai::raidcons::Category::Food)
         return false;
     Map* const map = bot->GetMap();
-    if (!map || map->IsRaid() || map->IsDungeon() || map->IsBattleground())
+    // Map::IsWorldMap, not the absence of the instance flags: an arena is none of raid, dungeon or battleground in the core's
+    // map types, and the levelling food must never run in one.
+    if (!map || !map->IsWorldMap())
         return false;
     return ModeFor(bot) != ai::raidcons::Mode::Off && config.levellingFood &&
         bot->GetLevel() < MaxLevelCompat();
@@ -438,8 +441,18 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
     bool const weaponUse = ai::raidcons::BagUseTargetOf(category) == ai::raidcons::BagUseTarget::EquippedWeapon;
     Item* const equipped = weaponUse ? MainHandItem(bot) : nullptr;
     auto held = [bot](std::uint32_t item) { return bot->GetItemCount(item, false) != 0; };
-    ai::raidcons::RowView const* const row = ai::raidcons::BagRow(role, category, bot->GetLevel(),
-        MainHandFacts(equipped), indexViews.data(), indexViews.size(), held);
+    auto bagRow = [&](Role role)
+    {
+        return ai::raidcons::BagRow(role, category, bot->GetLevel(), MainHandFacts(equipped),
+            indexViews.data(), indexViews.size(), held);
+    };
+    ai::raidcons::RowView const* row = bagRow(role);
+    // A levelling bot eats whatever table food it carries: the best row's role first, then every other role, so a healer
+    // holding only the caster food keeps eating after the melee row's level comes in (#1074).
+    if (!row && category == Category::Food && OpenWorldLevellingFood(bot, category))
+        for (Role candidate : { Role::Tank, Role::Melee, Role::Ranged, Role::Caster, Role::Healer })
+            if ((row = bagRow(candidate)))
+                break;
     if (!row)
         return use;
     use.item = row->item;
@@ -527,6 +540,10 @@ std::vector<std::string> MissingCategories(Player* bot)
     if (!Enabled() || !bot)
         return missing;
     if (!bot->IsAlive() || bot->IsInCombat())
+        return missing;
+    // No category can run on this map (not a raid, not a keyed dungeon, not the open-world levelling food): return before
+    // the role, aura and row work, because the brain asks this for every bot every three seconds.
+    if (!MapAllows(bot))
         return missing;
     Role role = Role::Count;
     if (!RoleOf(bot, role))

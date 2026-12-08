@@ -440,38 +440,42 @@ int main()
     }
 
     // LevellingFood (#1074): the open world also allows the FOOD category, and only for a bot below the server's maximum
-    // level with TortoiseBots.RaidConsumables.LevellingFood on. Every other category keeps today's raid/dungeon gate, a
-    // battleground never allows anything, and mode Off allows nothing anywhere.
+    // level with TortoiseBots.RaidConsumables.LevellingFood on, on a world map. Every other category keeps today's
+    // raid/dungeon gate, a battleground or an arena never allows anything, and mode Off allows nothing anywhere.
     {
-        // Open world, levelling food on, below the cap: only food.
-        CHECK(rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, true));
+        // Open world, levelling food on, below the cap: only food. (The last argument is the core's world-map answer.)
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, true, true));
         // At the cap, or with the key off: not due.
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, false));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, false, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, false, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, false, true, true));
+        // An arena is none of raid, dungeon or battleground in the core's map types, and it is not a world map either:
+        // without the world-map answer the food would run in an arena.
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, true, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, true, true, true, true, false));
         // Every other category keeps the raid/dungeon gate: never due in the open world.
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Flask, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Battle, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Guardian, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Weapon, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Scroll, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Flask, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Battle, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Guardian, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Weapon, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Scroll, false, false, false, false, true, true, true));
         // Mode Off allows nothing, even the open-world food.
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, true, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, true, false, false, false, true, true, false));
         // The raid/dungeon gate is unchanged for every category.
-        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, true, false, false, false, false, false));
-        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, true, false, false, false, false, false));
-        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, true, false, false));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, false, false, false));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, true, true, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, true, false, true, true, true, true));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, true, false, false, false, false, false, false));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, true, false, false, false, false, false, false));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, true, false, false, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, false, false, false, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, true, true, true, true, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, true, false, true, true, true, true, false));
 
         // The food row of the table reaches the due list at its own level (the dumplings need 45), and it is the only
         // category the open-world gate keeps for a levelling bot.
         std::vector<rc::RowView> const index = TankRows();
         std::vector<std::uint8_t> const openWorld = Due({}, false, 50, index);
         CHECK(Has(openWorld, rc::Category::Food));
-        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, false, false, false, true, true));
-        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, false, false, false, false, true, true));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, false, false, false, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, false, false, false, false, true, true, true));
     }
 
     // The open-world food serves every class (#1074): the table has food rows only for melee, ranged and caster, so a tank

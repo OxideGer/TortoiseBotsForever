@@ -4,7 +4,8 @@
 // The host (forever/src/host/TbRaidConsumables.cpp) reads forever/data/raid/consumables.csv through the generated
 // TbConsumableData.gen.h, turns its rows into RowView and asks these functions: the mode (ModeFromInt), the map gate, the
 // mode for one bot, the categories due (no aura of the category on the bot), the state gate of a free cast
-// (FreeCastStateOk), the checked row a free cast may use (DueFreeCastRow) and the slots the table declares uncovered per
+// (FreeCastStateOk), the checked row a free cast may use (DueFreeCastRow), the role whose food row the open-world levelling
+// path eats when the bot's own role has none (OpenWorldFoodRole) and the slots the table declares uncovered per
 // role (NotCoveredCategories). Round 2's brain (strategy/generic/RaidConsumablesStrategy.cpp, its trigger and action) asks
 // the host for the due categories and then uses the item in the bags (mode 1) or casts an indexed row's spell (mode 2). A
 // weapon row's bag item is a temporary enchantment and is used ON the equipped main hand (BagUseTargetOf, WeaponRowFits),
@@ -28,7 +29,7 @@
 // Tests: forever/tools/test_raid_consumable_policy.cpp (OffDoesNothing, BattlegroundNever, DungeonNeedsKey,
 // OwnedFreeNeedsOptIn, FlaskCoversBothElixirs, MinLevelRespected, WeaponDueWithoutEnchant, InvalidModeStaysOff,
 // FreeCastUsesTheIndex, FreeCastStaysOffInCombat, FreeCastNeverWipesHeldFlaskOrElixir, WeaponFamilyFits, HeldWeaponEnchant,
-// WeaponRowTargetsTheMainHand, BagRowPicksTheHeldRowAndRefusesAnUnfitWeapon, RefusedUseDoesNotLoop,
+// WeaponRowTargetsTheMainHand, BagRowPicksTheHeldRowAndRefusesAnUnfitWeapon, RefusedUseDoesNotLoop, OpenWorldFoodRole,
 // NotCoveredPerRole).
 #pragma once
 
@@ -291,10 +292,11 @@ inline bool MapAllowed(Mode mode, bool raid, bool dungeon, bool bg, bool dungeon
 
 // Whether one category may run on this map (#1074). Every category keeps the raid/dungeon gate above; the FOOD category is
 // also allowed in the open world when TortoiseBots.RaidConsumables.LevellingFood is on and the bot is below the server's
-// maximum level, and never on a battleground. The open world here means a plain outdoor map: not a raid, not a dungeon
-// (with or without the key) and not a battleground. The food rows' own min_level still gates a bot that is too low.
+// maximum level. The open world is the core's own answer, `worldMap` (Map::IsWorldMap): a map that is not instanceable is
+// not enough, because an arena is neither a raid, a dungeon nor a battleground there and a bot must not eat a buff in one.
+// The food rows' own min_level still gates a bot that is too low.
 inline bool CategoryMapAllowed(Mode mode, Category category, bool raid, bool dungeon, bool bg, bool dungeonsKey,
-    bool levellingFood, bool belowMaxLevel)
+    bool levellingFood, bool belowMaxLevel, bool worldMap)
 {
     if (mode == Mode::Off)
         return false;
@@ -302,7 +304,7 @@ inline bool CategoryMapAllowed(Mode mode, Category category, bool raid, bool dun
         return true;
     if (category != Category::Food)
         return false;
-    return levellingFood && belowMaxLevel && !raid && !dungeon && !bg;
+    return levellingFood && belowMaxLevel && worldMap && !raid && !dungeon && !bg;
 }
 
 // Who pays. A pool bot and a server-run free bot get the configured mode as it stands (mode 2 costs the owner nothing).

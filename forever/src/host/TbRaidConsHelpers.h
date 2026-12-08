@@ -27,6 +27,8 @@ inline std::vector<int> DueCategories(Player* bot)
     std::vector<int> due;
     // A real player in the group is the raid/dungeon ticket; the open-world levelling food needs none (#1074).
     bool const grouped = TortoiseBots::raidcons::GroupHasRealPlayer(bot);
+    if (!grouped && !TortoiseBots::raidcons::OpenWorldLevellingFood(bot, ai::raidcons::Category::Food))
+        return due;
     for (std::string const& word : TortoiseBots::raidcons::MissingCategories(bot))
     {
         ai::raidcons::Category category = ai::raidcons::Category::Count;
