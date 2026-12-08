@@ -16,6 +16,9 @@ namespace ai
     // The same for a reach action: true when the walk toward `target` is not to be made; a chase of THIS target under way ends first.
     bool FightTetherReachHeld(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd);
 
+    // A reach action found its firing point outside the bound and did not walk: the unit is held out of its reach and pick for a while.
+    void FightTetherNoteRefusedReach(PlayerbotAI* ai, Player* bot, Unit* target);
+
     // Whether a landing spot of a kite or a flee is inside the tether's bound (true when the bot is not tethered).
     bool FightTetherAllowsPoint(PlayerbotAI* ai, Player* bot, float x, float y, float z);
 

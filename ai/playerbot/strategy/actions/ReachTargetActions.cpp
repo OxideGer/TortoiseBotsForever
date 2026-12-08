@@ -268,8 +268,10 @@ namespace
 struct FightTetherWalked
 {
     uint64 targetKey = 0;
-    uint32 holdUntilMs = 0;
-    uint32 backoffUntilMs = 0;
+    bool holdOn = false;           // explicit flags with a start time, so an unset deadline never reads as active on a high clock
+    uint32 holdStartMs = 0;
+    bool backoffOn = false;
+    uint32 backoffStartMs = 0;
     float lastDist = 0.0f;
     unsigned noHeadway = 0;
 };
@@ -278,6 +280,14 @@ std::unordered_map<uint64, FightTetherWalked>& FightTetherWalkedTable()
 {
     thread_local std::unordered_map<uint64, FightTetherWalked> table;
     return table;
+}
+
+// Whether the member shoots (or hits) the unit from where it stands: in reach and in sight.
+bool ShootableFromHere(PlayerbotAI* ai, Player* bot, Unit* target, ai::FightTetherMember const& m, float reachYd)
+{
+    float const reach = reachYd > 0.0f ? reachYd :
+        (m.role == ai::FightTetherRole::Melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell"));
+    return bot->GetDistance(target) <= reach && bot->IsWithinLOSInMap(target);
 }
 }
 
@@ -294,12 +304,11 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
         auto const walked = table.find(TortoiseBots::guid::Key(bot->GetGUID()));
         // A unit the member was just walked back from stays out of its reach, unless it can shoot it where it stands (in range and in
         // sight): then it is no reason to move, and the unit it shares with the tank is its pick again.
-        if (walked != table.end() && walked->second.targetKey == TortoiseBots::guid::Key(target->GetGUID()) &&
-            static_cast<int32>(walked->second.holdUntilMs - WorldTimer::getMSTime()) > 0)
+        if (walked != table.end() && walked->second.holdOn && walked->second.targetKey == TortoiseBots::guid::Key(target->GetGUID()))
         {
-            float const reachNow = reachYd > 0.0f ? reachYd :
-                (m.role == FightTetherRole::Melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell"));
-            if (!(bot->GetDistance(target) <= reachNow && bot->IsWithinLOSInMap(target)))
+            if (WorldTimer::getMSTime() - walked->second.holdStartMs >= kFightTetherTargetHoldMs)
+                walked->second.holdOn = false;
+            else if (!ShootableFromHere(ai, bot, target, m, reachYd))
                 return true;
         }
     }
@@ -307,7 +316,23 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
         m.targetFleeing = TortoiseBots::run::UnitIsFleeing(target);
     if (reachYd <= 0.0f)
         reachYd = m.role == FightTetherRole::Melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell");
-    return !FightTetherMayReach(tether, m, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), reachYd);
+    if (FightTetherMayReach(tether, m, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), reachYd))
+        return false;
+    // Past what the bound's edge reaches: still no reason to hold a unit the member shoots from where it stands, inside the bound.
+    return !(!FightTetherOutside(tether, m) && ShootableFromHere(ai, bot, target, m, reachYd));
+}
+
+void ai::FightTetherNoteRefusedReach(PlayerbotAI*, Player* bot, Unit* target)
+{
+    if (!bot || !target)
+        return;
+    auto& table = FightTetherWalkedTable();
+    if (table.size() > 4096)
+        table.clear();
+    FightTetherWalked& walked = table[TortoiseBots::guid::Key(bot->GetGUID())];
+    walked.targetKey = TortoiseBots::guid::Key(target->GetGUID());
+    walked.holdOn = true;
+    walked.holdStartMs = WorldTimer::getMSTime();
 }
 
 bool ai::FightTetherReachHeld(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
@@ -359,8 +384,12 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         walked.lastDist = 0.0f;
         return false;
     }
-    if (static_cast<int32>(walked.backoffUntilMs - now) > 0)
-        return false;
+    if (walked.backoffOn)
+    {
+        if (now - walked.backoffStartMs < kFightTetherBackoffMs)
+            return false;
+        walked.backoffOn = false;
+    }
     // One walk back per member per kFightTetherWalkBackMs, no count: it fires every time the member is past the bound.
     thread_local std::unordered_map<uint64, uint32> lastWalk;
     auto const last = lastWalk.find(key);
@@ -380,7 +409,8 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     {
         walked.noHeadway = 0;
         walked.lastDist = 0.0f;
-        walked.backoffUntilMs = now + kFightTetherBackoffMs;
+        walked.backoffOn = true;
+        walked.backoffStartMs = now;
         return false;
     }
     if (lastWalk.size() > 4096)
@@ -391,7 +421,8 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     if (current)
     {
         walked.targetKey = TortoiseBots::guid::Key(current->GetGUID());
-        walked.holdUntilMs = now + kFightTetherTargetHoldMs;
+        walked.holdOn = true;
+        walked.holdStartMs = now;
     }
     return true;
 }

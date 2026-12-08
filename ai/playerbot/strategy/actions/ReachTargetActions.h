@@ -667,6 +667,15 @@ namespace ai
                 }
             }
 
+            // #1049: a firing point outside the fight tether's bound is no walk (a corner can put every point with sight out there):
+            // the unit is held out of this member's reach and pick for a while, and no chase takes its place. Heal reaches are not asked.
+            if (!sServerFacade.IsFriendlyTo(bot, target) &&
+                !FightTetherAllowsPoint(ai, bot, destination.getX(), destination.getY(), destination.getZ()))
+            {
+                FightTetherNoteRefusedReach(ai, bot, target);
+                return true;
+            }
+
             return MoveTo(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ(),
                 false, false, false, false, "move_reach");
         }

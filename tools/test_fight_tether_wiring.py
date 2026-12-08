@@ -87,12 +87,23 @@ class FightTetherWiringTest(unittest.TestCase):
     def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
         self.assertIn("walked.noHeadway >= kFightTetherDirectAfterWalks", sup)
-        self.assertIn("backoffUntilMs", sup)
-        self.assertIn("walked.holdUntilMs = now + kFightTetherTargetHoldMs", sup)
+        self.assertIn("walked.backoffOn", sup)      # explicit flags: an unset deadline is no backoff on a high clock
+        self.assertIn("now - walked.backoffStartMs < kFightTetherBackoffMs", sup)
+        self.assertIn("walked.holdOn = true;", sup)
         hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
-        self.assertIn("holdUntilMs", hold)
+        self.assertIn("holdOn", hold)
         # a unit it can shoot where it stands (in range and in sight) is no reason to move: the hold does not apply to it
-        self.assertIn("bot->GetDistance(target) <= reachNow && bot->IsWithinLOSInMap(target)", hold)
+        self.assertIn("ShootableFromHere(ai, bot, target, m, reachYd)", hold)
+        helper = body(REACH_CPP, "bool ShootableFromHere(", "\n}\n")
+        self.assertIn("bot->GetDistance(target) <= reach && bot->IsWithinLOSInMap(target)", helper)
+        self.assertNotIn("holdUntilMs", REACH_CPP)
+
+    def test_reach_firing_point_is_asked_and_refused_outside_the_bound(self):
+        fn = body(REACH_H, "bool MoveIntoRangeAlongPath(Unit* target, float distance)", "\n        }\n")
+        ask = fn.index("FightTetherAllowsPoint(ai, bot, destination.getX()")
+        self.assertIn("!sServerFacade.IsFriendlyTo(bot, target)", fn[ask - 120:ask])   # heal movement is left alone
+        self.assertLess(ask, fn.index('"move_reach"'))
+        self.assertIn("FightTetherNoteRefusedReach(ai, bot, target);\n                return true;", fn)
 
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())
