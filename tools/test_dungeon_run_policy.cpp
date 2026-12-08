@@ -6375,6 +6375,209 @@ static void TestLootAlreadyOpenAfterTheFightItStartedIsDone()
     CHECK(v.state == State::Running && v.step == 1);
 }
 
+// #1008 (zf-13, Zul'Farrak leg 11): a loot step whose container holds only quest items is done ("nothing for us") only when EVERY
+// living party bot has answered quest-only (ActivateToQuest is per bot: another bot that holds the quest may take them), both when
+// the order is refused and when the task fails; a bot that can loot does, and the step is not done on the carrier's answer. The
+// same refusal on a step that needs an item, and every other refusal (in use, no object, a key), keeps its pause.
+static void TestLootQuestOnlyChestIsDoneNotAPause()
+{
+    char const* quest = "failed: Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused: not-for-quest).";
+    char const* noQuestItems = "failed: Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused: no-quest-items).";
+    DungeonPlan plan;
+    PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
+    chest.entry = 128403;
+    chest.flags = ai::kPlanFlagQuestOnlyOk; // the plan attests: quest items only
+    plan.steps = {chest, Step(PlanStepKind::Move, 9)};
+    auto party = []()
+    {
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5), Mem("Stabby", 6)};
+        return f;
+    };
+
+    // Every bot answers quest-only (the task fails each time): each is asked once, then the step is done with a note.
+    for (char const* text : {quest, noQuestItems})
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        std::vector<std::string> asked;
+        for (int i = 0; i < 3; ++i)
+        {
+            f.taskReply = 0;
+            std::string const order = Tick(r, f);
+            CHECK(order.compare(0, 5, "loot ") == 0);
+            asked.push_back(order);
+            CHECK(r.state == State::Running && r.step == 0);
+            f.taskReply = 2;
+            f.taskText = text;
+            Tick(r, f);
+        }
+        CHECK(asked[0].find(" Tanky") != std::string::npos && asked[1].find(" Healy") != std::string::npos &&
+              asked[2].find(" Stabby") != std::string::npos);
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("nothing in it for the party") != std::string::npos && r.note.find("counted as looted") != std::string::npos &&
+              r.note.find("3 bot(s)") != std::string::npos);
+    }
+
+    // The order itself refused with the same words (OrderRefused path), for every bot.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        for (int i = 0; i < 3; ++i)
+        {
+            std::string const order = Tick(r, f);
+            CHECK(order.compare(0, 5, "loot ") == 0 && r.step == 0);
+            OrderRefused(r, order, quest);
+            CHECK(r.state == State::Running);
+        }
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+    }
+
+    // The carrier has no quest, Healy has it: Healy is asked after the carrier's answer, he loots, and the step is NOT done on the
+    // carrier's answer.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        f.taskReply = 0;
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "loot ") == 0 && order.find(" Healy") != std::string::npos && r.step == 0);
+        f.taskReply = 1;
+        f.taskText = "1|looted";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("counted as looted") == std::string::npos); // done by the bot that looted, not "nothing for us"
+    }
+
+    // A fight cuts the second bot's order: the step is neither done nor handed to a third bot on the first bot's answer; the same bot asks
+    // again after the fight (codex review, #1011 round 4). He loots (no "nothing for us"), or answers quest-only and then the step is done.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)}; // two bots: Tanky has no quest, Healy has it
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = "in-combat: The bot is in combat and stopped.";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        f.taskReply = 0;
+        std::string const again = Tick(r, f); // the fight is over: Healy's order again, not "counted as looted"
+        CHECK(again.compare(0, 5, "loot ") == 0 && again.find(" Healy") != std::string::npos && r.step == 0);
+        f.taskReply = 1;
+        f.taskText = "1|looted";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1 && r.note.find("counted as looted") == std::string::npos);
+
+        // Healy, asked again, has no quest either: both bots confirmed, the step is done.
+        Run q = Start(&plan);
+        Facts g = Party(0);
+        g.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+        Tick(q, g);
+        g.taskReply = 2;
+        g.taskText = quest;
+        Tick(q, g);
+        g.taskReply = 0;
+        Tick(q, g);
+        g.taskReply = 2;
+        g.taskText = "in-combat: The bot is in combat and stopped.";
+        Tick(q, g);
+        g.taskReply = 0;
+        CHECK(Tick(q, g).find(" Healy") != std::string::npos);
+        g.taskReply = 2;
+        g.taskText = quest;
+        Tick(q, g);
+        g.taskReply = 0;
+        Tick(q, g);
+        CHECK(q.state == State::Running && q.step == 1 && q.note.find("2 bot(s)") != std::string::npos);
+    }
+
+    // A quest-only answer then another refusal is no "nothing for us": it pauses.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = "failed: Nothing in it for this bot: the object is in use or already open (refused: in-use).";
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // A step that needs an item is never done by a quest-only answer (the plan flag is refused on it at load): it pauses at once.
+    PlanStep wanted = Step(PlanStepKind::Loot, 1, 2, 3);
+    wanted.entry = 3705;
+    wanted.item = 5000;
+    wanted.flags = ai::kPlanFlagQuestOnlyOk;
+    CHECK(ai::NormalizePlanStep(wanted) == ai::PlanStepRefusal::BadParam);
+    wanted.flags = 0;
+    DungeonPlan withItem;
+    withItem.steps = {wanted, Step(PlanStepKind::Move, 9)};
+    {
+        Run r = Start(&withItem);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // A chest the plan does not attest as quest-only (it may hold ordinary loot too) pauses on the first bot's refusal, as before the
+    // change (codex review, #1011 round 5): nothing is counted as looted on a quest flag alone.
+    {
+        PlanStep mixed = Step(PlanStepKind::Loot, 1, 2, 3);
+        mixed.entry = 128403;
+        DungeonPlan unflagged;
+        unflagged.steps = {mixed, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&unflagged);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && r.lootTried.size() == 1);
+        Run q = Start(&unflagged);
+        Facts g = party();
+        std::string const order = Tick(q, g);
+        OrderRefused(q, order, quest);
+        CHECK(q.state == State::Paused && q.step == 0);
+    }
+
+    // Real failures of an item-less chest still pause (the container is in use, gone, locked).
+    for (char const* text : {"failed: Nothing in it for this bot: the object is in use or already open (refused: in-use).",
+                             "failed: Nothing in it for this bot: the object is gone or no longer lootable (refused: no-object).",
+                             "failed: Nothing in it for this bot: the lock needs a key the bot does not carry (refused: key-missing)."})
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = text;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+    }
+
+    // The match is the stable code, not the sentence.
+    CHECK(LootQuestOnlyText("x (refused: not-for-quest)") && LootQuestOnlyText("x (refused: no-quest-items)"));
+    CHECK(!LootQuestOnlyText("Nothing in it for this bot: the contents are quest-only") && !LootQuestOnlyText("(refused: in-use)"));
+}
+
 // #940 (round 2): the cut survives what ResetStep does to a step: a Resume (the owner resumes after the in-combat resends
 // ran out) and a full wipe with its regroup between the cut and the resend. The chest the run opened is still counted looted.
 static void TestLootFightCutSurvivesResumeAndWipe()
@@ -10616,6 +10819,193 @@ static void TestGossipDeadNpcTaskReply()
     f.taskText = "no-npc: The NPC died or despawned before the bot reached it.";
     Tick(q, f);
     CHECK(q.note.find("gossip 7607 option 1 failed: no-npc: The NPC died or despawned") != std::string::npos);
+}
+
+// #1008 (zf-13 step 263): Weegli Blastfuse walks from the foot of the stairs to his gossip point when the pyramid phase reads 8,
+// and the order ran in the same second: "no-npc: No living NPC of entry 7607 is within 40 yd". A row with kPlanFlagWaitForNpc sends
+// the order again every kGossipNpcRetryMs for its timeout (the ordinary 60 s here) and goes on when he answers; after the timeout the
+// run pauses saying what it waited for. The dead-NPC wording and a row without the flag keep their immediate pause.
+static void TestGossipWaitsForAnNpcOnItsWay()
+{
+    PlanStep weegli = GossipRow(10);
+    weegli.flags = ai::kPlanFlagWaitForNpc;
+    CHECK(ai::NormalizePlanStep(weegli) == ai::PlanStepRefusal::None && weegli.timeoutS == ai::kPlanDefaultTimeoutS);
+    DungeonPlan plan;
+    plan.steps = {weegli, Step(PlanStepKind::Rest)};
+    char const* nobody = "no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.";
+
+    // The order's own refusal (the event of zf-13): the step waits, asks again after the retry, and he answers the second time.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        CHECK(r.note.find("waiting for it") != std::string::npos);
+        f.taskReply = 0;
+        Tick(r, f);
+        Tick(r, f);
+        CHECK(r.note.find("57 s left") != std::string::npos || r.note.find("58 s left") != std::string::npos); // the clock ran from the refusal
+        unsigned ticks = 0;
+        std::string again;
+        while (again.empty() && ticks < 30)
+        {
+            f.taskReply = 0;
+            again = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(again == "gossip 7607 Tanky 1" && ticks >= 1 && ticks <= 4 && r.state == State::Running); // 2 ticks before the loop + these: the 5 s retry
+        f.taskReply = 1;
+        f.taskText = "1|Will you blow up that door now?";
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+    }
+
+    // The same refusal as a failed task (the act found him gone before the bot arrived).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        CHECK(Tick(r, f) == "gossip 7607 Tanky 1");
+        f.taskReply = 2;
+        f.taskText = "no-npc: The NPC died or despawned.";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent && r.note.find("waiting for it") != std::string::npos);
+    }
+
+    // He never comes: refused every time, the run pauses after the row's timeout and says what it waited for.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            if (!order.empty())
+                OrderRefused(r, order, nobody);
+            f.taskReply = 0;
+            order = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 58 && ticks <= 66); // real elapsed time: the 60 s timeout, not 60 s of gaps
+        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+        CHECK(r.note.find("it may have died") != std::string::npos);
+        // A resume is an explicit new try: the clock starts over (ResetStep), and the first refusal of the new try waits again.
+        CHECK(Resume(r));
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 0 && !r.gossipNoNpcSince);
+        f.taskReply = 0;
+        order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        CHECK(r.state == State::Running && !r.orderSent);
+    }
+
+    // The clock is real elapsed time from the first refusal: the order stays unanswered for 3 ticks (in flight) before each refusal, so a
+    // clock that counted only the waits between the orders would pause after about 96 s (five waits of 5 s per 8 s round) instead of 60 s.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        unsigned ticks = 0; // ticks since the first refusal
+        bool refused = false;
+        unsigned inFlight = 0;
+        while (r.state == State::Running && ticks < 300)
+        {
+            if (!order.empty())
+            {
+                inFlight = 0; // a new order: unanswered for 3 ticks
+                f.taskReply = 0;
+                f.carrierBusy = true;
+            }
+            else if (r.orderSent && f.taskReply == 0 && ++inFlight == 3)
+            {
+                f.taskReply = 2; // the answer: no-npc
+                f.taskText = "no-npc: The NPC died or despawned.";
+                f.carrierBusy = false;
+                refused = true;
+            }
+            else if (f.taskReply == 2)
+                f.taskReply = 0;
+            order = Tick(r, f);
+            if (refused)
+                ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(ticks >= 55 && ticks <= 72); // the 60 s timeout, with the 5 s retry granularity
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // One deadline from the first refusal, enforced with no further refusal (codex review, #1011 round 4): (a) the carrier stays busy
+    // after the first refusal, so no retry is ever sent; (b) a retry sent just before the deadline is never answered (the order's own task
+    // timeout would run another 60 s on top).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 300)
+        {
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 55 && ticks <= 66);
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        bool silent = false;
+        while (r.state == State::Running && ticks < 300)
+        {
+            if (!order.empty() && !silent)
+            {
+                if (ticks >= 52)
+                    silent = true; // this retry gets no answer at all
+                else
+                    OrderRefused(r, order, nobody);
+            }
+            f.taskReply = 0;
+            order = Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks <= 70);
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // The dead-NPC wording is the module's proof: it pauses at once, as before.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "no-npc: No living NPC of that entry is within 40 yd of the bot: a dead one lies nearby: Weegli Blastfuse (7607) "
+            "lies dead 3 yd away and respawns in 6 d 23 h (604800 s spawn timer).");
+        CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
+    }
+
+    // A row without the flag pauses at once on the same refusal (the plain gossip rows keep today's behaviour).
+    {
+        DungeonPlan plain;
+        plain.steps = {GossipRow(10), Step(PlanStepKind::Rest)};
+        Run r = Start(&plain);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, nobody);
+        CHECK(r.state == State::Paused);
+    }
+
+    // Any other refusal (not allowed, busy) is no wait.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, "not-allowed: Weegli is not on AiPlayerbot.BotGossipNpcs.");
+        CHECK(r.state == State::Paused);
+    }
 }
 
 // use_on: Zul'Farrak's gong 141832, rung with the Mallet of Zul'Farrak 9240.
@@ -59941,6 +60331,7 @@ int main()
     TestLootStepIsDoneWhenAnyPartyBotHasTheItem();
     TestLootRefusalTriesTheTurnBotThenEachBot();
     TestLootAlreadyOpenAfterTheFightItStartedIsDone();
+    TestLootQuestOnlyChestIsDoneNotAPause();
     TestLootFightCutSurvivesResumeAndWipe();
     TestLootAlreadyOpenOnTheFirstAnswerIsDone();
     TestGoneChestForeverCoreRefusalIsDone();
@@ -60392,6 +60783,7 @@ int main()
     TestGossipDeadNpcPausesPlainly();
     TestGossipNoNpcKeepsItsText();
     TestGossipDeadNpcTaskReply();
+    TestGossipWaitsForAnNpcOnItsWay();
     TestGossipNoAnswerPauses();
     TestGossipWaitsForABusyLeadBot();
     TestGossipWalksToFarPointFirst();
