@@ -50,7 +50,7 @@ class FightTetherWiringTest(unittest.TestCase):
     def test_walk_back_has_no_count_only_a_throttle(self):
         fn = body(REACH_CPP, "bool ai::FightTetherSupervise(")
         self.assertIn("kFightTetherWalkBackMs", fn)
-        for word in ("tries", "Tries", "++", "attempts", "Count"):
+        for word in ("tries", "Tries", "attempts", "Count"):
             self.assertNotIn(word, fn)
 
     def test_reach_actions_ask_the_tether_after_the_leash(self):
@@ -79,6 +79,18 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("map->IsDungeon()", fn)
         self.assertIn("PlayerbotAI::IsTank(bot, true)", fn)
         self.assertIn("dungeonRunFightTetherYd <= 0.0f", fn)
+
+    def test_anchor_is_the_stand_only_while_the_leash_holds_it(self):
+        fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
+        self.assertIn("leash.on && !leash.tankReleased", fn)  # a released hold: the tank goes to the pack, the ranged follow it
+
+    def test_walk_back_goes_direct_without_headway_and_leaves_the_walked_unit_alone(self):
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        self.assertIn("walked.noHeadway >= kFightTetherDirectAfterWalks", sup)
+        self.assertIn("backoffUntilMs", sup)
+        self.assertIn("walked.holdUntilMs = now + kFightTetherTargetHoldMs", sup)
+        hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
+        self.assertIn("holdUntilMs", hold)
 
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())

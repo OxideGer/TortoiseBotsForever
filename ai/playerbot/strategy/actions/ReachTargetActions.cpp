@@ -260,6 +260,27 @@ bool MemberTargetFleeing(PlayerbotAI* ai, Unit* target)
 }
 }
 
+namespace
+{
+// A walk back's own bookkeeping per bot (one table per map thread): the unit the member was walked back from (no pick, no reach for
+// kFightTetherTargetHoldMs: a unit it could only shoot from outside the bound would send it out again, and back), and the headway of
+// the walks (a walk that does not bring it closer goes straight to the reference's spot, then gives the member to its own movement).
+struct FightTetherWalked
+{
+    uint64 targetKey = 0;
+    uint32 holdUntilMs = 0;
+    uint32 backoffUntilMs = 0;
+    float lastDist = 0.0f;
+    unsigned noHeadway = 0;
+};
+
+std::unordered_map<uint64, FightTetherWalked>& FightTetherWalkedTable()
+{
+    thread_local std::unordered_map<uint64, FightTetherWalked> table;
+    return table;
+}
+}
+
 bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd)
 {
     if (!target || !target->IsInWorld() || target->GetMapId() != bot->GetMapId())
@@ -268,6 +289,13 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
     FightTetherMember m;
     if (!ReadFightTether(ai, bot, tether, m))
         return false;
+    {
+        auto& table = FightTetherWalkedTable();
+        auto const walked = table.find(TortoiseBots::guid::Key(bot->GetGUID()));
+        if (walked != table.end() && walked->second.targetKey == TortoiseBots::guid::Key(target->GetGUID()) &&
+            static_cast<int32>(walked->second.holdUntilMs - WorldTimer::getMSTime()) > 0)
+            return true;
+    }
     if (m.role == FightTetherRole::Melee)
         m.targetFleeing = TortoiseBots::run::UnitIsFleeing(target);
     if (reachYd <= 0.0f)
@@ -311,17 +339,52 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         return false;
     if (m.role == FightTetherRole::Melee)
         m.targetFleeing = MemberTargetFleeing(ai, nullptr);
-    if (!FightTetherWalkBack(tether, m, wx, wy, wz))
+    auto& table = FightTetherWalkedTable();
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    if (table.size() > 4096)
+        table.clear();
+    FightTetherWalked& walked = table[key];
+    if (!FightTetherOutside(tether, m))
+    {
+        // Back inside: the headway count starts over.
+        walked.noHeadway = 0;
+        walked.lastDist = 0.0f;
+        return false;
+    }
+    if (static_cast<int32>(walked.backoffUntilMs - now) > 0)
         return false;
     // One walk back per member per kFightTetherWalkBackMs, no count: it fires every time the member is past the bound.
     thread_local std::unordered_map<uint64, uint32> lastWalk;
-    uint32 const now = WorldTimer::getMSTime();
-    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
     auto const last = lastWalk.find(key);
     if (last != lastWalk.end() && now - last->second < kFightTetherWalkBackMs)
         return false;
+    // Walks that make no headway (a wall or another floor between) go straight to the reference's own spot, a point the navmesh knows;
+    // with still none the member is left to its own movement a while.
+    if (!FightTetherWalkBack(tether, m, wx, wy, wz, walked.noHeadway >= kFightTetherDirectAfterWalks))
+        return false; // a cast under way
+    float const dist = FightTetherDist(m.x, m.y, m.z, tether.ax, tether.ay, tether.az);
+    if (walked.lastDist > 0.0f && dist > walked.lastDist - kFightTetherHeadwayYd)
+        ++walked.noHeadway;
+    else
+        walked.noHeadway = 0;
+    walked.lastDist = dist;
+    if (walked.noHeadway >= kFightTetherNoHeadwayWalks)
+    {
+        walked.noHeadway = 0;
+        walked.lastDist = 0.0f;
+        walked.backoffUntilMs = now + kFightTetherBackoffMs;
+        return false;
+    }
     if (lastWalk.size() > 4096)
         lastWalk.clear();
     lastWalk[key] = now;
+    // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).
+    Unit* const current = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;
+    if (current)
+    {
+        walked.targetKey = TortoiseBots::guid::Key(current->GetGUID());
+        walked.holdUntilMs = now + kFightTetherTargetHoldMs;
+    }
     return true;
 }

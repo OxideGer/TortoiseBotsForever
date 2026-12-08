@@ -130,12 +130,28 @@ int main()
     {
         FightTether t = TankTether();
         FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);
-        CHECK(FightTetherMayReach(t, mage, 50.0f, 0, 0, 30.0f));   // 27 + 30 reaches 50 from the edge
+        CHECK(FightTetherMayReach(t, mage, 50.0f, 0, 0, 30.0f));   // 27 + 30 - 4 slack reaches 50 from the edge
+        CHECK(!FightTetherMayReach(t, mage, 54.0f, 0, 0, 30.0f));  // the slack: a reach aims inside its range
         CHECK(!FightTetherMayReach(t, mage, 70.0f, 0, 0, 30.0f));
         // A healer's reach is its heal-bounded one.
         FightTetherMember healer = At(FightTetherRole::Healer, 10.0f);
         healer.healRangeYd = 20.0f;
         CHECK(!FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
+    }
+
+    // A walk back that made no headway goes straight to the reference's own spot (a healer behind a wall or on another floor), at its height.
+    {
+        FightTether t = TankTether();
+        t.tz = 0.0f; t.az = 0.0f;
+        float wx = 0, wy = 0, wz = 0;
+        FightTetherMember mage = At(FightTetherRole::Ranged, 50.0f, 0.0f, 30.0f); // 30 yd above: another floor
+        CHECK(FightTetherWalkBack(t, mage, wx, wy, wz));
+        CHECK(wz == 0.0f && wx > 0.0f && wx < 50.0f);               // the point stands on the tank's floor, not in the air between
+        CHECK(FightTetherWalkBack(t, mage, wx, wy, wz, true));
+        CHECK(wx == 0.0f && wy == 0.0f && wz == 0.0f);
+        FightTetherMember healer = At(FightTetherRole::Healer, 15.0f);
+        healer.seesTank = false;
+        CHECK(FightTetherWalkBack(t, healer, wx, wy, wz) && wx == 0.0f); // out of sight only: the tank's spot
     }
 
     // A cast under way is left to finish within kFightTetherCastOverYd of the bound, never beyond it (the mage stood 55 yd out for 90 s).
@@ -165,6 +181,7 @@ int main()
         CHECK(t.anchorIsStand && t.ax == 100.0f && !t.tankAlive);
         FightTetherAnchor(t, false, 100, 0, 0, false, 140, 0, 0); // dead, no stand: where it fell
         CHECK(!t.anchorIsStand && t.ax == 140.0f);
+        // The released leash is no stand: the caller passes leashOn false for it (TbRun.cpp FightTetherOfMember), so the tank is the anchor.
         // The mara-18 geometry once the leash is gone: the tank 28 yd off the stand on the ramp, the mage 55 yd out: outside the tank's bound.
         FightTetherAnchor(t, false, 772.8f, -170.7f, -56.7f, true, 784.3f, -195.4f, -70.0f);
         CHECK(!t.anchorIsStand);
