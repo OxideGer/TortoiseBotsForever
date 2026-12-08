@@ -1073,6 +1073,18 @@ constexpr float kKillFirstMaxYd = 15.0f;
 // line is no finish yet: it is a runner the bots' own AI may take.
 constexpr float kFleeFinishHealthPct = 30.0f;
 constexpr float kFleeFinishLeashYd = 30.0f;
+// #946 (Maraudon run 11): a wait_clear's own guard (Facts::waitClearSpawns: a spawn the row waits for, a waypoint walker among
+// them) that runs at kFleeFinishHealthPct or under is finished farther than kFleeFinishLeashYd: the Spewed Larva 13533 fled at
+// 0-13 % sixteen times in one 465 s wait, ran back along its own path past the leash and came back whole each time. The chase is
+// bounded by the wait's own spot instead (this far from it), never goes toward a live unpulled pack (the flee read, as every
+// chase) nor into a damaging liquid, is one order per flight, and the party walks back to the spot when it is over.
+constexpr float kGuardChaseMaxYd = 60.0f;
+// #946 (Maraudon run 13): a pull row finishes only its own pack's runners, but the Spewed Larva 13533 joined five pull fights
+// of the first leg as a runner at 2-14 % and was never killed. A joiner (an engaged unit of no row of this step) running at this
+// health or under is finished as well, on the same terms as the row's own (the leash, the pack read, the liquid veto).
+constexpr float kFleeFinishJoinerPct = 10.0f;
+// ... and the chase line's pack check (FleeChaseIntoPack) starts this far off the lead bot's own spot.
+constexpr float kGuardChaseLineSkipYd = 8.0f;
 // How far around the fleeing unit (Run::fleeScanWanted) the glue reads the live packs: enough for any unit whose
 // aggro reach plus kLiveHostileMarginYd could hold the runner, and bounded like the rescue's own read. The corpse
 // regroup (Run::corpseScanWanted) reads wider (kCorpseScanYd): its walk may be checked along a route near this
@@ -1997,6 +2009,9 @@ struct PackSpawnFact
     // The pull read classified its creature as Left this tick (beyond the band, on another floor): not the row's to
     // pull, so it never holds the row (a cleared row must not wait on it).
     bool readLeft = false;
+    // #946: a wait_clear guard that walks its own waypoint path (the spawn's creature_addon PathId): it holds no wait
+    // (WaitClearSpawnHolds: its walk takes it out of the row), but the wait may finish it when it runs (GuardFleeFinishable).
+    bool walksPath = false;
 };
 
 // The evidence a held event unit's wait or pause asks the glue for (Run::heldProbeDue; #959: Mograine at 1 hp and no
@@ -2272,6 +2287,10 @@ struct Facts
     // fleeing unit, with their aggro reach (the skip guard's read), and the unit it answered for (0: none). A chase
     // never starts on an unread one, and stops when the read puts a live unpulled pack by its way.
     std::uint64_t fleeReadGuid = 0;
+    // #946: the runner whose pack read the glue gave up on this tick (0 none) and why ("grids unloaded", "N hostiles":
+    // the list cap): the run names it once per wait guard (GuardReadGaveUpNote), so a chase that never fires leaves a trace.
+    std::uint64_t fleeReadGaveUp = 0;
+    std::string fleeReadGaveUpWhy;
     std::vector<StandPackReach> fleeReach;
     // The corpse regroup's own pack read (Run::corpseScanWanted): the live, not friendly creatures within
     // kCorpseScanYd of the dead lead bot's body, with their aggro reach, and whether it answered. A walk waits for
@@ -2889,7 +2908,7 @@ struct Run
     // names each of its steps so a live run is never silent about it (#904).
     struct EventNote
     {
-        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted
+        std::string name; // lead-corpse | lead-revive | stand-pull-hold-released | stand-pull-open | stand-pull-no-los | stand-pull-tank-hold | stand-pull-tank-hold-lifted | guard-chase-skipped
         std::string why;  // the line the glue writes
     };
     std::vector<EventNote> runEvents;
@@ -3248,6 +3267,22 @@ struct Run
     // erase the round the pause depends on. fleeScanWanted is the unit the glue reads the live packs around (the
     // chase's guard, Facts::fleeReach); its position is the tick's own read.
     std::uint64_t fleeChaseGuid = 0;
+    // #946: the wait_clear guard that chase went out on (GuardFleeFinishable; 0 none), and the walk back to the wait's spot
+    // owed once it is over (the WaitClear step walks it before it counts again).
+    std::uint64_t guardChaseGuid = 0;
+    bool guardChaseBack = false;
+    // The wait's own timeout ended a guard chase on this step: no guard chase goes out again on it (#946 review).
+    bool guardChaseExpired = false;
+    // Where the lead bot stood when the first chase of a series went out (the walk back ends there, not at the spot's
+    // centre, which may stand by guards still alive at their spawns), and the wait's own elapsed time kept across the
+    // walk back (WalkTo's phases must not start the wait's timeout over): the Wait phase's ms when the walk began, and
+    // the run clock then. guardWaitSaved: those two hold a wait to restore.
+    bool guardChaseFromKnown = false;
+    std::set<std::uint64_t> guardReadNoted; // guards whose pack read's give-up this wait already named (once each)
+    float guardChaseFromX = 0.0f, guardChaseFromY = 0.0f, guardChaseFromZ = 0.0f;
+    bool guardWaitSaved = false;
+    std::uint32_t guardWaitMs = 0;
+    std::uint64_t guardWaitAtMs = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -3257,6 +3292,8 @@ struct Run
     std::uint32_t fleeRoundMs = 0;
     std::uint64_t fleeScanWanted = 0;
     float fleeScanX = 0.0f, fleeScanY = 0.0f, fleeScanZ = 0.0f;
+    // #946: the read's radius around that point (kFleeScanYd; a wait guard's chase reads around its line's midpoint, wider).
+    float fleeScanYd = kFleeScanYd;
     // When the glue's pack read for the runner stops answering (0: answered, or no runner): the deadline past which
     // the fight goes on without it and the chase's pending round settles at its ceiling (FleeReadWaitedOut).
     std::uint32_t fleeReadUntilMs = 0;
@@ -5531,6 +5568,14 @@ inline void ResetStep(Run& r)
     r.fightAnchorStep = static_cast<std::size_t>(-1);
     r.fleeChaseGuid = 0;
     r.fleeOrderOut = false;
+    r.guardChaseGuid = 0;
+    r.guardChaseBack = false;
+    r.guardChaseExpired = false;
+    r.guardChaseFromKnown = false;
+    r.guardReadNoted.clear();
+    r.guardWaitSaved = false;
+    r.guardWaitMs = 0;
+    r.guardWaitAtMs = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -12037,7 +12082,7 @@ inline bool WaitClearSpawnHolds(const Run& r, const PackSpawnFact& s)
 {
     // A spawn the run gave up on (the pull row's pullback refused it unreachable, or its re-pulls left it for the step:
     // the run-wide sets) never holds the wait either: that row went on without it, and so does this one.
-    return s.role != "patrol" && s.alive && s.guid && s.hostile && s.attackable && !r.unreachable.count(s.guid) &&
+    return s.role != "patrol" && !s.walksPath && s.alive && s.guid && s.hostile && s.attackable && !r.unreachable.count(s.guid) &&
         !r.residueOutOfReach.count(s.guid);
 }
 
@@ -32200,6 +32245,58 @@ inline bool FleeFinishable(const Run& r, const UnitFact& u)
     return ai::PlanDistance(u.x, u.y, u.z, r.fightAnchorX, r.fightAnchorY, r.fightAnchorZ) <= kFleeFinishLeashYd;
 }
 
+// #946: whether a unit is one the current wait_clear row waits for (Facts::waitClearSpawns, by guid: a spawn it guards, a
+// patrol row of it or a waypoint walker among them).
+inline bool WaitGuardUnit(const Run& r, const Facts& f, std::uint64_t guid)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || s->kind != PlanStepKind::WaitClear || !guid)
+        return false;
+    // The same exclusions as WaitClearSpawnHolds: a spawn the run gave up on (unreachable, or left for the step by its
+    // re-pulls) gets no chase either, and neither does a dead, friendly or unattackable one.
+    if (r.unreachable.count(guid) || r.residueOutOfReach.count(guid))
+        return false;
+    for (const PackSpawnFact& w : f.waitClearSpawns)
+        if (w.guid == guid)
+            return w.alive && w.hostile && w.attackable;
+    return false;
+}
+
+// #946: whether the way from the lead bot to a runner, or the runner's own spot, is in a damaging liquid (in liquid, and no
+// water the run's swim rule swims: magma, dark water, a liquid with a damage spell), sampled every kLiveHostileMarginYd. Unread
+// (no liquid callback): none.
+inline bool GuardChaseIntoLiquid(const Facts& f, const UnitFact& u)
+{
+    float const dx = u.x - f.leadX, dy = u.y - f.leadY, dz = u.z - f.leadZ;
+    float const yd = std::sqrt(dx * dx + dy * dy + dz * dz);
+    std::uint32_t const steps = yd > 0.0f ? static_cast<std::uint32_t>(yd / kLiveHostileMarginYd) : 0;
+    for (std::uint32_t i = 0; i <= steps; ++i)
+    {
+        float const t = steps == 0 ? 1.0f : static_cast<float>(i + 1) / static_cast<float>(steps + 1);
+        float const x = f.leadX + dx * t, y = f.leadY + dy * t, z = f.leadZ + dz * t;
+        if (PointInLiquid(&f, x, y, z) && !PointSwimWater(&f, x, y, z))
+            return true;
+    }
+    return false;
+}
+
+// #946: a wait_clear guard running at low health (FleeFinishable's rules but the leash): within kGuardChaseMaxYd of the wait's
+// own spot, wherever the fight started, and not in or behind a damaging liquid.
+inline bool GuardFleeFinishable(const Run& r, const Facts& f, const UnitFact& u)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || !WaitGuardUnit(r, f, u.guid))
+        return false;
+    if (!u.fleeing || u.evading || !u.hostile || !u.attackable || u.polymorphed || !u.health || !u.maxHealth)
+        return false;
+    if (static_cast<std::uint64_t>(u.health) * 100u >
+        static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishHealthPct))
+        return false;
+    if (ai::PlanDistance(u.x, u.y, u.z, s->x, s->y, s->z) > kGuardChaseMaxYd)
+        return false;
+    return !GuardChaseIntoLiquid(f, u);
+}
+
 // #947 (mara-10): a runner is not chased into a damaging liquid. The runner's own spot, or the lead bot's way to it, is in magma, dark water or a liquid that damages: the host's reach
 // action stops there too (ai::DecideRunnerChaseAt), so the run must not hold the fight for a chase the bots have dropped.
 inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
@@ -32211,7 +32308,7 @@ inline bool FleeRunnerInLiquid(const Facts& f, const UnitFact& u)
 }
 
 // The unit of the step to finish now: the lowest health of the fight's engaged and the step's own read, then the
-// nearest to the lead bot (FleeFinishable's rules). For a pull or boss row only its own pack (a joiner of another pack
+// nearest to the lead bot (FleeFinishable's rules; a wait_clear's own guard by GuardFleeFinishable's). For a pull or boss row only its own pack (a joiner of another pack
 // that runs is that pack's); on any other step an engaged unit (a fight met on the way). Null for none.
 inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
 {
@@ -32222,9 +32319,14 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
     const UnitFact* best = nullptr;
     auto consider = [&](const UnitFact& u)
     {
-        if (!FleeFinishable(r, u))
+        if (WaitGuardUnit(r, f, u.guid) ? !GuardFleeFinishable(r, f, u) : !FleeFinishable(r, u))
             return;
-        if (ownRow ? !StepOwnEngagedUnit(r, f, u) : !(u.engaged || u.hitsParty || u.partyHits))
+        bool const engagedWithParty = u.engaged || u.hitsParty || u.partyHits;
+        // A joiner of the row's fight (#946): only at kFleeFinishJoinerPct or under, and only a unit engaged with the party.
+        bool const joiner = ownRow && engagedWithParty &&
+            static_cast<std::uint64_t>(u.health) * 100u <=
+                static_cast<std::uint64_t>(u.maxHealth) * static_cast<std::uint64_t>(kFleeFinishJoinerPct);
+        if (ownRow ? !(StepOwnEngagedUnit(r, f, u) || joiner) : !engagedWithParty)
             return;
         if (FleeRunnerInLiquid(f, u))
             return; // a runner in a damaging liquid (or whose way is) is no chase (the host's reach action stops there too)
@@ -32253,15 +32355,39 @@ inline const UnitFact* FleeFinishTarget(const Run& r, const Facts& f)
 }
 
 // Asks the glue for the live packs around a runner (Facts::fleeReach, read on the tick after). A chase never starts
-// on an unread one: the read is what proves the way into another pack is clear. No runner: nothing is read.
-inline void RequestFleeScan(Run& r, const UnitFact* u)
+// on an unread one: the read is what proves the way into another pack is clear. No runner: nothing is read. A wait
+// guard's chase (#946) is judged along the whole line from the lead bot to the runner (FleeChaseIntoPack), so its read is
+// centred on the line's midpoint and reaches kFleeScanYd past either end (half the line farther, at most 2 x kFleeScanYd).
+inline void RequestFleeScan(Run& r, const Facts& f, const UnitFact* u)
 {
     r.fleeScanWanted = u ? u->guid : 0;
+    r.fleeScanYd = kFleeScanYd;
     if (!u)
         return;
     r.fleeScanX = u->x;
     r.fleeScanY = u->y;
     r.fleeScanZ = u->z;
+    if (!WaitGuardUnit(r, f, u->guid))
+        return;
+    float const half = 0.5f * ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u->x, u->y, u->z);
+    r.fleeScanX = 0.5f * (f.leadX + u->x);
+    r.fleeScanY = 0.5f * (f.leadY + u->y);
+    r.fleeScanZ = 0.5f * (f.leadZ + u->z);
+    r.fleeScanYd = std::min(kFleeScanYd + half, 2.0f * kFleeScanYd);
+}
+
+// #946: the glue gave up the pack read for a wait guard's runner (Facts::fleeReadGaveUp): one `guard-chase-skipped` event
+// per guard and wait, so a room where the chase never fires leaves a trace.
+inline void GuardReadGaveUpNote(Run& r, const Facts& f, const UnitFact* u)
+{
+    if (!u || !f.fleeReadGaveUp || f.fleeReadGaveUp != u->guid || !WaitGuardUnit(r, f, u->guid) ||
+        !r.guardReadNoted.insert(u->guid).second)
+        return;
+    Run::EventNote event;
+    event.name = "guard-chase-skipped";
+    event.why = "guard chase skipped: pack read gave up (" +
+        (f.fleeReadGaveUpWhy.empty() ? std::string("no answer") : f.fleeReadGaveUpWhy) + ") for " + std::to_string(u->entry);
+    r.runEvents.push_back(event);
 }
 
 // Whether the glue's pack read answers for this runner (Facts::fleeReadGuid).
@@ -32299,16 +32425,6 @@ inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid)
     return false;
 }
 
-// Whether a live, unpulled pack stands within its aggro reach plus kLiveHostileMarginYd of the runner: chasing it
-// would walk the party into that pack (the skip guard's read, Facts::fleeReach). The runner itself, the pack this
-// fight pulled (Run::joinerPack) and the units already engaged are this fight's, not another pack's. The rule itself
-// is ai::RunnerBesidePack's, the one the bots' own chase reads (DpsTargetValue.cpp).
-inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
-{
-    auto const pulled = [&r, &f](std::uint64_t guid) { return FightPackPulled(r, f, guid); };
-    return ai::RunnerBesidePack(u.guid, u.x, u.y, u.z, f.fleeReach, pulled, kLiveHostileMarginYd);
-}
-
 // Whether a live, unpulled pack of `reach` stands within its aggro reach of the point (toX, toY, toZ) or of the
 // straight line from (fromX, fromY, fromZ) to it: ai::RunnerBesidePack (the flee chase's rule) over the caller's own
 // read, sampled every kLiveHostileMarginYd along the line. The units this fight pulled are its own, not another
@@ -32328,6 +32444,27 @@ inline bool PackOnTheWay(const Run& r, const Facts& f, const std::vector<StandPa
             return true;
     }
     return false;
+}
+
+// Whether a live, unpulled pack stands within its aggro reach plus kLiveHostileMarginYd of the runner: chasing it
+// would walk the party into that pack (the skip guard's read, Facts::fleeReach). The runner itself, the pack this
+// fight pulled (Run::joinerPack) and the units already engaged are this fight's, not another pack's. The rule itself
+// is ai::RunnerBesidePack's, the one the bots' own chase reads (DpsTargetValue.cpp).
+inline bool FleeChaseIntoPack(const Run& r, const Facts& f, const UnitFact& u)
+{
+    auto const pulled = [&r, &f](std::uint64_t guid) { return FightPackPulled(r, f, guid); };
+    if (ai::RunnerBesidePack(u.guid, u.x, u.y, u.z, f.fleeReach, pulled, kLiveHostileMarginYd))
+        return true;
+    // #946: a wait guard's chase goes up to kGuardChaseMaxYd: a live unpulled pack beside the way from the lead bot to the
+    // runner stops it as well, not only one beside the runner.
+    // The line starts kGuardChaseLineSkipYd off the lead bot: the party already stands at its own spot unharmed, so a pack
+    // that only reaches the stand (a wait stand 20-27 yd from another pack) is no veto of every chase from it.
+    if (!WaitGuardUnit(r, f, u.guid))
+        return false;
+    float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z);
+    float const k = yd > 0.0f ? std::min(1.0f, kGuardChaseLineSkipYd / yd) : 1.0f;
+    return PackOnTheWay(r, f, f.fleeReach, f.leadX + (u.x - f.leadX) * k, f.leadY + (u.y - f.leadY) * k,
+        f.leadZ + (u.z - f.leadZ) * k, u.x, u.y, u.z);
 }
 
 // Whether the glue's own read proves the chased unit dead (Run::fleeRoundGuid): the chase's round is a killed one
@@ -32356,6 +32493,49 @@ inline void SettleFleeRound(Run& r, const Facts& f)
     else
         ++r.fruitlessFights;
     r.fleeRoundGuid = 0;
+}
+
+// #946 (review): no new chase of a wait guard out of combat while the walk back from the last one is owed (the walk back comes
+// first; in a fight a new flight is still the fight's to finish), nor after the wait's own timeout ended one on this step.
+inline bool GuardChaseSuppressed(const Run& r, const Facts& f, std::uint64_t guid)
+{
+    return ((r.guardChaseBack && !f.anyInCombat) || r.guardChaseExpired) && WaitGuardUnit(r, f, guid);
+}
+
+// #946: a chase of a wait_clear guard goes out: the first of a series keeps where the lead bot stood (the walk back's end).
+inline void GuardChaseStarts(Run& r, const Facts& f, std::uint64_t guid)
+{
+    r.guardChaseGuid = guid;
+    if (r.guardChaseFromKnown)
+        return;
+    r.guardChaseFromKnown = true;
+    r.guardChaseFromX = f.leadX;
+    r.guardChaseFromY = f.leadY;
+    r.guardChaseFromZ = f.leadZ;
+}
+
+// #946: a chase of a wait_clear guard (Run::guardChaseGuid) that is over this tick (no runner, or another one): the guard
+// died, stopped running or left the bound. Its order is dropped, so the guard's next flight is a chase of its own (one order
+// per flight), and an order still out is withdrawn (`follow`: the bots come back to the lead); the WaitClear step then walks
+// the party back to its spot (Run::guardChaseBack). True when `order` holds the withdrawal.
+inline bool GuardChaseOver(Run& r, const UnitFact* flee, std::string& order)
+{
+    if (!r.guardChaseGuid || (flee && flee->guid == r.guardChaseGuid))
+        return false;
+    std::uint64_t const guid = r.guardChaseGuid;
+    r.guardChaseGuid = 0;
+    r.guardChaseBack = true;
+    bool const out = r.fleeOrderOut && r.fleeChaseGuid == guid;
+    if (r.fleeChaseGuid == guid)
+    {
+        r.fleeChaseGuid = 0;
+        r.fleeOrderOut = false;
+    }
+    if (!out)
+        return false;
+    r.note = "the chase of the wait's guard is over: back to the wait spot";
+    order = "follow";
+    return true;
 }
 
 // The chase of a unit of the step that runs at low health (FleeFinishTarget): out of combat, the party's attack goes
@@ -32400,7 +32580,9 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
     if (FleeLiquidWithdraw(r, f, order))
         return true;
     const UnitFact* const u = FleeFinishTarget(r, f);
-    RequestFleeScan(r, u);
+    RequestFleeScan(r, f, u);
+    GuardReadGaveUpNote(r, f, u);
+    bool const guardOver = GuardChaseOver(r, u, order);
     if (!u)
     {
         // The chase is over (it died, healed, stopped running or left the leash): the round it kept open settles now.
@@ -32409,8 +32591,10 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
         r.fleeReadUntilMs = 0;
         if (r.fleeRoundPending)
             SettleFleeRound(r, f);
-        return false;
+        return guardOver;
     }
+    if (guardOver)
+        return true;
     bool const read = FleeChaseRead(f, *u);
     bool const waitedOut = !read && FleeReadWaitedOut(r, f, u);
     if (!read && !waitedOut)
@@ -32421,6 +32605,13 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
         // open settles at its ceiling (the pack read's own stop settles it now).
         bool const withdraw = r.fleeOrderOut;
         r.fleeOrderOut = false; // its order is withdrawn; the unit is never ordered again (fleeChaseGuid stays)
+        if (withdraw && r.guardChaseGuid == u->guid)
+        {
+            // #946 (review): a wait guard's chase that a safety veto stops is over: the walk back is owed and the wait counts
+            // again; fleeChaseGuid stays, so this flight gets no second order.
+            r.guardChaseGuid = 0;
+            r.guardChaseBack = true;
+        }
         if (read && r.fleeRoundPending)
             SettleFleeRound(r, f);
         else if (r.fleeRoundPending && r.runMs - r.fleeRoundMs >= kFleeRoundSettleMs)
@@ -32442,8 +32633,12 @@ inline bool FleeChaseTick(Run& r, const Facts& f, std::string& order)
             SettleFleeRound(r, f);
         return false;
     }
+    if (GuardChaseSuppressed(r, f, u->guid))
+        return false; // #946 (review): the walk back comes first, and a timed-out wait chases no more
     r.fleeChaseGuid = u->guid;
     r.fleeOrderOut = true;
+    if (WaitGuardUnit(r, f, u->guid))
+        GuardChaseStarts(r, f, u->guid);
     r.note = "chasing " + std::to_string(u->entry) + ": it is running at " +
         std::to_string(u->health * 100u / u->maxHealth) + "%";
     order = "attack " + std::to_string(u->guid);
@@ -35863,11 +36058,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (FleeLiquidWithdraw(r, f, order))
             return order;
         const UnitFact* const flee = FleeFinishTarget(r, f);
-        RequestFleeScan(r, flee);
+        RequestFleeScan(r, f, flee);
+        GuardReadGaveUpNote(r, f, flee);
+        if (GuardChaseOver(r, flee, order))
+            return order; // #946: the guard's chase is over: its order is withdrawn, its next flight is a chase of its own
         bool const fleeRead = flee && FleeChaseRead(f, *flee);
         bool const fleeWaitedOut = FleeReadWaitedOut(r, f, flee); // an answer (or no runner) ends the wait
         bool const fleePack = flee && fleeRead && FleeChaseIntoPack(r, f, *flee);
-        bool const fleeChase = flee && fleeRead && !fleePack;
+        // A wait guard whose chase is suppressed (#946 review: a walk back owed, or the wait timed out) is no chase here.
+        bool const fleeChase = flee && fleeRead && !fleePack && !GuardChaseSuppressed(r, f, flee->guid);
         if (flee && (fleeChase || (fleePack && r.fleeOrderOut) || (!fleeRead && !fleeWaitedOut)))
         {
             if (CheckGuard(r, f, dt, order))
@@ -35876,6 +36075,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             {
                 r.fleeChaseGuid = flee->guid;
                 r.fleeOrderOut = true;
+                if (WaitGuardUnit(r, f, flee->guid))
+                    GuardChaseStarts(r, f, flee->guid);
                 r.note = "fighting: finish " + std::to_string(flee->entry) + " first, it is running at " +
                     std::to_string(flee->health * 100u / flee->maxHealth) + "%";
                 order = "attack " + std::to_string(flee->guid);
@@ -35891,6 +36092,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 order = "follow";
             }
             return order; // nothing takes the party off it while it runs at low health in the leash
+        }
+        // #946 (review): a chase already out whose pack read stopped answering (an unloaded grid, the list cap) is withdrawn
+        // here as out of combat (FleeChaseTick): nothing proves its way clear any more. A wait guard's chase walks back.
+        if (flee && !fleeRead && fleeWaitedOut && r.fleeOrderOut && r.fleeChaseGuid == flee->guid)
+        {
+            r.fleeOrderOut = false;
+            if (r.guardChaseGuid == flee->guid)
+            {
+                r.guardChaseGuid = 0;
+                r.guardChaseBack = true;
+            }
+            r.note = "fighting: the chase of " + std::to_string(flee->entry) + " stops, the pack read did not answer";
+            order = "follow";
+            return order;
         }
         if (CheckCc(r, f, dt, order))
             return order;
@@ -36015,7 +36230,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // either: this is the same fight's last tick. The round is not lost meanwhile: it is settled (a kill
             // clears the count, a fruitless chase counts) when the chase is over, or at kFleeRoundSettleMs.
             const UnitFact* const flee = FleeFinishTarget(r, f);
-            RequestFleeScan(r, flee);
+            RequestFleeScan(r, f, flee);
             bool const fleeRead = flee && FleeChaseRead(f, *flee);
             bool const fleeUp = flee && (!fleeRead || !FleeChaseIntoPack(r, f, *flee));
             fleeLive = fleeUp;
@@ -36687,8 +36902,66 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
             }
+            // #946 (review): a guard chase still out holds the wait (the guard may run outside its radius and count nowhere):
+            // the wait neither counts nor ends while it lasts, up to the wait's own timeout, which withdraws it and walks back.
+            if (r.guardChaseGuid && !r.guardChaseBack && !f.anyInCombat)
+            {
+                if (r.phase == Phase::Wait && r.phaseMs >= s->timeoutS * 1000)
+                {
+                    bool const out = r.fleeOrderOut && r.fleeChaseGuid == r.guardChaseGuid;
+                    if (r.fleeChaseGuid == r.guardChaseGuid)
+                    {
+                        r.fleeChaseGuid = 0;
+                        r.fleeOrderOut = false;
+                    }
+                    r.guardChaseGuid = 0;
+                    r.guardChaseBack = true;
+                    r.guardChaseExpired = true;
+                    if (out)
+                    {
+                        r.note = "the wait's time is up while chasing its guard: back to where the wait stood";
+                        order = "follow";
+                        break;
+                    }
+                }
+                else
+                {
+                    if (r.phase != Phase::Wait)
+                        EnterPhase(r, Phase::Wait);
+                    r.note = "waiting: the party is chasing the wait's guard";
+                    break;
+                }
+            }
+            // #946: after a chase of its guard (GuardChaseOver) the party walks back to the wait's spot before it counts.
+            if (r.guardChaseBack && !f.anyInCombat)
+            {
+                // The wait's own clock is kept across the walk (WalkTo's phases start phaseMs over): the timeout of a
+                // guard that keeps running and coming back still comes.
+                if (!r.guardWaitSaved)
+                {
+                    r.guardWaitSaved = true;
+                    r.guardWaitMs = r.phase == Phase::Wait ? r.phaseMs : 0;
+                    r.guardWaitAtMs = r.runMs;
+                }
+                float const bx = r.guardChaseFromKnown ? r.guardChaseFromX : s->x;
+                float const by = r.guardChaseFromKnown ? r.guardChaseFromY : s->y;
+                float const bz = r.guardChaseFromKnown ? r.guardChaseFromZ : s->z;
+                if (!WalkTo(r, f, bx, by, bz, false, dt, order))
+                {
+                    if (r.state == State::Running)
+                        r.note = "back to where the wait stood before chasing its guard";
+                    break;
+                }
+                r.guardChaseBack = false;
+                r.guardChaseFromKnown = false;
+            }
             if (r.phase != Phase::Wait)
+            {
                 EnterPhase(r, Phase::Wait);
+                if (r.guardWaitSaved)
+                    r.phaseMs = r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs);
+            }
+            r.guardWaitSaved = false;
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             if (nearCount == 0 && spawnLeft == 0)

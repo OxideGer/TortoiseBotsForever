@@ -291,18 +291,26 @@ struct RunnerPackObs
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
-    std::vector<RunnerPackObs>& out)
+    std::vector<RunnerPackObs>& out, std::string* gaveUp = nullptr)
 {
     out.clear();
     Map* const map = lead ? lead->FindMap() : nullptr;
     if (!map || !GridsLoadedAround(map, x, y, range))
+    {
+        if (gaveUp)
+            *gaveUp = "grids unloaded";
         return false;
+    }
     std::list<Creature*> found;
     FleePackHostileNear check{lead, skip, x, y, z, range};
     Trinity::CreatureListSearcher<FleePackHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, range);
     if (found.size() > 4 * fx::kMaxListed)
+    {
+        if (gaveUp)
+            *gaveUp = std::to_string(found.size()) + " hostiles";
         return false; // a cut list could have dropped the near one: not read
+    }
     for (Creature* creature : found)
     {
         RunnerPackObs pack;
@@ -322,7 +330,7 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
     return true;
 }
 
-void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, DungeonRun::Facts& f)
+void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, float scanYd, DungeonRun::Facts& f)
 {
     // The policy keys units by the run's handle (UnitFact::guid), so the read answers in handles too; the runner's
     // handle is what the scan leaves out.
@@ -330,8 +338,14 @@ void ReadFleeFacts(Ctx& c, std::uint64_t skip, float x, float y, float z, Dungeo
     if (!skip || !c.state->handles.Resolve(skip, runner))
         return;
     std::vector<RunnerPackObs> packs;
-    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, DungeonRun::kFleeScanYd, packs))
+    // The run's radius (Run::fleeScanYd): kFleeScanYd around a runner, wider around a wait guard's chase line (#946).
+    std::string gaveUp;
+    if (!ReadRunnerPacksImpl(c.lead, runner, x, y, z, scanYd, packs, &gaveUp))
+    {
+        f.fleeReadGaveUp = skip; // #946: the policy names it once per wait guard
+        f.fleeReadGaveUpWhy = gaveUp;
         return;
+    }
     for (RunnerPackObs const& p : packs)
     {
         DungeonRun::StandPackReach reach;
@@ -1778,8 +1792,9 @@ public:
     }
 
     // wait_clear: its guard spawns by spawn id (the constructor listed them). A spawn that walks its own waypoint path
-    // (the spawn's own creature_addon PathId != 0) leaves the row as it walks and guards
-    // nothing; every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
+    // (the spawn's own creature_addon PathId != 0) leaves the row as it walks and guards nothing (walksPath: the policy's
+    // WaitClearSpawnHolds leaves it out), but it is still listed: the wait finishes it when it runs (#946,
+    // GuardFleeFinishable). Every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
     bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& out) override
     {
         for (StepPackSpawn const& row : _waitRows)
@@ -1787,11 +1802,12 @@ public:
             // The spawn's own creature_addon path, as the core reads it for the spawn (the template's addon is no
             // spawn's own path).
             CreatureAddon const* const addon = sObjectMgr->GetCreatureAddon(row.spawnId);
-            if (addon && addon->PathId)
-                continue;
             DungeonRun::PackSpawnFact fact;
             if (ReadSpawnFact(row, fact))
+            {
+                fact.walksPath = addon && addon->PathId;
                 out.push_back(fact);
+            }
         }
         return !out.empty();
     }
@@ -2579,12 +2595,16 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The rescue's own point read, only while the run asks for it (one grid scan per request, never per tick). An approach skip
     // whose point is in sight by now is dropped by the policy before any read (StrandedTeleportTick) only until it is approved:
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.
-    if (rec.run.rescueScanWanted && !(rec.run.strandApproach && !rec.run.skipApproved && f.seen) && c.lead->IsAlive() &&
+    // A full wipe's return (strandWipe) is read in sight too: the party revives where it fell, within kSeeYd of the point, and
+    // its return is never approved first (#946, Maraudon run 13: every point went unread and the return paused).
+    if (rec.run.rescueScanWanted && !(rec.run.strandApproach && !rec.run.strandWipe && !rec.run.skipApproved && f.seen) &&
+        c.lead->IsAlive() &&
         c.lead->IsInWorld())
         ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
-        ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ, f);
+        ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,
+            rec.run.fleeScanYd, f);
     // The corpse regroup's own pack read around the dead lead bot's body (Run::corpseScanWanted).
     if (rec.run.corpseScanWanted && c.lead->IsInWorld())
         ReadCorpseFacts(c, rec.run.corpseScanX, rec.run.corpseScanY, rec.run.corpseScanZ, f);
