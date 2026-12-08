@@ -425,6 +425,12 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
+            elif (is_stand and kind == 'boss' and pos is not None and math.dist(pos, here) > 0.5
+                  and (inscope or in_scope(pos_row))):
+                # a stand BOSS is not held at the stand when he is out of sight (the unseen stand wait is a pull-row rule,
+                # DungeonRunPolicy.h unseenAtStand): the run hops from the stand to the boss point, so that line is checked too
+                check(q, [pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+                      'walk into boss')
             if inscope:
                 # the joiner rule: a living unit this row does not own, close to the fight's own positions, joins it. The own positions
                 # are the unit rows and the spawns the row owns (a boss spawn can stand off the row's point); a boss row with neither

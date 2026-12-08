@@ -1667,6 +1667,11 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
                         if dup_part:
                             _apply_duplicate_update(rows[key], s, dup_part, source, stmt)
+                            new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
+                            if new_key != key:
+                                if new_key in rows:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                rows[new_key] = rows.pop(key)
                         elif not ignore:
                             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
                     else:
@@ -1680,6 +1685,11 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     if key in by_key:
                         if dup_part:
                             _apply_duplicate_update(by_key[key], u, dup_part, source, stmt)
+                            new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
+                            if new_key != key:
+                                if new_key in by_key:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                by_key[new_key] = by_key.pop(key)
                         elif not ignore:
                             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
                     else:
@@ -1746,8 +1756,11 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     if kind is not None and row['kind'] != kind:
                         continue
                     if _apply_to(row) and int(row['seq']) != seq:
+                        dest = (key[0], int(row['seq']))
+                        if dest in rows:   # the plan, leg, seq primary key: the server rejects the UPDATE too
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
                         rows.pop(key)
-                        rows[(key[0], int(row['seq']))] = row
+                        rows[dest] = row
             else:
                 for u in units:
                     if int(u['seq']) == seq and leg_match(int(u['leg'])):
@@ -1819,8 +1832,6 @@ def final_plan(name, skip=()):
             continue
         with open(path, encoding='utf-8') as f:
             text = f.read()
-        if re.search(r"INSERT\s+(?:IGNORE\s+)?INTO\s+`?ai_dungeon_plan`?", text, re.I):
-            continue
         if not _writes_plan_steps(text, name):
             continue
         rows, units = apply_migration(rows, units, text, name, source=bname)

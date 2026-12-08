@@ -458,6 +458,15 @@ class Tbf1061(unittest.TestCase):
         errs4, _ = PC.clearance(steps4, [], 0, spawn_data=([boss4, twin4], {}))
         self.assertTrue(any('living 8580 7' in e and 'joins the fight' in e for e in errs4), errs4)
 
+    def test_stand_boss_fallback_walk_is_checked(self):
+        # a pack 30 yd from the stand (past the 25 yd stand rule) and on the boss' fallback hop from the stand
+        pack = dict(guid=1, entry=101, x=0.0, y=30.0, z=0.0, move=0, path=0)
+        boss = dict(guid=2, entry=110, x=0.0, y=60.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): dict(row('boss', 0.0, 60.0, 8192), entry=110)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
+        self.assertTrue(any('seq 1 walk into boss' in e and 'living 101 1' in e for e in errs), errs)
+        self.assertFalse(any('stand' in e for e in errs), errs)   # outside the 25 yd stand rule
+
     def test_direct_move_is_not_a_stand(self):
         # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
         # boss running as a plain pull, so its walk is checked
@@ -475,6 +484,38 @@ class Tbf1061(unittest.TestCase):
         text = "REPLACE INTO `ai_dungeon_step` (`plan`, `leg`, `seq`) VALUES ('p', 0, 0);"
         self.assertTrue(T._writes_plan_steps(text, 'p'))
         self.assertRaises(ValueError, T.apply_migration, {}, [], text, 'p')
+
+    def test_overlay_rejects_resequencing_onto_a_taken_key(self):
+        import test_plan_rows_forever as T
+        row0 = dict(plan='p', leg=0, kind='move', entry=0, y=0.0, z=0.0, radius=0, item=0, param=0, flags=0, timeout_s=0,
+                    entries='', comment='')
+        rows = {(0, 1): dict(row0, seq=1, x=1.0), (0, 2): dict(row0, seq=2, x=2.0)}
+        text = "UPDATE `ai_dungeon_step` SET `seq` = 2 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;"
+        self.assertRaises(ValueError, T.apply_migration, rows, [], text, 'p')
+
+    def test_final_plan_applies_route_updates_beside_a_plan_header(self):
+        import tempfile
+        import test_plan_rows_forever as T
+        cols = ('`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, '
+                '`entries`, `comment`')
+        plan_cols = '`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`'
+        with tempfile.TemporaryDirectory() as tmp:
+            wdir = os.path.join(tmp, 'sql', 'world')
+            os.makedirs(wdir)
+            with open(os.path.join(wdir, '2026_11_20_00_tortoisebots_plan_temp_mix.sql'), 'w', encoding='utf-8') as f:
+                f.write(f"INSERT INTO `ai_dungeon_plan` ({plan_cols}) VALUES\n('temp_mix', 389, '', '', '', 'test', '');\n"
+                        f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES\n"
+                        "('temp_mix', 0, 1, 'move', 0, 10.0, 0.0, 0.0, 0, 0, 0, 0, 0, '', '');\n")
+            with open(os.path.join(wdir, '2026_12_01_00_tortoisebots_plan_other_mix.sql'), 'w', encoding='utf-8') as f:
+                f.write(f"INSERT INTO `ai_dungeon_plan` ({plan_cols}) VALUES\n('other_mix', 389, '', '', '', 'test', '');\n"
+                        "UPDATE `ai_dungeon_step` SET `x` = 99.0 WHERE `plan` = 'temp_mix' AND `leg` = 0 AND `seq` = 1;\n")
+            saved = T.ROOT
+            try:
+                T.ROOT = tmp
+                rows, _ = T.final_plan('temp_mix')
+            finally:
+                T.ROOT = saved
+        self.assertEqual(rows[(0, 1)]['x'], 99.0)   # the route update beside another plan's header was applied
 
     def test_overlay_applies_duplicate_key_updates(self):
         import test_plan_rows_forever as T
