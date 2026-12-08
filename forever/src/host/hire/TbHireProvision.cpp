@@ -750,6 +750,7 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
 
     outcome.status = Status::Ok;
     outcome.cost = cost;
+    outcome.gearTier = tier;
     outcome.botName = name;
     outcome.message = "Hired " + name + " for " + (cost ? MoneyText(cost) : "free") +
         ". Your companion is mustering.";

@@ -16,7 +16,8 @@ enum class TransportWaitStep : std::uint8_t
     Board = 1,
     Leave = 2,
     GiveUp = 3,
-    Approach = 4   // stopped but not yet on the deck: walk onto it, never jump
+    Approach = 4,  // stopped but not yet on the deck: walk onto it, never jump
+    StepOff = 5    // overdue: the ride did not end at its dock, get off at this stop
 };
 
 struct TransportWaitInput
@@ -38,6 +39,8 @@ struct TransportWaitInput
     std::uint32_t totalPathTimeMs = 0;
     std::uint32_t marginMs = 15000;
     std::uint32_t missingTimeoutMs = 30000;
+    std::uint32_t boardedMs = 0;          // time since this ride boarded, not since the order was issued
+    std::uint32_t expectedArrivalMs = 0;  // from boarding to the next dock stop of the route
 };
 
 inline bool IsOnTransportDeck(bool hasDeckZ, float botZ, float deckZ, float maxZDiff)
@@ -49,11 +52,78 @@ inline bool IsOnTransportDeck(bool hasDeckZ, float botZ, float deckZ, float maxZ
 
 inline bool ShouldRescanTransport(
     bool transportFound,
-    bool boarded,
     std::uint32_t waitedMs,
     std::uint32_t nextRescanMs)
 {
-    return !transportFound && !boarded && waitedMs >= nextRescanMs;
+    // Also while aboard: a map flip can leave the entry lookup on the new map empty for a while, and a
+    // ride that keeps its old transportGuid must still find the transport's dock on the new instance.
+    return !transportFound && waitedMs >= nextRescanMs;
+}
+
+// A stop on the route's own clock: when the transport arrives, and how long it stands.
+struct TransportStop
+{
+    std::uint32_t arrivalMs = 0;
+    std::uint32_t delayMs = 0;
+};
+
+// Time from the transport's clock to the start of the first dock stop after the hold it stands in now.
+// The stop being held is skipped whole: a ride boarded at this dock must not take this same dock for its
+// destination. With one stop the next visit of that same dock is the answer; with none, a full cycle.
+inline std::uint32_t ExpectedArrivalMs(
+    std::vector<TransportStop> const& stops,
+    std::uint32_t timerMs,
+    std::uint32_t periodMs)
+{
+    if (periodMs == 0 || stops.empty())
+        return periodMs;
+
+    std::uint32_t const timer = timerMs % periodMs;
+    std::uint32_t scan = timer;
+    for (TransportStop const& stop : stops)
+    {
+        std::uint32_t const at = stop.arrivalMs % periodMs;
+        std::uint32_t const sinceArrival = (timer + periodMs - at) % periodMs;
+        if (sinceArrival < stop.delayMs)
+        {
+            scan = (at + stop.delayMs) % periodMs;
+            break;
+        }
+    }
+
+    std::uint32_t best = periodMs;
+    for (TransportStop const& stop : stops)
+    {
+        std::uint32_t const at = stop.arrivalMs % periodMs;
+        std::uint32_t const untilArrival = (at + periodMs - scan) % periodMs;
+        if (untilArrival < best)
+            best = untilArrival;
+    }
+    return best;
+}
+
+// One full cycle after the stop the ride expected went by: get off at the next stop instead of riding forever.
+inline bool RideOverdue(
+    std::uint32_t boardedMs,
+    std::uint32_t expectedArrivalMs,
+    std::uint32_t periodMs,
+    std::uint32_t marginMs)
+{
+    if (periodMs == 0)
+        return false;
+    std::uint64_t const deadline = std::uint64_t(expectedArrivalMs) + std::uint64_t(periodMs) + std::uint64_t(marginMs);
+    return std::uint64_t(boardedMs) >= deadline;
+}
+
+// The transport never stopped again: a second full cycle past the expected stop is the hard bound.
+inline bool RideMissedAllStops(
+    std::uint32_t boardedMs,
+    std::uint32_t expectedArrivalMs,
+    std::uint32_t periodMs)
+{
+    if (periodMs == 0)
+        return false;
+    return std::uint64_t(boardedMs) >= std::uint64_t(expectedArrivalMs) + 2 * std::uint64_t(periodMs);
 }
 
 inline std::string RideOrderResult(
@@ -87,6 +157,17 @@ inline TransportWaitStep DecideTransportWait(TransportWaitInput const& in)
     {
         if (in.transportFound && in.transportStopped && in.atDestinationDock)
             return TransportWaitStep::Leave;
+
+        // A ride still aboard one cycle after the dock it expected must not go on forever: at the next
+        // stop it gets off (the order fails with the reason), and if the transport never stops again a
+        // second cycle is the hard bound.
+        if (RideOverdue(in.boardedMs, in.expectedArrivalMs, in.totalPathTimeMs, in.marginMs))
+        {
+            if (in.transportStopped)
+                return TransportWaitStep::StepOff;
+            if (RideMissedAllStops(in.boardedMs, in.expectedArrivalMs, in.totalPathTimeMs))
+                return TransportWaitStep::GiveUp;
+        }
         return TransportWaitStep::Wait;
     }
 

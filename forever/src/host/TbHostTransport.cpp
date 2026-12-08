@@ -9,6 +9,7 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "Player.h"
+#include "Timer.h"
 #include "Transport.h"
 #include "TransportMgr.h"
 #include "VMapDefinitions.h"
@@ -66,6 +67,9 @@ struct RideState
     float startY = 0.0f;
     float startZ = 0.0f;
     uint32_t waitedMs = 0;
+    uint32_t boardedMs = 0;        // time aboard since this ride boarded
+    uint32_t expectedArrivalMs = 0; // from boarding to the next dock stop of the route
+    uint32_t lastTickMs = 0;       // the ride's own clock, so a throttled or budgeted visit cannot stretch a timeout
     uint32_t nextRescanMs = 0;
     std::string outcome;
 };
@@ -386,6 +390,19 @@ bool FindDeckEdge(Player const* bot, ai::DeckPoint const& deckPoint, ai::DeckPoi
         kMaxDeckZDiffYd, floorAt, out);
 }
 
+// The docks the route stands at, on the route's own clock: the segment delays of the transport template.
+std::vector<ai::TransportStop> RouteStops(TransportTemplate const* tmpl)
+{
+    std::vector<ai::TransportStop> stops;
+    if (!tmpl)
+        return stops;
+    for (TransportPathLeg const& leg : tmpl->PathLegs)
+        for (TransportPathSegment const& seg : leg.Segments)
+            if (seg.Delay > 0)
+                stops.push_back({ seg.SegmentEndArrivalTimestamp, seg.Delay });
+    return stops;
+}
+
 } // namespace
 
 WorldObject* PlatformObjectOf(Unit const* unit)
@@ -533,6 +550,8 @@ bool StartRide(Player* bot, uint32_t transportEntry, std::string* stateOut, uint
     rs.startY = bot->GetPositionY();
     rs.startZ = bot->GetPositionZ();
     rs.nextRescanMs = kRescanIntervalMs;
+    uint32_t const startMs = getMSTime();
+    rs.lastTickMs = startMs ? startMs : 1;
 
     FoundTransport const found = FindByEntry(bot, map, transportEntry);
     if (found.obj)
@@ -562,15 +581,45 @@ void TickRide(Player* bot, uint32_t diffMs)
         return;
 
     RideState& rs = it->second;
-    rs.waitedMs += diffMs;
+
+    // The ride runs from BotMgr's visit, which a budgeted bot may skip for whole seconds: the elapsed time is
+    // read here, not taken from the caller's step, so waited/boarded timeouts cannot stretch with the cadence.
+    uint32_t const nowMs = getMSTime();
+    uint32_t const elapsedMs = rs.lastTickMs ? getMSTimeDiff(rs.lastTickMs, nowMs) : diffMs;
+    rs.lastTickMs = nowMs ? nowMs : 1;
+    rs.waitedMs += elapsedMs;
+    if (rs.boarded)
+        rs.boardedMs += elapsedMs;
 
     FoundTransport found = FindByGuid(map, rs.transportGuid);
-    if (ai::ShouldRescanTransport(found.obj != nullptr, rs.boarded, rs.waitedMs, rs.nextRescanMs))
+    if (ai::ShouldRescanTransport(found.obj != nullptr, rs.waitedMs, rs.nextRescanMs))
     {
         rs.nextRescanMs = rs.waitedMs + kRescanIntervalMs;
         found = FindByEntry(bot, map, rs.entry);
         if (found.obj)
             rs.transportGuid = found.guid;
+    }
+
+    // A map flip can run the worldport ack before the new map's object store holds the ship's instance, and the
+    // lookup then finds nothing while the bot is still a passenger. The passenger pointer names the transport
+    // itself and an MO transport's clock runs for every map instance, so the dock pause is read from it until
+    // the lookup lands; without this the ride on the destination map was blind to its own dock.
+    if (!found.obj && rs.boarded)
+    {
+        if (Transport* passengerTransport = dynamic_cast<Transport*>(bot->GetTransport()))
+        {
+            if (passengerTransport->GetEntry() == rs.entry &&
+                (rs.transportGuid.IsEmpty() || passengerTransport->GetGUID() == rs.transportGuid))
+            {
+                found.base = passengerTransport;
+                found.obj = passengerTransport;
+                found.guid = passengerTransport->GetGUID();
+                found.stopped = IsMoTransportStopped(passengerTransport);
+                found.totalPathTimeMs = passengerTransport->GetTransportPeriod();
+                if (rs.transportGuid.IsEmpty())
+                    rs.transportGuid = found.guid;
+            }
+        }
     }
 
     uint32_t totalPathTimeMs = found.totalPathTimeMs;
@@ -589,7 +638,7 @@ void TickRide(Player* bot, uint32_t diffMs)
     // pending:aboard for ever (live 2026-11-22: he fell off the Orgrimmar tower and stayed "aboard" with transport=none).
     if (rs.boarded && !rs.arrived)
     {
-        rs.lostMs = currentlyOnBoard ? 0 : rs.lostMs + diffMs;
+        rs.lostMs = currentlyOnBoard ? 0 : rs.lostMs + elapsedMs;
         if (ai::HasLostTransport(rs.boarded, rs.arrived, currentlyOnBoard, rs.lostMs, kLostTransportGraceMs))
         {
             rs.active = false;
@@ -657,6 +706,8 @@ void TickRide(Player* bot, uint32_t diffMs)
     in.totalPathTimeMs = totalPathTimeMs;
     in.marginMs = kGiveUpMarginMs;
     in.missingTimeoutMs = kMissingTimeoutMs;
+    in.boardedMs = rs.boardedMs;
+    in.expectedArrivalMs = rs.expectedArrivalMs;
 
     switch (ai::DecideTransportWait(in))
     {
@@ -670,9 +721,15 @@ void TickRide(Player* bot, uint32_t diffMs)
                 found.base->AddPassenger(bot, found.base->GetPositionOffsetTo(bot->GetPosition()));
                 rs.boarded = true;
                 rs.offDeckRefused = false;
+                rs.boardedMs = 0;
+                if (Transport* boardedTransport = dynamic_cast<Transport*>(found.base))
+                    rs.expectedArrivalMs = ai::ExpectedArrivalMs(RouteStops(sTransportMgr->GetTransportTemplate(rs.entry)),
+                        boardedTransport->GetTimer(), totalPathTimeMs);
+                else
+                    rs.expectedArrivalMs = totalPathTimeMs;  // no template clock: one whole animation cycle
                 rs.outcome = ai::RideOrderResult(true, true, false, false, "");
-                TC_LOG_INFO("tortoisebots", "[W5] ride-board bot={} entry={} guid={} map={}",
-                    bot->GetName(), rs.entry, rs.transportGuid.ToString(), map->GetId());
+                TC_LOG_INFO("tortoisebots", "[W5] ride-board bot={} entry={} guid={} map={} expected_ms={}",
+                    bot->GetName(), rs.entry, rs.transportGuid.ToString(), map->GetId(), rs.expectedArrivalMs);
             }
             break;
         }
@@ -737,10 +794,23 @@ void TickRide(Player* bot, uint32_t diffMs)
                 bot->GetName(), rs.entry, rs.transportGuid.ToString(), map->GetId());
             break;
         }
+        case ai::TransportWaitStep::StepOff:
+        {
+            // The ride passed its expected dock by a whole cycle: get off at this stop rather than stay aboard
+            // for ever. The order fails with a reason instead of pretending it arrived.
+            if (TransportBase* tb = bot->GetTransport())
+                tb->RemovePassenger(bot);
+            rs.active = false;
+            rs.outcome = ai::RideOrderResult(false, true, false, false, "ride-timeout");
+            TC_LOG_INFO("tortoisebots", "[W5] ride-leave bot={} entry={} guid={} map={} reason=ride-timeout boarded_ms={} expected_ms={}",
+                bot->GetName(), rs.entry, rs.transportGuid.ToString(), map->GetId(), rs.boardedMs, rs.expectedArrivalMs);
+            break;
+        }
         case ai::TransportWaitStep::GiveUp:
         {
             std::string const failCode = rs.approachPathFailed ? "no-path"
-                : (!found.obj ? "not-found" : (rs.offDeckRefused ? "off-deck" : "timeout"));
+                : (rs.boarded ? "ride-timeout"
+                    : (!found.obj ? "not-found" : (rs.offDeckRefused ? "off-deck" : "timeout")));
             rs.active = false;
             rs.outcome = ai::RideOrderResult(false, rs.boarded, false, rs.offDeckRefused, failCode);
             TC_LOG_INFO("tortoisebots", "[W5] ride-giveup bot={} entry={} code={} waited_ms={} total_ms={} map={}",

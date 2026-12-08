@@ -16,6 +16,7 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
 #include "Map.h"
 #include "PhasingHandler.h"
@@ -241,6 +242,9 @@ namespace
     {
         if (!unit || !ai || !bot)
             return false;
+        // #1049: a unit the member would have to leave the fight tether's bound (30 yd of the tank) to reach is no pick.
+        if (ai::FightTetherHoldsTarget(ai, bot, unit, -1.0f))
+            return true;
         // A ranged_only row's subject stands out of this melee bot's reach: it is left for the adds, exactly like a
         // held boss entry (the helper carries the kind's own key and the melee role gate).
         if (IsRangedOnlyHeld(ai, bot, unit))
@@ -746,6 +750,7 @@ Unit* DpsTargetValue::Calculate()
         return add;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
+    if (rti && AttackersValue::IgnoresTrainingDummy(rti, bot)) rti = nullptr;   // a marked dummy is no pick without an order
 
     // #846: the tank's fight comes before the mark. With the group tank on a mob that is not the skull (or with the
     // skull on a pull target no tank holds), DPS assists the tank's target instead of the skull - the kill that keeps
@@ -887,7 +892,7 @@ Unit* DpsAoeTargetValue::Calculate()
             return explicitTarget;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
-    if (rti && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
+    if (rti && !AttackersValue::IgnoresTrainingDummy(rti, bot) && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
 
     FindMaxHpTargetStrategy strategy(ai);
     return TargetValue::FindTarget(&strategy);

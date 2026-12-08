@@ -822,6 +822,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
         LogSwimLiquid(ctx, NameOf(lead), check.pointProbe, check.point.x, check.point.y, check.pointProbeZ, "swum");
     Batch batch(ctx.fromRun);
     batch.Add(lead, "come", true, true);
+    batch.Back().losSerial = ctx.losSerial;   // a sight-pull move: its hold is matched by this number, not by its point
     batch.Back().x = check.point.x;
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
@@ -836,7 +837,13 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             if (IsRouteOrWalkOwned(ctx, bot))
                 continue;
+            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler keeps its own ground
+            // instead of being walked toward the cover along a way the search never checked.
+            if (ctx.losSerial != 0 && ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
+                                             lead->GetPositionY(), lead->GetPositionZ()) > DungeonRun::kLosPullMaxPathYd)
+                continue;
             batch.Add(bot, "follow", false, false);
+            batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
@@ -935,6 +942,10 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = bot->GetMapId();
+    // #1016: the stand hold's walk of the tank back to its stand carries the hold's token (the host drops it when the hold is gone by the time it
+    // runs) and keeps the tank's pull handoff across its reset.
+    if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
+        batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
@@ -1483,7 +1494,7 @@ OrderAnswer Issue(Party const& party, std::string const& order, uint32 nowMs, bo
     return answer;
 }
 
-OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather)
+OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gather, uint32 losSerial)
 {
     Party party;
     party.leader = rec.leader;
@@ -1499,6 +1510,7 @@ OrderAnswer Issue(RunRec& rec, std::string const& order, uint32 nowMs, bool gath
     }
     party.runRec = &rec;
     party.fromRun = true;
+    party.losSerial = losSerial;
     party.persistentIcons = false;
     party.resolveTarget = [leader = rec.leader](uint64 handle, std::string const&, ObjectGuid& out) { return ResolveHandle(leader, handle, out); };
     return Issue(party, order, nowMs, gather);

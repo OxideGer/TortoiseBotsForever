@@ -2891,6 +2891,7 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 
     // Observation only (see BotDiagnostics.h): no action, value or movement is touched.
     UpdateEvadeProbe();
+    TickCastEvents();
     // Self-heal for the "alive but engine DEAD" mismatch: a bot the core reports
     // alive while the engine still sits in DEAD runs only the dead strategy, so it
     // never travels, never grinds, and reads dead on the dashboard for minutes.
@@ -4655,6 +4656,8 @@ bool PlayerbotAI::HasStrategy(const std::string& name, BotState type)
 
 void PlayerbotAI::ResetStrategies(bool autoLoad)
 {
+    CloseCastEvents();
+
     // The wipe below bypasses ChangeStrategy, so it would leave a pull's
     // window running with no "pull hold expired" left to end it and the
     // pull's delay in "wait for attack time". End it first: the player's
