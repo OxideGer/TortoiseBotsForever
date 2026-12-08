@@ -3122,8 +3122,18 @@ bool HandleSpec(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         PlayerbotAI* ai = AiOf(bot);
         if (!ai)
         {
-            PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(bot->GetGUID(), int8(tab));
-            ai::slice::aistore::InvalidateStrategySnapshots(bot->GetGUID().GetCounter());
+            // No engine yet: ApplyRoleSpec settles this tab against the stored role and writes the role a protection tab names, so the
+            // brain built later plays the kit this order decided (a lasting dps role plus a protection tab becomes a tank order).
+            RoleSpecWrite write;
+            write.specTab = int8(tab);
+            bool engineNow = false;
+            std::string code, detail;
+            if (!ApplyRoleSpec(bot, write, engineNow, code, detail))
+            {
+                rec.S("status", "refused").S("code", code).T("msg", detail);
+                reply.Line(rec);
+                continue;
+            }
             rec.S("status", "stored");
             reply.Line(rec);
             continue;

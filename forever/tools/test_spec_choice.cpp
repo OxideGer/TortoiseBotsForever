@@ -198,10 +198,13 @@ int main()
         CHECK(s.specTab == -2);
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, -2, 1});
         CHECK(s.specTab == -2 && !s.roleSet);
-        // The order written last wins end to end: dps clears the tab, a later protection tab takes the tank role back.
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, true, -2, 1});
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, s.specTab});
-        CHECK(s.roleSet && s.role == hy::RoleTank && s.specTab == 1);
+        // The chain a bot with no brain takes: an owner's lasting dps order stores its role and clears the stored protection tab
+        // (`.tb role <paladin> dps`), then `.tb spec <paladin> protection` settles against that stored tab while naming no role of its
+        // own, so the tab becomes the lasting tank order the protection kit follows.
+        sp::RoleSpecOrder dps = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleDps, true, -2, 1});
+        CHECK(dps.specTab == -1 && dps.role == hy::RoleDps && dps.lasting);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, dps.specTab});
+        CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting && s.specTab == 1);
     }
 
     if (g_fail)

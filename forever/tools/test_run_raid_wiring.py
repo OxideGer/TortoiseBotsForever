@@ -321,7 +321,10 @@ def check_boundaries():
                "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp",
                # #1082 round 4: the one tank predicate and the encounter-veto function both Blessing of Protection paths call.
-               "ai/playerbot/strategy/actions/VictimEscapeActions.h"}
+               "ai/playerbot/strategy/actions/VictimEscapeActions.h",
+               # The combat kit's spec tab is the factory's own resolution: the role/spec feature reads it there (a forced
+               # non-tank role disarms a protection tab), so that factory header changes with it.
+               "ai/playerbot/AiFactory.h"}
 
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 

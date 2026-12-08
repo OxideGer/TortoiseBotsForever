@@ -93,6 +93,19 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("ApplyRoleSpec(bot, write, engineNow, code, detail)", spec)
         self.assertIn("write.specTab = int8(std::atoi(o.arg.c_str()));", spec)
 
+    def test_spec_without_an_engine_settles_through_apply_role_spec(self):
+        # `.tb spec` on a bot with no brain must settle the tab against the stored role (a lasting dps role plus a protection tab
+        # becomes the tank order); a direct tab write skips that and leaves the two disagreeing.
+        body = function_body(self.orders, r"bool HandleSpec\([^)]*\)\s*\{")
+        self.assertNotIn("SetPlayerForcedSpecTab", body, "`.tb spec` must not write the tab directly")
+        no_engine = body[body.index("if (!ai)"):body.index("Order order;", body.index("if (!ai)"))]
+        self.assertIn("RoleSpecWrite write;", no_engine)
+        self.assertIn("write.specTab = int8(tab);", no_engine)
+        self.assertNotIn("write.roleSet", no_engine, "a spec write names no role: the protection tab becomes the tank order in the settle")
+        self.assertNotIn("write.lasting", no_engine)
+        self.assertIn("ApplyRoleSpec(bot, write, engineNow, code, detail)", no_engine)
+        self.assertIn('rec.S("status", "refused").S("code", code).T("msg", detail);', no_engine)
+
     def test_player_commands_route_and_parse_before_writing(self):
         self.assertIn('if (verb == "role")', self.player)
         self.assertIn('if (verb == "talents")', self.player)
