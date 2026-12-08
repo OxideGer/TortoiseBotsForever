@@ -127,16 +127,10 @@ int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target, int specTab)
 // else the combat kit's spec tab (the talent tree with the most points or an ordered spec), else the class default (TbGearupPure.h ResolveRole).
 gearup::Role RoleFor(Player* target, gearup::Role asked)
 {
-    gearup::Role forced = gearup::Role::None;
-    uint8 const wanted = WantedRole(target->GetGUID());
-    if (wanted == 1)   // ChatHelper.h BOT_ROLE_TANK
-        forced = gearup::Role::Tank;
-    else if (wanted == 2)   // BOT_ROLE_HEALER
-        forced = gearup::Role::Healer;
-    else if (wanted == 4)   // BOT_ROLE_DPS
-        forced = gearup::Role::Dps;
-    else if (PlayerbotAI::IsTank(target))   // no order, but the combat kit plays it as a tank (a bear, a shaman tank)
-        forced = gearup::Role::Tank;
+    // An ordered role, or the druid bear kit (AiFactory::BuildsBearKit: a feral druid the combat factory plays as a bear, in any form). Never
+    // PlayerbotAI::IsTank: it also reads a shield or the group's substitute tank as a tank, and gearing on that feeds itself.
+    bool const bearKit = AiFactory::BuildsBearKit(target, PlayerbotAIStorage::Instance().GetAI(target));
+    gearup::Role const forced = gearup::OrderedRoleFor(WantedRole(target->GetGUID()), bearKit);
     return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, KitSpecTab(target));
 }
 
@@ -517,7 +511,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                 if (gearup::Eligible(candidate, context, armorFallback) &&
                     (!armorFallback || !gearup::Eligible(candidate, context, false)))
                     part.push_back(candidate);
-            std::sort(part.begin(), part.end(), gearup::Preferred);
+            gearup::OrderCandidates(part);
             attempts.insert(attempts.end(), part.begin(), part.end());
         }
         if (hasWorn)

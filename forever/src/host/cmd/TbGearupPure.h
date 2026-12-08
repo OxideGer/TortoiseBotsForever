@@ -166,6 +166,20 @@ inline Role RoleForTab(uint8_t playerClass, int tab)
     }
 }
 
+// The role order a gearup reads before the spec: an ordered tank, healer or dps role (`.bot role`, 1/2/4 as ChatHelper.h BOT_ROLE_*), or the
+// druid bear kit (a feral druid the combat factory plays as a bear: no Cat Form yet, or an ordered tank). Nothing else makes a tank: a shield in
+// the bags or the group's substitute-tank signal is not an order, and gearing on it would feed itself (the shield it keeps makes it a tank).
+inline Role OrderedRoleFor(uint8_t wantedOrder, bool bearKit)
+{
+    switch (wantedOrder)
+    {
+    case 1: return Role::Tank;
+    case 2: return Role::Healer;
+    case 4: return Role::Dps;
+    default: return bearKit ? Role::Tank : Role::None;
+    }
+}
+
 // The role a character is geared for. `asked` is what the command named (None for nothing): a tank or healer word stands as typed, `melee`
 // and `caster` are explicit, `ranged` is a hunter's kit (and the old caster reading for every other class), and `dps` is the class's own
 // damage role: the spec tab's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
@@ -562,19 +576,53 @@ inline bool Eligible(Candidate const& candidate, Context const& context, bool ar
     return armorFallback && ArmorFallbackFits(candidate, context);
 }
 
-// The order the command picks by: blue before green, then the preferred armour type, then the role score, then the higher item level, then the lower item id
-// (deterministic).
+// The base order: blue before green, then the role score, then the higher item level, then the lower item id (deterministic). The armour
+// type is not in it (see OrderCandidates), so this stays a strict weak order for std::sort.
 inline bool Preferred(Candidate const& candidate, Candidate const& other)
 {
     if (candidate.quality != other.quality)
         return candidate.quality > other.quality;
-    if (candidate.armourRank != other.armourRank)
-        return candidate.armourRank > other.armourRank;
     if (candidate.score != other.score)
         return candidate.score > other.score;
     if (candidate.itemLevel != other.itemLevel)
         return candidate.itemLevel > other.itemLevel;
     return candidate.itemId < other.itemId;
+}
+
+// Two scores within five percent of each other: the band in which the preferred armour type decides. A positive score only; anything else
+// is "within" only when equal.
+inline bool WithinArmourBand(int32_t a, int32_t b)
+{
+    if (a <= 0 || b <= 0)
+        return a == b;
+    int64_t const high = a > b ? a : b;
+    int64_t const low = a > b ? b : a;
+    return low * 20 >= high * 19;
+}
+
+// Puts the candidates in the order the command attempts them: the base order (Preferred), except that within one quality a piece of the
+// class's preferred armour type (armourRank 1) whose score is within five percent of that quality's best moves to the front. The armour type
+// is a tie-break inside a small band, never a score of its own: a weak mail piece never goes before much better leather, and the next run
+// (Replaces uses the same band) does not flip it back.
+inline void OrderCandidates(std::vector<Candidate>& candidates)
+{
+    std::sort(candidates.begin(), candidates.end(), Preferred);
+    for (size_t first = 0; first < candidates.size();)
+    {
+        size_t last = first;
+        while (last < candidates.size() && candidates[last].quality == candidates[first].quality)
+            ++last;
+        Candidate const top = candidates[first];
+        for (size_t i = first + 1; i < last; ++i)
+        {
+            if (candidates[i].armourRank > top.armourRank && WithinArmourBand(candidates[i].score, top.score))
+            {
+                std::rotate(candidates.begin() + first, candidates.begin() + i, candidates.begin() + i + 1);
+                break;
+            }
+        }
+        first = last;
+    }
 }
 
 // Whether the equip swap moves the worn off hand into the bags: only a two-hander onto the main hand, and only when Titan Grip
@@ -612,15 +660,16 @@ inline bool DuplicatesPairedSlot(uint32_t candidateId, uint32_t wornHereId, uint
     return candidateId != 0 && candidateId == wornPairedId && candidateId != wornHereId;
 }
 
-// Whether a worn piece gives way: the same role score, then the preferred armour type, then the higher item level. An equal piece stays, which is the "only empty or
+// Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or
 // worse slots" rule (the id tie-break is for choosing between candidates, not for churning equal gear). Quality is deliberately not
-// a gate: a high-level green is not swapped for a low-level blue.
+// a gate: a high-level green is not swapped for a low-level blue. Within the five percent band of OrderCandidates the preferred armour type
+// decides instead of the score (so a piece the command ordered first replaces the worn one, and the worn one does not replace it back).
 inline bool Replaces(Candidate const& candidate, Candidate const& worn)
 {
+    if (candidate.armourRank != worn.armourRank && WithinArmourBand(candidate.score, worn.score))
+        return candidate.armourRank > worn.armourRank;
     if (candidate.score != worn.score)
         return candidate.score > worn.score;
-    if (candidate.armourRank != worn.armourRank)
-        return candidate.armourRank > worn.armourRank;   // equal stats: the preferred armour type
     return candidate.itemLevel > worn.itemLevel;
 }
 
@@ -648,17 +697,19 @@ inline bool TwoHandBeatsPair(int32_t candidateScore, int32_t wornMainScore, int3
 // replace it (the same rule as Replaces), so a weaker rare cannot hide an uncommon that would improve the slot.
 inline uint32_t ChooseBest(std::vector<Candidate> const& pool, Context const& context, Candidate const* worn = nullptr)
 {
-    Candidate const* best = nullptr;
+    std::vector<Candidate> usable;
     for (Candidate const& candidate : pool)
     {
         if (!Eligible(candidate, context))
             continue;
         if (worn && !Replaces(candidate, *worn))
             continue;
-        if (!best || Preferred(candidate, *best))
-            best = &candidate;
+        usable.push_back(candidate);
     }
-    return best ? best->itemId : 0;
+    if (usable.empty())
+        return 0;
+    OrderCandidates(usable);
+    return usable.front().itemId;
 }
 
 // Whether the piece `.tb gearup <character> ... replace` swapped off the body is destroyed (it goes to the bags otherwise). The handler reads

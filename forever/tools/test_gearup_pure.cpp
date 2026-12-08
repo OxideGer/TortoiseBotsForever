@@ -466,6 +466,20 @@ void TestRoleWordsPerClass()
 // 5: with no word the forced tank/healer role, then the talent tree with the most points, then the class default.
 void TestRoleFromTalents()
 {
+    // Tank only from an order or the druid bear kit: the glue passes the order (ChatHelper.h BOT_ROLE_*) and whether the combat factory plays
+    // the bot as a bear, never a shield or the group's substitute tank. An unordered warrior with a starter shield gears as dps.
+    CHECK(g::OrderedRoleFor(0, false) == g::Role::None);
+    CHECK(g::OrderedRoleFor(1, false) == g::Role::Tank);
+    CHECK(g::OrderedRoleFor(2, false) == g::Role::Healer);
+    CHECK(g::OrderedRoleFor(4, false) == g::Role::Dps);
+    CHECK(g::OrderedRoleFor(0, true) == g::Role::Tank);       // a level 10-19 feral without Cat Form, in caster form
+    CHECK(g::OrderedRoleFor(2, true) == g::Role::Healer);     // an order outranks the kit
+    CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(0, false), Tabs(0, 0, 0)) == g::Role::Melee);   // unordered warrior, no talents
+    CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(0, false), Tabs(31, 0, 0)) == g::Role::Melee);  // arms with a starter shield
+    CHECK(g::ResolveRole(1, g::Role::None, g::OrderedRoleFor(1, false), Tabs(31, 0, 0)) == g::Role::Tank);   // ordered tank
+    CHECK(g::ResolveRole(11, g::Role::None, g::OrderedRoleFor(0, true), Tabs(0, 31, 0)) == g::Role::Tank);   // the bear kit
+    CHECK(g::ResolveRole(11, g::Role::None, g::OrderedRoleFor(0, false), Tabs(0, 31, 0)) == g::Role::Melee); // the cat
+
     CHECK(Resolve(5, "", Tabs(5, 30, 0)) == g::Role::Healer);     // holy priest
     CHECK(Resolve(5, "", Tabs(31, 0, 0)) == g::Role::Healer);     // discipline
     CHECK(Resolve(5, "", Tabs(0, 0, 31)) == g::Role::Caster);     // shadow
@@ -658,8 +672,10 @@ void TestHunterWearsMail()
     g::ItemFacts leather;
     leather.Add(g::StatAgility, 20);
     leather.Add(g::StatStrength, 12);
-    g::ItemFacts mail;
-    mail.Add(g::StatAgility, 18);
+    g::ItemFacts mail;   // 152 against the leather's 160: inside the five percent band
+    mail.Add(g::StatAgility, 19);
+    g::ItemFacts muchWorseMail;   // 144: ten percent below
+    muchWorseMail.Add(g::StatAgility, 18);
     g::ItemFacts weakMail;
     weakMail.Add(g::StatStamina, 5);
     g::ItemFacts strongLeather;
@@ -675,6 +691,32 @@ void TestHunterWearsMail()
         std::vector<g::Candidate> pool = { candidate(1900, kLeather, leather, 50), candidate(1901, kMail, mail, 50) };
         CHECK(pool[0].score > pool[1].score);   // the leather's stat line is the stronger one
         CHECK(g::ChooseBest(pool, Slot(3, g::Role::Ranged, 50, 4)) == 1901);
+        g::OrderCandidates(pool);
+        CHECK(pool[0].itemId == 1901 && pool[1].itemId == 1900);
+    }
+    // Mail is a tie-break inside the band only: mail ten percent weaker never goes before the leather (empty slot), and the next run
+    // keeps what it chose (no flip back).
+    {
+        std::vector<g::Candidate> pool = { candidate(1900, kLeather, leather, 50), candidate(1903, kMail, muchWorseMail, 50) };
+        CHECK(g::ChooseBest(pool, Slot(3, g::Role::Ranged, 50, 4)) == 1900);
+        g::Candidate const wornLeather = pool[0];
+        CHECK(!g::Replaces(pool[1], wornLeather));
+        // Inside the band: the mail replaces the worn leather, and the leather does not replace the worn mail back.
+        g::Candidate const inBand = candidate(1901, kMail, mail, 50);
+        CHECK(g::Replaces(inBand, wornLeather));
+        CHECK(!g::Replaces(wornLeather, inBand));
+        CHECK(g::ChooseBest(std::vector<g::Candidate>{ wornLeather }, Slot(3, g::Role::Ranged, 50, 4), &inBand) == 0);
+        // A much better piece still replaces worn mail, whatever its armour type.
+        g::ItemFacts stronger;
+        stronger.Add(g::StatAgility, 30);
+        CHECK(g::Replaces(candidate(1904, kLeather, stronger, 50), inBand));
+    }
+    // The order is a strict weak order for the sort: a promoted mail piece sits ahead of the rest, which keep the score order.
+    {
+        std::vector<g::Candidate> pool = { candidate(1905, kLeather, leather, 50), candidate(1906, kLeather, mail, 50),
+                                           candidate(1907, kMail, mail, 50), candidate(1908, kMail, muchWorseMail, 50) };
+        g::OrderCandidates(pool);
+        CHECK(pool[0].itemId == 1907 && pool[1].itemId == 1905 && pool[2].itemId == 1906 && pool[3].itemId == 1908);
     }
     {
         std::vector<g::Candidate> pool = { candidate(1900, kLeather, leather, 39), candidate(1901, kMail, mail, 39) };
