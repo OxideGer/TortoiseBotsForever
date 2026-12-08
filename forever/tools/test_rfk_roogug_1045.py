@@ -5,7 +5,7 @@ The dev run rfk-dev-1-2003 paused twice at steps 29 and 38 of this stretch. plan
 fight in chains: the packs stand 12-18 yd from each other, so a pull of one brings the next. Migration
 2026_12_08_01_tortoisebots_plan_razorfen_kraul_roogug_joiners.sql makes each cluster ONE pull row that owns every unit that
 would join (the rows' shape is pinned below), and forever/data/plans/pins-razorfen_kraul.tsv records the patroller findings the rows
-cannot own. The test applies the migration over the plan file, runs the clearance on leg 0 seq 24-36 (the changed rows and the
+cannot own. The test applies the migration over the plan file, runs the clearance on leg 0 seq 24-37 (the changed rows and the
 walks into them), and proves the rule bites: the plan file's own rows fail the same check.
 
 usage: python3 forever/tools/test_rfk_roogug_1045.py"""
@@ -23,7 +23,7 @@ ROOT = os.path.dirname(HERE)
 MIGRATION = os.path.join(ROOT, 'sql', 'world', '2026_12_08_01_tortoisebots_plan_razorfen_kraul_roogug_joiners.sql')
 PINS = os.path.join(ROOT, 'data', 'plans', 'pins-razorfen_kraul.tsv')
 FIRST = 28          # the migration replaces leg 0 from this seq on
-SCOPE = PC.scope_rows((0, 24, 36))
+SCOPE = PC.scope_rows((0, 24, 37))
 OLD_SCOPE = PC.scope_rows((0, 24, 41))
 
 
@@ -79,7 +79,12 @@ class RoogugJoiners(unittest.TestCase):
         # the approach rows (28 and 31) and the unchanged rows keep their places
         self.assertEqual((steps[(0, 28)]['kind'], float(steps[(0, 28)]['x']), float(steps[(0, 28)]['y'])), ('move', 2110.0, 1600.0))
         self.assertEqual((steps[(0, 31)]['kind'], float(steps[(0, 31)]['x']), float(steps[(0, 31)]['y'])), ('move', 2110.0, 1600.0))
-        self.assertEqual(max(s for (leg, s) in steps if leg == 0), 36)
+        self.assertEqual(max(s for (leg, s) in steps if leg == 0), 37)
+        # the Roogug boss row (it was seq 42) survives the migration, renumbered, with the boss and both kill-first escorts
+        boss = steps[(0, 37)]
+        self.assertEqual((boss['kind'], int(boss['entry']), str(boss['entries'])), ('boss', 6168, '4516,4442'))
+        self.assertEqual(sorted((u['entry'] and int(u['entry']), u['role']) for u in units if (int(u['leg']), int(u['seq'])) == (0, 37)),
+                         [(4442, 'first'), (4516, 'first'), (6168, 'boss')])
 
     def test_every_unit_row_stands_on_a_spawn(self):
         import plan_rows_forever as P
