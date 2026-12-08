@@ -403,8 +403,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         }
 
         // The Forever deny list is not a free-bot rule (#1074): no bot STARTS a fight with these spawns on its own, whatever its
-        // master. Self-defence is the attackers loop above, and an explicit attack order is another action.
-        if (ai::GrindPreyDenied(unit->GetEntry()))
+        // master. A quest that needs the kill is the exception - the bot must be able to fight what it was sent for - and
+        // self-defence is the attackers loop above, an explicit attack order another action.
+        if (ai::GrindPreyDenied(unit->GetEntry()) &&
+            !AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
         {
             logGrind(unit, "ignored (dangerous prey).");
             continue;
@@ -759,8 +761,10 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         if (!AttackersValue::IsValid(unit, bot, nullptr, false, false))
             continue;
 
-        // The deny list is not a free-bot rule here either (#1074): the wider fallback scan is still a fight the bot starts.
-        if (ai::GrindPreyDenied(unit->GetEntry()))
+        // The deny list is not a free-bot rule here either (#1074), and a quest kill stays fair prey: the wider fallback scan
+        // is still a fight the bot starts.
+        if (ai::GrindPreyDenied(unit->GetEntry()) &&
+            !AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
             continue;
 
         // W1 (review): the same rule as the normal pick - the fallback is another way to START a fight - and the same gate (ForeverCore

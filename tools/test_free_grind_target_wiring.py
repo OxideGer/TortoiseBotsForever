@@ -115,6 +115,8 @@ class GrindDenyWiringTest(unittest.TestCase):
         for fn in (body(GRIND, "Unit* GrindTargetValue::FindTargetForGrinding(", "\n}\n"),
                    body(GRIND, "Unit* GrindTargetValue::FindIdleFallbackTarget(", "\n}\n")):
             self.assertIn("ai::GrindPreyDenied(unit->GetEntry())", fn)
+            # A quest that needs the kill keeps it fair prey: the quest gates own that trip.
+            self.assertIn('AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry()))', fn)
 
 
 if __name__ == "__main__":
