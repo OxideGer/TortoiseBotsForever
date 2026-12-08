@@ -132,6 +132,8 @@ KEYS = [
     ("value", "can craft spell"),
     ("value", "should craft spell"),
     ("value", "has reagents for"),
+    ("value", "train cost"),
+    ("value", "trainable spells"),
 ]
 
 # Rows the life strategies name but this round leaves inert: a missing trigger reads as null in RpgAction's search of
@@ -285,6 +287,39 @@ class Config(unittest.TestCase):
         proc = subprocess.run([sys.executable, os.path.join(HERE, "gen_aiplayerbot_conf.py"), "--check"],
                               capture_output=True, text=True, timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
+class TrainerValues(unittest.TestCase):
+    # The reserve ("free money for::spells") and the sell gate read these two; without them both answered 0, so every
+    # later buy saw the whole purse and `should sell` never flipped on a bot short of its next rank.
+    def test_the_two_answers_read_the_host_catalog(self):
+        value = read("forever/src/slice/SliceTrainerValues.cpp")
+        self.assertIn("tbhost::travel::TrainableSpellRows(bot, TrainerTypeOf(getQualifier()))", value)
+        self.assertIn("tbhost::travel::TrainableSpellCost(bot, TrainerTypeOf(getQualifier()))", value)
+
+        header = read("forever/src/host/TbHostTravelPurposes.h")
+        self.assertIn("std::vector<TrainerSpell const*> TrainableSpellRows(Player const* bot, uint32_t type)", header)
+        self.assertIn("uint32_t TrainableSpellCost(Player const* bot, uint32_t type)", header)
+        host = read("forever/src/host/TbHostTravelPurposes.cpp")
+        self.assertIn("TrainableSpellRows(Player const* bot, uint32_t type)", host)
+        self.assertIn("ForEachLearnableClassSpell(bot,", host)
+        self.assertIn("if (!RowDueIgnoringMoney(bot, row))", host)
+        self.assertIn("cached.rows = CollectTrainableSpellRows(bot, type);", host)
+
+    def test_the_consumers_read_both_keys(self):
+        maintenance = read("ai/playerbot/strategy/values/MaintenanceValues.cpp")
+        self.assertIn('AI_VALUE2(uint32, "train cost", (uint32)TRAINER_TYPE_CLASS)', maintenance)
+        self.assertIn('AI_VALUE2(std::vector<TrainerSpell const*>, "trainable spells", TRAINER_TYPE_CLASS)', maintenance)
+        budget = read("ai/playerbot/strategy/values/BudgetValues.cpp")
+        self.assertIn('moneyWanted = AI_VALUE2(uint32, "train cost", TRAINER_TYPE_CLASS);', budget)
+        self.assertIn('moneyWanted = AI_VALUE2(uint32, "train cost", TRAINER_TYPE_TRADESKILLS);', budget)
+        self.assertIn('moneyWanted = AI_VALUE2(uint32, "train cost", TRAINER_TYPE_MOUNTS);', budget)
+
+    def test_the_shared_trainer_helpers_are_not_stubbed(self):
+        stubs = read(STUBS)
+        for line in ("uint32 TrainerSpellPrice(", "bool TrainerTrainsForFree(", "uint32 TrainerSpendableMoney("):
+            self.assertIn(line, stubs)
+        self.assertNotIn("TrainerValues.cpp (its spell map scans the 1.12 trainer templates) is not in the slice", stubs)
 
 
 class StandIns(unittest.TestCase):

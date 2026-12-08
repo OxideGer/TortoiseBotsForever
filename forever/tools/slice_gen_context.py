@@ -505,6 +505,18 @@ TRAVEL_KEYS = {
     "value": "travel target active, travel target ready, no active travel destinations, need travel purpose, "
              "should travel named, should leave outgrown zone, vendor trip needed, not, or",
 }
+# Trainer reserve and sell gate (TBF #302/#583): the gold a trainer visit needs and the rows it would teach now, so
+# `free money for::spells` holds the class visit's price back from every later buy and `should sell` flips when the purse is
+# short. The qualifier is the trainer type (class 0, mount 1, tradeskill 2, pet 3). Implemented in
+# forever/src/slice/SliceTrainerValues.cpp on the host's class/trade/pet catalogs, the same rows the trainer trip and the
+# visit count. The full build's `trainable spell map` and `available trainers` stay unregistered: the chooser and these two
+# answers ask the host directly.
+TRAINER_KEYS = {
+    "strategy": "",
+    "action": "",
+    "trigger": "",
+    "value": "train cost, trainable spells",
+}
 # Stuck rescue: the 5-minute move reset and the 15-minute hearthstone -> repop -> teleport chain, the combat-stuck
 # give-up and the four triggers that fire them (MaintenanceStrategy, ClassStrategy, CombatStrategy, DeadStrategy). `repop` is
 # the DeadStrategy action for the same trigger; `travel target active` and `no active travel destinations` are the travel-target
@@ -922,7 +934,7 @@ WHISPER_KEYS = {
 }
 # Every key block above, in one list: a block left out here is never registered, so its strategies, actions,
 # triggers and values read the missing-key stand-ins. _join keeps one entry per key and kind.
-KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, W1_KEYS, WL0_KEYS, SLICE9_KEYS, W6_KEYS, GEAR_PROGRESSION_KEYS, MONEY_TOPUP_KEYS, W2_KEYS, W3_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, W8_KEYS, W9_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, NAMED_COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, RPG_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, SAYIT_KEYS, CAST_KEYS, GATHER_KEYS, REAGENT_KEYS, ORDER_TRAVEL_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, TALENTS_KEYS, LINE_KEYS, FREE_SOCIAL_KEYS, TOGGLE_KEYS, FEEDBACK_KEYS, WHISPER_KEYS)
+KEYS = _join(SLICE_KEYS, SLICE2_KEYS, SLICE3_KEYS, SLICE4_KEYS, SLICE8_KEYS, SLICE10_KEYS, SLICE11_KEYS, W1_KEYS, WL0_KEYS, SLICE9_KEYS, W6_KEYS, GEAR_PROGRESSION_KEYS, MONEY_TOPUP_KEYS, W2_KEYS, W3_KEYS, CH_KEYS, PC_CHAT_KEYS, PC_CHAT_B_KEYS, W8_KEYS, W9_KEYS, REACTIONS_KEYS, COMBAT_ITEMS_KEYS, NAMED_COMBAT_ITEMS_KEYS, CLASS_EXTRAS_KEYS, STORE_KEYS, BEHAVIOR_KEYS, AOE_FEAR_KEYS, STRAT_STORE_KEYS, PRESET_KEYS, S209_KEYS, PULL_KEYS, COLLISION_KEYS, SIT_KEYS, JUMP_KEYS, WANDER_KEYS, DEBUG_KEYS, MOUNT_KEYS, TRAVEL_KEYS, TRAINER_KEYS, STUCK_KEYS, LIFE_RPG_KEYS, LIFE_QUEST_KEYS, LIFE_TOWN_KEYS, RPG_TOWN_KEYS, GUILD_KEYS, SOCIAL_KEYS, R3A_KEYS, EMOTE_KEYS, SAY_KEYS, IDLE_CHAT_KEYS, DUEL_KEYS, RESIST_KEYS, WPVP_KEYS, BG2_KEYS, BOSS5_KEYS, RAIDCONS_KEYS, READY_KEYS, SAYIT_KEYS, CAST_KEYS, GATHER_KEYS, REAGENT_KEYS, ORDER_TRAVEL_KEYS, WORLDBUFF_KEYS, CATCHUP_KEYS, KEEP_KEYS, GEAR_WORDS_KEYS, TALENTS_KEYS, LINE_KEYS, FREE_SOCIAL_KEYS, TOGGLE_KEYS, FEEDBACK_KEYS, WHISPER_KEYS)
 # Local context class names and the full-build context class each one copies the shape of (order = registration order).
 KIND_ORDER = ("strategy", "action", "trigger", "value")
 BASE_T = {"strategy": "Strategy", "action": "Action", "trigger": "Trigger", "value": "UntypedValue"}

@@ -299,6 +299,7 @@
 #include "playerbot/strategy/values/TankTargetValue.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "playerbot/strategy/values/ThreatValues.h"
+#include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/strategy/values/TravelValues.h"
 #include "playerbot/strategy/values/VendorValues.h"
 #include "playerbot/strategy/values/WaitForAttackTimeValue.h"
@@ -1192,7 +1193,7 @@ namespace slice
         }
     };
 
-    // the registry of ValueContext (291 of its keys)
+    // the registry of ValueContext (293 of its keys)
     class SliceValueContext : public NamedObjectContext<UntypedValue>
     {
     public:
@@ -1439,6 +1440,8 @@ namespace slice
             creators["vendor trip needed"] = [](PlayerbotAI* ai) { return new VendorTripNeededValue(ai); };
             creators["not"] = [](PlayerbotAI* ai) { return new NotValue(ai); };
             creators["or"] = [](PlayerbotAI* ai) { return new BoolOrValue(ai); };
+            creators["train cost"] = [](PlayerbotAI* ai) { return new TrainCostValue(ai); };
+            creators["trainable spells"] = [](PlayerbotAI* ai) { return new TrainableSpellsValue(ai); };
             creators["distance moved since"] = [](PlayerbotAI* ai) { return new DistanceMovedSinceValue(ai); };
             creators["money"] = [](PlayerbotAI* ai) { return new MoneyValue(ai); };
             creators["home bind"] = [](PlayerbotAI* ai) { return new HomeBindValue(ai); };
@@ -1493,7 +1496,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 327, kTriggers = 355, kValues = 291;
+    constexpr unsigned kStrategies = 111, kActions = 327, kTriggers = 355, kValues = 293;
 }
 }
 
