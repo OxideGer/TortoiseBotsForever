@@ -2244,13 +2244,15 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
 RFD_LEG2_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_02_tortoisebots_plan_razorfen_downs_leg2_start.sql')
 RFD_MESH_POINTS = os.path.join(ROOT, 'data', 'razorfen-downs-mesh-points.tsv')
 RFD_OLD_POINT = (2301.880, 933.651, 25.604)
+RFD_AGGRO_YD = 20.0            # a mob's aggro reach at the party's level (level 38 against level 37-40)
+RFD_CRITTERS = {4076}           # the Roach, a critter that never aggroes
 RFD_MESH_MAX_YD = 5.0          # the run refuses a move whose path ends farther than this from its point (off-mesh)
 
 
 def test_razorfen_downs_leg2_start():
     """TBF #1056: Razorfen Downs leg 2 seq 0 is on the navmesh. The migration is one idempotent UPDATE of that row only, moves it
-    within 25 yd of the old point onto the ground floor (z within 5 yd of the old z), keeps it out of every spawn's reach but the
-    next pull's group, and every move row of the plan is listed in forever/data/razorfen-downs-mesh-points.tsv (the offline probe of
+    within 25 yd of the old point onto the ground floor (z within 5 yd of the old z), keeps it out of the 20 yd aggro reach of every spawn but
+    the next pull's own, and every move row of the plan is listed in forever/data/razorfen-downs-mesh-points.tsv (the offline probe of
     map 129's tiles, which are not in the repository) within 5 yd of the mesh, the old point listed nowhere."""
     if not os.path.exists(RFD_LEG2_FIX):
         return [f'{os.path.basename(RFD_LEG2_FIX)} is missing']
@@ -2282,12 +2284,15 @@ def test_razorfen_downs_leg2_start():
     nxt = rows[(2, 1)]
     if nxt['kind'] != 'pull' or math.dist(new, zf_xyz(nxt)) > 30.0:
         problems.append('leg 2 seq 1 is not the pull of group 1 within 30 yd of the new point')
+    # no spawn the next pull does not own stands inside a level 38 mob's 20 yd aggro reach of the new point (per spawn: a spawn
+    # of the same entry that another group owns is not exempt; the next pull owns the spawns its own unit rows stand on)
     spawns, _paths = P.read_spawns(129)
-    pulled = {int(e) for e in nxt['entries'].split(',')}
-    near = [s for s in spawns if abs(s['z'] - new[2]) <= 8.0 and math.hypot(s['x'] - new[0], s['y'] - new[1]) < 15.0
-            and s['entry'] not in pulled]
+    units = [u for u in table['ai_dungeon_step_unit'][1] if (int(u['leg']), int(u['seq'])) == (2, 1)]
+    owned = lambda s: any(int(u['entry']) == s['entry'] and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= 0.6 for u in units)
+    near = [s for s in spawns if abs(s['z'] - new[2]) <= 8.0 and math.hypot(s['x'] - new[0], s['y'] - new[1]) < RFD_AGGRO_YD
+            and not owned(s) and s['entry'] not in RFD_CRITTERS]
     if near:
-        problems.append(f'spawn {near[0]["guid"]} (entry {near[0]["entry"]}) stands under 15 yd from the new point and is not in the next pull')
+        problems.append(f'spawn {near[0]["guid"]} (entry {near[0]["entry"]}) stands under {RFD_AGGRO_YD:.0f} yd from the new point and the next pull does not own it')
     # every move point of the plan is on the mesh (the probe's list is matched by POINT, 0.0015 yd, kind included)
     probe = []
     if not os.path.exists(RFD_MESH_POINTS):

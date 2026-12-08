@@ -9,16 +9,18 @@
 -- at (2322.98 932.77 42.4), 27 yd from the point, so every route loops. The ground floor next to the point is on the mesh
 -- only from x 2310 east (z 27 to 29).
 --
--- The move is now (2321.760 942.990 29.100), a point of the ground floor mesh (0.0 yd off it), the nearest of the ground
--- floor to the old point (about 20 yd east and 9 north of it), 18 yd from the nearest spawn (a 7344) of the group the next row
--- pulls (the pull of group 1 stands at (2323.28 969.02 26.74)). Every hop is a complete path: leg 1's boss spot (2468.71
--- 1006.83 23.76) to it (213 yd), the party's spot at the stall (2334 978 28) to it (38 yd), it to the pull of group 1 (26 yd)
--- and to leg 2 seq 2 (2341.066 950.667 29.693, 21 yd). The leg's other rows, pull and boss rows included, are
--- unchanged; forever/data/razorfen-downs-mesh-points.tsv lists every move row of the plan with its mesh distance.
+-- The move is now (2318.620 950.370 27.560), a point of the ground floor mesh (0.0 yd off it), the nearest ground floor
+-- point to the old one that keeps 24 yd from the next pack that is not pulled first (group 4, leg 2 seq 50: spawns 20087282 and
+-- 20087276 of 7344; the first try, (2321.76 942.99 29.1), stood 17.9 yd from them, inside a level 38 mob's 20 yd aggro reach). It
+-- is 14 yd from group 1's pack, which the next row pulls (the pull of group 1 stands at (2323.28 969.02 26.74); the party's own
+-- spot at the stall, (2334 978 28), is 14 yd from that pack as well). Every hop is a complete path: leg 1's boss spot (2468.71
+-- 1006.83 23.76) to it (207 yd), the party's spot at the stall (2334 978 28) to it (32 yd), it to the pull of group 1 (19 yd) and
+-- to leg 2 seq 2 (2341.066 950.667 29.693, 23 yd). The leg's other rows, pull and boss rows included, are unchanged;
+-- forever/data/razorfen-downs-mesh-points.tsv lists every move row of the plan with its mesh distance.
 --
 -- Idempotent: one UPDATE of the plan's own row.
 -- Never edit this file once applied; add a newer migration.
 
-UPDATE `ai_dungeon_step` SET `x` = 2321.760, `y` = 942.990, `z` = 29.100,
+UPDATE `ai_dungeon_step` SET `x` = 2318.620, `y` = 950.370, `z` = 27.560,
 `comment` = 'to: on the ground floor mesh (the old point 2301.88 933.65 25.6 was 42 yd under the upper hall ramp: partial paths, stall)'
 WHERE `plan` = 'razorfen_downs' AND `leg` = 2 AND `seq` = 0 AND `kind` = 'move';
