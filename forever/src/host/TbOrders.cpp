@@ -1706,20 +1706,21 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     {
         Order order = std::move(rec->second.queue.front());
         rec->second.queue.pop_front();
-        bool const expired = now - order.queuedAt > OrderMaxAgeMs;
-        // A sight-pull move that outlived its pull runs nothing (Run): it must not cancel a pending interrupt on its way out either.
+        // A sight-pull move that outlived its pull (the tank's come or a follower's follow) is a benign discard: it runs nothing, places no
+        // hold, cancels no pending interrupt and no errand, and never expires into a failure the run would pause over.
         bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);
+        bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
         uint32 const droppedInterrupt = staleSightMove ? 0
             : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
                                         : tactics::CancelPendingInterrupt(bot);
-        if (order.verb != "gather" && order.verb != "craft")
+        if (!staleSightMove && order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
-        if (order.verb != "ride")
+        if (!staleSightMove && order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = expired ? "fail:expired" : Run(bot, ai, order);
+        std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
         // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer

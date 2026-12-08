@@ -14,6 +14,7 @@ RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 STANDS = (ROOT / "forever/src/host/run/TbRunStands.cpp").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -197,6 +198,11 @@ class LosPullWiringTest(unittest.TestCase):
         # The queue asks the same before its own side effects: a discarded move cancels no pending interrupt.
         self.assertIn("bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);", ORDERS)
         self.assertIn("uint32 const droppedInterrupt = staleSightMove ? 0", ORDERS)
+        # ... before its expiry and errand clears too: a discard is never a failure the run would pause over.
+        self.assertIn("bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
+        self.assertIn('std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);', ORDERS)
+        # Every order of the sight move carries it: the tank's come and each follower's follow.
+        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach

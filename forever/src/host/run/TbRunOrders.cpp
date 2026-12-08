@@ -838,6 +838,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             if (IsRouteOrWalkOwned(ctx, bot))
                 continue;
             batch.Add(bot, "follow", false, false);
+            batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
         }
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
