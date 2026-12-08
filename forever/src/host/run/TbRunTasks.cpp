@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <list>
 #include <map>
 #include "StringConvert.h"
@@ -1081,6 +1082,31 @@ bool FindNpcByEntry(Player* bot, uint32 entry, float yd, ObjectGuid& out)
     return true;
 }
 
+// What the instance script knows of a gossip NPC the by-entry search did not find (#1018, zf-13/zf-14: Weegli Blastfuse never came within
+// 40 yd of the party after the pyramid event, and the refusal could not say whether he lay dead on the stairs or stood alive somewhere
+// else). Only a script that keys its creatures BY ENTRY answers (Zul'Farrak's keeps its five freed prisoners that way, GetGuidData(7607));
+// any other script reads the entry as one of its own data indices and returns another guid or none, so the creature the guid names must
+// carry the asked entry (checked here) or the answer is empty, as it is for a script with no creature, one out of the world, or none at all.
+// A body is worded with its distance (it may lie far beyond the 40 yd search) and the respawn timer the creature carries; the format is
+// GossipNpcWhereText (tested in test_run_tasks).
+std::string GossipNpcWhereabouts(Player* bot, uint32 entry)
+{
+    InstanceScript* const script = bot->GetInstanceScript();
+    if (!script)
+        return std::string();
+    ObjectGuid const guid = script->GetGuidData(entry);
+    if (guid.IsEmpty() || !guid.IsCreature())
+        return std::string();
+    Creature* const npc = ObjectAccessor::GetCreature(*bot, guid);
+    if (!npc || !npc->IsInWorld() || npc->GetEntry() != entry)
+        return std::string();
+    int64 respawnInS = 0;
+    if (!npc->IsAlive() && npc->GetRespawnTime() > GameTime::GetGameTime())
+        respawnInS = int64(npc->GetRespawnTime() - GameTime::GetGameTime());
+    return GossipNpcWhereText(npc->GetName(), entry, npc->IsAlive(), bot->GetDistance(npc), npc->GetPositionX(), npc->GetPositionY(),
+        npc->GetPositionZ(), respawnInS);
+}
+
 // ======================================================================================================================================================
 // the orders (shared by run and commander)
 // ======================================================================================================================================================
@@ -1135,7 +1161,8 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
                 {
                     if (!FindNpcByEntry(bot, order.spec.entry, GossipOrder::kSearchYards, guid))
                         return Refuse(GossipOrder::kCodeNoNpc, "No living NPC of entry " + std::to_string(order.spec.entry) +
-                            " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + ".");
+                            " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + "." +
+                            GossipNpcWhereabouts(bot, order.spec.entry));
                 }
                 else if (!FindByEntry(bot, order.spec, isLoot, guid))
                     return Refuse(RC::kCodeInvalidTarget, NotFoundText(order.spec.entry));

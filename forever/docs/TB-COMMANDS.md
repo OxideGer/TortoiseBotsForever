@@ -893,9 +893,12 @@ dead, or above magma or slime is left alone, and the fall is never grounded a se
 decks) is taken only with a navmesh polygon within 3 yd of it, and a bot standing on a floor (a navmesh polygon under its own x/y, or a deck or terrain within 1.5 yd under its feet, as when pinned at a wall)
 is not dropped, while one just past a ledge is; a map floor with no navmesh is left alone. A fall cut short (a stun, a stop, a new throw) is
 re-grounded once and then snapped, with no damage until it arrives. Only dungeon and raid maps are grounded (a city or
-open-world floor can lie under decks the height lookup misses). A move during the fall (a teleport above or below the bot, a summon) drops the
-grounding, and a fall that ran between two bot turns is still charged once. Water between the feet and the floor is fallen into (to 1 yd under the surface)
-with no fall damage. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
+open-world floor can lie under decks the height lookup misses). A move during the fall (a summon, a new throw) drops the
+grounding, and so does a teleport: one seen on the bot since the grounding started, or a descent faster than free fall from the launch
+height (gravity 19.2911 yd/s², terminal 60.148 yd/s), so a same-instance teleport that lands on the fall's own column is never
+charged the knockback's fall; a re-throw that replaces the fall in the air keeps the interrupted height, so its landing is never
+charged from mid-air. A fall that ran between two bot turns is still charged once. Water between the feet and the floor is fallen into
+(to 1 yd under the surface) with no fall damage, also where the bed under it has no navmesh; magma or slime there refuses. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
 (clients see it) only when it has not moved.
 
 Both print one `TortoiseBots:` line. The state record's new keys (appended after the P11 keys):
