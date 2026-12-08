@@ -196,23 +196,24 @@ class FightTetherWiringTest(unittest.TestCase):
         # hazard's edge on the member's side (the policy's FightTetherHazardShortPoint, tested in the policy test); at the member's
         # own feet hazard avoidance comes first: no walk, as before.
         self.assertIn("inline bool FightTetherHazardShortPoint(", POLICY)
-        self.assertEqual(REACH_CPP.count("FightTetherHazardShortPoint("), 1)     # one caller: the member's walk back
+        self.assertEqual(REACH_CPP.count("FightTetherHazardShortPoint("), 1)     # one caller: the hazard sweep
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
-        self.assertLess(sup.index("if (!ReadFightTether(ai, bot, tether, m))"), sup.index("FightTetherHazardShortPoint("))
-        self.assertIn("hazardAtMember || !FightTetherHazardShortPoint(tether, m, wx, wy, wz, hx, hy, hz, hr, ox, oy, oz)", sup)
-        shorten = sup.index("FightTetherHazardShortPoint(tether, m, wx, wy, wz")
-        # The ring and live-mine veto runs on the shortened point, and so does the target hold only after a walk is really made.
+        self.assertLess(sup.index("if (!ReadFightTether(ai, bot, tether, m))"), sup.index("ShortenOutOfHazards("))
+        self.assertIn("if (hazardAtMember || !ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz)", sup)
+        shorten = sup.index("ShortenOutOfHazards(ai, bot, tether, m, wx, wy, wz")
+        # The ring and live-mine veto runs on the shortened point, and the target hold only after a walk is really made.
         for later in ("EndPointRinged(ai, wx, wy, wz, nullptr, false)", "StandPullWalkEntersMineRing(bot, wx, wy, wz)",
                       "walked.holdOn = true;"):
             self.assertLess(shorten, sup.index(later))
-        self.assertLess(sup.index("wx = ox;"), sup.index("EndPointRinged(ai, wx, wy, wz, nullptr, false)"))
-        # Only the end is covered: the member itself is never inside the hazard handed to the shortening.
-        self.assertIn("if (hazardAtMember || !FightTetherHazardShortPoint(", sup)
-        # The shortened point is checked against every hazard again (a second fire can sit on the first one's edge).
-        rescan = sup.index("FightTetherHazardNear(ai, bot, ox, oy, oz", shorten)
-        self.assertLess(shorten, rescan)
-        self.assertLess(rescan, sup.index("wx = ox;"))
-        self.assertLess(rescan, sup.index("walked.holdOn = true;"))
+        # Every hazard covering the end proposes its own edge, and a point still covered by any hazard is passed over: two fires
+        # on the way do not make the outcome depend on the order they are read in.
+        helper = body(REACH_CPP, "bool ShortenOutOfHazards(", "\n}\n")
+        self.assertIn("end.distance(hazard.first) > hazard.second", helper)      # only hazards covering the end propose a point
+        self.assertIn("ai::FightTetherHazardShortPoint(tether, m, wx, wy, wz", helper)
+        self.assertIn("point.distance(other.first) <= other.second", helper)     # checked against every hazard
+        self.assertIn("if (covered)", helper)
+        self.assertIn("wx = ox;", helper)
+        self.assertNotIn("sPlayerbotAIConfig", helper)
 
     def test_the_pick_stops_where_the_walk_stops_and_melee_keeps_the_bound(self):
         # #1141: a pick at bound + reach was picked, the walk refused it and the unit was held 8 s. The pick uses the walk back's own
