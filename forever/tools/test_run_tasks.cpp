@@ -550,6 +550,11 @@ static void TestLootRefusalText()
     CHECK(bags.find("bags are full") != std::string::npos && bags.find("(refused: bags-full)") != std::string::npos);
     CHECK(tk::LootRefusalText("not-for-quest").find("quest-only") != std::string::npos);
     CHECK(tk::LootRefusalText("in-use").find("(refused: in-use)") != std::string::npos);
+    // #1008: the policy ends an item-less loot step on exactly these words (DungeonRun::LootQuestOnlyText), and on no other refusal.
+    CHECK(DR::LootQuestOnlyText(std::string("failed: ") + tk::LootRefusalText("not-for-quest")));
+    CHECK(DR::LootQuestOnlyText(std::string("failed: ") + tk::LootRefusalText("no-quest-items")));
+    for (char const* why : {"bags-full", "in-use", "key-missing", "no-skill", "no-object", "bone-chew-toy", ""})
+        CHECK(!DR::LootQuestOnlyText(tk::LootRefusalText(why)));
     CHECK(tk::LootRefusalText("bone-chew-toy").find("(refused: bone-chew-toy)") != std::string::npos);
     CHECK(tk::LootRefusalText("").find("(refused: unknown)") != std::string::npos);
     CHECK(tk::LootRefusalText("bags-full").find(" or ") == std::string::npos);
