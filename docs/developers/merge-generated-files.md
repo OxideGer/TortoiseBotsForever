@@ -46,26 +46,31 @@ must resolve them by regenerating the file yourself (the union rule for `CHANGEL
 
 ## After a merge
 
-When a merge changes a generated file on both sides, the driver keeps our copy, prints a reminder, and
-records the path in `.git/tbf-regen-pending` (per worktree). Before committing the merge, run:
+When a merge changes a generated file on both sides, the driver keeps our copy, prints a reminder,
+records the path in `.git/tbf-regen-pending` (per worktree) and leaves the file unresolved, so git
+cannot commit the stale bytes. Before committing the merge, run:
 
 ```sh
 tools/regen-after-merge.sh
 ```
 
 The script runs every generator once, then each generator's `--check` (and the run-knob table test).
-Only when all of them pass does it clear the pending list; any failure keeps the list so you can fix the
-source and run it again. It also refreshes the run-knob table's citations. Review the regenerated files
-and commit them, amending the merge commit if git already made one:
+Only when all of them pass does it stage the generated files (resolving git's conflict for them) and
+clear the pending list; any failure keeps the list and the conflict so you can fix the source and run it
+again. It also refreshes the run-knob table's citations. Running it explicitly with an empty list still
+runs the generators and checks, so a merge that changed only a generator input cannot pass unnoticed;
+in that case the changes are left unstaged for you to review. Review the staged files and commit the
+merge:
 
 ```sh
 git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
         forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h
-git commit --amend --no-edit
+git commit --no-edit
 ```
 
 If the merge is stopped for other conflicts, resolve those first, then run the regen step before
-`git commit`.
+`git commit`. If a merge commit already exists (for example you regenerated after committing), use
+`git commit --amend --no-edit`.
 
 The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the
 `replay_decisions synth` tool, not of these Python generators, so it is not covered here; regenerate it

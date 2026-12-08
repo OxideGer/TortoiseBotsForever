@@ -5,13 +5,13 @@
 #   %O = merge base, %A = our version (the result goes here), %B = their version, %P = path in the repo
 #
 # Generated files are rebuilt from their sources, so hand-merging them is wrong: the driver keeps our
-# version, records the path in .git/tbf-regen-pending, and tells the user to run
-# tools/regen-after-merge.sh before committing. The pending list is per worktree (it lives in that
-# worktree's git directory), and the regen script clears it only after every generator and its --check
-# pass.
+# version, records the path in .git/tbf-regen-pending, and leaves the path unresolved (non-zero exit)
+# so git cannot commit the stale bytes. The pending list is per worktree (it lives in that worktree's
+# git directory). tools/regen-after-merge.sh rebuilds the file, checks it, and only then stages it and
+# clears the list; git's merge conflict for the path is resolved at that point, not before.
 #
-# Exit 0 means "resolved" to git. If the pending path cannot be written the driver exits 1 instead, so
-# git reports a normal conflict rather than silently keeping our version.
+# If the pending path cannot be written the driver also exits non-zero, so the merge stops instead of
+# silently keeping our version.
 
 ours=$2
 path=$4
@@ -34,7 +34,8 @@ if ! grep -qxF "$path" "$pending" 2>/dev/null; then
     }
 fi
 
-echo "tbf-regen: $path: kept our version; run tools/regen-after-merge.sh before committing" >&2
+echo "tbf-regen: $path: kept our version and left it unresolved; run tools/regen-after-merge.sh, then commit" >&2
 
-# %A already holds our version; leaving it untouched is the resolution.
-exit 0
+# %A already holds our version. Exit non-zero: git reports the path as conflicted, so the merge cannot
+# auto-commit our copy before the regen step has rebuilt and staged it.
+exit 1
