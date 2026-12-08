@@ -45,7 +45,13 @@ pathlib.Path("forever/conf/aiplayerbot.conf.dist").write_text(text)
 pathlib.Path("docs/server/config-keys.md").write_text(text)
 """,
     "forever/tools/test_run_knobs.py": """\
-import sys
+import pathlib, sys
+if "--fix" in sys.argv:
+    path = pathlib.Path("forever/data/run-knobs-139.tsv")
+    path.write_text(path.read_text() + "fixed\\n")
+    sys.exit(0)
+if pathlib.Path(".fail-check").exists():
+    sys.exit(1)
 sys.exit(0)
 """,
     "tools/gen_decision_capture.py": """\
@@ -75,6 +81,7 @@ class MergeDriverTest(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
+        KNOB_STUBS.setdefault("tools/verify_config_usage.py", "# stub for the generator's shared rule\n")
         for name, text in KNOB_STUBS.items():
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -336,6 +343,25 @@ class MergeDriverTest(unittest.TestCase):
         self.git("commit", "-q", "--no-edit")
         self.assertEqual(self.git("show", "HEAD:forever/conf/aiplayerbot.conf.dist"),
                          "merged conf input\n")
+
+    def test_failed_check_rolls_back_knob_citations(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+        base_knobs = (self.root / KNOBS).read_text(encoding="utf-8")
+
+        (self.root / ".fail-check").write_text("fail\n", encoding="utf-8")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertEqual((self.root / KNOBS).read_text(encoding="utf-8"), base_knobs)
+        self.assertNotIn(" M " + KNOBS, self.git("status", "--short"))
+
+        (self.root / ".fail-check").unlink()
+        self.run_script("regen-after-merge.sh")
+        self.assertIn("fixed", (self.root / KNOBS).read_text(encoding="utf-8"))
 
     def test_deleted_generator_blocks_regen(self):
         self.git("rm", "-q", "--cached", "tools/gen_decision_capture.py")

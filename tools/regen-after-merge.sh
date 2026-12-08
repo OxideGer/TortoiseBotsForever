@@ -41,6 +41,8 @@ on_exit() {
             for path in $clean_paths; do
                 git checkout -- "$path" >/dev/null 2>&1 || true
             done
+            # test_run_knobs.py --fix moves citations before the full check runs.
+            git checkout -- forever/data/run-knobs-139.tsv >/dev/null 2>&1 || true
         fi
         echo "tbf-regen: FAILED (exit $rc); fix the error above and run this script again" >&2
     fi
@@ -83,7 +85,8 @@ fi
 
 # The script runs these helpers; one deleted from the index while a local copy remains would produce
 # output that a clean checkout cannot reproduce.
-for path in tools/gen_decision_capture.py forever/tools/gen_aiplayerbot_conf.py forever/tools/test_run_knobs.py; do
+for path in tools/gen_decision_capture.py tools/verify_config_usage.py \
+        forever/tools/gen_aiplayerbot_conf.py forever/tools/test_run_knobs.py; do
     if ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
         echo "tbf-regen: generator $path is not in the index; restore it before regenerating" >&2
         exit 1
