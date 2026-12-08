@@ -19,8 +19,9 @@
 -- before leg 12 removed) seq 5's point aggros two more living spawns it does not own, the Witch Doctor 20081547 (5.7 yd) and the
 -- Shadowhunter 20081545 (6.9 yd); both stand within the pull's radius 15 and are dead in a full run (pulled at leg 10 seq 22), so
 -- they are written as seq 5's own pack, and seq 5's entries name both entries. Seq 3's point has the Shadowhunter 7247 patroller
--- lane 800815490 0.6 yd off it (a warning, never an error: an unowned lane); its patroller 20081549 is dead in a full run (leg 10
--- seq 23) and joins the fight in a late start, where the pull kills it.
+-- lane 800815490 0.6 yd off it (a warning, never an error: an unowned lane). Its patroller 20081549 is dead in a full run (leg 10
+-- seq 23); in a late start it is not one of seq 3's entries, so seq 3 never waits for it: it joins only when its loop brings it to
+-- the point, and the fight takes it there like any add.
 --
 -- Idempotent: the leg 14 step and unit rows are deleted and written again in one transaction. Only leg 14 is written, keyed by
 -- leg/seq, so it merges with the leg 8 pull (TBF #941), the chests (TBF #1008) and the Weegli gossip row (TBF #1018).
