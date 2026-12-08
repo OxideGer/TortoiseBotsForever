@@ -136,6 +136,13 @@ class FightTetherWiringTest(unittest.TestCase):
         for fn in (verdict, walk):
             for word in ("backoff", "retryMs", "RingBackoff"):
                 self.assertNotIn(word, fn)
+        # The tether's ring veto comes after the point is known and before any bookkeeping: a refused walk takes no throttle
+        # slot, counts no headway, feeds no backoff and holds no target for a move that never happens.
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        ring = sup.index("EndPointRinged(ai, wx, wy, wz, nullptr, false)")
+        self.assertLess(sup.index("FightTetherWalkBack("), ring)
+        for later in ("++walked.noHeadway", "lastWalk[key] = now;", "walked.holdOn = true;"):
+            self.assertLess(ring, sup.index(later))
 
     def test_walk_back_waits_for_hazard_avoidance(self):
         sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
