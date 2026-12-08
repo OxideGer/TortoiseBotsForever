@@ -289,6 +289,22 @@ inline bool MapAllowed(Mode mode, bool raid, bool dungeon, bool bg, bool dungeon
     return dungeon && dungeonsKey;
 }
 
+// Whether one category may run on this map (#1074). Every category keeps the raid/dungeon gate above; the FOOD category is
+// also allowed in the open world when TortoiseBots.RaidConsumables.LevellingFood is on and the bot is below the server's
+// maximum level, and never on a battleground. The open world here means a plain outdoor map: not a raid, not a dungeon
+// (with or without the key) and not a battleground. The food rows' own min_level still gates a bot that is too low.
+inline bool CategoryMapAllowed(Mode mode, Category category, bool raid, bool dungeon, bool bg, bool dungeonsKey,
+    bool levellingFood, bool belowMaxLevel)
+{
+    if (mode == Mode::Off)
+        return false;
+    if (MapAllowed(mode, raid, dungeon, bg, dungeonsKey))
+        return true;
+    if (category != Category::Food)
+        return false;
+    return levellingFood && belowMaxLevel && !raid && !dungeon && !bg;
+}
+
 // Who pays. A pool bot and a server-run free bot get the configured mode as it stands (mode 2 costs the owner nothing).
 // A player's bot — an owned alt, a hire, anything with a master — gets mode 2 only with FreeForOwned on, else mode 1, so
 // a server that leaves free mode on globally still makes a player's bags pay. `owned` means "bound to a real player".

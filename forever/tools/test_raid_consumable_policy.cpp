@@ -439,6 +439,42 @@ int main()
         CHECK_EQ(rc::NotCoveredCategories(rc::Role::Tank, nullptr, 0).size(), std::size_t(0));
     }
 
+    // LevellingFood (#1074): the open world also allows the FOOD category, and only for a bot below the server's maximum
+    // level with TortoiseBots.RaidConsumables.LevellingFood on. Every other category keeps today's raid/dungeon gate, a
+    // battleground never allows anything, and mode Off allows nothing anywhere.
+    {
+        // Open world, levelling food on, below the cap: only food.
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, true));
+        // At the cap, or with the key off: not due.
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, true, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, false, false, false, true));
+        // Every other category keeps the raid/dungeon gate: never due in the open world.
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Flask, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Battle, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Guardian, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Weapon, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Scroll, false, false, false, false, true, true));
+        // Mode Off allows nothing, even the open-world food.
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Off, rc::Category::Food, true, false, false, false, true, true));
+        // The raid/dungeon gate is unchanged for every category.
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, true, false, false, false, false, false));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, true, false, false, false, false, false));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, true, false, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, true, false, false, false, false));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, false, false, true, true, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Free, rc::Category::Food, true, false, true, true, true, true));
+
+        // The food row of the table reaches the due list at its own level (the dumplings need 45), and it is the only
+        // category the open-world gate keeps for a levelling bot.
+        std::vector<rc::RowView> const index = TankRows();
+        std::vector<std::uint8_t> const openWorld = Due({}, false, 50, index);
+        CHECK(Has(openWorld, rc::Category::Food));
+        CHECK(rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Food, false, false, false, false, true, true));
+        CHECK(!rc::CategoryMapAllowed(rc::Mode::Items, rc::Category::Battle, false, false, false, false, true, true));
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
+    std::printf("RESULT: %s (%d checks)\n", g_fail == 0 ? "PASS" : "FAIL", g_checks);
     return g_fail == 0 ? 0 : 1;
 }

@@ -60,6 +60,7 @@ struct Config
     Mode mode = Mode::Off;
     bool dungeons = false;
     bool freeForOwned = false;
+    bool levellingFood = false;
 };
 Config config;
 
@@ -179,6 +180,7 @@ void LoadConfig()
         LogAt("server.loading", LOG_LEVEL_ERROR, "TortoiseBots.RaidConsumables = {} is not a mode (0 off, 1 items, 2 free); raid consumables stay off", mode);
     config.dungeons = sConfigMgr->GetBoolDefault("TortoiseBots.RaidConsumables.Dungeons", false);
     config.freeForOwned = sConfigMgr->GetBoolDefault("TortoiseBots.RaidConsumables.FreeForOwned", false);
+    config.levellingFood = sConfigMgr->GetBoolDefault("TortoiseBots.RaidConsumables.LevellingFood", true);
 }
 
 void BuildIndex()
@@ -314,12 +316,31 @@ ai::raidcons::Mode ModeFor(Player* bot)
     return ai::raidcons::EffectiveMode(config.mode, pool, owned, config.freeForOwned);
 }
 
-bool MapAllows(Player* bot)
+bool CategoryMapAllows(Player* bot, ai::raidcons::Category category)
 {
     Map* const map = bot ? bot->GetMap() : nullptr;
     if (!map)
         return false;
-    return ai::raidcons::MapAllowed(ModeFor(bot), map->IsRaid(), map->IsDungeon(), map->IsBattleground(), config.dungeons);
+    return ai::raidcons::CategoryMapAllowed(ModeFor(bot), category, map->IsRaid(), map->IsDungeon(),
+        map->IsBattleground(), config.dungeons, config.levellingFood, bot->GetLevel() < MaxLevelCompat());
+}
+
+bool MapAllows(Player* bot)
+{
+    // The feature runs here for at least one category: the food category in the open world when levelling food is on,
+    // else exactly the raid/dungeon gate. Per-category questions use CategoryMapAllows.
+    return CategoryMapAllows(bot, ai::raidcons::Category::Food);
+}
+
+bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)
+{
+    if (!bot || category != ai::raidcons::Category::Food)
+        return false;
+    Map* const map = bot->GetMap();
+    if (!map || map->IsRaid() || map->IsDungeon() || map->IsBattleground())
+        return false;
+    return ModeFor(bot) != ai::raidcons::Mode::Off && config.levellingFood &&
+        bot->GetLevel() < MaxLevelCompat();
 }
 
 bool GroupHasRealPlayer(Player* bot)
@@ -404,6 +425,8 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
     ai::raidcons::BagUse use;
     if (!Enabled() || !bot)
         return use;
+    if (!CategoryMapAllows(bot, category))
+        return use;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
         return use;
@@ -427,7 +450,7 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
 {
     if (!Enabled() || !bot)
         return false;
-    if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), MapAllows(bot), bot->IsAlive(), bot->IsInCombat()))
+    if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat()))
         return false;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -496,7 +519,7 @@ std::vector<std::string> MissingCategories(Player* bot)
     std::vector<std::string> missing;
     if (!Enabled() || !bot)
         return missing;
-    if (!MapAllows(bot) || !bot->IsAlive() || bot->IsInCombat())
+    if (!bot->IsAlive() || !bot->IsInCombat())
         return missing;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -509,7 +532,12 @@ std::vector<std::string> MissingCategories(Player* bot)
             heldAuras.push_back(row.aura);
 
     for (std::uint8_t id : ai::raidcons::DueCategories(role, heldAuras, TableWeaponEnchant(bot) != 0, bot->GetLevel(), indexViews.data(), indexViews.size()))
-        missing.push_back(ai::raidcons::CategoryWord(static_cast<Category>(id)));
+    {
+        Category const category = static_cast<Category>(id);
+        if (!CategoryMapAllows(bot, category))
+            continue;
+        missing.push_back(ai::raidcons::CategoryWord(category));
+    }
     return missing;
 }
 
