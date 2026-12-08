@@ -10,6 +10,7 @@
 #include "host/TbHostCapitalErrands.h"
 #include "host/TbHostTown.h"
 #include "host/travel/TbTravelCore.h"
+#include "host/TbQuestHelpers.h"
 
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelNode.h"
@@ -60,7 +61,9 @@ namespace
                 continue;
 
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-            if (!quest || !ai::QuestInBotScope(questId, quest->GetExpansion(), quest->GetLogTitle()))
+            // Giver and taker rows need the same spawned giver+ender gate pickup applies: a quest whose starter spawned
+            // but whose ender did not is no travel destination (the eligibility sets are cached, so this is build-time only).
+            if (!tbhost::quest::IsVanillaEligible(quest))
                 continue;
 
             out[sign * int32(entry)][questId] |= flag;

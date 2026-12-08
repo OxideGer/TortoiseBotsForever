@@ -1,8 +1,9 @@
 """Wiring pin for the quest scope rule (#1073).
 
 Pickup and travel must agree on which quests bots may work: Expansion 0, Expansion -2 minus the deny list, or a
-Forever custom re-ID (91xxx / 99xxx). The pickup gate calls the shared policy with the quest's title; both travel
-files call the same helper instead of comparing `GetExpansion() != 0` themselves.
+Forever custom re-ID (91xxx / 99xxx), and a quest needs both a spawned giver and a spawned ender. The pickup gate
+calls the shared policy with the quest's title; both travel files call the pickup eligibility (cached spawn sets,
+build time only) for their giver/taker rows instead of deciding by expansion themselves.
 
 Run: python3 -m unittest forever/tools/test_quest_scope_wiring.py
 """
@@ -11,15 +12,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
+TRAVEL_FILES = ("forever/src/host/TbTravelHelpers.cpp", "forever/src/host/travel/TbTravelCore.cpp")
+
 
 class QuestScopeWiring(unittest.TestCase):
     def test_travel_files_no_longer_compare_expansion_directly(self):
-        for rel in ("forever/src/host/TbTravelHelpers.cpp", "forever/src/host/travel/TbTravelCore.cpp"):
+        for rel in TRAVEL_FILES:
             text = (ROOT / rel).read_text()
             self.assertNotIn("GetExpansion() != 0", text, rel)
 
-    def test_travel_files_use_the_shared_scope_helper(self):
-        for rel in ("forever/src/host/TbTravelHelpers.cpp", "forever/src/host/travel/TbTravelCore.cpp"):
+    def test_travel_giver_rows_use_the_pickup_eligibility(self):
+        # One call per file, in the quest relation rows: a spawned starter with no spawned ender never becomes a
+        # travel destination, exactly as pickup refuses it.
+        for rel in TRAVEL_FILES:
+            text = (ROOT / rel).read_text()
+            self.assertEqual(text.count("if (!tbhost::quest::IsVanillaEligible(quest))"), 1, rel)
+            self.assertIn("#include \"host/TbQuestHelpers.h\"", text, rel)
+
+    def test_travel_objective_rows_use_the_shared_scope_helper(self):
+        for rel in TRAVEL_FILES:
             text = (ROOT / rel).read_text()
             self.assertIn("QuestInBotScope", text, rel)
 

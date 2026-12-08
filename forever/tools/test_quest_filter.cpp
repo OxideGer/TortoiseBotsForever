@@ -34,9 +34,15 @@ int main()
     assert(!ai::IsVanillaOrCustomQuest(97001u, -2, true, true, "Test Quest"));
     assert(!ai::IsVanillaOrCustomQuest(97002u, -2, true, true, "[TEST] Something"));
 
-    // "test" is denied as a whole word only: Testament and Contest are real titles, not test rows.
+    // "test" and "challenge" are denied as whole words only: Testament and Contest are real titles, not test rows,
+    // and "Challenger of the Gods" (93521) is a real Hyjal quest, not a junk "Challenge" row.
     assert(ai::IsVanillaOrCustomQuest(97003u, -2, true, true, "Contest of Champions"));
     assert(ai::IsVanillaOrCustomQuest(97004u, -2, true, true, "Testament of the Fallen"));
+    assert(ai::IsVanillaOrCustomQuest(93521u, -2, true, true, "Challenger of the Gods"));
+
+    // A spawned starter with no spawned ender is not a travel destination either: the giver rows of both travel
+    // builders call this same giver+ender gate as the pickup action, so travel cannot offer a refused quest.
+    assert(!ai::IsVanillaOrCustomQuest(94774u, -2, true, false, "Divine Grace"));
 
     // Vanilla Expansion == 0 with spawned giver and ender is accepted, even with a test-like title:
     // the deny list is Expansion -2 only.
@@ -52,6 +58,7 @@ int main()
     assert(ai::IsDeniedForeverQuest(1u, "[PH] Placeholder Name"));
     assert(ai::IsDeniedForeverQuest(1u, "Legacy Reward"));
     assert(ai::IsDeniedForeverQuest(1u, "The Challenge"));
+    assert(!ai::IsDeniedForeverQuest(93521u, "Challenger of the Gods"));
     assert(ai::IsDeniedForeverQuest(1u, "ZZOLD Old Quest"));
     assert(ai::IsDeniedForeverQuest(1u, "Unused Quest"));
     assert(ai::IsDeniedForeverQuest(1u, "Deprecated Quest"));
@@ -70,6 +77,8 @@ int main()
     assert(!ai::QuestInBotScope(96339u, -2, "Legacy Reward"));
     assert(!ai::QuestInBotScope(97001u, -2, "Test Quest"));
     assert(ai::QuestInBotScope(97003u, -2, "Contest of Champions"));
+    assert(ai::QuestInBotScope(93521u, -2, "Challenger of the Gods"));
+    assert(!ai::QuestInBotScope(93521u, -2, "Challenge"));
     assert(ai::QuestInBotScope(783u, 0, "A Threat Within"));
     assert(ai::QuestInBotScope(1000u, 0, "Test of Faith"));
     assert(!ai::QuestInBotScope(13504u, 3, "The Lady's Necklace"));

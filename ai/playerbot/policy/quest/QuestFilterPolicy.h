@@ -81,13 +81,16 @@ inline constexpr std::array<std::uint32_t, 0> kDeniedForeverQuestIds{};
 inline bool IsDeniedForeverQuest(std::uint32_t questId, std::string_view title)
 {
     static constexpr std::string_view kDenyWords[] = {
-        "bugged", "[ph]", "legacy reward", "challenge", "zzold", "unused", "deprecated", "[dnt]", "nyi" };
+        "bugged", "[ph]", "legacy reward", "zzold", "unused", "deprecated", "[dnt]", "nyi" };
     for (std::string_view word : kDenyWords)
         if (detail::ContainsAsciiCaseInsensitive(title, word))
             return true;
 
-    // "test" denies as a whole word only: "Test Quest" and "[TEST]" deny, "Testament" and "Contest" do not.
+    // "test" and "challenge" deny as whole words only: "Test Quest" and "The Challenge" deny, "Testament", "Contest"
+    // and the real Hyjal quest "Challenger of the Gods" (93521) do not.
     if (detail::ContainsAsciiWholeWordCaseInsensitive(title, "test"))
+        return true;
+    if (detail::ContainsAsciiWholeWordCaseInsensitive(title, "challenge"))
         return true;
 
     return std::find(kDeniedForeverQuestIds.begin(), kDeniedForeverQuestIds.end(), questId) != kDeniedForeverQuestIds.end();
