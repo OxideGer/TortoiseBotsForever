@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bits: 4194304 and 16777216 (8388608 is kPlanFlagCrewGuard; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 is kPlanFlagCrewGuard; the next free bit: 67108864 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -222,7 +222,7 @@ namespace ai
     // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
     // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later. A row with this
     // flag and no `item`, no unit entries or no data done condition (flag 8), and any other kind with it, is refused (BadParam).
-    constexpr std::uint32_t kPlanFlagCrewGuard = 8388608;
+    constexpr std::uint32_t kPlanFlagCrewGuard = 33554432;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;

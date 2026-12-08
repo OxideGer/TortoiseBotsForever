@@ -2274,7 +2274,7 @@ static int CrewFirstOrderTick(bool flag, const UnitFact& unit, int ticks, std::s
 
 static void TestHoldFightsAUnitOnTheCrewBeyondTheRadius()
 {
-    CHECK(ai::kPlanFlagCrewGuard == 8388608);
+    CHECK(ai::kPlanFlagCrewGuard == 33554432);
     // A unit 20 yd off (radius 14, so outside it) on the crew 12 yd off (8 yd from the unit): the crew-guard hold fights it within
     // a few ticks; the same unit on a hold without the flag waits for the 120 s sweep (#977), and a unit that is on nobody too.
     UnitFact const onCrew = OnTheCrew(20.0f, 12.0f, 8.0f);
