@@ -5097,17 +5097,29 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
             return true;
         }
         // A listed proximity mine (Gnomeregan's Dark Iron Land Mine, #1080):
-        // every role but a tank in combat next to a mine still arming steps
-        // out of its ring (it blows on the first player in range once armed).
-        // The ring is the mine's trigger range plus a margin, centre to centre
-        // in 3D.
+        // every role but a tank with more than the lead time of arming left
+        // steps out of its ring (the mine blows on the first player in range
+        // once armed, so the step has to be under way before then). The ring is
+        // the mine's trigger range plus both combat reaches plus a margin,
+        // centre to centre in 3D.
         if (ProximityMine const* mine = unit->IsCreature() ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr)
         {
-            bool const armed = !mine->armingAura || !unit->HasAura(mine->armingAura);
+            // The arming aura's remaining duration is the only clock the mine
+            // has: the tank has to start leaving before the aura ends, not
+            // after, or the core can fire the mine on it first.
+            bool armed = true;
+            std::int32_t armingLeftMs = 0;
+            if (mine->armingAura)
+                if (Aura* const arming = unit->GetAura(mine->armingAura))
+                {
+                    armed = false;
+                    armingLeftMs = arming->GetDuration();
+                }
             if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
-                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed))
+                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs))
                 continue;
-            AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+            AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(),
+                unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach());
             if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
                 continue;
             outRadius = circle.radius;
@@ -5259,10 +5271,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             if (mine.mapId != bot->GetMapId())
                 continue;
             std::list<Creature*> found;
-            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine));
+            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine, kWidestAoeStepYd));
             for (Creature* const unit : found)
                 if (unit && unit->IsInWorld() && sServerFacade.IsAlive(unit) && sServerFacade.IsHostileTo(unit, bot))
-                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()));
+                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(),
+                        unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach()));
         }
     }
     // Candidate point for a heading: `stepYd` from the bot, on the ground.

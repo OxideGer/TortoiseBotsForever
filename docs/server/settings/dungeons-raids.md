@@ -96,7 +96,7 @@ Two creatures carry a keep-out ring (a third, below, is a mine):
 - A bot held outside the creature for 3 seconds sets it aside for 30 seconds and fights something else.
 - An explicit attack order on that creature is never refused and never set aside.
 
-- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is kept out of by 12 yards: every bot but a tank in combat steps out of its ring (the tank too once the mine is armed, dragging its target along), no landing point of a step-out is inside another mine's ring, and the stand-pull leash never walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
+- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is given a keep-out ring of the core's 10-yard trigger plus both units' combat reaches plus 1.5 yards (roughly 13 to 14 yards for a player beside a mine), because the core's range check adds the two reaches. Every bot but a tank in combat steps out of its ring; the tank holds its pack until 1.5 seconds of arming remain, then steps out before the mine can fire, dragging its target along. No landing point of a step-out is inside another mine's ring, and the stand-pull leash never walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
 
 Off: bots treat the creatures like any other mob.
 

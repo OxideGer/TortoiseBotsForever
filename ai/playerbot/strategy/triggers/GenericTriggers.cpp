@@ -1732,16 +1732,24 @@ bool AoeThreatNearbyTrigger::IsActive()
         for (ObjectGuid const& guid : keepouts)
         {
             // A listed proximity mine (#1080): registered like a keep-out creature for every role that steps out of it (a tank
-            // too, once the mine is armed), so a chase or a follow does not walk the bot back into the ring it just left (the
-            // mine blows on the first player in range once armed).
+            // too, once the mine is armed or its arming aura has less than the lead time left), so a chase or a follow does not
+            // walk the bot back into the ring it just left (the mine blows on the first player in range once armed).
             Unit* const listed = ai->GetUnit(guid);
             if (ProximityMine const* mine = listed && listed->IsCreature() ? FindProximityMine(listed->GetMapId(), listed->GetEntry()) : nullptr)
             {
-                bool const armed = !mine->armingAura || !listed->HasAura(mine->armingAura);
+                bool armed = true;
+                std::int32_t armingLeftMs = 0;
+                if (mine->armingAura)
+                    if (Aura* const arming = listed->GetAura(mine->armingAura))
+                    {
+                        armed = false;
+                        armingLeftMs = arming->GetDuration();
+                    }
                 if (ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),
-                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed))
+                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs))
                 {
-                    Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine));
+                    Hazard hazard(guid, kCreatureAuraHazardSeconds,
+                        ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));
                     hazard.SetRefreshOnReAdd();
                     SET_AI_VALUE(Hazard, "add hazard", std::move(hazard));
                 }

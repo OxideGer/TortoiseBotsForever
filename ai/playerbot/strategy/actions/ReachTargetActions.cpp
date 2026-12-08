@@ -34,14 +34,15 @@ bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
         if (mine.mapId != bot->GetMapId())
             continue;
         float const dx = x - bot->GetPositionX(), dy = y - bot->GetPositionY();
-        float const scan = ai::ProximityMineRingYd(mine) + std::sqrt(dx * dx + dy * dy) + 1.0f;
+        float const scan = ai::ProximityMineScanYd(mine, std::sqrt(dx * dx + dy * dy));
         std::list<Creature*> found;
         bot->GetCreatureListWithEntryInGrid(found, mine.entry, scan);
         for (Creature* const unit : found)
         {
             if (!unit || !unit->IsInWorld() || !unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot))
                 continue;
-            if (ai::WalkEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()),
+            if (ai::WalkEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(),
+                    unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach()),
                     bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z))
                 return true;
         }
