@@ -156,7 +156,7 @@ class ProximityMineWiringTest(unittest.TestCase):
         mine = sensor.index("FindProximityMine(unit->GetMapId(), unit->GetEntry())")
         self.assertLess(mine, sensor.index("bool const selectable"))
         self.assertIn("ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),", sensor)
-        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat())", sensor)
+        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):

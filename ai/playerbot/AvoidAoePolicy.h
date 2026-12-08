@@ -344,15 +344,18 @@ namespace ai
     // Detonation 4043 and it kills itself. The 12-08 live run lost its healer
     // to one at the stand and the whole party after it. There is no spawn row
     // for it, so no plan row can route round it: the bots step out of its ring.
+    // A tank in combat holds its pack through the arming window and steps out
+    // once the mine is armed, dragging its target along (#1133).
     struct ProximityMine
     {
         std::uint32_t mapId;
         std::uint32_t entry;
         float triggerYd; // the range of its line-of-sight events (centre to centre)
+        std::uint32_t armingAura; // the aura it carries while arming (0: always armed)
     };
 
     constexpr ProximityMine kProximityMines[] = {
-        { 90, 8035, 10.0f }, // Gnomeregan, Dark Iron Land Mine
+        { 90, 8035, 10.0f, 11816 }, // Gnomeregan, Dark Iron Land Mine (arming aura 'Land Mine Arming')
     };
 
     // Extra yards past the trigger range the bots keep out, so a step-out that
@@ -376,12 +379,12 @@ namespace ai
         return ring < kMaxAoeAvoidRadiusYd ? ring : kMaxAoeAvoidRadiusYd;
     }
 
-    // Whether a mine counts for this bot: alive, hostile to it, and the bot is
-    // no tank in combat (the tank holds the pack that carries the mines and
-    // takes the blast; the others step out of the ring).
-    inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat)
+    // Whether a mine counts for this bot: alive, hostile to it, and not a tank in combat next to a mine still arming (the tank
+    // holds the pack that carries the mines through the arming window). An ARMED mine counts for the tank too (#1133: live
+    // Gnomeregan step 169 lost the tank to one): the step-out drags the target it holds along (StrafeToSafety's tank drag).
+    inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat, bool armed)
     {
-        return toggleOn && mineAlive && mineHostile && !(isTank && inCombat);
+        return toggleOn && mineAlive && mineHostile && (!(isTank && inCombat) || armed);
     }
 
     // How far from the bot a mine can still matter to a step-out: the widest landing the search tries
