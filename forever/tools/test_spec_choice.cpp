@@ -230,7 +230,7 @@ int main()
         // The engine-visible chain: protection stores the lasting tank role, then holy writes the healer role in the same settle.
         sp::RoleSpecOrder prot = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, -1, hy::RoleNone});
         CHECK(prot.roleSet && prot.role == hy::RoleTank && prot.lasting);
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, prot.specTab, prot.lasting, prot.role});
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, prot.specTab, prot.role, prot.role});
         CHECK(s.roleSet && s.role == hy::RoleHealer && s.lasting && s.specTab == 0);
         // The kit follows the tab and the new role: holy or retribution, never the protection kit the old role named.
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, s.specTab, s.role, 0, 5, 31) == 0);
