@@ -591,10 +591,24 @@ std::vector<std::string> MissingCategories(Player* bot)
     // the role, aura and row work, because the brain asks this for every bot every three seconds.
     if (!MapAllows(bot))
         return missing;
+    EnsureIndex();
+    // A world map can only want the levelling food, so answer it before the raid-wide work (the spec, every table aura and
+    // the main-hand enchant): a boss-with-Well-Fed or a bot below the first food row's level is never due (#1074).
+    Map* const map = bot->GetMap();
+    if (map && map->IsWorldMap())
+    {
+        if (!OpenWorldLevellingFood(bot, Category::Food) || WellFedXpActive(bot))
+            return missing;
+        std::uint8_t lowestFoodLevel = 0;
+        for (Row const& row : rows)
+            if (row.category == Category::Food && (lowestFoodLevel == 0 || row.minLevel < lowestFoodLevel))
+                lowestFoodLevel = row.minLevel;
+        if (lowestFoodLevel == 0 || bot->GetLevel() < lowestFoodLevel)
+            return missing;
+    }
     Role role = Role::Count;
     if (!RoleOf(bot, role))
         return missing;
-    EnsureIndex();
 
     std::vector<std::uint32_t> heldAuras;
     for (Row const& row : rows)
@@ -614,9 +628,6 @@ std::vector<std::string> MissingCategories(Player* bot)
             if (food == static_cast<std::uint8_t>(Category::Food) &&
                 std::find(due.begin(), due.end(), food) == due.end())
                 due.insert(std::lower_bound(due.begin(), due.end(), food), food);
-    // A Well Fed aura is already on, from this table or from other food: the open-world levelling food is not due (#1074).
-    if (OpenWorldLevellingFood(bot, Category::Food) && WellFedXpActive(bot))
-        due.erase(std::remove(due.begin(), due.end(), static_cast<std::uint8_t>(Category::Food)), due.end());
 
     for (std::uint8_t id : due)
     {

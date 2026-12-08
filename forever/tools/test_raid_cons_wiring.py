@@ -292,6 +292,11 @@ def check_well_fed_suppresses_outdoor_food(src):
     # Both the due list and both use paths refuse the open-world food while a Well Fed aura is on (#1074).
     for fn in ("std::vector<std::string> MissingCategories(Player* bot)", "std::vector<std::uint32_t> FoodBagItems(Player* bot)"):
         assert "WellFedXpActive(bot)" in func(host, fn), fn
+    # A world map answers the food question before the raid-wide work: nothing can be due below the first food row's level
+    # or while a Well Fed aura is already on (#1074).
+    missing = func(host, "std::vector<std::string> MissingCategories(Player* bot)")
+    assert "map->IsWorldMap()" in missing
+    assert "lowestFoodLevel" in missing
     policy = code_only(src[POLICY])
     assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
 
