@@ -1,5 +1,5 @@
 # plan_clearance pins for razorfen_kraul (forever/tools/plan_clearance.py load_pins): a recorded exception with a floor, never a blank cheque.
-# TBF #1045: leg 0 run steps 29-36 (the roogug stretch after the migration 2026_12_08_01). Every pin is a PATROLLER no row of this
+# TBF #1045: leg 0 run steps 24-36 (rows 24-28 unchanged: the corridor of the three Agam'ar packs; 29-36 the roogug stretch after the migration 2026_12_08_01). Every pin is a PATROLLER no row of this
 # stretch owns: the 4516 20087363 walks lane 800873630 (x 2172-2174, y 1500-1560, z 67-72) through rows 33-36 and is pulled by leg 1
 # pull group 39 much later. Owning it here would put a unit row on a spot it only passes at times; the pull would then wait for a unit
 # that is elsewhere on its lane. It is one body: if it walks into a fight it is killed with the pack. The 4442 on lane 800873770 (owner
@@ -13,3 +13,11 @@ leg	seq	kind	id	floor_yd	class	reason
 0	36	lane	800873630	3.0	patroller	the walk to the last 4442 pull crosses lane 800873630 (the lane runs along the way in); no other way along this ledge
 1	0	lane	800873630	0.0	patroller	the hop from leg 0's last row to leg 1's first crosses lane 800873630 (4516 20087363, one body)
 1	0	lane	800873770	5.5	patroller	the same hop passes the 4442 20087377 on lane 800873770 (owner leg 2 seq 16, one body)
+0	24	lane	800873920	5.5	patroller	the last approach move (the walk into pull group 17) passes lane 800873920, the 4514 20087392 of the Agam'ar camp at x 2150 that walks the whole corridor of rows 25-27; no stand is possible, the lane covers the corridor
+0	25	lane	800873920	0.0	patroller	the walk into pull group 17 follows lane 800873920 (the corridor is the lane); one 4514 body
+0	25	join	800873920	0.0	patroller	4514 20087392 walks lane 800873920 through pull group 17; its spawn is the camp 87 yd east (a unit row is valid only within 15 yd of a spawn), so no row of this stretch can own it; one extra body
+0	26	lane	800873920	0.0	patroller	the walk into pull group 18 follows lane 800873920; one 4514 body
+0	26	join	800873920	4.7	patroller	4514 20087392 walks lane 800873920 4.8 yd from pull group 18; one extra body, left to the camp's own pull
+0	27	lane	800873920	0.0	patroller	the walk into pull group 19 follows lane 800873920; one 4514 body
+0	27	join	800873920	4.5	patroller	4514 20087392 walks lane 800873920 4.6 yd from pull group 19; one extra body, left to the camp's own pull
+0	28	lane	800873920	4.5	patroller	the climb from pull group 19 to the group 20 approach starts on lane 800873920; one 4514 body

@@ -22,7 +22,7 @@ import test_plan_rows_forever as T  # noqa: E402
 ROOT = os.path.dirname(HERE)
 MIGRATION = os.path.join(ROOT, 'sql', 'world', '2026_12_08_01_tortoisebots_plan_razorfen_kraul_roogug_joiners.sql')
 PINS = os.path.join(ROOT, 'data', 'plans', 'pins-razorfen_kraul.tsv')
-FIRST = 25          # the migration replaces leg 0 from this seq on
+FIRST = 28          # the migration replaces leg 0 from this seq on
 SCOPE = PC.scope_rows((0, 24, 36))
 OLD_SCOPE = PC.scope_rows((0, 24, 41))
 
@@ -58,9 +58,6 @@ class RoogugJoiners(unittest.TestCase):
         errors, _ = PC.clearance(steps, base['ai_dungeon_step_unit'][1], 47, scope=OLD_SCOPE)
         joins = [e for e in errors if 'joins the fight' in e and 'lane' not in e]
         self.assertGreaterEqual(len(joins), 7, errors)
-        # rows 25-27: the 4514 patroller of lane 800873920 walks the whole corridor and no row owned it
-        lane = [e for e in errors if 'lane 800873920' in e and ('seq 25 ' in e or 'seq 26 ' in e or 'seq 27 ' in e)]
-        self.assertGreaterEqual(len(lane), 3, errors)
 
     def test_each_cluster_is_one_pull_that_owns_its_units(self):
         steps, units = merged()
@@ -68,8 +65,8 @@ class RoogugJoiners(unittest.TestCase):
         for u in units:
             own.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
         pulls = [(k, r) for k, r in sorted(steps.items()) if k[0] == 0 and k[1] >= FIRST and r['kind'] == 'pull']
-        self.assertEqual([k[1] for k, _ in pulls], [25, 26, 27, 29, 30, 32, 33, 34, 35, 36])
-        expect = {25: [4512, 4514], 26: [4514], 27: [4511], 29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440, 4525], 33: [4623, 4623],
+        self.assertEqual([k[1] for k, _ in pulls], [29, 30, 32, 33, 34, 35, 36])
+        expect = {29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440, 4525], 33: [4623, 4623],
                   34: [4442, 4523, 4523], 35: [4442, 4442, 4515], 36: [4442]}
         for (leg, seq), row in pulls:
             got = sorted(int(u['entry']) for u in own[(leg, seq)])
@@ -88,14 +85,10 @@ class RoogugJoiners(unittest.TestCase):
         import plan_rows_forever as P
         steps, units = merged()
         spawns, _ = P.read_spawns(47)
-        _, paths = P.read_spawns(47)
         for u in units:
             if int(u['leg']) != 0 or int(u['seq']) < FIRST:
                 continue
             on = [s for s in spawns if s['entry'] == int(u['entry']) and math.hypot(s['x'] - float(u['x']), s['y'] - float(u['y'])) < 0.6]
-            # a patroller's row stands on a vertex of its own lane (the walker is matched by its lane)
-            on += [s for s in spawns if s['entry'] == int(u['entry']) and s['path'] and
-                   any(math.hypot(v[0] - float(u['x']), v[1] - float(u['y'])) < 0.6 for v in paths[s['path']])]
             self.assertTrue(on, f"unit {u['entry']} at {u['x']} {u['y']} (seq {u['seq']}) stands on no spawn")
 
 
