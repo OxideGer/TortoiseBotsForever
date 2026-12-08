@@ -214,6 +214,16 @@ inline GroundStep FloorFor(float landZ, Floors const& f, float jumpHeightLimit)
     bool const mapUsable = f.mapFloorFound && f.mapFloorNav;
     if (!f.probeFound && f.mapFloorFound && !f.mapFloorNav && landZ - f.mapFloorZ > kGroundAboveYd)
     {
+        // No navmesh at the map floor, but liquid between the feet and it: never the bed under the water. Magma and slime
+        // refuse; water is fallen into (below its surface, no fall damage).
+        if (f.liquidFound && f.liquidLevel < landZ && f.liquidLevel > f.mapFloorZ)
+        {
+            if (f.liquidDamaging) { out.why = Ground::Hazard; return out; }
+            out.why = Ground::Drop;
+            out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;
+            out.intoWater = true;
+            return out;
+        }
         out.why = Ground::NoSupport;
         return out;
     }
