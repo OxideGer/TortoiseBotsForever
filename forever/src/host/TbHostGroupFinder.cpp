@@ -334,9 +334,9 @@ bool TryForm(Player* searcher)
         facts.push_back(lfg::BotFacts(bot, teamId, false, false));
     }
 
-    // This path fills five-player dungeons only (DungeonForLevel), so the activity's band floor is the lowest mob level;
-    // a raid would pass 0. #1079: a bot more than 12 levels above it would deny the party its kill XP.
-    std::uint32_t const xpMobLevel = activity->kind == ActivityKind::Dungeon ? activity->minLevel : 0;
+    // The listing below carries every five-player dungeon whose band holds the searcher, so the crew must fit the lowest
+    // of their floors: a bot more than 12 levels above any advertised dungeon would deny that party its kill XP.
+    std::uint32_t const xpMobLevel = LowestInBandDungeonFloor(searcher->GetLevel());
     std::vector<ObjectGuid> picked;
     std::vector<std::uint8_t> pickedRoles;
     for (std::uint8_t role : kCrewRoles)

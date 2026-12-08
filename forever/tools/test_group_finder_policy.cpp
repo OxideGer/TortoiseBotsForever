@@ -23,6 +23,12 @@ int main()
     CHECK(gf::LowestDungeonFloor(999999) == 0);
     CHECK(gf::LowestDungeon(48) != nullptr);
     CHECK(std::string(gf::LowestDungeon(48)->name) == "Blackfathom Deeps");
+    // A bot-led listing carries every five-player dungeon in the searcher's band, so the crew fits the lowest floor there:
+    // level 26 also holds The Deadmines (17) and Blackfathom Deeps (20) next to Scarlet Monastery (26); level 60's lowest
+    // is Blackrock Spire (50).
+    CHECK(gf::LowestInBandDungeonFloor(26) == 17);
+    CHECK(gf::LowestInBandDungeonFloor(60) == 50);
+    CHECK(gf::LowestInBandDungeonFloor(1) == 0);
 
     // ---- the activity table reads both forms the client sends ----
     CHECK(gf::FindActivity(796) != nullptr);

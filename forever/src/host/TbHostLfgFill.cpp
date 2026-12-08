@@ -300,8 +300,13 @@ void DropLostClaims(Entry& entry, Player* player)
 // the carry-XP block does not apply. Only an entry that resolves to neither falls back to the player's own level.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
-    if (groupfinder::Activity const* activity = groupfinder::FindActivity(entry.dungeon))
-        return activity->kind == groupfinder::ActivityKind::Dungeon ? activity->minLevel : 0;
+    // Resolve each source in its own store: the two id spaces are unrelated.
+    if (entry.listing)
+    {
+        if (groupfinder::Activity const* activity = groupfinder::FindActivity(entry.dungeon))
+            return activity->kind == groupfinder::ActivityKind::Dungeon ? activity->minLevel : 0;
+        return 0;
+    }
     if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
         return groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID));
     return player ? player->GetLevel() : 0;

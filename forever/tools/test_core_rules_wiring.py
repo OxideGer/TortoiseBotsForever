@@ -14,6 +14,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PURE = ROOT / "forever/src/host/TbCoreRulesPure.h"
+GF_PURE = ROOT / "forever/src/host/TbGroupFinderPure.h"
 SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
 HOOKS = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
 FILL = ROOT / "forever/src/host/TbHostLfgFill.cpp"
@@ -64,7 +65,8 @@ class Wiring(unittest.TestCase):
         fill = strip_comments(read(FILL))
         call = hooks.index("PickCandidate(facts, role, searcher->GetLevel()")
         self.assertIn("xpMobLevel", hooks[call:hooks.index(";", call)])
-        self.assertIn("activity->minLevel", hooks[call - 400:call])
+        self.assertIn("LowestInBandDungeonFloor", hooks[call - 400:call])
+        self.assertIn("inline std::uint32_t LowestInBandDungeonFloor", read(GF_PURE))
         call = fill.index("PickCandidate(facts, need, player->GetLevel()")
         self.assertIn("XpMobLevel(entry, player)", fill[call:fill.index(";", call)])
         helper = fill.index("std::uint32_t XpMobLevel(Entry const& entry")

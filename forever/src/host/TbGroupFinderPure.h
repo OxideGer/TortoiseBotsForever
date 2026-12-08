@@ -125,6 +125,19 @@ inline std::uint32_t LowestDungeonFloor(std::uint32_t mapId)
     return lowest ? lowest->minLevel : 0;
 }
 
+// The lowest floor among the five-player dungeons whose band holds `level`. A bot-led listing carries every such dungeon,
+// so its crew must fit the lowest of their floors (#1079: a bot above one dungeon's line would deny that party its kill
+// XP). 0 = no five-player dungeon holds the level.
+inline std::uint32_t LowestInBandDungeonFloor(std::uint32_t level)
+{
+    std::uint32_t floor = 0;
+    for (Activity const& activity : kActivities)
+        if (activity.kind == ActivityKind::Dungeon && activity.size == 5 && LevelInBand(activity, level) &&
+            (floor == 0 || activity.minLevel < floor))
+            floor = activity.minLevel;
+    return floor;
+}
+
 // The five-player dungeon a player of that level may be listed for: the highest band that holds the level, then the
 // lowest activity id so two calls always agree. Raids are not filled or listed by bots: a party holds five.
 inline Activity const* DungeonForLevel(std::uint32_t level)
