@@ -34553,7 +34553,13 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
         r.wipeReturnStandRow = false;
     }
     else if (r.state != State::Done && (PartyAllDead(raw) || WipePartyCollapsed(raw)))
+    {
         r.wipeReturnOwed = true;
+        // #1104: a full wipe's return is never the stand-row near wipe's. The survivors can die after its regroup
+        // started (and the regroup's own baseline then does not restart it), so the latch takes the return over here:
+        // its refusal pauses instead of walking a party revived at the entrance back toward the pack that wiped it.
+        r.wipeReturnStandRow = false;
+    }
     if (r.state != State::Done)
     {
         CountFullWipe(r, raw);
@@ -35916,11 +35922,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (f.dead > 0 || !f.leadAlive)
             {
                 r.wipeUpMs = 0;
-                if (WipeGhostReturn(r, f))
+                // #1104: a stand-row near wipe is no full wipe's here either: one released member's own run back never
+                // holds the bodies lying beside the party (a stuck ghost would keep them down for its whole bound). Its
+                // ghost is a fallen member like any other and the regroup below raises the rest.
+                if (wipeReturnReleases && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
-                    // A stand-row return holds for the party's resurrector here instead (the regroup's hold below).
-                    if (wipeReturnReleases && f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
+                    if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
                     {
                         r.reviveSent = true;
                         order = "revive party";

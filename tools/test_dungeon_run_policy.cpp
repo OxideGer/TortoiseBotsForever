@@ -13955,6 +13955,56 @@ static void TestStandPullArmedReturnRefusedWalksBack_1104()
     CHECK(split.note.find("wipe return refused: the teleport to the point of step 2 is not taken") == 0);
 }
 
+// T9: the survivors of a stand-row near wipe die before the regroup's first tick. The full wipe's latch takes the return
+// over (the regroup's own baseline was read on this tick, so it does not restart), and the party revived at the entrance
+// is never walked back toward the pack: a refused return pauses with the reason. Fails before the fix: the stand latch
+// survived the full wipe, so the refusal fell to the walk back.
+static void TestStandPullWipePromotedToFullWipe_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts all = Party(105.0f);
+    all.dead = 5;
+    all.alive = 0;
+    all.leadAlive = false;
+    all.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    CHECK(Tick(r, all) == "revive party");
+    CHECK(!r.wipeReturnStandRow); // the full wipe's return
+    CHECK(r.regroup);             // the regroup goes on (its baseline was read on this tick)
+    // Up and gathered at the entrance, the return refused: the pause stands, no walk back to the stand.
+    Facts back = StandRow1104Up(0.0f);
+    r.strandStep = r.step;
+    CHECK(Tick(r, back).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(!r.walkBack);
+    CHECK(r.note.find("wipe return refused: the step was already teleported to") == 0);
+}
+
+// T10: a stand-row near wipe with one released ghost and two bodies beside the party, and nobody alive who can raise
+// them: the revive goes out at once, the bodies are not held for the ghost's own run back. Fails before the fix: the
+// stand row kept the full wipe's ghost wait, so the regroup waited up to five minutes for the ghost first.
+static void TestStandPullWipeGhostDoesNotHoldTheBodies_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghosts = Party(105.0f);
+    ghosts.dead = 3;
+    ghosts.alive = 2;
+    ghosts.deadNames = {"Ann", "Bo", "Cy"};
+    ghosts.ghosts = 1;
+    ghosts.ghostNames = {"Ann"};
+    CHECK(Tick(r, ghosts) == "revive party");
+    CHECK(r.note.find("still a ghost") == std::string::npos);
+    CHECK(r.note.find("running back as ghosts") == std::string::npos);
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64081,6 +64131,8 @@ int main()
     TestStandPullWipeLoopStillPauses_1104();
     TestStandPullWipeHoldsForThePartysResurrector_1104();
     TestStandPullArmedReturnRefusedWalksBack_1104();
+    TestStandPullWipePromotedToFullWipe_1104();
+    TestStandPullWipeGhostDoesNotHoldTheBodies_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
