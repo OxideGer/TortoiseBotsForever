@@ -18,6 +18,7 @@
 #include "../../runtime/DecisionCaptureLimits.h"
 #include "../../runtime/GossipOrderPolicy.h"
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <zlib.h>
@@ -987,7 +988,6 @@ bool PlayerbotAIConfig::Initialize()
     altBotsLogoutWithOwner = config.GetBoolDefault("AiPlayerbot.AltBotsLogoutWithOwner", false);
     bombRunoutDistance = config.GetFloatDefault("AiPlayerbot.BombRunoutDistance", 30.0f);
     hazardEvasionDistance = config.GetFloatDefault("AiPlayerbot.HazardEvasionDistance", 12.0f);
-    enableCustomRaidTactics = config.GetBoolDefault("AiPlayerbot.EnableCustomRaidTactics", true);
     summonAtInnkeepersEnabled = config.GetBoolDefault("AiPlayerbot.SummonAtInnkeepersEnabled", true);
     randomBotMaxLevel = config.GetIntDefault("AiPlayerbot.RandomBotMaxLevel", 60);
     randomBotLoginAtStartup = config.GetBoolDefault("AiPlayerbot.RandomBotLoginAtStartup", true);
@@ -1019,15 +1019,21 @@ bool PlayerbotAIConfig::Initialize()
     randomBotNamesFile = config.GetStringDefault("AiPlayerbot.RandomBotNamesFile", "");
     allowIsolatedCustomStartingZones = config.GetBoolDefault("AiPlayerbot.AllowIsolatedCustomStartingZones", false);
     isolatedStartZones.clear();
-    for (std::string const& id : split(config.GetStringDefault("AiPlayerbot.IsolatedStartZones", ""), ','))
+    for (std::string const& token : split(config.GetStringDefault("AiPlayerbot.IsolatedStartZones", ""), ','))
     {
-        if (id.empty())
+        size_t const first = token.find_first_not_of(" \t");
+        if (first == std::string::npos)
             continue;
-        uint32 const zoneId = atoi(id.c_str());
-        if (zoneId == 0)
-            sLog.outError("AiPlayerbot.IsolatedStartZones entry '%s' is not a zone id; ignored", id.c_str());
-        else
-            isolatedStartZones.insert(zoneId);
+        size_t const last = token.find_last_not_of(" \t");
+        std::string const text = token.substr(first, last - first + 1);
+        char* end = nullptr;
+        unsigned long long const value = std::strtoull(text.c_str(), &end, 10);
+        if (!end || *end != '\0' || text[0] == '-' || value == 0 || value > 0xFFFFFFFFull)
+        {
+            sLog.outError("AiPlayerbot.IsolatedStartZones entry '%s' is not a zone id; ignored", token.c_str());
+            continue;
+        }
+        isolatedStartZones.insert(static_cast<uint32>(value));
     }
     relocateHopelessDeaths = config.GetBoolDefault("AiPlayerbot.RelocateHopelessDeaths", true);
     deathReleasePauseMinSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMinSec", 3)));

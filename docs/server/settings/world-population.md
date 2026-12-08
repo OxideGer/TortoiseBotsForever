@@ -582,4 +582,4 @@ The generated [key census](../config-keys.md) lists every advertised key and whe
 | `AiPlayerbot.CampGreetChancePct` | See `CampEnabled`. |
 | `AiPlayerbot.CampGreetCooldownSec` | See `CampEnabled`. |
 | `AiPlayerbot.AllowIsolatedCustomStartingZones` | Lets bots use the zones listed in `IsolatedStartZones`. The default list is empty, so it changes nothing here. |
-| `AiPlayerbot.IsolatedStartZones` | Comma-separated zone or area ids bots treat as isolated starting zones: they do not start there and do not travel there unless `AllowIsolatedCustomStartingZones` is on. Empty by default. |
+| `AiPlayerbot.IsolatedStartZones` | Comma-separated zone or area ids treated as isolated starting zones: the pool scatter, the death-relocation rule and travel destination selection skip them unless `AllowIsolatedCustomStartingZones` is on. Character creation itself still uses the race's core start position. Empty by default. |
