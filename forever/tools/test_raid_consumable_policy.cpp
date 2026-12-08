@@ -516,12 +516,27 @@ int main()
             return false;
         };
         CHECK(sizeof(rc::kWellFedXpAuras) / sizeof(rc::kWellFedXpAuras[0]) == 13);
+        CHECK(rc::kWellFedXpBoostAura == 1243969);
         CHECK(has(1248406));   // food outside the raid table
         CHECK(has(1248422));   // the melee food row's aura
         CHECK(has(1248421));   // the ranged row's
         CHECK(has(1249520));   // the caster row's
         CHECK(has(1319310));
         CHECK(!has(0));
+    }
+
+    // The outdoor levelling food is due on the core's XP boost, not on a stat aura the bot already carries (#1074): the
+    // host forces the due answer, and the row still comes from the index at the bot's level.
+    {
+        std::vector<rc::RowView> const index = { Row(rc::Role::Melee, rc::Category::Food, 20452, 1248401, kFoodAura, 45) };
+        rc::MainHand const noWeapon;
+        CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, { kFoodAura }, false, noWeapon,
+            index.data(), index.size()) == nullptr);
+        rc::RowView const* forced = rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 50, { kFoodAura }, false,
+            noWeapon, index.data(), index.size(), true);
+        CHECK(forced && forced->item == 20452);
+        CHECK(rc::DueFreeCastRow(rc::Role::Melee, rc::Category::Food, 44, { kFoodAura }, false, noWeapon,
+            index.data(), index.size(), true) == nullptr);
     }
 
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

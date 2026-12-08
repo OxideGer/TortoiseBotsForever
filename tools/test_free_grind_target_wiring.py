@@ -108,6 +108,14 @@ class GrindDenyWiringTest(unittest.TestCase):
     def test_the_free_pick_sets_the_fact_from_the_entry(self):
         self.assertIn("facts.deniedPrey = ai::GrindPreyDenied(creature->GetEntry());", GRIND)
 
+    def test_every_automatic_pick_refuses_the_list(self):
+        # The deny list is not a free-bot rule: a player-led bot's own grind pick must skip these spawns too, in the normal
+        # scan and in the idle fallback (self-defence and explicit orders are other actions).
+        self.assertEqual(GRIND.count("ai::GrindPreyDenied(unit->GetEntry())"), 2)
+        for fn in (body(GRIND, "Unit* GrindTargetValue::FindTargetForGrinding(", "\n}\n"),
+                   body(GRIND, "Unit* GrindTargetValue::FindIdleFallbackTarget(", "\n}\n")):
+            self.assertIn("ai::GrindPreyDenied(unit->GetEntry())", fn)
+
 
 if __name__ == "__main__":
     unittest.main()

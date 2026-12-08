@@ -295,20 +295,25 @@ def check_owned_items_only(src):
 
 def check_well_fed_suppresses_outdoor_food(src):
     host = code_only(src[HOST])
-    body = func(host, "bool WellFedXpActive(Player* bot)")
-    assert "ai::raidcons::kWellFedXpAuras" in body
-    assert "bot->HasAura(aura)" in body
-    # Both the due list and both use paths refuse the open-world food while a Well Fed aura is on (#1074).
-    for fn in ("std::vector<std::string> MissingCategories(Player* bot)", "std::vector<std::uint32_t> FoodBagItems(Player* bot)"):
-        assert "WellFedXpActive(bot)" in func(host, fn), fn
-    # A world map answers the food question before the raid-wide work: nothing can be due below the first food row's level
-    # or while a Well Fed aura is already on (#1074).
-    missing = func(host, "std::vector<std::string> MissingCategories(Player* bot)")
-    assert "map->IsWorldMap()" in missing
-    assert "lowestFoodLevel" in missing
+    body = func(host, "bool WellFedXpBoostActive(Player* bot)")
+    assert "ai::raidcons::kWellFedXpBoostAura" in body
+    assert "bot->HasAura(" in body
     # The core only grants the +5% kill XP when its own player condition holds: no meal for a boost it will not give.
     assert "ConditionMgr::IsPlayerMeetingCondition(bot, 142418)" in func(host, "bool WellFedXpGranted(Player* bot)")
+    # A world map answers the food question before the raid-wide work, on that boost and never on a stat aura the bot
+    # already carries (#1074).
+    missing = func(host, "std::vector<std::string> MissingCategories(Player* bot)")
+    assert "map->IsWorldMap()" in missing
+    assert "WellFedXpGranted(bot)" in missing
+    assert "WellFedXpBoostActive(bot)" in missing
+    assert "missing.push_back(ai::raidcons::CategoryWord(Category::Food));" in missing
+    # Both use paths re-check the same rule, and the free cast skips the stat-aura due test for the outdoor food.
+    for fn in ("std::vector<std::uint32_t> FoodBagItems(Player* bot)", "bool ApplyFree(Player* bot, ai::raidcons::Category category)"):
+        assert "WellFedXpGranted(bot)" in func(host, fn), fn
+    apply = func(host, "bool ApplyFree(Player* bot, ai::raidcons::Category category)")
+    assert "indexViews.data(), indexViews.size(), openWorldFood)" in apply
     policy = code_only(src[POLICY])
+    assert "inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;" in policy
     assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
 
 

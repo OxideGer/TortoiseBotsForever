@@ -419,13 +419,14 @@ inline bool FreeCastStateOk(Mode mode, bool mapAllowed, bool alive, bool inComba
 inline constexpr std::uint32_t kRefusedUseRetryMs = 30000;
 inline constexpr char const* kRefusedUseRetryKey = "raid consumable retry cd ";
 
-// Forever's Well Fed XP-boost auras (2026_11_05_05, made mutually exclusive by 2026_11_13_81). The table carries three of
-// them, but a bot can wear one from food eaten elsewhere (the auto-food upkeep), and eating another would spend a ration to
-// replace a boost that is already on: the open-world levelling food is not due while any of these is held (#1074).
+// Forever's Well Fed food auras (2026_11_05_05, made mutually exclusive by 2026_11_13_81): the stat buffs food leaves, three
+// of them the table's own rows. The +5% kill XP is a separate aura (kWellFedXpBoostAura) the core's script adds with them
+// while its own player condition holds; the open-world levelling food is due on that boost, never on a stat aura (#1074).
 inline constexpr std::uint32_t kWellFedXpAuras[] = {
     1248406, 1248420, 1248421, 1248422, 1248688, 1249519, 1249520,
     1249521, 1249523, 1249907, 1249926, 1249927, 1319310,
 };
+inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;
 
 // The named retry cooldown of one refused use: ready on the first attempt, then held until the wait has passed. Pure, so
 // the action's gate is tested without a core.
@@ -440,13 +441,15 @@ struct RefusedUseRetry
 // The row a free cast (mode 2) may use: the first row of the bot's own role and the category asked for, at or below its
 // level, taken from the checked index only — never the generated table, whose dropped rows are not in it. A category that is
 // not due is refused (DueCategories): a held flask keeps a battle elixir away and a held elixir keeps the flask away, so a
-// free cast can never wipe the other slot. A weapon row must also go on the main hand's weapon family (WeaponRowFits); with
-// no weapon there, or none of the family, there is no row. nullptr when the index has no such row.
+// free cast can never wipe the other slot. `forceDue` skips that test for the open-world levelling food, which is due on the
+// core's XP boost rather than on a stat aura the bot already carries (#1074); the host checks the boost itself. A weapon row
+// must also go on the main hand's weapon family (WeaponRowFits); with no weapon there, or none of the family, there is no
+// row. nullptr when the index has no such row.
 inline RowView const* DueFreeCastRow(Role role, Category category, std::uint32_t level,
     std::vector<std::uint32_t> const& heldAuras, bool tableWeaponEnchant, MainHand const& mainHand,
-    RowView const* rows, std::size_t count)
+    RowView const* rows, std::size_t count, bool forceDue = false)
 {
-    bool due = false;
+    bool due = forceDue;
     for (std::uint8_t id : DueCategories(role, heldAuras, tableWeaponEnchant, level, rows, count))
         if (id == static_cast<std::uint8_t>(category))
         {

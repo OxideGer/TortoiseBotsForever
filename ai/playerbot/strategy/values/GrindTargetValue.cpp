@@ -402,6 +402,14 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
             continue;
         }
 
+        // The Forever deny list is not a free-bot rule (#1074): no bot STARTS a fight with these spawns on its own, whatever its
+        // master. Self-defence is the attackers loop above, and an explicit attack order is another action.
+        if (ai::GrindPreyDenied(unit->GetEntry()))
+        {
+            logGrind(unit, "ignored (dangerous prey).");
+            continue;
+        }
+
         // W1 (review): a free bot starts only the fights the world allows it to start - an ordinary hostile or neutral NPC, not a
         // player, a player-controlled unit, a quest giver, vendor, trainer, flight master, innkeeper, guard or civilian, not a kill
         // that lowers a standing, not a friendly unit and not a mob another player tapped. Self-defence is the attackers loop above,
@@ -749,6 +757,10 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
             continue;
 
         if (!AttackersValue::IsValid(unit, bot, nullptr, false, false))
+            continue;
+
+        // The deny list is not a free-bot rule here either (#1074): the wider fallback scan is still a fight the bot starts.
+        if (ai::GrindPreyDenied(unit->GetEntry()))
             continue;
 
         // W1 (review): the same rule as the normal pick - the fallback is another way to START a fight - and the same gate (ForeverCore
