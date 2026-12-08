@@ -5247,17 +5247,20 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
     std::vector<AoeHazardCircle> dynObjHazards;
     CollectDamagingDynObjHazards(ai, bot, dynObjHazards);
     damagingHazards.insert(damagingHazards.end(), dynObjHazards.begin(), dynObjHazards.end());
-    // Every live proximity mine in the trigger list (#1080): a landing inside a mine's ring is no safer than the
-    // one being left (the Agents drop one every 20-24 s, three or four stand round the tank).
+    // Every live proximity mine round the bot (#1080): a landing inside a mine's ring is no safer than the one being left (the
+    // Agents drop one every 20-24 s, three or four stand round the tank). A scan of its own: the cached 15 yd trigger list
+    // does not reach the widest landing (20 yd) plus a ring (Codex review of #1083).
     if (sPlayerbotAIConfig.avoidCreatureAuras)
     {
-        for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "possible triggers"))
+        for (ProximityMine const& mine : kProximityMines)
         {
-            Unit* unit = ai->GetUnit(guid);
-            ProximityMine const* mine = unit && unit->IsCreature() && sServerFacade.IsAlive(unit)
-                ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr;
-            if (mine)
-                damagingHazards.push_back(ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()));
+            if (mine.mapId != bot->GetMapId())
+                continue;
+            std::list<Creature*> found;
+            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine));
+            for (Creature* const unit : found)
+                if (unit && unit->IsInWorld() && sServerFacade.IsAlive(unit) && sServerFacade.IsHostileTo(unit, bot))
+                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()));
         }
     }
     // Candidate point for a heading: `stepYd` from the bot, on the ground.

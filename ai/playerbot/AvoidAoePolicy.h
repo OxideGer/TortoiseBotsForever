@@ -384,6 +384,38 @@ namespace ai
         return toggleOn && mineAlive && mineHostile && !(isTank && inCombat);
     }
 
+    // How far from the bot a mine can still matter to a step-out: the widest landing the search tries
+    // (kAoeFallbackWideStepYd) plus the mine's ring. The cached 15 yd trigger list does not reach that far, so a landing
+    // is judged against a scan of this radius (Codex review of #1083: a mine 18 yd off, absent from the list, with a
+    // candidate 14 yd that way landing 4 yd from it).
+    inline float ProximityMineScanYd(ProximityMine const& mine)
+    {
+        return kAoeFallbackWideStepYd + ProximityMineRingYd(mine) + 1.0f;
+    }
+
+    // Whether a straight walk from A to B goes into the hazard's ring: it ends inside it, or it starts outside and passes
+    // within the radius on the way (the closest point of the segment, centre to centre in 3D). A walk that starts inside
+    // and ends outside is a way out and is not refused. A mine armed on the route blows on the first player in range, so
+    // an endpoint check alone (Codex review of #1083) would let a leash walk cross it.
+    inline bool WalkEntersAoeHazard(const AoeHazardCircle& hazard, float ax, float ay, float az, float bx, float by, float bz)
+    {
+        if (hazard.radius <= 0.0f)
+            return false;
+        if (InsideAoeHazard(hazard, bx, by, bz))
+            return true;
+        if (InsideAoeHazard(hazard, ax, ay, az))
+            return false;
+        float const dx = bx - ax, dy = by - ay, dz = bz - az;
+        float const len2 = dx * dx + dy * dy + dz * dz;
+        float t = 0.0f;
+        if (len2 > 0.0f)
+        {
+            t = ((hazard.x - ax) * dx + (hazard.y - ay) * dy + (hazard.z - az) * dz) / len2;
+            t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        }
+        return InsideAoeHazard(hazard, ax + dx * t, ay + dy * t, az + dz * t);
+    }
+
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
     // measure and the core's for the mine's events), so a landing of a step-out (from
     // this mine or another hazard) never lands in another mine's ring.

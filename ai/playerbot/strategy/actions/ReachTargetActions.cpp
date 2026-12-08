@@ -20,11 +20,12 @@ bool StandPullPointSees(Player* bot, Unit* target, float x, float y, float z)
         target->GetPositionZ() + h);
 }
 
-// #1080: whether a point the leash would send a member to lies in the ring of a live hostile proximity mine (Gnomeregan's Dark
-// Iron Land Mine, AvoidAoePolicy.h). The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out
-// moves the members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up).
-// One scan of the mine's entry around the member, only when the map lists a mine and only for a walk the leash is about to make.
-bool StandPullPointInMineRing(Player* bot, float x, float y, float z)
+// #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
+// Dark Iron Land Mine, AvoidAoePolicy.h): it ends in one, or it starts outside and crosses one on its straight line (WalkEntersAoeHazard;
+// a walk out of a ring is no refusal). The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out moves the
+// members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up). One scan of the mine's
+// entry around the member, only when the map lists a mine and only for a walk the leash is about to make.
+bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap())
         return false;
@@ -40,7 +41,8 @@ bool StandPullPointInMineRing(Player* bot, float x, float y, float z)
         {
             if (!unit || !unit->IsInWorld() || !unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot))
                 continue;
-            if (ai::InsideAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()), x, y, z))
+            if (ai::WalkEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()),
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z))
                 return true;
         }
     }
@@ -137,8 +139,8 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (lastMove.size() > 4096)
         lastMove.clear();
     lastMove[key] = now;
-    // The point sits in a live mine's ring (#1080): the member stays where it is for this window, no walk into the blast.
-    if (StandPullPointInMineRing(bot, wx, wy, wz))
+    // The walk goes into a live mine's ring (#1080): the member stays where it is for this window, no walk into the blast.
+    if (StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return 1;
     return 2;
 }
@@ -206,7 +208,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         lastWalk.clear();
     lastWalk[key] = now;
     // A walk back into a live mine's ring would undo the avoid-aoe step-out and walk the member into the blast (#1080).
-    if (StandPullPointInMineRing(bot, wx, wy, wz))
+    if (StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The walk-back point must see the member's target (a caster is not walked out of sight of what it is casting at).
     if (facts.hasTarget && !StandPullPointSees(bot, target, wx, wy, wz))

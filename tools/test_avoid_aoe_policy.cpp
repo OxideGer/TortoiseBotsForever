@@ -353,7 +353,23 @@ int main()
     CHECK(LandingInsideHazard(mines, -775.0f, 580.0f, -290.0f));
     CHECK(LandingInsideHazard(mines, -775.0f, 600.0f, -290.0f));   // clear of the first, inside the second
     CHECK(!LandingInsideHazard(mines, -775.0f, 555.0f, -290.0f));
-    std::cout << "  [PASS] proximity mines: ring, listed entries, roles and landings\n";
+    // A landing is judged against mines out to the widest landing plus a ring, not the 15 yd trigger list: a mine 18 yd off
+    // with a candidate 14 yd that way (4 yd from it) is inside the scan and its ring (Codex review of #1083).
+    CHECK(ai::ProximityMineScanYd(*mine) >= kAoeFallbackWideStepYd + ai::ProximityMineRingYd(*mine));
+    CHECK(ai::ProximityMineScanYd(*mine) > 18.0f && 18.0f > kMaxAoeAvoidRadiusYd);
+    AoeHazardCircle const farMine = ai::ProximityMineCircle(*mine, 18.0f, 0.0f, 0.0f);
+    CHECK(LandingInsideHazard(std::vector<AoeHazardCircle>{farMine}, 14.0f, 0.0f, 0.0f));
+    // A leash walk that starts and ends clear of a ring but crosses it is a walk into the mine (Codex review of #1083).
+    AoeHazardCircle const m = ai::ProximityMineCircle(*mine, 0.0f, 0.0f, 0.0f); // ring 12
+    CHECK(ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));   // across the middle
+    CHECK(ai::WalkEntersAoeHazard(m, -20.0f, 8.0f, 0.0f, 20.0f, 8.0f, 0.0f));   // a chord, 8 yd off the centre
+    CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 13.0f, 0.0f, 20.0f, 13.0f, 0.0f)); // passes 13 yd off: clear
+    CHECK(ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f));    // ends inside
+    CHECK(!ai::WalkEntersAoeHazard(m, 5.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));    // starts inside, walks out: no refusal
+    CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -14.0f, 0.0f, 0.0f)); // stops short of the ring
+    CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -20.0f, 0.0f, 0.0f)); // no walk at all
+    CHECK(!ai::WalkEntersAoeHazard(AoeHazardCircle{}, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f)); // no radius
+    std::cout << "  [PASS] proximity mines: ring, listed entries, roles, landings and walks\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;

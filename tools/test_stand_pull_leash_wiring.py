@@ -123,7 +123,7 @@ class ProximityMineWiringTest(unittest.TestCase):
     def test_leash_walk_back_stays_out_of_a_live_mine_ring(self):
         fn = body(REACH, "bool ai::StandPullLeashSupervise(")
         stamp = fn.index("lastWalk[key] = now;")
-        ring = fn.index("StandPullPointInMineRing(bot, wx, wy, wz)")
+        ring = fn.index("StandPullWalkEntersMineRing(bot, wx, wy, wz)")
         self.assertLess(stamp, ring)  # one scan per member per throttle window
         self.assertLess(ring, fn.index("StandPullPointSees(bot, target, wx, wy, wz)"))
         self.assertIn("return false;", fn[ring:ring + 120])
@@ -131,19 +131,20 @@ class ProximityMineWiringTest(unittest.TestCase):
     def test_leash_reach_walk_is_held_at_a_mine_ring(self):
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         stamp = fn.index("lastMove[key] = now;")
-        ring = fn.index("StandPullPointInMineRing(bot, wx, wy, wz)")
+        ring = fn.index("StandPullWalkEntersMineRing(bot, wx, wy, wz)")
         self.assertLess(stamp, ring)
         self.assertIn("return 1;", fn[ring:ring + 120])  # held: no walk this window
         self.assertLess(ring, fn.index("return 2;"))
 
     def test_ring_helper_reads_live_hostile_mines_of_the_listed_entries_only(self):
-        fn = body(REACH, "bool StandPullPointInMineRing(", "\n}\n")
+        fn = body(REACH, "bool StandPullWalkEntersMineRing(", "\n}\n")
         self.assertIn("sPlayerbotAIConfig.avoidCreatureAuras", fn)
         self.assertIn("for (ai::ProximityMine const& mine : ai::kProximityMines)", fn)
         self.assertIn("mine.mapId != bot->GetMapId()", fn)
         self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, scan)", fn)
         self.assertIn("!unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot)", fn)
-        self.assertIn("ai::InsideAoeHazard(ai::ProximityMineCircle(", fn)
+        self.assertIn("ai::WalkEntersAoeHazard(ai::ProximityMineCircle(", fn)
+        self.assertIn("bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z", fn)  # from where the member stands
 
     def test_sensor_lists_the_mine_and_steps_members_out(self):
         values = (ROOT / "ai/playerbot/strategy/values/PossibleTargetsValue.cpp").read_text()
@@ -162,6 +163,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
         self.assertIn("damagingHazards.push_back(ProximityMineCircle(", fn)
+        # its own scan, wide enough for the widest landing: the cached 15 yd trigger list does not reach it (Codex review of #1083)
+        self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine))", fn)
         self.assertLess(fn.index("damagingHazards.push_back(ProximityMineCircle("), fn.index("LandingInsideHazard(damagingHazards"))
         unpulled = fn[fn.index("bool nearUnpulled = false;"):fn.index("if (nearUnpulled)")]
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", unpulled)
