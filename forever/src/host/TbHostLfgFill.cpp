@@ -363,28 +363,44 @@ void DropLostClaims(Entry& entry, Player* player)
     }
 }
 
+// The party's own level for the cap: the lowest among its online real players. A bot member never lowers it (the fill's
+// own bots are the side the cap holds back), and an offline member is skipped: their level is not current.
+std::uint32_t XpJudgeLevel(Player* player)
+{
+    if (!player)
+        return 0;
+    std::vector<std::uint32_t> memberLevels;
+    if (Group* group = player->GetGroup())
+    {
+        memberLevels.reserve(group->GetMembersCount());
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (!BotMgr::Instance().IsBot(slot.guid))
+                if (Player* member = ObjectAccessor::FindPlayer(slot.guid))
+                    memberLevels.push_back(member->GetLevel());
+    }
+    return lfgfill::LowestLevel(player->GetLevel(), memberLevels);
+}
+
 // The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries every
 // five-player dungeon it advertises, floor and highest mob (the hook resolves them), and the cap is the lowest floor
-// among the dungeons the waiting player still earns kill XP in (`EffectiveXpFloor`): a level-up or a listing naming
-// several dungeons never drops a floor that still matters, and a dungeon the player is more than 12 levels above never
-// switches the cap off for the others. A manual `.bot lfg join` stores the client's LFG dungeon id, whose map names the
+// among the dungeons the party still earns kill XP in (`EffectiveXpFloor`): a level-up or a listing naming several
+// dungeons never drops a floor that still matters, and a dungeon the party is more than 12 levels above never switches
+// the cap off for the others. A manual `.bot lfg join` stores the client's LFG dungeon id, whose map names the
 // five-player rows: its lowest floor capped the same way against its highest mob. A raid, a map with no five-player row,
-// or a server with the rule off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own
-// level.
+// or a server with the rule off reads 0: no cap. Only an entry that resolves to neither falls back to the party's level.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
     if (!CarryXpBlockOn())
         return 0;
+    std::uint32_t const partyLevel = XpJudgeLevel(player);
+    if (!partyLevel)
+        return 0;
     if (entry.listing)
-        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), entry.xpBands) : 0;
+        return lfgfill::EffectiveXpFloor(partyLevel, entry.xpBands);
     if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
-    {
-        std::uint32_t const mapId = std::uint32_t(dungeon->MapID);
-        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), groupfinder::LowestDungeonFloor(mapId),
-                             groupfinder::HighestDungeonCeiling(mapId))
-                      : 0;
-    }
-    return player ? player->GetLevel() : 0;
+        return lfgfill::EffectiveXpFloor(partyLevel, groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID)),
+            groupfinder::HighestDungeonCeiling(std::uint32_t(dungeon->MapID)));
+    return partyLevel;
 }
 
 void Fill(Entry& entry, Player* player, std::uint32_t& budget)

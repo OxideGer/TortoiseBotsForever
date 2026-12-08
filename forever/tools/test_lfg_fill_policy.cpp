@@ -177,6 +177,15 @@ int main()
         CHECK(lfg::EffectiveXpFloor(40, 18, 26) == 0);
         CHECK(lfg::EffectiveXpFloor(60, 0, 0) == 0);              // mobs unknown: no cap
 
+        // #1079: the cap holds the whole party's kill XP, so the lowest real member judges it: a leader past the mobs
+        // does not switch it off for a friend below them, while a solo player past the highest mobs still has none.
+        CHECK(lfg::LowestLevel(40, { 20 }) == 20);                // the friend lowers the leader's level
+        CHECK(lfg::EffectiveXpFloor(lfg::LowestLevel(40, { 20 }), { { 18, 26 } }) == 18);
+        CHECK(lfg::LowestLevel(40, {}) == 40);                    // solo: the listing player's own level
+        CHECK(lfg::EffectiveXpFloor(lfg::LowestLevel(40, {}), { { 18, 26 } }) == 0);
+        CHECK(lfg::EffectiveXpFloor(lfg::LowestLevel(60, {}), { { 17, 26 } }) == 0);   // Deadmines solo at 60
+        CHECK(lfg::LowestLevel(20, { 0, 45 }) == 20);             // an unknown level is no floor
+
         std::vector<lfg::CandidateFacts> bots(2, EligibleBot());
         bots[0].level = 31;                      // natural tank, 13 above the lowest mobs but inside the highest
         bots[1].level = 25;                      // natural tank, inside the block

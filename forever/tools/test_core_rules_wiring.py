@@ -76,8 +76,15 @@ class Wiring(unittest.TestCase):
         helper = fill.index("std::uint32_t XpMobLevel(Entry const& entry")
         body = fill[helper:fill.index("\n}\n", helper)]
         self.assertIn("entry.xpBands", body)
-        self.assertIn("EffectiveXpFloor(player->GetLevel(), entry.xpBands)", body,
-                      "a live listing's cap is recomputed against the player's current level")
+        self.assertIn("std::uint32_t const partyLevel = XpJudgeLevel(player)", body,
+                      "a live listing's cap is recomputed against the group's lowest real player's current level")
+        self.assertIn("EffectiveXpFloor(partyLevel, entry.xpBands)", body)
+        judge = fill.index("std::uint32_t XpJudgeLevel(Player* player")
+        judge_body = fill[judge:fill.index("\n}\n", judge)]
+        self.assertIn("GetMemberSlots", judge_body)
+        self.assertIn("IsBot(slot.guid)", judge_body, "a bot member never lowers the cap")
+        self.assertIn("FindPlayer(slot.guid)", judge_body)
+        self.assertIn("inline std::uint32_t LowestLevel", read(PURE_LFG))
         self.assertIn("LowestDungeonFloor", body)
         self.assertIn("HighestDungeonCeiling", body,
                       "a manual fill drops its cap only past the map's highest mobs, not its lowest")

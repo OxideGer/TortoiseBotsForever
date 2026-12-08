@@ -306,6 +306,18 @@ inline std::uint32_t EffectiveXpFloor(std::uint32_t playerLevel, std::uint32_t f
     return BandCap(playerLevel, XpBand{ floor, ceiling });
 }
 
+// The level the cap is judged against: the lowest among the party's real players. The listing's own level seeds it and
+// the other members can only lower it, so one friend below the mobs keeps the cap on for the whole party. A level 0
+// (unknown) is no floor.
+inline std::uint32_t LowestLevel(std::uint32_t listingLevel, std::vector<std::uint32_t> const& memberLevels)
+{
+    std::uint32_t lowest = listingLevel;
+    for (std::uint32_t level : memberLevels)
+        if (level && (!lowest || level < lowest))
+            lowest = level;
+    return lowest;
+}
+
 // The best candidate for one slot: a bot whose own spec covers the role first, then the smallest level gap to the
 // player, then the lowest index (the caller passes the bots in guid order). A borrowed bot never beats a natural one.
 // `xpMobLevel` is the mob level the crew is capped against (`EffectiveXpFloor`; 0 = no cap): a candidate the carry-XP
