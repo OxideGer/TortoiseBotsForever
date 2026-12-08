@@ -21,6 +21,7 @@ AiPlayerbot.RaidHealerSeatsByClass = 0
 AiPlayerbot.RaidTankHealerAssist = 0
 
 # AiPlayerbot.SubstituteTank  (bool, PlayerbotAIConfig.cpp:138)
+#   1 (default): a party with no warrior tank and another healer may give the tank role to a paladin or druid with no tank talents. 0: only a talented tank is read from its Righteous Fury / Bear Form (a protection paladin, a druid in Bear Form); a retribution or holy paladin wearing the aura is not the tank.
 AiPlayerbot.SubstituteTank = 1
 
 # AiPlayerbot.InterruptIgnoresThreat  (bool, PlayerbotAIConfig.cpp:140)
