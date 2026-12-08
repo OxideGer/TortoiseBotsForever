@@ -1558,13 +1558,33 @@ def _parse_sql_literal(expr):
     return None
 
 
-# The shipped schema's defaults (forever/sql/world/2026_11_20_00_tortoisebots_plans.sql): an INSERT may omit these columns and the
-# server fills them, so the overlay must carry them too or clearance reads a missing `flags`. None: the column has no default, so its
-# INSERT must name it (the server rejects the INSERT that leaves it out).
+# The shipped schema's defaults (forever/sql/world/2026_11_20_00_tortoisebots_plans.sql, plus `door` from
+# 2026_11_23_01_tortoisebots_step_door.sql): an INSERT may omit these columns and the server fills them, so the overlay must carry
+# them too or clearance reads a missing `flags`. None: the column has no default, so its INSERT must name it (the server rejects the
+# INSERT that leaves it out).
 STEP_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'kind': None, 'entry': 0, 'x': 0, 'y': 0, 'z': 0, 'radius': 0, 'item': 0,
-                'param': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
+                'param': 0, 'door': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
 UNIT_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'idx': None, 'entry': None, 'x': None, 'y': None, 'z': None,
                 'role': 'pack', 'comment': ''}
+
+
+def _canonical_col(col, columns, source, stmt):
+    """The schema's spelling of a column (MySQL resolves a column name case-insensitively), or raise for a column it has not."""
+    name = col.lower()
+    if name not in columns:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return name
+
+
+def _canonical_row(row, columns, source, stmt):
+    """The row keyed by the schema's column names; an unknown column, or the same column named twice, raises."""
+    out = {}
+    for col, value in row.items():
+        name = _canonical_col(col, columns, source, stmt)
+        if name in out:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        out[name] = value
+    return out
 
 
 def _fill_schema_defaults(row, columns, source, stmt):
@@ -1576,7 +1596,7 @@ def _fill_schema_defaults(row, columns, source, stmt):
             row[col] = default
 
 
-def _apply_duplicate_update(row, values_row, text, source, stmt):
+def _apply_duplicate_update(row, values_row, text, source, stmt, columns):
     """Apply an INSERT's ON DUPLICATE KEY UPDATE assignments to the row already in the table: `col` = VALUES(`col`) takes the
     inserted tuple's value, a literal sets it, `col` = `col` changes nothing; any other expression raises, so the overlay never
     validates a row the server will not load. A `plan` assignment is a cross-plan move the overlay cannot model: it raises."""
@@ -1584,14 +1604,14 @@ def _apply_duplicate_update(row, values_row, text, source, stmt):
         mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
         if not mc:
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
-        col, rhs = mc.group(1), mc.group(2).strip()
+        col, rhs = _canonical_col(mc.group(1), columns, source, stmt), mc.group(2).strip()
         if col == 'plan':
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a row changing plan: not modelled (TBF #1098)
         if (mv := re.fullmatch(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", rhs, re.I)):
-            row[col] = values_row[mv.group(1)]
+            row[col] = values_row[_canonical_col(mv.group(1), columns, source, stmt)]
         elif (lit := _parse_sql_literal(rhs)) is not None:
             row[col] = lit
-        elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and mb.group(1) == col:
+        elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), columns, source, stmt) == col:
             row[col] = int(row[col]) | int(mb.group(2))
         elif re.fullmatch(rf"`?{re.escape(col)}`?", rhs, re.I):
             pass
@@ -1734,17 +1754,18 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             if tbl not in parsed or len(parsed[tbl][1]) != len(tuples):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a tuple the parser did not read is never dropped
             cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
-            for r in parsed[tbl][1]:
+            inserted = [_canonical_row(r, cols, source, stmt) for r in parsed[tbl][1]]
+            for r in inserted:
                 _fill_schema_defaults(r, cols, source, stmt)   # the columns this INSERT leaves out load with the schema's default
             if tbl == 'ai_dungeon_step':
-                for s in parsed[tbl][1]:
+                for s in inserted:
                     if s.get('plan') != name:
                         continue
                     key = (int(s['leg']), int(s['seq']))
                     if key in rows:
                         # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
                         if dup_part:
-                            _apply_duplicate_update(rows[key], s, dup_part, source, stmt)
+                            _apply_duplicate_update(rows[key], s, dup_part, source, stmt, cols)
                             new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
                             if new_key != key:
                                 if new_key in rows:   # the primary key: the server rejects the INSERT too
@@ -1756,13 +1777,13 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         rows[key] = dict(s)
             else:
                 by_key = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in units}
-                for u in parsed[tbl][1]:
+                for u in inserted:
                     if u.get('plan') != name:
                         continue
                     key = (int(u['leg']), int(u['seq']), int(u['idx']))
                     if key in by_key:
                         if dup_part:
-                            _apply_duplicate_update(by_key[key], u, dup_part, source, stmt)
+                            _apply_duplicate_update(by_key[key], u, dup_part, source, stmt, cols)
                             new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
                             if new_key != key:
                                 if new_key in by_key:   # the primary key: the server rejects the INSERT too
@@ -1801,16 +1822,17 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if plan_val is None or seq is None or (leg is None and leg_in is None):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
             assigns = []
             for item in _split_outside(set_part, r"\s*,\s*"):
                 mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
                 if not mc:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
-                col, rhs = mc.group(1), mc.group(2).strip()
+                col, rhs = _canonical_col(mc.group(1), cols, source, stmt), mc.group(2).strip()
                 lit = _parse_sql_literal(rhs)
                 if lit is not None:
                     assigns.append((col, 'set', lit))
-                elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and mb.group(1) == col:
+                elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), cols, source, stmt) == col:
                     assigns.append((col, 'bitor', int(mb.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")

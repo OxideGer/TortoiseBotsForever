@@ -22,7 +22,9 @@ Liveness (plan order, legs ascending, seq ascending):
     it stays alive until its own row (the joiner rule below finds it). A boss row without a unit row for a target entry owns the
     nearest spawn of that entry within 15 yd of the row's point (the boss, or an add it kills first), so the boss is never his own
     joiner and is dead after the row; extra spawns of the same entry stay living joiners, and when another row already owns that
-    nearest spawn the boss row claims nothing (an ambiguous target keeps every candidate alive);
+    nearest spawn the boss row claims nothing (an ambiguous target keeps every candidate alive). An `entries` add is claimed only
+    inside the row's radius too (a zero radius loads as 30, DungeonPlanPolicy.h): the live boss step lists no creature beyond it
+    (TbRunFactsPure.h), so the add is never in the fight and stays a living joiner;
   * UNOWNED units are ALWAYS alive: a spawn no row owns is alive for the whole plan. A lane no row pulls (a patroller no row owns,
     or a lane with no spawn row) is only ever a WARNING (`UNPULLED lane`, never hidden: dire_maul_north's corridor Brute was such a
     patrol and wiped a run); `unpulled_lanes=True` makes them errors. Pool alternates (guid >= 25000000) are left out; `neutral`
@@ -91,6 +93,9 @@ DIRECT_KINDS = ('move_direct', 'move_hop_exact')
 # A boss row with no unit row for the boss still owns the spawn it kills: the nearest spawn of its entry (or of one of its `entries`)
 # within the plan check's spawn match distance (kPlanUnitSpawnYd, TbPlanMatch.h kNearYd).
 BOSS_OWN_YD = 15.0
+# A plan's zero boss radius loads as this (DungeonPlanPolicy.h kPlanDefaultBossRadius): the live boss step lists only creatures
+# within its radius (TbRunFactsPure.h:791), so an `entries` add outside it is not in the fight and stays alive.
+BOSS_DEFAULT_RADIUS_YD = 30.0
 
 Finding = collections.namedtuple('Finding', 'leg seq what kind ident yd level text')
 
@@ -276,13 +281,16 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             continue
         matched = {int(u['entry']) for u in units if (int(u['leg']), int(u['seq'])) == q}
         here = (float(r['x']), float(r['y']), float(r['z']))
+        radius = float(r.get('radius') or 0.0) or BOSS_DEFAULT_RADIUS_YD   # the loader's zero-radius default (DungeonPlanPolicy.h:808)
         for want in dict.fromkeys([entry] + [int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))]):
             if want in matched:
                 continue
             nearest = sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid']) for s in packs if s['entry'] == want)
             # the nearest spawn is the one the row targets; when another row already owns it the plan is ambiguous, so nothing is
-            # claimed here and every candidate stays a living joiner
-            if nearest and nearest[0][0] <= BOSS_OWN_YD and nearest[0][1] not in owner:
+            # claimed here and every candidate stays a living joiner. The live boss step lists no creature beyond its radius
+            # (TbRunFactsPure.h:791), so an `entries` add outside it is never in the fight and stays a living joiner.
+            limit = BOSS_OWN_YD if want == entry else min(BOSS_OWN_YD, radius)
+            if nearest and nearest[0][0] <= limit and nearest[0][1] not in owner:
                 owner[nearest[0][1]] = q
                 per_row[q].append(nearest[0][1])
     findings = []

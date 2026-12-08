@@ -534,6 +534,20 @@ class Tbf1061(unittest.TestCase):
         errs, _ = PC.clearance(steps, units, 0, spawn_data=([pack, target], {}), hops=hops)
         self.assertTrue(any('seq 1 walk into pull' in e and 'living 101 1' in e and '0.0 yd' in e for e in errs), errs)
 
+    def test_boss_add_outside_the_row_radius_stays_alive(self):
+        # the live boss step lists no creature beyond its radius (TbRunFactsPure.h:791): an `entries` add outside it is never in the
+        # fight, so the row cannot claim it dead and the next walk over its spot must be flagged
+        boss = dict(guid=1, entry=8580, x=0.0, y=0.0, z=0.0, move=0, path=0)
+        add = dict(guid=2, entry=8581, x=12.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8581', radius=5.0),
+                 (0, 1): row('move', 12.0, 0.0)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([boss, add], {}))
+        self.assertTrue(any('seq 1 walk' in e and 'living 8581 2' in e and '0.0 yd' in e for e in errs), errs)
+        # a zero radius loads as the loader's 30 (DungeonPlanPolicy.h kPlanDefaultBossRadius): the add is in the fight, dead after it
+        tight = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8581', radius=0.0), (0, 1): row('move', 12.0, 0.0)}
+        errs0, _ = PC.clearance(tight, [], 0, spawn_data=([boss, add], {}))
+        self.assertFalse(any('seq 1 walk' in e and '8581' in e for e in errs0), errs0)
+
     def test_ambiguous_boss_spawn_keeps_the_candidates_live(self):
         # a later row owns the nearest spawn of the boss's entry: the boss row claims nothing and the other spawn stays a joiner
         near = dict(guid=9, entry=8580, x=2.0, y=0.0, z=0.0, move=0, path=0)
@@ -680,6 +694,25 @@ class Tbf1061(unittest.TestCase):
         self.assertEqual(committed[(0, 1)]['flags'], 8192)   # committed writes are kept
         with self.assertRaises(ValueError):   # savepoints are not modelled: fail closed instead of keeping the writes
             T.apply_migration(rows, units, text.replace('ROLLBACK', 'ROLLBACK TO SAVEPOINT s'), 'p')
+
+    def test_overlay_resolves_column_names_case_insensitively(self):
+        import test_plan_rows_forever as T
+        # MySQL resolves a column name case-insensitively: `SET X` sets x, and the row must not grow an 'X' key clearance never reads
+        row0 = dict(plan='p', leg=0, seq=1, kind='move', entry=0, x=1.0, y=0.0, z=0.0, radius=0, item=0, param=0,
+                    flags=0, timeout_s=0, entries='', comment='')
+        rows = {(0, 1): dict(row0)}
+        got, _ = T.apply_migration(rows, [], "UPDATE `ai_dungeon_step` SET `X` = 25 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;", 'p')
+        self.assertEqual(got[(0, 1)]['x'], 25)
+        self.assertNotIn('X', got[(0, 1)])
+        with self.assertRaises(ValueError):   # a column the table does not have
+            T.apply_migration(rows, [], "UPDATE `ai_dungeon_step` SET `nope` = 1 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;", 'p')
+        cols = '`PLAN`, `LEG`, `SEQ`, `KIND`, `X`, `Y`, `Z`'
+        rows2, _ = T.apply_migration({}, [], f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES ('p', 0, 1, 'move', 2.0, 0.0, 0.0);", 'p')
+        self.assertEqual((rows2[(0, 1)]['x'], rows2[(0, 1)]['flags']), (2.0, 0))
+        dup = (f"INSERT INTO `ai_dungeon_step` ({cols}) VALUES ('p', 0, 1, 'move', 3.0, 0.0, 0.0) "
+               "ON DUPLICATE KEY UPDATE `X` = VALUES(`X`);")
+        got2, _ = T.apply_migration(rows2, [], dup, 'p')
+        self.assertEqual(got2[(0, 1)]['x'], 3.0)
 
     def test_overlay_applies_duplicate_key_updates(self):
         import test_plan_rows_forever as T
