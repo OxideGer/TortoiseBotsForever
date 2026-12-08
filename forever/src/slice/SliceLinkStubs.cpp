@@ -307,7 +307,8 @@ bool SeekCycleSnapshot(std::uint32_t, std::uint64_t, SeekCycleView& out) { NoteB
 #include "playerbot/TravelMgr.h"
 namespace ai
 {
-// TrainerValues.cpp (its spell map scans the 1.12 trainer templates) is not in the slice; these are its plain helpers.
+// The trainer values are host-backed (SliceTrainerValues.cpp); these shared helpers stay here because the town actions,
+// the trainer trigger and the host travel answers call them without one owning the other.
 uint32 TrainerSpellPrice(TrainerSpell const* tSpell, float discountMod) { return uint32(floor(tSpell->spellCost * discountMod)); }
 bool TrainerTrainsForFree(PlayerbotAI* ai) { return sPlayerbotAIConfig.autoTrainSpells == "free" || ai->HasCheat(BotCheatMask::gold); }
 uint32 TrainerSpendableMoney(PlayerbotAI* ai, TrainerType type)
