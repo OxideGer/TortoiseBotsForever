@@ -208,6 +208,11 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertLess(sup.index("wx = ox;"), sup.index("EndPointRinged(ai, wx, wy, wz, nullptr, false)"))
         # Only the end is covered: the member itself is never inside the hazard handed to the shortening.
         self.assertIn("if (hazardAtMember || !FightTetherHazardShortPoint(", sup)
+        # The shortened point is checked against every hazard again (a second fire can sit on the first one's edge).
+        rescan = sup.index("FightTetherHazardNear(ai, bot, ox, oy, oz", shorten)
+        self.assertLess(shorten, rescan)
+        self.assertLess(rescan, sup.index("wx = ox;"))
+        self.assertLess(rescan, sup.index("walked.holdOn = true;"))
 
     def test_the_pick_stops_where_the_walk_stops_and_melee_keeps_the_bound(self):
         # #1141: a pick at bound + reach was picked, the walk refused it and the unit was held 8 s. The pick uses the walk back's own
@@ -224,6 +229,8 @@ class FightTetherWiringTest(unittest.TestCase):
         fn = body(REACH_H, "virtual bool MoveIntoRange(Unit* target, float distance)", "\n        }\n")
         self.assertEqual(fn.count("ChaseTo("), 1)
         self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"), fn.index("ChaseTo(target, distance"))
+        # Only a hostile chase: a healer's walk to its patient is not held by the hostile pick's envelope.
+        self.assertIn("!sServerFacade.IsFriendlyTo(bot, target) && FightTetherReachHeld(ai, bot, target, distance)", fn)
         hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
         self.assertLess(hold.index("if (!ReadFightTether("), hold.index("FightTetherMayReach("))
 

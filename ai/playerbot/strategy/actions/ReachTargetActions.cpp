@@ -519,6 +519,11 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
         float ox = 0.0f, oy = 0.0f, oz = 0.0f;
         if (hazardAtMember || !FightTetherHazardShortPoint(tether, m, wx, wy, wz, hx, hy, hz, hr, ox, oy, oz))
             return false;
+        // A second hazard can sit right at the edge of the one that shortened the walk: a point under any of them is no walk either.
+        float qx = 0.0f, qy = 0.0f, qz = 0.0f, qr = 0.0f;
+        bool shortenedAtMember = false;
+        if (FightTetherHazardNear(ai, bot, ox, oy, oz, qx, qy, qz, qr, shortenedAtMember))
+            return false;
         wx = ox;
         wy = oy;
         wz = oz;
