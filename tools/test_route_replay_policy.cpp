@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 #define CHECK(x) do { \
@@ -50,6 +51,24 @@ static void TestDetourHoldsTheStoredLine()
     CHECK(!RouteReplayAcceptsProbe(Reached(3.0f * 100.0f + 1.0f, 100.0f, true)));
     // Exactly the ratio still walks: a player walks around.
     CHECK(RouteReplayAcceptsProbe(Reached(3.0f * 100.0f, 100.0f, true)));
+}
+
+static void TestStoredLegAirVerdict()
+{
+    // A ledge, bridge or stair under 15 yd walks; a point thousands of yards
+    // up (a bad travel point) does not.
+    CHECK(!StoredLegHangsInTheAir(59.5f + 10.0f, 59.5f));
+    CHECK(!StoredLegHangsInTheAir(59.5f + kStoredLegMaxAirYd, 59.5f));
+    CHECK(StoredLegHangsInTheAir(59.5f + kStoredLegMaxAirYd + 0.1f, 59.5f));
+    CHECK(StoredLegHangsInTheAir(17478.0f, 59.5f));
+    // No static surface under a dock, pier or water gap answers INVALID_HEIGHT:
+    // that is a missing sample, not ground far below (Rageie at Rut'theran).
+    CHECK(!StoredLegHangsInTheAir(26.2f, -200000.0f));
+    CHECK(!StoredLegHangsInTheAir(26.2f, -100000.0f));
+    // NaN is a missed lookup too.
+    float const nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!StoredLegHangsInTheAir(26.2f, nan));
+    CHECK(!StoredLegHangsInTheAir(nan, 26.2f));
 }
 
 static void TestUnreachableNeverWalks()
@@ -101,6 +120,8 @@ int main()
     std::cout << "  [PASS] full stretch walks\n";
     TestDetourHoldsTheStoredLine();
     std::cout << "  [PASS] detour holds the stored line\n";
+    TestStoredLegAirVerdict();
+    std::cout << "  [PASS] missing surface is no air verdict\n";
     TestUnreachableNeverWalks();
     std::cout << "  [PASS] unreachable never walks\n";
     TestDegenerateLengthsNeverWalk();

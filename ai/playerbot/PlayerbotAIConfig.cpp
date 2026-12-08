@@ -18,6 +18,7 @@
 #include "../../runtime/DecisionCaptureLimits.h"
 #include "../../runtime/GossipOrderPolicy.h"
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <zlib.h>
@@ -126,6 +127,11 @@ void LoadListString(std::string value, T& list)
 
         list.push_back(string);
     }
+}
+
+bool PlayerbotAIConfig::IsIsolatedCustomZone(uint32 zoneOrAreaId)
+{
+    return sPlayerbotAIConfig.isolatedStartZones.find(zoneOrAreaId) != sPlayerbotAIConfig.isolatedStartZones.end();
 }
 
 void PlayerbotAIConfig::LoadDungeonRunKeys()
@@ -239,6 +245,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunPackClearRepulls = static_cast<uint32>(std::min(10, std::max(1,
         config.GetIntDefault("AiPlayerbot.DungeonRunPackClearRepulls", 3))));
     dungeonRunStragglerPull = config.GetBoolDefault("AiPlayerbot.DungeonRunStragglerPull", false);
+    dungeonRunStandPullPlainFallback = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullPlainFallback", false);
     dungeonRunNearWipeStop = static_cast<uint32>(std::min(10, std::max(0,
         config.GetIntDefault("AiPlayerbot.DungeonRunNearWipeStop", 2))));
     dungeonRunNearWipeStopMinutes = static_cast<uint32>(std::min(60, std::max(1,
@@ -249,6 +256,8 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunStandClearance = config.GetBoolDefault("AiPlayerbot.DungeonRunStandClearance", false);
     dungeonRunStandPullPreCc = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullPreCc", false);
     dungeonRunStandDiscipline = config.GetBoolDefault("AiPlayerbot.DungeonRunStandDiscipline", false);
+    dungeonRunStandPullLosPause = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullLosPause", false);
+    dungeonRunStandPullLeash = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullLeash", true);
     dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", false);
     dungeonRunAutoCcAbove = static_cast<uint32>(std::min(40, std::max(2,
         config.GetIntDefault("AiPlayerbot.DungeonRunAutoCcAbove", 2))));
@@ -979,7 +988,6 @@ bool PlayerbotAIConfig::Initialize()
     altBotsLogoutWithOwner = config.GetBoolDefault("AiPlayerbot.AltBotsLogoutWithOwner", false);
     bombRunoutDistance = config.GetFloatDefault("AiPlayerbot.BombRunoutDistance", 30.0f);
     hazardEvasionDistance = config.GetFloatDefault("AiPlayerbot.HazardEvasionDistance", 12.0f);
-    enableCustomRaidTactics = config.GetBoolDefault("AiPlayerbot.EnableCustomRaidTactics", true);
     summonAtInnkeepersEnabled = config.GetBoolDefault("AiPlayerbot.SummonAtInnkeepersEnabled", true);
     randomBotMaxLevel = config.GetIntDefault("AiPlayerbot.RandomBotMaxLevel", 60);
     randomBotLoginAtStartup = config.GetBoolDefault("AiPlayerbot.RandomBotLoginAtStartup", true);
@@ -1010,6 +1018,23 @@ bool PlayerbotAIConfig::Initialize()
             nameWeights.c_str(), randomBotNameStyleWeights[0], randomBotNameStyleWeights[1], randomBotNameStyleWeights[2]);
     randomBotNamesFile = config.GetStringDefault("AiPlayerbot.RandomBotNamesFile", "");
     allowIsolatedCustomStartingZones = config.GetBoolDefault("AiPlayerbot.AllowIsolatedCustomStartingZones", false);
+    isolatedStartZones.clear();
+    for (std::string const& token : split(config.GetStringDefault("AiPlayerbot.IsolatedStartZones", ""), ','))
+    {
+        size_t const first = token.find_first_not_of(" \t");
+        if (first == std::string::npos)
+            continue;
+        size_t const last = token.find_last_not_of(" \t");
+        std::string const text = token.substr(first, last - first + 1);
+        char* end = nullptr;
+        unsigned long long const value = std::strtoull(text.c_str(), &end, 10);
+        if (!end || *end != '\0' || text[0] == '-' || value == 0 || value > 0xFFFFFFFFull)
+        {
+            sLog.outError("AiPlayerbot.IsolatedStartZones entry '%s' is not a zone id; ignored", token.c_str());
+            continue;
+        }
+        isolatedStartZones.insert(static_cast<uint32>(value));
+    }
     relocateHopelessDeaths = config.GetBoolDefault("AiPlayerbot.RelocateHopelessDeaths", true);
     deathReleasePauseMinSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMinSec", 3)));
     deathReleasePauseMaxSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DeathReleasePauseMaxSec", 10)));
@@ -1017,7 +1042,6 @@ bool PlayerbotAIConfig::Initialize()
     huntRares = config.GetBoolDefault("AiPlayerbot.HuntRares", true);
     abandonedInstanceGraceSec = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.AbandonedInstanceGraceSec", 90)));
     repopAtGraveyard = config.GetBoolDefault("AiPlayerbot.RepopAtGraveyard", true);
-    turtleMountAtLevel = static_cast<uint32>(config.GetIntDefault("AiPlayerbot.TurtleMountAtLevel", 18));
     levelUpMounts = config.GetBoolDefault("AiPlayerbot.LevelUpMounts", true);
     randomBotShopMounts = config.GetBoolDefault("AiPlayerbot.RandomBotShopMounts", false);
     poolGearTopUpOnLevel = config.GetBoolDefault("AiPlayerbot.PoolGearTopUpOnLevel", false);
@@ -1403,6 +1427,8 @@ bool PlayerbotAIConfig::Initialize()
     combatMonitor = config.GetBoolDefault("AiPlayerbot.CombatMonitor", false);
     combatTimeline = config.GetBoolDefault("AiPlayerbot.CombatTimeline", false);
     raidBossDiagnostics = config.GetBoolDefault("AiPlayerbot.RaidBossDiagnostics", false);
+    castEvents = config.GetBoolDefault("AiPlayerbot.CastEvents", false);
+    castEventWindowSeconds = ai::castevent::ClampWindowSeconds(config.GetIntDefault("AiPlayerbot.CastEventWindowSeconds", 60));
     LoadListString<std::list<std::string>>(config.GetStringDefault("AiPlayerbot.AllowedLogFiles", "bot_events.csv,deaths.csv"), allowedLogFiles);
     logRetentionDays = uint32(std::max(0, config.GetIntDefault("AiPlayerbot.LogRetentionDays", 3)));
     updateCheck = config.GetBoolDefault("AiPlayerbot.UpdateCheck", true);
@@ -1675,6 +1701,9 @@ bool PlayerbotAIConfig::Initialize()
     // because aiplayerbot.conf is this loader's file, not worldserver's.
     TortoiseBots::perfguard::SetFarTeleportAcksPerPass(static_cast<uint32>(std::clamp<int32>(
         config.GetIntDefault("AiPlayerbot.FarTeleportAcksPerPass", 0), 0, 20)));
+
+    // AiPlayerbot.DungeonRunFightTetherYd (#1049): the fight tether of a bot-only dungeon run (FightTetherPolicy.h); 0 = off.
+    dungeonRunFightTetherYd = std::min(200.0f, std::max(0.0f, config.GetFloatDefault("AiPlayerbot.DungeonRunFightTetherYd", 30.0f)));
 
     sLog.outString("---------------------------------------");
     sLog.outString("        AI Playerbot initialized       ");
@@ -2101,37 +2130,49 @@ void PlayerbotAIConfig::logf(std::string fileName, const char* format, ...)
     fflush(stdout);
 }
 
+namespace
+{
+// time, bot, event, position, race, class, level: the columns every bot_events.csv row starts with.
+std::string EventRowPrefix(PlayerbotAI* ai, std::string const& eventName)
+{
+    Player* bot = ai->GetBot();
+
+    std::ostringstream out;
+    out << sPlayerbotAIConfig.GetTimestampStr() << "+00,";
+    out << bot->GetName() << ",";
+    out << eventName << ",";
+    out << std::fixed << std::setprecision(2);
+    WorldPosition(bot).printWKT(out);
+
+    out << std::to_string(bot->GetRace()) << ",";
+    out << std::to_string(bot->GetClass()) << ",";
+    float subLevel = ai->GetLevelFloat();
+
+    out << subLevel << ",";
+    return out.str();
+}
+
+std::string EventRowTail(std::string const& info1, std::string const& info2, std::string const& info3,
+    std::string const& info4, std::string const& info5)
+{
+    std::ostringstream out;
+    out << "\"" << info1 << "\",";
+    out << "\"" << info2 << "\"";
+    if (!info3.empty() || !info4.empty() || !info5.empty())
+    {
+        out << ",\"" << info3 << "\",";
+        out << "\"" << info4 << "\",";
+        out << "\"" << info5 << "\"";
+    }
+    return out.str();
+}
+}
+
 void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, std::string info1, std::string info2,
     std::string info3, std::string info4, std::string info5)
 {
     if (hasLog("bot_events.csv"))
-    {
-        Player* bot = ai->GetBot();
-
-        std::ostringstream out;
-        out << sPlayerbotAIConfig.GetTimestampStr() << "+00,";
-        out << bot->GetName() << ",";
-        out << eventName << ",";
-        out << std::fixed << std::setprecision(2);
-        WorldPosition(bot).printWKT(out);
-
-        out << std::to_string(bot->GetRace()) << ",";
-        out << std::to_string(bot->GetClass()) << ",";
-        float subLevel = ai->GetLevelFloat();
-
-        out << subLevel << ",";
-
-        out << "\"" << info1 << "\",";
-        out << "\"" << info2 << "\"";
-        if (!info3.empty() || !info4.empty() || !info5.empty())
-        {
-            out << ",\"" << info3 << "\",";
-            out << "\"" << info4 << "\",";
-            out << "\"" << info5 << "\"";
-        }
-
-        log("bot_events.csv", out.str().c_str());
-    }
+        log("bot_events.csv", (EventRowPrefix(ai, eventName) + EventRowTail(info1, info2, info3, info4, info5)).c_str());
 
     // Mirror the dashboard-relevant subset to the observability daemon over
     // UDP. Deliberately outside the hasLog() gate: the activity rollup is a
@@ -2145,6 +2186,23 @@ void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, std::st
             TortoiseBots::RunTraceService::Instance().NoteBotEvent(ai, eventName, info1, info2);
     }
 };
+
+void PlayerbotAIConfig::logEventRows(PlayerbotAI* ai, std::string const& eventName,
+    std::vector<std::array<std::string, 5>> const& rows)
+{
+    if (rows.empty() || !hasLog("bot_events.csv"))
+        return;
+
+    std::string const prefix = EventRowPrefix(ai, eventName);
+    std::string text;
+    for (std::array<std::string, 5> const& row : rows)
+    {
+        if (!text.empty())
+            text += '\n';
+        text += prefix + EventRowTail(row[0], row[1], row[2], row[3], row[4]);
+    }
+    log("bot_events.csv", text.c_str());
+}
 
 void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, ObjectGuid guid, std::string info2)
 {

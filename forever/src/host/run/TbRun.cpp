@@ -1413,6 +1413,11 @@ uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
 {
     Observe(rec, nowMs, nullptr);
+    // The end of a run ends its sight pull with it: its phase goes and its hold is released now, whatever the release below does (a stop in a
+    // fight defers the party release, and an ended run never ticks again to release it).
+    if (rec.run.losPhase != DungeonRun::LosPullPhase::Watch)
+        DungeonRun::EndLosPull(rec.run);
+    h3::ReleaseLosPullHold(rec.leader);
     ClearRunMarks(rec);
     // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
     // would then only see the leader.
@@ -2095,6 +2100,11 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // ---- paused: only the pauses that end by themselves are watched ----
     if (run.state == State::Paused)
     {
+        // A pause freezes the sight pull too: its phase ends and its hold goes, so the tank is not left parked in cover while the run waits
+        // (a unit on a pet alone would keep the ordinary fight lift away until combat drops).
+        if (run.losPhase != DungeonRun::LosPullPhase::Watch)
+            DungeonRun::EndLosPull(run);
+        h3::ReleaseLosPullHold(rec.leader);
         // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();
@@ -2382,6 +2392,10 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // The run's own named events (#904: the dead lead's corpse regroup and the revival hold): into the event ring.
     for (DungeonRun::Run::EventNote const& event : DungeonRun::TakeRunEvents(run))
         Note(rec, nowMs, event.name.c_str(), run.step < plan->steps.size() ? int32(run.step) : -1, event.why);
+    // The sight pull's hold goes with the pull, in a fight too, whatever ended it (its own ending, a guard, an ineligible fight): the tank's
+    // stay is lifted now, never left until the fight ends. A record on another step is the ordinary hold rules' own.
+    if (run.losMoveSet && !DungeonRun::LosPullKeepsHold(run))
+        h3::ReleaseLosPullHold(rec.leader);
     // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
     // skip did not go even when the step defers instead of pausing.
     for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
@@ -2418,7 +2432,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     }
     if (!order.empty() && !losVetoed)
     {
-        OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order));
+        OrderAnswer const answer = Issue(rec, order, nowMs, DungeonRun::IsGatherOrder(run, order),
+            run.losPhase == DungeonRun::LosPullPhase::Go && order == run.losOrder ? run.losMoveSerial : 0);
         // G8: a refused automatic cc order assigned nothing: the unit, bot, mark and budget go back for the next pick (the Turtle glue calls it after every order).
         DungeonRun::CcOrderTaken(run, order, answer.accepted);
         if (answer.accepted)
@@ -3877,6 +3892,54 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
         tankFighting = ai::StandPullTankHolds(lead && lead->IsAlive(), lead && lead->IsInCombat(), leash.fightMs);
         Unit* const victim = lead ? lead->GetVictim() : nullptr;
         tankTarget = victim ? TortoiseBots::guid::Key(victim->GetGUID()) : 0;
+        return true;
+    }
+    return false;
+}
+
+bool FightTetherOfMember(Player* member, ai::FightTether& out)
+{
+    float const limit = sPlayerbotAIConfig.dungeonRunFightTetherYd;
+    if (!member || limit <= 0.0f)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        // The tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
+        // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk.
+        if (rec->leader == guid || IsPlayerLed(*rec) || rec->run.reviveBring.count(member->GetName()) ||
+            BotMgr::Instance().RunningBack(guid) || DungeonRun::LosPullKeepsHold(rec->run))
+            return false;
+        // A boss tactic's movement and a breath surfacing own their member's moves.
+        PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(member);
+        if (memberAi && (ai::BossMovementOwnedByTactics(memberAi, member) || ai::SurfacingForBreath(memberAi)))
+            return false;
+        Group* const group = member->GetGroup();
+        if (!group)
+            return false;
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (!BotMgr::Instance().IsBot(slot.guid))
+                return false;
+        Player* const lead = ObjectAccessor::GetPlayer(*member, rec->leader);
+        if (!lead || !lead->IsInWorld() || lead->GetMapId() != member->GetMapId())
+            return false;
+        bool const leadAlive = lead->IsAlive();
+        // The fight: the lead bot or the member is in combat now (the run's own tick is a second old).
+        if (!member->IsInCombat() && !(leadAlive && lead->IsInCombat()))
+            return false;
+        ai::StandPullLeash const leash = DungeonRun::StandLeashFor(rec->run);
+        out = ai::FightTether();
+        out.on = true;
+        out.limitYd = limit;
+        // The stand is the anchor while the leash holds the stand's fight: not once the tank's hold on it was released (no unit came to the
+        // stand: the tank goes to the pack and the ranged members follow it). The tank's own pullback run (the roam grace, 15 s) keeps it.
+        ai::FightTetherAnchor(out, leash.on && !leash.tankReleased, leash.x, leash.y, leash.z, leadAlive, lead->GetPositionX(),
+            lead->GetPositionY(), lead->GetPositionZ());
         return true;
     }
     return false;

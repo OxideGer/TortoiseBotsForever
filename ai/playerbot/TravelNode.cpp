@@ -2721,8 +2721,6 @@ void TravelNodeMap::generateStartNodes()
     startNames[RACE_TAUREN] = "Tauren";
     startNames[RACE_GNOME] = "Dwarf and Gnome";
     startNames[RACE_TROLL] = "Orc and Troll";
-    startNames[RACE_GOBLIN] = "Goblin";
-    startNames[0xFF] = "High Elf";
 
     for (uint32 i = 0; i < MAX_RACES; i++)
     {

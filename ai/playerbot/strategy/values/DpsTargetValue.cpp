@@ -16,13 +16,13 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/policy/combat/PackSafeKillPolicy.h"
 #include "Map.h"
 #include "PhasingHandler.h"
 #include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
-#include "playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h"
 #include "host/TbGuidKey.h"
 #include "host/TbIgnore.h"
 #include "host/run/TbRunPlan.h"
@@ -241,6 +241,9 @@ namespace
     {
         if (!unit || !ai || !bot)
             return false;
+        // #1049: a unit the member would have to leave the fight tether's bound (30 yd of the tank) to reach is no pick.
+        if (ai::FightTetherHoldsTarget(ai, bot, unit, -1.0f))
+            return true;
         // A ranged_only row's subject stands out of this melee bot's reach: it is left for the adds, exactly like a
         // held boss entry (the helper carries the kind's own key and the melee role gate).
         if (IsRangedOnlyHeld(ai, bot, unit))
@@ -289,23 +292,6 @@ namespace
         { return GateHoldFighters(ai, row.targetEntry, GateHoldRadius(row.windowSec)); };
         return DpsLeavesAlone(true, active, unit->GetEntry(), static_cast<int>(unit->GetHealthPct()), countNear,
                               countFighting);
-    }
-
-    // Solnius Call of Nightmare (Emerald Sanctum, 807): while a major add
-    // lives, a DPS bot's dps target is that add (the one it already hits,
-    // else the nearest), so "dps assist" agrees with "solnius attack add"
-    // instead of resetting the bot to Solnius every tick. Cached attackers
-    // only, and only while the "solnius" fight strategy is on.
-    Unit* SolniusAddTarget(PlayerbotAI* ai, Player* bot)
-    {
-        if (bot->GetMapId() != 807 || !ai->HasStrategy("solnius", BotState::BOT_STATE_COMBAT))
-            return nullptr;
-        if (PlayerbotAI::IsTank(bot) || PlayerbotAI::IsHeal(bot))
-            return nullptr;
-        Unit* current = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
-        if (IsSolniusAdd(current) && current->IsAlive() && !current->IsFriendlyTo(bot))
-            return current;
-        return FindSolniusAdd(ai);
     }
 
     // mod-playerbots DPS target tournament (LD-1/LD-4): lifetime buckets per
@@ -741,11 +727,8 @@ Unit* DpsTargetValue::Calculate()
     // the next pick like the tank's victim below. A mark on a member the group holds falls through to the group's pick
     // for the same reason the tactic exists (that member has to live to the burn); an explicit attack order above is
     // the only thing that outranks the tactic, and a mark anywhere else still wins.
-    // Solnius adds beat the tank's target and raid marks (both are Solnius).
-    if (Unit* add = SolniusAddTarget(ai, bot))
-        return add;
-
     Unit* rti = RtiTargetValue::CalculateFocus();
+    if (rti && AttackersValue::IgnoresTrainingDummy(rti, bot)) rti = nullptr;   // a marked dummy is no pick without an order
 
     // #846: the tank's fight comes before the mark. With the group tank on a mob that is not the skull (or with the
     // skull on a pull target no tank holds), DPS assists the tank's target instead of the skull - the kill that keeps
@@ -887,7 +870,7 @@ Unit* DpsAoeTargetValue::Calculate()
             return explicitTarget;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
-    if (rti && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
+    if (rti && !AttackersValue::IgnoresTrainingDummy(rti, bot) && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
 
     FindMaxHpTargetStrategy strategy(ai);
     return TargetValue::FindTarget(&strategy);
