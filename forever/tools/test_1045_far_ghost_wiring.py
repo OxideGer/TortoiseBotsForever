@@ -53,13 +53,15 @@ class FarGhostWiring(unittest.TestCase):
     def test_the_party_revive_leaves_a_body_the_rescue_owns(self):
         orders = text("forever/src/host/run/TbRunOrders.cpp")
         owns = orders[orders.index("bool FarRescueOwnsBody("):orders.index("// `revive party`: every dead bot releases")]
-        for needle in ("!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty() || !sPlayerbotAIConfig.dungeonRunReviveRouteReturn",
-                       "run.wipeReturnOwed || run.wipeReturnDue", "group->isRaidGroup()", "!BotMgr::Instance().IsBot(slot.guid)",
-                       "bot->FindMap() != lead->FindMap()", "DungeonRun::kReviveBringOutYd", "DungeonRun::FarRescueTriesLeft(run, bot->GetName())"):
-            self.assertIn(needle, owns)
+        self.assertIn("ctx.runRec->farRescueOwned", owns)
+        self.assertNotIn("GetDistance", owns)  # one rule: the policy's, on the tick's facts (no second geometry here)
         body = orders[orders.index("OrderAnswer DoReviveParty("):]
         body = body[:body.index("batch.Add(bot, \"release\", true, false);")]
-        self.assertIn("if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, party, bot))", body)
+        self.assertIn("        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))\n        {\n            ++ghosts;\n            continue;\n        }", body)
+        # the glue gives the order the policy's own decision each tick
+        glue = text("forever/src/host/run/TbRun.cpp")
+        self.assertIn("rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);", glue)
+        self.assertLess(glue.index("rec.farRescueOwned ="), glue.index("ApplyGhostRescues(rec, nowMs);"))
 
     def test_the_teleport_marks_a_practice_revive_only_when_asked(self):
         h4 = text("forever/src/host/TbH4.cpp")

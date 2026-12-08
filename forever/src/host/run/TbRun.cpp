@@ -2301,6 +2301,8 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The far-body rescue's owned dead (the glue's party revive reads them, TbRunOrders.cpp): the policy's own rule on this tick's facts.
+    rec.farRescueOwned = playerLed ? std::vector<std::string>() : DungeonRun::FarRescueOwned(run, facts);
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
     // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
     // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real

@@ -1339,29 +1339,16 @@ OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::strin
     return Accept(answer, only.empty() ? "party" : "bot:" + only, answer.bots);
 }
 
-// #1045: a dead bot the run's far-body rescue still owns (DungeonRunPolicy.h FarGhostRaise): its body lies more than
-// kReviveBringOutYd from the living lead bot, in this instance copy, in a bot-only non-raid party of a bot-led run with
-// DungeonRunReviveRouteReturn on, and the rescue has a try left. The rescue raises it BY the teleport to the lead bot; a release
-// here would revive it on the spot, in the pack that killed it (a refused teleport falls through to nothing else).
-bool FarRescueOwnsBody(Party const& ctx, ResolvedParty const& party, Player* bot)
+// #1045: a dead bot the run's far-body rescue still owns: the policy's own decision on this tick's facts (RunRec::farRescueOwned,
+// DungeonRun::FarRescueOwned: a body past kReviveBringOutYd by the corpse's own place, a bot-only non-raid party with every slot
+// read, no wipe return, a try left). The rescue raises it BY the teleport to the lead bot; a release here would revive it on the
+// spot, in the pack that killed it (a refused teleport falls through to nothing else). A player's `.tb cmd revive` has none.
+bool FarRescueOwnsBody(Party const& ctx, Player* bot)
 {
-    if (!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty() || !sPlayerbotAIConfig.dungeonRunReviveRouteReturn)
+    if (!ctx.fromRun || !ctx.runRec)
         return false;
-    DungeonRun::Run const& run = ctx.runRec->run;
-    Player* const lead = party.lead;
-    if (!lead || bot == lead || !lead->IsAlive() || run.state != DungeonRun::State::Running || run.wipeReturnOwed || run.wipeReturnDue)
-        return false;
-    Group* const group = lead->GetGroup();
-    if (!group || group->isRaidGroup())
-        return false;
-    for (Group::MemberSlot const& slot : group->GetMemberSlots())
-        if (!BotMgr::Instance().IsBot(slot.guid))
-            return false; // a real player, or a slot that cannot be read: no teleport on a guess
-    if (!bot->FindMap() || bot->FindMap() != lead->FindMap())
-        return false; // another copy of the dungeon (or not placed)
-    if (bot->GetDistance(lead) <= DungeonRun::kReviveBringOutYd)
-        return false;
-    return DungeonRun::FarRescueTriesLeft(run, bot->GetName());
+    std::vector<std::string> const& owned = ctx.runRec->farRescueOwned;
+    return std::find(owned.begin(), owned.end(), bot->GetName()) != owned.end();
 }
 
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
@@ -1391,7 +1378,7 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
         }
         // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
         // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
-        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, party, bot))
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))
         {
             ++ghosts;
             continue;
