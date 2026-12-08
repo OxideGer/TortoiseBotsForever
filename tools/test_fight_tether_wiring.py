@@ -91,6 +91,8 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("walked.holdUntilMs = now + kFightTetherTargetHoldMs", sup)
         hold = body(REACH_CPP, "bool ai::FightTetherHoldsTarget(")
         self.assertIn("holdUntilMs", hold)
+        # a unit it can shoot where it stands (in range and in sight) is no reason to move: the hold does not apply to it
+        self.assertIn("bot->GetDistance(target) <= reachNow && bot->IsWithinLOSInMap(target)", hold)
 
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())

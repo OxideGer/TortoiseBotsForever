@@ -292,9 +292,16 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
     {
         auto& table = FightTetherWalkedTable();
         auto const walked = table.find(TortoiseBots::guid::Key(bot->GetGUID()));
+        // A unit the member was just walked back from stays out of its reach, unless it can shoot it where it stands (in range and in
+        // sight): then it is no reason to move, and the unit it shares with the tank is its pick again.
         if (walked != table.end() && walked->second.targetKey == TortoiseBots::guid::Key(target->GetGUID()) &&
             static_cast<int32>(walked->second.holdUntilMs - WorldTimer::getMSTime()) > 0)
-            return true;
+        {
+            float const reachNow = reachYd > 0.0f ? reachYd :
+                (m.role == FightTetherRole::Melee ? sPlayerbotAIConfig.meleeDistance : ai->GetRange("spell"));
+            if (!(bot->GetDistance(target) <= reachNow && bot->IsWithinLOSInMap(target)))
+                return true;
+        }
     }
     if (m.role == FightTetherRole::Melee)
         m.targetFleeing = TortoiseBots::run::UnitIsFleeing(target);

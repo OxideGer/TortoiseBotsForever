@@ -30,7 +30,7 @@ namespace ai
     constexpr float kFightTetherHealMarginYd = 2.0f;   // a healer keeps this much inside its heal range of the tank
     constexpr float kFightTetherCastOverYd = 8.0f;     // a cast under way is walked away from only this far past the bound
     constexpr float kFightTetherReachSlackYd = 4.0f;   // a ranged reach aims inside its range and may walk on for sight: the pick allows for it
-    constexpr std::uint32_t kFightTetherTargetHoldMs = 15000; // a unit the member was walked back from is no pick for this long (no walk out, walk back loop)
+    constexpr std::uint32_t kFightTetherTargetHoldMs = 8000;  // a unit the member was walked back from needs no walk for this long (no walk out, walk back loop)
     constexpr std::uint32_t kFightTetherBackoffMs = 10000;    // a walk back that makes no headway for kFightTetherNoHeadwayWalks gives the member to its own movement this long
     constexpr unsigned kFightTetherDirectAfterWalks = 3;      // walks with no headway: the next goes to the reference's own spot (a point the navmesh knows)
     constexpr unsigned kFightTetherNoHeadwayWalks = 6;
@@ -105,15 +105,16 @@ namespace ai
         return m.role != FightTetherRole::Melee || m.targetFleeing;
     }
 
-    // The member is past the bound: from the anchor, or (a healer) out of its heal range of the living tank or out of its sight.
+    // The member is past the bound: from the anchor; a healer with a living tank is held to the tank instead (its heal range of it and
+    // its sight), whatever the anchor: with a stand pull's tank fetching the pack far out no spot would satisfy both, and the live
+    // tank's healing comes first.
     inline bool FightTetherOutside(FightTether const& t, FightTetherMember const& m)
     {
         if (!FightTetherApplies(t, m))
             return false;
-        float const bound = FightTetherBoundYd(t, m);
-        if (FightTetherDist(m.x, m.y, m.z, t.ax, t.ay, t.az) > bound)
-            return true;
-        return FightTetherOutOfHealReach(t, m);
+        if (m.role == FightTetherRole::Healer && t.tankAlive)
+            return FightTetherOutOfHealReach(t, m);
+        return FightTetherDist(m.x, m.y, m.z, t.ax, t.ay, t.az) > FightTetherBoundYd(t, m);
     }
 
     // The walk back: true with the point (wx, wy, wz) on the way from the member to its reference (the tank for a healer, else the
@@ -149,18 +150,14 @@ namespace ai
         return true;
     }
 
-    // Whether a spot is inside the bound (a kite or flee landing): from the anchor, and for a healer within its heal range of the tank.
+    // Whether a spot is inside the bound (a kite or flee landing): from the anchor; a healer with a living tank, within its heal range of it.
     inline bool FightTetherPointAllowed(FightTether const& t, FightTetherMember const& m, float px, float py, float pz)
     {
         if (!FightTetherApplies(t, m))
             return true;
-        float const bound = FightTetherBoundYd(t, m);
-        if (FightTetherDist(px, py, pz, t.ax, t.ay, t.az) > bound)
-            return false;
-        if (m.role == FightTetherRole::Healer && t.tankAlive &&
-            FightTetherDist(px, py, pz, t.tx, t.ty, t.tz) > FightTetherHealYd(t, m))
-            return false;
-        return true;
+        if (m.role == FightTetherRole::Healer && t.tankAlive)
+            return FightTetherDist(px, py, pz, t.tx, t.ty, t.tz) <= FightTetherHealYd(t, m);
+        return FightTetherDist(px, py, pz, t.ax, t.ay, t.az) <= FightTetherBoundYd(t, m);
     }
 
     // Whether the member may go for a unit at (ux, uy, uz) with a reach of reachYd (a spell's range, the melee reach): not when it

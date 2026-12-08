@@ -139,6 +139,21 @@ int main()
         CHECK(!FightTetherMayReach(t, healer, 50.0f, 0, 0, 20.0f));
     }
 
+    // A stand pull with the tank fetching the pack far out: the healer next to the tank is inside, though far from the stand (live healing first).
+    {
+        FightTether t;
+        t.on = true;
+        FightTetherAnchor(t, true, 0, 0, 0, true, 60, 0, 0); // leash armed (the stand), the tank 60 yd out
+        FightTetherMember healer = At(FightTetherRole::Healer, 50.0f);
+        healer.healRangeYd = 40.0f;
+        CHECK(!FightTetherOutside(t, healer));                      // 10 yd from the tank, 50 from the stand
+        CHECK(FightTetherPointAllowed(t, healer, 55.0f, 0, 0));
+        healer.x = 5.0f;                                            // at the stand, 55 yd from the tank: out of heal reach
+        CHECK(FightTetherOutside(t, healer));
+        FightTetherMember mage = At(FightTetherRole::Ranged, 50.0f); // a ranged member still keeps to the stand
+        CHECK(FightTetherOutside(t, mage));
+    }
+
     // A walk back that made no headway goes straight to the reference's own spot (a healer behind a wall or on another floor), at its height.
     {
         FightTether t = TankTether();
