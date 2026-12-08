@@ -6,6 +6,8 @@
 
 #include <vector>
 
+#include "runtime/policy/pet/PetResummonGuardPolicy.h"
+
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "ObjectMgr.h"
@@ -124,6 +126,32 @@ inline void SetNameTimestamp(Pet* pet, uint32 timestamp)
 inline bool PetLoadPending(Player const* bot)
 {
     return bot && !bot->GetPetGUID().IsEmpty() && !bot->GetPet();
+}
+
+// The core brings the pet remembered at login back 4 s after the player enters the world (Player::Update reads
+// Player::m_petResummonDelay, set by HandlePlayerLogin), and unlike every pet load the module starts, that one
+// is not gated on combat. A pet load started in a tick that kills the bot aborts the core: the death's
+// RemovePet(nullptr, PET_SAVE_NOT_IN_SLOT) resets the stable's current row while the load is in flight, then
+// RemoveAllControlled UnSummons the loading pet, whose SavePetToDB no-ops while m_loading, so Player::RemovePet's
+// "currentPet && currentPet->PetNumber == pet->GetCharmInfo()->GetPetNumber()" assert fires (8 Dec 2026 world
+// crash, pool warlock Dotster). Push the core's timer out while the bot is in danger; it fires after the fight
+// (the rule and its reasoning: runtime/policy/pet/PetResummonGuardPolicy.h).
+//
+// Called from BotMgr::Update, i.e. WorldScript::OnBeforeMapsUpdate, so the push lands before this tick's map
+// update runs Player::Update and reads the timer.
+inline void DeferPetResummonInDanger(Player* bot)
+{
+    if (!bot || !bot->IsInWorld())
+        return;
+
+    TortoiseBots::PetResummonGuardInputs inputs;
+    inputs.alive = bot->IsAlive();
+    inputs.inCombat = bot->IsInCombat();
+    inputs.healthPct = bot->GetHealthPct();
+    inputs.petRemembered = bot->GetTemporaryUnsummonedPetNumber() != 0;
+    inputs.petGuidSet = !bot->GetPetGUID().IsEmpty();
+    if (TortoiseBots::ShouldDeferPetResummon(inputs))
+        bot->DelayPetResummon(TortoiseBots::PET_RESUMMON_DEFER_MS);
 }
 
 // A bot's pet removed for good: the hunter pet is saved as deleted, and its stable rows are removed.
