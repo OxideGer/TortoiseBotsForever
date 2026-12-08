@@ -20156,6 +20156,10 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
 // move-only replay is never its way. The return is settled: nothing stays owed.
 inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note)
 {
+    // A landed wipe return (settled teleport or party already on the point) spends no tries or waits of the next one: the
+    // counts belong to this return, and a later wipe at the same step would otherwise run out of teleports (#1044 review).
+    r.strandTries = 0;
+    r.strandWaits = 0;
     r.step = target;
     NoteCheckpoint(r, target);
     // #812's wipe state stays: the run walks forward to the wipe's area again, rests to full on the way and counts
@@ -20417,7 +20421,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         float const away = r.strandParty
             ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandPartyX, r.strandPartyY, r.strandPartyZ)
             : ai::PlanDistance(f.leadX, f.leadY, f.leadZ, destX, destY, destZ);
-        if (away > (r.strandParty ? kGatherYd : kArriveYd))
+        // #1037 (Uldaman, run step 82): the full wipe's party was revived beside the pack that killed it and fought on; the
+        // wipe return's teleport landed (the glue refuses one it did not make), and the lead bot was 12.2 yd off the point
+        // after the settle because the fight (or the next walk) had taken it. A wipe return's lead bot that stands more than
+        // kGatherYd from the spot it was sent from (a teleport moved it; a lead bot that stayed put or drifted a few yards did
+        // not) and within kGatherYd of the point, on its floor, has landed: every member was teleported beside the point and
+        // is gathered by the run's own regroup. A short teleport (the spot and the point under kGatherYd apart) keeps the strict kArriveYd judgement.
+        bool const leftOrigin = WipeSkip(r) && !r.strandParty && away > kArriveYd && away <= kGatherYd &&
+            std::fabs(f.leadZ - destZ) <= kStragglerDzYd && // the point's own floor, not 12 yd above or below it
+            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ) > kGatherYd &&
+            ai::PlanDistance(r.strandX, r.strandY, r.strandZ, destX, destY, destZ) > kGatherYd; // a long teleport only
+        if (away > (r.strandParty ? kGatherYd : kArriveYd) && !leftOrigin)
         {
             StrandFailed(r, "the lead bot stands " + Num(away) + " yd from " + (r.strandParty ? "the party" : "the point") +
                 " after it");

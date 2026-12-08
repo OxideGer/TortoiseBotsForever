@@ -2210,6 +2210,86 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# TBF #1037: uldaman leg 7, the pull of group 4 (7290) beside Galgann's group.
+ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
+ULD_GALGANN = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_uldaman_galgann_stand.sql')
+ULD_STAND_PULL = 8192                                         # ai::kPlanFlagStandPull
+
+
+def uldaman_galgann_apply(rows, text):
+    """The step rows {(leg, seq): row} after the migration's statements (run in SQLite on the plan's step rows)."""
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE ai_dungeon_step (plan TEXT, leg INT, seq INT, kind TEXT, entry INT, x REAL, y REAL, z REAL, '
+               'radius REAL, item INT, param INT, flags INT, timeout_s INT, entries TEXT, comment TEXT)')
+    cols = ('plan', 'leg', 'seq', 'kind', 'entry', 'x', 'y', 'z', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'comment')
+    for r in rows.values():
+        db.execute('INSERT INTO ai_dungeon_step VALUES (' + ','.join('?' * len(cols)) + ')', [r[c] for c in cols])
+    for stmt in re.findall(r'\bUPDATE\s+`ai_dungeon_step`.*?;', text, re.S):
+        db.execute(stmt.replace('`', ''))
+    db.row_factory = sqlite3.Row
+    return {(r['leg'], r['seq']): dict(r) for r in db.execute('SELECT * FROM ai_dungeon_step')}
+
+
+def test_uldaman_galgann_stand_pull():
+    """TBF #1037 (dev run 12-07: the pull of group 4, run step 82, wiped the party; Galgann 7291 and the Geologists 7030 joined).
+
+    The migration is two UPDATEs of leg 7 seq 7 and 8 of the uldaman steps (no plan, leg or unit row, no step added), idempotent.
+    Group 4 is a stand pull from the stand row right before it; the stand is on the plan's own row-9 point, within a ranged
+    pull's reach (33 yd) of the pack's nearest unit and 25+ yd from every spawn that is alive then and not the pull's own (the
+    Geologists, Galgann, the 4848/4849 patrol). plan_clearance (#1004, when it is in this tree) is clean on leg 7 seq 6-9."""
+    problems = []
+    if not os.path.exists(ULD_GALGANN):
+        return [f'{os.path.basename(ULD_GALGANN)} is missing']
+    text = open(ULD_GALGANN, encoding='utf-8').read()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`(.*?);", text, re.S):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step' or not re.search(r"`leg` = 7\b", m.group(3)):
+            problems.append(f'the migration does more than update leg 7 steps: {m.group(1)} {m.group(2)}')
+    table = read_plan(ULD_PLAN)
+    base = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
+    units = table['ai_dungeon_step_unit'][1]
+    rows = uldaman_galgann_apply(base, text)
+    if uldaman_galgann_apply(rows, text) != rows:
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    changed = sorted(k for k in rows if rows[k] != base[k])
+    if changed != [(7, 7), (7, 8)]:
+        problems.append(f'rows changed other than leg 7 seq 7 and 8: {changed}')
+    stand, pull = rows[(7, 7)], rows[(7, 8)]
+    if stand['kind'] != 'move' or pull['kind'] != 'pull' or str(pull['entries']) != '7290':
+        problems.append('leg 7 seq 7 / 8 are not the stand move and the pull of 7290')
+    if not int(pull['flags']) & ULD_STAND_PULL:
+        problems.append('leg 7 seq 8 is not a stand pull (8192)')
+    if (float(stand['x']), float(stand['y']), float(stand['z'])) != (float(base[(7, 9)]['x']), float(base[(7, 9)]['y']), float(base[(7, 9)]['z'])):
+        problems.append('the stand is not the plan\'s own leg 7 seq 9 point (a point the runs already walked)')
+    own = [(float(u['x']), float(u['y'])) for u in units if (int(u['leg']), int(u['seq'])) == (7, 8)]
+    sx, sy, sz = float(stand['x']), float(stand['y']), float(stand['z'])
+    if not own or min(math.hypot(x - sx, y - sy) for x, y in own) > 33.0:
+        problems.append('the stand is over 33 yd from the pack\'s nearest unit (a ranged pull reaches about 33)')
+    dead = {(int(u['leg']), int(u['seq'])) for u in units if (int(u['leg']), int(u['seq'])) < (7, 8)}
+    dead_xy = {(round(float(u['x']), 2), round(float(u['y']), 2)) for u in units if (int(u['leg']), int(u['seq'])) in dead}
+    own_xy = {(round(x, 2), round(y, 2)) for x, y in own}
+    spawns, _ = P.read_spawns(70)
+    for sp in spawns:
+        xy = (round(sp['x'], 2), round(sp['y'], 2))
+        if sp['guid'] >= 25000000 or xy in own_xy or xy in dead_xy or abs(sp['z'] - sz) > 8.0:
+            continue
+        d = math.hypot(sp['x'] - sx, sp['y'] - sy)
+        if d < 25.0 and sp['entry'] not in (7290,):
+            problems.append(f"the stand is {d:.1f} yd from the living {sp['entry']} {sp['guid']} (want 25+)")
+    for u in units:
+        if (int(u['leg']), int(u['seq'])) == (7, 13) and int(u['entry']) in (7291, 7030):
+            if math.hypot(float(u['x']) - sx, float(u['y']) - sy) < 40.0:
+                problems.append(f"the stand is under 40 yd from Galgann's group ({u['entry']})")
+    try:
+        import plan_clearance as pcl
+    except ImportError:
+        pcl = None                                            # lands with #1026; the checks above hold until then
+    if pcl is not None:
+        steps = {k: dict(v) for k, v in rows.items()}
+        errors = pcl.clearance_errors(steps, units, 70, scope=pcl.scope_rows((7, 6, 9)))
+        problems.extend(f'plan_clearance: {e}' for e in errors)
+    return problems
+
+
 # TBF #1034: the zf-15 live run (begun at step 240) paused four times at leg 14's wait_clear: "5650 spawn 20081543 still alive at the
 # spawn this wait guards". A wait_clear never pulls what it guards, so every spawn it guards must be owned by a pull or boss row before it.
 ZF_WAIT_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_leg14_wait_pull.sql')
@@ -2381,6 +2461,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_serrakis_swim_route()
     print('blackfathom Old Serra\'kis swim route:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_uldaman_galgann_stand_pull()
+    print('uldaman galgann stand pull:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

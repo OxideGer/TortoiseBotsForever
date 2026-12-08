@@ -12518,6 +12518,129 @@ static void TestFullPartyWipeReturnsByTheRescue()
         std::string::npos);
 }
 
+// #1037 (Uldaman step 82): the revived party fought the pack that killed it, the wipe return's teleport landed, and the lead
+// bot stood 12.2 yd off the point after the settle. That is a landed teleport, not a failed one (the run paused "failed 3
+// times (the lead bot stands 12.2 yd from the point after it)"); a lead bot that stayed within the gather range of the spot it was
+// sent from (a short teleport, or none), or one farther than the gather range off the point, is still a failed teleport.
+static void TestWipeReturnLandingFoughtOffThePointIsLanded()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10), Step(PlanStepKind::Move, 50), Step(PlanStepKind::Move, 90),
+        PullStep(130, {1})};
+    auto armed = [&](Run& r, float startX = 0.0f)
+    {
+        Facts dead = Party(130);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        Tick(r, dead);
+        Tick(r, dead); // revive party
+        for (int i = 0; i < 30; ++i)
+            Tick(r, dead);
+        Facts gather = Party(0);
+        gather.leadX = startX;
+        gather.maxMemberYd = 5;
+        for (const char* name : {"Ann", "Bo", "Cy", "Di"})
+        {
+            MemberFact m;
+            m.name = name;
+            m.yd = 5.0f;
+            gather.members.push_back(m);
+        }
+        gather.pointLiquid = [](float, float, float) { return false; };
+        gather.pointFloorZ = [](float, float, float z) { return z; };
+        Tick(r, gather);
+        CHECK(r.strandDue && r.strandWipe);
+        r.approachSkips = kMaxApproachSkips;
+        RescueReadClear(gather, r);
+        std::vector<std::string> sent;
+        for (int i = 0; i < 8 && sent.size() < 5; ++i)
+        {
+            std::string const o = Tick(r, gather);
+            if (!o.empty())
+                sent.push_back(o);
+        }
+        CHECK(sent.size() == 5 && r.strandOn);
+        return gather;
+    };
+    auto settle = [&](Run& r, Facts f)
+    {
+        for (std::uint32_t ms = kTickMs; ms < kStrandSettleMs; ms += kTickMs)
+            Tick(r, f);
+        Tick(r, f);
+    };
+    // 12.2 yd off the point (it was sent from 0, the point is at 90): landed.
+    Run off12 = Start(&plan, 3);
+    Facts base = armed(off12);
+    Facts off = base;
+    off.leadX = 90.0f - 12.2f;
+    off12.strandTries = 2; // two failed tries of this return before it landed: a landed wipe return resets them
+    off12.strandWaits = 2;
+    settle(off12, off);
+    CHECK(off12.strandTries == 0 && off12.strandWaits == 0);
+    CHECK(!off12.strandOn && off12.strandStep == off12.step && off12.state != State::Paused && off12.strandTries == 0);
+    CHECK(off12.note.find("failed") == std::string::npos);
+    // Landed exactly on the point after two failed tries: the tries are reset too.
+    Run exact = Start(&plan, 3);
+    Facts exactBase = armed(exact);
+    exactBase.leadX = 90.0f;
+    exact.strandTries = 2;
+    settle(exact, exactBase);
+    CHECK(!exact.strandOn && exact.strandStep == exact.step && exact.strandTries == 0);
+    // The party already stands on the point (no teleport): the same reset.
+    Run there = Start(&plan, 3);
+    {
+        Facts at = Party(93);
+        at.seen = false;
+        at.pointLiquid = [](float, float, float) { return false; };
+        at.pointFloorZ = [](float, float, float z) { return z; };
+        at.rescueRead = true;
+        at.rescueReadX = 90.0f;
+        at.rescueReadY = 0.0f;
+        at.rescueReadZ = 0.0f;
+        there.wipeReturnDue = true;
+        there.walkBackDue = true;
+        there.strandTries = 2;
+        there.strandWaits = 2;
+        bool waits = true;
+        CHECK(WipeReturnRescue(there, at, &waits));
+        CHECK(there.note.find("already stands at the point") != std::string::npos);
+        CHECK(there.strandTries == 0 && there.strandWaits == 0);
+    }
+    // 12.2 yd off straight above the point (another floor): a failed try.
+    Run above = Start(&plan, 3);
+    Facts aboveBase = armed(above);
+    aboveBase.leadX = 90.0f;
+    aboveBase.leadZ = 12.2f;
+    settle(above, aboveBase);
+    CHECK(!above.strandOn && above.strandStep != above.step && above.strandTries == 1);
+    // 25 yd off: a failed try, sent again.
+    Run far = Start(&plan, 3);
+    Facts farBase = armed(far);
+    farBase.leadX = 90.0f - 25.0f;
+    settle(far, farBase);
+    CHECK(!far.strandOn && far.strandStep != far.step && far.strandTries == 1);
+    // A short teleport (sent from 70, the point at 90) and the lead bot moved back 12.2 yd: it is within the gather range of the
+    // spot it was sent from, so the strict arrival judgement stays (a failed try).
+    Run shortTele = Start(&plan, 3);
+    Facts shortArmed = armed(shortTele, 70.0f);
+    shortArmed.leadX = 90.0f - 12.2f;
+    settle(shortTele, shortArmed);
+    CHECK(!shortTele.strandOn && shortTele.strandStep != shortTele.step && shortTele.strandTries == 1);
+    // A short teleport (72 -> 90, 18 yd) and the lead bot ran 4 yd on past the point: 22 yd from where it was sent from, but the
+    // teleport is under the gather range, so the strict judgement stays (a failed try).
+    Run shortPast = Start(&plan, 3);
+    Facts shortPastF = armed(shortPast, 72.0f);
+    shortPastF.leadX = 94.0f;
+    settle(shortPast, shortPastF);
+    CHECK(!shortPast.strandOn && shortPast.strandStep != shortPast.step && shortPast.strandTries == 1);
+    // Still where it was sent from: the teleport did not happen, a failed try.
+    Run stayed = Start(&plan, 3);
+    Facts stuck = armed(stayed);
+    settle(stayed, stuck);
+    CHECK(!stayed.strandOn && stayed.strandStep != stayed.step && stayed.strandTries == 1);
+}
+
 // Issue #828: a member's landing the host refuses stops the wipe return with its reason, and nothing is given back from the
 // run's approach skips (the return was never counted): a refusal of the first member moved nobody; one after a member moved
 // says how many moved.
@@ -61030,6 +61153,7 @@ int main()
     TestRefusedGatherIsRetriedOnceThenLeftOut();
     TestWipeRegroupsAndWalksBack();
     TestFullPartyWipeReturnsByTheRescue();
+    TestWipeReturnLandingFoughtOffThePointIsLanded();
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
