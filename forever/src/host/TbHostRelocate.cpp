@@ -119,6 +119,20 @@ bool IsolatedRescuePoint(WorldLocation const& loc)
     return PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->ID);
 }
 
+bool TeleportToDestination(Player* bot, PlayerInfo const* info, ai::RescueDestination destination)
+{
+    switch (destination)
+    {
+        case ai::RescueDestination::Start:
+            return info && bot->TeleportTo(info->createPosition.Loc);
+        case ai::RescueDestination::HomeBind:
+            return bot->TeleportTo(bot->m_homebind);
+        case ai::RescueDestination::None:
+            break;
+    }
+    return false;
+}
+
 bool MoveToStart(Player* bot)
 {
     PlayerInfo const* const info = sObjectMgr->GetPlayerInfo(bot->GetRace(), bot->GetClass());
@@ -128,19 +142,25 @@ bool MoveToStart(Player* bot)
     if (info)
         facts.startIsolated = IsolatedRescuePoint(info->createPosition.Loc);
     facts.homeBindIsolated = IsolatedRescuePoint(bot->m_homebind);
-    switch (ai::ChooseRescueDestination(sPlayerbotAIConfig.allowIsolatedCustomStartingZones, facts))
+
+    bool const allowIsolatedZones = sPlayerbotAIConfig.allowIsolatedCustomStartingZones;
+    ai::RescueDestination choice = ai::ChooseRescueDestination(allowIsolatedZones, facts);
+    if (choice == ai::RescueDestination::None)
     {
-        case ai::RescueDestination::Start:
-            return bot->TeleportTo(info->createPosition.Loc);
-        case ai::RescueDestination::HomeBind:
-            return bot->TeleportTo(bot->m_homebind);
-        case ai::RescueDestination::None:
-            break;
+        TC_LOG_INFO("tortoisebots",
+            "TortoiseBots: no destination for bot {} level {}: its start and home bind are in "
+            "AiPlayerbot.IsolatedStartZones", bot->GetName(), bot->GetLevel());
+        return false;
     }
-    TC_LOG_INFO("tortoisebots",
-        "TortoiseBots: no destination for bot {} level {}: its start and home bind are in AiPlayerbot.IsolatedStartZones",
-        bot->GetName(), bot->GetLevel());
-    return false;
+    if (TeleportToDestination(bot, info, choice))
+        return true;
+    // The chosen point refused the move: the other destination may still be allowed (and is not listed).
+    if (choice == ai::RescueDestination::Start)
+        facts.startUsable = false;
+    else
+        facts.homeBindUsable = false;
+    choice = ai::ChooseRescueDestination(allowIsolatedZones, facts);
+    return choice != ai::RescueDestination::None && TeleportToDestination(bot, info, choice);
 }
 
 // A bot working a farm order farms around where it stands; the plan only
