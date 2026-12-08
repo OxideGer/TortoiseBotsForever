@@ -314,6 +314,13 @@ inline bool FasterThanAFall(float fromZ, float z, uint32_t elapsedMs)
     return fromZ - z > FallDistanceYd(elapsedMs + 500) + kFallArrivedYd;
 }
 
+// A new knockback replaced the grounding fall in the air: it carries the interrupted height, so its landing is charged from the
+// higher apex (only ever under-charged before). A teleport, another map or instance, and the fall itself never carry.
+inline bool RethrowCarriesApex(bool sameInstance, bool teleporting, bool flyingNow, bool fallSpline)
+{
+    return sameInstance && !teleporting && flyingNow && !fallSpline;
+}
+
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
 // bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
 // dropped instead of being taken for the fall's landing.
