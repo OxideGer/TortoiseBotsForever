@@ -33,7 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plan_rows_forever as P  # noqa: E402
 
-ROOT = os.path.dirname(HERE)                  # .../forever
+ROOT = os.environ.get('TORTOISEBOTS_ROOT') or os.path.dirname(HERE)  # .../forever
 REPO = os.path.dirname(ROOT)                  # the checkout
 PLAN_FILES = sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql')))
 WIDTH = {('ai_dungeon_plan', 'plan'): 32, ('ai_dungeon_plan', 'source'): 64, ('ai_dungeon_plan', 'comment'): 255,
@@ -82,8 +82,9 @@ def shipped():
     """{plan: (path, map)}: the newest file of every plan (an older file is superseded by name order).
     A later migration that only updates a plan's rows (no ai_dungeon_plan row of its own) is not a plan."""
     out = {}
-    for path in PLAN_FILES:
-        text = open(path, encoding='utf-8').read()
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql'))):
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
         table = P.parse_sql(text)
         if 'ai_dungeon_plan' not in table:
             continue
@@ -95,8 +96,8 @@ def shipped():
 
 
 def read_plan(path):
-    table = P.parse_sql(open(path, encoding='utf-8').read())
-    return table
+    with open(path, encoding='utf-8') as f:
+        return P.parse_sql(f.read())
 
 
 def header_counts(path, name):
@@ -895,27 +896,287 @@ ZF_FIX_LEGS = (9, 11)          # the only legs the fix migration may write
 ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
 
 
-def zf_apply_fix(rows, units, text):
-    """The zulfarrak step and unit rows after the fix migration: its DELETEs, its INSERTs, its UPDATE."""
-    table = P.parse_sql(text)
+def _split_sql_statements(text):
+    """Split SQL text into statements on ';' outside single quotes, backticks and comments."""
+    out, buf = [], []
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            buf.append(ch)
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            buf.append(ch)
+            if ch == '`':
+                in_bt = False
+        elif ch == '-' and i + 1 < n and text[i + 1] == '-':
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        elif ch == "'":
+            in_sq = True
+            buf.append(ch)
+        elif ch == '`':
+            in_bt = True
+            buf.append(ch)
+        elif ch == ';':
+            stmt = ''.join(buf).strip()
+            if stmt:
+                out.append(stmt)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    stmt = ''.join(buf).strip()
+    if stmt:
+        out.append(stmt)
+    return out
+
+
+def _split_outside(text, sep_pattern):
+    """Split `text` on `sep_pattern` only at parenthesis depth 0 outside quotes."""
+    rx = re.compile(sep_pattern, re.I)
+    out, start = [], 0
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            if ch == '`':
+                in_bt = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '`':
+            in_bt = True
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            m = rx.match(text, i)
+            if m:
+                out.append(text[start:i].strip())
+                i = m.end()
+                start = i
+                continue
+        i += 1
+    out.append(text[start:].strip())
+    return out
+
+
+def _parse_sql_literal(expr):
+    """Parse a SQL string or numeric literal; returns None if not a simple literal."""
+    expr = expr.strip()
+    if len(expr) >= 2 and expr[0] == "'" and expr[-1] == "'":
+        inner = expr[1:-1]
+        # verify no unescaped single quote inside
+        i, n, buf = 0, len(inner), []
+        while i < n:
+            if inner[i] == "'":
+                if i + 1 < n and inner[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                    continue
+                return None
+            buf.append(inner[i])
+            i += 1
+        return ''.join(buf)
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", expr):
+        return float(expr) if '.' in expr else int(expr)
+    return None
+
+
+def apply_migration(rows, units, text, name, source='<migration>'):
+    """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
-    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'zulfarrak' AND `leg` = (\d+);",
-                         text):
-        leg = int(m.group(2))
-        if m.group(1) == 'ai_dungeon_step':
-            rows = {k: v for k, v in rows.items() if k[0] != leg}
-        else:
-            units = [u for u in units if int(u['leg']) != leg]
-    for s in table.get('ai_dungeon_step', (None, []))[1]:
-        rows[(int(s['leg']), int(s['seq']))] = dict(s)
-    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
-                         r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
-        row = rows.get((int(m.group(4)), int(m.group(5))))
-        if row is not None:
-            row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    for stmt in _split_sql_statements(text):
+        if re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue
+        m_del = re.match(r"^DELETE\s+FROM\s+`?(\w+)`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+        if m_del:
+            tbl, where = m_del.group(1), m_del.group(2)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            plan_val = leg = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = None
+            for clause in _split_outside(where, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq_eq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>=\s*(\d+)", clause, re.I)):
+                    seq_ge = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<\s*(\d+)", clause, re.I)):
+                    seq_lt = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<=\s*(\d+)", clause, re.I)):
+                    seq_le = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
+                    seq_gt = int(mc.group(1))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+
+            def _match_del(rl, rq):
+                if leg is not None and rl != leg:
+                    return False
+                if seq_eq is not None and rq != seq_eq:
+                    return False
+                if seq_ge is not None and rq < seq_ge:
+                    return False
+                if seq_lt is not None and rq >= seq_lt:
+                    return False
+                if seq_le is not None and rq > seq_le:
+                    return False
+                if seq_gt is not None and rq <= seq_gt:
+                    return False
+                return True
+
+            if tbl == 'ai_dungeon_step':
+                rows = {k: v for k, v in rows.items() if not _match_del(k[0], k[1])}
+            else:
+                units = [u for u in units if not _match_del(int(u['leg']), int(u['seq']))]
+            continue
+
+        m_ins = re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(\w+)`?\s*\(([^)]*)\)\s*VALUES\s+(.+)$", stmt, re.I | re.S)
+        if m_ins:
+            tbl = m_ins.group(1)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            norm = re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt, count=1, flags=re.I) + ";\n"
+            parsed = P.parse_sql(norm)
+            if tbl not in parsed or not parsed[tbl][1]:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if tbl == 'ai_dungeon_step':
+                for s in parsed[tbl][1]:
+                    if s.get('plan') == name:
+                        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+            else:
+                for u in parsed[tbl][1]:
+                    if u.get('plan') == name:
+                        units.append(dict(u))
+            continue
+
+        m_upd = re.match(r"^UPDATE\s+`?(\w+)`?\s+SET\s+(.*?)\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+        if m_upd:
+            tbl, set_part, where_part = m_upd.group(1), m_upd.group(2), m_upd.group(3)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            plan_val = leg = seq = kind = None
+            abs_guards = []
+            for clause in _split_outside(where_part, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
+                    kind = mc.group(1)
+                elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
+                    abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None or leg is None or seq is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+            assigns = []
+            for item in _split_outside(set_part, r"\s*,\s*"):
+                mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+                if not mc:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                col, rhs = mc.group(1), mc.group(2).strip()
+                lit = _parse_sql_literal(rhs)
+                if lit is not None:
+                    assigns.append((col, 'set', lit))
+                elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and mb.group(1) == col:
+                    assigns.append((col, 'bitor', int(mb.group(2))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+
+            def _apply_to(row):
+                if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
+                    return False
+                for col, op, val in assigns:
+                    if op == 'bitor':
+                        row[col] = int(row[col]) | val
+                    else:
+                        row[col] = val
+                return True
+
+            if tbl == 'ai_dungeon_step':
+                row = rows.get((leg, seq))
+                if row is not None and (kind is None or row['kind'] == kind):
+                    if _apply_to(row) and int(row['seq']) != seq:
+                        rows.pop((leg, seq))
+                        rows[(leg, int(row['seq']))] = row
+            else:
+                for u in units:
+                    if int(u['leg']) == leg and int(u['seq']) == seq:
+                        _apply_to(u)
+            continue
+
+        if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
     return rows, units
+
+
+def final_plan(name, skip=()):
+    """(steps {(leg, seq): row}, units [row]) of `name` after its newest plan file and every later migration naming it."""
+    base_path, _mp = shipped()[name]
+    table = read_plan(base_path)
+    rows = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
+    units = [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    skip_set = {skip} if isinstance(skip, str) else set(skip)
+    base_name = os.path.basename(base_path)
+    plan_pat = re.compile(rf"`plan`\s*=\s*'{re.escape(name)}'")
+    ins_pat = re.compile(rf"^\s*\('{re.escape(name)}',", re.M)
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        bname = os.path.basename(path)
+        if bname <= base_name or path in skip_set or bname in skip_set:
+            continue
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        if re.search(r"INSERT\s+(?:IGNORE\s+)?INTO\s+`?ai_dungeon_plan`?", text, re.I):
+            continue
+        if not (plan_pat.search(text) or ins_pat.search(text)):
+            continue
+        rows, units = apply_migration(rows, units, text, name, source=bname)
+    return rows, units
+
+
+def zf_apply_fix(rows, units, text):
+    """The zulfarrak step and unit rows after the fix migration: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, units, text, 'zulfarrak')
 
 
 def zf_xyz(row):
@@ -1037,7 +1298,10 @@ def test_zulfarrak_stairs_event():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_EVENT_HOLDS):
         problems.append(f'the event migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the event migration is not idempotent')
     probe = []
     for line in open(ZF_MESH_POINTS, encoding='utf-8'):
@@ -1381,39 +1645,16 @@ ZF_STAIRS_ROWS = {(12, 11): 'move', (12, 17): 'hold', (13, 0): 'hold'}   # the o
 
 
 def zf_apply_updates(rows, text):
-    """The rows after a migration's `UPDATE ai_dungeon_step SET `col` = number, ... WHERE plan, leg, seq, kind` statements."""
-    rows = {k: dict(v) for k, v in rows.items()}
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND "
-                         r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S):
-        row = rows.get((int(m.group(2)), int(m.group(3))))
-        if row is None:
-            continue
-        assert row['kind'] == m.group(4), f'update of leg {m.group(2)} seq {m.group(3)} names kind {m.group(4)}'
-        for col, val in re.findall(r"`(\w+)` = ([-\d.]+)", m.group(1)):
-            row[col] = val
-    return rows
+    """The rows after a migration's UPDATE statements: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, (), text, 'zulfarrak')[0]
 
 
 def zf_final_rows():
-    """(the plan file's rows, the rows after EVERY zulfarrak migration on the tree, in filename order): the plan file, then each
-    other `*zulfarrak*.sql` file's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a
-    later one adds, e.g. a leg 8 change). An UPDATE of a row the applied plan does not have is skipped."""
-    base = None
-    later = []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
-                    [u for u in table['ai_dungeon_step_unit'][1]])
-            later = []
-        else:
-            later.append(path)
-    rows, units = base
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return base[0], rows
+    """(the plan file's rows, the rows after every zulfarrak migration on the tree, in filename order)."""
+    base_path, _mp = shipped()['zulfarrak']
+    base = {(int(s['leg']), int(s['seq'])): dict(s) for s in read_plan(base_path)['ai_dungeon_step'][1]}
+    rows, _ = final_plan('zulfarrak')
+    return base, rows
 
 
 def test_zulfarrak_stairs_fix():
@@ -1435,7 +1676,10 @@ def test_zulfarrak_stairs_fix():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_STAIRS_ROWS):
         problems.append(f'the stairs migration writes rows {sorted(touched)}, not {sorted(ZF_STAIRS_ROWS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the stairs migration is not idempotent')
     # (1) the stairs move: moved up the ramp, still between its neighbours, listed on the mesh.
     old, new = zf_xyz(before[(12, 11)]), zf_xyz(rows[(12, 11)])
@@ -2227,22 +2471,8 @@ ZF_LATE_START_ACCOUNTED = {20081546: 'Witch Doctor 31.6 yd east', 20081548: 'Sha
 
 
 def zf_final_plan(skip=None):
-    """(steps {(leg, seq): row}, units [row]) of zulfarrak after the plan file and every later zulfarrak migration in filename
-    order (like zf_final_rows, with the unit rows too); `skip` leaves one migration out: the plan as it was before it."""
-    rows, units, later = None, None, []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            rows = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
-            units = list(table['ai_dungeon_step_unit'][1])
-            later = []
-        elif path != skip:
-            later.append(path)
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return rows, units
+    """(steps {(leg, seq): row}, units [row]) of zulfarrak after all migrations: thin wrapper over `final_plan`."""
+    return final_plan('zulfarrak', skip=(skip,) if skip else ())
 
 
 def zf_wait_guard_problems(rows, units, wait_key, accounted=()):

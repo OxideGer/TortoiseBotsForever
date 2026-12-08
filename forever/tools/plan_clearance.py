@@ -431,10 +431,10 @@ def print_warnings(warnings, out=None):
         print('WARNING plan_clearance:', w, file=out or sys.stderr)
 
 
-if __name__ == '__main__':
-    # python3 plan_clearance.py <plan> [--pins FILE] [--scope 0,2:40-73]: the committed rows of one plan, errors and warnings
+def main(argv=None):
+    # python3 plan_clearance.py <plan> [--pins FILE] [--scope 0,2:40-73]: the rows of one plan after its migrations, errors and warnings
     import test_plan_rows_forever as T
-    argv = sys.argv[1:]
+    argv = list(sys.argv[1:] if argv is None else argv)
     opt = {k: argv.pop(argv.index(k) + 1) for k in ('--pins', '--scope') if k in argv}
     argv = [a for a in argv if a not in ('--pins', '--scope')]
     ranges = []
@@ -442,15 +442,21 @@ if __name__ == '__main__':
         if part:
             leg, _, span = part.partition(':')
             ranges.append((int(leg), *map(int, span.split('-'))) if span else int(leg))
+    shipped = T.shipped()
     failed = False
     for name in argv:
-        path, mp = T.shipped()[name]
-        t = T.read_plan(path)
-        errs, warns = clearance({(int(r['leg']), int(r['seq'])): r for r in t['ai_dungeon_step'][1]}, t.get('ai_dungeon_step_unit', (0, []))[1], mp,
-                                waive=load_pins(opt['--pins']) if '--pins' in opt else None, scope=scope_rows(*ranges) if ranges else None)
+        _path, mp = shipped[name]
+        steps, units = T.final_plan(name)
+        errs, warns = clearance(steps, units, mp,
+                                waive=load_pins(opt['--pins']) if '--pins' in opt else None,
+                                scope=scope_rows(*ranges) if ranges else None)
         print(f'{name}: {len(errs)} errors, {len(warns)} warnings')
         for e in errs:
             print('  ERROR', e)
         print_warnings(warns)
         failed = failed or bool(errs)
-    sys.exit(1 if failed else 0)   # a warning-only run exits 0, an unwaived error exits 1
+    return 1 if failed else 0   # a warning-only run exits 0, an unwaived error exits 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
