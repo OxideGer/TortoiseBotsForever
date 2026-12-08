@@ -1163,6 +1163,12 @@ def test_zulfarrak_crew_guard():
             problems.append(f'{name} did not move')
     if len(spots) > 1:
         problems.append(f'the two event holds stand on different spots: {sorted(spots)}')
+    # The rows act only with the run leader's crew-guard code (the run PR of #1055): without it the party would stand at the ramp head
+    # with no defence of the crew and no early stop for Weegli's death. The plan must not land before it.
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    runner = open(os.path.join(os.path.dirname(ROOT), 'runtime', 'DungeonRunPolicy.h'), encoding='utf-8').read()
+    if f'kPlanFlagCrewGuard = {ZF_CREW_GUARD_FLAG};' not in header or 'inline bool KeyNpcTick(' not in runner:
+        problems.append('the run leader has no crew-guard flag or key-NPC stop yet (the run PR of #1055 must merge before these rows)')
     # Weegli must stand in the plan as the door's gossip NPC after the holds: the run's key-NPC read ends at that row.
     gossip = [k for k, r in final.items() if r['kind'] == 'gossip' and int(r['entry']) == ZF_KEY_NPC]
     if not gossip or min(gossip) <= max(ZF_EVENT_HOLDS):
