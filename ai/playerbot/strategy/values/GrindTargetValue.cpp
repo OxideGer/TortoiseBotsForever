@@ -189,9 +189,7 @@ Unit* GrindTargetValue::FindOrderPrey()
         // or a service NPC stays refused. A neutral creature is allowed.
         if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
         {
-            auto facts = FreeGrindFactsOf(unit, bot);
-            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
-                facts.deniedPrey = false;
+            auto const facts = FreeGrindFactsOf(unit, bot);
             if (!TortoiseBots::world::FreeBotMayStartFight(facts))
                 continue;
         }
@@ -776,10 +774,15 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
             continue;
 
         // W1 (review): the same rule as the normal pick - the fallback is another way to START a fight - and the same gate (ForeverCore
-        // only; the Turtle pick is unchanged).
-        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
-            !TortoiseBots::world::FreeBotMayStartFight(FreeGrindFactsOf(unit, bot)))
-            continue;
+        // only; the Turtle pick is unchanged). A quest's own kill keeps its exception (#1074).
+        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
+        {
+            auto facts = FreeGrindFactsOf(unit, bot);
+            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+                facts.deniedPrey = false;
+            if (!TortoiseBots::world::FreeBotMayStartFight(facts))
+                continue;
+        }
 
         // #24: a mob next to a real player, or one his open quests need while it is near him, is no fallback target either.
         if (tbhost::sharemobs::Judge(bot, unit) != TortoiseBots::world::MobVerdict::None)
