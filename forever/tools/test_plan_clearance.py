@@ -278,13 +278,14 @@ class CodexRound(unittest.TestCase):
         units = [unit(1, 0, 101, 100.0, 0.0), unit(1, 1, 103, 100.0, 10.0)]
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
         self.assertFalse([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e], errs)
-        # a second living patroller pulled later keeps lane 7 alive after seq 1, while seq 1's own lane stays exempt
+        # a second living patroller pulled later keeps lane 7 alive after seq 1, and row 1 no longer owns the lane: B still walks it
+        # and can join the fight there
         spawns.append(dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=1, path=7))
         steps[(0, 3)] = row('move', 110.0, 10.0)
         steps[(0, 4)] = row('move', 200.0, 200.0)
         units.append(unit(5, 0, 103, 120.0, 10.0))
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
-        self.assertFalse([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e], errs)
+        self.assertTrue([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e and 'joins' in e], errs)
         self.assertTrue([e for e in errs if 'lane 7' in e and 'seq 3 walk' in e], errs)
 
 
@@ -445,6 +446,25 @@ class Tbf1061(unittest.TestCase):
         steps2 = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580, entries='8582')}
         self.assertFalse(any('8582' in e for e in PC.clearance(steps2, [], 0, spawn_data=([boss, boss2], {}))[0]))
 
+    def test_boss_joiner_measures_from_the_boss_spawn(self):
+        # the boss stands 14 yd off his row's point and an enemy 14 yd beyond him: 14 yd from the boss, not 28 from the point
+        boss = dict(guid=1, entry=8580, x=14.0, y=0.0, z=0.0, move=0, path=0)
+        enemy = dict(guid=2, entry=8581, x=28.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([boss, enemy], {}))
+        self.assertTrue(any('seq 0' in e and 'living 8581 2' in e and 'joins the fight' in e for e in errs), errs)
+
+    def test_stand_boss_pull_checks_the_stand_and_holds_the_party_there(self):
+        # kPlanFlagStandPull on a boss row (DungeonPlanPolicy.h): the move before it is the stand, and the party stays on it
+        pack = dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)
+        boss = dict(guid=9, entry=110, x=0.0, y=60.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 100.0, 100.0), (0, 1): row('move', 0.0, 20.0),
+                 (0, 2): dict(row('boss', 0.0, 60.0, 8192), entry=110), (0, 3): row('move', 0.0, 10.0)}
+        errs, _ = PC.clearance(steps, [], 0, spawn_data=([pack, boss], {}))
+        self.assertTrue(any('seq 1 stand' in e and 'living 101 1' in e for e in errs), errs)
+        # the walk after the boss starts on the stand (10 yd from the pack: a warning), never on the boss point (0 yd: an error)
+        self.assertFalse(any('seq 3 walk' in e and 'living 101 1' in e for e in errs), errs)
+
     def test_cli_applies_later_migration(self):
         import subprocess
         import tempfile
@@ -486,12 +506,13 @@ class Tbf1061(unittest.TestCase):
         lane = {7: [(100.0, 10.0, 0.0), (140.0, 10.0, 0.0)]}
         pat_a = dict(guid=3, entry=103, x=100.0, y=10.0, z=0.0, move=2, path=7)
         pat_b = dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=2, path=7)
-        # (5a) row 1 owns patroller A while patroller B is owned by later row 3: no lane 7 joiner on row 1, lane 7 alive at row 2
+        # (5a) row 1 owns patroller A while patroller B is owned by later row 3: lane 7 is not row 1's own (B still walks it and can
+        # join), so row 1 reports the lane, and the lane stays alive at row 2
         steps = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 10.0, 8192),
                  (0, 2): row('move', 110.0, 10.0), (0, 3): row('pull', 120.0, 10.0, 8192)}
         units = [unit(1, 0, 103, 100.0, 10.0), unit(3, 0, 103, 120.0, 10.0)]
         errs, _ = PC.clearance(steps, units, 0, spawn_data=([pat_a, pat_b], lane))
-        self.assertFalse([e for e in errs if 'seq 1' in e and 'lane 7' in e], errs)
+        self.assertTrue(any('seq 1' in e and 'lane 7' in e and 'joins the fight' in e for e in errs), errs)
         self.assertTrue(any('seq 2 walk' in e and 'lane 7' in e for e in errs), errs)
         # (5b) unowned pathed spawn B on lane 7 is owned by row 1 (not a joiner on row 1, and dead after row 1)
         steps_b = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 10.0, 8192), (0, 2): row('move', 110.0, 10.0)}

@@ -38,11 +38,11 @@ Rules, per row inside `scope`:
     (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from every living unit and
     lane except the pull's own;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
-  * joiner (every pull and boss row; a boss row with no unit rows uses its own x/y/z and owns its own boss spawn, see liveness): a living unit the row does not own within
-    `join_error_yd` (16.5, 3D) of the pull's own units is an ERROR on that row (it joins the fight), within `join_warn_yd` (25) a
-    WARNING. A living patrol lane counts the same (waive kind `join`, id the path id); the lane of any patroller the row owns is
-    exempt on that row even when another patroller still walks it (the lane stays alive for later rows until its last patroller is
-    pulled); an unpulled lane is a warning only;
+  * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
+    does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
+    `join_warn_yd` (25) a WARNING. A living patrol lane counts the same (waive kind `join`, id the path id); a lane is exempt on the
+    row while every member still living at that row belongs to it (a patroller the plan pulls later still walks it and can join),
+    and it stays alive for later rows until its last patroller is pulled; an unpulled lane is a warning only;
   * heights: a sloped walk is clipped to the part within `dz` (8) of the unit or lane (not judged at its closest XY point alone),
     and a unit row owns a spawn only on its own floor (3D). The 8 yd band misses a cross-floor pack 18-21 yd away in 3D (the
     Gnomeregan round-2 work found it): widening the band is a separate follow-up, deliberately not changed here;
@@ -249,6 +249,10 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
     by_guid = {s['guid']: s for s in spawns}
     packs = [s for s in spawns if not s['path'] or s['path'] not in paths]
     lane_segs = {pid: _segments(nodes, closed=True) for pid, nodes in paths.items() if nodes}
+    lane_members = collections.defaultdict(list)
+    for s in spawns:
+        if s['path'] in lane_segs:
+            lane_members[s['path']].append(s)
     # a lane dies with its last patroller; a patroller no row owns keeps it for the whole plan, and so does a lane no spawn row uses
     lane_end = {}
     for s in spawns:
@@ -346,7 +350,11 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
 
     def own_of(key):
         own = tuple(per_row.get(key, ()))
-        return own, tuple(by_guid[g]['path'] for g in own if g in by_guid and by_guid[g]['path'])
+        lanes = {by_guid[g]['path'] for g in own if g in by_guid and by_guid[g]['path']}
+        # a lane is the row's own only while every member still living at the row belongs to it: another patroller the plan pulls
+        # later still walks the lane and can join this fight (TBF #1098)
+        return own, tuple(pid for pid in lanes
+                          if all((o := owner.get(s['guid'])) is not None and o <= key for s in lane_members.get(pid, ())))
 
     order = sorted(steps)
 
@@ -359,7 +367,8 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
 
     def stand_pull(i):
         nxt = next_non_rest(i)
-        if nxt is not None and steps[nxt]['kind'] == 'pull' and int(steps[nxt]['flags']) & STAND_PULL_FLAG:
+        if (nxt is not None and steps[nxt]['kind'] in ('pull', 'boss')
+                and int(steps[nxt]['flags']) & STAND_PULL_FLAG):
             return nxt
         return None
 
@@ -368,8 +377,8 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
         (rest rows may sit between) is exempt from that pull's own units and lanes; earlier moves of the chain are checked normally.
         A stand pull has no exemption at all: the stand exists to keep the party away from its units. None otherwise."""
         nxt = next_non_rest(i)
-        if nxt is not None and (steps[nxt]['kind'] == 'boss'
-                                or (steps[nxt]['kind'] == 'pull' and not int(steps[nxt]['flags']) & STAND_PULL_FLAG)):
+        if nxt is not None and (steps[nxt]['kind'] in ('pull', 'boss')
+                                and not int(steps[nxt]['flags']) & STAND_PULL_FLAG):
             return nxt
         return None
 
@@ -397,14 +406,19 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
         elif kind in ('pull', 'boss'):
             own, own_lanes = own_of(q)
-            is_stand = (kind == 'pull' and bool(int(r['flags']) & STAND_PULL_FLAG))
+            is_stand = bool(int(r['flags']) & STAND_PULL_FLAG)   # a stand pull is a pull OR a boss row (kPlanFlagStandPull)
             if not is_stand and pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
             if inscope:
-                # the joiner rule: a living unit this row does not own, close to the pull's own units (or the boss point), joins the fight
-                base = unit_pts.get(q) or ([here] if kind == 'boss' else [])
+                # the joiner rule: a living unit this row does not own, close to the fight's own positions, joins it. The own positions
+                # are the unit rows and the spawns the row owns (a boss spawn can stand off the row's point); a boss row with neither
+                # falls back to its point.
+                base = list(unit_pts.get(q, ()))
+                if kind == 'boss':
+                    base += [(float(by_guid[g]['x']), float(by_guid[g]['y']), float(by_guid[g]['z'])) for g in own if g in by_guid]
+                    base = base or [here]
                 for s in packs:
                     if s['guid'] in own or not alive(owner.get(s['guid']), q) or s['entry'] in neutral:
                         continue
