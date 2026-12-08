@@ -104,6 +104,9 @@ class Wiring(unittest.TestCase):
                       "a re-post must not take a member out of a party already inside an instance")
         self.assertIn("if (defer)\n            break;", release,
                       "the instance check must stop the release, not just be computed")
+        update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
+        self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", update,
+                      "a re-post made inside an instance retries its cap release once the party is out")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))

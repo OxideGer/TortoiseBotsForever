@@ -532,6 +532,10 @@ void Update(std::uint32_t diff)
             ++itr;
             continue;
         }
+        // A re-post made inside an instance defers its cap release until the party is back out: retry it before the
+        // fill, so a full party outside the instance is not left with bots above the listing's cap.
+        if (entry.listing)
+            ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player));
         // A posted listing waits its timer out, so a real player who applies meanwhile takes the seat first.
         if (budget && groupfinder::TimerDue(entry.timer))
             Fill(entry, player, budget);
