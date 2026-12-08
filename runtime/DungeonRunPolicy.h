@@ -2276,6 +2276,11 @@ struct Facts
     // floor first. A summon walk's fallback route passes a plan point beyond it instead of waiting out the stall clock on a
     // walk that never went out. 0: not read, no pass.
     float moveReachYd = 0.0f;
+    // AiPlayerbot.RaidFollowDistance (4.0 yd shipped): the executor's "follow" range inside a dungeon. A `cmd move`
+    // puts the lead bot on stay and "return to stay position" acts only beyond this range of the point, so a walk can
+    // end this far short of its point with nothing left to close. The direct step's walk back judges its arrival
+    // inside it (DirectLosAtPoint).
+    float followYd = 4.0f;
     // The pull's healer gate (HealerOutOfReach, kPullHealerMaxYd): the host reads each healer's MemberFact::healerSight this tick
     // (its sight line to the lead bot) and asks for the gate. Off (default): no gate, as before.
     bool healerPullGate = false;
@@ -21710,16 +21715,21 @@ inline std::string WalkBackNote(const std::string& note)
     return note.compare(0, prefix.size(), prefix) == 0 ? note : prefix + note;
 }
 
-// Whether the lead bot stands within the arrival radius of plan point `idx` as the walk judges it: the same goal
-// height WalkTo uses (a wet point's swim surface, when this tick's read named the point), so a point whose surface
-// lies above its plan z still counts as reached.
+// Whether the lead bot stands where the walk ends for plan point `idx`: the arrival radius widened by the executor's
+// stay deadband (Facts::followYd, a point the bot cannot be walked nearer than that), at the same goal height WalkTo
+// uses (a wet point's swim surface, when this tick's read named the point), so a point whose surface lies above its
+// plan z still counts as reached.
 inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx)
 {
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     const PlanStep& p = r.plan->steps[idx];
     float const goalZ = WalkGoalZ(f, p.x, p.y, p.z);
-    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, goalZ) <= kArriveYd;
+    // The walk ends inside kArriveYd, but the executor's return-to-stay leaves the lead bot anywhere inside the
+    // follow range (a `cmd move` only re-walks a bot beyond it): a bot that stands still that far short has walked
+    // as far as the order can take it. Half a yard over the range keeps the arrival check off the executor's edge.
+    float const arriveYd = std::max(kArriveYd, f.followYd + 0.5f);
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, goalZ) <= arriveYd;
 }
 
 // The direct step's walk back arrived (DirectLosWalkBack): the one retry is armed for the next send.
@@ -22034,9 +22044,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         // on (the hole's direct steps, then the rest), each one a hop of its
         // own, not a straight walk with the straight walk's cap.
         NoteReached(r, f, r.walkBackIdx);
-        // The direct step's walk back reached the launch point (within the arrival radius, the walk's own goal
-        // height): its one retry. A walk that only stalled short of it arms nothing and the walk back falls back
-        // below. At the earlier point the walk back ends here either way (the launch point is not walked again).
+        // The direct step's walk back reached the launch point (within the arrival radius widened by the executor's
+        // stay deadband, at the walk's own goal height): its one retry. A walk that only stalled short of it arms
+        // nothing, and the walk back falls back below. At the earlier point the walk back ends here either way (the
+        // launch point is not walked again).
         if (r.directLosWalk && r.walkBackIdx == r.directLosWalkPoint && DirectLosAtPoint(r, f, r.walkBackIdx))
             ArmDirectLosRetry(r);
         if (r.directLosWalk && r.walkBackIdx == r.directLosBackPoint)

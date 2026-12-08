@@ -24684,6 +24684,22 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(r.directLosRetryStep == 2 && !r.walkBack);
         CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
     }
+    // The executor's stay deadband: a `cmd move` puts the lead bot on stay and its return-to-stay walks it again
+    // only beyond the follow range (4 yd in a dungeon), so the walk can end 3.5 yd short of the launch point with
+    // nothing left to close. That is where the walk ends, not a stall: the retry is armed.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(16.5f); // 3.5 yd short of the launch point (20)
+        f.followYd = 4.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 16 && r.directLosRetryStep == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.directLosRetryStep == 2);
+        CHECK(Tick(r, f).empty()); // the walk back's end
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+    }
     // A walk that only stalled short of the launch point arms nothing (its stalled arrival is not the point): the
     // earlier point is walked back to once instead of the retry from short of it.
     {
