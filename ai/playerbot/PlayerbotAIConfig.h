@@ -475,10 +475,6 @@ public:
     // Repop brings a random masterless bot back at the nearest graveyard instead of its
     // racial starting area, so evacuations stop draining bots into the starting zones.
     bool repopAtGraveyard = true;
-    // Turtle mount (quest 40302 "Torta's Egg" -> item 23720 -> spell 30174):
-    // minimum level at which random bots learn the Swift Riding Turtle.
-    // 0 disables. Default 18.
-    uint32 turtleMountAtLevel = 18;
     // Login/level-up mount grant: a free pool bot at 40 or above is set to
     // riding 75 and learns one of its race's normal mounts, and at 60 to riding
     // 150 and one of its epic mounts. Runs on login and on the level change;
