@@ -125,6 +125,30 @@ inline std::uint32_t LowestDungeonFloor(std::uint32_t mapId)
     return lowest ? lowest->minLevel : 0;
 }
 
+// The five-player dungeon on `mapId` with the highest band top, the level of the map's highest mobs; ties take the
+// lowest activity id so two calls always agree. nullptr when the map has no five-player dungeon (a raid, or no row).
+inline Activity const* HighestDungeon(std::uint32_t mapId)
+{
+    Activity const* best = nullptr;
+    for (Activity const& activity : kActivities)
+    {
+        if (activity.kind != ActivityKind::Dungeon || activity.size != 5 || activity.mapId != mapId)
+            continue;
+        if (!best || activity.maxLevel > best->maxLevel ||
+            (activity.maxLevel == best->maxLevel && activity.id < best->id))
+            best = &activity;
+    }
+    return best;
+}
+
+// The highest mob level of the five-player dungeons on `mapId` (HighestDungeon's maxLevel); 0 = none. #1079: only a
+// player more than 12 levels above it earns no kill XP anywhere in the dungeon, so only then may a fill drop its cap.
+inline std::uint32_t HighestDungeonCeiling(std::uint32_t mapId)
+{
+    Activity const* highest = HighestDungeon(mapId);
+    return highest ? highest->maxLevel : 0;
+}
+
 // The lowest floor among the five-player dungeons whose band holds `level`. A bot-led listing carries every such dungeon,
 // so its crew must fit the lowest of their floors (#1079: a bot above one dungeon's line would deny that party its kill
 // XP). 0 = no five-player dungeon holds the level.

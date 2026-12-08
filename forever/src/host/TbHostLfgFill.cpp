@@ -60,7 +60,7 @@ struct Entry
     std::string playerName;
     std::uint32_t dungeon = 0;       // the LFG dungeon id, or the Group Finder activity id
     std::string dungeonName;
-    std::vector<std::uint32_t> xpFloors;   // a listing's advertised five-player floors (#1079); empty = unknown
+    std::vector<lfgfill::XpBand> xpBands;   // a listing's advertised five-player dungeons (#1079); empty = unknown
     std::uint8_t role = 0;
     std::uint8_t size = 5;
     bool listing = false;            // the entry came from a Group Finder listing
@@ -251,47 +251,72 @@ void LogComplete(Entry const& entry)
         (healer.empty() ? "-" : healer) + ", dps=" + (dps.empty() ? "-" : dps));
 }
 
-// Lets go of every bot this entry grouped: the kit role goes, the bot leaves the party, and (when nothing else holds it) it
-// plays free again. A bot someone else took over meanwhile is left alone.
+// Lets go of one bot this entry grouped: the kit role goes, the bot leaves the party, and (when nothing else holds it)
+// it plays free again. A bot someone else took over meanwhile is left alone.
+void ReleaseClaim(Player* player, Claim const& claim, char const* why)
+{
+    Group* playerGroup = player ? player->GetGroup() : nullptr;
+    Player* bot = ObjectAccessor::FindPlayer(claim.bot);
+    if (!bot || !bot->IsInWorld())
+        return;
+    // A bot that left for another party keeps it; only the role this fill forced is cleared.
+    if (playerGroup && bot->GetGroup() && bot->GetGroup() != playerGroup)
+    {
+        std::string how;
+        h3::RestoreBotRole(claim.bot, 0, how);
+        return;
+    }
+    // BotMgr::Ungroup clears the master, so an owned bot's has to be put back.
+    ObjectGuid const master = BotMgr::Instance().MasterOf(claim.bot);
+    std::string code, detail;
+    h3::SetBotRole(bot, 0, code, detail);
+    BotMgr::Instance().Ungroup(claim.bot);
+    if (claim.owned)
+    {
+        if (!master.IsEmpty())
+            BotMgr::Instance().SetMaster(claim.bot, master);
+        LogLine("released " + bot->GetName() + " back to its owner (" + why + ")");
+        return;
+    }
+    if (!bot->GetGroup() && !BotMgr::Instance().MasterOf(claim.bot).IsEmpty())
+        BotMgr::Instance().SetMaster(claim.bot, ObjectGuid::Empty);
+    std::string const refusal = BotMgr::Instance().SetFree(claim.bot, true);
+    if (refusal.empty())
+        LogLine("released " + bot->GetName() + " (" + why + ")");
+    else
+        LogLine("left " + bot->GetName() + " where it is (" + refusal + ")");
+}
+
+// Lets go of every bot this entry grouped.
 void ReleaseClaims(Entry& entry, char const* why)
 {
     Player* player = ObjectAccessor::FindPlayer(entry.player);
-    Group* playerGroup = player ? player->GetGroup() : nullptr;
     for (Claim const& claim : entry.claims)
-    {
-        Player* bot = ObjectAccessor::FindPlayer(claim.bot);
-        if (!bot || !bot->IsInWorld())
-            continue;
-        // A bot that left for another party keeps it; only the role this fill forced is cleared.
-        if (playerGroup && bot->GetGroup() && bot->GetGroup() != playerGroup)
-        {
-            std::string how;
-            h3::RestoreBotRole(claim.bot, 0, how);
-            continue;
-        }
-        // BotMgr::Ungroup clears the master, so an owned bot's has to be put back.
-        ObjectGuid const master = BotMgr::Instance().MasterOf(claim.bot);
-        std::string code, detail;
-        h3::SetBotRole(bot, 0, code, detail);
-        BotMgr::Instance().Ungroup(claim.bot);
-        if (claim.owned)
-        {
-            if (!master.IsEmpty())
-                BotMgr::Instance().SetMaster(claim.bot, master);
-            LogLine("released " + bot->GetName() + " back to its owner (" + why + ")");
-            continue;
-        }
-        if (!bot->GetGroup() && !BotMgr::Instance().MasterOf(claim.bot).IsEmpty())
-            BotMgr::Instance().SetMaster(claim.bot, ObjectGuid::Empty);
-        std::string const refusal = BotMgr::Instance().SetFree(claim.bot, true);
-        if (refusal.empty())
-            LogLine("released " + bot->GetName() + " (" + why + ")");
-        else
-            LogLine("left " + bot->GetName() + " where it is (" + refusal + ")");
-    }
+        ReleaseClaim(player, claim, why);
     entry.claims.clear();
     entry.complete = false;
     entry.reported.clear();
+}
+
+// A re-post for a lower dungeon drops the cap under bots this fill already added: they go so the new listing keeps its
+// kill XP, and the freed seats fill again on the listing's timer. A player's own bot and a bot already in the instance
+// stay; `cap` 0 (nothing left to keep) releases nobody.
+void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
+{
+    for (auto itr = entry.claims.begin(); itr != entry.claims.end();)
+    {
+        Player* bot = ObjectAccessor::FindPlayer(itr->bot);
+        bool const inInstance = bot && bot->GetMap() && bot->GetMap()->Instanceable();
+        if (bot && lfgfill::ClaimAboveCap(bot->GetLevel(), itr->owned, inInstance, cap))
+        {
+            ReleaseClaim(player, *itr, "above the new listing's cap");
+            itr = entry.claims.erase(itr);
+            entry.complete = false;
+            entry.reported.clear();
+            continue;
+        }
+        ++itr;
+    }
 }
 
 // A claim whose bot left the party (or the world) is dropped; the slot is filled again on the next pass.
@@ -312,19 +337,26 @@ void DropLostClaims(Entry& entry, Player* player)
 }
 
 // The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries every
-// five-player floor it advertises (the hook resolves them) and the cap is the lowest of those the waiting player is still
-// inside the carry-XP line for (`EffectiveXpFloor`), so a level-up or a listing naming several dungeons never drops a floor
-// that still matters; a manual `.bot lfg join` stores the client's LFG dungeon id, whose map names the five-player rows.
-// A raid, a map with no five-player row, or a server with the rule off reads 0: no cap. Only an entry that resolves to
-// neither falls back to the player's own level.
+// five-player dungeon it advertises, floor and highest mob (the hook resolves them), and the cap is the lowest floor
+// among the dungeons the waiting player still earns kill XP in (`EffectiveXpFloor`): a level-up or a listing naming
+// several dungeons never drops a floor that still matters, and a dungeon the player is more than 12 levels above never
+// switches the cap off for the others. A manual `.bot lfg join` stores the client's LFG dungeon id, whose map names the
+// five-player rows: its lowest floor capped the same way against its highest mob. A raid, a map with no five-player row,
+// or a server with the rule off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own
+// level.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
     if (!CarryXpBlockOn())
         return 0;
     if (entry.listing)
-        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), entry.xpFloors) : 0;
+        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), entry.xpBands) : 0;
     if (LFGDungeonsEntry const* dungeon = sLFGDungeonsStore.LookupEntry(entry.dungeon))
-        return groupfinder::LowestDungeonFloor(std::uint32_t(dungeon->MapID));
+    {
+        std::uint32_t const mapId = std::uint32_t(dungeon->MapID);
+        return player ? lfgfill::EffectiveXpFloor(player->GetLevel(), groupfinder::LowestDungeonFloor(mapId),
+                             groupfinder::HighestDungeonCeiling(mapId))
+                      : 0;
+    }
     return player ? player->GetLevel() : 0;
 }
 
@@ -371,7 +403,7 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
             break;
         std::uint8_t const need = missing.front();
         // #1079: a bot more than 12 levels above the dungeon's lowest mobs would deny the party its kill XP
-        // (Classic.DungeonCarryXpBlock).
+        // (Classic.DungeonCarryXpBlock); the cap is dropped only when the player is past the dungeon's highest mobs.
         lfgfill::Choice const choice =
             lfgfill::PickCandidate(facts, need, player->GetLevel(), playerTeam, S().allowBorrow, XpMobLevel(entry, player));
         if (choice.index < 0)
@@ -553,7 +585,7 @@ lfgfill::CandidateFacts BotFacts(Player* bot, std::uint32_t playerTeam, bool cla
 }
 
 ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string const& dungeonName, std::uint8_t role,
-    std::uint8_t size, std::vector<std::uint32_t> const& xpFloors)
+    std::uint8_t size, std::vector<lfgfill::XpBand> const& xpBands)
 {
     ListingFill result;
     if (!EnsureConfigured())
@@ -601,12 +633,6 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
             result.detail = "the player must lead the party the bots join";
             return result;
         }
-        if (group->GetMembersCount() >= MAX_GROUP_SIZE)
-        {
-            result.code = "party-full";
-            result.detail = "the party already holds five";
-            return result;
-        }
     }
 
     result.dungeonName = dungeonName;
@@ -614,26 +640,27 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
     if (itr != S().entries.end())
     {
         Entry& entry = itr->second;
-        if (entry.listing)
+        bool const listed = entry.listing;
+        // A re-post carries the new listing: the pending fill keeps its timer but follows the newest dungeon and its
+        // bands, so a switch to a lower-level dungeon cannot leave the old floors in place (#1079).
+        entry.dungeon = activity;
+        entry.dungeonName = dungeonName;
+        entry.xpBands = xpBands;
+        entry.role = role;
+        entry.size = 5;
+        if (listed)
         {
-            // A re-post carries the new listing: the pending fill keeps its timer but follows the newest dungeon and its
-            // floor, so a switch to a lower-level dungeon cannot leave the old floor in place (#1079).
-            entry.dungeon = activity;
-            entry.dungeonName = dungeonName;
-            entry.xpFloors = xpFloors;
-            entry.role = role;
-            entry.size = 5;
+            // A lower dungeon can drop the cap under a bot this fill already added: it is released so the listing keeps
+            // the kill XP it advertises, and the seat fills again on the timer.
+            ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player));
             result.code = "already-listed";
             result.detail = "that listing already has a fill timer";
             return result;
         }
-        // A manual `.bot lfg` entry becomes the listing's fill: the bots already grouped stay.
-        entry.dungeon = activity;
-        entry.dungeonName = dungeonName;
-        entry.xpFloors = xpFloors;
-        entry.role = role;
-        entry.size = 5;
+        // A manual `.bot lfg` entry becomes the listing's fill: the bots already grouped stay unless the new cap is below
+        // them.
         entry.listing = true;
+        ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player));
         entry.complete = false;
         entry.reported.clear();
         groupfinder::ArmTimer(entry.timer, S().intervalMs);
@@ -646,13 +673,19 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
             std::to_string(S().intervalMs) + " ms; need " + need);
         return result;
     }
+    if (group && group->GetMembersCount() >= MAX_GROUP_SIZE)
+    {
+        result.code = "party-full";
+        result.detail = "the party already holds five";
+        return result;
+    }
 
     Entry entry;
     entry.player = player->GetGUID();
     entry.playerName = player->GetName();
     entry.dungeon = activity;
     entry.dungeonName = dungeonName;
-    entry.xpFloors = xpFloors;
+    entry.xpBands = xpBands;
     entry.role = role;
     entry.size = 5;
     entry.listing = true;

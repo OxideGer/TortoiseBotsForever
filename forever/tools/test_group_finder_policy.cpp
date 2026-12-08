@@ -23,6 +23,13 @@ int main()
     CHECK(gf::LowestDungeonFloor(999999) == 0);
     CHECK(gf::LowestDungeon(48) != nullptr);
     CHECK(std::string(gf::LowestDungeon(48)->name) == "Blackfathom Deeps");
+    // The map's highest mobs decide whether a player earns any kill XP in its dungeons (#1079): the cap goes only then.
+    CHECK(gf::HighestDungeonCeiling(48) == 27);              // Blackfathom Deeps
+    CHECK(gf::HighestDungeonCeiling(189) == 45);             // Scarlet Monastery: the Cathedral wing's top
+    CHECK(gf::HighestDungeonCeiling(309) == 0);              // Zul'Gurub only: a raid
+    CHECK(gf::HighestDungeonCeiling(999999) == 0);
+    CHECK(gf::HighestDungeon(189) != nullptr);
+    CHECK(std::string(gf::HighestDungeon(189)->name) == "Scarlet Monastery - Cathedral");
     // A bot-led listing carries every five-player dungeon in the searcher's band, so the crew fits the lowest floor there:
     // level 26 also holds The Deadmines (17) and Blackfathom Deeps (20) next to Scarlet Monastery (26); level 60's lowest
     // is Blackrock Spire (50).

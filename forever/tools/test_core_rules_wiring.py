@@ -75,22 +75,27 @@ class Wiring(unittest.TestCase):
         self.assertIn("XpMobLevel(entry, player)", fill[call:fill.index(";", call)])
         helper = fill.index("std::uint32_t XpMobLevel(Entry const& entry")
         body = fill[helper:fill.index("\n}\n", helper)]
-        self.assertIn("entry.xpFloors", body)
-        self.assertIn("EffectiveXpFloor(player->GetLevel(), entry.xpFloors)", body,
+        self.assertIn("entry.xpBands", body)
+        self.assertIn("EffectiveXpFloor(player->GetLevel(), entry.xpBands)", body,
                       "a live listing's cap is recomputed against the player's current level")
         self.assertIn("LowestDungeonFloor", body)
+        self.assertIn("HighestDungeonCeiling", body,
+                      "a manual fill drops its cap only past the map's highest mobs, not its lowest")
         self.assertIn("CarryXpBlockOn", body)
         self.assertIn('GetBoolDefault("Classic.DungeonCarryXpBlock"', fill)
         self.assertIn("inline std::uint32_t EffectiveXpFloor", read(PURE_LFG))
+        self.assertIn("inline std::uint32_t HighestDungeonCeiling", read(GF_PURE))
         hook_body = hooks[hooks.index("OnGroupFinderListing"):hooks.index("OnGroupFinderSearch")]
         self.assertIn("FindListedActivity(id)", hook_body)
-        self.assertIn("xpFloors.push_back(std::uint32_t(other->minLevel))", hook_body,
-                      "the fill needs every advertised floor, not one: a level-up drops only the floors outgrown")
-        self.assertIn("activity->size, xpFloors", hook_body)
+        self.assertIn("lfgfill::XpBand{ std::uint32_t(other->minLevel), std::uint32_t(other->maxLevel) }", hook_body,
+                      "the fill needs every advertised floor and highest mob, not one: a level-up drops only the dungeons outgrown")
+        self.assertIn("activity->size, xpBands", hook_body)
         self.assertIn("lfg::CarryXpBlockOn()", hooks)
         start = fill.index("ListingFill StartListingFill")
-        repost = fill[fill.index("if (entry.listing)", start):fill.index("already-listed", start)]
-        self.assertIn("entry.xpFloors = xpFloors", repost)
+        repost = fill[fill.index("Entry& entry = itr->second;", start):fill.index("already-listed", start)]
+        self.assertIn("entry.xpBands = xpBands", repost)
+        self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", repost,
+                      "a re-post whose cap drops must release the fill's own bots above it")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))

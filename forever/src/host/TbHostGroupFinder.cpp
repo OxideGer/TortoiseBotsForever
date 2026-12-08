@@ -336,8 +336,8 @@ bool TryForm(Player* searcher)
 
     // The listing below carries every five-player dungeon whose band holds the searcher, so the crew must fit the lowest
     // of their floors: a bot more than 12 levels above any advertised dungeon would deny that party its kill XP. A server
-    // with Classic.DungeonCarryXpBlock off applies no cap (0), and PickCandidate drops it for a searcher already past the
-    // line, when the party has no kill XP to keep.
+    // with Classic.DungeonCarryXpBlock off applies no cap (0). Every crew member is filtered to the activity's own band,
+    // so the lowest in-band floor always sits within 12 levels of the searcher: no exemption is needed here.
     std::uint32_t const xpMobLevel = lfg::CarryXpBlockOn() ? LowestInBandDungeonFloor(searcher->GetLevel()) : 0;
     std::vector<ObjectGuid> picked;
     std::vector<std::uint8_t> pickedRoles;
@@ -518,15 +518,16 @@ public:
                 " players); only five-player dungeons are filled");
             return;
         }
-        // Every recognized five-player activity the listing names: the fill caps its crew at the lowest of their floors
-        // that the player is still inside the carry-XP line for, recomputed while the listing runs (#1079).
-        std::vector<std::uint32_t> xpFloors;
+        // Every recognized five-player activity the listing names: the fill caps its crew at the lowest floor among the
+        // dungeons the player still earns kill XP in, and drops a dungeon only once the player is past its highest mob,
+        // recomputed while the listing runs (#1079).
+        std::vector<lfgfill::XpBand> xpBands;
         for (uint32 id : activities)
             if (Activity const* other = FindListedActivity(id))
                 if (other->kind == ActivityKind::Dungeon && other->size == 5)
-                    xpFloors.push_back(std::uint32_t(other->minLevel));
+                    xpBands.push_back(lfgfill::XpBand{ std::uint32_t(other->minLevel), std::uint32_t(other->maxLevel) });
         lfg::ListingFill const started = lfg::StartListingFill(player, activity->id, activity->name, RoleOfPlayer(player),
-            activity->size, xpFloors);
+            activity->size, xpBands);
         if (!started.ok)
             LogLine("listing by " + player->GetName() + " was not filled: " + started.code + " (" + started.detail + ")");
     }
