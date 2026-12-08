@@ -338,7 +338,10 @@ def check_boundaries():
                "runtime/BotNameData.h", "runtime/BotNames.h", "runtime/RemoteCommanderPolicy.h",
                # The post-revive rescue's own destination rule: a rescue fix changes it with its policy test and its
                # wiring pin, and no run path reads it.
-               "ai/playerbot/policy/death/RelocationPolicy.h"}
+               "ai/playerbot/policy/death/RelocationPolicy.h",
+               # #1073: the quest filter policy is the quest AI's own rule set: its eligibility, deny and spawn-gate
+               # rules change with the quest behaviour that reads them.
+               "ai/playerbot/policy/quest/QuestFilterPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
@@ -393,12 +396,15 @@ def check_boundaries():
         # TbWorldWrite's ExecuteIfSchema for the one guarded write. The characters DB goes through its own guard
         # (TbCharStore), whose stores are the only host code that also commits a direct CharacterDatabase transaction:
         # the async item-durability commit. tools/test_forever_no_direct_queries.py counts every raw pool call
-        # repo-wide; these tokens keep the other host files off the database entirely.
+        # repo-wide; these tokens keep the other host files off the database entirely. The travel module's read is the
+        # compat guarded read (WorldQueryCompat, host/TbWorldQueryHelpers.h): it answers no rows for a missing table
+        # instead of aborting, so the files that call it are on the guarded path too.
         if "WorldDatabase" in code:
             raise AssertionError("%s reads the database directly (WorldDatabase)" % name)
         if "CharacterDatabase" in code and "host/TbCharStore.h" not in code:
             raise AssertionError("%s reads the database directly (CharacterDatabase)" % name)
-        if "QueryResult" in code and "host/TbSqlNames.h" not in code and "host/TbCharStore.h" not in code:
+        if "QueryResult" in code and "host/TbSqlNames.h" not in code and "host/TbCharStore.h" not in code \
+                and "WorldQueryCompat" not in code:
             raise AssertionError("%s reads a query result without the schema guard" % name)
     return None
 
