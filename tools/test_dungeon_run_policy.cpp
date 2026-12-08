@@ -12215,6 +12215,13 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     shortArmed.leadX = 90.0f - 12.2f;
     settle(shortTele, shortArmed);
     CHECK(!shortTele.strandOn && shortTele.strandStep != shortTele.step && shortTele.strandTries == 1);
+    // A short teleport (72 -> 90, 18 yd) and the lead bot ran 4 yd on past the point: 22 yd from where it was sent from, but the
+    // teleport is under the gather range, so the strict judgement stays (a failed try).
+    Run shortPast = Start(&plan, 3);
+    Facts shortPastF = armed(shortPast, 72.0f);
+    shortPastF.leadX = 94.0f;
+    settle(shortPast, shortPastF);
+    CHECK(!shortPast.strandOn && shortPast.strandStep != shortPast.step && shortPast.strandTries == 1);
     // Still where it was sent from: the teleport did not happen, a failed try.
     Run stayed = Start(&plan, 3);
     Facts stuck = armed(stayed);
