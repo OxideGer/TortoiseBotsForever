@@ -11151,6 +11151,58 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
     }
 
+    // #1018 (zf-13/zf-14: Weegli never came within 40 yd): the host module now names what the map's instance script holds, in the words
+    // tasks::GossipNpcWhereText makes (the module half, so this block cannot pass without it). A body it holds dead far from the party (the
+    // pyramid event killed him) is the dead-NPC wording: the step pauses at once naming him, his distance and his respawn timer, no 90 s wait.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 58.4f, 1883.9f, 1263.5f, 41.6f, 604800));
+        CHECK(r.state == State::Paused && r.step == 0 && !r.gossipNoNpcWaiting);
+        CHECK(r.note.find("Weegli Blastfuse (7607)") != std::string::npos);
+        CHECK(r.note.find("a dead one lies 58 yd away") != std::string::npos && r.note.find("lies nearby") == std::string::npos);
+        CHECK(r.note.find("respawns in 604800 s") != std::string::npos);
+    }
+    // A body within the search radius is still "nearby"; a body with no respawn timer says it never respawns.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 12.0f, 1877.5f, 1199.6f, 8.9f, 0));
+        CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos && r.note.find("it never respawns") != std::string::npos);
+    }
+
+    // The instance script holds him ALIVE where the search did not reach (more than 40 yd away): the wait goes on, every note and the
+    // pause after the timeout say where the script has him, so a run that stops tells the lead where to look.
+    {
+        std::string const far = std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, true, 58.4f, 1883.9f, 1263.5f, 41.6f, 0);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        bool waitNoteNamedHim = false;
+        while (r.state == State::Running && ticks < 200)
+        {
+            if (!order.empty())
+                OrderRefused(r, order, far);
+            f.taskReply = 0;
+            order = Tick(r, f);
+            if (r.note.find("waiting for it") != std::string::npos && r.note.find("stands alive 58 yd away at 1883.9 1263.5 41.6") != std::string::npos)
+                waitNoteNamedHim = true;
+            ++ticks;
+        }
+        CHECK(waitNoteNamedHim);
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 58 && ticks <= 66);
+        CHECK(r.note.find("the instance script holds it: Weegli Blastfuse (7607) stands alive 58 yd away") != std::string::npos);
+        // A resume is a new try: what the last answer said is forgotten until the next refusal names him again.
+        CHECK(Resume(r));
+        CHECK(r.gossipNpcWhere.empty());
+    }
+
     // A row without the flag pauses at once on the same refusal (the plain gossip rows keep today's behaviour).
     {
         DungeonPlan plain;
