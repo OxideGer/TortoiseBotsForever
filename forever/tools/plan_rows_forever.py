@@ -394,17 +394,22 @@ def fix_shadowfang_keep_lanes_first(steps, units, log):
     B_u = dict(unit7, leg=6, seq=0, idx=0, role='pack', comment='')
 
     def pull_at(old, stand, entry, comment):
-        return dict(old, leg=6, seq=0, x=stand['x'], y=stand['y'], z=stand['z'], entries=str(entry), comment=comment)
+        # a stand pull: kPlanFlagStandPull (8192) on the pull, a move row right before it on the stand (plan_rows_forever.py docs)
+        return dict(old, leg=6, seq=0, x=stand['x'], y=stand['y'], z=stand['z'], entries=str(entry), comment=comment, flags=8192)
+
+    def move_to(stand, comment):
+        return dict(stand, seq=0, comment=comment)
     A = pull_at(by[52], s47, 3872, 'pull patroller 20099291 (lane 800992910)')
     B = pull_at(pull7, s47, 3873, 'pull patroller 20017901 (lane 800179010)')
     C = pull_at(by[53], s49, 3873, 'pull patroller 20018241 (lane 800182410)')
     D = pull_at(by[54], s49, 3873, 'pull patroller 20016443 (lane 800164430)')
     # the new leg 6 order: the route to 47, A and B, the route to 49, C and D, the route to the packs, the rest
-    order = [by[i] for i in range(0, 48)] + [A, B] + [by[48], by[49]] + [C, D] + [by[50], by[51]] \
-        + [by[i] for i in sorted(k for k in by if k >= 55)]
+    order = [by[i] for i in range(0, 48)] + [A, move_to(s47, 'stand 47'), B] + [by[48], by[49]] \
+        + [C, move_to(s49, 'stand 49'), D] + [by[50], by[51]] + [by[i] for i in sorted(k for k in by if k >= 55)]
     dropped = [by[52], by[53], by[54]]
     leg6 = [s for s in steps if s['leg'] == 6]
-    assert {id(s) for s in order} == ({id(s) for s in leg6} - {id(s) for s in dropped}) | {id(A), id(B), id(C), id(D)}, \
+    new_rows = [A, B, C, D] + [s for s in order if s not in leg6]
+    assert {id(s) for s in order} == ({id(s) for s in leg6} - {id(s) for s in dropped}) | {id(s) for s in new_rows}, \
         'leg 6 rows not all placed'
     pos = {id(s): i for i, s in enumerate(order)}
     # the units: each keeps its step; the three removed pulls' unit rows move to their new pulls; B gets a new row

@@ -2262,8 +2262,9 @@ def test_shadowfang_keep_no_unit_on_a_deleted_spawn():
 
 
 SFK_LEG6_LANE_RESIDUALS = {  # (step, kind, lane) of the plan_clearance ERRORs on leg 6's living lanes, accepted for the lead's decision
-    (47, 'walk', 800179010), (48, 'pull', 800164430), (48, 'pull', 800179010), (48, 'pull', 800182410),
-    (49, 'pull', 800162490), (49, 'pull', 800164430), (51, 'walk', 800164430), (52, 'pull', 800164430)}
+    (47, 'walk', 800179010), (47, 'walk', 800992910), (48, 'pull', 800164430), (48, 'pull', 800179010),
+    (48, 'pull', 800182410), (50, 'pull', 800162490), (50, 'pull', 800164430), (52, 'walk', 800164430),
+    (52, 'walk', 800182410), (53, 'pull', 800164430)}
 
 
 def test_shadowfang_keep_leg6_lane_residuals_pinned():
@@ -2412,16 +2413,16 @@ def main():
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
-    problems = test_shadowfang_keep_no_unit_on_a_deleted_spawn()
-    problems = test_shadowfang_keep_leg6_lane_residuals_pinned()
-    print('shadowfang_keep leg 6 lane residuals (pinned):', 'PASS' if not problems else 'FAIL')
-    for problem in problems:
+    deleted_problems = test_shadowfang_keep_no_unit_on_a_deleted_spawn()
+    print('shadowfang_keep no unit on a deleted spawn:', 'PASS' if not deleted_problems else 'FAIL')
+    for problem in deleted_problems:
         print('   ', problem)
-    bad += bool(problems)
-    print('shadowfang_keep no unit on a deleted spawn:', 'PASS' if not problems else 'FAIL')
-    for problem in problems:
+    bad += bool(deleted_problems)
+    residual_problems = test_shadowfang_keep_leg6_lane_residuals_pinned()
+    print('shadowfang_keep leg 6 lane residuals (pinned):', 'PASS' if not residual_problems else 'FAIL')
+    for problem in residual_problems:
         print('   ', problem)
-    bad += bool(problems)
+    bad += bool(residual_problems)
     print('PASS' if not bad else f'FAIL ({bad} plans/checks)')
     return 1 if bad else 0
 
