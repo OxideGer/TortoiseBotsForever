@@ -150,7 +150,7 @@ namespace ai
     // otherwise deferred when nothing later in the plan needs it gone (runtime/DungeonRunPolicy.h PullMayBeDeferred,
     // DeferUnreachablePack); with this flag it pauses the run as before. Any other kind with this flag is refused (BadParam).
     constexpr std::uint32_t kPlanFlagNoDefer = 1024;
-    // open_proof only: the proof entry is a creature (alive). The next free bit: 67108864 (33554432 is reserved; 16777216 is kPlanFlagStandPullNoWalk; 8388608 is kPlanFlagQuestOnlyOk; 4194304 is kPlanFlagWaitForNpc; 2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
+    // open_proof only: the proof entry is a creature (alive). Taken: 4194304 kPlanFlagWaitForNpc, 8388608 kPlanFlagQuestOnlyOk, 16777216 kPlanFlagStandPullNoWalk (open PRs), 33554432 kPlanFlagCrewGuard; the next free bit: 67108864 (2097152 is kPlanFlagDoneDataAtLeast; 8192 is kPlanFlagStandPull, a boss or a
     // pull; 16384 is kPlanFlagResetToGossip and 32768 kPlanFlagDeadGossipOk, both a units hold; 65536 kPlanFlagEscortNpc;
     // 524288 kPlanFlagSwimOk; 1048576 kPlanFlagRestFull).
     constexpr std::uint32_t kPlanFlagProofCreature = 2048;
@@ -233,6 +233,17 @@ namespace ai
     // lies in it, so a row without this flag pauses on that answer as before. A loot row with an item (item != 0) and any other kind
     // with this flag are refused (BadParam).
     constexpr std::uint32_t kPlanFlagQuestOnlyOk = 8388608;
+    // hold only: the event has friendly NPCs the party defends (Zul'Farrak's pyramid: Sergeant Bly's freed crew) and one KEY NPC whose
+    // death ends the event for good: the row's `item` is the key NPC's creature entry (Weegli Blastfuse 7607: only he opens the End
+    // Door, and the script gives him no second life for hours). While such a hold runs, a hostile unit whose victim is a friendly NPC of
+    // the world (not a party bot or pet) that stands within radius + kCrewNpcOverYd (4 yd) of the spot, and that stands within kCrewGuardYd
+    // of that NPC, is the hold's to fight even outside its radius (DungeonRunPolicy.h CrewGuardUnit, HoldStep), and the fight leash lets the
+    // tank stand beside such an NPC up to radius + 10 yd from the spot (HoldLeashTick). The hold's read and its sweep tiers stay within
+    // radius + 10 yd (HoldReadRadius), and its sweep fights keep the leash on. The key
+    // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
+    // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later; he is read only while the lead bot is alive on the plan's map within 300 yd of the spot. A row with this
+    // flag and no `item`, no unit entries or no data done condition (flag 8), the escort flag (its reads reach beyond the crew guard's cap), and any other kind with it, is refused (BadParam).
+    constexpr std::uint32_t kPlanFlagCrewGuard = 33554432;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
     constexpr std::uint32_t kPlanEncounterMax = 4;
@@ -678,6 +689,10 @@ namespace ai
         if ((step.flags & kPlanFlagDeadGossipOk) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
+            return PlanStepRefusal::BadParam;
+        if ((step.flags & kPlanFlagCrewGuard) &&
+            (step.kind != PlanStepKind::Hold || step.item == 0 || !(step.flags & kPlanFlagDoneData) || step.entries.empty() ||
+             (step.flags & kPlanFlagEscortNpc)))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)

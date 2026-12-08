@@ -121,21 +121,26 @@ void HostileCreaturesAround(Player* lead, float range, std::list<Unit*>& out)
 }
 
 // The sight pull's idle hostiles: living hostile creatures out of combat near the stand (another pack not pulled yet; the pulled one is in
-// combat), read around the stand for the points and around the lead bot for the ways there (a path is at most kLosPullMaxPathYd long).
-// The search and the re-check before the move read the same set.
-static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::vector<DungeonRun::StandHostile>& idle)
+// combat), read ONCE wide enough for every route the search checks (kLosPullIdleReadYd: the stand's reach, the lead bot's, and every
+// follower's own way from where it stands) and filtered per unit (LosIdleCounts). The search and the re-check before the move read the same set.
+static void ReadLosIdleHostiles(Player* lead, DungeonRun::Run const& run, std::vector<Player*> const& followers,
+    std::vector<DungeonRun::StandHostile>& idle)
 {
     using namespace DungeonRun;
-    float const reach = kLosPullMaxYd + kLosPullIdleYd;
-    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
+    float const reach = kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd;   // the outer ring's accepted points too
+    std::vector<PathPoint> followerPoints;
+    followerPoints.reserve(followers.size());
+    for (Player* const follower : followers)
+        followerPoints.push_back(PathPoint{follower->GetPositionX(), follower->GetPositionY(), follower->GetPositionZ()});
+    float const leadX = lead->GetPositionX(), leadY = lead->GetPositionY(), leadZ = lead->GetPositionZ();
     std::list<Unit*> around;
-    HostileCreaturesAround(lead, std::max(DistLead(lead, run.losRefX, run.losRefY, run.losRefZ) + reach, wayReach), around);
+    HostileCreaturesAround(lead, std::max(DistLead(lead, run.losRefX, run.losRefY, run.losRefZ) + reach, kLosPullIdleReadYd), around);
     for (Unit* unit : around)
     {
         if (unit->IsInCombat())
             continue;
         float const ux = unit->GetPositionX(), uy = unit->GetPositionY(), uz = unit->GetPositionZ();
-        if (Dist(ux, uy, uz, run.losRefX, run.losRefY, run.losRefZ) <= reach || DistLead(lead, ux, uy, uz) <= wayReach)
+        if (LosIdleCounts(ux, uy, uz, run.losRefX, run.losRefY, run.losRefZ, leadX, leadY, leadZ, followerPoints))
             idle.push_back(StandHostile{ux, uy, uz, unit->GetEntry()});
     }
 }
@@ -285,9 +290,9 @@ void SearchLosPoint(RunRec const& rec, DungeonRun::Run& run, uint32 team, StandC
     }
     Map* const map = lead->GetMap();
     float const refX = run.losRefX, refY = run.losRefY, refZ = run.losRefZ;
-    ReadLosIdleHostiles(lead, run, idle);
     std::vector<Player*> followers;
     ReadLosFollowers(lead, followers);
+    ReadLosIdleHostiles(lead, run, followers, idle);
     for (float ring = 3.0f; ring <= kLosPullMaxYd + 0.01f; ring += 3.0f)
     {
         // Closest first: a ring with a point the run takes ends the search (the farther rings cost rays and paths for nothing).
@@ -357,10 +362,10 @@ bool LosPointStillClear(RunRec const& rec, DungeonRun::Run const& run, uint32 te
     c.wet = InLiquid(map, c.x, c.y, c.z);
     if (!c.wet)
         ReadLosPath(lead, map, c, nullptr);
-    std::vector<StandHostile> idle;
-    ReadLosIdleHostiles(lead, run, idle);
     std::vector<Player*> followers;
     ReadLosFollowers(lead, followers);
+    std::vector<StandHostile> idle;
+    ReadLosIdleHostiles(lead, run, followers, idle);
     std::vector<LosCandidate> ways;
     if (!c.wet)
         ReadLosFollowerWays(followers, map, c, ways, nullptr);

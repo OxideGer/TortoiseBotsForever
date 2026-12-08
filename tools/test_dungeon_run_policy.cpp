@@ -3,6 +3,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"   // #1088 r3: the ring the leash gives way to
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
 #include "../forever/src/host/run/TbRunHoldPure.h"
@@ -6737,6 +6738,101 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
         CHECK(r.state == State::Paused && r.step == 0);
     }
 
+    // Mutation gap (tbf-1064): the flag check inside LootQuestOnlyAllAnswered is load-bearing, not just the callers'. The same
+    // state (every bot confirmed quest-only) on a row WITHOUT the flag must not count as done; with the flag it does. The refusal
+    // path never reaches the helper on an unflagged row (it pauses at the first answer), so the predicate is checked directly.
+    {
+        PlanStep unflagged = Step(PlanStepKind::Loot, 1, 2, 3);
+        unflagged.entry = 128403;
+        DungeonPlan p;
+        p.steps = {unflagged, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&p);
+        r.lootQuestOnly = true;
+        r.lootTried = {"Tanky", "Healy"};
+        r.lootQuestRefused = {"Tanky", "Healy"};
+        CHECK(!LootQuestOnlyAllAnswered(r, unflagged));
+        PlanStep flagged = unflagged;
+        flagged.flags = ai::kPlanFlagQuestOnlyOk;
+        CHECK(LootQuestOnlyAllAnswered(r, flagged));
+        // ... and the row itself pauses on the first quest-only answer instead of asking the next bot.
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && !LootQuestOnlyAllAnswered(r, unflagged));
+    }
+
+    // tbf-1064 decision 2: a bot whose bags are full cannot take the items either, so on a quest-only row it is skipped like a
+    // quest-only answer (the next bot is asked) and the step is still done only when one bot answered quest-only; the note names
+    // the full-bag bot.
+    char const* bagsFull = "failed: Nothing in it for this bot: its bags are full (refused: bags-full).";
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)}; // two bots: Tanky's bag is full, Healy has room
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = bagsFull;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.lootBagsFull == std::vector<std::string>{"Tanky"});
+        f.taskReply = 0;
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "loot ") == 0 && order.find(" Healy") != std::string::npos && r.step == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note.find("counted as looted") != std::string::npos);
+        CHECK(r.note.find("Tanky's bags were full: not looted by it, and its need for them was not read") != std::string::npos);
+    }
+    // The order itself refused bags-full (OrderRefused path) is handed to the next bot the same way.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        std::string const first = Tick(r, f);
+        CHECK(first.compare(0, 5, "loot ") == 0 && first.find(" Tanky") != std::string::npos);
+        OrderRefused(r, first, bagsFull);
+        CHECK(r.state == State::Running && r.step == 0);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+    }
+    // Every bot bags-full and none answered quest-only: the step pauses (no "nothing for us"), naming the full bags.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        for (int i = 0; i < 3; ++i)
+        {
+            f.taskReply = 0;
+            CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+            f.taskReply = 2;
+            f.taskText = bagsFull;
+            Tick(r, f);
+        }
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("bags are full") != std::string::npos);
+        CHECK(r.note.find("counted as looted") == std::string::npos);
+    }
+    // A row WITHOUT the flag pauses on bags-full exactly as before (no bot is asked after it).
+    {
+        PlanStep mixed = Step(PlanStepKind::Loot, 1, 2, 3);
+        mixed.entry = 128403;
+        DungeonPlan unflagged;
+        unflagged.steps = {mixed, Step(PlanStepKind::Move, 9)};
+        Run r = Start(&unflagged);
+        Facts f = party();
+        CHECK(Tick(r, f).compare(0, 5, "loot ") == 0);
+        f.taskReply = 2;
+        f.taskText = bagsFull;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0 && r.lootTried.size() == 1 && r.lootBagsFull.empty());
+    }
+
     // The match is the stable code, not the sentence.
     CHECK(LootQuestOnlyText("x (refused: not-for-quest)") && LootQuestOnlyText("x (refused: no-quest-items)"));
     CHECK(!LootQuestOnlyText("Nothing in it for this bot: the contents are quest-only") && !LootQuestOnlyText("(refused: in-use)"));
@@ -11151,6 +11247,58 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos);
     }
 
+    // #1018 (zf-13/zf-14: Weegli never came within 40 yd): the host module now names what the map's instance script holds, in the words
+    // tasks::GossipNpcWhereText makes (the module half, so this block cannot pass without it). A body it holds dead far from the party (the
+    // pyramid event killed him) is the dead-NPC wording: the step pauses at once naming him, his distance and his respawn timer, no 90 s wait.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 58.4f, 1883.9f, 1263.5f, 41.6f, 604800));
+        CHECK(r.state == State::Paused && r.step == 0 && !r.gossipNoNpcWaiting);
+        CHECK(r.note.find("Weegli Blastfuse (7607)") != std::string::npos);
+        CHECK(r.note.find("a dead one lies 58 yd away") != std::string::npos && r.note.find("lies nearby") == std::string::npos);
+        CHECK(r.note.find("respawns in 604800 s") != std::string::npos);
+    }
+    // A body within the search radius is still "nearby"; a body with no respawn timer says it never respawns.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        OrderRefused(r, order, std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, false, 12.0f, 1877.5f, 1199.6f, 8.9f, 0));
+        CHECK(r.state == State::Paused && r.note.find("a dead one lies nearby") != std::string::npos && r.note.find("it never respawns") != std::string::npos);
+    }
+
+    // The instance script holds him ALIVE where the search did not reach (more than 40 yd away): the wait goes on, every note and the
+    // pause after the timeout say where the script has him, so a run that stops tells the lead where to look.
+    {
+        std::string const far = std::string("no-npc: No living NPC of entry 7607 is within 40 yd of Tanky.") +
+            TortoiseBots::run::tasks::GossipNpcWhereText("Weegli Blastfuse", 7607, true, 58.4f, 1883.9f, 1263.5f, 41.6f, 0);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string order = Tick(r, f);
+        unsigned ticks = 0;
+        bool waitNoteNamedHim = false;
+        while (r.state == State::Running && ticks < 200)
+        {
+            if (!order.empty())
+                OrderRefused(r, order, far);
+            f.taskReply = 0;
+            order = Tick(r, f);
+            if (r.note.find("waiting for it") != std::string::npos && r.note.find("stands alive 58 yd away at 1883.9 1263.5 41.6") != std::string::npos)
+                waitNoteNamedHim = true;
+            ++ticks;
+        }
+        CHECK(waitNoteNamedHim);
+        CHECK(r.state == State::Paused && r.step == 0 && ticks >= 58 && ticks <= 66);
+        CHECK(r.note.find("the instance script holds it: Weegli Blastfuse (7607) stands alive 58 yd away") != std::string::npos);
+        // A resume is a new try: what the last answer said is forgotten until the next refusal names him again.
+        CHECK(Resume(r));
+        CHECK(r.gossipNpcWhere.empty());
+    }
+
     // A row without the flag pauses at once on the same refusal (the plain gossip rows keep today's behaviour).
     {
         DungeonPlan plain;
@@ -11169,6 +11317,152 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         std::string const order = Tick(r, f);
         OrderRefused(r, order, "not-allowed: Weegli is not on AiPlayerbot.BotGossipNpcs.");
         CHECK(r.state == State::Paused);
+    }
+
+    // tbf-1064 decision 1: the clock holds while the lead walks to the point (an approach walk, the walk back after a wipe). 120 s
+    // of walking in, still more than kGossipWalkYd out, spends none of the timeout; the same 60 s within reach does.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody); // the clock starts here, within reach of the point at x=10
+        f.leadX = 170.0f;               // the lead walked away / came back from far off
+        for (int i = 0; i < 120; ++i)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f; // the walk gains ground every tick (no stall): 170 -> 50 yd, still > 30 yd from the point
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.step == 0);
+        CHECK(r.gossipNoNpcMs == 0); // not one second of the walk counted
+        f.leadX = 10.0f; // at the point: the walk is over and the clock runs again
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        // The tick that reads the lead at the point still has the walk in flight, so it holds the clock; the 60 s start after it.
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 61);
+        CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // The clock also holds while the step's own walk to the point is still under way inside the ring (#1064 review): 5 s of
+    // the row's timeout left, the lead walks in from 50 yd, and the last stretch inside kGossipWalkYd spends nothing either; the
+    // pause comes only after the lead stands at the point for the 5 s that are left.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true; // the carrier never frees at the point: the clock runs without an order
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.carrierBusy = false;
+        f.leadX = 60.0f; // 50 yd from the point at x=10: the step walks in
+        unsigned walkTicks = 0;
+        while (r.state == State::Running && !r.orderSent && walkTicks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++walkTicks;
+        }
+        CHECK(r.state == State::Running && r.orderSent && r.step == 0);
+        CHECK(r.gossipNoNpcMs == 55000); // the walk in (its last 20 yd inside the ring included) spent nothing; the arrival tick held too
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 5); // the 5 s left, once the lead stands at the point
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // A walk that arrives while the carrier is still busy leaves the Walk phase in place: that is no walk in flight, so the clock
+    // runs and the row still pauses when its timeout is spent (it could not freeze the deadline for good).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.leadX = 60.0f; // the walk in, the carrier never frees
+        unsigned ticks = 0;
+        while (r.state == State::Running && ticks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(ticks >= 48 && ticks <= 54); // the 50 yd walk (held) plus the 5 s left at the point
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // A hop that crosses inside the ring is still the approach (#1064 review): its walk points are intermediate, so the clock holds
+    // through the hop; the remaining timeout runs only after the hop arrives and the Walk phase is left.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.carrierBusy = false;
+        f.leadX = 60.0f; // 50 yd from the point, out of sight: the step hops in
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachRead = true;
+        f.approachX = 30.0f; // the hop point, 20 yd short of the point at x=10
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        f.taskReply = 0;
+        f.leadX -= 1.0f;
+        Tick(r, f); // the hop starts: a walk to the hop point
+        CHECK(r.phase == Phase::Walk && r.walkX == 30.0f);
+        unsigned ticks = 1;
+        while (r.state == State::Running && r.phase == Phase::Walk && ticks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++ticks;
+            if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, 10.0f, 0.0f, 0.0f) <= kGossipWalkYd)
+                CHECK(r.gossipNoNpcMs == 55000); // inside the ring and still hopping: nothing counted
+        }
+        CHECK(r.state == State::Running && r.phase != Phase::Walk && ticks > 1);
+        while (r.state == State::Running && ticks < 400)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 }
 
@@ -42363,6 +42657,35 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, false, 30, 60, spell) == StandPullReach::Free);
 }
 
+// #1088 r3: the leash gives way to a creature keep-out ring (ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h holds the ring).
+// Maraudon orange step 285: the pulled Creeping Sludge pack sits on the stand, so every leash point (the stand, and a walk back
+// onto it) is inside the sludge's movement ring while AvoidCreatureAuras is on. The ring's measure is the header's own:
+// CreatureAuraEndPointBlocked over the 2D centre distance, the read PossibleTriggersValue::EndPointRinged makes.
+static void TestStandPullLeashGivesWayToKeepoutRings()
+{
+    using ai::StandPullReach;
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    CHECK(ai::CreatureAuraHazardRadius(sludge) == 9.0f);   // 8 yd keep-out + the 1 yd path margin
+    CHECK(ai::CreatureAuraEndPointBlocked(sludge, 0.0f));  // the pack on the stand: the stand itself is ringed
+    CHECK(ai::CreatureAuraEndPointBlocked(sludge, 4.0f));  // a point 4 yd from it (the stand and its 6 yd edge) is ringed
+    CHECK(!ai::CreatureAuraEndPointBlocked(sludge, 9.0f)); // outside the ring: the leash walks as before
+    // A walk whose end point is ringed is refused; with the toggle off, or outside the ring, it is allowed (unchanged).
+    CHECK(ai::StandPullWalkRefusedByRing(true, ai::CreatureAuraEndPointBlocked(sludge, 4.0f)));
+    CHECK(!ai::StandPullWalkRefusedByRing(false, ai::CreatureAuraEndPointBlocked(sludge, 4.0f)));
+    CHECK(!ai::StandPullWalkRefusedByRing(true, ai::CreatureAuraEndPointBlocked(sludge, 9.0f)));
+    // The reach: a ringed Hold (where the member stands), EdgeMove or WalkBack point releases the member (Free), so its own
+    // reach and keep-out step decide; an unringed point keeps the leash's verdict; the toggle off changes nothing.
+    for (StandPullReach const verdict : { StandPullReach::Hold, StandPullReach::EdgeMove, StandPullReach::WalkBack })
+    {
+        CHECK(ai::StandPullRingVerdict(verdict, true, true) == StandPullReach::Free);
+        CHECK(ai::StandPullRingVerdict(verdict, true, false) == verdict);
+        CHECK(ai::StandPullRingVerdict(verdict, false, true) == verdict);   // AvoidCreatureAuras off
+        CHECK(ai::StandPullRingVerdict(verdict, false, false) == verdict);
+    }
+    CHECK(ai::StandPullRingVerdict(StandPullReach::Free, true, true) == StandPullReach::Free);
+    CHECK(ai::StandPullRingVerdict(StandPullReach::Free, true, false) == StandPullReach::Free);
+}
+
 // #945 r5, DME 12-08 seq 25 (stand -132 -201, tank's shot walk 11.9 yd east): at the pull the priest, mage, rogue and hunter
 // walked 13-14 yd out and stood there for 35 s, their targets in range so their reach never ran. The per-tick walk back
 // (StandPullLeashWalkBack) brings a member past the edge inside it; the tank's pre-fight window is held (StandPullTankHolds).
@@ -48015,12 +48338,11 @@ static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
     Facts calm = Party(0);
     Tick(r, calm);
     CHECK(r.losPhase == LosPullPhase::Watch);
-    CHECK(LosPullMoveIs(r, step, -6.0f, 3.0f, 0.0f));
-    CHECK(LosPullMoveIs(r, step, -5.8f, 3.2f, 0.0f));
-    CHECK(!LosPullMoveIs(r, step, -6.0f, 9.0f, 0.0f)); // another hold of the step is the run's
-    CHECK(!LosPullMoveIs(r, step + 1, -6.0f, 3.0f, 0.0f)); // ... and so is the same point on another step
+    CHECK(LosPullHoldIs(r, step, r.losMoveSerial) && r.losMoveSerial == 1); // the sight pull's own move
+    CHECK(!LosPullHoldIs(r, step, 0));                  // an ordinary hold at the same point is the run's
+    CHECK(!LosPullHoldIs(r, step + 1, r.losMoveSerial)); // ... and so is the same move on another step
     Run none = LosFightRun(plan);
-    CHECK(!LosPullMoveIs(none, none.step, -6.0f, 3.0f, 0.0f) && !LosPullKeepsHold(none));
+    CHECK(!LosPullHoldIs(none, none.step, 1) && !LosPullKeepsHold(none));
     // A move the glue vetoes as it goes out (a patrol came within the ring): ended, no order, nothing kept.
     Run v = LosFightRun(plan);
     Facts g = LosFightFacts(30);
@@ -48292,6 +48614,104 @@ static void TestLosPullRouteIsClearForTheFollowersToo()
     CHECK(LosPointReject(r, bad, {}, 0) == "a follower's way to it fails the same rules");
     CHECK(PickLosPoint(r, {bad}, {}, 0) == -1);
     CHECK(LosRejectCounts(r, {bad}, {}, 0) == "1 a follower's way");
+}
+
+// #1063: the idle read covers a follower's own route too: a pack 50 yd from the tank and 10 yd from a follower counts (the old 45 yd
+// lead filter missed it), and the route check refuses a follower way that passes it.
+static void TestLosIdleCountsAPackBesideAFollowerFarFromTheLead()
+{
+    std::vector<PathPoint> near = {PathPoint{40, 0, 0}};
+    CHECK(LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, near));        // 50 yd from the tank, 10 yd from a follower
+    CHECK(!LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, {}));         // no follower there: past the lead's own 45 yd
+    std::vector<PathPoint> far = {PathPoint{40, 0, 0}};
+    CHECK(!LosIdleCounts(60, 60, 0, 0, 0, 0, 0, 0, 0, far));       // 84 yd from everyone
+    // The point acceptance's own 0.5 yd slack: a pack just past 35 yd from the stand can still be 20 yd from an outer-ring point.
+    CHECK(LosIdleCounts(35.2f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
+    CHECK(!LosIdleCounts(35.6f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    LosCandidate lead = LosPoint(0, 0, 5);
+    std::vector<StandHostile> idle = {StandHostile{50, 5, 0, 7}};
+    LosCandidate way = LosPoint(0, 3, 9);
+    way.path = {PathPoint{45, 0, 0}, PathPoint{55, 5, 0}, PathPoint{0, 3, 0}};
+    CHECK(LosRouteClear(r, lead, {}, idle, 0));                    // the lead bot's own way is clear ...
+    CHECK(!LosRouteClear(r, lead, {way}, idle, 0));                // ... the follower's passes the pack
+    // ... and the outer ring: a point at 15.4 yd of the stand is accepted, and the pack at 35.2 is its 19.8 yd clearance.
+    LosCandidate outer = LosPoint(15.4f, 0, 5);
+    CHECK(LosPointReject(r, outer, {StandHostile{35.2f, 0, 0, 7}}, 0) == "another pack close by");
+}
+
+// #1063: one read radius covers every follower's way: a follower stands at most kLosPullMaxPathYd from the lead, its way is at most
+// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts.
+static void TestLosIdleReadCoversEveryFollowerWay()
+{
+    CHECK(kLosPullIdleReadYd == 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd >= kLosPullMaxPathYd + kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd == 75.0f);
+}
+
+// #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
+static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    for (int i = 0; i < 2 && !r.losSightWanted; ++i)
+        CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(r.losSightWanted);
+    LosSightAnswered(r, {"Bot2's pet"});                   // a shooter on a pet: the tank must not stay rooted
+    CHECK(r.losSightKnown);
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2's pet again, fighting");
+    CHECK(!LosPullKeepsHold(r));
+}
+
+// A sight pull's move settled late (a queued order refused or expired after the pull ended) is the pull's own, never the generic pause.
+static void TestLosPullMoveRefusedAfterThePullEndsIsNoPause()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    std::string const move = Tick(r, f);
+    CHECK(move == "move -6.0 3.0 0.0");
+    LosPullEnd(r, "line-of-sight pull: the point was not reached in 10 s, fighting");
+    CHECK(r.state == State::Running);
+    OrderRefused(r, move, "failed: expired");
+    CHECK(r.state == State::Running);                       // never the generic pause
+    CHECK(r.note.find("its move was refused late") != std::string::npos);
+}
+
+// #1063: the hold cleanup matches the sight pull's own move number, not its coordinates: an ordinary hold at the same point (serial 0)
+// and an older move are left alone, and another step never matches.
+static void TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(r.losMoveSerial == 0);
+    CHECK(!LosPullHoldIs(r, r.step, 0));
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(r.losMoveSerial == 1);
+    CHECK(LosPullHoldIs(r, r.step, 1));
+    CHECK(!LosPullHoldIs(r, r.step, 0));                          // an ordinary hold at the same point
+    CHECK(!LosPullHoldIs(r, r.step + 1, 1));                      // another step
+    CHECK(!LosPullHoldIs(r, r.step, 2));                          // a move that was never placed
+    Run q = LosFightRun(plan);
+    CHECK(LosTicksToSearch(q, f) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    q.losPhase = LosPullPhase::Search;                            // a new search picks a new point
+    LosPullPicked(q, {LosPoint(-8, 3, 9)}, {}, 0);
+    CHECK(q.losMoveSerial == 2);
+    CHECK(!LosPullHoldIs(q, q.step, 1) && LosPullHoldIs(q, q.step, 2));   // the older move is not this hold
 }
 
 // The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
@@ -63978,6 +64398,7 @@ int main()
     TestStandPullPullWaitsForMembersOnTheStand();
     TestStandPullLeashKeepsTheFightOnTheStand();
     TestStandPullLeashReach();
+    TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
@@ -64109,6 +64530,11 @@ int main()
     TestLosPullRouteIsReadAgainBeforeTheMove();
     TestLosPullSightAnswerDiesWithTheArrival();
     TestLosPullRouteIsClearForTheFollowersToo();
+    TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
+    TestLosIdleReadCoversEveryFollowerWay();
+    TestLosPullHoldEndsWhenAShooterSeesABotAgain();
+    TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
+    TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();

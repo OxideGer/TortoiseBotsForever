@@ -46,6 +46,11 @@ struct Record
     float groundFromZ = 0.0f;
     bool groundIntoWater = false;   // the fall ends in water: no fall damage
     int groundRetries = 0;          // an interrupted fall is re-grounded once, then snapped
+    // #1062: IsBeingTeleported() seen on a sample since the grounding started (a teleport may take several samples to land), and the
+    // interrupted height a new knockback carries into the next flight (an apex at or below 0 is real, hence the flag).
+    bool groundTeleportSeen = false;
+    float carryApexZ = 0.0f;
+    bool carryApex = false;
     // The snap is a near teleport (it reaches the clients and drops the queued fall); the damage is charged when it lands.
     bool snapPending = false;
     uint32 snapUntilMs = 0;
@@ -256,21 +261,47 @@ void Update(Player* bot, engine::Brain* brain)
     // The queued grounding fall is the only falling spline a bot flies here (a knockback is parabolic): it tells the fall from a
     // second knockback that replaced it.
     bool const fallSpline = !sample.splineDone && bot->movespline->isFalling();
+    bool const flyingNow = sample.effectMotion && !sample.splineDone;
 
     // A grounding fall is vertical at the x/y it was grounded at. A bot anywhere else was moved by something else (a teleport above or
     // below it on the same instance, a summon, a new throw): the grounding is dropped, and the watcher starts clean from here, so the
     // move is neither taken for the fall's landing nor charged the old knockback's apex.
-    if ((record.groundFall || record.groundPending) &&
-        (sample.mapId != record.groundMapId || sample.instanceId != record.groundInstanceId ||
-         !kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ,
-             kSnapMoveToleranceYd, kb::kFallArrivedYd)))
+    bool const sameInstance = sample.mapId == record.groundMapId && sample.instanceId == record.groundInstanceId;
+    if (record.groundFall || record.groundPending)
     {
-        TC_LOG_INFO("tortoisebots", "thrown: {} was moved during its grounding fall (z {:.1f}): grounding dropped", bot->GetName(), sample.z);
-        record.groundFall = false;
-        record.groundPending = false;
-        record.groundIntoWater = false;
-        record.groundRetries = 0;
-        record.flight = State();
+        // A teleport may take several samples to land: one seen since the grounding started is remembered. The manager skips this
+        // update while a bot is teleporting, so the flag is normally set by NoteTeleport from the session's ack hook; this covers an
+        // ack that lands between two visits.
+        if (bot->IsBeingTeleported())
+            record.groundTeleportSeen = true;
+        bool const moved = !sameInstance ||
+            !kb::OnTheFallsPath(sample.x, sample.y, sample.z, record.groundX, record.groundY, record.groundFromZ, record.groundFloorZ,
+                kSnapMoveToleranceYd, kb::kFallArrivedYd);
+        // #1062: the flag alone can be missed, and a same-instance teleport that lands on the fall's own column passes OnTheFallsPath:
+        // a drop no fall could have made since the launch is a teleport down too.
+        bool const teleported = record.groundTeleportSeen || bot->IsBeingTeleported();
+        bool const fellTooFast = kb::FasterThanAFall(record.groundFromZ, sample.z, sample.nowMs - record.groundLaunchMs);
+        if (moved || teleported || fellTooFast)
+        {
+            // A new knockback that replaced the fall in the air carries the interrupted height into its own flight (a teleport never
+            // does): its landing is charged from the higher apex.
+            if (kb::RethrowCarriesApex(sameInstance, teleported, flyingNow, fallSpline))
+            {
+                record.carryApexZ = std::max(record.groundApexZ, record.flight.apexZ);
+                record.carryApex = true;
+            }
+            if (teleported || fellTooFast)
+                TC_LOG_INFO("tortoisebots", "thrown: {} was teleported during its grounding fall (z {:.1f}): grounding dropped",
+                    bot->GetName(), sample.z);
+            else
+                TC_LOG_INFO("tortoisebots", "thrown: {} was moved during its grounding fall (z {:.1f}): grounding dropped", bot->GetName(), sample.z);
+            record.groundFall = false;
+            record.groundPending = false;
+            record.groundIntoWater = false;
+            record.groundRetries = 0;
+            record.groundTeleportSeen = false;
+            record.flight = State();
+        }
     }
 
     Step const step = Observe(record.flight, sample, [bot] { return InWaterAt(bot); });
@@ -285,19 +316,29 @@ void Update(Player* bot, engine::Brain* brain)
             else
             {
                 // A new knockback replaced the queued fall: it is a flight of its own, grounded again if it too ends in the air.
+                // The interrupted height still counts: the carried apex when the drop block caught the replacement in the air, or the
+                // original knockback's apex when the replacement's first sample is still inside the fall's column as this start.
+                bool const interrupted = record.carryApex || record.groundFall || record.groundPending;
+                float const interruptedApex = record.carryApex ? record.carryApexZ : record.groundApexZ;
                 record.groundFall = false;
                 record.groundPending = false;
+                record.groundTeleportSeen = false;
+                record.carryApex = false;
+                if (interrupted)
+                    record.flight.apexZ = std::max(record.flight.apexZ, interruptedApex);
                 ++record.thrown;
             }
             if (brain)
                 engine::NoteThrown(brain, step.jumpUntilMs, true);
             break;
         case Kind::Flying:
-            // A second knockback during the fall replaced its spline: from here on it is that knockback's flight.
+            // A second knockback during the fall replaced its spline: from here on it is that knockback's flight; the highest point the
+            // interrupted fall reached still counts (the core keeps the highest z since the fall began), so the landing is never
+            // under-charged.
             if (record.groundFall && !record.groundPending && !fallSpline)
             {
                 record.groundFall = false;
-                RestartFlight(record.flight, sample);   // its apex is its own, not the interrupted fall's
+                RestartFlightKeepingApex(record.flight, sample);
             }
             // A flight may grow (the spline is re-timed); the engine's wait follows it, never shrinks.
             if (brain)
@@ -318,6 +359,7 @@ void Update(Player* bot, engine::Brain* brain)
                 record.groundApexZ = std::max(record.groundApexZ, step.apexZ);
                 record.groundFall = false;
                 record.groundPending = false;
+                record.groundTeleportSeen = false;
                 SnapToFloor(bot, record, ground.groundZ, ground.intoWater, sample.nowMs);
                 TC_LOG_INFO("tortoisebots", "thrown: grounded {} from z {:.1f} to z {:.1f} (snapped, the fall was interrupted twice)",
                     bot->GetName(), step.landZ, ground.groundZ);
@@ -329,6 +371,7 @@ void Update(Player* bot, engine::Brain* brain)
                 record.groundRetries = retry ? record.groundRetries + 1 : 0;
                 record.groundFall = true;
                 record.groundPending = true;
+                record.groundTeleportSeen = false;
                 record.groundApexZ = retry ? std::max(record.groundApexZ, step.apexZ) : step.apexZ;
                 record.groundFloorZ = ground.groundZ;
                 record.groundFromZ = step.landZ;
@@ -356,6 +399,7 @@ void Update(Player* bot, engine::Brain* brain)
             record.groundPending = false;
             record.groundIntoWater = false;
             record.groundRetries = 0;
+            record.groundTeleportSeen = false;
             record.falldmg = step.chargesFall && !noCharge ? ChargeFall(bot, step.apexZ) : 0;
             TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} from apex {:.1f} ({} fall damage{})", bot->GetName(),
                 step.landZ, step.apexZ, record.falldmg, step.chargesFall ? "" : ", not this flight's landing");
@@ -377,6 +421,7 @@ void Update(Player* bot, engine::Brain* brain)
         bool const intoWater = record.groundIntoWater;
         record.groundIntoWater = false;
         record.groundRetries = 0;
+        record.groundTeleportSeen = false;
         record.falldmg = intoWater || !bot->IsAlive() ? 0 : ChargeFall(bot, record.groundApexZ);
         TC_LOG_INFO("tortoisebots", "thrown: {} landed at z {:.1f} after an unseen fall ({} fall damage)", bot->GetName(), sample.z, record.falldmg);
     }
@@ -391,6 +436,7 @@ void Update(Player* bot, engine::Brain* brain)
             dx * dx + dy * dy <= kSnapMoveToleranceYd * kSnapMoveToleranceYd && std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd;
         record.groundPending = false;
         record.groundFall = false;
+        record.groundTeleportSeen = false;
         if (same && bot->IsAlive() && !bot->IsBeingTeleported())
         {
             kb::GroundStep const now = DecideNow(bot, true, false);
@@ -407,6 +453,16 @@ void Update(Player* bot, engine::Brain* brain)
 void Forget(ObjectGuid guid)
 {
     Records().erase(guid);
+}
+
+void NoteTeleport(ObjectGuid guid)
+{
+    auto const it = Records().find(guid);
+    if (it == Records().end())
+        return;
+    Record& record = it->second;
+    if (record.groundFall || record.groundPending)
+        record.groundTeleportSeen = true;
 }
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
