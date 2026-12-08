@@ -4648,6 +4648,8 @@ bool PlayerbotAI::HasStrategy(const std::string& name, BotState type)
 
 void PlayerbotAI::ResetStrategies(bool autoLoad)
 {
+    CloseCastEvents();
+
     // The wipe below bypasses ChangeStrategy, so it would leave a pull's
     // window running with no "pull hold expired" left to end it and the
     // pull's delay in "wait for attack time". End it first: the player's

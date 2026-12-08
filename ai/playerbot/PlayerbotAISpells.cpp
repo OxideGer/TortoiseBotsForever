@@ -2430,6 +2430,16 @@ void PlayerbotAI::TickCastEvents()
     WriteCastRows(closed);
 }
 
+// The kit is about to be rebuilt (a respec, a role order, a new master): casts after it belong to another kit.
+void PlayerbotAI::CloseCastEvents()
+{
+    if (m_castTally.Empty())
+        return;
+    std::vector<castevent::CastRow> closed;
+    m_castTally.Drain(closed);
+    WriteCastRows(closed);
+}
+
 uint32 PlayerbotAI::CastEventWindow() const
 {
     return castevent::WindowForBot(sPlayerbotAIConfig.castEventWindowSeconds, bot->GetGUID().GetCounter());

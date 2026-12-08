@@ -58,6 +58,12 @@ class CastEventWiringTest(unittest.TestCase):
         self.assertIn("AiFactory::GetKitSpecTab(bot, this)", body)
         self.assertNotIn("GetTalentSpec", body)
 
+    def test_kit_rebuild_closes_the_window(self):
+        ai = text(AI / "PlayerbotAI.cpp")
+        body = ai[ai.index("void PlayerbotAI::ResetStrategies"):]
+        body = body[:body.index("removeAllStrategies")]
+        self.assertIn("CloseCastEvents();", body)
+
     def test_window_is_per_bot(self):
         self.assertEqual(self.spells.count("CastEventWindow()"), 3)  # two calls and the definition
 

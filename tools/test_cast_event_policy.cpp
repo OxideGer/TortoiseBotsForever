@@ -223,6 +223,24 @@ int main()
         CHECK(WindowForBot(10, 7) >= 10 && WindowForBot(10, 7) <= 12);
     }
 
+    // Drain closes the open window at once (a kit rebuild), keeps its labels, and leaves the tally empty.
+    {
+        CastTally tally;
+        std::vector<CastRow> closed;
+        auto tank = [] { CastLabels l; l.role = Role::Tank; l.tree = 1; return l; };
+        tally.Drain(closed);
+        CHECK(closed.empty());
+        tally.Note(Key(1), kWho, 10, 60, closed, tank);
+        tally.Note(Key(1), kWho, 11, 60, closed, tank);
+        tally.Drain(closed);
+        CHECK(closed.size() == 1);
+        CHECK(closed[0].count == 2);
+        CHECK(closed[0].labels.role == Role::Tank);
+        CHECK(tally.Empty());
+        tally.Drain(closed);
+        CHECK(closed.size() == 1);
+    }
+
     // Clear forgets the open window without a row.
     {
         CastTally tally;

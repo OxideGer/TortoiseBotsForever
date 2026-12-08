@@ -179,6 +179,12 @@ public:
             CloseIfDue(nowSec, windowSec, closed, nullptr);
     }
 
+    // Closes the open window now, whatever its age (the bot's kit was rebuilt: later casts are a different kit's).
+    void Drain(std::vector<CastRow>& closed)
+    {
+        CloseIfDue(0, 0, closed, nullptr);
+    }
+
     bool Empty() const { return counts_.empty(); }
     size_t Keys() const { return counts_.size(); }
     uint64_t Dropped() const { return dropped_; }

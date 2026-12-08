@@ -1392,6 +1392,7 @@ protected:
     ai::castevent::CastTally m_castTally;
     void NoteCastEvent(SpellInfo const* info, Unit* unitTarget);
     void TickCastEvents();
+    void CloseCastEvents();
     uint32 CastEventWindow() const;
     void WriteCastRows(std::vector<ai::castevent::CastRow> const& rows);
 
