@@ -4201,12 +4201,10 @@ bool MovementAction::FollowOnTransport(Unit* target)
             LogFollowRide(bot, target, FollowRideLeave, in.distance2d, in.levelGap);
             bot->GetMotionMaster()->Clear();
             botPlatform->RemovePassenger(bot);
-            // Passenger removal drops the transport data but not the move flag; a stale flag without a transport
-            // freezes every later movement until relog.
-            bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_ONTRANSPORT);
-            if (Map* const map = bot->GetMap())
-                map->PlayerRelocation(bot, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
-                    target->GetOrientation());
+            // A same-map teleport, not a bare relocation: every client sees the bot land, and its movement info drops
+            // the transport. Combat and the pet stay.
+            bot->TeleportTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                target->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET);
             return true;
         }
     }

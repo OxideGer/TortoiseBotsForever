@@ -67,9 +67,8 @@ class TransportFollowWiring(unittest.TestCase):
         # bot on his own position. No step, no edge search, no ground probe.
         body = follow_body()
         leave = body[body.index("TransportFollowStep::Leave:"):]
-        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("PlayerRelocation("))
-        self.assertIn("bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_ONTRANSPORT);", leave)
-        self.assertIn("map->PlayerRelocation(bot, target->GetPositionX(), target->GetPositionY(), "
+        self.assertLess(leave.index("botPlatform->RemovePassenger(bot);"), leave.index("bot->TeleportTo("))
+        self.assertIn("bot->TeleportTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), "
                       "target->GetPositionZ(),", leave)
         for gone in ("MovebyPath", "SetTransportExit", "FindDeckEdgePoint", "GetStaticHeight", "PathGenerator",
                      "TakeTransportExit", "StandsOnStaticGround"):
