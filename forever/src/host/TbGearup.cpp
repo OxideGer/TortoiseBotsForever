@@ -77,7 +77,6 @@ gearup::ItemFacts FactsOf(ItemTemplate const* proto)
     if (proto->GetClass() == ITEM_CLASS_ARMOR)
     {
         facts.armour = proto->GetArmor(proto->GetBaseItemLevel());
-        facts.armourSubClass = uint8(proto->GetSubClass());
         if (proto->GetSubClass() == ITEM_SUBCLASS_ARMOR_SHIELD)
             facts.blockValue = sObjectMgr->GetItemClassicBlock(proto->GetId());
     }
@@ -103,9 +102,9 @@ gearup::ItemFacts FactsOf(ItemTemplate const* proto)
     return facts;
 }
 
-int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target, uint32 level)
+int32 ScoreItem(uint32 itemId, gearup::Role role, Player* target)
 {
-    return gearup::ScoreItem(FactsOf(sObjectMgr->GetItemTemplate(itemId)), role, uint8(target->GetClass()), level);
+    return gearup::ScoreItem(FactsOf(sObjectMgr->GetItemTemplate(itemId)), role, uint8(target->GetClass()));
 }
 
 // The role the character is geared for: the word the command named (`dps` and `ranged` read per class), else the forced tank/healer role,
@@ -118,6 +117,8 @@ gearup::Role RoleFor(Player* target, gearup::Role asked)
         forced = gearup::Role::Tank;
     else if (wanted == 2)   // BOT_ROLE_HEALER
         forced = gearup::Role::Healer;
+    else if (wanted == 4)   // BOT_ROLE_DPS
+        forced = gearup::Role::Dps;
     gearup::TalentTabs talents;
     for (auto const& tab : AiFactory::GetPlayerSpecTabs(target))
         if (tab.first < 3)
@@ -395,8 +396,8 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         // not just the main-hand slot, so a two-hander that loses to the worn pair never enters the pool (a one-hander can still win).
         Item* const wornOffhand = target->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
         bool const gateTwoHand = !replace && slot == EQUIPMENT_SLOT_MAINHAND && wornOffhand != nullptr;
-        int32 const wornMainScore = current ? ScoreItem(wornEntry, role, target, level) : 0;
-        int32 const wornOffhandScore = wornOffhand ? ScoreItem(wornOffhand->GetEntry(), role, target, level) : 0;
+        int32 const wornMainScore = current ? ScoreItem(wornEntry, role, target) : 0;
+        int32 const wornOffhandScore = wornOffhand ? ScoreItem(wornOffhand->GetEntry(), role, target) : 0;
 
         std::vector<gearup::Candidate> pool;
         for (ai::GearItemCandidate const& candidate : gear::SlotCandidates(slot))
@@ -408,7 +409,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                     candidate.requiredLevel, candidate.quality, candidate.inventoryType, candidate.itemClass,
                     candidate.subClass, 0 }, level))
                 continue;
-            int32 const candidateScore = ScoreItem(candidate.itemId, role, target, level);
+            int32 const candidateScore = ScoreItem(candidate.itemId, role, target);
             if (gateTwoHand && candidate.inventoryType == INVTYPE_2HWEAPON &&
                 !gearup::TwoHandBeatsPair(candidateScore, wornMainScore, wornOffhandScore))
                 continue;
@@ -445,6 +446,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             entry.itemClass = candidate.itemClass;
             entry.subClass = candidate.subClass;
             entry.score = candidateScore;
+            entry.armourRank = gearup::ArmourRank(entry.itemClass, entry.subClass, uint8(target->GetClass()), level);
             pool.push_back(entry);
         }
 
@@ -465,7 +467,9 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             worn.itemId = wornEntry;
             worn.itemLevel = static_cast<uint16>(currentProto->GetBaseItemLevel());
             worn.quality = static_cast<uint8>(currentProto->GetQuality());
-            worn.score = ScoreItem(wornEntry, role, target, level);
+            worn.score = ScoreItem(wornEntry, role, target);
+            worn.armourRank = gearup::ArmourRank(uint8(currentProto->GetClass()), uint8(currentProto->GetSubClass()),
+                uint8(target->GetClass()), level);
         }
         auto const say = [&](char const* result, uint32 itemId, int32 score, std::string const& why = {}, uint32 replaced = 0,
                              uint32 candidateId = 0, int reportSlot = -1, bool destroyed = false)
@@ -510,7 +514,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             {
                 ++tally.kept;
                 gearup::ReserveSlot(current->GetEntry(), picked);
-                say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role, target, level) : 0);
+                say("kept", current->GetEntry(), currentProto ? ScoreItem(current->GetEntry(), role, target) : 0);
             }
             else
             {
@@ -525,7 +529,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
         // the character can never wear, so only a grant or a swap can spend a try here.
         constexpr size_t kMaxAttempts = 4;
         uint32 const firstCandidate = attempts.front().itemId;
-        int32 const firstScore = ScoreItem(firstCandidate, role, target, level);
+        int32 const firstScore = ScoreItem(firstCandidate, role, target);
         std::string firstWhy;
         uint32 chosen = 0;
         int32 chosenScore = 0;
@@ -540,7 +544,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
                 continue;
             }
             chosen = itemId;
-            chosenScore = ScoreItem(itemId, role, target, level);
+            chosenScore = ScoreItem(itemId, role, target);
             ++tally.equipped;
             if (answer.replaced)
                 ++tally.replaced;
@@ -565,7 +569,7 @@ void GearUpTarget(Reply& reply, Player* target, gearup::Role role, uint32 level,
             {
                 ++tally.kept;
                 gearup::ReserveSlot(wornEntry, picked);
-                say("kept", wornEntry, ScoreItem(wornEntry, role, target, level));
+                say("kept", wornEntry, ScoreItem(wornEntry, role, target));
             }
             else
             {

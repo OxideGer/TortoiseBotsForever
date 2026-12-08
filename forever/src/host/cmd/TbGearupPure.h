@@ -180,7 +180,7 @@ inline Role RoleForTalents(uint8_t playerClass, TalentTabs const& talents)
 // The role a character is geared for. `asked` is what the command named (None for nothing): a tank or healer word stands as typed, `melee`
 // and `caster` are explicit, `ranged` is a hunter's kit (and the old caster reading for every other class), and `dps` is the class's own
 // damage role: the talent tree's when that is a damage role, else the class default. With no word the forced role (`forced`, tank or healer
-// or None) comes first, then the talent tree, then the class default, so a priest with a holy tree is geared as a healer.
+// or Dps, or None) comes first, then the talent tree, then the class default, so a priest with a holy tree is geared as a healer.
 inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, TalentTabs const& talents)
 {
     Role const fromTalents = RoleForTalents(playerClass, talents);
@@ -198,6 +198,8 @@ inline Role ResolveRole(uint8_t playerClass, Role asked, Role forced, TalentTabs
     case Role::None:
         if (forced == Role::Tank || forced == Role::Healer)
             return forced;
+        if (forced == Role::Dps)   // a stored `.bot role dps` order reads like the word
+            return damageRole();
         return fromTalents != Role::None ? fromTalents : DefaultRole(playerClass);
     default:
         return asked;
@@ -253,7 +255,6 @@ struct ItemFacts
     };
 
     uint32_t armour = 0;
-    uint8_t armourSubClass = 0;   // ITEM_SUBCLASS_ARMOR_* of an armour piece (1 cloth .. 4 plate), 0 for anything else
     uint32_t blockValue = 0;      // a shield's own block value (the core's classic block), not the ITEM_MOD_BLOCK_VALUE stat
     uint32_t weaponDps = 0;
     bool rangedWeapon = false;    // a bow, gun, crossbow, wand or thrown weapon
@@ -276,6 +277,22 @@ struct ItemFacts
 inline bool MeleePrefersAgility(uint8_t playerClass)
 {
     return playerClass == 4 || playerClass == 11;
+}
+
+// Whether a class's spells are of the school a +damage stat names (the ItemModType 85-89 ids): a mage casts fire, frost and arcane, a
+// warlock shadow and fire, a priest shadow, a shaman fire, nature and frost, a druid nature and arcane. Frost damage adds nothing to a
+// shadow priest, so a school it does not cast is worth 0. Unknown class (0): no school.
+inline bool ClassCastsSchool(uint8_t playerClass, uint8_t type)
+{
+    switch (playerClass)
+    {
+    case 8:  return type == StatFireDamage || type == StatFrostDamage || type == StatArcaneDamage;
+    case 9:  return type == StatShadowDamage || type == StatFireDamage;
+    case 5:  return type == StatShadowDamage;
+    case 7:  return type == StatFireDamage || type == StatNatureDamage || type == StatFrostDamage;
+    case 11: return type == StatNatureDamage || type == StatArcaneDamage;
+    default: return false;
+    }
 }
 
 // One point of a stat is worth this under the role. A stat the role does not value scores 0. `playerClass` (0 = unknown) only tells a
@@ -349,7 +366,7 @@ inline int32_t StatWeight(Role role, uint8_t type, uint8_t playerClass = 0)
         case StatNatureDamage:
         case StatFrostDamage:
         case StatShadowDamage:
-        case StatArcaneDamage: return 4;   // one school of the caster's spells
+        case StatArcaneDamage: return ClassCastsSchool(playerClass, type) ? 4 : 0;   // one school of the caster's spells
         case StatHit: return 6;            // the generic hit and crit ratings are the spell ones on a caster
         case StatCrit: return 6;
         case StatSpirit: return 3;
@@ -387,11 +404,15 @@ inline uint8_t PreferredArmourSubClass(uint8_t playerClass, uint32_t level)
     return 0;
 }
 
-// What a piece of the preferred armour type adds: more than any leather piece's stat edge, so a character wears the heavier type wherever the
-// pool holds one and falls back to the lighter type only in a slot that has none.
-inline constexpr int32_t kPreferredArmourBonus = 300;
+// 1 for a piece of the class's preferred armour type (an armour item of that subclass), else 0. It is not a stat: it orders candidates
+// of one quality (Preferred) and breaks a tie between equal scores (Replaces), so a weak mail piece never displaces better worn leather.
+inline uint8_t ArmourRank(uint8_t itemClass, uint8_t subClass, uint8_t playerClass, uint32_t level)
+{
+    uint8_t const preferred = PreferredArmourSubClass(playerClass, level);
+    return preferred && itemClass == 4 /* ITEM_CLASS_ARMOR */ && subClass == preferred ? 1 : 0;
+}
 
-inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass = 0, uint32_t level = 0)
+inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass = 0)
 {
     int32_t score = 0;
     for (uint8_t i = 0; i < facts.statCount && i < kMaxItemStats; ++i)
@@ -408,9 +429,6 @@ inline int32_t ScoreItem(ItemFacts const& facts, Role role, uint8_t playerClass 
     score += facts.spellPower * StatWeight(role, StatSpellPower);
     score += facts.spellHealing * StatWeight(role, StatSpellHealing);
     score += facts.spellDamage * StatWeight(role, StatSpellDamage);
-    uint8_t const preferred = PreferredArmourSubClass(playerClass, level);
-    if (preferred && facts.armourSubClass == preferred && role != Role::Tank)
-        score += kPreferredArmourBonus;
     return score;
 }
 
@@ -427,6 +445,7 @@ struct Candidate
     uint8_t inventoryType = 0;
     uint8_t itemClass = 0;
     uint8_t subClass = 0;
+    uint8_t armourRank = 0;   // ArmourRank: 1 for the class's preferred armour type
     int32_t score = 0;
 };
 
@@ -546,12 +565,14 @@ inline bool Eligible(Candidate const& candidate, Context const& context, bool ar
     return armorFallback && ArmorFallbackFits(candidate, context);
 }
 
-// The order the command picks by: blue before green, then the role score, then the higher item level, then the lower item id
+// The order the command picks by: blue before green, then the preferred armour type, then the role score, then the higher item level, then the lower item id
 // (deterministic).
 inline bool Preferred(Candidate const& candidate, Candidate const& other)
 {
     if (candidate.quality != other.quality)
         return candidate.quality > other.quality;
+    if (candidate.armourRank != other.armourRank)
+        return candidate.armourRank > other.armourRank;
     if (candidate.score != other.score)
         return candidate.score > other.score;
     if (candidate.itemLevel != other.itemLevel)
@@ -594,13 +615,15 @@ inline bool DuplicatesPairedSlot(uint32_t candidateId, uint32_t wornHereId, uint
     return candidateId != 0 && candidateId == wornPairedId && candidateId != wornHereId;
 }
 
-// Whether a worn piece gives way: the same role score, then the higher item level. An equal piece stays, which is the "only empty or
+// Whether a worn piece gives way: the same role score, then the preferred armour type, then the higher item level. An equal piece stays, which is the "only empty or
 // worse slots" rule (the id tie-break is for choosing between candidates, not for churning equal gear). Quality is deliberately not
 // a gate: a high-level green is not swapped for a low-level blue.
 inline bool Replaces(Candidate const& candidate, Candidate const& worn)
 {
     if (candidate.score != worn.score)
         return candidate.score > worn.score;
+    if (candidate.armourRank != worn.armourRank)
+        return candidate.armourRank > worn.armourRank;   // equal stats: the preferred armour type
     return candidate.itemLevel > worn.itemLevel;
 }
 
