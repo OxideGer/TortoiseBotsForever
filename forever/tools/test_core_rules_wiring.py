@@ -81,7 +81,7 @@ class Wiring(unittest.TestCase):
         hook_body = hooks[hooks.index("OnGroupFinderListing"):hooks.index("OnGroupFinderSearch")]
         self.assertIn("FindListedActivity(id)", hook_body)
         self.assertIn("std::min(xpMobLevel", hook_body)
-        self.assertIn("lfgfill::CarryXpSpreadOk(searcher->GetLevel(), other->minLevel)", hook_body,
+        self.assertIn("lfgfill::CarryXpSpreadOk(player->GetLevel(), other->minLevel)", hook_body,
                       "a listed dungeon the player is already past must not switch the cap off for the others")
         self.assertIn("activity->size, xpMobLevel", hook_body)
         self.assertIn("lfg::CarryXpBlockOn()", hooks)
