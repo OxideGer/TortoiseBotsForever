@@ -1,0 +1,68 @@
+---
+id: developers-merge-generated-files
+title: Merging CHANGELOG and Generated Files
+category: developers
+summary: "How .gitattributes keeps both sides of CHANGELOG.md, and how a merge driver plus a regen step rebuild generated files instead of hand-merging them."
+tags: [git, merge, generated-files, changelog, contributing]
+relates_to:
+  - developers-architecture
+---
+
+# Merging CHANGELOG and Generated Files
+
+Four files in this repository are generated from source and must not be hand-merged:
+
+| File | Generator |
+| :--- | :--- |
+| `forever/data/run-knobs-139.tsv` | `python3 forever/tools/test_run_knobs.py --fix` moves the row citations; the test validates the table |
+| `docs/server/config-keys.md` | `python3 forever/tools/gen_aiplayerbot_conf.py` |
+| `forever/conf/aiplayerbot.conf.dist` | `python3 forever/tools/gen_aiplayerbot_conf.py` |
+| `runtime/DecisionCaptureFields.gen.h` | `python3 tools/gen_decision_capture.py` |
+
+`CHANGELOG.md` is different: every line is one entry, so a merge must keep the entries from both sides.
+
+`.gitattributes` at the repository root says so:
+
+- `CHANGELOG.md merge=union` — the built-in union driver keeps the added lines of both sides. This works
+  with no setup.
+- the four generated files carry `merge=tbf-regen` — a custom driver that keeps our version and asks you
+  to regenerate.
+
+## One-time setup
+
+The `tbf-regen` driver has to be configured in each clone or worktree where you merge:
+
+```sh
+tools/setup-git-merge.sh
+```
+
+It sets `merge.tbf-regen.name` and `merge.tbf-regen.driver` to `tools/git-merge-regen.sh %O %A %B %P`.
+Without it, git falls back to a normal 3-way merge of the generated files: you get conflict markers and
+must resolve them by regenerating the file yourself (the union rule for `CHANGELOG.md` needs no driver).
+
+## After a merge
+
+When a merge changes a generated file on both sides, the driver keeps our copy, prints a reminder, and
+records the path in `.git/tbf-regen-pending` (per worktree). Before committing the merge, run:
+
+```sh
+tools/regen-after-merge.sh
+```
+
+The script runs every generator once, then each generator's `--check` (and the run-knob table test).
+Only when all of them pass does it clear the pending list; any failure keeps the list so you can fix the
+source and run it again. Review the regenerated files and commit them, amending the merge commit if git
+already made one:
+
+```sh
+git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
+        forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h
+git commit --amend --no-edit
+```
+
+If the merge is stopped for other conflicts, resolve those first, then run the regen step before
+`git commit`.
+
+The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the
+`replay_decisions synth` tool, not of these Python generators, so it is not covered here; regenerate it
+with that tool when a capture format change requires it.

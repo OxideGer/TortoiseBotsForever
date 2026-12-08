@@ -1,2 +1,11 @@
 # The core updater hashes migration files, so every checkout must keep the same bytes.
 *.sql text eol=lf
+
+# Both sides of a CHANGELOG merge are kept: every line is one entry.
+CHANGELOG.md merge=union
+
+# Generated files: the merge driver keeps "ours", then tools/regen-after-merge.sh rebuilds them from source.
+forever/data/run-knobs-139.tsv merge=tbf-regen
+docs/server/config-keys.md merge=tbf-regen
+forever/conf/aiplayerbot.conf.dist merge=tbf-regen
+runtime/DecisionCaptureFields.gen.h merge=tbf-regen
