@@ -207,14 +207,17 @@ int main()
         CHECK(s.roleSet && s.role == hy::RoleTank && s.lasting && s.specTab == 1);
         // Protection then another tree: the later spec order undoes the tank role the protection tree gave (both roles), so a holy or
         // retribution paladin, or an arms or fury warrior, is not read as the party's tank while it plays that other kit.
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleTank});
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleTank, hy::RoleTank});
         CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting && s.specTab == 0);
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 2, hy::RoleTank});
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 2, hy::RoleTank, hy::RoleTank});
         CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting);
-        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {false, 0, false, 0, 2, hy::RoleTank});
+        s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {false, 0, false, 0, 2, hy::RoleTank, hy::RoleTank});
         CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting);
-        // A temporary tank role (a run, the dungeon finder, a group fill) is that feature's own: the spec order leaves it.
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleNone});
+        // A temporary role (a run, the dungeon finder, a group fill) is that feature's own: a temporary dps on a lasting tank and a
+        // temporary tank on a lasting non-tank both leave the roles alone, so a run's assignment and its restore stay intact.
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleTank, hy::RoleDps});
+        CHECK(!s.roleSet);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleNone, hy::RoleTank});
         CHECK(!s.roleSet);
         // `.tb spec auto` names no tree, so the tank role the protection order set stays (the kit follows the role).
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, -1, 1, hy::RoleTank});
@@ -225,7 +228,7 @@ int main()
         // The engine-visible chain: protection stores the lasting tank role, then holy clears it in the same settle the write takes.
         sp::RoleSpecOrder prot = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 1, -1, hy::RoleNone});
         CHECK(prot.roleSet && prot.role == hy::RoleTank && prot.lasting);
-        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, prot.specTab, prot.lasting});
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, prot.specTab, prot.lasting, prot.role});
         CHECK(s.roleSet && s.role == hy::RoleNone && s.lasting && s.specTab == 0);
         // The kit follows the surviving tab once the role is gone: holy or retribution, never the protection kit the cleared role named.
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, s.specTab, s.role, 0, 5, 31) == 0);
