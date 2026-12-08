@@ -110,15 +110,17 @@ def collect(paths, class_filter=None, min_level=0):
 
 
 def load_known(path):
-    """class_id -> set of spell names (lower case) from the --known-spells CSV."""
+    """class_id -> {(spell_id, name)} from the --known-spells CSV; an id or a name may be missing (0 or "")."""
     known = defaultdict(set)
     with open(path, newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             cls = (row.get("class") or "").strip().lower()
             class_id = CLASS_IDS.get(cls) or (int(cls) if cls.isdigit() else 0)
             name = (row.get("spell_name") or "").strip().lower()
-            if class_id and name:
-                known[class_id].add(name)
+            raw_id = (row.get("spell_id") or "").strip()
+            spell_id = int(raw_id) if raw_id.isdigit() else 0
+            if class_id and (name or spell_id):
+                known[class_id].add((spell_id, name))
     return known
 
 
@@ -130,6 +132,7 @@ def render(stats, known=None):
     for class_id in sorted(by_class):
         class_name = CLASS_NAMES.get(class_id, f"class{class_id}")
         cast_names = set()
+        cast_ids = set()
         for spec in sorted(by_class[class_id]):
             spells = by_class[class_id][spec]
             bots = set()
@@ -139,15 +142,19 @@ def render(stats, known=None):
             out.write(f"{'spell':<32}{'id':>8}{'casts':>9}{'rows':>6}{'bots':>6}  {'ranks':<10}{'combat':>7}  targets\n")
             for (spell_id, name), entry in sorted(spells.items(), key=lambda item: (-item[1].casts, item[0][1])):
                 cast_names.add(name.lower())
+                cast_ids.add(spell_id)
                 ranks = ",".join(str(r) for r in sorted(entry.ranks))
                 share = 100 * entry.combat_casts // entry.casts if entry.casts else 0
                 targets = " ".join(f"{k}:{v}" for k, v in sorted(entry.targets.items()))
                 out.write(f"{name[:31]:<32}{spell_id:>8}{entry.casts:>9}{entry.rows:>6}{len(entry.bots):>6}  {ranks:<10}{share:>6}%  {targets}\n")
         if known is not None and class_id in known:
-            never = sorted(known[class_id] - cast_names)
+            # An entry counts as cast when its id was cast, or (for an entry without an id) its name was.
+            never = sorted(
+                (name or str(spell_id)) for spell_id, name in known[class_id]
+                if not (spell_id in cast_ids or (not spell_id and name in cast_names)))
             out.write(f"\n-- {class_name}: {len(never)} listed spells never cast --\n")
-            for name in never:
-                out.write(f"  {name}\n")
+            for label in never:
+                out.write(f"  {label}\n")
     return out.getvalue()
 
 

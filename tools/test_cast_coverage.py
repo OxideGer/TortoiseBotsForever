@@ -64,6 +64,15 @@ class CastCoverageTest(unittest.TestCase):
         self.assertIn("  blink", result.stdout)
         self.assertIn("priest: 0 listed spells never cast", result.stdout)
 
+    def test_known_spells_by_id(self):
+        known = os.path.join(self.dir.name, "known_ids.csv")
+        pathlib.Path(known).write_text("class,spell_id\n8,116\n8,122\nmage,11426\n5,139\n")
+        result = run(self.path, "--known-spells", known)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mage: 1 listed spells never cast", result.stdout)
+        self.assertIn("  122", result.stdout)
+        self.assertIn("priest: 0 listed spells never cast", result.stdout)
+
     def test_no_cast_rows_is_an_error(self):
         empty = os.path.join(self.dir.name, "empty.csv")
         pathlib.Path(empty).write_text('2026-12-08 21:00:00+00,Ann,SelfBuff,"POINT(1 2)",2,5,60.00,"Renew","60"\n')
