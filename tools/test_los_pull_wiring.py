@@ -187,6 +187,9 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertLess(rel.index("if (!inCombat)"), rel.rindex("RunHolds().erase(found);"))
         # ... and a newer order that owns the bot (a player's own stay) is never stripped: the stale record goes without a lift.
         self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ai->LiftRunHold("))
+        self.assertIn("if (!found->second.lifted)\n            RunHolds().erase(found);", rel)
+        # The in-fight release marks the record lifted, so the out-of-combat resume restores the movement instead of a later tick erasing it.
+        self.assertLess(rel.index("found->second.lifted = true;"), rel.index("ai->LiftRunHold("))
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_sight_move_that_outlived_its_pull_is_dropped(self):

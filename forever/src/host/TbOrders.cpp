@@ -2157,18 +2157,20 @@ void ReleaseLosPullHold(ObjectGuid leader)
     PlayerbotAI* const ai = AiOf(bot);
     if (!ai)
         return;
-    // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): drop the stale record, never touch
-    // its movement. An active flag means the hold is still the run's own.
+    // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): the stale record goes, its movement
+    // is not touched. A record this release already lifted in the fight waits for the out-of-combat resume, which restores the movement.
     if (!ai->RunHoldActive())
     {
-        RunHolds().erase(found);
+        if (!found->second.lifted)
+            RunHolds().erase(found);
         return;
     }
     bool const inCombat = bot->IsInCombat();
     bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    if (inCombat)
+        found->second.lifted = true;   // ... so the resume drops it and restores the movement, never this call's erase
     ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
-    // In a fight the record stays: the out-of-combat resume drops it and puts the bot's own movement back (a record erased here would
-    // silence that recovery). Out of the fight the drop is this call's own.
+    // Out of the fight the drop is this call's own (the lift just restored the movement when none was active).
     if (!inCombat)
         RunHolds().erase(found);
     sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
