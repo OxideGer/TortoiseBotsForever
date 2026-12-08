@@ -1,7 +1,8 @@
 #pragma once
 
-#include "host/hire/TbHireTiersPure.h"
-#include "host/hire/TbHireWorldBuffsPure.h"
+// Relative paths: the standalone verifier compiles this header with the repo root as its only include path.
+#include "../../../../forever/src/host/hire/TbHireTiersPure.h"
+#include "../../../../forever/src/host/hire/TbHireWorldBuffsPure.h"
 
 #include <cstdint>
 

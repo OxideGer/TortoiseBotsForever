@@ -422,7 +422,7 @@ bool HandleHire(Player* player, std::string_view tail)
 
     hire::Outcome const outcome = hire::Hire(player, selection, nullptr);
     if (outcome.status == hire::Status::Ok)
-        Say(player, "TortoiseBots: hire " + outcome.botName + ": ok tier " + std::to_string(selection.gearTier) +
+        Say(player, "TortoiseBots: hire " + outcome.botName + ": ok tier " + std::to_string(outcome.gearTier) +
             ", fee " + std::to_string(outcome.cost) + " copper");
     else
         Refuse(player, "hire", HireStatusWord(outcome.status), outcome.message);
