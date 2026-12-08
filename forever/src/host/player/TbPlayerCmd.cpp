@@ -425,8 +425,14 @@ bool HandleHire(Player* player, std::string_view tail)
     {
         Say(player, "TortoiseBots: hire " + outcome.botName + ": ok tier " + std::to_string(outcome.gearTier) +
             ", fee " + std::to_string(outcome.cost) + " copper");
+        // The note names what the companion actually got: tier 6 only when the provisioning clamped to it (issue #1071).
         if (selection.gearTier > TortoiseBots::hire::kTierMax)
-            Say(player, "TortoiseBots: hire: tier 7 is not on Forever, so this companion has tier 6 (Naxxramas).");
+        {
+            if (outcome.gearTier == TortoiseBots::hire::kTierMax)
+                Say(player, "TortoiseBots: hire: tier 7 is not on Forever, so this companion has tier 6 (Naxxramas).");
+            else
+                Say(player, "TortoiseBots: hire: tier 7 is not on Forever, and gear tiers apply only at level 60 with tiers on, so this companion has Standard gear.");
+        }
     }
     else
         Refuse(player, "hire", HireStatusWord(outcome.status), outcome.message);
