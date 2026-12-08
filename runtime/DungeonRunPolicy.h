@@ -4178,8 +4178,10 @@ struct Run
     // regroup already running ends with it, the party up again by then or not.
     bool wipeReturnOwed = false;
     // #1104: the return is owed only by StandPullWipeOffStand (a wipe-level loss on a stand-pull PULL row with the lead
-    // bot off the row's stand): its refusal falls to the walk back to the stand, never to the pause, since the party of
-    // a near wipe already stands beside the pack and never at the entrance.
+    // bot off the row's stand): the party's own resurrector raises the dead where they lie first (never the full wipe's
+    // release), and a refusal falls to the walk back to the stand, never to the pause, since the party of a near wipe
+    // already stands beside the pack and never at the entrance. The latch lives until the return lands or its armed
+    // rescue gives up (StandReturnWalksBack).
     bool wipeReturnStandRow = false;
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
@@ -5398,6 +5400,7 @@ inline void Pause(Run& r, const std::string& why)
     // pause never names a return that was not theirs.
     if (r.wipeReturnOwed || r.wipeReturnDue)
         NoteWipeReturnRefused(r, "the run paused with the party's wipe return still owed");
+    r.wipeReturnStandRow = false; // #1104: the stand-row latch belongs to the return in flight: a pause ends it
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.corpseScanWanted = false; // a paused run holds no read
@@ -11376,6 +11379,9 @@ inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::stri
     return true;
 }
 
+// #1104: a stand-row return's armed rescue that stopped before any bot moved (defined with WholePartyStops).
+inline bool StandReturnWalksBack(Run& r, const Facts& f, const std::string& why, bool moved);
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -11550,6 +11556,11 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             std::string const name = order.substr(7, order.find(' ', 7) - 7);
             bool const first = r.skipMembersSent <= 1;
             bool const wipe = WipeSkip(r); // a wipe return was never counted (WipeReturnRescue): nothing to give back
+            // #1104: the first member's refused teleport moved nobody: a stand-row return falls back to walking to the
+            // stand, as a landing refused before the arming does.
+            if (first && facts && StandReturnWalksBack(r, *facts, "the teleport of " + name + " was refused (" + answer + ")",
+                    false))
+                return;
             if (first && !wipe && r.approachSkips > 0)
                 --r.approachSkips;
             r.skipMemberOrder.clear();
@@ -20076,6 +20087,7 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // point. Never a summon: the host refuses every summon (D3). Not counted against kMaxApproachSkips (Run::strandWipe).
 // A point or landing that fails its checks before anybody moved gives the rescue up and the party walks back as before
 // (WholePartyStops); after a member moved the step pauses with the reason, as a refused member order does (OrderRefused).
+// A stand-row return (Run::wipeReturnStandRow) stops before anybody moved: it walks back to its stand instead of pausing.
 // Bots only: a real player in the party keeps the walk back. It reuses the stranded lead bot's bounds (RescueAllowed:
 // AiPlayerbot.DungeonRunWalkBackRescue, once a step). A fight the revived party walked into at the entrance is no
 // refusal (WipeGraveyardFight): the rescue may leave it behind, the host included, since the party stands where it was
@@ -20585,7 +20597,9 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
         *waits = check.waits;
     if (check.landed)
     {
-        WipeReturnLanded(r, check.target, "the full wipe's return: the party already stands at the point of step " +
+        WipeReturnLanded(r, check.target,
+            std::string(r.wipeReturnStandRow ? "the return to the stand: the party already stands at the point of step "
+                                             : "the full wipe's return: the party already stands at the point of step ") +
             std::to_string(check.target + 1) + " and the run goes on from there");
         return true;
     }
@@ -20721,9 +20735,38 @@ inline bool FallenFirst(Run& r, const Facts& f)
 // The whole-party rescue stops before it can go on (a point or landing that fails its checks, a player who joined, a point held by
 // live hostiles): an approach skip pauses the step with `why`; a wipe return that has moved nobody gives the rescue up and the party
 // walks back from where it stands, as it did before the return existed (StartWalkBack). After a member moved it pauses too: the
-// party is split and a walk back from the entrance would be wrong.
+// party is split and a walk back from the entrance would be wrong. A stand-row return is no full wipe's: it falls back to the walk
+// back to the stand whenever nobody moved (StandReturnWalksBack), whatever stopped it.
+// #1104: a stand-row return whose armed rescue stops before any bot was moved (the point or a landing refused, a member
+// the host will not teleport) gives up to the walk back to the stand, as the same refusal before the rescue armed does:
+// the party of a near wipe stands beside the pack, never at the entrance. A party one sent teleport already split keeps
+// the pause (WholePartyStops). False: the caller pauses as before (every other return and skip).
+inline bool StandReturnWalksBack(Run& r, const Facts& f, const std::string& why, bool moved)
+{
+    if (!r.wipeReturnStandRow || moved)
+        return false;
+    r.strandDue = false;
+    r.strandApproach = false;
+    r.strandWipe = false;
+    r.strandStand = false;
+    r.skipApproved = false;
+    r.skipMemberOrder.clear();
+    r.rescueScanWanted = false;
+    r.rescueHoldMs = 0;
+    r.wipeReturnDue = false;
+    r.wipeReturnOwed = false;
+    r.wipeReturnStandRow = false;
+    r.note = "wipe return: " + why + ": the party walks back to the stand";
+    StartWalkBack(r, f); // its own note (the way back) stands over this one when it has any
+    return true;
+}
+
 inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
 {
+    // #1104: a stand-row return before any bot was moved walks back to the stand, never pausing the bot-only party
+    // beside the pack; a party already split pauses with the reason.
+    if (StandReturnWalksBack(r, f, why, r.skipMembersSent != 0))
+        return;
     // Only with a real player in the party (the return is not his): a bot-only party pauses, never the old walk back.
     bool const wipeReturn = WipeSkip(r);
     bool const fallBack = wipeReturn && r.skipMembersSent == 0 && !f.players.empty();
@@ -20865,7 +20908,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         {
             // The party stands on the point the return chose: the run goes on from that step's plan position, and a
             // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
-            WipeReturnLanded(r, r.strandIdx, "the full wipe's return: the party landed at the point of step " +
+            WipeReturnLanded(r, r.strandIdx,
+                std::string(r.wipeReturnStandRow ? "the return to the stand: the party landed at the point of step "
+                                                 : "the full wipe's return: the party landed at the point of step ") +
                 std::to_string(r.strandIdx + 1) + " and the run goes on from there");
             r.strandStep = r.step;
         }
@@ -21435,7 +21480,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // A full wipe's return lands on the points the party reached, the last first: the pack that wiped the party
         // stands on most of them, so each held point asks for the next earlier one's live read (kLiveHostileMarginYd
         // clear of every hostile's reach), up to kWipeReturnBackReads points. None clear: the run pauses, naming the
-        // pack that holds them.
+        // pack that holds them (a stand-row return before any bot moved walks back to the stand instead, #1104).
         if (WipeSkip(r))
         {
             if (r.rescueBackReads < kWipeReturnBackReads)
@@ -21457,6 +21502,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             }
             std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldBy(r, f, f.team) + ")";
             NoteWipeReturnRefused(r, why);
+            // #1104: a stand-row return before any bot was moved walks back to the stand, never pausing beside the pack.
+            if (StandReturnWalksBack(r, f, why, r.skipMembersSent != 0))
+                return true;
             r.strandDue = false; // the return is over: a resume must not find it armed (and walk back past it)
             r.strandApproach = false;
             r.strandWipe = false;
@@ -35849,6 +35897,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // undecided until a wipe-loop pause (live Shadowfang Keep, #828). The return's own revive brings every member up
     // at the entrance, and the return (or its named refusal) follows.
     bool const wipeReturnOwns = r.regroup && WipeReturnDecided(r) && WipeReturnApplies(f) && !LeadInOtherPart(r, f);
+    // #1104: a stand-row return is no full wipe's: the party went down beside the pack and a living resurrector raises
+    // the dead where they lie (the hold below) before any `revive party` sends them on a corpse run. Only the hold's own
+    // verdict releases them; the return stays owed and arms after it.
+    bool const wipeReturnReleases = wipeReturnOwns && !r.wipeReturnStandRow;
     if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
@@ -35867,7 +35919,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 if (WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
-                    if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
+                    // A stand-row return holds for the party's resurrector here instead (the regroup's hold below).
+                    if (wipeReturnReleases && f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
                     {
                         r.reviveSent = true;
                         order = "revive party";
@@ -35978,7 +36031,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // A living priest, paladin or shaman raises the dead where they
             // lie: `revive party` (a release and a corpse run) waits for it.
             // A nudge the module answered as unwalkable (OrderRefused) ends the wait: the revive goes out now.
-            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnOwns)
+            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnReleases)
             {
                 // The rez hold decides (RezHoldPolicy.h): hold for a resurrection,
                 // wait for the resurrector's mana, or fall through to the revive.
@@ -36060,7 +36113,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
             }
             else if (f.rezzer && !r.reviveSent && !r.rezBodyUnreachable && r.regroupMs < kPartyRezWaitMs &&
-                !wipeReturnOwns)
+                !wipeReturnReleases)
             {
                 r.note = "regroup: " + WaitNote(r, f) + ", a resurrection in the party first";
                 SummonRevived(r, f, order);
@@ -36180,15 +36233,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
-            r.wipeReturnStandRow = false;
+            // #1104: the stand-row latch stays until the landing is confirmed (WipeReturnLanded) or the armed rescue
+            // gives up to the walk back (StandReturnWalksBack): a landing refused after the arming must not pause.
             return order; // the rest gate, then the teleports (WalkBack's StrandedTeleportTick)
         }
         if (r.walkBackDue && wipeReturn && wipeReturnWaits && r.wipeUpMs < kWipeReturnStartMs)
         {
             r.wipeReturnDue = true; // the next tick reads it again (the window keeps running)
             r.regroup = true;
-            r.note = "the full wipe's return waits: " + r.wipeReturnRefused + " (it is tried again until " +
-                std::to_string(kWipeReturnStartMs / 1000) + " s of the party being up)";
+            r.note = std::string(r.wipeReturnStandRow ? "the return to the stand waits: " : "the full wipe's return waits: ") +
+                r.wipeReturnRefused + " (it is tried again until " + std::to_string(kWipeReturnStartMs / 1000) +
+                " s of the party being up)";
             return order;
         }
         // The window of a return a wait could clear is over and it still cannot go, or no wait could clear it: the run

@@ -13620,8 +13620,9 @@ static DungeonPlan StandRow1104Plan(std::uint32_t flags = ai::kPlanFlagStandPull
     return plan;
 }
 
-// The fight over, three dead and the lead bot alive `leadX` yd along the row: a wipe-level loss the regroup starts.
-static void StandRow1104Wipe(Run& r, float leadX)
+// The fight over and three dead with the lead bot alive: the wipe-level loss that starts the regroup (the stand-row
+// return owed). The regroup has not ticked on the dead yet, so the caller's own first facts decide its revive.
+static void StandRow1104WipeArmed(Run& r, float leadX)
 {
     Facts fight = Party(leadX);
     fight.anyInCombat = true;
@@ -13632,6 +13633,16 @@ static void StandRow1104Wipe(Run& r, float leadX)
     dead.deadNames = {"Ann", "Bo", "Cy"};
     CHECK(Tick(r, dead).empty());
     CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1);
+}
+
+// The same, ticked on to the revive of a party no living member can raise (the plain regroup).
+static void StandRow1104Wipe(Run& r, float leadX)
+{
+    StandRow1104WipeArmed(r, leadX);
+    Facts dead = Party(leadX);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
     CHECK(Tick(r, dead) == "revive party");
 }
 
@@ -13827,6 +13838,121 @@ static void TestStandPullWipeLoopStillPauses_1104()
     Tick(r, dead);
     CHECK(r.state == State::Paused && r.note.find("wipe loop at ") == 0);
     CHECK(!r.wipeReturnDue && !r.strandDue); // no third return
+}
+
+// T7: a stand-row near wipe with a living resurrector among the survivors: the regroup's resurrection hold runs first
+// (no `revive party` before it, the dead raise where they lie), and the stand return arms after that. Fails before the
+// fix: the stand-row return was the full wipe's there, so `revive party` went out on the first tick and released the
+// dead into corpse runs.
+static void TestStandPullWipeHoldsForThePartysResurrector_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts held = Party(105.0f);
+    held.dead = 3;
+    held.alive = 2;
+    held.deadNames = {"Ann", "Bo", "Cy"};
+    held.rezHold = true;
+    held.rezMembers = RezRoster(false, 500); // a living priest with its mana
+    for (std::size_t i = 2; i < held.rezMembers.size(); ++i)
+    {
+        held.rezMembers[i].dead = true;
+        held.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, held).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    for (int i = 0; i < 20; ++i)
+        CHECK(Tick(r, held).empty()); // the hold runs: no `revive party` inside its budget
+    CHECK(!r.reviveSent);
+    // The priest raised them: the party up and gathered, and the stand return arms then.
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow);
+    CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
+}
+
+// T8: a stand-row return whose armed rescue is refused before any bot moved (a landing patrol the plan does not know,
+// a member the host will not move) falls back to the walk back to the stand, never pausing the bot-only party beside the
+// pack; a party one sent teleport already split still pauses with the reason. Fails before the fix: the arming cleared
+// the stand-row latch and the rescue's own stop paused.
+static void TestStandPullArmedReturnRefusedWalksBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    // A pool over the landing (a patrol the plan does not know can stand there): the rescue's own landing check refuses.
+    auto wetLanding = [](float, float, float) { return true; };
+    // A. A wet landing: the rescue stops on its own landing check, before any member moved.
+    Run wet = Start(&plan, 2);
+    wet.checkpoint = 1;
+    wet.routeKnown = true;
+    StandRow1104Wipe(wet, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(wet, up).empty());
+    CHECK(wet.strandDue && wet.strandWipe && wet.wipeReturnStandRow);
+    Facts flooded = up;
+    flooded.pointLiquid = wetLanding;
+    RescueReadClear(flooded, wet);
+    CHECK(Tick(wet, flooded).empty());
+    CHECK(wet.state == State::Running); // never the pause
+    CHECK(!wet.strandDue && !wet.strandWipe && !wet.wipeReturnStandRow);
+    CHECK(wet.walkBack && wet.walkBackIdx == 1); // the walk back's point is the stand
+    CHECK(wet.note.find(": the party walks back to the stand") != std::string::npos);
+    // B. A member the rescue cannot move before its first teleport: the same walk back.
+    Run offMap = Start(&plan, 2);
+    offMap.checkpoint = 1;
+    offMap.routeKnown = true;
+    StandRow1104Wipe(offMap, 105.0f);
+    Facts up2 = StandRow1104Up(105.0f);
+    CHECK(Tick(offMap, up2).empty());
+    CHECK(offMap.strandDue && offMap.wipeReturnStandRow);
+    Facts otherMap = up2;
+    otherMap.members[0].yd = 1000.0f;
+    CHECK(Tick(offMap, otherMap).empty());
+    CHECK(offMap.state == State::Running);
+    CHECK(!offMap.strandDue && !offMap.wipeReturnStandRow);
+    CHECK(offMap.walkBack && offMap.walkBackIdx == 1);
+    // C. The first member's teleport refused by the host: nobody moved, the same walk back.
+    Run refused = Start(&plan, 2);
+    refused.checkpoint = 1;
+    refused.routeKnown = true;
+    StandRow1104Wipe(refused, 105.0f);
+    Facts up3 = StandRow1104Up(105.0f);
+    CHECK(Tick(refused, up3).empty());
+    std::string first;
+    for (int i = 0; i < 3 && first.empty(); ++i)
+    {
+        RescueReadClear(up3, refused);
+        first = Tick(refused, up3);
+    }
+    CHECK(first.find("rescue Ann from ") == 0);
+    OrderRefused(refused, first, "landing: Ann's landing is off its floor band or in liquid.", &up3);
+    CHECK(refused.state == State::Running);
+    CHECK(!refused.wipeReturnStandRow && !refused.strandDue);
+    CHECK(refused.walkBack && refused.walkBackIdx == 1);
+    CHECK(refused.note.find("the teleport of Ann was refused") != std::string::npos);
+    // D. A split party (every member's teleport sent, then the landing read fails): the pause stands.
+    Run split = Start(&plan, 2);
+    split.checkpoint = 1;
+    split.routeKnown = true;
+    StandRow1104Wipe(split, 105.0f);
+    Facts up4 = StandRow1104Up(105.0f);
+    CHECK(Tick(split, up4).empty());
+    CHECK(split.strandDue && split.wipeReturnStandRow);
+    for (int i = 0; i < 4; ++i)
+    {
+        RescueReadClear(up4, split);
+        CHECK(Tick(split, up4).find("rescue ") == 0);
+    }
+    CHECK(split.skipMembersSent == 4);
+    Facts failed = up4;
+    failed.members[0].yd = 1000.0f;
+    Tick(split, failed);
+    CHECK(split.state == State::Paused);
+    CHECK(split.note.find("wipe return refused: the teleport to the point of step 2 is not taken") == 0);
 }
 
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
@@ -63953,6 +64079,8 @@ int main()
     TestStandPullWipeWithAPlayerWalksToTheStand_1104();
     TestStandPullRefusedReturnWalksBack_1104();
     TestStandPullWipeLoopStillPauses_1104();
+    TestStandPullWipeHoldsForThePartysResurrector_1104();
+    TestStandPullArmedReturnRefusedWalksBack_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
