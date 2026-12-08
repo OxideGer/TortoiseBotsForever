@@ -84,7 +84,7 @@ Keeps bots out of the permanent damage aura of a few creatures.
 <details>
 <summary>How it works in detail</summary>
 
-Two creatures are listed:
+Two creatures carry a keep-out ring (a third, below, is a mine):
 
 | Creature | Where | Keep-out | Tanks |
 | :--- | :--- | :---: | :--- |
@@ -95,6 +95,8 @@ Two creatures are listed:
 - Gap-closer abilities (Charge, Intercept, Feral Charge and the like) refuse a landing point inside the ring.
 - A bot held outside the creature for 3 seconds sets it aside for 30 seconds and fights something else.
 - An explicit attack order on that creature is never refused and never set aside.
+
+- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is kept out of by 12 yards: every bot but a tank in combat steps out of its ring, no landing point of a step-out is inside another mine's ring, and the stand-pull leash never walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
 
 Off: bots treat the creatures like any other mob.
 

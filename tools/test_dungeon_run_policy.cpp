@@ -32735,6 +32735,32 @@ static void TestHoldPullsTheSurvivorThenPauses()
         CHECK(Has(r.note, "pack left alive"));
         CHECK(Has(r.note, "6212") && Has(r.note, "0x0000000000000101") && Has(r.note, "8%"));
     }
+    // #1080 (Gnomeregan stand pull, 12-08): the pause named "6212 100% 0x..." and nothing of where it stood, so a survivor
+    // on the floor below could not be told from one that never came. The note now carries its place, its distance from
+    // the lead bot and how far above or below it. Fail-before: the note ended at the handle.
+    {
+        Run r = Start(&plan);
+        r.stepOwnFought.insert(0x101);
+        r.packRepulls = 2;
+        Facts f = Party(0);
+        f.leadZ = 10.0f;
+        f.packClearRepulls = 2;
+        f.stepFightRead = true;
+        f.stepFightUnits = {Held(0x101, 6212, 100)}; // at 50.0 0.0 0.0
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "0x0000000000000101 at 50.0 0.0 0.0, 51.0 yd from the lead bot, 10.0 yd below it"));
+        // A unit the lookup did not find has no place to name (its last read is no place).
+        Run lost = Start(&plan);
+        lost.stepOwnFought.insert(0x101);
+        lost.packRepulls = 2;
+        Facts g = Party(0);
+        g.packClearRepulls = 2;
+        g.stepFightRead = true;
+        g.stepFightUnits = {Held(0x101, 6212, 100, OwnUnitState::Unknown)};
+        Tick(lost, g);
+        CHECK(!Has(lost.note, " yd from the lead bot"));
+    }
 }
 
 // The mine alone: an unattackable unit and no own spawn is no pack, so it never holds a row.
