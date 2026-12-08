@@ -1216,6 +1216,8 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         ai->SetMovementStrategy("follow");
         if (ai::Value<ObjectGuid>* value = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target"))
             value->Set(ObjectGuid());
+        // The free target is the bot's newest order: a placement's row and its stay go, exactly as on the chat shortcut.
+        place::NoteBotOrdered(bot, "free");
         return "ok";
     }
     if (o.verb == "co" || o.verb == "nc")
@@ -1931,7 +1933,7 @@ uint8 WantedRole(ObjectGuid bot)
     return role == Roles().end() ? uint8(0) : role->second;
 }
 
-bool ReleasePlaceStay(Player* bot, uint32 seq)
+bool ReleasePlaceStay(Player* bot, uint32 seq, float x, float y, float z, uint32 map)
 {
     if (!bot)
         return false;
@@ -1941,8 +1943,15 @@ bool ReleasePlaceStay(Player* bot, uint32 seq)
     PlayerbotAI* ai = AiOf(bot);
     if (!ai || !ai->GetAiObjectContext())
         return false;
-    ai->Reset();
-    ai->SetMovementStrategy("follow");
+    ai::PositionMap& positions = ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
+    ai::PositionEntry const& stay = positions["stay"];
+    if (!place::StayOwnedByRow(stay.valueSet, stay.mapId, stay.x, stay.y, stay.z, x, y, z, map))
+        return false;      // a newer stay elsewhere, or a point on another map: not this row's
+    // Clear the stay only: the bot keeps whatever movement mode it has now (a new master's follow, a death, a teleport). Reset/follow here
+    // used to clobber a newer order this row no longer owns.
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_COMBAT);
     return true;
 }
 

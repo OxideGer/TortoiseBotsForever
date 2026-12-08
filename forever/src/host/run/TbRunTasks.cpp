@@ -86,6 +86,8 @@ struct Task
     bool npcTarget = false;         // a living NPC (gossip)
     GossipOrder::Request gossip;    // Gossip: the entry, the bot and the menu line the order named (both empty: list the menu)
     uint32 walkSeq = 0;             // the order seq of the newest `come`
+    float walkX = 0.0f, walkY = 0.0f, walkZ = 0.0f;   // the stand that `come` was queued to
+    uint32 walkMap = 0;
     std::string order;              // the order the policy sent
     uint32 startedMs = 0;
 };
@@ -96,6 +98,8 @@ struct RitualMember
     std::string name;
     uint32 commandSeq = 0;
     uint32 walkSeq = 0;
+    float walkX = 0.0f, walkY = 0.0f, walkZ = 0.0f;   // the gather walk's stand, so its stay is only cleared while it is still the row's
+    uint32 walkMap = 0;
 };
 
 struct RitualTask
@@ -632,6 +636,10 @@ bool OrderWalk(RunTasks& rt, Task& task, Player* bot, WorldObject* object, std::
     if (!h3::QueueOrder(bot, spec, code, detail, seq))
         return false;
     task.walkSeq = seq;
+    task.walkX = spec.x;
+    task.walkY = spec.y;
+    task.walkZ = spec.z;
+    task.walkMap = spec.map;
     ++rt.queuedOrders;
     return true;
 }
@@ -682,7 +690,7 @@ void EndRitual(ObjectGuid owner, RunTasks& rt, bool ok, std::string const& reaso
             if (bot && cleanup.releaseWalk)
             {
                 h3::ReleasePlacePassive(bot, m.walkSeq);
-                h3::ReleasePlaceStay(bot, m.walkSeq);
+                h3::ReleasePlaceStay(bot, m.walkSeq, m.walkX, m.walkY, m.walkZ, m.walkMap);
                 h3::CancelRunOrders(m.guid);
                 if (PlayerbotAI* ai = AiOf(bot))
                 {
@@ -855,6 +863,10 @@ void LookRitual(ObjectGuid owner, RunTasks& rt, uint32 dt, uint32 nowMs)
                     return;
                 }
                 m.walkSeq = walk.walkSeq;
+                m.walkX = walk.walkX;
+                m.walkY = walk.walkY;
+                m.walkZ = walk.walkZ;
+                m.walkMap = walk.walkMap;
                 m.commandSeq = h3::LastCommandSeq(m.guid);
             }
             if (held) o.valid = false;
