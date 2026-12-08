@@ -45,16 +45,21 @@ std::list<ObjectGuid> AttackersValue::Calculate()
     {
         Unit* rtiTarget = AI_VALUE(Unit*, "rti target");
 
-        // A mark the aura keep-out set aside is no attacker here either:
-        // this list skips IgnoreTarget, so the tournament would hand the
-        // ringed mark straight back (hold, set aside, re-pick).
-        if (rtiTarget && rtiTarget->IsInWorld() && rtiTarget->GetMapId() == bot->GetMapId() &&
-            !IsKeepoutSetAside(rtiTarget, bot))
+        // A mark on a training dummy nobody ordered this bot onto is no focus: fall through to the normal scan, so the
+        // real enemies that attack the group stay in the list.
+        if (!(rtiTarget && IgnoresTrainingDummy(rtiTarget, bot)))
         {
-            return { rtiTarget->GetGUID() };
-        }
+            // A mark the aura keep-out set aside is no attacker here either:
+            // this list skips IgnoreTarget, so the tournament would hand the
+            // ringed mark straight back (hold, set aside, re-pick).
+            if (rtiTarget && rtiTarget->IsInWorld() && rtiTarget->GetMapId() == bot->GetMapId() &&
+                !IsKeepoutSetAside(rtiTarget, bot))
+            {
+                return { rtiTarget->GetGUID() };
+            }
 
-        return result;
+            return result;
+        }
     }
 
     // Check if we only need one attacker

@@ -47,6 +47,11 @@ class TrainingDummyWiringTest(unittest.TestCase):
     def test_tank_raid_mark_pick_skips_unordered_dummy(self):
         self.assertIn("AttackersValue::IgnoresTrainingDummy(rti, bot)", TANK)
 
+    def test_focus_rti_list_falls_through_for_an_unordered_dummy_mark(self):
+        calc = body(GLUE, "std::list<ObjectGuid> AttackersValue::Calculate()", "if (sPlayerbotAIConfig.shareTargets)")
+        self.assertIn("!(rtiTarget && IgnoresTrainingDummy(rtiTarget, bot))", calc)
+        self.assertLess(calc.index("IgnoresTrainingDummy"), calc.index("return { rtiTarget->GetGUID() };"))
+
     def test_old_id_list_is_gone(self):
         for token in ("HEROIC_TRAINING_DUMMY", "APPRENTICE_TRAINING_DUMMY", "EXPERT_TRAINING_DUMMY", "TRAINING_DUMMY_NPC_ENTRY",
                       "THERAMORE_COMBAT_DUMMY", "NAXXRAMAS_COMBAT_DUMMY", "50514", "190013"):
