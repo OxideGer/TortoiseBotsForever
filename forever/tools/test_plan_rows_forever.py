@@ -32,6 +32,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plan_rows_forever as P  # noqa: E402
+import plan_clearance as PC  # noqa: E402
 
 ROOT = os.environ.get('TORTOISEBOTS_ROOT') or os.path.dirname(HERE)  # .../forever
 REPO = os.path.dirname(ROOT)                  # the checkout
@@ -4819,6 +4820,292 @@ def test_zulfarrak_stairs_wait_guards_owned_1054():
     return problems
 
 
+# TBF #1094 (round 2): the gnomeregan leg 3 pull group 13. Two level-32 live runs died at the ramp foot: gnome-1083 on the walk
+# (step 167) and gnome-1099b on round 1's stand pull of the lower-ramp packs (step 168: the tank ended 68.4 yd away in pull group
+# 13's area and the healer died 6 times to pull group 14's 6234 20031984). The map data: the ramp the plan walks (the Arcane
+# Nullifier 800334960's lane) runs 12.6-13.3 yd ABOVE the lane of 800301430, and the two floors meet only far EAST at -663 714
+# -327, past pull group 14, so a pull or chase from the upper ramp to a lower-floor unit paths ~250 yd east along the balcony and
+# back (the 1099b tank path). Cross-floor mobs 18.0-20.8 yd away across a 10-13 yd drop did not join in either run; the 1083
+# killers were Agents on the SAME floor, 18.5-21.4 yd from the old stand (-748 697 -317.5), whose pull group 13 row also owns a
+# lower-floor 6232 (20033472, 13.2 yd below it: the long path).
+# The round-2 rows: one walk to a stand 25 yd short of pull group 13, then its three balcony 6212 only; pull group 14 is unchanged.
+GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gnomeregan_ramp_packs.sql')
+GN_PINS = os.path.join(ROOT, 'data', 'plans', 'gnomeregan-clearance-pins.tsv')
+GN_SAME_FLOOR_REACH_YD = 22.0   # a pack wakes at ~20 yd and these Agents have a level over a level-32 party (gnome-1083: 18.5)
+GN_CROSS_FLOOR_REACH_YD = 17.5  # gnome-1083 and gnome-1099b: 18.0-20.8 yd across a 10-13 yd drop never joined
+GN_FLOOR_GAP_YD = 8.0           # plan_clearance's storey height
+GN_OWN_YD = 0.6                 # a unit row owns the spawn it stands on this close (the plan check's one-to-one match)
+GN_LANE = 800334960             # the lane of the walk's own ramp, the Arcane Nullifier's waypoint path
+GN_STAND_FLAG = 8192            # the existing stand pull flag (no new bit is used)
+GN_FLOOR_FROM_SEQ = 45          # the round's own rows: seq 44's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
+
+
+def gn_apply_fix(rows, units, text):
+    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs and its
+    INSERTs, applied like the db does. A model of the generic final_plan overlay (TBF #1098) until that lands."""
+    rows = {k: dict(v) for k, v in rows.items()}
+    units = [dict(u) for u in units]
+    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'gnomeregan' "
+                         r"AND `leg` = (\d+) AND `seq` >= (\d+);", text):
+        leg, seq = int(m.group(2)), int(m.group(3))
+        if m.group(1) == 'ai_dungeon_step':
+            rows = {k: v for k, v in rows.items() if not (k[0] == leg and k[1] >= seq)}
+        else:
+            units = [u for u in units if not (int(u['leg']) == leg and int(u['seq']) >= seq)]
+    table = P.parse_sql(text)
+    for s in table.get('ai_dungeon_step', (None, []))[1]:
+        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    return rows, units
+
+
+def gn_base_plan():
+    """(steps, units) of the shipped gnomeregan plan file (no later gnomeregan migration exists on dev)."""
+    path = shipped()['gnomeregan'][0]
+    table = read_plan(path)
+    return ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
+            list(table['ai_dungeon_step_unit'][1]))
+
+
+def gn_owners(rows, units, spawns):
+    """{guid: (leg, seq)}: in plan order the first pull or boss row with a unit row of the spawn's entry standing on it."""
+    by_row = {}
+    for u in units:
+        by_row.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    owners = {}
+    for q in sorted(rows):
+        if rows[q]['kind'] not in ('pull', 'boss'):
+            continue
+        for u in by_row.get(q, []):
+            for s in spawns:
+                if s['guid'] in owners or s['entry'] != int(u['entry']):
+                    continue
+                if math.dist((float(u['x']), float(u['y']), float(u['z'])), (s['x'], s['y'], s['z'])) <= GN_OWN_YD:
+                    owners[s['guid']] = q
+    return owners
+
+
+def gn_seg_near(p, a, b):
+    """(the exact 3D distance, the closest point) from point `p` to the segment `a`-`b`."""
+    ab = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    den = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+    t = 0.0 if den == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / den))
+    near = (a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2])
+    return math.dist(p, near), near
+
+
+def gn_group_rows(rows):
+    """((3, 44), (3, 46)): the plan's `pull group 12;` and `pull group 13;` rows, (None, None) when either is not single."""
+    order = sorted(rows)
+    firsts = [q for q in order if rows[q]['comment'].startswith('pull group 12;')]
+    lasts = [q for q in order if rows[q]['comment'].startswith('pull group 13;')]
+    if len(firsts) != 1 or len(lasts) != 1:
+        return None, None
+    return firsts[0], lasts[0]
+
+
+def gn_walk_poly(rows, q, prev):
+    """The party's way to a leg 3 walk row `q`: the previous move row's point, the GN_LANE nodes 6-10 whose y lies strictly
+    between the two rows' y (ordered along the walk: the lane is the walkable line), then the row's point."""
+    r, was = rows[q], rows[prev]
+    start = (float(was['x']), float(was['y']), float(was['z']))
+    end = (float(r['x']), float(r['y']), float(r['z']))
+    _spawns, paths = P.read_spawns(90)
+    nodes = [n for n in paths.get(GN_LANE, ())[5:10] if min(start[1], end[1]) < n[1] < max(start[1], end[1])]
+    nodes.sort(key=lambda n: n[1], reverse=end[1] < start[1])
+    return [start] + nodes + [end]
+
+
+def gn_reach_limit(what, gap):
+    """The distance a walk or a stand must keep from a living spawn: the same-floor reach within a storey (GN_FLOOR_GAP_YD), the
+    cross-floor reach across it, and the same-floor reach for a stand on any floor."""
+    if what == 'stand':
+        return GN_SAME_FLOOR_REACH_YD
+    return GN_SAME_FLOOR_REACH_YD if gap <= GN_FLOOR_GAP_YD else GN_CROSS_FLOOR_REACH_YD
+
+
+def gn_walk_reach(rows, units):
+    """[(row, 'walk'|'stand', guid, entry, d_yd, gap_yd)] for every living spawn at every leg 3 `move` row between the plan's
+    `pull group 12;` and `pull group 13;` rows. 'walk' is the exact 3D point-to-polyline distance (gn_walk_poly) with the height
+    gap at the closest point; 'stand' is the 3D distance from the last walk row's point (the walk's end) and its spawn's height
+    gap. A spawn is dead from the first pull or boss row that owns it on; the row after the walk is judged with the rest."""
+    first, last = gn_group_rows(rows)
+    if first is None:
+        return []
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(rows, units, spawns)
+    order = sorted(rows)
+    walks = [q for q in order if first < q < last and rows[q]['kind'] == 'move']
+    found = []
+    for q in walks:
+        prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
+        if not prev:
+            continue
+        poly = gn_walk_poly(rows, q, prev[-1])
+        for s in spawns:
+            o = owners.get(s['guid'])
+            if o is not None and o <= q:
+                continue
+            p = (s['x'], s['y'], s['z'])
+            d, near = min((gn_seg_near(p, a, b) for a, b in zip(poly, poly[1:])), key=lambda x: x[0])
+            found.append((q, 'walk', s['guid'], s['entry'], d, abs(near[2] - s['z'])))
+    if walks:
+        q = walks[-1]
+        end = (float(rows[q]['x']), float(rows[q]['y']), float(rows[q]['z']))
+        for s in spawns:
+            o = owners.get(s['guid'])
+            if o is not None and o <= q:
+                continue
+            found.append((q, 'stand', s['guid'], s['entry'], math.dist(end, (s['x'], s['y'], s['z'])),
+                          abs(end[2] - s['z'])))
+    return found
+
+
+def gn_ramp_problems(rows, units):
+    """One problem per gn_walk_reach finding that breaks a reach: a walk inside the same-floor (22 yd) or the cross-floor
+    (17.5 yd) reach, and the stand inside 22 yd of any living spawn on any floor."""
+    if gn_group_rows(rows) == (None, None):
+        return ['the plan has no single `pull group 12;` and `pull group 13;` row']
+    problems = []
+    for q, what, guid, entry, d, gap in gn_walk_reach(rows, units):
+        want = gn_reach_limit(what, gap)
+        if d < want:
+            problems.append(f'leg {q[0]} seq {q[1]} {what}: living {entry} {guid} at {d:.1f} yd, {gap:.1f} yd off its floor '
+                            f'(want {want:g} or more)')
+    return problems
+
+
+def gn_floor_findings(rows, units):
+    """[(row, move row, idx, entry, guid, gap_yd)]: every unit row of a leg 3 stand pull (flag GN_STAND_FLAG) from
+    GN_FLOOR_FROM_SEQ on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. A unit on another
+    storey is a mob pulled up or down a floor: the shipped row's 6232 20033472 stands 13.2 yd below its stand and could only be
+    reached ~250 yd round the balcony."""
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    order = sorted(rows)
+    found = []
+    for q in order:
+        r = rows[q]
+        if q[0] != 3 or q[1] < GN_FLOOR_FROM_SEQ or r['kind'] != 'pull' or int(r['flags']) != GN_STAND_FLAG:
+            continue
+        prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
+        if not prev:
+            continue
+        pz = float(rows[prev[-1]]['z'])
+        for u in units:
+            if (int(u['leg']), int(u['seq'])) != q or abs(float(u['z']) - pz) <= GN_FLOOR_GAP_YD:
+                continue
+            at = (float(u['x']), float(u['y']), float(u['z']))
+            guid = next((s['guid'] for s in spawns if s['entry'] == int(u['entry'])
+                         and math.dist((s['x'], s['y'], s['z']), at) <= GN_OWN_YD), None)
+            found.append((q, prev[-1], int(u['idx']), int(u['entry']), guid, abs(float(u['z']) - pz)))
+    return found
+
+
+def gn_floor_problems(rows, units):
+    """The gn_floor_findings as problem lines."""
+    return [f'leg {q[0]} seq {q[1]} unit {idx} ({entry} {guid}): {gap:.1f} yd from its move row {prev[1]} '
+            f'(want {GN_FLOOR_GAP_YD:g} or less)' for q, prev, idx, entry, guid, gap in gn_floor_findings(rows, units)]
+
+
+def test_gnomeregan_ramp_walk_clear_1094():
+    """TBF #1094 (round 2): the leg 3 rows walk to a stand 25 yd short of pull group 13 and pull its three balcony 6212 only, so no
+    living spawn is inside the same-floor reach (22 yd) or the cross-floor reach (17.5 yd) of the walk, and none is within 22 yd 3D
+    of the stand. Before the migration the rules find the three same-floor Agents around the old 18.5 yd stand and the lower-floor
+    6232 of the shipped pull group 13 row; after it the nearest living spawn is still the lower ramp's 20033498 across a storey. The
+    migration is idempotent, writes leg 3 from seq 45 only, leaves 48 rows (176 steps), owns exactly the three Agents, and
+    plan_clearance finds no error naming seq 45, 46 or 47 once the plan's pins file holds the stand's random mover 20033498."""
+    rows, units = gn_base_plan()
+    problems = []
+    if gn_group_rows(rows) != ((3, 44), (3, 46)):
+        problems.append(f'the shipped leg 3 pull group 12/13 rows are {gn_group_rows(rows)}, not (3, 44) and (3, 46)')
+    # the rules bite on the plan as shipped: the three Agents 18.5-21.4 yd from the old stand, same floor, and the lower-floor
+    # 6232 13.2 yd below the shipped pull group 13 row's stand
+    want_before = {(3, 45, 'walk', 20031985, 18.5), (3, 45, 'walk', 20030336, 20.8), (3, 45, 'walk', 20030131, 21.4),
+                   (3, 45, 'stand', 20031985, 18.5), (3, 45, 'stand', 20030336, 20.8), (3, 45, 'stand', 20030131, 21.4)}
+    got_before = {(q[0], q[1], what, guid, round(d, 1)) for q, what, guid, entry, d, gap in gn_walk_reach(rows, units)
+                  if d < gn_reach_limit(what, gap)}
+    before = gn_ramp_problems(rows, units)
+    if len(before) != len(want_before) or got_before != want_before:
+        problems.append(f'the walk/stand rules do not find the three same-floor Agents at the old 18.5 yd stand: {before}')
+    floor_before = [(q[1], guid, round(gap, 1)) for q, prev, idx, entry, guid, gap in gn_floor_findings(rows, units)]
+    if floor_before != [(46, 20033472, 13.2)]:
+        problems.append(f'the floor rule does not find the lower-floor 6232 of the shipped pull group 13 row: {floor_before}')
+    if not os.path.exists(GN_FIX):
+        return problems + [f'{os.path.basename(GN_FIX)} is missing']
+    text = open(GN_FIX, encoding='utf-8').read()
+    after_rows, after_units = gn_apply_fix(rows, units, text)
+    problems += gn_ramp_problems(after_rows, after_units)
+    problems += gn_floor_problems(after_rows, after_units)
+    # the fixed rows are narrow, not empty: the nearest living spawn on the walk is still the lower ramp's 20033498, 17.97 yd away
+    # across a 10.8 yd drop, and the stand's nearest is the lower-floor 6234 20031988 at 24.3 yd
+    reach = gn_walk_reach(after_rows, after_units)
+    near_walk = min((f for f in reach if f[1] == 'walk'), key=lambda f: f[4], default=None)
+    near_stand = min((f for f in reach if f[1] == 'stand'), key=lambda f: f[4], default=None)
+    if near_walk is None or near_walk[2] != 20033498 or abs(near_walk[4] - 17.97) > 0.05 or abs(near_walk[5] - 10.8) > 0.05:
+        problems.append(f'the fixed walk is not 17.97 yd (gap 10.8) from the lower ramp\'s 20033498: {near_walk}')
+    if near_stand is None or near_stand[2] != 20031988 or abs(near_stand[4] - 24.3) > 0.05:
+        problems.append(f'the fixed stand is not 24.3 yd from the lower-floor 20031988: {near_stand}')
+    # the migration: idempotent, leg 3 from seq 45 only, the shipped row counts, pull group 14 untouched
+    again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
+    if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('gnomeregan', (\d+),", text, re.M))
+    if legs != {'3'}:
+        problems.append(f'the migration writes legs {sorted(legs)}, not leg 3 only')
+    if not re.search(r"DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 45;.*?"
+                     r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 45;.*?"
+                     r"INSERT INTO `ai_dungeon_step`", text, re.S):
+        problems.append('the migration does not delete leg 3 rows from seq 45 (children first) before inserting them')
+    table = P.parse_sql(text)
+    for t in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+        bad = [r for r in table.get(t, (None, []))[1] if int(r['leg']) != 3 or int(r['seq']) < 45]
+        if bad:
+            problems.append(f'the migration inserts {len(bad)} {t} rows outside leg 3 seq 45 and up')
+    if len([k for k in after_rows if k[0] == 3]) != 48:
+        problems.append(f'leg 3 has {len([k for k in after_rows if k[0] == 3])} rows, not 48')
+    if len(after_rows) != 176:
+        problems.append(f'the plan has {len(after_rows)} rows, not 176')
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(after_rows, after_units, spawns)
+    own13 = {g for g, o in owners.items() if o == (3, 46)}
+    if own13 != {20031985, 20030131, 20030336}:
+        problems.append(f'leg 3 seq 46 owns {sorted(own13)}, not its three balcony 6212')
+    row = after_rows.get((3, 46))
+    if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG or row['entries'] != '6212':
+        problems.append(f'leg 3 seq 46 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
+    if after_rows.get((3, 45), {}).get('kind') != 'move':
+        problems.append('leg 3 seq 45 is not the walk/stand row before the pull')
+    if after_rows.get((3, 47)) != rows.get((3, 47)):
+        problems.append('leg 3 seq 47 is not the shipped pull group 14 row')
+    was_u = sorted((u for u in units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
+    now_u = sorted((u for u in after_units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
+    if was_u != now_u:
+        problems.append('leg 3 seq 47 does not keep its unit rows')
+    # plan_clearance on the changed rows: no error naming seq 45, 46 or 47. The one finding left is the stand 24.7 yd from the
+    # random mover 20033498 on the plan's own storey 7.6 yd below: it never joined at 18.0-20.8 yd in two live runs, and no
+    # point on the lane segment clears both it and 20031985 at 25 yd, so it is pinned in the plan's pins file; a stale pin fails.
+    if not os.path.exists(GN_PINS):
+        problems.append(f'{os.path.basename(GN_PINS)} is missing')
+    else:
+        pins = PC.load_pins(GN_PINS)
+        if set(pins) != {(3, 45, 'pack', 20033498)}:
+            problems.append(f'the pins file holds {sorted(pins)}, not the one pack pin of leg 3 seq 45')
+        unwaived, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
+        if not any(re.search(r'\bseq 45 stand\b', e) and '20033498' in e for e in unwaived):
+            problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
+        errors, warnings_out = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
+        for e in errors:
+            if re.search(r'\bseq (45|46|47)\b', e):
+                problems.append('plan_clearance: ' + e)
+        # printed, not enforced (the helper's contract): the walk and stand lie on lane 800334960, the ramp the plan has always
+        # walked (the shipped plan warns 0.0-0.1 yd on it), and the party must walk that floor
+        PC.print_warnings(warnings_out)
+    return problems
+
+
 # TBF #1056: the rfd-2 live run paused three times at leg 2 seq 0 ("stall:partial ... toward 2301.9 933.7 25.6"): the point is 42.5 yd
 # under the upper hall's mesh, so every walk to it is a partial path. The migration moves it onto the ground floor mesh.
 RFD_LEG2_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_02_tortoisebots_plan_razorfen_downs_leg2_start.sql')
@@ -5080,6 +5367,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns()
     print('zulfarrak stairs base wait guards:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_gnomeregan_ramp_walk_clear_1094()
+    print('gnomeregan ramp walk clear:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
