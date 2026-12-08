@@ -436,6 +436,13 @@ int main()
     CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 10.0f, 0.0f } }) < 0.0f); // ends inside
     CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 12.0f, 0.0f } }) < 0.0f); // comes back in
     CHECK(ai::MineEscapeRouteExitYd(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 16.0f, 0.0f } }) < 1.51f);
+    // The active mine's own ring is in the hazard list too: the route's waypoints are inside it while the bot
+    // leaves, and staying inside until the first exit is not an entry (checking the segment end alone vetoed
+    // every such route).
+    std::vector<ai::AoePoint> const insideWaypoints =
+        { { 0.0f, 13.0f, 0.0f }, { 0.0f, 8.0f, 0.0f }, { 0.0f, 16.0f, 0.0f } };
+    CHECK(ai::MineEscapeRouteExitYd(escapeRing, insideWaypoints) > 11.49f);  // 5 + 6.5 yd inside
+    CHECK(!ai::RouteEntersAoeHazard(escapeRing, insideWaypoints));
     // A second mine along the way: the exit from the first may not walk into its ring (the exact dispatch skips
     // the hazard rewrite). The landing just past the first mine's rim is clear; one beyond the second is not.
     ai::AoeHazardCircle const secondMine{ 0.0f, 40.0f, 0.0f, 14.5f };

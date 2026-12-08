@@ -546,15 +546,22 @@ namespace ai
     }
 
     // Whether a route walks into a circle it does not start in: a leg that ends
-    // inside it, or that starts outside and passes within the radius. A route
-    // that starts inside and leaves is a way out, not an entry; only a later
-    // leg that comes back in counts.
+    // inside it, or that starts outside and passes within the radius. A leg
+    // that starts inside is no entry (the route is already in it and may leave,
+    // or stay inside until its own exit and re-entry rule decides).
     inline bool RouteEntersAoeHazard(const AoeHazardCircle& hazard, const std::vector<AoePoint>& route)
     {
+        if (hazard.radius <= 0.0f)
+            return false;
         for (std::size_t i = 1; i < route.size(); ++i)
-            if (WalkEntersAoeHazard(hazard, route[i - 1].x, route[i - 1].y, route[i - 1].z,
-                    route[i].x, route[i].y, route[i].z))
+        {
+            AoePoint const& a = route[i - 1];
+            if (InsideAoeHazard(hazard, a.x, a.y, a.z))
+                continue;
+            AoePoint const& b = route[i];
+            if (WalkEntersAoeHazard(hazard, a.x, a.y, a.z, b.x, b.y, b.z))
                 return true;
+        }
         return false;
     }
 
