@@ -13,7 +13,8 @@ forever/tools/spell_audit_extract.py).
 
 What it reads: ai/playerbot/strategy/<class>/*Actions.{h,cpp}. A spell name is the string literal an action hands
 to a spell-casting base class (CastSpellAction, CastBuffSpellAction, BuffOnPartyAction, ...) or to an *_ACTION
-macro from AiObject.h; `inline std::string F() { return "name"; }` helpers in the same file are followed. The
+macro from AiObject.h, or names directly in `CastSpell("...")` / `CanCastSpell("...")` inside an action;
+`inline std::string F() { return "name"; }` helpers in the same file are followed. The
 shared actions (strategy/actions and strategy/generic: racials, wands, ...) resolve against any class.
 
   UNKNOWN  a name no spell of that class carries (not on the class's trainer, class skill lines or talent trees).
@@ -137,6 +138,8 @@ LITERAL = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 HELPER_CALL = re.compile(r'^(\w+)\(\)$')
 HELPER_DEF = re.compile(r'(?:inline|static|constexpr)\s+(?:const\s+)?(?:std::string|char\s*const\s*\*|const\s+char\s*\*)\s+(\w+)\s*\(\s*\)\s*'
                         r'\{\s*return\s+"((?:[^"\\]|\\.)*)"\s*;\s*\}')
+# A spell named at the cast site itself (`ai->CastSpell("vanish", bot)`), apart from the action's constructor name.
+DIRECT_CAST = re.compile(r'\b(?:CastSpell|CanCastSpell)\s*\(\s*("(?:[^"\\]|\\.)*")')
 CTOR = re.compile(r':\s*(\w+)\s*\(\s*ai\s*,')
 MACRO = re.compile(r'\b(' + '|'.join(sorted(MACRO_SPELL_ARGS, key=len, reverse=True)) + r')\s*\(')
 
@@ -174,6 +177,9 @@ def action_names(path, rel):
         for position in MACRO_SPELL_ARGS[macro]:
             if position < len(args):
                 take(args[position], match.start(), macro)
+
+    for match in DIRECT_CAST.finditer(text):
+        take(match.group(1), match.start(), 'CastSpell')
 
     for match in CTOR.finditer(text):
         base = match.group(1)
@@ -217,9 +223,10 @@ def load_snapshot(path=SNAPSHOT):
     with open(path, encoding='utf-8', newline='') as handle:
         rows = csv.DictReader(line for line in handle if not line.startswith('#'))
         for row in rows:
+            if not row['spell_id']:
+                continue  # a talent label with no spell of that name: nothing a bot can cast
             entry = table[row['class']].setdefault(row['name'], {'ids': [], 'sources': set(), 'level': None})
-            if row['spell_id']:
-                entry['ids'].append(int(row['spell_id']))
+            entry['ids'].append(int(row['spell_id']))
             entry['sources'].update(row['sources'].split('+'))
             if row['min_level']:
                 level = int(row['min_level'])

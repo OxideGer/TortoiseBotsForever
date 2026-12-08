@@ -73,6 +73,13 @@ class ParserTest(unittest.TestCase):
         names, problems = names_of('class T { T(PlayerbotAI* ai, std::string spell) : TrapOnTargetAction(ai, spell) {} };')
         self.assertEqual((names, problems), ([], []))
 
+    def test_direct_cast_sites_are_audited(self):
+        names, _ = names_of('''
+            class V { bool Execute(Event& e) override { if (ai->CastSpell("vanish", bot)) return true;
+                return !ai->CanCastSpell("shield slam", target); } };
+        ''')
+        self.assertEqual(names, ['vanish', 'shield slam'])
+
     def test_pet_spells_are_tagged(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'PetActions.h')
@@ -102,6 +109,25 @@ class AuditTest(unittest.TestCase):
         self.assertGreater(sum(d['actions'] for d in self.result['classes'].values()), 400)
         for klass in sa.CLASSES:
             self.assertGreater(self.result['classes'][klass]['actions'], 30, klass)
+
+    def test_a_changed_direct_cast_name_fails(self):
+        # Vanish is cast by name in RogueActions.h Execute, apart from the constructor name.
+        path = os.path.join(sa.STRATEGY, 'rogue', 'RogueActions.h')
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertIn('CastSpell("vanish"', text)
+        names, _ = names_of(text.replace('CastSpell("vanish"', 'CastSpell("vanish_typo"'))
+        self.assertIn('vanish_typo', names)
+        self.assertNotIn('vanish_typo', self.snapshot['rogue'])
+
+    def test_a_talent_label_without_a_spell_id_does_not_resolve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'snap.csv')
+            with open(path, 'w', encoding='utf-8') as handle:
+                handle.write('class,name,spell_id,sources,min_level\nmage,frostbolt,,talent,\nmage,fireball,133,line,\n')
+            snapshot = sa.load_snapshot(path)
+        self.assertNotIn('frostbolt', snapshot['mage'])
+        self.assertIn('fireball', snapshot['mage'])
 
     def test_a_name_missing_from_the_snapshot_fails(self):
         trimmed = {k: dict(v) for k, v in self.snapshot.items()}
