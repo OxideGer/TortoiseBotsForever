@@ -887,7 +887,12 @@ constexpr float kCrewLeashYd = 15.0f;
 // is told apart from a death by this wait and its own words.
 constexpr std::uint32_t kKeyNpcGoneMs = 30000;
 // A tank this far from a crew-guard hold's spot is out of its crew fight whatever stands near it: the leash exemption ends (CrewFightAtLead).
-constexpr float kCrewLeashMaxOverYd = 20.0f;
+constexpr float kCrewLeashMaxOverYd = 10.0f;
+// A friendly NPC of the event counts for the crew guard only this far (plus the hold's radius) from the spot: all five of Bly's crew
+// stand within 6.1 yd of the Zul'Farrak spot, and a farther one would take the party down the ramp (zf-3, zf-4).
+constexpr float kCrewNpcOverYd = 4.0f;
+// A crew-guard hold's sweep (and its read) stays this far outside the radius: the old tiers reach the stairs' base (50 yd).
+constexpr float kCrewSweepOverYd = 10.0f;
 // The tank taking a crew attacker's aggro ends that unit's attack on the crew: the exemption outlives the last read of it by this long.
 constexpr std::uint32_t kCrewFightGraceMs = 6000;
 constexpr float kKeyNpcRangeYd = 300.0f;
@@ -25154,10 +25159,10 @@ inline bool EscortNpcGoneTick(Run& r, const Facts& f, std::uint32_t dt)
 
 // A kPlanFlagCrewGuard event's key NPC entry at this step (the nearest such hold at or before the step, its `item`), 0 outside it:
 // from the hold on until the plan's gossip row for the same entry (a gossip with him that finds him missing says so itself).
-inline std::uint32_t CrewKeyEntry(const Run& r)
+inline const PlanStep* CrewKeyHold(const Run& r)
 {
     if (!r.plan || r.step >= r.plan->steps.size())
-        return 0;
+        return nullptr;
     for (std::size_t i = r.step + 1; i-- > 0;)
     {
         const PlanStep& p = r.plan->steps[i];
@@ -25165,10 +25170,16 @@ inline std::uint32_t CrewKeyEntry(const Run& r)
             continue;
         for (std::size_t j = i + 1; j <= r.step; ++j)
             if (r.plan->steps[j].kind == PlanStepKind::Gossip && r.plan->steps[j].entry == p.item)
-                return 0;
-        return p.item;
+                return nullptr;
+        return &p;
     }
-    return 0;
+    return nullptr;
+}
+
+inline std::uint32_t CrewKeyEntry(const Run& r)
+{
+    const PlanStep* const hold = CrewKeyHold(r);
+    return hold ? hold->item : 0;
 }
 
 // A hostile unit that is on a friendly NPC of the event (kPlanFlagCrewGuard) and so the hold's to fight, wherever it stands in the read: its
@@ -25177,7 +25188,7 @@ inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
 {
     if (!(s.flags & ai::kPlanFlagCrewGuard) || !u.victimCrew || !u.hostile || !u.attackable || u.evading || u.polymorphed)
         return false;
-    return ai::PlanDistance(u.crewX, u.crewY, u.crewZ, s.x, s.y, s.z) <= s.radius + kCrewGuardYd &&
+    return ai::PlanDistance(u.crewX, u.crewY, u.crewZ, s.x, s.y, s.z) <= s.radius + kCrewNpcOverYd &&
         ai::PlanDistance(u.x, u.y, u.z, u.crewX, u.crewY, u.crewZ) <= kCrewGuardYd;
 }
 
@@ -25468,6 +25479,8 @@ inline bool HoldSweepNearDue(const Run& r)
 // The radius a hold's units are read at (HoldSweeps: at least kHoldReadYd). HoldGuardTarget bounds its pick tighter: radius + kHoldLeashOverYd - kHoldGuardInsideYd.
 inline float HoldReadRadius(const ai::PlanStep& s)
 {
+    if ((s.flags & ai::kPlanFlagCrewGuard) != 0)
+        return s.radius + kCrewSweepOverYd; // a crew-guard row's read and sweeps stay near the crew
     return HoldSweeps(s) ? std::max(s.radius, kHoldReadYd) : s.radius;
 }
 // Whether the unit stands within the radius of the hold's spot (a unit beyond it is the sweep's).
@@ -25959,15 +25972,32 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
                 else if (ShootableFromLead(f, u))
                     shot.push_back(u);
             }
-            const UnitFact* swept = PickPull(r, reach, 0);
+            // A crew-guard row's sweep stays within radius + kCrewSweepOverYd of the spot, every tier.
+            bool const crewRow = (s.flags & ai::kPlanFlagCrewGuard) != 0;
+            auto const inBound = [&s, crewRow](const UnitFact& u)
+            {
+                return !crewRow || ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= s.radius + kCrewSweepOverYd;
+            };
+            std::vector<UnitFact> boundReach, boundShot, boundAll;
+            for (const UnitFact& u : reach)
+                if (inBound(u))
+                    boundReach.push_back(u);
+            for (const UnitFact& u : shot)
+                if (inBound(u))
+                    boundShot.push_back(u);
+            for (const UnitFact& u : f.units)
+                if (inBound(u))
+                    boundAll.push_back(u);
+            const UnitFact* swept = PickPull(r, boundReach, 0);
             if (!swept)
-                swept = PickPull(r, shot, 0);
+                swept = PickPull(r, boundShot, 0);
             if (!swept && r.holdSweepMs >= 2 * kHoldSweepMs)
-                swept = PickPull(r, f.units, 0);
+                swept = PickPull(r, boundAll, 0);
             if (swept)
             {
                 idle = StepUnit(f, swept->guid); // the pick is of a copy: the pull takes the fact list's own unit
-                r.holdSweepFightMs = kHoldSweepFightMs;
+                if (!crewRow)
+                    r.holdSweepFightMs = kHoldSweepFightMs; // a crew-guard row keeps its fight leash on during the sweep's fight
             }
             hurry = idle != nullptr; // the sweep's own wait was the 120 s: no idle wait on top of it
         }

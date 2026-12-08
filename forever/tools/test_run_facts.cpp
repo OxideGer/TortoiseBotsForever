@@ -1313,8 +1313,8 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         exact.flags = ai::kPlanFlagDoneData | ai::kPlanFlagCrewGuard;
         fx::CreatureObs outside, outsideLoose;
         outside.handle = 3; outside.entry = 7787; outside.x = 1887.0f; outside.y = 1290.0f + 14.0f; outside.z = 43.7f;
-        outside.victimCrew = true; outside.crewX = 1887.0f; outside.crewY = 1284.0f + 14.0f + 4.0f; outside.crewZ = 43.7f;
-        outsideLoose = outside; outsideLoose.handle = 4; outsideLoose.victimCrew = false;
+        outside.victimCrew = true; outside.crewX = 1887.0f; outside.crewY = 1284.0f + 14.0f + 3.0f; outside.crewZ = 43.7f;
+        outsideLoose = outside; outsideLoose.handle = 4; outsideLoose.victimCrew = false; outsideLoose.y = 1340.0f; // beyond the crew-guard read (radius + 10)
         Facts g;
         fx::ReadHoldUnits(g, exact, { outside, outsideLoose });
         ok = ok && g.units.size() == 1 && g.units[0].victimCrew;
@@ -1375,36 +1375,54 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
         weegli.handle = 9; weegli.entry = 7607; weegli.alive = true;
         w.found = { weegli };
         Run run = Start(&plan, 1);
+        fx::LeadView lead;
+        lead.x = 1887.0f; lead.y = 1260.0f; lead.z = 42.0f;
+        lead.mapId = plan.map;
         Facts alive;
-        fx::ReadKeyNpc(alive, run, w);
+        fx::ReadKeyNpc(alive, run, w, lead);
         ok = ok && alive.keyNpcRead && alive.keyNpcAlive && !alive.keyNpcCorpse;
         ok = ok && alive.keyNpcGuid == 9;
         weegli.alive = false;
         w.found = { weegli };
         // A corpse of a creature the run never saw alive is no proof; the one it saw alive is (a stale corpse of the entry is none).
         Facts stale;
-        fx::ReadKeyNpc(stale, run, w);
+        fx::ReadKeyNpc(stale, run, w, lead);
         ok = ok && stale.keyNpcRead && !stale.keyNpcAlive && !stale.keyNpcCorpse;
         run.keyNpcGuid = 9;
         Facts dead;
-        fx::ReadKeyNpc(dead, run, w);
+        fx::ReadKeyNpc(dead, run, w, lead);
         ok = ok && dead.keyNpcRead && !dead.keyNpcAlive && dead.keyNpcCorpse && dead.keyNpcName == "Weegli Blastfuse";
         run.keyNpcGuid = 8;
         Facts other;
-        fx::ReadKeyNpc(other, run, w);
+        fx::ReadKeyNpc(other, run, w, lead);
         ok = ok && !other.keyNpcCorpse;
         run.keyNpcGuid = 0;
         w.found.clear();
         Facts gone;
-        fx::ReadKeyNpc(gone, run, w);
+        fx::ReadKeyNpc(gone, run, w, lead);
         ok = ok && gone.keyNpcRead && !gone.keyNpcAlive && !gone.keyNpcCorpse;
+        // A dead lead, one on another map (the released ghost outside the instance) and one far from the spot read nobody: a wipe must not
+        // read a living Weegli as gone.
+        w.found = { weegli };
+        weegli.alive = true;
+        w.found = { weegli };
+        fx::LeadView ghost = lead; ghost.alive = false;
+        fx::LeadView otherMap = lead; otherMap.mapId = plan.map + 1;
+        fx::LeadView far = lead; far.x += 400.0f;
+        for (fx::LeadView const& l : { ghost, otherMap, far })
+        {
+            Facts unread;
+            fx::ReadKeyNpc(unread, run, w, l);
+            ok = ok && !unread.keyNpcRead && !unread.keyNpcAlive;
+        }
+        w.found.clear();
         // Before the hold (step 0) and on the gossip row itself nobody is searched for.
         Run before = Start(&plan, 0);
         Facts none;
-        fx::ReadKeyNpc(none, before, w);
+        fx::ReadKeyNpc(none, before, w, lead);
         Run atGossip = Start(&plan, 3);
         Facts none2;
-        fx::ReadKeyNpc(none2, atGossip, w);
+        fx::ReadKeyNpc(none2, atGossip, w, lead);
         ok = ok && !none.keyNpcRead && !none2.keyNpcRead;
         if (!ok)
             failures.push_back("#1055: a crew-guard hold's units carry whom they are on, and the key NPC is read from the hold to his gossip row");

@@ -1891,7 +1891,7 @@ inline void ReadHoldUnits(Facts& f, ai::PlanStep const& step, std::vector<Creatu
         // the hold's radius: an exact-data hold reads only its radius, and such a unit may stand outside it.
         bool const onCrew = (step.flags & ai::kPlanFlagCrewGuard) && c.victimCrew &&
             Dist3(c.x, c.y, c.z, c.crewX, c.crewY, c.crewZ) <= DungeonRun::kCrewGuardYd &&
-            Dist3(c.crewX, c.crewY, c.crewZ, step.x, step.y, step.z) <= step.radius + DungeonRun::kCrewGuardYd;
+            Dist3(c.crewX, c.crewY, c.crewZ, step.x, step.y, step.z) <= step.radius + DungeonRun::kCrewNpcOverYd;
         if (Dist3(c.x, c.y, c.z, step.x, step.y, step.z) > readYd && !onNpc && !attacker && !onCrew)
             continue;
         if (!c.alive)
@@ -2069,10 +2069,16 @@ inline bool ReadEscortNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, Le
 
 // A kPlanFlagCrewGuard event's key NPC (the hold row's `item`, DungeonRun::CrewKeyEntry: from the hold to his gossip row): searched around
 // the world once a tick, alive or a corpse of him read. Never a stop by itself: the run's KeyNpcTick decides on what it has seen.
-inline void ReadKeyNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w)
+inline void ReadKeyNpc(Facts& f, DungeonRun::Run const& run, StepWorld& w, LeadView const& lead)
 {
-    std::uint32_t const entry = DungeonRun::CrewKeyEntry(run);
-    if (!entry)
+    ai::PlanStep const* const hold = DungeonRun::CrewKeyHold(run);
+    if (!hold)
+        return;
+    std::uint32_t const entry = hold->item;
+    // Only with the lead bot alive, on the plan's map and within the scan's reach of the hold's spot: a wiped party's released lead stands
+    // outside the instance and one revived at the entrance is far off, where he would read "gone" while he is alive.
+    if (!lead.alive || !run.plan || lead.mapId != run.plan->map ||
+        Dist3(lead.x, lead.y, lead.z, hold->x, hold->y, hold->z) > DungeonRun::kKeyNpcRangeYd)
         return;
     bool alive = false;
     bool corpse = false;
@@ -2168,7 +2174,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
         return;
     float const toPoint = Dist3(lead.x, lead.y, lead.z, step->x, step->y, step->z);
     f.seen = toPoint <= kSeeYd;
-    ReadKeyNpc(f, run, w); // a crew-guard event's key NPC: every step from its hold to his gossip row
+    ReadKeyNpc(f, run, w, lead); // a crew-guard event's key NPC: every step from its hold to his gossip row
     // An escort event's NPC is read on every step of it, its walk legs too: his death stops the run on that tick (the
     // run's own check), a member far from him is walked back, and the units on him are the party's to take off him on
     // every step (a pull's fight beside him too, where the step's own list holds only its pack). One entry scan, only

@@ -217,10 +217,12 @@ namespace ai
     // hold only: the event has friendly NPCs the party defends (Zul'Farrak's pyramid: Sergeant Bly's freed crew) and one KEY NPC whose
     // death ends the event for good: the row's `item` is the key NPC's creature entry (Weegli Blastfuse 7607: only he opens the End
     // Door, and the script gives him no second life for hours). While such a hold runs, a hostile unit whose victim is a friendly NPC of
-    // the world (not a party bot or pet) and that stands within kCrewGuardYd of it is the hold's to fight even outside its radius
-    // (DungeonRunPolicy.h CrewGuardUnit, HoldStep), and the fight leash lets the tank stand beside such an NPC (HoldLeashTick). The key
+    // the world (not a party bot or pet) that stands within radius + kCrewNpcOverYd (4 yd) of the spot, and that stands within kCrewGuardYd
+    // of that NPC, is the hold's to fight even outside its radius (DungeonRunPolicy.h CrewGuardUnit, HoldStep), and the fight leash lets the
+    // tank stand beside such an NPC up to radius + 10 yd from the spot (HoldLeashTick). The hold's read and its sweep tiers stay within
+    // radius + 10 yd (HoldReadRadius), and its sweep fights keep the leash on. The key
     // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
-    // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later. A row with this
+    // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later; he is read only while the lead bot is alive on the plan's map within 300 yd of the spot. A row with this
     // flag and no `item`, no unit entries or no data done condition (flag 8), and any other kind with it, is refused (BadParam).
     constexpr std::uint32_t kPlanFlagCrewGuard = 33554432;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
