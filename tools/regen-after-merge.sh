@@ -36,12 +36,14 @@ run() {
     "$@"
 }
 
-# run-knobs-139.tsv: --fix moves the file:line citations of the run rows; the full test then validates them.
-run python3 forever/tools/test_run_knobs.py --fix
+# Generate first: test_run_knobs.py --fix runs the conf check when it moved nothing, so a stale
+# aiplayerbot.conf.dist would otherwise stop this script before the config generator ran.
 # aiplayerbot.conf.dist and docs/server/config-keys.md come from PlayerbotAIConfig.cpp (and read the knob table).
 run python3 forever/tools/gen_aiplayerbot_conf.py
 # runtime/DecisionCaptureFields.gen.h comes from the run-leader policy structs.
 run python3 tools/gen_decision_capture.py
+# run-knobs-139.tsv: --fix moves the file:line citations of the run rows; the full test then validates them.
+run python3 forever/tools/test_run_knobs.py --fix
 
 run python3 forever/tools/test_run_knobs.py
 run python3 forever/tools/gen_aiplayerbot_conf.py --check
