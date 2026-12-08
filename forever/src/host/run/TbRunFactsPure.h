@@ -1672,6 +1672,22 @@ struct ObjectObs
     bool readable = false;
 };
 
+// An open_proof row's proof (ai::kPlanKindOpenProof): a spawned game object of the row's one `entries` entry (a living creature with
+// ai::kPlanFlagProofCreature) within the row's radius of its point. `read` is false when the search could not have found it (the lead dead, off the
+// plan's map or too far, the grid not loaded): an unread proof is never a proof, and never reported as absent either.
+struct ProofObs
+{
+    bool read = false;
+    bool up = false;
+};
+
+// The facts of an open_proof row: Facts::proofRead / proofUp, which the run's OpenProofStep and the already-up shortcut of TaskStep decide on.
+inline void ReadOpenProof(Facts& f, ProofObs const& p)
+{
+    f.proofRead = p.read || p.up;
+    f.proofUp = p.up;
+}
+
 inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 {
     f.objectReadable = o.readable;
@@ -1981,6 +1997,9 @@ public:
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
+    // An open_proof row's proof (the row's one `entries` entry within its radius of x,y,z). A world that cannot answer says so (NotKnown) and the proof
+    // stays "not read": never a proof (#1035: the glue read none, so every open_proof row paused at its first use).
+    virtual ProofObs ProofAt(ai::PlanStep const& /*step*/) { NotKnown("proof"); return ProofObs(); }
     // A gossip row's door: the nearest spawned game object of `entry` within `radius` yd of x,y,z (the door may stand
     // farther from the talk's point than a row's own object's 5 yd; Shadowfang Keep's courtyard). Same readability.
     virtual ObjectObs ObjectNear(std::uint32_t /*entry*/, float /*x*/, float /*y*/, float /*z*/, float /*radius*/)
@@ -2315,6 +2334,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open's object is its door: the run counts the step done when it reads open already.
             if (step->kind == ai::PlanStepKind::Open && !step->openProof)
                 ReadWaitObject(f, w.ObjectAt(*step));
+            // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
+            if (step->kind == ai::PlanStepKind::Open && step->openProof)
+                ReadOpenProof(f, w.ProofAt(*step));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;
