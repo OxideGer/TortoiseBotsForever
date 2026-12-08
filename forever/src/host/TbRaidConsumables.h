@@ -76,10 +76,14 @@ bool RoleOf(Player* bot, ai::raidcons::Role& role);
 
 // Mode 1: the item of that category already in the bot's bags (0 when none), by the table's order, and the equipped item
 // its use goes on: a weapon row's item is used ON the main hand, whose weapon must be of the family the row names (an unfit
-// weapon answers no item, so nothing is cast at nothing); every other category answers no target. `avoidItem` is left out
-// of the search (0 = none): the caller's next pick after a refused item, so a food the game refused does not block another
-// table food the bags also hold. Never creates an item.
-ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem = 0);
+// weapon answers no item, so nothing is cast at nothing); every other category answers no target. Never creates an item.
+ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category);
+
+// Mode 1 on the open-world levelling food path (#1074): every table food item the bags hold at or below the bot's level, in
+// the row search's priority order (its own role's row, then the best row at its level, then the other roles), with no
+// duplicates. Empty off that path (a raid or dungeon keeps the bot's own role and BagUseFor). The action walks the list so
+// a food the game refuses, or one on its refusal cooldown, cannot hide another the bot carries.
+std::vector<std::uint32_t> FoodBagItems(Player* bot);
 
 // Mode 2: a triggered cast of one checked index row's spell, chosen for the bot's own role and the category asked for (a
 // weapon row casts on the main-hand item, and only when that weapon is of the family the row names; on the open-world

@@ -423,7 +423,7 @@ bool RoleOf(Player* bot, ai::raidcons::Role& role)
 #endif
 }
 
-ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std::uint32_t avoidItem)
+ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
 {
     ai::raidcons::BagUse use;
     if (!Enabled() || !bot)
@@ -440,7 +440,7 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std
             indexViews.data(), indexViews.size());
     bool const weaponUse = ai::raidcons::BagUseTargetOf(category) == ai::raidcons::BagUseTarget::EquippedWeapon;
     Item* const equipped = weaponUse ? MainHandItem(bot) : nullptr;
-    auto held = [bot, avoidItem](std::uint32_t item) { return item != avoidItem && bot->GetItemCount(item, false) != 0; };
+    auto held = [bot](std::uint32_t item) { return bot->GetItemCount(item, false) != 0; };
     auto bagRow = [&](Role role)
     {
         return ai::raidcons::BagRow(role, category, bot->GetLevel(), MainHandFacts(equipped),
@@ -461,6 +461,32 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category, std
     if (weaponUse)
         use.target = equipped;
     return use;
+}
+
+std::vector<std::uint32_t> FoodBagItems(Player* bot)
+{
+    std::vector<std::uint32_t> items;
+    if (!bot || !CategoryMapAllows(bot, Category::Food) || !OpenWorldLevellingFood(bot, Category::Food))
+        return items;
+    Role own = Role::Count;
+    if (!RoleOf(bot, own))
+        return items;
+    EnsureIndex();
+    auto held = [bot](std::uint32_t item) { return bot->GetItemCount(item, false) != 0; };
+    ai::raidcons::MainHand const noWeapon;
+    auto add = [&](Role role)
+    {
+        ai::raidcons::RowView const* const row = ai::raidcons::BagRow(role, Category::Food, bot->GetLevel(), noWeapon,
+            indexViews.data(), indexViews.size(), held);
+        if (row && std::find(items.begin(), items.end(), row->item) == items.end())
+            items.push_back(row->item);
+    };
+    // The order BagUseFor's food pick uses: its own row, the best row at its level, then the table's other food roles.
+    add(own);
+    add(ai::raidcons::OpenWorldFoodRole(own, true, bot->GetLevel(), indexViews.data(), indexViews.size()));
+    for (Role role : { Role::Tank, Role::Melee, Role::Ranged, Role::Caster, Role::Healer })
+        add(role);
+    return items;
 }
 
 bool ApplyFree(Player* bot, ai::raidcons::Category category)

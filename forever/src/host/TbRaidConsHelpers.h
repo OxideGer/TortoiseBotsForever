@@ -41,11 +41,17 @@ inline std::vector<int> DueCategories(Player* bot)
     return due;
 }
 
-inline ai::raidcons::BagUse BagUseFor(Player* bot, int category, std::uint32_t avoidItem = 0)
+inline ai::raidcons::BagUse BagUseFor(Player* bot, int category)
 {
     if (!Valid(category))
         return {};
-    return TortoiseBots::raidcons::BagUseFor(bot, static_cast<ai::raidcons::Category>(category), avoidItem);
+    return TortoiseBots::raidcons::BagUseFor(bot, static_cast<ai::raidcons::Category>(category));
+}
+
+// The table food items the bags hold on the open-world levelling path, in the row search's order (#1074).
+inline std::vector<std::uint32_t> FoodBagItems(Player* bot)
+{
+    return TortoiseBots::raidcons::FoodBagItems(bot);
 }
 
 inline bool ApplyFree(Player* bot, int category)

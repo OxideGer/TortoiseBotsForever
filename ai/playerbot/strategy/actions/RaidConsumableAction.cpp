@@ -60,13 +60,32 @@ bool RaidConsumableAction::Pick()
     }
     for (int category : due)
     {
+        // On the open-world levelling food path the table foods the bags hold are walked in order, each through the legacy
+        // item precheck below: a food the game refuses, or one still on its refusal cooldown, must not hide another the bot
+        // carries (#1074).
+        std::vector<std::uint32_t> const foods =
+            category == static_cast<int>(ai::raidcons::Category::Food) ? tbhost::raidcons::FoodBagItems(bot)
+                                                                      : std::vector<std::uint32_t>();
+        if (!foods.empty())
+        {
+            for (std::uint32_t item : foods)
+            {
+                if (!RetryReady(category, item))
+                    continue;
+                selectedItem = item;
+                selectedTarget = nullptr;
+                selectedCategory = category;
+                if (UseItemIdAction::isPossible())
+                    return true;
+                // The precheck refused it (its own cooldown, the level or skill, no on-use spell): hold it like a refused
+                // use, so the next pick offers the next food the bags hold.
+                RetryRefused(category, item);
+            }
+            continue;
+        }
         // The host also picks the target: a weapon row's item is used ON the main hand (and only when the row fits it), so
         // the cast can never run with no item target while the category stays due.
-        ai::raidcons::BagUse use = tbhost::raidcons::BagUseFor(bot, category);
-        // The first food the bags offer can sit on its refusal cooldown while another table food is usable (a levelling bot
-        // may carry two): ask again without it instead of leaving the category alone for the whole 30 seconds.
-        if (use.item && !RetryReady(category, use.item))
-            use = tbhost::raidcons::BagUseFor(bot, category, use.item);
+        ai::raidcons::BagUse const use = tbhost::raidcons::BagUseFor(bot, category);
         if (!use.item || !RetryReady(category, use.item))
             continue;
         selectedItem = use.item;
