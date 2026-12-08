@@ -86,6 +86,13 @@ class RoogugJoiners(unittest.TestCase):
         self.assertEqual(sorted((u['entry'] and int(u['entry']), u['role']) for u in units if (int(u['leg']), int(u['seq'])) == (0, 37)),
                          [(4442, 'first'), (4516, 'first'), (6168, 'boss')])
 
+    def test_a_patroller_the_pull_owns_never_holds_it(self):
+        """The two patrollers the merged rows own (4442 lane 800873450, 4515 lane 800873790) are patrol-role rows: the pull owns them for
+        the clearance but never waits for one (a pack-role spawn holds the step until it dies, wherever its lane has taken it)."""
+        _, units = merged()
+        patrol = sorted((int(u['seq']), int(u['entry'])) for u in units if int(u['leg']) == 0 and u['role'] == 'patrol' and int(u['seq']) >= FIRST)
+        self.assertEqual(patrol, [(29, 4442), (35, 4515)])
+
     def test_every_unit_row_stands_on_a_spawn(self):
         import plan_rows_forever as P
         steps, units = merged()
