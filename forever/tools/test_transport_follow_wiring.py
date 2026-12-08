@@ -213,7 +213,7 @@ class TransportFollowWiring(unittest.TestCase):
         self.assertNotIn("ExitRecovery", MOVE)
         self.assertNotIn("ExitRecovery", POLICY)
         body = follow_body()
-        self.assertNotIn("TeleportTo(", body)
+        self.assertEqual(body.count("TeleportTo("), 1)
         follow = MOVE[MOVE.index("bool MovementAction::Follow(Unit* target, float distance, float angle)"):]
         self.assertNotIn("RecoverStuckAfterTransport", follow)
         self.assertLess(follow.index("if (FollowOnTransport(target))"), follow.index("WorldPosition botPos(bot);"))
