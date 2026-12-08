@@ -365,76 +365,6 @@ EVENT_BOSSES = {
     15989: "Sapphiron: the Naxxramas wing event brings him in (classic_boss_sapphiron)",
 }
 
-def fix_shadowfang_keep_lanes_first(steps, units, log):
-    """TBF #1078 (lead 12-08, Codex HIGH on PR 1089): the approach to leg 6's packs passes the living patrol lanes of four
-    patrollers. Each is pulled from the route point where the approach first comes within its pull reach (10 yd) of its lane,
-    in the order the approach meets the lanes: 20099291 (lane 800992910) and 20017901 (lane 800179010) from route point 47,
-    then 20018241 (lane 800182410) and 20016443 (lane 800164430) from route point 49. The applied rows' pulls of 20099291,
-    20018241 and 20016443 (steps 52-54) go. 20017901 was pulled in leg 7 (step 1): that pull and its unit row move into leg 6,
-    so nothing is pulled twice. The packs' own pulls keep their order. Input: the applied migration (2026_11_23_27), which
-    already carries PLAN_FIXES."""
-    by = {int(s['seq']): s for s in steps if s['leg'] == 6}
-    expect = {52: (3872, -192.012, 2124.540), 53: (3873, -194.844, 2120.180), 54: (3873, -205.822, 2105.250)}
-    for seq, (entry, x, y) in expect.items():
-        assert seq in by and by[seq]['kind'] == 'pull' and str(by[seq]['entries']) == str(entry), \
-            f'leg 6 step {seq} is not the pull of {entry}'
-        assert abs(by[seq]['x'] - x) < 0.01 and abs(by[seq]['y'] - y) < 0.01, f'leg 6 step {seq} stands elsewhere'
-    s47, s49 = by[47], by[49]
-    assert s47['kind'] == 'move' and s49['kind'] == 'move' and abs(s47['x'] + 248.533) < 0.01 \
-        and abs(s49['x'] + 213.333) < 0.01, 'leg 6 steps 47 and 49 are not the route points'
-    old_units = {k: next(x for x in units if x['leg'] == 6 and x['seq'] == k) for k in (52, 53, 54)}
-    template = next(x for x in units if x['leg'] == 6 and x['seq'] == 51)
-    # 20017901: its pull is leg 7 step 1 (a stand on its spawn); the step and its unit row move to route point 47
-    pull7 = next(s for s in steps if s['leg'] == 7 and s['seq'] == 1 and s['kind'] == 'pull' and str(s['entries']) == '3873')
-    unit7 = next(x for x in units if x['leg'] == 7 and x['seq'] == 1)
-    assert abs(unit7['x'] + 182.666) < 0.01 and abs(unit7['y'] - 2164.290) < 0.01 and int(unit7['entry']) == 3873, \
-        'leg 7 step 1 is not the pull of 20017901'
-    steps[:] = [s for s in steps if s is not pull7]
-    units[:] = [x for x in units if x is not unit7]
-    B_u = dict(unit7, leg=6, seq=0, idx=0, role='pack', comment='')
-
-    def pull_at(old, stand, entry, comment):
-        # a stand pull: kPlanFlagStandPull (8192) on the pull, a move row right before it on the stand (plan_rows_forever.py docs)
-        return dict(old, leg=6, seq=0, x=stand['x'], y=stand['y'], z=stand['z'], entries=str(entry), comment=comment, flags=8192)
-
-    def move_to(stand, comment):
-        return dict(stand, seq=0, comment=comment)
-    A = pull_at(by[52], s47, 3872, 'pull patroller 20099291 (lane 800992910)')
-    B = pull_at(pull7, s47, 3873, 'pull patroller 20017901 (lane 800179010)')
-    C = pull_at(by[53], s49, 3873, 'pull patroller 20018241 (lane 800182410)')
-    D = pull_at(by[54], s49, 3873, 'pull patroller 20016443 (lane 800164430)')
-    # the new leg 6 order: the route to 47, A and B, the route to 49, C and D, the route to the packs, the rest
-    order = [by[i] for i in range(0, 48)] + [A, move_to(s47, 'stand 47'), B] + [by[48], by[49]] \
-        + [C, move_to(s49, 'stand 49'), D] + [by[50], by[51]] + [by[i] for i in sorted(k for k in by if k >= 55)]
-    dropped = [by[52], by[53], by[54]]
-    leg6 = [s for s in steps if s['leg'] == 6]
-    new_rows = [A, B, C, D] + [s for s in order if s not in leg6]
-    assert {id(s) for s in order} == ({id(s) for s in leg6} - {id(s) for s in dropped}) | {id(s) for s in new_rows}, \
-        'leg 6 rows not all placed'
-    pos = {id(s): i for i, s in enumerate(order)}
-    # the units: each keeps its step; the three removed pulls' unit rows move to their new pulls; B gets a new row
-    owner = []
-    for x in units:
-        if x['leg'] == 6 and x['seq'] in (52, 53, 54):
-            continue
-        if x['leg'] == 6:
-            owner.append((x, by[x['seq']]))
-    moved = [(old_units[52], A), (old_units[53], C), (old_units[54], D), (B_u, B)]
-    steps[:] = [s for s in steps if s['leg'] != 6] + order
-    for s in order:
-        s['seq'] = pos[id(s)]
-    removed_units = {id(old_units[k]) for k in (52, 53, 54)}
-    units[:] = [x for x in units if not (x['leg'] == 6 and id(x) in removed_units)]
-    for x, st in owner + moved:
-        x['seq'] = pos[id(st)]
-    for x, _ in moved:
-        if all(x is not y for y in units):
-            units.append(x)
-    renumber(steps, units)
-    log.append("  fix: leg 6 stand pulls of 20099291 and 20017901 (route 47) and 20018241 and 20016443 (route 49); the applied "
-               "pulls of 20099291, 20018241 and 20016443 come out")
-
-
 def fix_razorfen_kraul(steps, units, log):
     """Route fixes to the Turtle plan for this world's mesh.
 
@@ -874,9 +804,7 @@ def fix_blackfathom_deeps(steps, units, log):
 
 # Fixes made after a plan's migration was applied. The exporter's run applies PLAN_FIXES then these; a re-anchor of the
 # applied file (--applied-input) applies only these, because PLAN_FIXES asserts the exporter's own input.
-LATER_FIXES = {
-    'shadowfang_keep': [fix_shadowfang_keep_lanes_first],
-}
+LATER_FIXES = {}  # none yet: the leg 6 lane reorder (TBF #1078 rounds 2-3) was reverted and is tracked in its own issue
 
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
