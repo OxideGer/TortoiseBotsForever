@@ -1094,6 +1094,80 @@ def test_zulfarrak_stairs_event():
     return problems
 
 
+ZF_WEEGLI_WAIT = os.path.join(ROOT, 'sql', 'world', '2026_12_09_00_tortoisebots_plan_zulfarrak_weegli_wait.sql')
+ZF_WAIT_FOR_NPC = 4194304        # ai::kPlanFlagWaitForNpc (ai/playerbot/DungeonPlanPolicy.h)
+
+
+def test_zulfarrak_weegli_wait():
+    """TBF #1008 (zf-13 step 263): Weegli Blastfuse (7607) walks to the gossip row's point only when the pyramid phase reads 8,
+    the same second the run's order searched 40 yd around the bot. The gossip row carries kPlanFlagWaitForNpc and a timeout that
+    outlasts his walk (28 yd at a walk is about 12 s; 90 s is the margin), and the migration changes that one row only."""
+    problems = []
+    if not os.path.exists(ZF_WEEGLI_WAIT):
+        return [f'{os.path.basename(ZF_WEEGLI_WAIT)} is missing']
+    text = open(ZF_WEEGLI_WAIT, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the Weegli migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != {(15, 2)}:
+        problems.append(f'the Weegli migration writes rows {sorted(touched)}, not leg 15 seq 2')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the Weegli migration is not idempotent')
+    row = rows[(15, 2)]
+    if row['kind'] != 'gossip' or int(row['entry']) != 7607:
+        problems.append(f'leg 15 seq 2 is no longer Weegli\'s gossip (kind {row["kind"]}, entry {row["entry"]})')
+    if not int(row['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('Weegli\'s gossip row does not carry the wait-for-npc flag 4194304: a no-npc answer in the second the event ends pauses the run')
+    if int(row['timeout_s']) < 60:
+        problems.append(f'Weegli\'s gossip waits only {row["timeout_s"]} s for him (under 60)')
+    if int(before[(15, 2)]['flags']) & ZF_WAIT_FOR_NPC:
+        problems.append('the plan file already carried the flag: the migration changes nothing')
+    for m in re.finditer(r"`comment` = '((?:[^']|'')*)'", text):
+        if len(m.group(1).replace("''", "'")) > 255:
+            problems.append('a comment of the Weegli migration is over 255 characters')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagWaitForNpc = {ZF_WAIT_FOR_NPC};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagWaitForNpc = 4194304')
+    return problems
+
+
+ZF_QUEST_ONLY_CHESTS = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_quest_only_chests.sql')
+ZF_QUEST_ONLY_OK = 8388608       # ai::kPlanFlagQuestOnlyOk (ai/playerbot/DungeonPlanPolicy.h)
+ZF_GONE_IS_DONE = 256
+
+
+def test_zulfarrak_quest_only_chests():
+    """TBF #1008 round 5: the run acts on a quest-only refusal only for a row the plan attests. Every chest step of leg 11 (entry 128403)
+    carries the flag next to flag 256 and no item, no other loot row carries it, and the migration writes those 31 rows only."""
+    problems = []
+    if not os.path.exists(ZF_QUEST_ONLY_CHESTS):
+        return [f'{os.path.basename(ZF_QUEST_ONLY_CHESTS)} is missing']
+    text = open(ZF_QUEST_ONLY_CHESTS, encoding='utf-8').read()
+    before, rows = zf_final_rows()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the quest-only migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the quest-only migration is not idempotent')
+    chests = {k for k, v in before.items() if v['kind'] == 'loot' and int(v['entry']) == 128403}
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != chests or len(chests) != 31:
+        problems.append(f'the quest-only migration writes {len(touched)} rows, the plan has {len(chests)} chest steps (31 expected)')
+    for key, row in rows.items():
+        flagged = bool(int(row['flags']) & ZF_QUEST_ONLY_OK)
+        if key in chests:
+            if not flagged or not int(row['flags']) & ZF_GONE_IS_DONE or int(row['item']) != 0:
+                problems.append(f'chest step leg {key[0]} seq {key[1]} lacks flag 8388608 with 256, or names an item (flags {row["flags"]}, item {row["item"]})')
+        elif flagged:
+            problems.append(f'leg {key[0]} seq {key[1]} carries the quest-only flag but is no chest step of entry 128403')
+    header = open(os.path.join(os.path.dirname(ROOT), 'ai', 'playerbot', 'DungeonPlanPolicy.h'), encoding='utf-8').read()
+    if not re.search(rf"kPlanFlagQuestOnlyOk = {ZF_QUEST_ONLY_OK};", header):
+        problems.append('ai/playerbot/DungeonPlanPolicy.h has no kPlanFlagQuestOnlyOk = 8388608')
+    return problems
+
+
 def sql_row_strings(row):
     """One VALUES row's items in order: the string literals unquoted (a doubled quote is one), None for every other item
     (numbers, NULL, expressions)."""
@@ -2136,6 +2210,109 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# TBF #1034: the zf-15 live run (begun at step 240) paused four times at leg 14's wait_clear: "5650 spawn 20081543 still alive at the
+# spawn this wait guards". A wait_clear never pulls what it guards, so every spawn it guards must be owned by a pull or boss row before it.
+ZF_WAIT_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_zulfarrak_leg14_wait_pull.sql')
+ZF_WAIT = (14, 3)              # the stairs-base wait_clear (it was leg 14 seq 2, step 259 of the zf-15 run)
+ZF_WAIT_SPAWN = 20081543       # the Witch Doctor (5650) at 1863.11 1199.95, random movement, 27 yd from the wait's spot
+ZF_WAIT_PULL = (14, 2)         # the pull row right before the wait that owns it (a run begun past leg 10 never met leg 10 seq 17)
+ZF_OWN_TOL_YD = 0.6            # a unit row owns a spawn it stands on this close (the plan check's one-to-one match)
+ZF_ROAM_YD = 15.0              # a mover (random or waypoint movement) is matched where the capture saw it, within this of its spawn
+ZF_GUARD_TOL_YD = 1.0          # kSpawnOwnTolYd (DungeonRunPolicy.h): a spawn this close to the radius still belongs to the wait
+ZF_GUARD_Z_YD = 8.0            # kWaitGuardZYd: the guarded spawn is on the wait's floor
+ZF_LATE_START = (12, 0)        # the zf-15 run began at step 240 = leg 12 seq 2: no row before leg 12 ran (legs 0-11 uncleared)
+# The wait's other guarded spawns that a run begun past leg 10 does not pull: zf-15's four pauses named 20081543 ALONE as still alive
+# at the spawn, so these were dead by then (killed in the fights at the foot of the stairs: Nekrum's, the event's three waves).
+ZF_LATE_START_ACCOUNTED = {20081546: 'Witch Doctor 31.6 yd east', 20081548: 'Shadowhunter 14 yd east', 20081551: 'Blood Drinker 7.5 yd north'}
+
+
+def zf_final_plan(skip=None):
+    """(steps {(leg, seq): row}, units [row]) of zulfarrak after the plan file and every later zulfarrak migration in filename
+    order (like zf_final_rows, with the unit rows too); `skip` leaves one migration out: the plan as it was before it."""
+    rows, units, later = None, None, []
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
+        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
+            table = read_plan(path)
+            rows = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
+            units = list(table['ai_dungeon_step_unit'][1])
+            later = []
+        elif path != skip:
+            later.append(path)
+    for path in later:
+        text = open(path, encoding='utf-8').read()
+        rows, units = zf_apply_fix(rows, units, text)
+        rows = zf_apply_updates(rows, text)
+    return rows, units
+
+
+def zf_wait_guard_problems(rows, units, wait_key, accounted=()):
+    """One problem per spawn the wait_clear row at `wait_key` guards that no pull or boss row before it owns. Guarded: a creature
+    spawn of map 209 inside the wait's radius + 1 yd and on its floor, not on a waypoint path (the host never lets a patroller guard
+    a wait). A row owns a spawn when a unit row of its entry stands on it (a mover: within ZF_ROAM_YD, where the capture saw it).
+    `accounted` spawn guids are left out (the caller says why)."""
+    wait = rows.get(wait_key)
+    if wait is None or wait['kind'] != 'wait_clear':
+        return [f'leg {wait_key[0]} seq {wait_key[1]} is not a wait_clear row']
+    spawns, _paths = P.read_spawns(209)
+    wx, wy, wz, radius = float(wait['x']), float(wait['y']), float(wait['z']), float(wait['radius'])
+    owners = [u for u in units if (int(u['leg']), int(u['seq'])) < wait_key
+              and rows[(int(u['leg']), int(u['seq']))]['kind'] in ('pull', 'boss')]
+    problems = []
+    for s in spawns:
+        if s['path'] or s['guid'] in accounted or math.hypot(s['x'] - wx, s['y'] - wy) > radius + ZF_GUARD_TOL_YD or abs(s['z'] - wz) > ZF_GUARD_Z_YD:
+            continue
+        reach = ZF_ROAM_YD if s['move'] else ZF_OWN_TOL_YD
+        if not any(int(u['entry']) == s['entry'] and math.hypot(float(u['x']) - s['x'], float(u['y']) - s['y']) <= reach
+                   for u in owners):
+            problems.append(f'spawn {s["guid"]} (entry {s["entry"]}, {s["x"]:g} {s["y"]:g}) lies in the wait\'s radius and no pull or '
+                            f'boss row before leg {wait_key[0]} seq {wait_key[1]} owns it: the wait would pause on it')
+    return problems
+
+
+def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
+    """TBF #1034: Zul'Farrak's stairs-base wait_clear (leg 14, radius 35) guards no spawn that no earlier row pulls, and the Witch
+    Doctor spawn 20081543 that stalled the zf-15 run (begun at step 240, legs 0-11 never cleared) is pulled by the row right before
+    the wait. The migration writes leg 14 only (so it merges with the leg 8, chest and Weegli migrations of other branches by
+    leg/seq), keeps the wait row as it was bar its seq, and is idempotent."""
+    if not os.path.exists(ZF_WAIT_FIX):
+        return [f'{os.path.basename(ZF_WAIT_FIX)} is missing']
+    problems = []
+    text = open(ZF_WAIT_FIX, encoding='utf-8').read()
+    legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('zulfarrak', (\d+),", text, re.M))
+    if legs != {'14'}:
+        problems.append(f'the migration writes legs {sorted(legs)}, not leg 14 only')
+    rows, units = zf_final_plan()
+    again_rows, again_units = zf_apply_fix(rows, units, text)
+    if again_rows != rows or again_units != units:
+        problems.append('the migration is not idempotent: applied a second time it changes the plan')
+    old_rows, _old_units = zf_final_plan(skip=ZF_WAIT_FIX)
+    wait, was = rows.get(ZF_WAIT), old_rows[(14, 2)]
+    if wait is None or {k: v for k, v in wait.items() if k != 'seq'} != {k: v for k, v in was.items() if k != 'seq'}:
+        problems.append('the wait_clear row changed besides its seq')
+    pull = rows.get(ZF_WAIT_PULL)
+    if pull is None or pull['kind'] != 'pull' or '5650' not in pull['entries'].split(','):
+        problems.append('the row right before the wait is not a pull of the Witch Doctor 5650')
+    else:
+        spawn = next(s for s in P.read_spawns(209)[0] if s['guid'] == ZF_WAIT_SPAWN)
+        if math.hypot(float(pull['x']) - spawn['x'], float(pull['y']) - spawn['y']) > float(pull['radius']):
+            problems.append(f'the pull point is farther than its radius from spawn {ZF_WAIT_SPAWN}')
+        if not any((int(u['leg']), int(u['seq'])) == ZF_WAIT_PULL and int(u['entry']) == 5650 for u in units):
+            problems.append('the new pull row has no unit row for the Witch Doctor')
+        if not any((int(u['leg']), int(u['seq'])) == ZF_WAIT_PULL and int(u['entry']) == spawn['entry']
+                   and math.hypot(float(u['x']) - spawn['x'], float(u['y']) - spawn['y']) <= ZF_OWN_TOL_YD for u in units):
+            problems.append(f'the new pull row has no unit row standing on spawn {ZF_WAIT_SPAWN} (the unit row of another spawn would pass)')
+    # the whole plan: every spawn the wait guards is owned by a row before it ...
+    problems += zf_wait_guard_problems(rows, units, ZF_WAIT)
+    # ... and in a run begun past leg 10 (no row before leg 12 ran), by a row from leg 12 on, bar the spawns the live run accounts for
+    cut = [u for u in units if (int(u['leg']), int(u['seq'])) >= ZF_LATE_START]
+    problems += ['late start: ' + p for p in zf_wait_guard_problems(rows, cut, ZF_WAIT, ZF_LATE_START_ACCOUNTED)]
+    # the check finds an unowned spawn: the plan before the migration, in a late start, names 20081543 (and only it)
+    named = zf_wait_guard_problems(old_rows, cut, (14, 2), ZF_LATE_START_ACCOUNTED)
+    if len(named) != 1 or str(ZF_WAIT_SPAWN) not in named[0]:
+        problems.append(f'the guard check does not name spawn {ZF_WAIT_SPAWN} alone for the plan without the new pull row: {named}')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2214,6 +2391,21 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_event()
     print('zulfarrak stairs event:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_weegli_wait()
+    print('zulfarrak weegli wait:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_quest_only_chests()
+    print('zulfarrak quest-only chests:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns()
+    print('zulfarrak stairs base wait guards:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

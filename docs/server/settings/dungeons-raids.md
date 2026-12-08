@@ -54,6 +54,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunPullHealerManaAfterDeath`](#aiplayerbotdungeonrunpullheelermanaafterdeath) | `70` | The line the next pull uses after a party member died. |
 | [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) | `90` | How long that hold may rest the party before it decides. |
 | [`AiPlayerbot.DungeonRunPullHoldHealer`](#aiplayerbotdungeonrunpullholdhealer) | `1` | At a pull the run keeps each healer where it stands instead of letting it follow the tank in. |
+| [`AiPlayerbot.DungeonRunLosPull`](#aiplayerbotdungeonrunlospull) | `0` | `1`: when a pull's ranged units stand back and shoot, the party steps out of their sight and holds until they come in. |
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackYd`](#aiplayerbotdungeonrunreturnwalkbackyd) | `60` | After a death, a party this far from the last reached point is walked back to it. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackIdleSec`](#aiplayerbotdungeonrunreturnwalkbackidlesec) | `30` | How long nobody moves before that walk back starts. |
@@ -279,7 +280,7 @@ Party cures and dispels are not held back by the damage threat limit.
 <details>
 <summary>How it works in detail</summary>
 
-Heals are never held by the damage threat limit. With this on, a cure or a dispel is exempt too, so a decurse on the tank goes out at the threat level where a damage spell would be refused. Off: a cure can be held back.
+Heals are never held by the damage threat limit. With this on, a cure or a dispel is exempt too, so a decurse on the tank goes out at the threat level where a damage spell would be refused. Off: a cure can be held back, except that a healer's own party cure (a holy priest's Dispel Magic on a party member) is never held, with this on or off. A shadow priest, mage or other non-healer keeps the limit.
 
 </details>
 
@@ -614,6 +615,26 @@ the plan. Either pause is an ordinary pause: `.tb run resume` goes on and sends 
 counted (a hold is not a move). The guards judge the lead bot's walk to the next point; a member's walk back has its own no-progress pause, and a direct
 step or exact hop is not a partial route. With the key on, the run's tank also writes one `[tank_still]` line every 30 seconds of standing out of combat in
 the instance, naming what it is waiting for; with the key off that line is written only at debug log level.
+
+</details>
+
+### `AiPlayerbot.DungeonRunLosPull`
+When a pull's ranged units stand back and shoot, the party steps out of their sight and holds until they come in.
+**Default:** `0` · **Values:** `0` off (nothing changes), `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Casters and archers that stand where they are and shoot make the tank run out to them, often into the next pack. With this on, in a pull step's fight, a unit that hits a party bot (it reaches its victim, or stands and casts or shoots at it, or its own victim lost health in the last 3 seconds), stands still for 3 seconds and is more than 8 yards from every living bot starts the sight pull, once per fight. A unit on a pet and a rooted or stunned unit never count (they stand still because of the pet or the root, not to shoot). The run then reads points around the stand, nearest ring first (the search stops at the first ring with a usable point), (the plan's own stand on a stand-pull row when the lead bot fights from it, else where the lead bot stands) and takes the nearest one that is:
+
+- within 15 yards of the stand;
+- on dry ground, reached by a complete navmesh path that ends on the point, is at most 30 yards long, passes no pack not cleared yet and stays 15 yards from any living hostile that is not in the fight (a pack not in the plan, a patrol), along its whole length;
+- out of the line of sight of every such unit (a ray from the point to each one);
+- at least 20 yards from every living hostile that is not in the fight (another pack not pulled yet).
+
+The party moves there with one move order (sent again once after 5 seconds, 10 seconds at most) and holds out of their sight. The hold starts only once the lead bot is at the point and a check says no ranged unit still has a line of sight to any bot of the party, the followers and their pets included (asked once a second); a party still in sight 10 seconds after the lead bot reached the point ends the pull and the fight goes on as before. An answer is for where the lead bot stood when it was asked: a lead bot that leaves the point loses it. The hold ends when one of the ranged units comes within 8 yards of the lead bot (the tank is then sent at it), a unit stands on the tank, a tank is under 50 percent health, a living healer is hit, or after 15 seconds; then the fight is the bots' own as before. Only the tick that sends the move is held: the guard, crowd control and focus rules run on every other tick. While the party moves and holds, the tank's run hold is not lifted by the fight, so it stays at the point until one of those releases; the hold that move placed is dropped after the fight, so the tank does not walk back to the point (also when the last shooter dies or the pack evades before the fight ever lifted it: the hold is released as soon as the tank is out of combat). On a stand-pull row the stand's own leash does not walk the ranged members back toward the shooters while the sight pull has the party in cover. As the move goes out the run checks the point once more: the way to the point is read again with the search's own rules, for the lead bot and for each living follower from where it stands (a complete, dry way that ends on the point, at most 30 yards long, past no pack not cleared yet, and no pack out of combat within 20 yards of the point or 15 yards of any stretch of the way: a patrol that walked in); the search takes only a point every such way passes, and a way that fails any of them cancels it and the pull goes on as before. With no point found (the run log then counts the points it read by the reason each was refused: seen by a shooter, no or partial path, a detour, beside its path, too near another pack, in liquid, too far), a refused move, or a point not reached in time, the pull goes on as before and nothing is held. The reason each sight pull ended is written to the run's event line (`los-pull-end`).
+
+The design follows the idea of the sight pull in Karrz's playerbots (stepping the party behind a corner so ranged mobs must walk in); the code is our own. Off by default until a live comparison with and without it (Scarlet Monastery Library, Zul'Farrak Antu'sul's camp) shows fewer deaths without more wipes, extra packs or longer runs.
 
 </details>
 
