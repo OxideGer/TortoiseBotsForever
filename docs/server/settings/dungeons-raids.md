@@ -56,6 +56,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunPullHoldHealer`](#aiplayerbotdungeonrunpullholdhealer) | `1` | At a pull the run keeps each healer where it stands instead of letting it follow the tank in. |
 | [`AiPlayerbot.DungeonRunLosPull`](#aiplayerbotdungeonrunlospull) | `0` | `1`: when a pull's ranged units stand back and shoot, the party steps out of their sight and holds until they come in. |
 | [`AiPlayerbot.DungeonRunRetreatAt2Dead`](#aiplayerbotdungeonrunretreatat2dead) | `0` | `1`: with two dead in a losing fight the living pull back once. |
+| [`AiPlayerbot.DungeonRunFightTetherYd`](#aiplayerbotdungeonrunfighttetheryd) | `30` | In a bot-only run's fight every member but the tank stays this close to the tank (the stand during a stand pull); `0` off. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackYd`](#aiplayerbotdungeonrunreturnwalkbackyd) | `60` | After a death, a party this far from the last reached point is walked back to it. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackIdleSec`](#aiplayerbotdungeonrunreturnwalkbackidlesec) | `30` | How long nobody moves before that walk back starts. |
 | [`AiPlayerbot.DungeonRunReturnWalkBackTries`](#aiplayerbotdungeonrunreturnwalkbacktries) | `3` | Walk backs a step before the run pauses "walk-back failed"; 0 is off. |
@@ -94,9 +95,11 @@ Two creatures carry a keep-out ring (a third, below, is a mine):
 - Bots step out of the ring, and a path or a landing point keeps 1 yard more, so a bot does not walk back to the rim.
 - Gap-closer abilities (Charge, Intercept, Feral Charge and the like) refuse a landing point inside the ring.
 - A bot held outside the creature for 3 seconds sets it aside for 30 seconds and fights something else.
+- The ring wins over a dungeon run's leash walks: a stand-pull walk back or a fight-tether walk whose end point lies inside the ring is not made,
+  and a member held or walked to a point inside it is released, so it casts from where its own step-out put it (`AiPlayerbot.DungeonRunFightTetherYd`).
 - An explicit attack order on that creature is never refused and never set aside.
 
-- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is given a keep-out ring of the core's 10-yard trigger plus both units' combat reaches plus 1.5 yards (roughly 13 to 14 yards for a player beside a mine), because the core's range check adds the two reaches. Every bot but a tank in combat steps out of its ring; the tank holds its pack until 1.5 seconds of arming remain, then steps out before the mine can fire, dragging its target along. No landing point of a step-out is inside another mine's ring, and the stand-pull leash never walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
+- Gnomeregan's Dark Iron Land Mine (a hostile creature the Dark Iron Agents summon at their feet; it arms for about 11 seconds, then blows up on any player within 10 yards) is given a keep-out ring of the core's 10-yard trigger plus both units' combat reaches plus 1.5 yards (roughly 13 to 14 yards for a player beside a mine), because the core's range check adds the two reaches. Every bot but a tank in combat steps out of its ring; the tank holds its pack until 1.5 seconds of arming remain, then steps out before the mine can fire, dragging its target along. No landing point of a step-out is inside another mine's ring, and neither the stand-pull leash nor the fight tether walks a member to a point inside a live mine's ring. Unlike the two creatures above, the mine is still an ordinary target.
 
 Off: bots treat the creatures like any other mob.
 
@@ -509,6 +512,17 @@ The mana percent under which the spent pull hold stops the run instead of pullin
 
 Read only when [`AiPlayerbot.DungeonRunPullHealerWaitSec`](#aiplayerbotdungeonrunpullhealerwaitsec) runs out with the healer still under the line. Above or
 at the floor the pull goes out with a "gate spent" note; under it the run pauses naming the healer. `0` never pauses.
+
+</details>
+
+### `AiPlayerbot.DungeonRunFightTetherYd`
+In a bot-only dungeon run's fight, how far from the tank (the stand during a stand pull) a member may stand.
+**Default:** `30` · **Values:** yards, `0` off · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Every member except the tank is held to this distance of the tank while the tank or the member is in combat. Ranged members and healers always; a healer also stays within its heal range of the living tank and in line of sight of it. A melee member is held only while the unit it chases runs from the fight. A member past the bound stops chasing or kiting and is walked back to a point inside it, every two seconds for as long as it stays out; a cast under way finishes unless the member is more than 8 yd past the bound. A unit the member would have to leave the bound to reach is not picked, and a hunter's kite or a flee lands inside it. While a stand pull's leash is armed the stand is the anchor; once it is gone or the tank's hold on the stand was released, the tank, or where the tank fell. A walk back that makes no headway (a wall or another floor between) heads straight for the tank, ending 5 yd short of it, and after six such walks the member is left to its own movement for 10 s; a unit a member was walked back from is no pick for it for 8 s unless it can shoot it from where it stands. A healer with a living tank is held to the tank (its heal range and sight), not to the stand. A walk back waits while the member stands in, or would end in, an active hazard. The stand-pull leash is tighter and goes first. Parties with a real player, player-led runs, boss-tactic movement and a revive's run back are left alone. See [Fight tether](../../play/dungeon-run-leader.md#fight-tether).
 
 </details>
 

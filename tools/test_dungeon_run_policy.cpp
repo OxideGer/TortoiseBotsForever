@@ -3,6 +3,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"   // #1088 r3: the ring the leash gives way to
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
 #include "../forever/src/host/run/TbRunHoldPure.h"
@@ -42656,6 +42657,35 @@ static void TestStandPullLeashReach()
     CHECK(LeashReach(l, false, 30, 60, spell) == StandPullReach::Free);
 }
 
+// #1088 r3: the leash gives way to a creature keep-out ring (ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h holds the ring).
+// Maraudon orange step 285: the pulled Creeping Sludge pack sits on the stand, so every leash point (the stand, and a walk back
+// onto it) is inside the sludge's movement ring while AvoidCreatureAuras is on. The ring's measure is the header's own:
+// CreatureAuraEndPointBlocked over the 2D centre distance, the read PossibleTriggersValue::EndPointRinged makes.
+static void TestStandPullLeashGivesWayToKeepoutRings()
+{
+    using ai::StandPullReach;
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    CHECK(ai::CreatureAuraHazardRadius(sludge) == 9.0f);   // 8 yd keep-out + the 1 yd path margin
+    CHECK(ai::CreatureAuraEndPointBlocked(sludge, 0.0f));  // the pack on the stand: the stand itself is ringed
+    CHECK(ai::CreatureAuraEndPointBlocked(sludge, 4.0f));  // a point 4 yd from it (the stand and its 6 yd edge) is ringed
+    CHECK(!ai::CreatureAuraEndPointBlocked(sludge, 9.0f)); // outside the ring: the leash walks as before
+    // A walk whose end point is ringed is refused; with the toggle off, or outside the ring, it is allowed (unchanged).
+    CHECK(ai::StandPullWalkRefusedByRing(true, ai::CreatureAuraEndPointBlocked(sludge, 4.0f)));
+    CHECK(!ai::StandPullWalkRefusedByRing(false, ai::CreatureAuraEndPointBlocked(sludge, 4.0f)));
+    CHECK(!ai::StandPullWalkRefusedByRing(true, ai::CreatureAuraEndPointBlocked(sludge, 9.0f)));
+    // The reach: a ringed Hold (where the member stands), EdgeMove or WalkBack point releases the member (Free), so its own
+    // reach and keep-out step decide; an unringed point keeps the leash's verdict; the toggle off changes nothing.
+    for (StandPullReach const verdict : { StandPullReach::Hold, StandPullReach::EdgeMove, StandPullReach::WalkBack })
+    {
+        CHECK(ai::StandPullRingVerdict(verdict, true, true) == StandPullReach::Free);
+        CHECK(ai::StandPullRingVerdict(verdict, true, false) == verdict);
+        CHECK(ai::StandPullRingVerdict(verdict, false, true) == verdict);   // AvoidCreatureAuras off
+        CHECK(ai::StandPullRingVerdict(verdict, false, false) == verdict);
+    }
+    CHECK(ai::StandPullRingVerdict(StandPullReach::Free, true, true) == StandPullReach::Free);
+    CHECK(ai::StandPullRingVerdict(StandPullReach::Free, true, false) == StandPullReach::Free);
+}
+
 // #945 r5, DME 12-08 seq 25 (stand -132 -201, tank's shot walk 11.9 yd east): at the pull the priest, mage, rogue and hunter
 // walked 13-14 yd out and stood there for 35 s, their targets in range so their reach never ran. The per-tick walk back
 // (StandPullLeashWalkBack) brings a member past the edge inside it; the tank's pre-fight window is held (StandPullTankHolds).
@@ -64368,6 +64398,7 @@ int main()
     TestStandPullPullWaitsForMembersOnTheStand();
     TestStandPullLeashKeepsTheFightOnTheStand();
     TestStandPullLeashReach();
+    TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
