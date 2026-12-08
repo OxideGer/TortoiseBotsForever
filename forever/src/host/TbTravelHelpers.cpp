@@ -22,6 +22,7 @@
 #include "playerbot/strategy/values/MaintenanceValues.h"
 #include "playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "playerbot/policy/travel/TravelPurposeGatePolicy.h"
+#include "playerbot/policy/travel/TravelErrandPolicy.h"
 #include "runtime/policy/ah/AhBuyerPolicy.h"
 #include "host/TbHostGuildOrders.h"
 
@@ -425,20 +426,22 @@ namespace ai
             return AI_VALUE2(bool, "has strategy", "maintenance") && AI_VALUE(bool, "should repair") && AI_VALUE(bool, "can repair");
         case TravelDestinationPurpose::AH:
         {
-            // The seller leg: stock worth listing, only while the world auction house is on. The buyer leg is the
-            // organic shopping trip (its own phase slice, purse rule and same-continent check inside AhBuyerTripNeeded).
-            if (!tbhost::ah::IsWorldAuctionEnabled())
-                return false;
-            if (tbhost::errands::AhSellableItemCount(bot) > 0)
-                return true;
+            // The seller leg asks the same pair the arrival action and the chooser's order suppression ask: the
+            // bag-pressure reason plus auctionable stock and a deposit. Any uncommon item was too wide a need: a bot
+            // holding only keep-or-vendor stock walked to an auctioneer that then posted nothing.
+            bool const sellerReady = AI_VALUE2(bool, "group or", "should ah sell,can ah sell,following party");
 
             uint32 const rpgPhase = ai->GetFixedBotNumber(BotTypeNumber::RPG_PHASE_NUMBER, 60, 1);
-            if (!BuyerTripPhaseOpen(rpgPhase))
-                return false;
-            return AhBuyerTripNeeded(ai);
+            bool const buyerPhaseOpen = BuyerTripPhaseOpen(rpgPhase);
+            bool const buyerNeeded = buyerPhaseOpen && AhBuyerTripNeeded(ai);
+
+            return travel_errand::AuctionTripNeeded(tbhost::ah::IsWorldAuctionEnabled(), sellerReady, buyerPhaseOpen,
+                buyerNeeded);
         }
         case TravelDestinationPurpose::Mail:
-            return AI_VALUE(bool, "can get mail") && tbhost::town::GetUnreadMailCount(bot) > 0;
+            // The arrival action collects only what it is allowed to take, and the inbox hibernation decides waiting
+            // mail is worth the walk. An unread count alone walked bots to a mailbox to leave fresh mail sitting.
+            return travel_errand::MailTripNeeded(AI_VALUE(bool, "can get mail"), AI_VALUE(bool, "should get mail"));
         case TravelDestinationPurpose::Boss:
             return AI_VALUE(bool, "can fight boss");
         default:
