@@ -490,7 +490,7 @@ public:
         {
             std::vector<std::pair<std::string, int>> coreRules;
             for (std::string_view key : TortoiseBots::corerules::kCoreRuleKeys)
-                coreRules.emplace_back(std::string(key), sConfigMgr->GetIntDefault(std::string(key), -1));
+                coreRules.emplace_back(std::string(key), sConfigMgr->GetIntDefault(std::string(key), -1, true));
             TC_LOG_INFO("server.loading", "{}", TortoiseBots::corerules::CoreRulesLine(coreRules));
         }
         // Without the slice nothing reaches an unported feature, so the lines are only for a build that has the engine.

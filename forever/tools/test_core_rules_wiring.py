@@ -84,6 +84,30 @@ class Wiring(unittest.TestCase):
         repost = fill[fill.index("if (entry.listing)", start):fill.index("already-listed", start)]
         self.assertIn("entry.xpMobLevel = xpMobLevel", repost)
 
+    def test_boot_line_rule_reads_are_quiet(self):
+        scripts = strip_comments(read(SCRIPTS))
+        self.assertIn("GetIntDefault(std::string(key), -1, true)", scripts,
+                      "a conf without the key must not warn on the boot line")
+
+    def test_carry_xp_switch_is_read_once_quietly(self):
+        fill = strip_comments(read(FILL))
+        helper = fill.index("bool CarryXpBlockOn()")
+        body = fill[helper:fill.index("\n}\n", helper)]
+        self.assertNotIn("GetBoolDefault", body, "the fill asks the switch every slot: cache it at config load")
+        self.assertIn("carryXpBlock", body)
+        load = fill.index("void LoadConfig()")
+        load_body = fill[load:fill.index("\n}\n", load)]
+        self.assertIn('GetBoolDefault("Classic.DungeonCarryXpBlock", true, true)', load_body)
+        self.assertLess(load_body.index("Classic.DungeonCarryXpBlock"), load_body.index("engine::ConfigReady"),
+                        "the world config load must set the cache even before the engine config is ready")
+
+    def test_player_led_warning_obeys_the_switch(self):
+        cmd = strip_comments(read(RUNCMD))
+        start = cmd.index("StartPlayerLedRun")
+        call = cmd.index("LowestDungeonFloor", start)
+        guarded = cmd[cmd.rindex("leadWord == playerled::LeadWord::Player", 0, call):call]
+        self.assertIn("lfg::CarryXpBlockOn()", guarded, "with the core switch off a player-led start must not warn")
+
     def test_player_led_start_appends_the_warning(self):
         cmd = strip_comments(read(RUNCMD))
         start = cmd.index("StartPlayerLedRun")

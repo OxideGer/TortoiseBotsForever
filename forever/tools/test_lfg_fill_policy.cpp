@@ -159,12 +159,29 @@ int main()
         CHECK(!lfg::CarryXpSpreadOk(31, 18));    // 13 above: refused
         CHECK(lfg::CarryXpSpreadOk(60, 0));      // mobs unknown: always fine
 
+        // The cap only keeps a party's kill XP. A player already past the line gives the party none whatever the bots
+        // are, so no cap applies and any level may fill.
+        CHECK(lfg::CarryXpCap(26, 18) == 18);    // the player inside the block keeps the cap
+        CHECK(lfg::CarryXpCap(30, 18) == 18);    // 12 above: still capped
+        CHECK(lfg::CarryXpCap(31, 18) == 0);     // 13 above: the player already blocks the XP
+        CHECK(lfg::CarryXpCap(60, 17) == 0);     // Deadmines' floor with a level 60
+        CHECK(lfg::CarryXpCap(60, 0) == 0);      // mobs unknown: no cap
+
         std::vector<lfg::CandidateFacts> bots(2, EligibleBot());
         bots[0].level = 31;                      // natural tank, 13 above the mobs
         bots[1].level = 25;                      // natural tank, inside the block
-        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false, 18).index == 1);
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 26, 469, false, 18).index == 1);  // player inside: 31 is refused
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false, 18).index == 0);  // player past the line: no cap
         CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false, 0).index == 0);   // unknown mobs: today's choice
         CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 31, 469, false).index == 0);      // default stays today's
+    }
+
+    // ---- a level-60 player at Deadmines (floor 17): the party has no kill XP to keep, so a 60 may fill ----
+    {
+        std::vector<lfg::CandidateFacts> bots(2, EligibleBot());
+        bots[0].level = 60;                      // natural tank, the closest to the player
+        bots[1].level = 20;                      // natural tank, near the floor
+        CHECK(lfg::PickCandidate(bots, lfg::RoleTank, 60, 469, false, 17).index == 0);
     }
 
     // ---- release and completion ----

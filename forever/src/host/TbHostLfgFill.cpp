@@ -43,12 +43,6 @@ namespace TortoiseBots
 {
 namespace lfg
 {
-// The core's own switch (#1079). The pinned core defaults it on; an older core without the key keeps the default.
-bool CarryXpBlockOn()
-{
-    return sConfigMgr->GetBoolDefault("Classic.DungeonCarryXpBlock", true);
-}
-
 namespace
 {
 // One bot the fill put in a party, and the slot it fills.
@@ -80,6 +74,7 @@ struct State
 {
     bool configured = false;
     bool enabled = false;
+    bool carryXpBlock = true;   // Classic.DungeonCarryXpBlock, read once per config load
     std::uint32_t intervalMs = 15000;
     std::uint32_t maxPerPass = 1;
     bool allowBorrow = false;
@@ -94,7 +89,18 @@ State& S()
     static State state;
     return state;
 }
+} // namespace
 
+// The core's own switch (#1079), read at config load (LoadConfig) rather than on every ask: the fill asks it for every
+// slot and TryForm asks it per search, and a config without the key would warn on every ask (Config.cpp:345). The pinned
+// core defaults it on; an older core without the key keeps the default.
+bool CarryXpBlockOn()
+{
+    return S().carryXpBlock;
+}
+
+namespace
+{
 // The legacy `sLog` of botpch_forever.h replaces the core's, so TC_LOG_* does not compile after it; its proxy writes the
 // same line to the server log (forever-compat-shim.h, CmangosLogProxy). The text is an argument, never a format.
 void LogLine(std::string const& text)
@@ -178,6 +184,9 @@ std::vector<std::string> NeedNames(Entry const& entry, Player* player)
 // Initialize for the same reason). The fallbacks are TB's defaults (PlayerbotAIConfig.cpp:999-1002).
 void LoadConfig()
 {
+    // Read before the engine gate: the world's config load sets the cache, so a server whose conf lacks the key does not
+    // read (and warn about) it on every fill slot. quiet, because the key is the core's and an older core lacks it.
+    S().carryXpBlock = sConfigMgr->GetBoolDefault("Classic.DungeonCarryXpBlock", true, true);
     if (!engine::ConfigReady())
         return;
     State& s = S();
@@ -305,7 +314,8 @@ void DropLostClaims(Entry& entry, Player* player)
 // The mob level the fill caps its candidates against (#1079, Classic.DungeonCarryXpBlock). A listing carries the lowest
 // floor among every five-player activity it names (the hook resolves them); a manual `.bot lfg join` stores the client's
 // LFG dungeon id, whose map names the five-player rows. A raid, a map with no five-player row, or a server with the rule
-// off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own level.
+// off reads 0: no cap. Only an entry that resolves to neither falls back to the player's own level. PickCandidate drops
+// the cap when the waiting player is already past the line (`CarryXpCap`): then the party has no kill XP to keep.
 std::uint32_t XpMobLevel(Entry const& entry, Player* player)
 {
     if (!CarryXpBlockOn())

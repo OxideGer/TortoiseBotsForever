@@ -336,7 +336,8 @@ bool TryForm(Player* searcher)
 
     // The listing below carries every five-player dungeon whose band holds the searcher, so the crew must fit the lowest
     // of their floors: a bot more than 12 levels above any advertised dungeon would deny that party its kill XP. A server
-    // with Classic.DungeonCarryXpBlock off applies no cap (0).
+    // with Classic.DungeonCarryXpBlock off applies no cap (0), and PickCandidate drops it for a searcher already past the
+    // line, when the party has no kill XP to keep.
     std::uint32_t const xpMobLevel = lfg::CarryXpBlockOn() ? LowestInBandDungeonFloor(searcher->GetLevel()) : 0;
     std::vector<ObjectGuid> picked;
     std::vector<std::uint8_t> pickedRoles;

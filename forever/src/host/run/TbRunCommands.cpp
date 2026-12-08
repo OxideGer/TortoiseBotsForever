@@ -11,6 +11,7 @@
 
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/TbH3.h"
+#include "host/TbHostLfgFill.h"
 #include "host/TbGroupFinderPure.h"
 #include "host/TbLfgFillPure.h"
 #include "host/run/TbPlanUnits.h"
@@ -252,8 +253,9 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             return Fail(handler, args, "run", started.code, started.detail);
         // #1079: a player-led start never blocks on the carry-XP block, but a member more than 12 levels above the plan
         // map's lowest five-player mobs gets no kill XP from them (Classic.DungeonCarryXpBlock, on by default), so the
-        // reply says it once per such member. Bot-led starts are unchanged.
-        if (leadWord == playerled::LeadWord::Player)
+        // reply says it once per such member. Bot-led starts are unchanged, and with the core's rule off there is nothing
+        // to warn about.
+        if (leadWord == playerled::LeadWord::Player && lfg::CarryXpBlockOn())
             if (Player* sender = SenderPlayer(handler))
                 if (Group* group = sender->GetGroup())
                 {

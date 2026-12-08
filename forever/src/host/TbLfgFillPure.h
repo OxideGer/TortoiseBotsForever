@@ -4,7 +4,8 @@
 // The fill takes free host bots one at a time and groups them with the player who waits, until the party has the
 // composition the core's own finder asks for: 1 tank, 1 healer, 3 damage (DungeonFinding/LFG.h:28-33). The player's
 // declared role takes one of those slots. A five-player fill is an XP run, so a bot more than 12 levels above the mobs
-// is never taken (`CarryXpSpreadOk`, Forever's Classic.DungeonCarryXpBlock). The eligibility list: in the world, a free bot, ungrouped, not in a
+// is never taken (`CarryXpSpreadOk`, Forever's Classic.DungeonCarryXpBlock), unless the player is already past that line
+// and the party has no kill XP to keep (`CarryXpCap`). The eligibility list: in the world, a free bot, ungrouped, not in a
 // battleground or its queue, not teleporting, not on a taxi, not in combat, alive, level 10 or more, or the player's own
 // bot, which keeps its master. `IsFreeBot` is the hold against taking a bot that is already commanded or grouped
 // (BotMgr::BindMaster clears free, TbBotMgr.cpp:493-506).
@@ -262,19 +263,29 @@ inline bool CarryXpSpreadOk(std::uint32_t memberLevel, std::uint32_t mobLevel)
     return mobLevel == 0 || memberLevel <= mobLevel + 12;
 }
 
+// The mob level the fill caps its candidates against, once the waiting player is counted. The cap exists to keep the
+// party's kill XP; a player already past the line gives the party none whatever the bots are, so it asks for no cap and
+// any level may fill. 0 (mobs unknown) stays 0.
+inline std::uint32_t CarryXpCap(std::uint32_t playerLevel, std::uint32_t mobLevel)
+{
+    return CarryXpSpreadOk(playerLevel, mobLevel) ? mobLevel : 0;
+}
+
 // The best candidate for one slot: a bot whose own spec covers the role first, then the smallest level gap to the
 // player, then the lowest index (the caller passes the bots in guid order). A borrowed bot never beats a natural one.
 // `xpMobLevel` is the level of the mobs the run will fight (0 = unknown): a candidate the carry-XP block would refuse
-// (`CarryXpSpreadOk`) is skipped. Every five-player fill today is an XP run; a raid passes 0.
+// (`CarryXpSpreadOk`) is skipped, unless the player is already past the line and the party has no kill XP to keep
+// (`CarryXpCap`). Every five-player fill today is an XP run; a raid passes 0.
 inline Choice PickCandidate(std::vector<CandidateFacts> const& bots, std::uint8_t role, std::uint32_t playerLevel,
     std::uint32_t playerTeam, bool allowBorrow, std::uint32_t xpMobLevel = 0)
 {
     Choice best;
+    std::uint32_t const cap = CarryXpCap(playerLevel, xpMobLevel);
     std::uint32_t bestGap = 0;
     bool bestNatural = false;
     for (std::size_t i = 0; i < bots.size(); ++i)
     {
-        if (!CandidateEligible(bots[i], role, playerTeam, allowBorrow) || !CarryXpSpreadOk(bots[i].level, xpMobLevel))
+        if (!CandidateEligible(bots[i], role, playerTeam, allowBorrow) || !CarryXpSpreadOk(bots[i].level, cap))
             continue;
         bool const natural = (bots[i].naturalRoles & role) != 0;
         std::uint32_t const gap = bots[i].level > playerLevel ? bots[i].level - playerLevel : playerLevel - bots[i].level;
