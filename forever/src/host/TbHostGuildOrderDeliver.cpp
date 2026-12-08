@@ -117,6 +117,13 @@ struct Trip
     // kDeliveryProgressYd closer restarts it, and only a walk that stops
     // closing the gap hands the stock over from where the bot stands.
     uint32_t armedAtMs = 0;
+    // Whole-walk clock: set when the first candidate is armed, never reset by
+    // a reroute or a point change, cleared only with the trip. The no-progress
+    // clock above restarts on progress, so a bot fighting around the same spot
+    // would otherwise walk for the order's whole clock.
+    uint32_t walkStartedAtMs = 0;
+    // Last heartbeat write to the order row while walking.
+    uint32_t lastRowWriteMs = 0;
     // Closest this walk has come to the current candidate (< 0: not measured).
     float bestDistanceYd = -1.0f;
     // Three road deaths changed this walk: the next target must be flown even
@@ -693,6 +700,26 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         }
     }
 
+    // The whole walk is bounded even while every stretch keeps closing the
+    // gap: fights and revives at the same camp restart the no-progress clock
+    // forever. When the cap is spent the stock is mailed from where the bot
+    // stands; instant mail needs no mailbox.
+    if (trip.walkStartedAtMs)
+    {
+        uint32_t const walkedSec = (GameTime::GetGameTimeMS() - trip.walkStartedAtMs) / 1000;
+        if (TortoiseBots::GuildOrders::DeliveryWalkExpired(walkedSec))
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] delivery-walk-timeout bot={} id={} secs={} index={}/{}",
+                bot->GetName(), trip.itemId, walkedSec, trip.index, trip.candidates.size());
+            DropTarget(bot, trip);
+            trip.destination.reset();
+            trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
+            outReason = "cannot: travel";
+            return false;
+        }
+    }
+
     // A point the bot already reached (but still could not hand in: the
     // spawn is gone, behind geometry, or across a zone line) is spent.
     if (trip.index < trip.candidates.size())
@@ -726,6 +753,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
             trip.armedAtMs = GameTime::GetGameTimeMS();
+            if (!trip.walkStartedAtMs)
+                trip.walkStartedAtMs = trip.armedAtMs;
             trip.bestDistanceYd = std::sqrt(
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z).sqDistance2d(botPos));
         }
@@ -806,8 +835,26 @@ bool WalkState(Player* bot, DeliveryWalkState& out)
     out.pointIndex = trip.index;
     out.pointCount = trip.candidates.size();
     out.noProgressSec = trip.armedAtMs ? (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000 : 0;
+    out.walkedSec = trip.walkStartedAtMs ? (GameTime::GetGameTimeMS() - trip.walkStartedAtMs) / 1000 : 0;
     ai::WorldPosition const point(candidate.mapId, candidate.x, candidate.y, candidate.z);
     out.distanceYd = std::sqrt(point.sqDistance2d(ai::WorldPosition(bot)));
+    return true;
+}
+
+bool TakeWalkRowWrite(uint32_t botGuidLow, uint32_t nowMs)
+{
+    if (!botGuidLow)
+        return false;
+    std::lock_guard<std::mutex> lock(TripMutex());
+    auto const it = Trips().find(botGuidLow);
+    if (it == Trips().end() || !it->second)
+        return false;
+    Trip& trip = *it->second;
+    if (!trip.destination || trip.index >= trip.candidates.size())
+        return false;
+    if (!TortoiseBots::GuildOrders::DeliveryRowWriteDue(trip.lastRowWriteMs, nowMs))
+        return false;
+    trip.lastRowWriteMs = nowMs;
     return true;
 }
 

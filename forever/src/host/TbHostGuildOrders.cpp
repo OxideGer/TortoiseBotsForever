@@ -1503,16 +1503,18 @@ private:
 
         // Back from the spirit healer (or hurt to half or less: the core's
         // corpse reclaim revives at exactly 50%) the bot rests and starts no
-        // fight (the AI's own gate), but it does not wait out the sickness in
-        // the camp that killed it: with the plan elsewhere the travel leg
-        // walks or flies it there while it heals.
+        // fight (the AI's own gate), but it does not wait out the sickness
+        // where it died: the travel leg walks it to another plan zone, or to
+        // another spot of this zone (the picker refuses the death grounds), so
+        // the camp that killed it cannot kill it again on the next tick. The
+        // plan is read before the local gather, so an unsafe or absent plan
+        // still falls back to resting in place.
         if (bot->IsAlive() && !bot->IsInCombat() &&
             OrderNeedsRecovery(bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS),
                 bot->GetHealthPct()))
         {
             std::optional<OrderRecord> const row = FindOrder(botGuidLow);
-            if (row && row->farmZoneId &&
-                tbhost::guild_order_farm::BotFarmZoneId(bot) != row->farmZoneId)
+            if (row && row->farmZoneId)
             {
                 std::string travelReason;
                 if (tbhost::guild_order_farm::StepTravel(bot, botGuidLow, itemId, travelReason))
@@ -5961,6 +5963,8 @@ void TickBotOrder(Player* bot)
             bot, botGuidLow, rec.guildId, rec.itemId, travelReason, walkMode);
         if (walking)
         {
+            if (tbhost::guild_order_deliver::TakeWalkRowWrite(botGuidLow, uint32_t(nowMs)))
+                TouchOrderRow(botGuidLow);
             bool const logInfo = recordTick(false, true, "walking");
             if (changed || logInfo)
                 TC_LOG_INFO("tortoisebots", "[W9] deliver-walk id={} bot={} item={} have={} want={} result={} reason={}",
@@ -6320,7 +6324,11 @@ void TickBotOrder(Player* bot)
             // attached (a login) retries instead of judging the bot.
             bool const engineWaiting = !PlayerbotAIStorage::Instance().GetAI(bot) &&
                 LoginSourceWaitActive(botGuidLow, uint32_t(nowMs));
-            switch (DecideSourceFailure(rec.type, dec.remaining, engineWaiting))
+            // A tick taken in combat, dead or in a duel read no source for
+            // reasons that say nothing about the item; retry instead of
+            // ending a working farm order no-source.
+            bool const botBusy = !bot->IsAlive() || bot->IsInCombat() || bot->duel != nullptr;
+            switch (DecideSourceFailure(rec.type, dec.remaining, engineWaiting, botBusy))
             {
                 case SourceFailureAction::Retry:
                     recordTick(false, true, "not-ready");
@@ -6537,6 +6545,10 @@ void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint
         }
     }
     record.farmZoneLeftId = 0;
+    // The paid flag belongs to the ground, not to the arm: a route or spot
+    // change inside the same zone keeps it (a zone that already yielded does
+    // not spend a fresh dry budget), while another zone starts unpaid.
+    bool const zoneChanged = record.farmZoneId != zoneId;
     record.farmZoneId = zoneId;
     record.farmChance = chance;
     record.zoneIndex = zoneIndex;
@@ -6545,8 +6557,40 @@ void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint
     // The clocks belong to the zone that just ended: a fresh zone starts
     // with its own death and no-progress budgets.
     record.deathsInZone = 0;
-    record.farmZoneGathered = false;
+    if (zoneChanged)
+        record.farmZoneGathered = false;
     record.workedSinceNewItemSec = 0;
+    PersistFarmRowLocked(s, record);
+}
+
+void FarmStoreNoteZoneGathered(uint32_t botGuidLow, uint32_t zoneId)
+{
+    if (!botGuidLow || !zoneId)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Working || record.farmZoneId != zoneId || record.farmZoneGathered)
+        return;
+    record.farmZoneGathered = true;
+    PersistFarmRowLocked(s, record);
+}
+
+void TouchOrderRow(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Delivering || record.cancelled)
+        return;
     PersistFarmRowLocked(s, record);
 }
 
@@ -6842,6 +6886,11 @@ void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t 
     tbhost::guild_orders::FarmStoreSetZone(botGuidLow, zoneId, chance, zoneIndex, farmItemId, fromZone, moveReason);
 }
 
+void NoteFarmZoneGathered(uint32_t botGuidLow, uint32_t zoneId)
+{
+    tbhost::guild_orders::FarmStoreNoteZoneGathered(botGuidLow, zoneId);
+}
+
 void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
 {
     tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId);
@@ -6928,12 +6977,16 @@ void GiveUpFarmLeg(Player* bot, uint32_t botGuidLow, uint32_t itemId)
     record.farmChance = 0;
     // The leg has nothing left to try, but the bot may be carrying part of the
     // order: hand that over like a timed-out order instead of ending cant with
-    // the stock in the bags, where the vendor would take it. The order tick
-    // runs the delivery leg for a Delivering row even with work switched off.
+    // the stock in the bags, where the vendor would take it. The delivery walk
+    // keeps the work flag so the host's moving-bot tick gate does not freeze
+    // it mid-walk.
     uint32_t const held = bot ? tbhost::guild_orders::BagItemCount(bot, itemId) : 0;
     record.state = held > 0 ? OrderState::Delivering : OrderState::Cant;
     tbhost::guild_orders::GiveOrder(record);
-    tbhost::guild_orders::SetOrderWorking(botGuidLow, false);
+    // A delivering row keeps the work flag: the host skips the order tick for
+    // a moving bot unless the flag is set, which froze the delivery walk (and
+    // its stall/cap clocks) on the first step. A cant row lets the bot go.
+    tbhost::guild_orders::SetOrderWorking(botGuidLow, record.state == OrderState::Delivering);
     TC_LOG_INFO("tortoisebots", "[W9] farm-giveup bot={} item={} have={} want={} zones={} held={} state={} reason=noprogress",
         bot ? bot->GetName() : "?", record.itemId, record.delivered, record.amount, record.searchZoneMoves, held,
         held > 0 ? "delivering" : "cant");
@@ -7082,6 +7135,10 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         }
         if (!tbhost::guild_orders::GiveOrder(rec))
             return Fail(handler, words, "guildorder", "store-write-failed", bot->GetName());
+        // A working row only ticks for a bot the store calls working (the
+        // host's order gate and the moving-bot check both read it); without
+        // this arm a GM-made order sat in the row and nothing ever ran it.
+        tbhost::guild_orders::SetOrderWorking(rec.botGuidLow, true);
 
         TC_LOG_INFO("tortoisebots", "[W9] order id={} bot={} item={} have=0 want={} type={}",
             itemId, bot->GetName(), itemId, amount, GuildOrders::TypeToken(orderType));

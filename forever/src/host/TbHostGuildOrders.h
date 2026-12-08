@@ -25,6 +25,12 @@ std::optional<TortoiseBots::GuildOrders::OrderRecord> FindOrder(uint32_t botGuid
 // Records a farm zone the death rule moved the leg out of (memory only).
 // False when the remembered history is full.
 bool FarmStoreNoteDeathZone(uint32_t botGuidLow, uint32_t farmItemId, uint32_t zoneId);
+// The zone's first gain: mark the row paid. Writes only on the first gain.
+void FarmStoreNoteZoneGathered(uint32_t botGuidLow, uint32_t zoneId);
+// Bump the row's updated_at without rewriting the rest of it: the delivery
+// walk changes no field for minutes, and the order window must still see a
+// live row. No-op unless the row is still delivering.
+void TouchOrderRow(uint32_t botGuidLow);
 // A give was refused before it created a row: drop the bot's stale terminal
 // row (last round's cant/done) so the addon does not show it against the
 // refusal. Never drops a refund stub, a stocked keep watch or a live row.

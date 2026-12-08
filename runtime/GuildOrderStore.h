@@ -143,6 +143,12 @@ bool SubOrderCandidateUsable(Player* bot, uint32_t itemId, bool& canMake, bool& 
 void SetFarmZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint32_t zoneIndex,
     uint32_t farmItemId, uint32_t fromZone, OrderReason moveReason = OrderReason::None);
 
+// The farm zone just yielded the order item: remember it on the row, so the
+// dry-zone clock and a restart see the zone as paid instead of re-spending a
+// fresh budget in ground that already produced. Only the first gain in a zone
+// writes; a zone change starts the row's flag at false again.
+void NoteFarmZoneGathered(uint32_t botGuidLow, uint32_t zoneId);
+
 // Change state and reason (the next Update reports it to the giver).
 void SetState(uint32_t botGuidLow, OrderState state, OrderReason reason);
 

@@ -154,6 +154,28 @@ inline bool DeliveryWalkStalled(uint32_t secondsWithoutProgress)
     return secondsWithoutProgress >= kDeliveryWalkStallSeconds;
 }
 
+// The no-progress clock restarts on every stretch that closes the gap, so a
+// bot that keeps fighting or reviving around one point never reaches the
+// stall bound. The whole walk is bounded too: a delivery that has taken this
+// long has failed whatever the per-point clock says, and the stock is mailed
+// from where the bot stands (instant mail needs no mailbox).
+inline constexpr uint32_t kDeliveryWalkCapSeconds = 15 * 60;
+
+inline bool DeliveryWalkExpired(uint32_t walkedSeconds)
+{
+    return walkedSeconds >= kDeliveryWalkCapSeconds;
+}
+
+// While the walk runs, the row is touched at this interval: the trip itself
+// keeps no per-tick row write, so the order row would otherwise look dead to
+// the order window and a restart for the whole walk.
+inline constexpr uint32_t kDeliveryRowWriteSeconds = 60;
+
+inline bool DeliveryRowWriteDue(uint32_t lastWriteMs, uint32_t nowMs)
+{
+    return !lastWriteMs || nowMs - lastWriteMs >= kDeliveryRowWriteSeconds * 1000;
+}
+
 // A delivery walk that keeps dying on the road is the farm approach rule on
 // the delivery leg: three deaths since the walk last changed are a verdict on
 // the way it travels, not on the mailbox. The first verdict forces a flight

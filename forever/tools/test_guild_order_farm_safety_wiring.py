@@ -149,6 +149,12 @@ class FarmSpotWiring(unittest.TestCase):
         # bot into Wetlands, Hillsbrad and the Plaguelands. The zone's own
         # ground level grades it, and unsafe zones never enter the plan.
         self.assertIn("accum.groundLevel = std::max<uint32_t>(accum.groundLevel, uint32_t(slice.zoneLevel));", FARM)
+        # The planner prices a zone at the level its route gate uses (the zone
+        # row), not at a sub-area that reports lower and let the plan name a
+        # zone the walk then refused at its edge.
+        level = FARM[FARM.index("if (!sTravelMgr.TryGetValidatedAreaLevel(zoneId, level) || level <= 0)"):]
+        self.assertLess(level.index("TryGetValidatedAreaLevel(zoneId, level)"),
+                        level.index("TryGetValidatedAreaLevel(uint32_t(point.GetAreaFlag()), level)"))
         self.assertIn("int32_t const groundLevel = int32_t(accum.groundLevel > 0 ? accum.groundLevel : accum.level);", FARM)
         self.assertIn("zone.safe = FarmZoneSafe(groundLevel, botLevel);", FARM)
         self.assertIn("for (FarmZone const& zone : plan.zones)\n        if (zone.safe)", FARM)
@@ -240,6 +246,15 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("record.farmZoneGathered = fields[StoreColumns::ColFarmZoneGathered].GetUInt32() != 0;", ORDERS)
         self.assertIn("record.farmZoneGathered ? 1u : 0u", ORDERS)
         self.assertIn("got.farmZoneGathered == want.farmZoneGathered", ORDERS)
+        # The flag is about the ground: a same-zone rearm (route or spot move)
+        # keeps it, and only a real zone change spends it again. A gain in the
+        # zone writes it at once, so a restart keeps the paid zone.
+        setzone = ORDERS[ORDERS.index("void FarmStoreSetZone("):]
+        setzone = setzone[:setzone.index("\n}\n")]
+        self.assertIn("bool const zoneChanged = record.farmZoneId != zoneId;", setzone)
+        self.assertIn("if (zoneChanged)\n        record.farmZoneGathered = false;", setzone)
+        self.assertIn("void FarmStoreNoteZoneGathered(uint32_t botGuidLow, uint32_t zoneId)", ORDERS)
+        self.assertIn("NoteFarmZoneGathered(botGuidLow, zoneId);", FARM)
         self.assertIn("bool const farmGained = farmOrder && inBagsAfter > inBagsBefore;", ORDERS)
         self.assertIn("bool const gainedInZone = farmGained && !mailGained && !bankGained &&", ORDERS)
         self.assertIn("bool const stepOk = ok || farmGained;", ORDERS)

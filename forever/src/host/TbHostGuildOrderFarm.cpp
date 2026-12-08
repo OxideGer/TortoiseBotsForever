@@ -981,8 +981,13 @@ void BuildGuildOrderSourceIndex()
             else
             {
                 int32_t level = 0;
-                if (!sTravelMgr.TryGetValidatedAreaLevel(uint32_t(point.GetAreaFlag()), level) || level <= 0)
-                    if (!sTravelMgr.TryGetValidatedAreaLevel(zoneId, level))
+                // The zone row first, the spawn's sub-area second: the travel
+                // route is gated on the area level of the zones it crosses, so
+                // a sub-area that reports a lower level than its parent let the
+                // planner call a zone safe that the walk then refused (and the
+                // order moved zone after zone at its edge).
+                if (!sTravelMgr.TryGetValidatedAreaLevel(zoneId, level) || level <= 0)
+                    if (!sTravelMgr.TryGetValidatedAreaLevel(uint32_t(point.GetAreaFlag()), level))
                         level = 0;
                 slice->zoneLevel = level;
                 zoneLevels[zoneId] = level;
@@ -1886,20 +1891,25 @@ void ClearSpot(Trip& trip)
 }
 
 // The worked clock starts on arrival, not on zone selection: the trip there
-// is not farming time.
-void StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
+// is not farming time. Returns true when the zone clock just restarted on a
+// new gain, so the row can remember the zone paid even when this tick's farm
+// step did not see the bag delta.
+bool StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
 {
     if (!trip.zoneSinceMs)
     {
         trip.zoneSinceMs = nowMs;
         trip.lastCount = bagCount;
+        return false;
     }
-    else if (bagCount > trip.lastCount)
+    if (bagCount > trip.lastCount)
     {
         trip.lastCount = bagCount;
         trip.zoneSinceMs = nowMs;
         trip.gainedInZone = true;
+        return true;
     }
+    return false;
 }
 
 void NoteTripPlanMissing(uint32_t botGuidLow, uint32_t nowMs)
@@ -2231,7 +2241,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
     {
         if (inZone)
         {
-            StartZoneClockOnArrival(trip, nowMs, bagCount);
+            if (StartZoneClockOnArrival(trip, nowMs, bagCount))
+                TortoiseBots::GuildOrders::NoteFarmZoneGathered(botGuidLow, zoneId);
             // The alternate approach worked: stop forcing the flight and
             // stop reporting the move that got the bot here.
             ClearApproachReroute(botGuidLow);

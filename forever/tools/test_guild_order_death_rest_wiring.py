@@ -67,7 +67,11 @@ class OrderDeathRestWiring(unittest.TestCase):
         body = orders[start:orders.index("// No node in reach: walk to the planned farm zone", start)]
         gate = body.index("SPELL_ID_PASSIVE_RESURRECTION_SICKNESS")
         self.assertLess(gate, body.index("tbhost::guild_order_farm::StepTravel("))
-        self.assertLess(body.index("BotFarmZoneId(bot) != row->farmZoneId"),
+        # The walk runs in the planned zone too: standing on the corpse camp
+        # let the same mobs kill the bot after every revive.
+        self.assertIn("if (row && row->farmZoneId)", body)
+        self.assertNotIn("BotFarmZoneId(bot) != row->farmZoneId", body)
+        self.assertLess(body.index("if (row && row->farmZoneId)"),
                         body.index("tbhost::guild_order_farm::StepTravel("))
         self.assertIn('outReason = "recovering"', body)
         self.assertIn("tbhost::guild_order_farm::ClearTrip(bot);", body)

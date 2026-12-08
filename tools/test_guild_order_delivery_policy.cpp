@@ -245,6 +245,17 @@ int main()
         CHECK(DeliveryWalkProgressed(best, 478.0f));
     }
 
+    // The whole walk is bounded even while each stretch keeps closing the gap,
+    // and the row heartbeat runs once a minute.
+    CHECK(!DeliveryWalkExpired(0));
+    CHECK(!DeliveryWalkExpired(kDeliveryWalkCapSeconds - 1));
+    CHECK(DeliveryWalkExpired(kDeliveryWalkCapSeconds));
+    CHECK(kDeliveryWalkCapSeconds > kDeliveryWalkStallSeconds);
+    CHECK(DeliveryRowWriteDue(0, 1000));
+    CHECK(!DeliveryRowWriteDue(1000, 1000 + kDeliveryRowWriteSeconds * 1000 - 1));
+    CHECK(DeliveryRowWriteDue(1000, 1000 + kDeliveryRowWriteSeconds * 1000));
+    CHECK(DeliveryRowWriteDue(1000, 1000 + kDeliveryRowWriteSeconds * 1000 + 5));
+
     // Three road deaths change the delivery walk to a flight; three more after
     // that stop the walk and hand the stock over from where the bot stands.
     CHECK(kDeliveryDeathRerouteDeaths == 3);

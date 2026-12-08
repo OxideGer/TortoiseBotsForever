@@ -269,6 +269,32 @@ class TestDeliveryTravelWiring(unittest.TestCase):
         self.assertIn('outReason = "cannot: travel";', stall)
         self.assertIn("DropTarget(bot, trip);", stall)
 
+    def test_a_walk_that_keeps_progressing_still_has_a_cap(self):
+        # Fights and revives around one point restart the no-progress clock,
+        # so a live delivery could walk for the order's whole clock. The
+        # whole walk is capped and the row is kept live while it runs.
+        policy = read(DELIVERY_POLICY)
+        self.assertIn("inline constexpr uint32_t kDeliveryWalkCapSeconds = 15 * 60;", policy)
+        self.assertIn("DeliveryWalkExpired(uint32_t walkedSeconds)", policy)
+        self.assertIn("inline constexpr uint32_t kDeliveryRowWriteSeconds = 60;", policy)
+        self.assertIn("DeliveryRowWriteDue(uint32_t lastWriteMs, uint32_t nowMs)", policy)
+        leg = read(DELIVER)
+        self.assertIn("(GameTime::GetGameTimeMS() - trip.walkStartedAtMs) / 1000", leg)
+        self.assertIn("DeliveryWalkExpired(walkedSec)", leg)
+        self.assertIn("if (!trip.walkStartedAtMs)", leg)
+        self.assertIn("out.walkedSec =", leg)
+        self.assertIn("bool TakeWalkRowWrite(uint32_t botGuidLow, uint32_t nowMs)", leg)
+        cap = leg[leg.index("DeliveryWalkExpired(walkedSec)"):]
+        cap = cap[:cap.index("// A point the bot already reached")]
+        self.assertIn("DropTarget(bot, trip);", cap)
+        self.assertIn('outReason = "cannot: travel";', cap)
+        orders = read(ORDERS)
+        self.assertIn("TakeWalkRowWrite(botGuidLow, uint32_t(nowMs))", orders)
+        self.assertIn("TouchOrderRow(botGuidLow);", orders)
+        # A delivering row keeps the work flag, or the host's moving-bot gate
+        # skips the tick and the walk (with both clocks) freezes.
+        self.assertIn("SetOrderWorking(botGuidLow, record.state == OrderState::Delivering);", orders)
+
     def test_delivery_prefers_its_own_zone_and_plans_the_endpoint(self):
         leg = read(DELIVER)
         # A straight line to a mailbox in the next zone crosses a mountain:

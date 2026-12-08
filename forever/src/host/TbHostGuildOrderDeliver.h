@@ -75,6 +75,9 @@ struct DeliveryWalkState
     bool banker = false;
     uint32_t itemId = 0;
     uint32_t noProgressSec = 0;
+    // Total time since this delivery walk first armed a candidate. Bounded by
+    // kDeliveryWalkCapSeconds; the walk hands the stock over when it runs out.
+    uint32_t walkedSec = 0;
     float distanceYd = -1.0f;
     size_t pointIndex = 0;
     size_t pointCount = 0;
@@ -83,6 +86,11 @@ struct DeliveryWalkState
 // The live delivery walk of this bot, read from the leg's own trip state.
 // Cheap: one map lookup and one distance. False when the bot is not on a walk.
 bool WalkState(Player* bot, DeliveryWalkState& out);
+
+// True when the walking row is due a heartbeat write (at most once per
+// kDeliveryRowWriteSeconds). The tick then touches the row's updated_at; the
+// walk itself changes no field, and a many-minute walk must still read live.
+bool TakeWalkRowWrite(uint32_t botGuidLow, uint32_t nowMs);
 
 // The leg ended (order stopped, delivered, cancelled, or another leg owns the
 // bot): drop the travel target and the per-bot trip state.
