@@ -12426,6 +12426,41 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         CHECK(revive < 0 || named <= revive);
         CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
     }
+    // A teleport the host refused leaves the body where it lay (the facts never change): the party's `revive party` stays off it
+    // while a try is left, so the refusal never falls through to a release that revives it on the spot; once the tries are spent
+    // the old revive goes out (an explicit fallback).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int firstRevive = -1;
+        for (int i = 0; i < 400 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            if (order == "revive party")
+            {
+                if (firstRevive < 0)
+                    firstRevive = i;
+                CHECK(r.ghostRescueTries["Cy"] >= kStrandTries);
+            }
+        }
+        CHECK(r.ghostRescueTries["Cy"] == kStrandTries);
+        CHECK(firstRevive != 0);
+    }
+    // A member slot the run could not read may be a real player: no teleport is taken on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.unreadMemberSlots = 1;
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
     // The same body beside the lead bot (30 yd): the run's own revive stays (nothing is raised by teleport).
     {
         Run r = Start(&plan, 3);
