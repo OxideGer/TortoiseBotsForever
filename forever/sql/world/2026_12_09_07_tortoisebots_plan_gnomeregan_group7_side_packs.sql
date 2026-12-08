@@ -20,8 +20,10 @@
 -- -644.95 528.1) alive 20-25 yd east of where the hunter stood: a start artifact, a full run clears it.
 --
 -- The rows: two 8192 stand pulls from the seq 28 approach point, inserted right after seq 28 and before the Mobile Alert System 7849 rows
--- (the wall's move/pull, rest, group 7 stand, group 7 pull order is untouched). Seq 29 pulls the east pack from its centre (-675.001
--- 540.525 -285.841, radius 8 holds its two members at 2.7-2.8 yd and no other spawn); seq 30 is the same stand point again; seq 31 pulls
+-- (the wall's move/pull, rest, group 7 stand, group 7 pull order is untouched). Seq 29 pulls the east pack at the pack's centre (-675.001
+-- 540.525 -285.841, radius 8 holds its two members at 2.7-2.8 yd and no other spawn), held from the seq 28 point. Seq 30 is a back-off stand
+-- 5 yd along the approach line from the seq 28 point toward the south pack's centre (-692.214 529.428 -279.289): the pack stands 25.4 /
+-- 29.5 yd (3D) from it, inside a tank's 27-30 yd shot and outside ~20 yd aggro, and no other spawn is within 20 yd 3D. Seq 31 pulls
 -- the south pack from its centre (-704.343 548.204 -295.109, radius 8). The old leg 3 rows from seq 29 on (and their unit rows) move to
 -- seq + 3, unchanged otherwise; #1099's rows 45/46/47 are now 48/49/50. Leg 3 grows from 48 to 51 rows, the plan from 176 to 179 steps;
 -- #1099's three seq-45+ rows stay the same in meaning (pull group 13 from the ramp foot, its balcony 6212 only).
@@ -35,7 +37,7 @@ DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND
 DELETE FROM `ai_dungeon_step` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 29;
 INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES
 ('gnomeregan', 3, 29, 'pull', 0, -675.001, 540.525, -285.841, 8.000, 0, 0, 8192, 0, '6234,6212', 'pack below the group 7 approach, east (TBF #1133); stand pull'),
-('gnomeregan', 3, 30, 'move', 0, -690.000, 526.000, -276.400, 0, 0, 0, 0, 0, '', 'south pack approach (back-off stand: the party waits here, the pack walks up to it; TBF #1133)'),
+('gnomeregan', 3, 30, 'move', 0, -692.214, 529.428, -279.289, 0, 0, 0, 0, 0, '', 'south pack approach (back-off stand 5 yd along the line from seq 28, TBF #1133: the party waits here, the pack walks up to it)'),
 ('gnomeregan', 3, 31, 'pull', 0, -704.343, 548.204, -295.109, 8.000, 0, 0, 8192, 0, '6234,6212', 'pack below pull group 7''s stand, south (TBF #1133); stand pull'),
 ('gnomeregan', 3, 32, 'move', 0, -828.690, 489.572, -303.937, 0, 0, 0, 0, 0, '', 'Mobile Alert System 7849 approach (its own waypoint 5, 98.3 yd from the wall)'),
 ('gnomeregan', 3, 33, 'pull', 0, -828.690, 489.572, -303.937, 70.000, 0, 0, 8192, 0, '7849', 'Mobile Alert System 7849 (pulled alone before the wall: 10.7 yd from pull group 8)'),

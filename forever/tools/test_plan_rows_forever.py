@@ -4690,12 +4690,14 @@ def gn_g7_side_hits(rows, units):
 
 
 def test_gnomeregan_group7_side_packs_1133():
-    """TBF #1133: the two packs beside pull group 7's stand are pulled, from the group-7 approach point, before the wall. The rule:
+    """TBF #1133: the two packs beside pull group 7's stand are pulled from the group-7 approach point before the wall. The rule:
     at the `pull group 7;` row every spawn alive and not owned by it stands 41 yd or more from its stand (the hunter backed off to
     43 yd; 20030128 stands 40.0). Before the migration the rule finds exactly the four guid/distance hits of the live runs; after it
-    the nearest spawn left is 6232 20030254 at 42.7 yd. Seq 29 and 31 are 8192 stand pulls whose stand is the seq 28 point and own
-    their two spawns each; every old leg 3 row from seq 29 on moves to seq + 3 unchanged; the plan grows by three rows; the
-    migration is idempotent, writes leg 3 seq 29 and up only, and plan_clearance finds no error naming seq 28-34 on the final plan."""
+    the nearest spawn left is 6232 20030254 at 42.7 yd. Seq 29 and 31 are 8192 stand pulls: seq 29 is held from the seq 28 point,
+    seq 31 from a back-off stand 5 yd along the line from that point toward the south pack's centre (round 2: the pack 25.4/29.5 yd
+    away, inside a tank's 27-30 yd shot, outside ~20 yd aggro, and no spawn at all within 20 yd 3D); each owns its two spawns.
+    Every old leg 3 row from seq 29 on moves to seq + 3 unchanged; the plan grows by three rows; the migration is idempotent, writes
+    leg 3 seq 29 and up only, and plan_clearance finds no error naming seq 28-34 on the final plan."""
     problems = []
     before_rows, before_units = gn_final_plan(skip=(os.path.basename(GN_G7_FIX),))
     q, stand, hits = gn_g7_side_hits(before_rows, before_units)
@@ -4715,17 +4717,22 @@ def test_gnomeregan_group7_side_packs_1133():
         problems.append(f'{q[0]} seq {q[1]}: living {entry} {guid} at {d:.1f} yd from the stand (want {GN_G7_SIDE_YD:g} or more)')
     if hits:
         problems.append('the fix left %d spawn(s) inside %g yd of the group 7 stand' % (len(hits), GN_G7_SIDE_YD))
-    # the two new rows: 8192 pulls held from the seq 28 point, each owning its own two spawns
-    for seq in (29, 31):
+    # the two new rows: 8192 pulls, each owning its own two spawns; seq 29 is held from the seq 28 point and seq 31 from the back-off
+    # stand 5 yd along the approach line toward the south pack's centre (round 2: inside a tank's 27-30 yd shot, outside ~20 yd aggro)
+    g7_point = (-690.000, 526.000, -276.400)
+    s_centre = (-704.343, 548.204, -295.109)
+    away = [b - a for a, b in zip(g7_point, s_centre)]
+    length = math.dist(g7_point, s_centre)
+    south_stand = tuple(round(g7_point[i] + 5.0 * away[i] / length, 3) for i in (0, 1, 2))
+    for seq, want in ((29, g7_point), (31, south_stand)):
         row = after_rows.get((3, seq))
         if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG:
             problems.append(f'leg 3 seq {seq} is not a {GN_STAND_FLAG} stand pull')
         pre = after_rows.get((3, seq - 1))
-        if pre is None or pre['kind'] != 'move' or max(abs(float(pre[c]) - v) for c, v in
-                                                       zip('xyz', (-690.000, 526.000, -276.400))) > 0.001:
-            problems.append(f'leg 3 seq {seq} has no move row right before it at -690.000 526.000 -276.400')
-    spawns, _paths = P.read_spawns(90)
-    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+        if pre is None or pre['kind'] != 'move' or max(abs(float(pre[c]) - v) for c, v in zip('xyz', want)) > 0.001:
+            problems.append(f'leg 3 seq {seq} has no move row right before it at {" ".join("%.3f" % v for v in want)}')
+    all_spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in all_spawns if s['guid'] < 25000000 and not s['path']]
     owners = gn_owners(after_rows, after_units, spawns)
     own29 = {g for g, o in owners.items() if o == (3, 29)}
     own31 = {g for g, o in owners.items() if o == (3, 31)}
@@ -4739,6 +4746,16 @@ def test_gnomeregan_group7_side_packs_1133():
                   if owners.get(s['guid']) != q and not (owners.get(s['guid']) is not None and owners[s['guid']] < q))
     if not live or live[0][1] != 20030254 or abs(live[0][0] - 42.7) > 0.05:
         problems.append(f'the nearest living spawn left of the group 7 stand is not 6232 20030254 at 42.7 yd: {live[:3]}')
+    # round 2 of the review: the back-off stand is 5 yd from the seq 28 point on the line to the south pack's centre, the pack is
+    # 25-30 yd (3D) from it (inside a tank's shot, outside ~20 yd aggro), and no spawn at all is within 20 yd 3D of it
+    south = {20030335, 20033459}
+    south_d = {s['guid']: math.dist(south_stand, (s['x'], s['y'], s['z'])) for s in all_spawns if s['guid'] in south}
+    if set(south_d) != south or not all(24.5 <= d <= 30.0 for d in south_d.values()):
+        problems.append(f'the south pack does not stand 25-30 yd from the seq 30 stand: {south_d}')
+    near = sorted((round(math.dist(south_stand, (s['x'], s['y'], s['z'])), 1), s['guid']) for s in all_spawns
+                  if s['guid'] < 25000000 and math.dist(south_stand, (s['x'], s['y'], s['z'])) < 20.0)
+    if near:
+        problems.append(f'spawn(s) within 20 yd 3D of the seq 30 back-off stand: {near}')
     # the renumbering: every old leg 3 row from seq 29 on is the new row at seq + 3, byte for byte apart from the seq
     without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
     for (leg, seq) in sorted(before_rows):
