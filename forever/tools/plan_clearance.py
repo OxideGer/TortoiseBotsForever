@@ -187,6 +187,17 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
         if best[1] not in per_row[key]:
             per_row[key].append(best[1])
         owner.setdefault(best[1], key)
+    by_guid = {s['guid']: s for s in spawns}
+    by_path = collections.defaultdict(list)
+    for s in spawns:
+        if s['path']:
+            by_path[s['path']].append(s)
+    for key in sorted(per_row):
+        for pid in {by_guid[g]['path'] for g in per_row[key] if g in by_guid and by_guid[g]['path']}:
+            for s in by_path.get(pid, ()):
+                if s['guid'] not in owner:
+                    owner[s['guid']] = key
+                    per_row[key].append(s['guid'])
     return owner, per_row
 
 
@@ -366,9 +377,9 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                         warnings.append(f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
                                         f"and may join the fight (want {join_warn_yd:g} or more)")
                 # a living patrol lane near the pull's own units: its patroller joins the fight (the walk and stand rules measure from
-                # the party). Only the lane of a patroller this row pulls LAST is exempt: another living patroller on it still counts.
+                # the party). Any lane of a patroller this row owns is exempt here; it stays alive for later rows until its last patroller dies.
                 for pid, lsegs in lane_segs.items():
-                    if (pid in own_lanes and lane_end.get(pid) == q) or not alive(lane_end.get(pid), q):
+                    if pid in own_lanes or not alive(lane_end.get(pid), q):
                         continue
                     d = min((_seg_point_z(p, c, e, dz) for p in base for c, e in lsegs), default=1e9)
                     jkey = (q[0], q[1], 'join', pid)
