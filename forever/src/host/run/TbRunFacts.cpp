@@ -402,6 +402,8 @@ fx::Config ReadConfig()
     c.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     c.standClearance = sPlayerbotAIConfig.dungeonRunStandClearance;
     c.standDiscipline = sPlayerbotAIConfig.dungeonRunStandDiscipline;
+    c.standPullLosPause = sPlayerbotAIConfig.dungeonRunStandPullLosPause;
+    c.standPullLeash = sPlayerbotAIConfig.dungeonRunStandPullLeash;
     c.walkBackRescue = sPlayerbotAIConfig.dungeonRunWalkBackRescue;
     c.aggroEstimate = sPlayerbotAIConfig.dungeonRunAggroEstimate;
     c.aggroCeiling = sPlayerbotAIConfig.dungeonRunAggroCeiling;
@@ -837,6 +839,7 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
         m.inCombat = e.inCombat;
+        m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
         m.healthPct = e.healthPct;
         m.x = bot->GetPositionX();
         m.y = bot->GetPositionY();
@@ -1320,6 +1323,9 @@ void ReadGuard(Ctx& c, Facts& f)
     {
         // The pull in flight: the lead's own pull is still reaching its target (the target has not come for it).
         PullStrategy* pull = PullStrategy::Get(leadAi);
+        // #1016: the pull strategy itself still running (a stand pull's tank walk back waits for its end).
+        c.lo.pullRead = true;
+        c.lo.pullActive = pull && (pull->HasPullStarted() || pull->IsCommandActive());
         Unit* target = pull && pull->IsCommandActive() && pull->HasTarget() && pull->GetReturnStartTime() == 0 ? pull->GetTarget() : nullptr;
         if (target)
         {
@@ -2595,7 +2601,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         // ... and, with a shot, what the gate judges each listed unit by (fx::FillStandPullUnits): the lead bot sees it
         // (the core's IsWithinLOSInMap, as the hop read and the healer-sight read ask it) and it walks a patrol (the
         // same WAYPOINT reads as ObserveCreature). Map thread, no database query.
-        fx::FillStandPullUnits(f, [&c](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
+        // #1016: the stand's own sight to the unit (a stand-pull PULL row: the plan's move row before it), asked from the stand's point at
+        // eye height, not from where the tank stands: the line `stand <point> has no line of sight to <unit>` is about that point.
+        ai::PlanStep const* const sightStand = DungeonRun::StandPullRowStand(rec.run);
+        fx::FillStandPullUnits(f, [&c, sightStand](std::uint64_t handle, bool wantLos, fx::StandPullUnitObs& o)
         {
             ObjectGuid guid;
             if (!handle || !c.state || !c.state->handles.Resolve(handle, guid))
@@ -2613,6 +2622,13 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             {
                 ++c.R().losQueries;
                 o.los = IsWithinLOSInMapCompat(c.lead, creature);
+                if (sightStand && c.lead->GetMap())
+                {
+                    ++c.R().losQueries;
+                    o.losStandRead = true;
+                    o.losStand = IsInLineOfSightCompat(c.lead->GetMap(), sightStand->x, sightStand->y, sightStand->z + 2.0f,
+                        creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ() + 2.0f);
+                }
             }
         });
         // ... and, on a stand-pull PULL row with a shot out of combat (fx::StandPatrolsWanted), the other patrols the gate's

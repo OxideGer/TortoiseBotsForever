@@ -1291,6 +1291,28 @@ void DirectChecks(ai::DungeonPlan const* plan, std::vector<std::string>& failure
 // #942: Facts::leadShotYd. The glue reads PullStrategy::GetRangedOpeningRange (a bow tank: Shoot Bow's 35 yd less the
 // contact distance; no ranged weapon, skill, spell or ammo: 0) and keeps it on an authored stand-pull step only
 // (AuthoredStandStep, the same rule the glue calls); every other row reads 0. A stand request reads as none found.
+// #1016: the lead's pull strategy state reaches Facts with the guard read (and only then).
+void LeadPullChecks(std::vector<std::string>& failures)
+{
+    fx::LeadObs lo;
+    lo.guardRead = true;
+    lo.pullRead = true;
+    lo.pullActive = true;
+    Facts f;
+    fx::ReadLeadFacts(f, lo);
+    bool ok = f.leadPullRead && f.leadPullActive;
+    lo.pullActive = false;
+    Facts g;
+    fx::ReadLeadFacts(g, lo);
+    ok = ok && g.leadPullRead && !g.leadPullActive;
+    fx::LeadObs quiet; // no guard read: the pull strategy was not asked
+    Facts h;
+    fx::ReadLeadFacts(h, quiet);
+    ok = ok && !h.leadPullRead && !h.leadPullActive;
+    if (!ok)
+        failures.push_back("#1016: the lead's pull strategy state must reach Facts::leadPullRead / leadPullActive with the guard read");
+}
+
 void StandShotChecks(std::vector<std::string>& failures)
 {
     std::size_t const before = failures.size();
@@ -1366,6 +1388,8 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         o.read = true;
         o.ownWaypoint = it->second.patrols;
         o.los = wantLos && it->second.los;
+        o.losStandRead = wantLos; // #1016: the stand's own sight, asked with the tank's
+        o.losStand = wantLos && it->second.los;
     };
     auto facts = [&](float leadX, float leadY, float leadZ, std::uint32_t entry, float dist, float unitZ, bool fill)
     {
@@ -1420,14 +1444,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
     {
         Run r = Start(&pullPlan, 1);
         Facts f = pullFacts(60.0f, true);
-        bool const filled = f.units.front().patrols && !f.units.front().losLead; // out of shot: no sight asked
+        bool const filled = f.units.front().patrols && !f.units.front().losLead && !f.units.front().losStandKnown; // out of shot: no sight asked (#1016: the stand's not known either)
         std::string const wait = Tick(r, f, kTickMs);
         bool const held = wait.empty() && r.state == State::Running && r.step == 1 &&
             r.note.find("waiting at the stand for 14750") != std::string::npos;
         std::string const waitNote = r.note;
         Facts in = pullFacts(27.0f, true);
         std::string const shot = Tick(r, in, kTickMs);
-        if (!filled || !held || shot != "pullback 9" || !in.units.front().losLead)
+        if (!filled || !held || shot != "pullback 9" || !in.units.front().losLead || !in.units.front().losStandKnown || !in.units.front().losStand)
             failures.push_back("#942 r2: a patroller must hold the stand-pull row out of shot and fire in shot with sight; got '" +
                 wait + "' (" + waitNote + ") then '" + shot + "' (" + r.note + ")");
         Run old = Start(&pullPlan, 1);
@@ -1435,6 +1459,25 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         Tick(old, o, kTickMs);
         if (old.note.find("not waiting for units that walk no patrol") == std::string::npos)
             failures.push_back("#942 r2: the unfilled read must judge the patroller static (the b96b006d8 symptom): " + old.note);
+    }
+    // 1b. #1016: the read's nearest unit left (the away-patrol re-pull's unit) gets the stand's sight too, by its distance from the lead bot.
+    world = {{9, Seen{true, false}}, {77, Seen{false, false}}};
+    {
+        Facts f = pullFacts(60.0f, false);
+        f.packNearestLeft.guid = 77;
+        f.packNearestLeft.entry = 14750;
+        f.packNearestLeft.x = f.leadX + 15.0f;
+        f.packNearestLeft.y = f.leadY;
+        f.packNearestLeft.z = f.leadZ;
+        fx::FillStandPullUnits(f, read);
+        Facts far = pullFacts(60.0f, false);
+        far.packNearestLeft.guid = 77;
+        far.packNearestLeft.x = far.leadX + 60.0f;
+        far.packNearestLeft.y = far.leadY;
+        far.packNearestLeft.z = far.leadZ;
+        fx::FillStandPullUnits(far, read);
+        if (!f.packNearestLeft.losStandKnown || f.packNearestLeft.losStand || f.packNearestLeft.losLead || far.packNearestLeft.losStandKnown)
+            failures.push_back("#1016: the nearest unit left must be asked for the stand's sight within the shot only (and no tank sight)");
     }
     // 2. A static unit in shot with sight: fires at once (the unfilled read names it static first).
     world = {{9, Seen{false, true}}};
@@ -1883,6 +1926,7 @@ int main(int argc, char** argv)
     {
         std::vector<std::string> bad;
         DirectChecks(plan, bad);
+        LeadPullChecks(bad);
         StandShotChecks(bad);
         StandPullFillChecks(bad);
         for (std::string const& b : bad)

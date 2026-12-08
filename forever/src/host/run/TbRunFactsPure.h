@@ -103,6 +103,8 @@ struct Config
     bool pullStand = false;
     bool standClearance = false;
     bool standDiscipline = false;
+    bool standPullLosPause = false;
+    bool standPullLeash = true;
     bool walkBackRescue = true;
     bool stallGuards = false;
     bool aggroEstimate = false;
@@ -168,6 +170,8 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.pullStand = c.pullStand;
     f.standClearance = c.standClearance;
     f.standDiscipline = c.standDiscipline;
+    f.standPullLosPause = c.standPullLosPause;
+    f.standPullLeash = c.standPullLeash;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
@@ -1105,6 +1109,8 @@ struct LeadObs
     UnitFact attacker;              // the nearest such mob
     bool reaching = false;          // the lead's own pull is still reaching its target
     std::uint32_t reachAggro = 0;
+    bool pullRead = false;          // the lead's pull strategy was asked (#1016)
+    bool pullActive = false;        // PullStrategy::HasPullStarted() || IsCommandActive()
 };
 
 inline void ReadLeadFacts(Facts& f, LeadObs const& l)
@@ -1141,6 +1147,8 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
             f.leadAttacker = l.attacker;
         f.leadReaching = l.reaching;
         f.reachAggro = l.reachAggro;
+        f.leadPullRead = l.pullRead;
+        f.leadPullActive = l.pullActive;
     }
 }
 
@@ -1174,6 +1182,8 @@ struct StandPullUnitObs
 {
     bool read = false;
     bool los = false;
+    bool losStandRead = false; // the sight from the stand's point was asked (a stand-pull row's unit within the shot)
+    bool losStand = false;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
 };
@@ -1193,27 +1203,43 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
     if (f.leadShotYd <= DungeonRun::kShotMarginYd || f.anyInCombat || !read)
         return asked;
     std::vector<std::pair<std::uint64_t, StandPullUnitObs>> seen; // this tick's answers by handle
+    // #1016: the read's nearest unit left (Facts::packNearestLeft, the stand pull's away-patrol re-pull) is asked for its sight from the stand too,
+    // by its distance from the lead bot (the policy sets distLead when it pulls it): the sight pause covers that pull as well. Its other fields
+    // (patrols, the tank's own sight) stay as the read left them.
+    UnitFact* const nearestLeft = f.packNearestLeft.guid ? &f.packNearestLeft : nullptr;
+    std::vector<UnitFact*> asks;
     for (std::vector<UnitFact>* const list : {&f.units, &f.packResidue, &f.patrollers})
         for (UnitFact& u : *list)
+            asks.push_back(&u);
+    if (nearestLeft)
+        asks.push_back(nearestLeft);
+    for (UnitFact* const unit : asks)
+    {
+        UnitFact& u = *unit;
+        bool const left = nearestLeft && &u == nearestLeft;
+        float const yd = left ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z) : u.distLead;
+        bool const wantLos = yd <= f.leadShotYd;
+        StandPullUnitObs o;
+        auto const it = std::find_if(seen.begin(), seen.end(),
+            [&u](const std::pair<std::uint64_t, StandPullUnitObs>& e) { return e.first == u.guid; });
+        if (it != seen.end())
+            o = it->second;
+        else
         {
-            bool const wantLos = u.distLead <= f.leadShotYd;
-            StandPullUnitObs o;
-            auto const it = std::find_if(seen.begin(), seen.end(),
-                [&u](const std::pair<std::uint64_t, StandPullUnitObs>& e) { return e.first == u.guid; });
-            if (it != seen.end())
-                o = it->second;
-            else
-            {
-                read(u.guid, wantLos, o);
-                seen.emplace_back(u.guid, o);
-                if (o.read && wantLos)
-                    ++asked;
-            }
-            if (!o.read)
-                continue;
-            u.losLead = wantLos && o.los;
-            u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+            read(u.guid, wantLos, o);
+            seen.emplace_back(u.guid, o);
+            if (o.read && wantLos)
+                ++asked;
         }
+        if (!o.read)
+            continue;
+        if (!left)
+            u.losLead = wantLos && o.los;
+        u.losStandKnown = wantLos && o.losStandRead; // #1016: the sight from the stand's point, asked only with the tank's own
+        u.losStand = u.losStandKnown && o.losStand;
+        if (!left)
+            u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+    }
     return asked;
 }
 
