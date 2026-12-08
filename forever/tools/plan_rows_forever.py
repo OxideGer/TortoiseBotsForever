@@ -365,6 +365,42 @@ EVENT_BOSSES = {
     15989: "Sapphiron: the Naxxramas wing event brings him in (classic_boss_sapphiron)",
 }
 
+def fix_shadowfang_keep_patroller_first(steps, units, log):
+    """TBF #1078 (lead 12-08): the patroller 20016443 (entry 3873, lane 800164430) walks past the approach to the pulls of
+    steps 51-53, and its own pull (a stand on its spawn, step 54) came last. The pull now stands on the route point before the
+    approach's last points (step 49, 8.1 yd from the patroller, inside its 10 yd radius): the patroller is pulled from there,
+    and the walk on to the packs passes its lane after it is gone. The unit row moves with the pull; the steps after it move
+    one seq on, and renumber closes the gap. The joiner rule (16.5 yd) and the walk rules are checked by plan_clearance."""
+    patroller = (-205.822, 2105.250)
+    late = [u for u in units if u['leg'] == 6 and u['seq'] == 54]
+    assert len(late) == 1 and int(late[0]['entry']) == 3873 and abs(late[0]['x'] - patroller[0]) < 0.01 \
+        and abs(late[0]['y'] - patroller[1]) < 0.01, 'leg 6 step 54 is not the patroller pull'
+    pull = next(s for s in steps if s['leg'] == 6 and s['seq'] == 54 and s['kind'] == 'pull')
+    stand = next(s for s in steps if s['leg'] == 6 and s['seq'] == 49 and s['kind'] == 'move')
+    assert abs(stand['x'] + 213.333) < 0.01 and abs(stand['y'] - 2102.133) < 0.01, 'leg 6 step 49 is not the stand point'
+    unit = dict(late[0])
+    units.remove(late[0])
+    steps.remove(pull)
+    for s in steps:
+        if s['leg'] == 6 and s['seq'] >= 50:
+            s['seq'] += 1
+    for u in units:
+        if u['leg'] == 6 and u['seq'] >= 50:
+            u['seq'] += 1
+    new = dict(pull, seq=50, x=stand['x'], y=stand['y'], z=stand['z'])
+    steps.append(new)
+    unit.update(seq=50, idx=0)
+    units.append(unit)
+    renumber(steps, units)
+    log.append("  fix: leg 6 patroller 20016443 (3873, lane 800164430) is pulled from the route point before the approach's last "
+               "points (step 50 now), before the walk past its lane; the packs' pulls follow")
+
+
+def fix_shadowfang_keep_all(steps, units, log):
+    fix_shadowfang_keep(steps, units, log)
+    fix_shadowfang_keep_patroller_first(steps, units, log)
+
+
 def fix_razorfen_kraul(steps, units, log):
     """Route fixes to the Turtle plan for this world's mesh.
 
@@ -806,7 +842,7 @@ PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
     'gnomeregan': fix_gnomeregan,
     'deadmines': fix_deadmines,
-    'shadowfang_keep': fix_shadowfang_keep,
+    'shadowfang_keep': fix_shadowfang_keep_all,
     'blackfathom_deeps': fix_blackfathom_deeps,
 }
 
