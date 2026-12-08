@@ -2352,14 +2352,20 @@ def test_zulfarrak_stairs_wait_guards_owned_1054():
         own = [u for u in units if (int(u['leg']), int(u['seq'])) == (14, seq)]
         hits = [u for u in own if int(u['entry']) == spawn['entry']
                 and math.hypot(float(u['x']) - spawn['x'], float(u['y']) - spawn['y']) <= ZF_OWN_TOL_YD]
-        if len(own) != 1 or len(hits) != 1:
-            problems.append(f'leg 14 seq {seq} has {len(own)} unit rows ({len(hits)} standing on spawn {guid}), not one on it')
+        if len(hits) != 1:
+            problems.append(f'leg 14 seq {seq} has {len(hits)} unit rows standing on spawn {guid}, not exactly one')
+        if any(math.hypot(float(u['x']) - float(row['x']), float(u['y']) - float(row['y'])) > float(row['radius'])
+               for u in own):
+            problems.append(f'leg 14 seq {seq} has a unit row outside its radius')
     problems += zf_wait_guard_problems(rows, units, ZF_WAIT)
     cut = [u for u in units if (int(u['leg']), int(u['seq'])) >= ZF_LATE_START]
     problems += ['late start: ' + p for p in zf_wait_guard_problems(rows, cut, ZF_WAIT)]
     import plan_clearance as PC
+    late_rows = {k: v for k, v in rows.items() if k[0] >= ZF_LATE_START[0]}
     errs, _warns = PC.clearance(rows, units, 209, scope=PC.scope_rows(14))
     problems += [f'clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
+    errs, _warns = PC.clearance(late_rows, cut, 209, scope=PC.scope_rows(14))
+    problems += [f'late-start clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
     return problems
 
 
