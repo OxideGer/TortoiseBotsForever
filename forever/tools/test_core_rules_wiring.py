@@ -6,7 +6,8 @@ themselves are tested standalone by test_core_rules_line.cpp, test_group_finder_
   1 TbScripts.cpp logs CoreRulesLine right after the module's own boot line, outside the SLICE1 block
   2 TbCoreRulesPure.h names all nine Classic.* keys, in the line's order
   3 both fill callers pass a mob level to PickCandidate (the minLevel of a dungeon, the player's level in the manual fill)
-  4 the player-led start appends the carry-XP warning to the reply, and never blocks the start
+  4 the shared player-led start builds the carry-XP warning for both surfaces (the console command and `.bot run`), and
+    never blocks the start
 """
 import pathlib
 import re
@@ -19,6 +20,8 @@ SCRIPTS = ROOT / "forever/src/TbScripts.cpp"
 HOOKS = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
 FILL = ROOT / "forever/src/host/TbHostLfgFill.cpp"
 RUNCMD = ROOT / "forever/src/host/run/TbRunCommands.cpp"
+RUNFILE = ROOT / "forever/src/host/run/TbRun.cpp"
+PLAYCMD = ROOT / "forever/src/host/player/TbPlayerCmdRun.cpp"
 
 KEYS = [
     "Classic.EnemyDamage.OutdoorPct",
@@ -78,6 +81,8 @@ class Wiring(unittest.TestCase):
         hook_body = hooks[hooks.index("OnGroupFinderListing"):hooks.index("OnGroupFinderSearch")]
         self.assertIn("FindListedActivity(id)", hook_body)
         self.assertIn("std::min(xpMobLevel", hook_body)
+        self.assertIn("lfgfill::CarryXpSpreadOk(searcher->GetLevel(), other->minLevel)", hook_body,
+                      "a listed dungeon the player is already past must not switch the cap off for the others")
         self.assertIn("activity->size, xpMobLevel", hook_body)
         self.assertIn("lfg::CarryXpBlockOn()", hooks)
         start = fill.index("ListingFill StartListingFill")
@@ -102,26 +107,27 @@ class Wiring(unittest.TestCase):
                         "the world config load must set the cache even before the engine config is ready")
 
     def test_player_led_warning_obeys_the_switch(self):
-        cmd = strip_comments(read(RUNCMD))
-        start = cmd.index("StartPlayerLedRun")
-        call = cmd.index("LowestDungeonFloor", start)
-        guarded = cmd[cmd.rindex("leadWord == playerled::LeadWord::Player", 0, call):call]
-        self.assertIn("lfg::CarryXpBlockOn()", guarded, "with the core switch off a player-led start must not warn")
+        run = strip_comments(read(RUNFILE))
+        start = run.index("StartOutcome StartPlayerLedRun")
+        body = run[start:run.index("\n}\n", start)]
+        self.assertIn("lfg::CarryXpBlockOn()", body, "with the core switch off a player-led start must not warn")
+        self.assertLess(body.index("lfg::CarryXpBlockOn()"), body.index("LowestDungeonFloor"))
 
     def test_player_led_start_appends_the_warning(self):
+        # One warning in the shared start, printed by both surfaces: `.tb run start` and `.bot run start`.
+        run = strip_comments(read(RUNFILE))
         cmd = strip_comments(read(RUNCMD))
-        start = cmd.index("StartPlayerLedRun")
-        call = cmd.index("LowestDungeonFloor", start)
-        reply = cmd.index("ReplyRun(handler, args, *started.rec", call)
-        self.assertLess(start, call)
-        self.assertLess(call, reply)
-        guarded = cmd[cmd.rindex("leadWord == playerled::LeadWord::Player", 0, call):call]
-        self.assertIn("leadWord == playerled::LeadWord::Player", guarded)
-        tail = cmd[call:reply]
-        self.assertIn('"; "', tail)
-        self.assertIn("started.warn", tail)
-        self.assertIn("Classic.DungeonCarryXpBlock on", tail)
-        self.assertNotIn("return Fail", tail.split("started.warn")[0])
+        play = strip_comments(read(PLAYCMD))
+        start = run.index("StartOutcome StartPlayerLedRun")
+        body = run[start:run.index("\n}\n", start)]
+        self.assertIn("out.warn", body)
+        self.assertIn('"; "', body)
+        self.assertIn("Classic.DungeonCarryXpBlock on", body)
+        tail = body[body.index("GiveNeeded"):]
+        self.assertNotIn("return refuse", tail, "the warning rides a start that already succeeded")
+        self.assertIn("started.warn", cmd)
+        self.assertNotIn("LowestDungeonFloor", cmd, "the warning is built once, in the shared start")
+        self.assertIn("started.warn", play)
 
 
 if __name__ == "__main__":
