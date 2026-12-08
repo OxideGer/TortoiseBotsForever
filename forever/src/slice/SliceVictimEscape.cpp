@@ -152,7 +152,11 @@ bool OtherNonTankTarget(PlayerbotAI* ai, Unit* boss, Player* victim)
 {
     for (ThreatReference const* ref : boss->GetThreatManager().GetUnsortedThreatList())
     {
-        Unit* const unit = ref ? ref->GetVictim() : nullptr;
+        // An offline reference (the member left the boss's reach) stays in the list but the core never picks it as the
+        // victim, so it is no successor.
+        if (!ref || !ref->IsOnline())
+            continue;
+        Unit* const unit = ref->GetVictim();
         Player* const player = unit ? unit->ToPlayer() : nullptr;
         if (!player || player == victim || !player->IsInWorld() || !sServerFacade.IsAlive(player))
             continue;

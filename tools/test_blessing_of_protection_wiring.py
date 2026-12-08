@@ -52,6 +52,7 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         self.assertIn('ai->HasAura("forbearance", victim)', body)
         self.assertIn("IsWithinLOSInMap(bot, victim)", body)   # castable now: sight, same floor, range
         self.assertIn("zDelta", body)
+        self.assertIn('ai->HasAura("blessing of protection", victim)', body)   # the cast would refuse a blessed victim
         self.assertIn("PickBopTarget(candidates)", body)
         self.assertNotIn("pVictim == bot", body)              # the caster is a candidate
 
@@ -63,6 +64,8 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         impl = escape[escape.index("bool IsProtectedTankMember(PlayerbotAI* ai, Player* member)"):escape.index("bool ProtectionVetoedByEncounter")]
         for needle in ("GroupMainTankGuidCompat", "GroupMainAssistGuidCompat", '"main tank"', "PlayerbotAI::IsTank(member)"):
             self.assertIn(needle, impl)
+        # An offline threat reference is no successor: the core never picks it as the victim.
+        self.assertIn("!ref->IsOnline()", escape)
         # The boss-escape path no longer tests the bare role.
         self.assertNotIn("PlayerbotAI::IsTank(victim)", escape)
         self.assertNotIn("PlayerbotAI::IsTank(player)", escape)

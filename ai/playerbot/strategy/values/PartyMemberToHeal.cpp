@@ -500,6 +500,7 @@ Unit* BlessingOfProtectionTarget::Calculate()
         // Main Tank / Main Assist or the run's lead tank is never picked, nor a boss's duty-holding or only-target victim.
         candidate.isTank = IsProtectedTankMember(ai, victimPlayer);
         candidate.forbearance = ai->HasAura("forbearance", victim);
+        candidate.alreadyProtected = ai->HasAura("blessing of protection", victim);
         candidate.encounterVeto = ProtectionVetoedByEncounter(ai, victimPlayer);
         candidate.healthPct = victim->GetHealthPct();
         candidate.distance = victim == bot ? 0.0f : bot->GetDistance(victim);

@@ -88,6 +88,15 @@ int main()
         std::vector<BopCandidate> pullerAndOther = { puller, Make(25.0f) };
         CHECK(PickBopTarget(pullerAndOther) == 1);
     }
+    // Round 4: a victim that already carries the blessing (the cast would be refused) does not block the next one.
+    {
+        BopCandidate blessed = Make(5.0f);
+        blessed.alreadyProtected = true;
+        std::vector<BopCandidate> v = { blessed, Make(20.0f) };
+        CHECK(PickBopTarget(v) == 1);
+        std::vector<BopCandidate> only = { blessed };
+        CHECK(PickBopTarget(only) == -1);
+    }
     // Round 4: the lowest-health victim behind a corner or on another floor does not block a castable ally.
     {
         BopCandidate behindCorner = Make(8.0f);
