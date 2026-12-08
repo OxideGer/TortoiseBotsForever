@@ -22,6 +22,7 @@
 #include "playerbot/strategy/values/MaintenanceValues.h"
 #include "playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "playerbot/policy/travel/TravelPurposeGatePolicy.h"
+#include "playerbot/policy/quest/QuestFilterPolicy.h"
 #include "runtime/policy/ah/AhBuyerPolicy.h"
 #include "host/TbHostGuildOrders.h"
 
@@ -59,7 +60,7 @@ namespace
                 continue;
 
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-            if (!quest || quest->GetExpansion() != 0)
+            if (!quest || !ai::QuestInBotScope(questId, quest->GetExpansion(), quest->GetLogTitle()))
                 continue;
 
             out[sign * int32(entry)][questId] |= flag;
@@ -81,7 +82,7 @@ namespace
             for (auto const& [questId, questPtr] : sObjectMgr->GetQuestTemplates())
             {
                 Quest const* quest = questPtr.get();
-                if (!quest || quest->GetExpansion() != 0)
+                if (!quest || !ai::QuestInBotScope(questId, quest->GetExpansion(), quest->GetLogTitle()))
                     continue;
 
                 QuestObjectives const& objectives = quest->GetObjectives();

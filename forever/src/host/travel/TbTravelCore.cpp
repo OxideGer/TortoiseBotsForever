@@ -28,6 +28,7 @@
 #include "host/travel/TbTravelNodeCore.h"
 #include "playerbot/policy/travel/CreatureLevelPolicy.h"
 #include "playerbot/policy/travel/TravelErrandPolicy.h"
+#include "playerbot/policy/quest/QuestFilterPolicy.h"
 
 using namespace ai;
 
@@ -55,7 +56,7 @@ namespace
                 continue;
 
             Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-            if (!quest || quest->GetExpansion() != 0)
+            if (!quest || !ai::QuestInBotScope(questId, quest->GetExpansion(), quest->GetLogTitle()))
                 continue;
 
             out[sign * int32(entry)][questId] |= flag;
@@ -77,7 +78,7 @@ namespace
             for (auto const& [questId, questPtr] : sObjectMgr->GetQuestTemplates())
             {
                 Quest const* quest = questPtr.get();
-                if (!quest || quest->GetExpansion() != 0)
+                if (!quest || !ai::QuestInBotScope(questId, quest->GetExpansion(), quest->GetLogTitle()))
                     continue;
 
                 QuestObjectives const& objectives = quest->GetObjectives();
