@@ -837,6 +837,11 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             if (IsRouteOrWalkOwned(ctx, bot))
                 continue;
+            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler keeps its own ground
+            // instead of being walked toward the cover along a way the search never checked.
+            if (ctx.losSerial != 0 && ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
+                                             lead->GetPositionY(), lead->GetPositionZ()) > DungeonRun::kLosPullMaxPathYd)
+                continue;
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
         }

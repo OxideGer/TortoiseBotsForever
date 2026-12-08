@@ -2095,6 +2095,11 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // ---- paused: only the pauses that end by themselves are watched ----
     if (run.state == State::Paused)
     {
+        // A pause freezes the sight pull too: its phase ends and its hold goes, so the tank is not left parked in cover while the run waits
+        // (a unit on a pet alone would keep the ordinary fight lift away until combat drops).
+        if (run.losPhase != DungeonRun::LosPullPhase::Watch)
+            DungeonRun::EndLosPull(run);
+        h3::ReleaseLosPullHold(rec.leader);
         // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();

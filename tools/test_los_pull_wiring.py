@@ -209,6 +209,19 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn('std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);', ORDERS)
         # Every order of the sight move carries it: the tank's come and each follower's follow.
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
+    def test_a_paused_run_ends_the_pull_and_lets_the_hold_go(self):
+        i = RUN.index("---- paused: only the pauses that end by themselves")
+        part = RUN[i:i + 1200]
+        self.assertIn("DungeonRun::EndLosPull(run);", part)
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", part)
+
+    def test_a_straggler_follower_is_not_dragged_to_the_cover(self):
+        move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")
+        self.assertIn("if (ctx.losSerial != 0 && ai::PlanDistance(", move)
+        i = move.index("if (ctx.losSerial != 0 && ai::PlanDistance(")
+        self.assertIn("> DungeonRun::kLosPullMaxPathYd)", move[i:i + 400])
+        self.assertLess(i, move.index('batch.Add(bot, "follow", false, false);'))
+
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
