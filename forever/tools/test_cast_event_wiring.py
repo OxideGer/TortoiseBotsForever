@@ -69,9 +69,22 @@ class CastEventWiringTest(unittest.TestCase):
     def test_row_columns(self):
         i = self.spells.index("void PlayerbotAI::WriteCastRows")
         body = self.spells[i:]
-        self.assertIn('logEvent(this, "Cast"', body)
+        # One log call for the whole window: one lock, one flush, whatever the number of rows.
+        self.assertEqual(body.count('logEventRows(this, "Cast", lines)'), 1)
+        self.assertNotIn("logEvent(", body)
+        loop_end = body.index('logEventRows(this, "Cast", lines)')
+        self.assertNotIn("logEventRows", body[:body.index("for (castevent::CastRow")])
+        self.assertGreater(loop_end, body.index("for (castevent::CastRow"))
         for token in ('"rank="', '" target="', '" combat="', '"role="', '" spec="', '"count="'):
             self.assertIn(token, body)
+
+    def test_batch_writer_is_one_log_call(self):
+        cfg = text(AI / "PlayerbotAIConfig.cpp")
+        body = cfg[cfg.index("void PlayerbotAIConfig::logEventRows"):]
+        body = body[:body.index("\n}\n")]
+        self.assertEqual(body.count('log("bot_events.csv"'), 1)
+        self.assertLess(body.index("for ("), body.index('log("bot_events.csv"'))
+        self.assertIn("logEventRows", text(AI / "PlayerbotAIConfig.h"))
 
     def test_key_default_matches_shipped_config(self):
         cfg = text(AI / "PlayerbotAIConfig.cpp")

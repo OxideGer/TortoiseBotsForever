@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 TOOL = pathlib.Path(__file__).resolve().parent / "cast_coverage.py"
+SNAPSHOT = pathlib.Path(__file__).resolve().parent / "fixtures" / "cast_coverage" / "class-spells-sample.csv"
 
 ROWS = "\n".join([
     # time, bot, event, position, race, class, level, spell, id, what, who, count
@@ -72,6 +73,43 @@ class CastCoverageTest(unittest.TestCase):
         self.assertIn("mage: 1 listed spells never cast", result.stdout)
         self.assertIn("  122", result.stdout)
         self.assertIn("priest: 0 listed spells never cast", result.stdout)
+
+    def test_reads_the_spell_audit_snapshot_format(self):
+        # The fixture is a trimmed copy of the audit's class-spells.csv: a # comment line, then class,name,spell_ids,...
+        result = run(self.path, "--known-spells", str(SNAPSHOT))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Frostbolt (116) and Fireball (133) were cast under an id of their id list; Blink and Frost Nova were not.
+        self.assertIn("mage: 2 listed spells never cast", result.stdout)
+        self.assertIn("  blink", result.stdout)
+        self.assertIn("  frost nova", result.stdout)
+        self.assertNotIn("  frostbolt", result.stdout)
+        # Renew (139) was cast, Heal was not.
+        self.assertIn("priest: 1 listed spells never cast", result.stdout)
+        self.assertIn("  heal", result.stdout)
+        # A listed class with no Cast row is named with all its spells.
+        self.assertIn("warrior: 1 listed spells never cast (no Cast rows for this class)", result.stdout)
+        self.assertIn("  charge", result.stdout)
+        # Common rows are checked against every class's casts.
+        self.assertIn("common (any class): 3 listed spells never cast", result.stdout)
+
+    def test_any_listed_id_counts_as_cast(self):
+        rows = ('2026-12-08 21:00:00+00,Mia,Cast,"POINT(1 2)",1,8,60.00,"Frostbolt","8408","rank=7 target=enemy combat=1",'
+                '"role=dps spec=frost","count=2"\n')
+        other = os.path.join(self.dir.name, "rank7.csv")
+        pathlib.Path(other).write_text(rows)
+        result = run(other, "--known-spells", str(SNAPSHOT), "--class", "mage")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("  frostbolt", result.stdout)
+        self.assertIn("mage: 3 listed spells never cast", result.stdout)
+        self.assertNotIn("warrior", result.stdout)
+
+    def test_known_file_without_usable_rows_fails(self):
+        for body in ("# only a comment\n", "foo,bar\n1,2\n", "# note\nclass,name,spell_ids\n"):
+            bad = os.path.join(self.dir.name, "bad.csv")
+            pathlib.Path(bad).write_text(body)
+            result = run(self.path, "--known-spells", bad)
+            self.assertEqual(result.returncode, 2, body)
+            self.assertIn("no usable rows", result.stderr)
 
     def test_no_cast_rows_is_an_error(self):
         empty = os.path.join(self.dir.name, "empty.csv")

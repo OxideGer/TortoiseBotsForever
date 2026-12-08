@@ -2437,14 +2437,23 @@ uint32 PlayerbotAI::CastEventWindow() const
 
 void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
 {
+    if (rows.empty())
+        return;
+
+    std::vector<std::array<std::string, 5>> lines;
+    lines.reserve(rows.size());
     for (castevent::CastRow const& row : rows)
     {
         SpellInfo const* info = sSpellMgr->GetSpellInfo(row.key.spellId, DIFFICULTY_NONE);
-        std::string const who = std::string("role=") + castevent::RoleName(row.labels.role) + " spec=" +
-            castevent::SpecWord(bot->GetClass(), row.labels.tree);
-        sPlayerbotAIConfig.logEvent(this, "Cast", info ? TbSpellHelpers::SpellName(info) : "?", std::to_string(row.key.spellId),
+        lines.push_back({
+            info ? TbSpellHelpers::SpellName(info) : "?",
+            std::to_string(row.key.spellId),
             "rank=" + std::to_string(row.key.rank) + " target=" + castevent::TargetKindName(row.key.target) +
-            " combat=" + (row.key.inCombat ? "1" : "0"),
-            who, "count=" + std::to_string(row.count));
+                " combat=" + (row.key.inCombat ? "1" : "0"),
+            std::string("role=") + castevent::RoleName(row.labels.role) + " spec=" +
+                castevent::SpecWord(bot->GetClass(), row.labels.tree),
+            "count=" + std::to_string(row.count) });
     }
+    // One lock and one flush for the whole window.
+    sPlayerbotAIConfig.logEventRows(this, "Cast", lines);
 }

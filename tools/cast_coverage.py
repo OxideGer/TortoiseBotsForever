@@ -9,12 +9,15 @@ Usage:
     python3 tools/cast_coverage.py bot_events.csv --class mage --min-level 60
     python3 tools/cast_coverage.py bot_events.csv --known-spells learnable.csv
 
---known-spells reads a CSV with a `class` column (a class name or id) and a `spell_name` column (or `spell_id`), one row
-per spell a class can learn, for example the snapshot of the static spell audit. Each class then also lists the spells
-on that list that were never cast in the input. Without it only the cast spells are listed.
+--known-spells reads a CSV of the spells each class can learn, for example the static spell audit's
+forever/data/spell-audit/class-spells.csv: lines starting with # are comments; the columns are `class` (a class name,
+a class id, or `common` for spells any class may have), `name` (or `spell_name`) and `spell_ids` (ids separated by `;`,
+or a single `spell_id`). A listed spell counts as cast when any of its ids was cast (a name alone matches by name).
+Each class then also lists the listed spells that were never cast, and a listed class with no Cast row at all is named
+with all its spells. Without the option only the cast spells are listed.
 
 Reads the files as written by the engine (time, bot, event, position, race, class, level, info1..info5).
-Exit codes: 0 done, 2 a file could not be read or holds no Cast row.
+Exit codes: 0 done, 2 a file could not be read, holds no Cast row, or the --known-spells file has no usable row.
 """
 import argparse
 import csv
@@ -109,19 +112,39 @@ def collect(paths, class_filter=None, min_level=0):
     return stats, total_rows
 
 
+def parse_ids(text):
+    """'116;205;837' (or comma/space separated) -> {116, 205, 837}."""
+    return {int(part) for part in text.replace(",", ";").replace(" ", ";").split(";") if part.strip().isdigit()}
+
+
 def load_known(path):
-    """class_id -> {(spell_id, name)} from the --known-spells CSV; an id or a name may be missing (0 or "")."""
+    """class key -> set of (frozenset of spell ids, name) from the --known-spells CSV.
+
+    Lines that start with '#' are comments. The columns are `class`, `name` or `spell_name`, and `spell_ids` (ids
+    separated by ';') or `spell_id`. A `common` class (spells any class may have, such as racials) is kept under the key
+    "common". Rows without a recognised class, or with neither a name nor an id, are skipped.
+    """
     known = defaultdict(set)
     with open(path, newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
+        lines = (line for line in handle if line.strip() and not line.lstrip().startswith("#"))
+        for row in csv.DictReader(lines):
             cls = (row.get("class") or "").strip().lower()
-            class_id = CLASS_IDS.get(cls) or (int(cls) if cls.isdigit() else 0)
-            name = (row.get("spell_name") or "").strip().lower()
-            raw_id = (row.get("spell_id") or "").strip()
-            spell_id = int(raw_id) if raw_id.isdigit() else 0
-            if class_id and (name or spell_id):
-                known[class_id].add((spell_id, name))
+            key = "common" if cls == "common" else (CLASS_IDS.get(cls) or (int(cls) if cls.isdigit() else 0))
+            name = (row.get("name") or row.get("spell_name") or "").strip().lower()
+            ids = parse_ids(row.get("spell_ids") or row.get("spell_id") or "")
+            if key and (name or ids):
+                known[key].add((frozenset(ids), name))
     return known
+
+
+def never_cast(entries, cast_ids, cast_names):
+    """Labels of the listed spells with no cast: no listed id cast, and (for an entry without ids) the name not cast."""
+    out = []
+    for ids, name in entries:
+        if ids & cast_ids or (not ids and name in cast_names):
+            continue
+        out.append(name or ";".join(str(i) for i in sorted(ids)))
+    return sorted(out)
 
 
 def render(stats, known=None):
@@ -129,6 +152,7 @@ def render(stats, known=None):
     by_class = defaultdict(dict)
     for (class_id, spec), spells in stats.items():
         by_class[class_id][spec] = spells
+    all_ids, all_names = set(), set()
     for class_id in sorted(by_class):
         class_name = CLASS_NAMES.get(class_id, f"class{class_id}")
         cast_names = set()
@@ -147,12 +171,23 @@ def render(stats, known=None):
                 share = 100 * entry.combat_casts // entry.casts if entry.casts else 0
                 targets = " ".join(f"{k}:{v}" for k, v in sorted(entry.targets.items()))
                 out.write(f"{name[:31]:<32}{spell_id:>8}{entry.casts:>9}{entry.rows:>6}{len(entry.bots):>6}  {ranks:<10}{share:>6}%  {targets}\n")
+        all_ids |= cast_ids
+        all_names |= cast_names
         if known is not None and class_id in known:
-            # An entry counts as cast when its id was cast, or (for an entry without an id) its name was.
-            never = sorted(
-                (name or str(spell_id)) for spell_id, name in known[class_id]
-                if not (spell_id in cast_ids or (not spell_id and name in cast_names)))
+            never = never_cast(known[class_id], cast_ids, cast_names)
             out.write(f"\n-- {class_name}: {len(never)} listed spells never cast --\n")
+            for label in never:
+                out.write(f"  {label}\n")
+    if known is not None:
+        # Listed classes with no Cast row at all are the largest gap, so they are named too.
+        for class_id in sorted(k for k in known if k != "common" and k not in by_class):
+            never = never_cast(known[class_id], set(), set())
+            out.write(f"\n-- {CLASS_NAMES.get(class_id, class_id)}: {len(never)} listed spells never cast (no Cast rows for this class) --\n")
+            for label in never:
+                out.write(f"  {label}\n")
+        if "common" in known:
+            never = never_cast(known["common"], all_ids, all_names)
+            out.write(f"\n-- common (any class): {len(never)} listed spells never cast --\n")
             for label in never:
                 out.write(f"  {label}\n")
     return out.getvalue()
@@ -176,8 +211,14 @@ def main(argv=None):
     try:
         stats, total_rows = collect(args.files, class_filter, args.min_level)
         known = load_known(args.known_spells) if args.known_spells else None
+        if class_filter and known is not None:
+            known = {k: v for k, v in known.items() if k == class_filter or k == "common"}
     except OSError as error:
         print(f"cannot read: {error}", file=sys.stderr)
+        return 2
+    if known is not None and not any(known.values()):
+        print(f"{args.known_spells}: no usable rows (needs a `class` column, a `name` or `spell_name` column and a "
+              "`spell_ids` or `spell_id` column; lines starting with # are comments)", file=sys.stderr)
         return 2
     if not total_rows:
         print("no Cast rows found (is AiPlayerbot.CastEvents = 1 and bot_events.csv allowed?)", file=sys.stderr)
