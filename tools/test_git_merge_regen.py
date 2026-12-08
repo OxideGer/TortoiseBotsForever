@@ -50,6 +50,8 @@ sys.exit(0)
 """,
     "tools/gen_decision_capture.py": """\
 import pathlib, sys
+if pathlib.Path(".fail-regen").exists():
+    sys.exit(1)
 if "--check" in sys.argv:
     sys.exit(0)
 pathlib.Path("runtime/DecisionCaptureFields.gen.h").write_text("merged header\\n")
@@ -309,6 +311,39 @@ class MergeDriverTest(unittest.TestCase):
         self.assertIn("resolve these generated conflicts by hand", regen.stdout)
         self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "mod version\n")
         self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
+
+    def test_failed_run_can_be_retried(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        (self.root / "conf-input.txt").write_text("merged conf input\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "theirs conf input")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+
+        (self.root / ".fail-regen").write_text("fail\n", encoding="utf-8")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        # The failed run's own writes are rolled back, so its guards accept the retry.
+        self.assertEqual((self.root / "forever/conf/aiplayerbot.conf.dist").read_text(encoding="utf-8"),
+                         "base conf\n")
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours version\n")
+
+        (self.root / ".fail-regen").unlink()
+        regen = self.run_script("regen-after-merge.sh")
+        self.assertIn("generated files rebuilt, checked and staged", regen.stdout)
+        self.git("commit", "-q", "--no-edit")
+        self.assertEqual(self.git("show", "HEAD:forever/conf/aiplayerbot.conf.dist"),
+                         "merged conf input\n")
+
+    def test_deleted_generator_blocks_regen(self):
+        self.git("rm", "-q", "--cached", "tools/gen_decision_capture.py")
+        self.assertTrue((self.root / "tools/gen_decision_capture.py").exists())
+
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("generator tools/gen_decision_capture.py is not in the index", regen.stdout)
 
     def test_staged_deletion_is_not_recreated_by_a_live_conflict(self):
         self.git("checkout", "-q", "-b", "theirs")

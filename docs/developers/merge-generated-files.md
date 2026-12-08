@@ -56,8 +56,9 @@ tools/regen-after-merge.sh
 
 The script runs every generator once, then each generator's `--check` (and the run-knob table test).
 Only when all of them pass does it stage every output (the three generated files and the refreshed
-run-knob table, which the generators read) and clear the pending list; any failure keeps the list and
-the conflict so you can fix the source and run it again.
+run-knob table, which the generators read) and clear the pending list. A failure keeps the list and the
+conflict and restores the outputs the run had written, so you can fix the source and run it again from
+the same state.
 
 It stages a conflicted generated file only when the pending record's ours/theirs blobs still match the
 unmerged index stages. That rejects an entry left by an aborted merge, and a modify/delete conflict on
@@ -66,8 +67,8 @@ alone and the script stops before generating, so a modify/delete conflict keeps 
 until you resolve it by hand. Because the generators read the working tree, the script also refuses
 while any generator input has uncommitted edits (other than the three generated outputs): otherwise the
 checks could pass on bytes that the commit does not record. Stage or discard those edits first. It also
-refuses when a generated file that merged cleanly has unstaged edits, so the generators do not
-overwrite them.
+refuses when a generated file that merged cleanly has unstaged edits, or when the driver's copy of a
+conflicted file was edited in place, so the generators do not overwrite them.
 
 Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
 only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to

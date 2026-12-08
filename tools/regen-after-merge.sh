@@ -25,9 +25,23 @@ pending=$(git rev-parse --absolute-git-dir)/tbf-regen-pending
 
 generated="docs/server/config-keys.md forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h"
 
+touched=0
+live=""
+clean_paths=""
 on_exit() {
     rc=$?
     if [ "$rc" -ne 0 ]; then
+        # A failed generator run may have rewritten outputs: restore the exact copies the guards
+        # accepted (stage 2 for a conflicted file, the index for a cleanly merged one) so a retry is not
+        # blocked by the script's own leftovers and no local edit is lost.
+        if [ "$touched" = 1 ]; then
+            for path in $live; do
+                git checkout --ours -- "$path" >/dev/null 2>&1 || git checkout -- "$path" >/dev/null 2>&1 || true
+            done
+            for path in $clean_paths; do
+                git checkout -- "$path" >/dev/null 2>&1 || true
+            done
+        fi
         echo "tbf-regen: FAILED (exit $rc); fix the error above and run this script again" >&2
     fi
 }
@@ -66,6 +80,15 @@ if [ -n "$dirty" ]; then
     echo "tbf-regen: stage or discard them, then run this script again" >&2
     exit 1
 fi
+
+# The script runs these helpers; one deleted from the index while a local copy remains would produce
+# output that a clean checkout cannot reproduce.
+for path in tools/gen_decision_capture.py forever/tools/gen_aiplayerbot_conf.py forever/tools/test_run_knobs.py; do
+    if ! git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+        echo "tbf-regen: generator $path is not in the index; restore it before regenerating" >&2
+        exit 1
+    fi
+done
 
 # Keep only pending entries recorded for a conflict that is still in the index: an aborted merge leaves
 # the file behind, and a modify/delete conflict on the same path never ran the driver. Both blob ids of
@@ -110,8 +133,20 @@ for path in $generated; do
                 echo "tbf-regen: $path has unstaged edits; stage or discard them before regenerating" >&2
                 exit 1
             fi
+            clean_paths="$clean_paths $path"
             ;;
     esac
+done
+
+# A conflicted file must still hold the driver's copy (stage 2); anything else is a local edit the
+# generators would overwrite.
+for path in $live; do
+    stage2=$(git ls-files -u -- "$path" | awk '$3 == 2 {print $2; exit}')
+    work=$(git hash-object -- "$path" 2>/dev/null || true)
+    if [ "$work" != "$stage2" ]; then
+        echo "tbf-regen: $path has local edits on the conflicted copy; stage or discard them before regenerating" >&2
+        exit 1
+    fi
 done
 
 # A generated file deleted in the index (a resolved modify/delete) must not be written back by the
@@ -153,6 +188,8 @@ run() {
     echo "+ $*"
     "$@"
 }
+
+touched=1
 
 # Generate first: test_run_knobs.py --fix runs the conf check when it moved nothing, so a stale
 # aiplayerbot.conf.dist would otherwise stop this script before the config generator ran.
