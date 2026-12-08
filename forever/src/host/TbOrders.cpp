@@ -798,6 +798,16 @@ void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)
     LiftRunHoldInFight(bot, ai);
 }
 
+// Whether a sight-pull move may still run: its own pull is in the move phase, on the order's step and number. A move that outlived its pull
+// (the pull ended between the queue and this tick, a guard ended it, or a newer point was picked) moves nobody and places no hold; asked by
+// the queue before its own side effects, so a discarded move does not cancel a pending interrupt either.
+bool LosPullMoveLive(Player* bot, Order const& o)
+{
+    run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
+    return rec && rec->run.losPhase == DungeonRun::LosPullPhase::Go &&
+        DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
@@ -805,18 +815,12 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         owner = bot;
     auto const act = [&](char const* key, Event event) { return ai->DoSpecificAction(key, event, true); };
 
-    // A sight pull's move that outlived its pull (the pull ended between the queue and this tick, or a newer one picked another point):
-    // it moves nobody, so it can neither carry the tank back to the abandoned point nor leave a stay there. Reported as carried out: a
-    // late refusal would pause the run over an order only the sight pull itself dropped.
-    if (o.losSerial != 0)
+    // A sight pull's move that outlived its pull: reported as carried out (a late refusal would pause the run over an order only the sight
+    // pull itself dropped), and it changes nothing.
+    if (o.losSerial != 0 && !LosPullMoveLive(bot, o))
     {
-        run::RunRec* const losRec = RunOf(bot);
-        if (!losRec || losRec->run.losPhase != DungeonRun::LosPullPhase::Go ||
-            !DungeonRun::LosPullHoldIs(losRec->run, losRec->run.step, o.losSerial))
-        {
-            sLog.outString("TortoiseBots: %s's sight-pull move is dropped (the pull it belonged to ended)", bot->GetName().c_str());
-            return "ok";
-        }
+        sLog.outString("TortoiseBots: %s's sight-pull move is dropped (the pull it belonged to ended)", bot->GetName().c_str());
+        return "ok";
     }
 
     // #846: only a stay, come or direct step places a hold. Every other order ends the claim, so a later lift never
@@ -1703,12 +1707,14 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         Order order = std::move(rec->second.queue.front());
         rec->second.queue.pop_front();
         bool const expired = now - order.queuedAt > OrderMaxAgeMs;
+        // A sight-pull move that outlived its pull runs nothing (Run): it must not cancel a pending interrupt on its way out either.
+        bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
-        uint32 const droppedInterrupt = order.verb == "interrupt"
-            ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
-            : tactics::CancelPendingInterrupt(bot);
+        uint32 const droppedInterrupt = staleSightMove ? 0
+            : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
+                                        : tactics::CancelPendingInterrupt(bot);
         if (order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
         if (order.verb != "ride")
@@ -2148,6 +2154,8 @@ void ReleaseLosPullHold(ObjectGuid leader)
     if (!ai)
         return;
     bool const inCombat = bot->IsInCombat();
+    if (inCombat && !ai->RunHoldActive())
+        return;   // already lifted by an earlier tick: the record waits for the out-of-combat movement recovery
     bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
     // In a fight the record stays: the out-of-combat resume drops it and puts the bot's own movement back (a record erased here would

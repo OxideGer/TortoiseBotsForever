@@ -175,8 +175,8 @@ class LosPullWiringTest(unittest.TestCase):
         api = (ROOT / "forever/src/host/TbOrdersApi.h").read_text()
         self.assertIn("uint32 losSerial = 0", api)
     def test_the_pull_end_releases_the_tank_hold_in_a_fight(self):
-        i = RUN.index('if (event.name == "los-pull-end")')
-        self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 160])
+        i = RUN.index("run.losMoveSet && !DungeonRun::LosPullKeepsHold(run)")
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 120])   # every ending, not only the ones with an event
         rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
         self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
         self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run) ||", rel)  # only once the pull is over
@@ -187,13 +187,16 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
+        live = body(ORDERS, "bool LosPullMoveLive(Player* bot, Order const& o)")
+        self.assertIn("DungeonRun::LosPullPhase::Go", live)                # only while the move's own phase is live
+        self.assertIn("DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial)", live)
         run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
-        i = run.index("if (o.losSerial != 0)")
-        part = run[i:i + 600]
-        self.assertIn("DungeonRun::LosPullPhase::Go", part)                # only while the move's own phase is live
-        self.assertIn("DungeonRun::LosPullHoldIs(losRec->run, losRec->run.step, o.losSerial)", part)
-        self.assertIn('return "ok";', part)                                # never a late refusal the run would pause over
+        i = run.index("if (o.losSerial != 0 && !LosPullMoveLive(bot, o))")
+        self.assertIn('return "ok";', run[i:i + 500])                      # never a late refusal the run would pause over
         self.assertLess(i, run.index("bool const holdOrder ="))            # before any state change
+        # The queue asks the same before its own side effects: a discarded move cancels no pending interrupt.
+        self.assertIn("bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);", ORDERS)
+        self.assertIn("uint32 const droppedInterrupt = staleSightMove ? 0", ORDERS)
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
