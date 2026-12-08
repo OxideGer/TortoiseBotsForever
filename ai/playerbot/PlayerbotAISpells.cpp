@@ -9,6 +9,7 @@
 #include "../../runtime/RemoteCommanderTasks.h"
 #include "playerbot/InterruptCastingPolicy.h"
 #include "playerbot/CastCancelLog.h"
+#include "playerbot/AiFactory.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/policy/combat/TargetFacingPolicy.h"
 #include "playerbot/SchoolSwitchCast.h"
@@ -2400,15 +2401,17 @@ void PlayerbotAI::NoteCastEvent(SpellInfo const* info, Unit* unitTarget)
         unitTarget && unitTarget != bot && bot->IsFriendlyTo(unitTarget));
     key.inCombat = bot->IsInCombat();
 
-    // The cached talent spec value (a context lookup, no talent scan) and the forced role close the open window when
-    // they change, so a respec never relabels casts made before it.
+    // The forced role closes the open window when it changes. Role and talent tree are read once, when a window opens.
     castevent::CastWho who;
-    who.spec = uint8(GetTalentSpec());
     who.forcedRole = GetForcedRole();
 
     std::vector<castevent::CastRow> closed;
-    m_castTally.Note(key, who, uint64(time(0)), CastEventWindow(), closed,
-        [this] { return IsTank(bot) ? castevent::Role::Tank : IsHeal(bot) ? castevent::Role::Healer : castevent::Role::Dps; });
+    m_castTally.Note(key, who, uint64(time(0)), CastEventWindow(), closed, [this] {
+        castevent::CastLabels labels;
+        labels.role = IsTank(bot) ? castevent::Role::Tank : IsHeal(bot) ? castevent::Role::Healer : castevent::Role::Dps;
+        labels.tree = AiFactory::GetPlayerSpecTab(bot);
+        return labels;
+    });
     WriteCastRows(closed);
 }
 
@@ -2437,8 +2440,8 @@ void PlayerbotAI::WriteCastRows(std::vector<castevent::CastRow> const& rows)
     for (castevent::CastRow const& row : rows)
     {
         SpellInfo const* info = sSpellMgr->GetSpellInfo(row.key.spellId, DIFFICULTY_NONE);
-        std::string const who = std::string("role=") + castevent::RoleName(row.role) + " spec=" +
-            castevent::SpecWordForSpecValue(bot->GetClass(), row.who.spec);
+        std::string const who = std::string("role=") + castevent::RoleName(row.labels.role) + " spec=" +
+            castevent::SpecWord(bot->GetClass(), row.labels.tree);
         sPlayerbotAIConfig.logEvent(this, "Cast", info ? TbSpellHelpers::SpellName(info) : "?", std::to_string(row.key.spellId),
             "rank=" + std::to_string(row.key.rank) + " target=" + castevent::TargetKindName(row.key.target) +
             " combat=" + (row.key.inCombat ? "1" : "0"),

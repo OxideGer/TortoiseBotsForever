@@ -24,8 +24,8 @@ using namespace ai::castevent;
 
 namespace
 {
-CastWho const kWho{24, 0};
-auto const kDps = [] { return Role::Dps; };
+CastWho const kWho{0};
+auto const kDps = [] { return CastLabels{}; };
 
 CastKey Key(uint32_t spell, uint8_t rank = 1, TargetKind target = TargetKind::Enemy, bool combat = true)
 {
@@ -152,49 +152,49 @@ int main()
         CHECK(CountOf(closed, Key(1)) == 2);
     }
 
-    // A respec (or a forced role) in the middle of a window closes it: the earlier casts keep the spec they were made
-    // with, and the later ones open a new window under the new spec.
+    // A changed forced role in the middle of a window closes it: the earlier casts keep the labels they were made with,
+    // and the later ones open a new window with labels read again.
     {
         CastTally tally;
         std::vector<CastRow> closed;
-        CastWho const frost{24, 0};
-        CastWho const fire{23, 0};
-        tally.Note(Key(116), frost, 100, 60, closed, kDps);
-        tally.Note(Key(116), frost, 110, 60, closed, kDps);
-        tally.Note(Key(133), fire, 120, 60, closed, kDps);
+        int reads = 0;
+        auto labels = [&reads] { ++reads; CastLabels l; l.role = reads == 1 ? Role::Dps : Role::Tank; l.tree = reads; return l; };
+        CastWho const none{0};
+        CastWho const tank{1};
+        tally.Note(Key(116), none, 100, 60, closed, labels);
+        tally.Note(Key(116), none, 110, 60, closed, labels);
+        CHECK(reads == 1);
+        tally.Note(Key(133), tank, 120, 60, closed, labels);
+        CHECK(reads == 2);
         CHECK(closed.size() == 1);
-        CHECK(closed[0].who == frost);
         CHECK(closed[0].key.spellId == 116);
         CHECK(closed[0].count == 2);
+        CHECK(closed[0].labels.role == Role::Dps);
+        CHECK(closed[0].labels.tree == 1);
         closed.clear();
         tally.Tick(179, 60, closed);  // the new window opened at 120: still running
         CHECK(closed.empty());
         tally.Tick(180, 60, closed);
         CHECK(closed.size() == 1);
-        CHECK(closed[0].who == fire);
         CHECK(closed[0].key.spellId == 133);
-
-        closed.clear();
-        CastWho const tankForced{24, 1};
-        tally.Note(Key(1), frost, 500, 60, closed, kDps);
-        tally.Note(Key(1), tankForced, 501, 60, closed, kDps);
-        CHECK(closed.size() == 1);
-        CHECK(closed[0].who == frost);
+        CHECK(closed[0].labels.role == Role::Tank);
+        CHECK(closed[0].labels.tree == 2);
     }
 
-    // The role label is read once per window, when it opens, and travels with the rows of that window.
+    // The labels are read once per window, when it opens, and travel with the rows of that window.
     {
         CastTally tally;
         std::vector<CastRow> closed;
         int reads = 0;
-        auto healer = [&reads] { ++reads; return Role::Healer; };
+        auto healer = [&reads] { ++reads; CastLabels l; l.role = Role::Healer; l.tree = 1; return l; };
         for (int i = 0; i < 20; ++i)
             tally.Note(Key(139, 1, TargetKind::Ally), kWho, 700 + i, 60, closed, healer);
         CHECK(reads == 1);
         tally.Note(Key(139, 1, TargetKind::Ally), kWho, 760, 60, closed, healer);
         CHECK(reads == 2);
         CHECK(closed.size() == 1);
-        CHECK(closed[0].role == Role::Healer);
+        CHECK(closed[0].labels.role == Role::Healer);
+        CHECK(closed[0].labels.tree == 1);
         CHECK(closed[0].count == 20);
         CHECK(std::strcmp(RoleName(Role::Tank), "tank") == 0);
         CHECK(std::strcmp(RoleName(Role::Healer), "healer") == 0);
@@ -249,15 +249,16 @@ int main()
     CHECK(std::strcmp(TargetKindName(TargetKind::Enemy), "enemy") == 0);
     CHECK(std::strcmp(TargetKindName(TargetKind::Ground), "ground") == 0);
 
-    // The cached talent spec value is (class * 3 - 2) + tree: mage frost = 24, shaman elemental = 19, druid feral = 32.
-    CHECK(std::strcmp(SpecWordForSpecValue(8, 24), "frost") == 0);
-    CHECK(std::strcmp(SpecWordForSpecValue(7, 19), "elemental") == 0);
-    CHECK(std::strcmp(SpecWordForSpecValue(11, 32), "feral") == 0);
-    CHECK(std::strcmp(SpecWordForSpecValue(1, 1), "arms") == 0);
-    CHECK(std::strcmp(SpecWordForSpecValue(5, 15), "shadow") == 0);
-    CHECK(std::strcmp(SpecWordForSpecValue(8, 0), "?") == 0);   // no spec read yet
-    CHECK(std::strcmp(SpecWordForSpecValue(6, 16), "?") == 0);  // no such class
-    CHECK(std::strcmp(SpecWordForSpecValue(8, 99), "?") == 0);
+    // Talent tree words by class id and tree index.
+    CHECK(std::strcmp(SpecWord(8, 2), "frost") == 0);
+    CHECK(std::strcmp(SpecWord(7, 0), "elemental") == 0);
+    CHECK(std::strcmp(SpecWord(11, 1), "feral") == 0);
+    CHECK(std::strcmp(SpecWord(1, 0), "arms") == 0);
+    CHECK(std::strcmp(SpecWord(5, 2), "shadow") == 0);
+    CHECK(std::strcmp(SpecWord(3, 0), "beast_mastery") == 0);
+    CHECK(std::strcmp(SpecWord(8, -1), "?") == 0);  // unknown tree
+    CHECK(std::strcmp(SpecWord(6, 0), "?") == 0);   // no such class
+    CHECK(std::strcmp(SpecWord(8, 3), "?") == 0);
 
     std::printf("test_cast_event_policy: all checks passed\n");
     return 0;

@@ -69,15 +69,12 @@ struct CastKey
     }
 };
 
-// What the bot was while a window was open. A change closes the window, so a respec or a new role never relabels casts
-// made before it. `forcedRole` is the cheap per-cast read (the dungeon finder's role bits); `role` is the label,
-// read once when a window opens.
+// The cheap per-cast read that closes an open window when it changes: the forced role (the dungeon finder's role bits).
 struct CastWho
 {
-    uint8_t spec = 0;        // the cached talent spec value, 0 = none read yet
     uint8_t forcedRole = 0;
 
-    bool operator==(CastWho const& other) const { return spec == other.spec && forcedRole == other.forcedRole; }
+    bool operator==(CastWho const& other) const { return forcedRole == other.forcedRole; }
     bool operator!=(CastWho const& other) const { return !(*this == other); }
 };
 
@@ -94,20 +91,26 @@ inline char const* RoleName(Role role)
     return "dps";
 }
 
+// What the rows of a window say the bot was. Read once when the window opens (the spec is a talent scan, so never per
+// cast), so a respec shows from the next window on.
+struct CastLabels
+{
+    Role role = Role::Dps;
+    int32_t tree = -1;  // talent tree 0-2, -1 = unknown
+};
+
 struct CastRow
 {
     CastKey key;
     uint32_t count = 0;
-    CastWho who;
-    Role role = Role::Dps;
+    CastLabels labels;
 };
 
 // Distinct (spell, rank, target kind, combat) keys one bot may hold in one window. A real bot casts a few dozen
 // spells; the cap only bounds memory against a runaway caller. Casts past it are counted in Dropped().
 constexpr size_t kMaxKeysPerWindow = 256;
 
-// The talent tree word for a class id (1 warrior ... 11 druid) and tree index 0-2, "?" for anything else. The cached
-// "talent spec" value is (class * 3 - 2) + tree, so the tree comes from subtracting that base.
+// The talent tree word for a class id (1 warrior ... 11 druid) and tree index 0-2, "?" for anything else.
 inline char const* SpecWord(uint32_t classId, int32_t tree)
 {
     static char const* const kWords[][3] = {
@@ -129,11 +132,6 @@ inline char const* SpecWord(uint32_t classId, int32_t tree)
     return word ? word : "?";
 }
 
-inline char const* SpecWordForSpecValue(uint32_t classId, uint32_t specValue)
-{
-    return SpecWord(classId, int32_t(specValue) - int32_t(classId * 3 - 2));
-}
-
 // Window length as the config states it: 60 seconds when unset or zero, never below 10 (a row per few seconds would
 // give back the flood the window exists to prevent) and never above one hour.
 inline uint32_t ClampWindowSeconds(int64_t configured)
@@ -151,18 +149,18 @@ class CastTally
 {
 public:
     // Counts one accepted cast at `nowSec`. The open window closes first (its rows go to `closed`) when it has run for
-    // `windowSec` or when `who` differs from the one it opened with; the cast then opens the next window and `readRole`
-    // (returning a Role) is called once, for that window.
-    template <class ReadRole>
+    // `windowSec` or when `who` differs from the one it opened with; the cast then opens the next window and
+    // `readLabels` (returning CastLabels) is called once, for that window.
+    template <class ReadLabels>
     void Note(CastKey const& key, CastWho who, uint64_t nowSec, uint32_t windowSec, std::vector<CastRow>& closed,
-        ReadRole&& readRole)
+        ReadLabels&& readLabels)
     {
         CloseIfDue(nowSec, windowSec, closed, &who);
         if (counts_.empty())
         {
             windowStart_ = nowSec;
             who_ = who;
-            role_ = readRole();
+            labels_ = readLabels();
         }
         auto it = counts_.find(key);
         if (it != counts_.end())
@@ -199,14 +197,14 @@ private:
             return;
         closed.reserve(closed.size() + counts_.size());
         for (auto const& entry : counts_)
-            closed.push_back(CastRow{entry.first, entry.second, who_, role_});
+            closed.push_back(CastRow{entry.first, entry.second, labels_});
         counts_.clear();
     }
 
     std::map<CastKey, uint32_t> counts_;
     uint64_t windowStart_ = 0;
     CastWho who_;
-    Role role_ = Role::Dps;
+    CastLabels labels_;
     uint64_t dropped_ = 0;
 };
 

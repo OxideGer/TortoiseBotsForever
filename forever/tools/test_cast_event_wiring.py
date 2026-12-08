@@ -53,8 +53,10 @@ class CastEventWiringTest(unittest.TestCase):
         self.assertIn("SPELL_EFFECT_OPEN_LOCK", body)
         self.assertIn("SPELL_EFFECT_SKINNING", body)
         self.assertIn("TARGET_FLAG_DEST_LOCATION", body)
-        self.assertIn("who.spec = uint8(GetTalentSpec());", body)
         self.assertIn("who.forcedRole = GetForcedRole();", body)
+        # The spec is a real read of the spent talents (AiFactory::GetPlayerSpecTab), not the value cached at login.
+        self.assertIn("AiFactory::GetPlayerSpecTab(bot)", body)
+        self.assertNotIn("GetTalentSpec", body)
 
     def test_window_is_per_bot(self):
         self.assertEqual(self.spells.count("CastEventWindow()"), 3)  # two calls and the definition
