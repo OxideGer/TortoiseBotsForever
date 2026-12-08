@@ -24578,6 +24578,14 @@ static void TestDirectLosWalksBackOnce()
     Run n = Start(&plan, 2);
     OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
     CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
+    // The lead bot already stands on the launch point: no walk back would move it, so the pause as today and the
+    // retry stays unspent.
+    Run c = Start(&plan, 2);
+    c.leadLastX = 20;
+    c.leadLastY = 0;
+    c.leadLastZ = 0;
+    OrderRefused(c, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(c.state == State::Paused && c.directLosRetryStep == static_cast<std::size_t>(-1));
 }
 
 // Codex/Opus on 269503e0: one partial path toward one point does not prove an

@@ -11410,6 +11410,11 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     std::size_t const idx = DirectLosLaunchPoint(r);
     if (idx == static_cast<std::size_t>(-1))
         return false;
+    // The lead bot already stands on the point: the walk back would move nothing and the direct order would go out
+    // from the same spot that just refused it. The pause as before, with the retry unspent.
+    const PlanStep& launch = r.plan->steps[idx];
+    if (ai::PlanDistance(r.leadLastX, r.leadLastY, r.leadLastZ, launch.x, launch.y, launch.z) <= kArriveYd)
+        return false;
     r.directLosRetryStep = r.step;
     r.walkBack = true;
     r.walkBackIdx = r.walkBackStart = idx;
