@@ -330,15 +330,18 @@ void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
     bool const defer = PartyInInstance(playerGroup);
     for (auto itr = entry.claims.begin(); itr != entry.claims.end();)
     {
-        Player* bot = ObjectAccessor::FindPlayer(itr->bot);
-        if (!playerGroup || !bot || bot->GetGroup() != playerGroup)
+        Player* bot = ObjectAccessor::FindConnectedPlayer(itr->bot);
+        // A bot in a far teleport is off its old map for a moment: its claim stays, so a later pass judges it after it
+        // lands instead of leaving it above the cap with nobody watching.
+        bool const away = !bot || (!bot->IsBeingTeleported() && !bot->IsInWorld());
+        if (!playerGroup || away || bot->GetGroup() != playerGroup)
         {
             itr = entry.claims.erase(itr);
             entry.complete = false;
             entry.reported.clear();
             continue;
         }
-        if (defer)
+        if (defer || bot->IsBeingTeleported())
             break;
         bool const inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
         if (lfgfill::ClaimAboveCap(bot->GetLevel(), itr->owned, inInstance, cap))
@@ -353,13 +356,15 @@ void ReleaseClaimsAboveCap(Entry& entry, Player* player, std::uint32_t cap)
     }
 }
 
-// A claim whose bot left the party (or the world) is dropped; the slot is filled again on the next pass.
+// A claim whose bot left the party (or the world) is dropped; the slot is filled again on the next pass. A bot in a far
+// teleport is still in the party, so it keeps its claim until it lands.
 void DropLostClaims(Entry& entry, Player* player)
 {
     for (auto itr = entry.claims.begin(); itr != entry.claims.end();)
     {
-        Player* bot = ObjectAccessor::FindPlayer(itr->bot);
-        if (!bot || !bot->IsInWorld() || bot->GetGroup() != player->GetGroup())
+        Player* bot = ObjectAccessor::FindConnectedPlayer(itr->bot);
+        bool const away = !bot || (!bot->IsBeingTeleported() && !bot->IsInWorld());
+        if (!player || away || bot->GetGroup() != player->GetGroup())
         {
             itr = entry.claims.erase(itr);
             entry.complete = false;
@@ -552,6 +557,16 @@ void Update(std::uint32_t diff)
             entry.listing = false;
             groupfinder::CancelTimer(entry.timer);
             LogLine(entry.playerName + " no longer leads the group its listing named; the fill stopped");
+            ++itr;
+            continue;
+        }
+        // A five-player listing does not survive the party becoming a raid (StartListingFill refuses one): the fill and
+        // its cap release stop, and the bots already grouped stay, as on a delist.
+        if (entry.listing && player->GetGroup() && player->GetGroup()->isRaidGroup())
+        {
+            entry.listing = false;
+            groupfinder::CancelTimer(entry.timer);
+            LogLine(entry.playerName + "'s party became a raid; the five-player fill stopped");
             ++itr;
             continue;
         }

@@ -115,7 +115,7 @@ class Wiring(unittest.TestCase):
                       "a member in a far teleport is off its old map and FindPlayer misses it: the guard must see it")
         self.assertIn("member->IsBeingTeleported()", party,
                       "a member on its way into an instance must defer the release like one already inside")
-        self.assertIn("if (defer)\n            break;", release,
+        self.assertIn("if (defer || bot->IsBeingTeleported())\n            break;", release,
                       "the instance check must stop the release, not just be computed")
         update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
         self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", update,
@@ -127,6 +127,24 @@ class Wiring(unittest.TestCase):
         self.assertEqual(body.count("lfg::CancelListingFill(player)"), 3,
                          "a delisted, unknown-activity or non-five-player relist must stop the previous listing's "
                          "fill: its dungeon is no longer listed and its cap must not keep releasing bots")
+
+    def test_claim_cleanup_keeps_a_teleporting_bot(self):
+        fill = strip_comments(read(FILL))
+        for name in ("void ReleaseClaimsAboveCap", "void DropLostClaims"):
+            body = fill[fill.index(name):]
+            body = body[:body.index("\n}\n")]
+            self.assertIn("ObjectAccessor::FindConnectedPlayer(itr->bot)", body,
+                          name + " must find a bot in a far teleport: FindPlayer returns null for it and the claim "
+                          "would be dropped with the bot still above the cap")
+            self.assertIn("!bot->IsBeingTeleported() && !bot->IsInWorld()", body,
+                          name + " must judge a missing bot by its own teleport state, not drop it mid-zone")
+        release = fill[fill.index("void ReleaseClaimsAboveCap"):]
+        release = release[:release.index("\n}\n")]
+        self.assertIn("if (defer || bot->IsBeingTeleported())", release,
+                      "a bot still zoning is judged on the next pass, not released from the wrong map")
+        update = fill[fill.index("void Update(std::uint32_t diff)"):fill.index("bool ParseDungeonId")]
+        self.assertIn("player->GetGroup()->isRaidGroup()", update,
+                      "a party turned into a raid keeps no five-player listing: its cap release must stop")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))
