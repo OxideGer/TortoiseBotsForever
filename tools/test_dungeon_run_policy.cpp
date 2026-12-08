@@ -14151,6 +14151,83 @@ static void TestStandPullMixedGhostAndCorpseIsRecovered_1104()
     CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
 }
 
+// T16: the ghost rescue is queued and the member reads absent for a tick (its worldport): the regroup does not pause
+// over the landing. Fails before the fix: with no ghost in the facts the recovery stopped and the regroup's revive
+// budget paused the run before the teleport landed.
+static void TestStandPullGhostRescueLandingDoesNotPause_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghost = Party(105.0f);
+    ghost.dead = 1;
+    ghost.alive = 4;
+    ghost.deadNames = {"Ann"};
+    ghost.ghosts = 1;
+    ghost.ghostNames = {"Ann"};
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, ghost, kTickMs);
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+    Facts landing = ghost;
+    landing.ghosts = 0;
+    landing.ghostNames.clear();
+    landing.absentNames = {"Ann"}; // out of the world while it ports
+    Tick(r, landing, kTickMs);
+    CHECK(r.state == State::Running); // never the revive pause over a landing teleport
+    CHECK(r.note.find("(revived, teleporting to the lead bot)") != std::string::npos);
+}
+
+// T17: a placed run on the pull row whose return does not apply (a real player, the walk-back rescue off): the party
+// still walks back to the row's stand. Fails before the fix: WalkBackPoint named the pull row and StartWalkBack
+// scheduled no walk, leaving the party beside the pack.
+static void TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    Run p = Start(&plan, 2);
+    p.startStep = 2;
+    p.routeKnown = false;
+    p.checkpoint = static_cast<std::size_t>(-1);
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(p, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    dead.players.push_back(visitor);
+    CHECK(Tick(p, dead).empty());
+    CHECK(p.regroup && !p.wipeReturnStandRow); // the return is not the party's
+    Facts up = StandRow1104Up(105.0f);
+    up.players.push_back(visitor);
+    CHECK(Tick(p, up).empty());
+    CHECK(!p.strandDue);
+    CHECK(p.walkBack && p.walkBackIdx == 1); // the row's stand
+    // The walk-back rescue off.
+    Run off = Start(&plan, 2);
+    off.startStep = 2;
+    off.routeKnown = false;
+    off.checkpoint = static_cast<std::size_t>(-1);
+    Facts fight2 = Party(105.0f);
+    fight2.anyInCombat = true;
+    Tick(off, fight2);
+    Facts dead2 = Party(105.0f);
+    dead2.dead = 3;
+    dead2.alive = 2;
+    dead2.deadNames = {"Ann", "Bo", "Cy"};
+    dead2.walkBackRescue = false; // the key off: the return does not apply to this party
+    CHECK(Tick(off, dead2).empty());
+    CHECK(off.regroup && !off.wipeReturnStandRow);
+    CHECK(Tick(off, dead2) == "revive party"); // no resurrector: the plain regroup
+    Facts up2 = StandRow1104Up(105.0f);
+    up2.walkBackRescue = false;
+    CHECK(Tick(off, up2).empty());
+    CHECK(off.walkBack && off.walkBackIdx == 1);
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64284,6 +64361,8 @@ int main()
     TestStandPullStuckGhostIsFetched_1104();
     TestStandPullPlacedRunReturnsToTheStand_1104();
     TestStandPullMixedGhostAndCorpseIsRecovered_1104();
+    TestStandPullGhostRescueLandingDoesNotPause_1104();
+    TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

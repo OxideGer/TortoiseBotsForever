@@ -14723,6 +14723,17 @@ inline std::size_t StandRowReturnPoint(const Run& r, std::size_t fallback)
     return (walked || r.startStep == r.step) ? stand : fallback;
 }
 
+// #1104: the point a walk back takes on a stand-pull PULL row: the row's own stand, also when the run was placed on the
+// pull row itself (WalkBackPoint's start-step floor names the pull row then, and StartWalkBack would schedule no walk at
+// all). A party the return does not apply to (a real player, the walk-back rescue off) takes the same stand: it is the
+// row's own way back, not the pack's point. Every other row, and a run placed before the stand, keeps `fallback`.
+inline std::size_t StandRowWalkBackPoint(const Run& r, std::size_t fallback)
+{
+    if (r.step == 0 || (r.startStep != r.step && !r.wipeReturnStandRow) || !StandPullRowStand(r))
+        return fallback;
+    return r.step - 1;
+}
+
 // A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
 // be walked (frozen, held for a summon or return, off the plan's map or copy, in a fight, on a crowd-control wait, or
 // moved by a route return or summon walk).
@@ -19911,7 +19922,7 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
         return;
     // #1104: a stand-row return walks back to its stand even when the run was placed on the pull row (WalkBackPoint's
     // start-step floor names the pull row then, and its `last == r.step` below would schedule no walk at all).
-    std::size_t const last = StandRowReturnPoint(r, WalkBackPoint(r)); // (WalkBackPoint: also the noPathSkips case)
+    std::size_t const last = StandRowWalkBackPoint(r, WalkBackPoint(r)); // (WalkBackPoint: also the noPathSkips case)
     // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
     if (PlacedRunRescue(r, f))
         return;
@@ -35949,8 +35960,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // #1104: a stand-row near wipe raises the bodies lying beside the party first (the hold below); once
                 // ghosts are all that is left down, the full wipe's bounded ghost recovery takes them over, so a corpse
                 // path that does not come back never ends in the regroup's revive pause.
-                bool const ghostOnly = !wipeReturnReleases && f.ghosts > 0 &&
-                    (f.ghosts == f.dead || r.regroupMs >= kRegroupReviveMs);
+                // A rescue already sent (a worldport reads the member absent for a tick) stays with the recovery too:
+                // the regroup's revive pause must not fire over a teleport that is landing.
+                bool const ghostOnly = !wipeReturnReleases &&
+                    (!r.ghostRescueTries.empty() ||
+                        (f.ghosts > 0 && (f.ghosts == f.dead || r.regroupMs >= kRegroupReviveMs)));
                 if ((wipeReturnReleases || ghostOnly) && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
