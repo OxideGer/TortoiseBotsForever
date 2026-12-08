@@ -4734,7 +4734,8 @@ def test_gnomeregan_group7_side_packs_1133():
     if own31 != {20030335, 20033459}:
         problems.append(f'leg 3 seq 31 owns {sorted(own31)}, not the south pack')
     # the nearest living spawn the fix leaves at the stand is the 6232 20030254 at 42.7 yd (a stand moved closer fails here)
-    live = sorted((math.dist(stand, (s['x'], s['y'], s['z'])), s['guid']) for s in spawns
+    stand_pt = tuple(float(after_rows[stand][c]) for c in 'xyz')
+    live = sorted((math.dist(stand_pt, (s['x'], s['y'], s['z'])), s['guid']) for s in spawns
                   if owners.get(s['guid']) != q and not (owners.get(s['guid']) is not None and owners[s['guid']] < q))
     if not live or live[0][1] != 20030254 or abs(live[0][0] - 42.7) > 0.05:
         problems.append(f'the nearest living spawn left of the group 7 stand is not 6232 20030254 at 42.7 yd: {live[:3]}')
