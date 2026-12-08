@@ -2239,6 +2239,84 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
     return problems
 
 
+# TBF #1056: the rfd-2 live run paused three times at leg 2 seq 0 ("stall:partial ... toward 2301.9 933.7 25.6"): the point is 42.5 yd
+# under the upper hall's mesh, so every walk to it is a partial path. The migration moves it onto the ground floor mesh.
+RFD_LEG2_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_02_tortoisebots_plan_razorfen_downs_leg2_start.sql')
+RFD_MESH_POINTS = os.path.join(ROOT, 'data', 'razorfen-downs-mesh-points.tsv')
+RFD_OLD_POINT = (2301.880, 933.651, 25.604)
+RFD_MESH_MAX_YD = 5.0          # the run refuses a move whose path ends farther than this from its point (off-mesh)
+
+
+def test_razorfen_downs_leg2_start():
+    """TBF #1056: Razorfen Downs leg 2 seq 0 is on the navmesh. The migration is one idempotent UPDATE of that row only, moves it
+    within 25 yd of the old point onto the ground floor (z within 5 yd of the old z), keeps it out of every spawn's reach but the
+    next pull's group, and every move row of the plan is listed in forever/data/razorfen-downs-mesh-points.tsv (the offline probe of
+    map 129's tiles, which are not in the repository) within 5 yd of the mesh, the old point listed nowhere."""
+    if not os.path.exists(RFD_LEG2_FIX):
+        return [f'{os.path.basename(RFD_LEG2_FIX)} is missing']
+    problems = []
+    text = open(RFD_LEG2_FIX, encoding='utf-8').read()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the leg 2 start migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    updates = re.findall(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'razorfen_downs' AND `leg` = (\d+) AND "
+                         r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S)
+    if [(u[1], u[2], u[3]) for u in updates] != [('2', '0', 'move')]:
+        return problems + [f'the migration must update leg 2 seq 0 (move) and nothing else, found {[(u[1], u[2], u[3]) for u in updates]}']
+    set_cols = dict(re.findall(r"`(\w+)` = ([-\d.]+)", updates[0][0]))
+    if set(set_cols) != {'x', 'y', 'z'}:
+        problems.append(f'the migration sets {sorted(set_cols)} besides the comment, not x, y, z')
+    plan_text = open(os.path.join(ROOT, 'sql', 'world', '2026_11_23_19_tortoisebots_plan_razorfen_downs.sql'), encoding='utf-8').read()
+    table = P.parse_sql(plan_text)
+    rows = {(int(s['leg']), int(s['seq'])): dict(s) for s in table['ai_dungeon_step'][1]}
+    old = rows[(2, 0)]
+    if zf_xyz(old) != RFD_OLD_POINT or old['kind'] != 'move':
+        problems.append(f'the plan file row leg 2 seq 0 is {zf_xyz(old)}, not the stalled point {RFD_OLD_POINT}')
+    for col, val in set_cols.items():
+        rows[(2, 0)][col] = val
+    new = zf_xyz(rows[(2, 0)])
+    if new == RFD_OLD_POINT:
+        problems.append('leg 2 seq 0 still has the off-mesh point (2301.880 933.651 25.604)')
+    if math.dist(new[:2], RFD_OLD_POINT[:2]) > 25.0 or abs(new[2] - RFD_OLD_POINT[2]) > 5.0:
+        problems.append(f'leg 2 seq 0 {new} moved more than 25 yd (or 5 yd in z) from the old point {RFD_OLD_POINT}')
+    nxt = rows[(2, 1)]
+    if nxt['kind'] != 'pull' or math.dist(new, zf_xyz(nxt)) > 30.0:
+        problems.append('leg 2 seq 1 is not the pull of group 1 within 30 yd of the new point')
+    spawns, _paths = P.read_spawns(129)
+    pulled = {int(e) for e in nxt['entries'].split(',')}
+    near = [s for s in spawns if abs(s['z'] - new[2]) <= 8.0 and math.hypot(s['x'] - new[0], s['y'] - new[1]) < 15.0
+            and s['entry'] not in pulled]
+    if near:
+        problems.append(f'spawn {near[0]["guid"]} (entry {near[0]["entry"]}) stands under 15 yd from the new point and is not in the next pull')
+    # every move point of the plan is on the mesh (the probe's list is matched by POINT, 0.0015 yd, kind included)
+    probe = []
+    if not os.path.exists(RFD_MESH_POINTS):
+        return problems + ['forever/data/razorfen-downs-mesh-points.tsv is missing']
+    for line in open(RFD_MESH_POINTS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        probe.append((kind, (float(x), float(y), float(z)), float(off)))
+    close = lambda a, b: all(abs(u - v) <= 0.0015 for u, v in zip(a, b))
+    if any(e[0] == 'move' and close(e[1], RFD_OLD_POINT) for e in probe):
+        problems.append('the mesh list still lists the old leg 2 seq 0 point')
+    missing = []
+    for k, r in sorted(rows.items()):
+        if r['kind'] not in ('move', 'move_direct'):
+            continue
+        hit = [e for e in probe if e[0] == r['kind'] and close(e[1], zf_xyz(r))]
+        if not hit:
+            missing.append(k)
+        elif max(e[2] for e in hit) > RFD_MESH_MAX_YD:
+            problems.append(f'leg {k[0]} seq {k[1]} {zf_xyz(r)} is {max(e[2] for e in hit):.2f} yd off the mesh (over {RFD_MESH_MAX_YD:.0f})')
+    if missing:
+        problems.append(f'move rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
+    mine = [e for e in probe if close(e[1], new)]
+    if not mine or max(e[2] for e in mine) > 0.5:
+        problems.append('leg 2 seq 0 is not on the ground floor mesh (over 0.5 yd off it)')
+    return problems
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2322,6 +2400,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns()
     print('zulfarrak stairs base wait guards:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_razorfen_downs_leg2_start()
+    print('razorfen_downs leg 2 start:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
