@@ -21950,8 +21950,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // The target's own clock leaves out the time another patrol held the row (Run::standPullOtherMs, as the gate counts it): a
     // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
     std::uint32_t const waitedMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
-    if (bounded && waitMs + r.standPullOtherMs > r.standPullCapMs)
-        r.standPullCapMs = waitMs + r.standPullOtherMs;
+    if (bounded)
+        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
     bool const pullOut = bounded && known && order;
     // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
     // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
@@ -22392,8 +22392,14 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // left just after the target's lap passed must not leave the target no wait (the plain pull would go out at once, the
     // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
     // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
-    if (!hold.bounded && (canPull || plainAfterLoop) && waitMs > r.standPullCapMs)
-        r.standPullCapMs = waitMs; // a lap wait past 600 s: the gate's ceiling for this step is that wait (StandPullCapMs)
+    // The ceiling for this step (StandPullCapMs): the target's lap wait PLUS the time other patrols held the row, so a blocker
+    // that held 200 s leaves the target its whole lap (never past kPatrolLapMaxWaitMs); and a blocker's bounded hold gets
+    // the gather time (ai::kStandPullGatherMs) past its end for the shot's own prerequisites (a member walking back to the
+    // stand), so the ceiling never ends the very tick the shot is sent.
+    if (!hold.bounded && (canPull || plainAfterLoop))
+        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
+    else if (hold.bounded)
+        r.standPullCapMs = std::max(r.standPullCapMs, waitMs + static_cast<std::uint32_t>(ai::kStandPullGatherMs));
     std::uint32_t const elapsedMs = hold.bounded ? (r.standPullMs >= StandPullCapMs(r) ? r.standPullMs : r.standPullBlockerMs)
         : !other && (canPull || plainAfterLoop) && r.standPullMs < StandPullCapMs(r)
             ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
@@ -23250,6 +23256,28 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     }
     if (!f.seen && !unseenAtStand)
     {
+        // A kPlanFlagStandPullNoWalk row never walks toward the pack on its own (#1028): with no stand (no move row right
+        // before it in its leg; StandPullPullRow is false, so no gate acts) it pauses once, and with the lead off its stand
+        // (a fight, a resume or a summon moved it) it walks back to the stand first. A resume lifts both: the approach as before.
+        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && !f.anyInCombat && f.leadAlive)
+        {
+            const PlanStep* const stand = StandPullStand(r, s);
+            if (!stand)
+            {
+                MarkStandPullSpent(r);
+                Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
+                return;
+            }
+            if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand->x, stand->y, stand->z) > kHoldReturnYd)
+            {
+                if (!WalkTo(r, f, stand->x, stand->y, stand->z, false, dt, order))
+                {
+                    if (r.state == State::Running)
+                        r.note = "stand pull: back to the stand; its pack is out of sight and the row never walks to it";
+                    return;
+                }
+            }
+        }
         // A kPlanFlagStandPullNoWalk row whose gate wait is spent with the point still out of sight and nothing it could
         // pull or wait for (a lone patroller beyond the read, outside any formation): the approach walk is the very walk the
         // flag forbids, so the run pauses once first, naming the unit (#1028). A resume then approaches as before.
