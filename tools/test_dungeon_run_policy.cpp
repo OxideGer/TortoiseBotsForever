@@ -13876,16 +13876,19 @@ static void TestStandPullWipeHoldsForThePartysResurrector_1104()
     CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
 }
 
-// T8: a stand-row return whose armed rescue is refused before any bot moved (a landing patrol the plan does not know,
-// a member the host will not move) falls back to the walk back to the stand, never pausing the bot-only party beside the
-// pack; a party one sent teleport already split still pauses with the reason. Fails before the fix: the arming cleared
-// the stand-row latch and the rescue's own stop paused.
+// T8: a stand-row return whose armed rescue is refused before any bot moved (a member the host will not move) falls
+// back to the walk back to the stand, never pausing the bot-only party beside the pack; a party one sent teleport
+// already split still pauses with the reason. Fails before the fix: the arming cleared the stand-row latch and the
+// rescue's own stop paused. Round 4: a stand the return refused itself (wet, or held by live hostiles) is no walk's
+// target: the newest earlier point the return accepts is walked, and with none the run pauses with the refusal.
 static void TestStandPullArmedReturnRefusedWalksBack_1104()
 {
     DungeonPlan plan = StandRow1104Plan();
     // A pool over the landing (a patrol the plan does not know can stand there): the rescue's own landing check refuses.
     auto wetLanding = [](float, float, float) { return true; };
-    // A. A wet landing: the rescue stops on its own landing check, before any member moved.
+    // A. A wet stand: the rescue stops on its own landing check, before any member moved, and the stand the return
+    // refused is no walk back's target either (round 4). Every point is wet, so no earlier point the return accepts
+    // is left: the run pauses with the return's refusal instead of walking the party into the liquid.
     Run wet = Start(&plan, 2);
     wet.checkpoint = 1;
     wet.routeKnown = true;
@@ -13897,10 +13900,11 @@ static void TestStandPullArmedReturnRefusedWalksBack_1104()
     flooded.pointLiquid = wetLanding;
     RescueReadClear(flooded, wet);
     CHECK(Tick(wet, flooded).empty());
-    CHECK(wet.state == State::Running); // never the pause
+    CHECK(wet.state == State::Paused); // never a walk into the stand
     CHECK(!wet.strandDue && !wet.strandWipe && !wet.wipeReturnStandRow);
-    CHECK(wet.walkBack && wet.walkBackIdx == 1); // the walk back's point is the stand
-    CHECK(wet.note.find(": the party walks back to the stand") != std::string::npos);
+    CHECK(!wet.walkBack);
+    CHECK(wet.note == "wipe return refused: the teleport to the point of step 2 is not taken: the point or a member's "
+        "landing is in liquid or off the lead bot's floor (the party does not walk back into it)");
     // B. A member the rescue cannot move before its first teleport: the same walk back.
     Run offMap = Start(&plan, 2);
     offMap.checkpoint = 1;
@@ -14289,6 +14293,41 @@ static void TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104()
     CHECK(!released); // the 60 s re-send is held off, the cast is never cut
     CHECK(fetched); // the ghost's own recovery goes on
     CHECK(r.state == State::Running); // never the regroup's pause
+}
+
+// T20 (round 4): the stand the return refused because live hostiles hold it is no walk back's target: the party walks
+// to the newest point before it that the wipe return's own search accepts (a placed run's points before its start step
+// included), never into the pack. Fails before the fix: StartWalkBack's earlier-point search stopped at the placed
+// run's start step and fell back to the held stand itself.
+static void TestStandPullHeldStandWalksToTheEarlierPoint_1104()
+{
+    // The entrance row, a route row, the stand, and the stand-pull pull row.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    // The glue's read: a live hostile holds the stand, and a member on another map stops the rescue before it moved.
+    Facts held = up;
+    held.rescueRead = true;
+    held.rescueReadX = 50.0f;
+    held.rescueReadY = 0.0f;
+    held.rescueReadZ = 0.0f;
+    StandPackReach holder;
+    holder.x = 50.0f;
+    holder.reachYd = 20.0f;
+    held.rescueReach = {holder};
+    held.members[0].yd = 1000.0f;
+    CHECK(Tick(r, held).empty());
+    CHECK(r.state == State::Running); // never the pause: a safe earlier point exists
+    CHECK(!r.strandDue && !r.strandWipe && !r.wipeReturnStandRow);
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the route row before the stand, never the held stand
+    CHECK(r.note.find(": the party walks back to the stand") != std::string::npos);
 }
 
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
@@ -64428,6 +64467,7 @@ int main()
     TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104();
     TestStandPullGhostRecoveryWaitsForTheCorpseDeadline_1104();
     TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104();
+    TestStandPullHeldStandWalksToTheEarlierPoint_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
