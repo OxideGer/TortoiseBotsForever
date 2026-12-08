@@ -21,7 +21,8 @@ Liveness (plan order, legs ascending, seq ascending):
     A patrol lane stays alive until the row that pulls its last patroller. A unit that is not listed is NOT folded into a pack:
     it stays alive until its own row (the joiner rule below finds it). A boss row without a unit row for a target entry owns the
     nearest spawn of that entry within 15 yd of the row's point (the boss, or an add it kills first), so the boss is never his own
-    joiner and is dead after the row; extra spawns of the same entry stay living joiners;
+    joiner and is dead after the row; extra spawns of the same entry stay living joiners, and when another row already owns that
+    nearest spawn the boss row claims nothing (an ambiguous target keeps every candidate alive);
   * UNOWNED units are ALWAYS alive: a spawn no row owns is alive for the whole plan. A lane no row pulls (a patroller no row owns,
     or a lane with no spawn row) is only ever a WARNING (`UNPULLED lane`, never hidden: dire_maul_north's corridor Brute was such a
     patrol and wiped a run); `unpulled_lanes=True` makes them errors. Pool alternates (guid >= 25000000) are left out; `neutral`
@@ -41,8 +42,9 @@ Rules, per row inside `scope`:
     row must be a plain `move` of the same leg (runtime/DungeonRunPolicy.h StandPullStand): a rest, a `move_direct`, a
     `move_hop_exact` or any other row between means no stand, and the flagged row runs as a plain pull. The stand point must stay
     `stand_yd` (25, an error) from every living unit and lane except the pull's own, and the party stays there for the row's fight.
-    A stand BOSS is not held there when he is out of sight (the unseen stand wait is a pull-row rule): the hop from the stand to his
-    point is checked, and the next move is checked from the stand and from his point;
+    A stand row is not always held there: when its target stays unseen after the stand wait the run hops from the stand to its
+    point (a stand BOSS at once, a stand pull past its cap), so that line is checked and the next move is checked from the stand and
+    from the row's point;
   * rest: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
     does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
@@ -276,13 +278,12 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
         for want in dict.fromkeys([entry] + [int(e) for e in re.findall(r'\d+', str(r.get('entries') or ''))]):
             if want in matched:
                 continue
-            for d, guid in sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid'])
-                                  for s in packs if s['entry'] == want and s['guid'] not in owner):
-                if d > BOSS_OWN_YD:
-                    break
-                owner[guid] = q
-                per_row[q].append(guid)
-                break
+            nearest = sorted((math.dist((s['x'], s['y'], s['z']), here), s['guid']) for s in packs if s['entry'] == want)
+            # the nearest spawn is the one the row targets; when another row already owns it the plan is ambiguous, so nothing is
+            # claimed here and every candidate stays a living joiner
+            if nearest and nearest[0][0] <= BOSS_OWN_YD and nearest[0][1] not in owner:
+                owner[nearest[0][1]] = q
+                per_row[q].append(nearest[0][1])
     findings = []
 
     def alive(o, q):
@@ -389,7 +390,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             return nxt
         return None
 
-    pos, pos_row, boss_pos, boss_row = None, None, None, None   # boss_pos/boss_row: a stand boss may be approached, so the next walk starts there too
+    pos, pos_row, alt_pos, alt_row = None, None, None, None   # alt_pos/alt_row: a stand row may be approached, so the next walk starts from its point too
     in_scope = lambda k: scope is None or scope(k)
     for i, q in enumerate(order):
         r = steps[q]
@@ -404,14 +405,14 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
             pull_in_scope = lead_pull is not None and in_scope(lead_pull)
             if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row) or pull_in_scope):   # a walk belongs to both its end rows and the pull it leads into
                 check(q, walk_poly(q, pos, here), (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
-            if (boss_pos is not None and math.dist(boss_pos, here) > 0.5
-                    and (inscope or in_scope(pos_row) or in_scope(boss_row) or pull_in_scope)):
-                # the run approached the unseen stand boss: the party may walk on from his spot instead of the stand
-                check(q, [boss_pos, here], (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
+            if (alt_pos is not None and math.dist(alt_pos, here) > 0.5
+                    and (inscope or in_scope(pos_row) or in_scope(alt_row) or pull_in_scope)):
+                # the run approached the stand row's point: the party may walk on from that spot instead of the stand
+                check(q, [alt_pos, here], (walk_error_yd, walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes, 'walk')
             if s_pull is not None and (inscope or in_scope(s_pull)):
                 own, own_lanes = own_of(s_pull)
                 check(q, [here], (stand_yd, stand_yd, stand_lane_yd, stand_lane_yd), own, own_lanes, 'stand')
-            pos, pos_row, boss_pos, boss_row = here, q, None, None
+            pos, pos_row, alt_pos, alt_row = here, q, None, None
         elif kind == 'rest':
             if inscope and stand_pull(i) is None:   # a rest before a stand pull is the stand, checked on its move row
                 check(q, [here], (rest_error_yd, rest_yd, rest_error_yd, rest_yd), (), (), 'rest')
@@ -422,18 +423,19 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                 # the walk INTO a plain pull or boss (the party walks onto its own pack)
                 check(q, walk_poly(q, pos, here), (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
-            if (not is_stand and boss_pos is not None and math.dist(boss_pos, here) > 0.5
-                    and (inscope or in_scope(pos_row) or in_scope(boss_row))):
-                # an approached stand boss leaves the party on his spot: the approach may start there instead of the stand
-                check(q, [boss_pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
+            if (not is_stand and alt_pos is not None and math.dist(alt_pos, here) > 0.5
+                    and (inscope or in_scope(pos_row) or in_scope(alt_row))):
+                # an approached stand row leaves the party on its point: the approach may start there instead of the stand
+                check(q, [alt_pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
                       'walk into boss' if kind == 'boss' else 'walk into pull')
-            if is_stand and kind == 'boss':
-                boss_pos, boss_row = here, q   # the party may walk on from the boss spot, not the stand
+            if is_stand:
+                # a stand row is not always held there: when its target stays unseen after the stand wait the run hops from the
+                # stand to the point (runtime/DungeonRunPolicy.h: the unseen stand wait is a pull-row rule, and a pull past its cap
+                # approaches too), so that line is checked and the party may walk on from the point
+                alt_pos, alt_row = here, q
                 if pos is not None and math.dist(pos, here) > 0.5 and (inscope or in_scope(pos_row)):
-                    # a stand BOSS is not held at the stand when he is out of sight (the unseen stand wait is a pull-row rule,
-                    # DungeonRunPolicy.h unseenAtStand): the run hops from the stand to the boss point, so that line is checked too
                     check(q, [pos, here], (pull_walk_error_yd, pull_walk_yd, walk_lane_error_yd, walk_lane_yd), own, own_lanes,
-                          'walk into boss')
+                          'walk into boss' if kind == 'boss' else 'walk into pull')
             if inscope:
                 # the joiner rule: a living unit this row does not own, close to the fight's own positions, joins it. The own positions
                 # are the unit rows and the spawns the row owns (a boss spawn can stand off the row's point); a boss row with neither
@@ -479,7 +481,7 @@ def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, s
                                 f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
                         findings.append(Finding(q[0], q[1], kind, 'join', pid, d, 'warning', text))
             if not is_stand:
-                pos, pos_row, boss_pos, boss_row = here, q, None, None
+                pos, pos_row, alt_pos, alt_row = here, q, None, None
     return findings
 
 

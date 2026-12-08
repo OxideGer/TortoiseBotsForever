@@ -494,6 +494,24 @@ class Tbf1061(unittest.TestCase):
         errs, _ = PC.clearance(steps, [unit(2, 0, 999, 0.0, 100.0)], 0, spawn_data=([pack, boss], {}))
         self.assertTrue(any('seq 2 walk into pull' in e and 'living 101 1' in e for e in errs), errs)
 
+    def test_stand_pull_fallback_walk_is_checked(self):
+        # a pack 30 yd from the stand (past the 25 yd stand rule) on the stand-pull's fallback hop to its target
+        pack = dict(guid=1, entry=101, x=0.0, y=30.0, z=0.0, move=0, path=0)
+        target = dict(guid=2, entry=102, x=0.0, y=60.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): row('move', 0.0, 0.0), (0, 1): row('pull', 0.0, 60.0, 8192)}
+        errs, _ = PC.clearance(steps, [unit(1, 0, 102, 0.0, 60.0)], 0, spawn_data=([pack, target], {}))
+        self.assertTrue(any('seq 1 walk into pull' in e and 'living 101 1' in e for e in errs), errs)
+        self.assertFalse(any('stand' in e for e in errs), errs)
+
+    def test_ambiguous_boss_spawn_keeps_the_candidates_live(self):
+        # a later row owns the nearest spawn of the boss's entry: the boss row claims nothing and the other spawn stays a joiner
+        near = dict(guid=9, entry=8580, x=2.0, y=0.0, z=0.0, move=0, path=0)
+        far = dict(guid=10, entry=8580, x=9.0, y=0.0, z=0.0, move=0, path=0)
+        steps = {(0, 0): dict(row('boss', 0.0, 0.0), entry=8580), (0, 5): dict(row('pull', 2.0, 0.0), entries='8580')}
+        units = [unit(5, 0, 8580, 2.0, 0.0)]
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=([near, far], {}))
+        self.assertTrue(any('living 8580 10' in e and 'joins the fight' in e for e in errs), errs)
+
     def test_direct_move_is_not_a_stand(self):
         # the live stand (DungeonRunPolicy.h StandPullStand) must be a plain `move`: a direct hop before a flagged boss leaves the
         # boss running as a plain pull, so its walk is checked
