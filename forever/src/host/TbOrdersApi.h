@@ -122,8 +122,7 @@ bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
 // keeps the stored values for its first engine tick. A real player's character only stores the values (there is no bot kit to rebuild).
 // `lasting` marks the bot's own role (a `.bot role` or `.tb role` order) and writes it to the lasting role as well
 // (PlayerbotAIStorage::SetPlayerLastingRole), the one the talent build reads; a role a run, the dungeon finder or a group fill sets
-// for a while (SetBotRole, RestoreBotRole) leaves it false. It may stand alone (`roleSet` false): a spec order onto another tree writes
-// the lasting role while a temporary active role stays, so the release returns to the named tree's role. A role order and a protection-tab
+// for a while (SetBotRole, RestoreBotRole) leaves it false. A role order and a protection-tab
 // spec order settle each other, so the one written last wins (slice::spec::SettleRoleSpecOrder): a `.tb spec` of the protection tree is a
 // tank order, the bot's own dps or healer role order drops a stored protection tab the same write does not name, and a spec order onto
 // another tree writes that tree's role. Empty code = done, else the refusal code and detail.

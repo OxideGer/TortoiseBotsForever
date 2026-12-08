@@ -214,10 +214,10 @@ int main()
         CHECK(s.roleSet && s.role == hy::RoleDps && s.lasting);
         s = sp::SettleRoleSpecOrder(sp::ClassWarrior, {false, 0, false, 0, 2, hy::RoleTank, hy::RoleTank});
         CHECK(s.roleSet && s.role == hy::RoleDps && s.lasting);
-        // A temporary role (a run, the dungeon finder, a group fill) stays active until its feature releases it, but the lasting role
-        // follows the newer spec order, so the release returns the tree's role and not the tank that was replaced.
+        // An active temporary role (a run's, a fill's) is its holder's: the caller refuses a spec order in that state, and the settle
+        // leaves both stored roles alone.
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 1, hy::RoleTank, hy::RoleDps});
-        CHECK(!s.roleSet && s.lasting && s.role == hy::RoleDps);
+        CHECK(!s.roleSet && !s.lasting);
         // A temporary tank over a lasting non-tank is not the protection order's role: the settle leaves both alone.
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 1, hy::RoleNone, hy::RoleTank});
         CHECK(!s.roleSet && !s.lasting);
@@ -235,6 +235,12 @@ int main()
         // The kit follows the tab and the new role: holy or retribution, never the protection kit the old role named.
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, s.specTab, s.role, 0, 5, 31) == 0);
         CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 2, hy::RoleDps, 0, 5, 31) == 2);
+        // A spec order also settles a stored healing or damage role for a warrior or paladin: the named tree's role replaces it, so the
+        // reported role and the kit never disagree (holy is a healer, retribution and arms are damage).
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 2, 0, hy::RoleHealer, hy::RoleHealer});
+        CHECK(s.roleSet && s.role == hy::RoleDps && s.lasting);
+        s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {false, 0, false, 0, 2, hy::RoleDps, hy::RoleDps});
+        CHECK(s.roleSet && s.role == hy::RoleHealer && s.lasting);
         // The mirror: an owner's lasting tank order drops a stored tab in another tree (cleared, never re-spent), so the role's own
         // protection kit plays instead of leaving a tank on its damage kit.
         s = sp::SettleRoleSpecOrder(sp::ClassPaladin, {true, hy::RoleTank, true, -2, 2, hy::RoleDps, hy::RoleDps});

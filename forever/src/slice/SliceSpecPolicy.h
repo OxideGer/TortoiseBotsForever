@@ -160,17 +160,17 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
         order.role = 1 /*RoleTank*/;
         order.lasting = true;
     }
-    // A spec write onto another tree is the newer order for the role too: a holy, retribution, arms or fury order makes the bot the role that
-    // tree plays instead of the tank the protection order set. The lasting role follows always, so a temporary role a run or a fill releases
-    // returns to the named tree's role, not to the tank that was replaced; the active role is written only while it is that tank (a temporary
-    // dps on a lasting tank stays active until its feature releases it), and an explicit damage or healing role also keeps a Defensive Stance
-    // or a held shield from reading the bot as a tank again.
-    if (protTab >= 0 && !order.roleSet && order.specTab >= 0 && order.specTab != protTab &&
-        order.storedLasting == 1 /*RoleTank*/)
+    // A spec write onto another tree is the newer role order too: a holy, retribution, arms or fury order makes a warrior or paladin the role that
+    // tree plays, and writes it to the lasting role, so the kit, the reported role and a released temporary role all agree (a stored healing
+    // role no longer survives a retribution order, or the reverse). An active temporary role (a run's, a fill's) is left to its own holder: the
+    // caller refuses a spec order in that state. An explicit damage or healing role also keeps a Defensive Stance or a held shield from reading
+    // the bot as a tank again.
+    bool const temporary = order.storedRole != 0 && order.storedRole != order.storedLasting;
+    if (protTab >= 0 && !order.roleSet && order.specTab >= 0 && order.specTab != protTab && !temporary)
     {
         order.role = classId == ClassWarrior ? 4 /*RoleDps*/ : (order.specTab == 0 ? 2 /*RoleHealer*/ : 4 /*RoleDps*/);
         order.lasting = true;
-        order.roleSet = order.storedRole == 1 /*RoleTank*/;
+        order.roleSet = true;
     }
     // The bot's own non-tank role order supersedes a stored protection tab this write does not name: the role is the newer order, so the tab
     // goes with it (the talents' own read and the gear follow the role), and a later protection-tab write re-sets both.
