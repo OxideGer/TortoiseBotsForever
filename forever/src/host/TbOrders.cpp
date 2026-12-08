@@ -123,6 +123,7 @@ struct Order
     uint32 queuedAt = 0;
     bool placeMaintenance = false; // automatic walk-back or release, not a new player command
     bool fromRun = false;       // O6: the run leader's order (QueueOrder): owner is the bot itself, a pull hold anchors on the tank's own spot
+    uint32 losSerial = 0;       // the line-of-sight pull's move number: the hold this order places carries it (LosPullHoldIs)
     bool disengage = false;     // come: the fall back (stop the attack/cast/pet and hold passive on the way)
     bool placed = false;        // come: the placement's own order (only it keeps the combat-time behaviour)
     uint32 passiveToken = 0;    // come: the row's passive owner a walk back carries; 0 = the fall back's own come
@@ -610,6 +611,7 @@ struct LiftedRunHold
     h3::OrderSpec spec;                 // stay | come | move-direct, as the run issued it; placeMaintenance for the re-issue
     uint32 runId = 0;
     size_t step = size_t(-1);           // the run's step when the hold was placed
+    uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
 };
 
@@ -641,6 +643,7 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.launchZ = o.launchZ;
     hold.spec.fromRun = true;
     hold.spec.placeMaintenance = true;
+    hold.losSerial = o.losSerial;
     if (run::RunRec* runRec = RunOf(bot))
     {
         hold.runId = runRec->runId;
@@ -735,10 +738,12 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         // that step, at that point: a newer order or hold of the run is left alone.
         run::RunRec* const losRun = RunOf(bot);
         if (losRun && losRun->leader == bot->GetGUID() && losRun->runId == found->second.runId && !DungeonRun::LosPullKeepsHold(losRun->run) &&
-            DungeonRun::LosPullMoveIs(losRun->run, found->second.step, found->second.spec.x, found->second.spec.y, found->second.spec.z))
+            DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial))
         {
             RunHolds().erase(found);
-            ai->LiftRunHold(true);
+            // A newer order (a player's own `stay`) owns the bot now: the stale record goes, its movement is not touched.
+            if (ai->RunHoldActive())
+                ai->LiftRunHold(true);
             sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended with no fight to lift it)", bot->GetName().c_str());
         }
         return;
@@ -749,7 +754,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     run::RunRec* runRec = RunOf(bot);
     bool const sameRun = runRec != nullptr;
     // The hold a sight pull's move placed ends with that pull: the tank does not walk back to the point after the fight.
-    if (runRec && DungeonRun::LosPullMoveIs(runRec->run, hold.step, hold.spec.x, hold.spec.y, hold.spec.z))
+    if (runRec && DungeonRun::LosPullHoldIs(runRec->run, hold.step, hold.losSerial))
     {
         sLog.outString("TortoiseBots: %s's lifted run hold is dropped (the line-of-sight pull ended)", bot->GetName().c_str());
         if (!ai->HasActiveMovementStrategy())
@@ -803,12 +808,34 @@ void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)
     LiftRunHoldInFight(bot, ai);
 }
 
+// Whether a sight-pull move may still run: its own pull is live, on the order's step and number. The hold phase counts too: the policy may
+// enter it before the engine ran the queued move (the tank was already within the arrival yards), and that move's stay is what keeps the
+// tank in cover. A move that outlived its pull (the pull ended between the queue and this tick, a guard ended it, or a newer point was
+// picked) moves nobody and places no hold; the queue asks this before its own side effects, so a discarded move cancels nothing either.
+bool LosPullMoveLive(Player* bot, Order const& o)
+{
+    run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
+    // An ended record is no run to belong to (a former leader's record stays for status and events, and RunOf may return it first).
+    if (!rec || rec->stopped || rec->run.state == DungeonRun::State::Done)
+        return false;
+    return (rec->run.losPhase == DungeonRun::LosPullPhase::Go || rec->run.losPhase == DungeonRun::LosPullPhase::Hold) &&
+        DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
     if (!owner || !owner->IsInWorld())
         owner = bot;
     auto const act = [&](char const* key, Event event) { return ai->DoSpecificAction(key, event, true); };
+
+    // A sight pull's move that outlived its pull: reported as carried out (a late refusal would pause the run over an order only the sight
+    // pull itself dropped), and it changes nothing.
+    if (o.losSerial != 0 && !LosPullMoveLive(bot, o))
+    {
+        sLog.outString("TortoiseBots: %s's sight-pull move is dropped (the pull it belonged to ended)", bot->GetName().c_str());
+        return "ok";
+    }
 
     // #846: only a stay, come or direct step places a hold. Every other order ends the claim, so a later lift never
     // touches a stay the run did not place (a player's own `stay`, a pull's anchor), and a remembered hold is not put
@@ -1718,18 +1745,21 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     {
         Order order = std::move(rec->second.queue.front());
         rec->second.queue.pop_front();
-        bool const expired = now - order.queuedAt > OrderMaxAgeMs;
+        // A sight-pull move that outlived its pull (the tank's come or a follower's follow) is a benign discard: it runs nothing, places no
+        // hold, cancels no pending interrupt and no errand, and never expires into a failure the run would pause over.
+        bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);
+        bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
-        uint32 const droppedInterrupt = order.verb == "interrupt"
-            ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
-            : tactics::CancelPendingInterrupt(bot);
-        if (order.verb != "gather" && order.verb != "craft")
+        uint32 const droppedInterrupt = staleSightMove ? 0
+            : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
+                                        : tactics::CancelPendingInterrupt(bot);
+        if (!staleSightMove && order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
-        if (order.verb != "ride")
+        if (!staleSightMove && order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = expired ? "fail:expired" : Run(bot, ai, order);
+        std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
         // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer
@@ -2126,6 +2156,7 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     order.placed = spec.placed;
     order.passiveToken = spec.passiveToken;
     order.standHoldToken = spec.standHoldToken;
+    order.losSerial = spec.losSerial;
     Player* commander = CommanderOf(bot);
     order.owner = (commander && !spec.fromRun) ? commander->GetGUID() : bot->GetGUID();
     bool const queued = Enqueue(bot, std::move(order), code, detail, seq);
@@ -2143,6 +2174,43 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
         tbhost::downtime::End(bot, tbhost::downtime::kNoteBrokeOff, false, tbhost::downtime::HandBack::ToOrder);
     }
     return queued;
+}
+
+// The line-of-sight pull ended: the hold its own move placed goes with it at once, in a fight too. LiftRunHoldInFight's gate (a mob on a
+// party member) would otherwise keep the tank rooted at the point until combat drops, which the sight-lost ending can hit while the only
+// mob is on a pet. Only the lead bot's hold, on that step, by that move's number: a newer hold is left alone.
+void ReleaseLosPullHold(ObjectGuid leader)
+{
+    Player* const bot = ObjectAccessor::FindPlayer(leader);
+    if (!bot)
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end() || found->second.losSerial == 0)
+        return;   // no record, or an ordinary hold: never a run lookup
+    run::RunRec* const runRec = RunOf(bot);
+    if (!runRec || runRec->leader != bot->GetGUID() || DungeonRun::LosPullKeepsHold(runRec->run) ||
+        !DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial))
+        return;
+    PlayerbotAI* const ai = AiOf(bot);
+    if (!ai)
+        return;
+    // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): the stale record goes, its movement
+    // is not touched. A record this release already lifted in the fight waits for the out-of-combat resume, which restores the movement.
+    if (!ai->RunHoldActive())
+    {
+        if (!found->second.lifted)
+            RunHolds().erase(found);
+        return;
+    }
+    bool const inCombat = bot->IsInCombat();
+    bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    if (inCombat)
+        found->second.lifted = true;   // ... so the resume drops it and restores the movement, never this call's erase
+    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
+    // Out of the fight the drop is this call's own (the lift just restored the movement when none was active).
+    if (!inCombat)
+        RunHolds().erase(found);
+    sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
 }
 
 // The ground watch of `.tb order` (TbOrdersApi.h): the one place the console and the script provider agree on when a queued order drops it.

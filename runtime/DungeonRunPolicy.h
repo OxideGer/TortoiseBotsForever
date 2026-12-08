@@ -4271,13 +4271,19 @@ struct Run
     float losRefX = 0.0f, losRefY = 0.0f, losRefZ = 0.0f;
     float losX = 0.0f, losY = 0.0f, losZ = 0.0f;
     // The point of the last sight-pull move and its step: kept past the fight's end (the host drops the hold that move placed
-    // instead of putting it back, LosPullMoveIs).
+    // instead of putting it back, LosPullHoldIs).
     bool losMoveSet = false;
     std::size_t losMoveStep = static_cast<std::size_t>(-1);
     float losMoveX = 0.0f, losMoveY = 0.0f, losMoveZ = 0.0f;
+    // The sight-pull move's own number, never reset (not by ResetStep, not by EndLosPull): the order that places the hold carries it,
+    // so the cleanup after the fight matches that order, never a point.
+    std::uint32_t losMoveSerial = 0;
     std::uint32_t losMs = 0;     // the phase's clock
     std::uint32_t losOrders = 0; // `move` orders sent this fight
     std::string losOrder;        // the last `move` (OrderRefused tells it from the walk's)
+    // The last sight-pull `move`, kept past the pull's end (not cleared by EndLosPull): a refused or expired settlement of it must not
+    // reach the generic pause once the pull itself is over.
+    std::string losMoveOrder;
     // The rest under way ends at the light lines (RestLinesFor: the next fight is a small pull, or there is none ahead).
     bool restLight = false;
     // The step before was a pull or boss whose fight the party won (FightStep: "pack cleared", "boss down" after a
@@ -11497,6 +11503,14 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (r.losPhase == LosPullPhase::Go && !r.losOrder.empty() && order == r.losOrder)
     {
         LosPullEnd(r, "line-of-sight pull refused (" + answer + "): fighting");
+        return;
+    }
+    // The same move refused after the pull ended (a queued order settled late or expired): the pull's own rules already ended it and the fight
+    // goes on; never the generic pause the run would need a resume for.
+    if (!r.losMoveOrder.empty() && order == r.losMoveOrder)
+    {
+        r.losMoveOrder.clear();
+        r.note = "line-of-sight pull: its move was refused late (" + answer + "): fighting";
         return;
     }
     // The test speed leash's hold on the lead bot's own spot (SpeedLeashTick) refused: cmd move refuses before it
@@ -34902,6 +34916,10 @@ constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue i
 constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
 constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
 constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
+constexpr float kLosPullReachSlackYd = 0.5f;    // the point acceptance's own tolerance (LosPointRejectKind: no point past this)
+// The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
+// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
+constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
@@ -34926,7 +34944,7 @@ enum class LosReject { None, TooFar, Wet, Seen, NoPath, Detour, IdleNear, Beside
 inline LosReject LosPointRejectKind(const Run& r, const LosCandidate& c, const std::vector<StandHostile>& idle,
     std::uint32_t team)
 {
-    if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + 0.5f)
+    if (ai::PlanDistance(c.x, c.y, c.z, r.losRefX, r.losRefY, r.losRefZ) > kLosPullMaxYd + kLosPullReachSlackYd)
         return LosReject::TooFar;
     if (c.wet)
         return LosReject::Wet;
@@ -34985,6 +35003,24 @@ inline bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vec
     return true;
 }
 
+// An out-of-combat hostile belongs in the sight pull's one idle read when it can matter to any route the search checks: within the point's
+// own reach (kLosPullMaxYd + the acceptance's slack) plus kLosPullIdleYd around the reference (the stand), or within
+// kLosPullMaxPathYd + kLosPullPathIdleYd of the lead or of a follower (each follower's own way is read from where it stands, and that way is
+// at most kLosPullMaxPathYd long).
+inline bool LosIdleCounts(float ux, float uy, float uz, float refX, float refY, float refZ, float leadX, float leadY, float leadZ,
+    const std::vector<PathPoint>& followers)
+{
+    if (ai::PlanDistance(ux, uy, uz, refX, refY, refZ) <= kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd)
+        return true;
+    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
+    if (ai::PlanDistance(ux, uy, uz, leadX, leadY, leadZ) <= wayReach)
+        return true;
+    for (const PathPoint& f : followers)
+        if (ai::PlanDistance(ux, uy, uz, f.x, f.y, f.z) <= wayReach)
+            return true;
+    return false;
+}
+
 // The rejected points of a search by kind, for the run log: "12 seen by a shooter, 4 no or partial path, ..." (only the kinds
 // with a count; "none read" for no point read at all), so a live A/B shows why the pull never fired.
 inline std::string LosRejectCounts(const Run& r, const std::vector<LosCandidate>& candidates,
@@ -35041,10 +35077,10 @@ inline bool LosPullKeepsHold(const Run& r)
     return r.losPhase == LosPullPhase::Go || r.losPhase == LosPullPhase::Hold;
 }
 
-// The hold at (x, y, z) on `step` is the one the last sight-pull move placed: after the fight it is not put back.
-inline bool LosPullMoveIs(const Run& r, std::size_t step, float x, float y, float z)
+// The hold on `step` is the one the sight pull's move number `serial` placed: an ordinary hold at the same point (serial 0) is not it.
+inline bool LosPullHoldIs(const Run& r, std::size_t step, std::uint32_t serial)
 {
-    return r.losMoveSet && r.losMoveStep == step && ai::PlanDistance(x, y, z, r.losMoveX, r.losMoveY, r.losMoveZ) <= 0.5f;
+    return r.losMoveSet && r.losMoveStep == step && serial != 0 && serial == r.losMoveSerial;
 }
 
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
@@ -35081,6 +35117,7 @@ inline void LosPullPicked(Run& r, const std::vector<LosCandidate>& candidates, c
     r.losX = c.x;
     r.losY = c.y;
     r.losZ = c.z;
+    ++r.losMoveSerial;
     r.losMoveSet = true;
     r.losMoveStep = r.step;
     r.losMoveX = c.x;
@@ -35101,7 +35138,7 @@ inline void LosSightAnswered(Run& r, const std::vector<std::string>& exposed)
 {
     r.losSightWanted = false;
     r.losSightMs = 0;
-    if (r.losPhase != LosPullPhase::Go)
+    if (r.losPhase != LosPullPhase::Go && r.losPhase != LosPullPhase::Hold)
         return;
     r.losSightKnown = true;
     r.losExposed.clear();
@@ -35270,6 +35307,10 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         {
             r.losPhase = LosPullPhase::Hold;
             r.losMs = 0;
+            // The hold asks its own sight question: a shooter that regains sight of a bot there ends it (the cover no longer holds).
+            r.losSightKnown = false;
+            r.losSightMs = 0;
+            r.losExposed.clear();
         }
         else if (arrived && r.losGatherMs >= kLosPullGatherMs)
         {
@@ -35290,6 +35331,7 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
                 ++r.losOrders;
                 order = MoveOrder(r.losX, r.losY, r.losZ, false);
                 r.losOrder = order;
+                r.losMoveOrder = order;
                 r.note = "line-of-sight pull: the party steps out of sight of " + std::to_string(r.losShooters.size()) +
                     " ranged unit(s) at " + Num(r.losX) + " " + Num(r.losY) + " " + Num(r.losZ) + " (" + Num(away) + " yd)";
                 return true;
@@ -35331,6 +35373,15 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         else
             LosPullEnd(r, "line-of-sight pull: held " + std::to_string(kLosPullHoldMs / 1000) + " s, fighting");
         return !order.empty();
+    }
+    // A shooter that regains sight of a bot in the hold: the cover no longer holds, the fight is the bots' own again.
+    r.losSightMs += dt;
+    if (!r.losSightWanted && r.losSightMs >= kLosPullSightEveryMs)
+        r.losSightWanted = true;
+    if (r.losSightKnown && !r.losExposed.empty())
+    {
+        LosPullEnd(r, "line-of-sight pull: a shooter sees " + r.losExposed + " again, fighting");
+        return false;
     }
     return false;
 }

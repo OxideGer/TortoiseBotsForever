@@ -48308,12 +48308,11 @@ static void TestLosPullKeepsTheHoldAndDropsItAfterTheFight()
     Facts calm = Party(0);
     Tick(r, calm);
     CHECK(r.losPhase == LosPullPhase::Watch);
-    CHECK(LosPullMoveIs(r, step, -6.0f, 3.0f, 0.0f));
-    CHECK(LosPullMoveIs(r, step, -5.8f, 3.2f, 0.0f));
-    CHECK(!LosPullMoveIs(r, step, -6.0f, 9.0f, 0.0f)); // another hold of the step is the run's
-    CHECK(!LosPullMoveIs(r, step + 1, -6.0f, 3.0f, 0.0f)); // ... and so is the same point on another step
+    CHECK(LosPullHoldIs(r, step, r.losMoveSerial) && r.losMoveSerial == 1); // the sight pull's own move
+    CHECK(!LosPullHoldIs(r, step, 0));                  // an ordinary hold at the same point is the run's
+    CHECK(!LosPullHoldIs(r, step + 1, r.losMoveSerial)); // ... and so is the same move on another step
     Run none = LosFightRun(plan);
-    CHECK(!LosPullMoveIs(none, none.step, -6.0f, 3.0f, 0.0f) && !LosPullKeepsHold(none));
+    CHECK(!LosPullHoldIs(none, none.step, 1) && !LosPullKeepsHold(none));
     // A move the glue vetoes as it goes out (a patrol came within the ring): ended, no order, nothing kept.
     Run v = LosFightRun(plan);
     Facts g = LosFightFacts(30);
@@ -48585,6 +48584,104 @@ static void TestLosPullRouteIsClearForTheFollowersToo()
     CHECK(LosPointReject(r, bad, {}, 0) == "a follower's way to it fails the same rules");
     CHECK(PickLosPoint(r, {bad}, {}, 0) == -1);
     CHECK(LosRejectCounts(r, {bad}, {}, 0) == "1 a follower's way");
+}
+
+// #1063: the idle read covers a follower's own route too: a pack 50 yd from the tank and 10 yd from a follower counts (the old 45 yd
+// lead filter missed it), and the route check refuses a follower way that passes it.
+static void TestLosIdleCountsAPackBesideAFollowerFarFromTheLead()
+{
+    std::vector<PathPoint> near = {PathPoint{40, 0, 0}};
+    CHECK(LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, near));        // 50 yd from the tank, 10 yd from a follower
+    CHECK(!LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, {}));         // no follower there: past the lead's own 45 yd
+    std::vector<PathPoint> far = {PathPoint{40, 0, 0}};
+    CHECK(!LosIdleCounts(60, 60, 0, 0, 0, 0, 0, 0, 0, far));       // 84 yd from everyone
+    // The point acceptance's own 0.5 yd slack: a pack just past 35 yd from the stand can still be 20 yd from an outer-ring point.
+    CHECK(LosIdleCounts(35.2f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
+    CHECK(!LosIdleCounts(35.6f, 0, 0, 0, 0, 0, 100, 0, 0, {}));
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    LosCandidate lead = LosPoint(0, 0, 5);
+    std::vector<StandHostile> idle = {StandHostile{50, 5, 0, 7}};
+    LosCandidate way = LosPoint(0, 3, 9);
+    way.path = {PathPoint{45, 0, 0}, PathPoint{55, 5, 0}, PathPoint{0, 3, 0}};
+    CHECK(LosRouteClear(r, lead, {}, idle, 0));                    // the lead bot's own way is clear ...
+    CHECK(!LosRouteClear(r, lead, {way}, idle, 0));                // ... the follower's passes the pack
+    // ... and the outer ring: a point at 15.4 yd of the stand is accepted, and the pack at 35.2 is its 19.8 yd clearance.
+    LosCandidate outer = LosPoint(15.4f, 0, 5);
+    CHECK(LosPointReject(r, outer, {StandHostile{35.2f, 0, 0, 7}}, 0) == "another pack close by");
+}
+
+// #1063: one read radius covers every follower's way: a follower stands at most kLosPullMaxPathYd from the lead, its way is at most
+// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts.
+static void TestLosIdleReadCoversEveryFollowerWay()
+{
+    CHECK(kLosPullIdleReadYd == 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd >= kLosPullMaxPathYd + kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd == 75.0f);
+}
+
+// #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
+static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    for (int i = 0; i < 2 && !r.losSightWanted; ++i)
+        CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(r.losSightWanted);
+    LosSightAnswered(r, {"Bot2's pet"});                   // a shooter on a pet: the tank must not stay rooted
+    CHECK(r.losSightKnown);
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2's pet again, fighting");
+    CHECK(!LosPullKeepsHold(r));
+}
+
+// A sight pull's move settled late (a queued order refused or expired after the pull ended) is the pull's own, never the generic pause.
+static void TestLosPullMoveRefusedAfterThePullEndsIsNoPause()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    std::string const move = Tick(r, f);
+    CHECK(move == "move -6.0 3.0 0.0");
+    LosPullEnd(r, "line-of-sight pull: the point was not reached in 10 s, fighting");
+    CHECK(r.state == State::Running);
+    OrderRefused(r, move, "failed: expired");
+    CHECK(r.state == State::Running);                       // never the generic pause
+    CHECK(r.note.find("its move was refused late") != std::string::npos);
+}
+
+// #1063: the hold cleanup matches the sight pull's own move number, not its coordinates: an ordinary hold at the same point (serial 0)
+// and an older move are left alone, and another step never matches.
+static void TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(r.losMoveSerial == 0);
+    CHECK(!LosPullHoldIs(r, r.step, 0));
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(r.losMoveSerial == 1);
+    CHECK(LosPullHoldIs(r, r.step, 1));
+    CHECK(!LosPullHoldIs(r, r.step, 0));                          // an ordinary hold at the same point
+    CHECK(!LosPullHoldIs(r, r.step + 1, 1));                      // another step
+    CHECK(!LosPullHoldIs(r, r.step, 2));                          // a move that was never placed
+    Run q = LosFightRun(plan);
+    CHECK(LosTicksToSearch(q, f) > 0);
+    LosPullPicked(q, {LosPoint(-6, 3, 9)}, {}, 0);
+    q.losPhase = LosPullPhase::Search;                            // a new search picks a new point
+    LosPullPicked(q, {LosPoint(-8, 3, 9)}, {}, 0);
+    CHECK(q.losMoveSerial == 2);
+    CHECK(!LosPullHoldIs(q, q.step, 1) && LosPullHoldIs(q, q.step, 2));   // the older move is not this hold
 }
 
 // The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
@@ -64402,6 +64499,11 @@ int main()
     TestLosPullRouteIsReadAgainBeforeTheMove();
     TestLosPullSightAnswerDiesWithTheArrival();
     TestLosPullRouteIsClearForTheFollowersToo();
+    TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
+    TestLosIdleReadCoversEveryFollowerWay();
+    TestLosPullHoldEndsWhenAShooterSeesABotAgain();
+    TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
+    TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
