@@ -53,6 +53,7 @@ import collections
 import math
 import os
 import sys
+import warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -62,6 +63,8 @@ STAND_PULL_FLAG = 8192
 POOL_GUID = 25000000
 OWN_TOL_YD = 0.6
 MOVE_KINDS = ('move', 'move_direct', 'move_hop_exact')
+
+Finding = collections.namedtuple('Finding', 'leg seq what kind ident yd level text')
 
 
 def _seg_point(p, a, b):
@@ -201,15 +204,15 @@ def owners_of(units, spawns, paths=None, roam_yd=0.0):
     return owner, per_row
 
 
-def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
-              dz=8.0, spawn_data=None, walk_lane_yd=None, walk_lane_error_yd=None, stand_lane_yd=None, roam_yd=15.0,
-              unpulled_lanes=False, rest_yd=None, rest_error_yd=None, pull_walk_yd=None, pull_walk_error_yd=None,
-              join_error_yd=16.5, join_warn_yd=25.0, used_pins=None):
-    """(errors, warnings): lists of strings, see the module text. A walk or rest closer than `walk_error_yd` (10) to a living unit
-    or lane is an error, closer than `walk_yd` (15) a warning (`walk_lane_*`, `rest_*`, `pull_walk_*` set other distances); a stand
-    closer than `stand_yd` (25) is an error. A joiner (a living unit the pull row does not own) within `join_error_yd` (16.5, 3D) of a
-    pull's own units is an error on that row, within `join_warn_yd` (25) a warning. A lane no row pulls is only ever a WARNING unless
-    `unpulled_lanes=True`: print them with `print_warnings`. `used_pins` (a set, optional) receives the key of every waiver a finding needed."""
+def clearance_findings(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
+                       dz=8.0, spawn_data=None, walk_lane_yd=None, walk_lane_error_yd=None, stand_lane_yd=None, roam_yd=15.0,
+                       unpulled_lanes=False, rest_yd=None, rest_error_yd=None, pull_walk_yd=None, pull_walk_error_yd=None,
+                       join_error_yd=16.5, join_warn_yd=25.0, used_pins=None, ahead=None, mate_yd=None):
+    """List of `Finding(leg, seq, what, kind, ident, yd, level, text)` (`kind` is 'pack', 'lane' or 'join'; `ident` is spawn guid
+    or path id; `level` is 'error' or 'warning'). Accepts and ignores deprecated `ahead` / `mate_yd` with one DeprecationWarning."""
+    removed = [k for k, v in (('ahead', ahead), ('mate_yd', mate_yd)) if v is not None]
+    if removed:
+        warnings.warn(f"plan_clearance: {', '.join(removed)} removed and ignored", DeprecationWarning, stacklevel=2)
     walk_lane_yd = walk_yd if walk_lane_yd is None else walk_lane_yd
     walk_lane_error_yd = walk_error_yd if walk_lane_error_yd is None else walk_lane_error_yd
     stand_lane_yd = stand_yd if stand_lane_yd is None else stand_lane_yd
@@ -240,7 +243,7 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
     unit_pts = collections.defaultdict(list)
     for u in units:
         unit_pts[(int(u['leg']), int(u['seq']))].append((float(u['x']), float(u['y']), float(u['z'])))
-    errors, warnings = [], []
+    findings = []
 
     def alive(o, q):
         # a spawn pulled by row `o` is alive for every row before it (its own row holds it as the pull's own unit); no owner: always alive
@@ -250,13 +253,14 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         if used_pins is not None and key in waive and best < warn_limit:
             used_pins.add(key)
         if best < err_limit and (floor is None or best < floor):
-            target, want = (warnings if force_warning else errors), err_limit
+            level, want = ('warning' if force_warning else 'error'), err_limit
         elif best < warn_limit and (floor is None or best < floor):
-            target, want = warnings, warn_limit
+            level, want = 'warning', warn_limit
         else:
             return
-        target.append(f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the {'UNPULLED ' if force_warning else 'living '}{kind}{ident} "
-                      f"(want {want:.0f} or more)")
+        text = (f"leg {q[0]} seq {q[1]} {what}: {best:.1f} yd from the {'UNPULLED ' if force_warning else 'living '}{kind}{ident} "
+                f"(want {want:.0f} or more)")
+        findings.append(Finding(q[0], q[1], what, key[2], key[3], best, level, text))
 
     def check(q, poly, limits, skip_guids, skip_lanes, what):
         """limits: (pack error, pack warn, lane error, lane warn)."""
@@ -371,11 +375,13 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                     if used_pins is not None and jkey in waive and d < join_warn_yd:
                         used_pins.add(jkey)
                     if d < join_error_yd and (fl is None or d < fl):
-                        errors.append(f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
-                                      f"and joins the fight (want {join_error_yd:g} or more)")
+                        text = (f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
+                                f"and joins the fight (want {join_error_yd:g} or more)")
+                        findings.append(Finding(q[0], q[1], kind, 'join', s['guid'], d, 'error', text))
                     elif d < join_warn_yd and (fl is None or d < fl):
-                        warnings.append(f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
-                                        f"and may join the fight (want {join_warn_yd:g} or more)")
+                        text = (f"leg {q[0]} seq {q[1]} {kind}: the living {s['entry']} {s['guid']} is {d:.1f} yd from the pull's own units "
+                                f"and may join the fight (want {join_warn_yd:g} or more)")
+                        findings.append(Finding(q[0], q[1], kind, 'join', s['guid'], d, 'warning', text))
                 # a living patrol lane near the pull's own units: its patroller joins the fight (the walk and stand rules measure from
                 # the party). Any lane of a patroller this row owns is exempt here; it stays alive for later rows until its last patroller dies.
                 for pid, lsegs in lane_segs.items():
@@ -388,14 +394,36 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
                         used_pins.add(jkey)
                     unpulled = lane_end.get(pid) is None and not unpulled_lanes
                     if d < join_error_yd and (fl is None or d < fl) and not unpulled:
-                        errors.append(f"leg {q[0]} seq {q[1]} {kind}: the living lane {pid} passes {d:.1f} yd from the pull's own units "
-                                      f"and its patroller joins the fight (want {join_error_yd:g} or more)")
+                        text = (f"leg {q[0]} seq {q[1]} {kind}: the living lane {pid} passes {d:.1f} yd from the pull's own units "
+                                f"and its patroller joins the fight (want {join_error_yd:g} or more)")
+                        findings.append(Finding(q[0], q[1], kind, 'join', pid, d, 'error', text))
                     elif d < join_warn_yd and (fl is None or d < fl):
-                        warnings.append(f"leg {q[0]} seq {q[1]} {kind}: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
-                                        f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
+                        text = (f"leg {q[0]} seq {q[1]} {kind}: the {'UNPULLED ' if unpulled else 'living '}lane {pid} passes {d:.1f} yd from "
+                                f"the pull's own units and its patroller may join the fight (want {join_warn_yd:g} or more)")
+                        findings.append(Finding(q[0], q[1], kind, 'join', pid, d, 'warning', text))
             if not is_stand:
                 pos, pos_row = here, q
-    return errors, warnings
+    return findings
+
+
+def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=25.0, hops=None, waive=None, neutral=(), scope=None,
+              dz=8.0, spawn_data=None, walk_lane_yd=None, walk_lane_error_yd=None, stand_lane_yd=None, roam_yd=15.0,
+              unpulled_lanes=False, rest_yd=None, rest_error_yd=None, pull_walk_yd=None, pull_walk_error_yd=None,
+              join_error_yd=16.5, join_warn_yd=25.0, used_pins=None, ahead=None, mate_yd=None):
+    """(errors, warnings): lists of strings, see the module text. A walk or rest closer than `walk_error_yd` (10) to a living unit
+    or lane is an error, closer than `walk_yd` (15) a warning (`walk_lane_*`, `rest_*`, `pull_walk_*` set other distances); a stand
+    closer than `stand_yd` (25) is an error. A joiner (a living unit the pull row does not own) within `join_error_yd` (16.5, 3D) of a
+    pull's own units is an error on that row, within `join_warn_yd` (25) a warning. A lane no row pulls is only ever a WARNING unless
+    `unpulled_lanes=True`: print them with `print_warnings`. `used_pins` (a set, optional) receives the key of every waiver a finding needed."""
+    findings = clearance_findings(
+        steps, units, map_id, walk_yd=walk_yd, walk_error_yd=walk_error_yd, stand_yd=stand_yd, hops=hops, waive=waive,
+        neutral=neutral, scope=scope, dz=dz, spawn_data=spawn_data, walk_lane_yd=walk_lane_yd,
+        walk_lane_error_yd=walk_lane_error_yd, stand_lane_yd=stand_lane_yd, roam_yd=roam_yd,
+        unpulled_lanes=unpulled_lanes, rest_yd=rest_yd, rest_error_yd=rest_error_yd, pull_walk_yd=pull_walk_yd,
+        pull_walk_error_yd=pull_walk_error_yd, join_error_yd=join_error_yd, join_warn_yd=join_warn_yd,
+        used_pins=used_pins, ahead=ahead, mate_yd=mate_yd)
+    return ([f.text for f in findings if f.level == 'error'],
+            [f.text for f in findings if f.level == 'warning'])
 
 
 def scope_rows(*ranges):

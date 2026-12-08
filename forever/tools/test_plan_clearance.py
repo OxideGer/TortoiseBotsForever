@@ -278,10 +278,14 @@ class CodexRound(unittest.TestCase):
         units = [unit(1, 0, 101, 100.0, 0.0), unit(1, 1, 103, 100.0, 10.0)]
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
         self.assertFalse([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e], errs)
-        # a second living patroller on the same path keeps the coverage
+        # a second living patroller pulled later keeps lane 7 alive after seq 1, while seq 1's own lane stays exempt
         spawns.append(dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=1, path=7))
+        steps[(0, 3)] = row('move', 110.0, 10.0)
+        steps[(0, 4)] = row('move', 200.0, 200.0)
+        units.append(unit(5, 0, 103, 120.0, 10.0))
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
-        self.assertTrue([e for e in errs + _ if 'lane 7' in e and 'seq 1 pull' in e], errs)
+        self.assertFalse([e for e in errs if 'lane 7' in e and 'seq 1 pull' in e], errs)
+        self.assertTrue([e for e in errs if 'lane 7' in e and 'seq 3 walk' in e], errs)
 
 
 class Approach(unittest.TestCase):
@@ -372,6 +376,134 @@ class Scope(unittest.TestCase):
         self.assertTrue(PC.clearance(steps, units, 0, spawn_data=(spawns, {}))[0])
         errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, {}), waive={(0, 1, 'join', 2): (10.0, 'accepted')})
         self.assertFalse([e for e in errs if 'joins' in e], errs)
+
+
+class Tbf1061(unittest.TestCase):
+    PACK = dict(guid=1, entry=101, x=0.0, y=0.0, z=0.0, move=0, path=0)
+    OTHER = dict(guid=2, entry=102, x=100.0, y=0.0, z=0.0, move=0, path=0)
+
+    def test_move_direct_and_hop_exact_walk(self):
+        for kind in ('move_direct', 'move_hop_exact'):
+            steps = {(0, 0): row('move', -40.0, 3.0), (0, 1): row(kind, 40.0, 3.0)}
+            errs = run(steps, [], spawns=[self.PACK])
+            self.assertTrue(any('seq 1 walk' in e and '3.0 yd' in e for e in errs), (kind, errs))
+        # move_direct updates pos so the move after it walks from (40, 3) to (40, -10) past a pack at (40, -3)
+        spawns = [dict(guid=1, entry=101, x=40.0, y=-3.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', 0.0, 3.0), (0, 1): row('move_direct', 40.0, 3.0), (0, 2): row('move', 40.0, -10.0)}
+        errs = run(steps, [], spawns=spawns)
+        self.assertTrue(any('seq 2 walk' in e and '0.0 yd' in e for e in errs), errs)
+
+    def test_scoped_pull_checks_approach_and_stand(self):
+        spawns = [self.PACK, self.OTHER]
+        # pull-only scope (0, 2) re-checks approach move (0, 1) that passes 5 yd from pack 1
+        steps = {(0, 0): row('move', 0.0, 40.0), (0, 1): row('move', 0.0, 5.0), (0, 2): row('pull', 100.0, 0.0)}
+        units = [unit(2, 0, 102, 100.0, 0.0)]
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, {}), scope=PC.scope_rows((0, 2, 2)))
+        self.assertTrue(any('seq 1 walk' in e and 'living 101 1' in e for e in errs), errs)
+        # stand-pull-only scope (0, 2) re-checks stand move (0, 1) within 25 yd of pack 1
+        steps[(0, 1)] = row('move', 0.0, 15.0)
+        steps[(0, 2)] = row('pull', 100.0, 0.0, 8192)
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, {}), scope=PC.scope_rows((0, 2, 2)))
+        self.assertTrue(any('seq 1 stand' in e and 'living 101 1' in e for e in errs), errs)
+
+    def test_boss_row_walk_and_joiner(self):
+        # boss row with own unit: walk into boss past pack 1, and living pack 2 10 yd from boss unit
+        spawns = [self.PACK, dict(guid=2, entry=102, x=100.0, y=10.0, z=0.0, move=0, path=0),
+                  dict(guid=3, entry=103, x=100.0, y=0.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', -40.0, 3.0), (0, 1): row('boss', 100.0, 0.0)}
+        units = [unit(1, 0, 103, 100.0, 0.0)]
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=(spawns, {}))
+        self.assertTrue(any('seq 1 walk into boss' in e and 'living 101 1' in e for e in errs), errs)
+        self.assertTrue(any('seq 1' in e and 'living 102 2' in e and 'joins the fight' in e for e in errs), errs)
+        # boss row with NO unit rows uses the boss row's own (x, y, z) for joiner checks
+        errs2, _ = PC.clearance({(0, 0): row('move', 140.0, 0.0), (0, 1): row('boss', 100.0, 0.0)}, [], 0, spawn_data=([spawns[1]], {}))
+        self.assertTrue(any('seq 1' in e and 'living 102 2' in e and 'joins the fight' in e for e in errs2), errs2)
+
+    def test_cli_applies_later_migration(self):
+        import subprocess
+        import tempfile
+        cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plan_clearance.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            wdir = os.path.join(tmp, 'sql', 'world')
+            os.makedirs(wdir)
+            with open(os.path.join(wdir, '2026_11_20_02_tortoisebots_plan_temp_cli.sql'), 'w', encoding='utf-8') as f:
+                f.write(
+                    "INSERT INTO `ai_dungeon_plan` (`plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `source`, `comment`) VALUES\n"
+                    "('temp_cli', 389, '', '', '', 'test', '');\n"
+                    "INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, `timeout_s`, `entries`, `comment`) VALUES\n"
+                    "('temp_cli', 0, 0, 'move', 0, -100.0, 200.0, -21.292, 0, 0, 0, 0, 0, '', ''),\n"
+                    "('temp_cli', 0, 1, 'move', 0, -100.0, 210.0, -21.292, 0, 0, 0, 0, 0, '', '');\n"
+                )
+            with open(os.path.join(wdir, '2026_12_01_00_tortoisebots_plan_temp_cli_move.sql'), 'w', encoding='utf-8') as f:
+                f.write(
+                    "UPDATE `ai_dungeon_step` SET `x` = -45.030, `y` = -27.765, `z` = -21.292 "
+                    "WHERE `plan` = 'temp_cli' AND `leg` = 0 AND `seq` = 1 AND `kind` = 'move';\n"
+                )
+            env = dict(os.environ, TORTOISEBOTS_ROOT=tmp)
+            res = subprocess.run([sys.executable, cli, 'temp_cli'], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn('20038041', res.stdout)
+
+    def test_final_plan_all_shipped_and_zulfarrak(self):
+        import test_plan_rows_forever as T
+        for name in sorted(T.shipped()):
+            rows, units = T.final_plan(name)
+            self.assertTrue(rows, name)
+        zf_rows, zf_units = T.final_plan('zulfarrak')
+        old_rows, old_units = T.zf_final_plan()
+        self.assertEqual(zf_rows, old_rows)
+        self.assertEqual(zf_units, old_units)
+        self.assertRaises(ValueError, T.apply_migration, {}, [], "TRUNCATE TABLE `ai_dungeon_step`;", 'zulfarrak')
+
+    def test_patroller_own_lane_and_same_path_members(self):
+        lane = {7: [(100.0, 10.0, 0.0), (140.0, 10.0, 0.0)]}
+        pat_a = dict(guid=3, entry=103, x=100.0, y=10.0, z=0.0, move=2, path=7)
+        pat_b = dict(guid=4, entry=103, x=120.0, y=10.0, z=0.0, move=2, path=7)
+        # (5a) row 1 owns patroller A while patroller B is owned by later row 3: no lane 7 joiner on row 1, lane 7 alive at row 2
+        steps = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 10.0, 8192),
+                 (0, 2): row('move', 110.0, 10.0), (0, 3): row('pull', 120.0, 10.0, 8192)}
+        units = [unit(1, 0, 103, 100.0, 10.0), unit(3, 0, 103, 120.0, 10.0)]
+        errs, _ = PC.clearance(steps, units, 0, spawn_data=([pat_a, pat_b], lane))
+        self.assertFalse([e for e in errs if 'seq 1' in e and 'lane 7' in e], errs)
+        self.assertTrue(any('seq 2 walk' in e and 'lane 7' in e for e in errs), errs)
+        # (5b) unowned pathed spawn B on lane 7 is owned by row 1 (not a joiner on row 1, and dead after row 1)
+        steps_b = {(0, 0): row('move', 60.0, 0.0), (0, 1): row('pull', 100.0, 10.0, 8192), (0, 2): row('move', 110.0, 10.0)}
+        errs_b, warns_b = PC.clearance(steps_b, [unit(1, 0, 103, 100.0, 10.0)], 0, spawn_data=([pat_a, pat_b], lane))
+        self.assertEqual(errs_b + warns_b, [], errs_b + warns_b)
+        # (5c) static pack 10 yd from patrol pull stays a joiner; spawn at unit spot with another entry stays unowned
+        static = dict(guid=5, entry=105, x=100.0, y=20.0, z=0.0, move=0, path=0)
+        twin_other = dict(guid=6, entry=106, x=100.0, y=10.0, z=0.0, move=0, path=0)
+        errs_c, _ = PC.clearance(steps_b, [unit(1, 0, 103, 100.0, 10.0)], 0, spawn_data=([pat_a, static, twin_other], lane))
+        self.assertTrue(any('seq 1' in e and 'living 105 5' in e and 'joins' in e for e in errs_c), errs_c)
+        self.assertTrue(any('seq 1' in e and 'living 106 6' in e and 'joins' in e for e in errs_c), errs_c)
+
+    def test_deprecated_ahead_and_mate_yd(self):
+        steps = {(0, 0): row('move', -40.0, 5.0), (0, 1): row('move', 40.0, 5.0)}
+        base_errs = PC.clearance_errors(steps, [], 0, spawn_data=([self.PACK], {}))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            got = PC.clearance_errors(steps, [], 0, spawn_data=([self.PACK], {}), ahead=0, mate_yd=25.0)
+        self.assertEqual(got, base_errs)
+        dep = [w for w in caught if issubclass(w.category, DeprecationWarning)]
+        self.assertEqual(len(dep), 1, caught)
+        self.assertIn('ahead', str(dep[0].message))
+        self.assertIn('mate_yd', str(dep[0].message))
+
+    def test_clearance_findings_api(self):
+        lane = {7: [(50.0, -30.0, 0.0), (50.0, 30.0, 0.0)]}
+        spawns = [self.PACK, dict(guid=2, entry=102, x=100.0, y=0.0, z=0.0, move=0, path=0),
+                  dict(guid=3, entry=103, x=50.0, y=-30.0, z=0.0, move=1, path=7),
+                  dict(guid=4, entry=104, x=100.0, y=14.0, z=0.0, move=0, path=0)]
+        steps = {(0, 0): row('move', -40.0, 5.0), (0, 1): row('move', 40.0, 5.0),
+                 (0, 2): row('move', 60.0, 5.0), (0, 3): row('pull', 100.0, 0.0)}
+        units = [unit(3, 0, 102, 100.0, 0.0)]
+        findings = PC.clearance_findings(steps, units, 0, spawn_data=(spawns, lane))
+        errs, warns = PC.clearance(steps, units, 0, spawn_data=(spawns, lane))
+        self.assertEqual([f.text for f in findings if f.level == 'error'], errs)
+        self.assertEqual([f.text for f in findings if f.level == 'warning'], warns)
+        self.assertTrue(any(f.kind == 'pack' and f.ident == 1 and f.level == 'error' and f.leg == 0 and f.seq == 1 for f in findings), findings)
+        self.assertTrue(any(f.kind == 'lane' and f.ident == 7 and f.level == 'warning' and f.leg == 0 and f.seq == 2 for f in findings), findings)
+        self.assertTrue(any(f.kind == 'join' and f.ident == 4 and f.level == 'error' and f.leg == 0 and f.seq == 3 for f in findings), findings)
 
 
 def _plan_rows(name):
