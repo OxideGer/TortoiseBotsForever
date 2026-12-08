@@ -1876,15 +1876,15 @@ def test_dire_maul_east_camp_fix():
 # Issue #960: the live-only Dire Maul East creatures of the 2026-12-06 world DB (spawns-map429.tsv, guid < 20000000).
 # Every one within 20 yd of a plan stand (the move row before a pull) or pull point must be owned by a pull row, and so
 # must every member of its social group (same entry, 10 yd). Ownership is a unit row of that entry on a pull step, on the
-# spawn to 0.001 yd. The groups this migration adds: 52 camp 4290353/54/63, 53 phase lasher 4290846, 54 camp
-# 4290351/52/62, 55 whip lashers 4290610/11/12, 56 satyrs 4290262/269, 57 satyrs 4290263/271; groups 19, 40 and 26
-# take their live members.
+# spawn to 0.001 yd. The groups this migration adds: 52 camp 4290353/54/63, 53 phase lasher 4290846 (with its tangler
+# formation), 54 camp 4290351/52/62, 55 whip lashers 4290610/11/12; groups 19, 40, 26, 28 and 49 take their live members
+# (the satyrs 4290263/271 join the group 28 camp, 4290262/269 the group 49 camp: each stands within 15 yd of it).
 DME_LIVE_GROUP_OWNER = {
     4290353: '52', 4290354: '52', 4290363: '52',
     4290846: '53',
     4290351: '54', 4290352: '54', 4290362: '54',
     4290610: '55', 4290611: '55', 4290612: '55',
-    4290262: '56', 4290269: '56',
+    4290262: '49', 4290269: '49',
     4290263: '28', 4290271: '28',
     4290613: '19', 4290615: '19', 4290617: '19', 4290618: '19', 4290619: '19',
     4290254: '40',
@@ -1973,7 +1973,7 @@ def test_dire_maul_east_live_groups():
     owned none of these: camp 4290353/54/63 stood 5.6 yd from the -100 -352 stand, camp 4290351/52/62 13.6 yd from pull
     group 15, phase lasher 4290846 8.9 yd from the -55 -350 stand, the whip lashers 4290610-12 on the walk east, the
     satyr 4290254 12.4 yd from group 40, and the lower-floor satyrs around the leg 1 camps. The 12-08 migration adds
-    stand pulls 52-56, merges the satyrs 4290263/271 into group 28, pulls the phase lasher with its tangler
+    stand pulls 52-55, merges the satyrs 4290263/271 into group 28 and 4290262/269 into group 49, pulls the phase lasher with its tangler
     formation (group 53) and puts the live members on groups 19, 40, 26 and 28."""
     path = os.path.join(ROOT, 'sql', 'world', DME_LIVE_GROUPS_FIX)
     if not os.path.exists(path):
@@ -1985,12 +1985,12 @@ def test_dire_maul_east_live_groups():
     by_step = {}
     for u in units:
         by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
-    if len(steps) != 376:
-        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(steps)} step rows, want 376')
+    if len(steps) != 374:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(steps)} step rows, want 374')
     if len(units) != 304:
         errors.append(f'{DME_LIVE_GROUPS_FIX} has {len(units)} unit rows, want 304')
-    if sum(1 for s in steps.values() if s['kind'] == 'pull') != 95:
-        errors.append(f'{DME_LIVE_GROUPS_FIX} has {sum(1 for s in steps.values() if s["kind"] == "pull")} pull rows, want 95')
+    if sum(1 for s in steps.values() if s['kind'] == 'pull') != 94:
+        errors.append(f'{DME_LIVE_GROUPS_FIX} has {sum(1 for s in steps.values() if s["kind"] == "pull")} pull rows, want 94')
     spawns, paths_429 = P.read_spawns(429)
     errors += dme_stand_pull_distances(steps, by_step, units, spawns, paths_429)
     errors += dme_named_guids_exist(path, T, spawns, paths_429)
@@ -2032,7 +2032,7 @@ def test_dire_maul_east_live_groups():
 
     # The stand pulls: flag 8192, a pull-stand move right before, own units inside the radius and 19-45 yd off. Group 53's
     # tangler formation stands on its own spawn (its loop passes the centre), like the opening's 803009440 pull.
-    for group in (52, 53, 54, 55, 56, 28):
+    for group in (52, 53, 54, 55, 28):
         rows = [(k, s) for k, s in steps.items() if s['kind'] == 'pull' and (group != 28 or k[0] == 1)
                 and re.match(rf'pull group {group}\b', str(s['comment']))]
         if len(rows) != 1:
@@ -2063,7 +2063,8 @@ def test_dire_maul_east_live_groups():
     for leg, comment, radius, entries in ((0, 'pull group 19', 24.0, [13022] * 12),
                                           (0, 'pull group 40', 13.0, [11457, 13276, 11451, 11451]),
                                           (1, 'pull group 26', 14.3, [11452, 11453, 11452, 11453, 11452, 11453]),
-                                          (1, 'pull group 28', 12.5, [11452, 11453, 13276, 11457, 11452, 11453])):
+                                          (1, 'pull group 28', 12.5, [11452, 11453, 13276, 11457, 11452, 11453]),
+                                          (0, 'pull group 49', 10.0, [11454, 11455, 11456, 11452, 11453])):
         row = next((s for k, s in steps.items() if k[0] == leg
                     and (str(s['comment']).startswith(comment + ';') or str(s['comment']) == comment)), None)
         if row is None:
