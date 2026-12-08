@@ -2622,6 +2622,10 @@ static void TestCrewGuardNeedsEntriesAndTheDataDone()
     PlanStep byObject = CrewHold();
     byObject.flags = ai::kPlanFlagDoneObject | ai::kPlanFlagCrewGuard;
     CHECK(ai::NormalizePlanStep(byObject) == PlanStepRefusal::BadParam);
+    // With the escort flag: the escort's reads reach beyond the crew guard's radius + 10 cap.
+    PlanStep escortToo = CrewHold();
+    escortToo.flags |= ai::kPlanFlagEscortNpc;
+    CHECK(ai::NormalizePlanStep(escortToo) == PlanStepRefusal::BadParam);
 }
 
 static void TestCrewFightGraceStartsInsideTheLeashEdge()

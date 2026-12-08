@@ -223,7 +223,7 @@ namespace ai
     // radius + 10 yd (HoldReadRadius), and its sweep fights keep the leash on. The key
     // NPC is read from the first such hold on until the plan's gossip row for the same entry: read alive and then dead, or gone for
     // kKeyNpcGoneMs, the run pauses at once with the reason (KeyNpcTick) instead of finding him missing minutes later; he is read only while the lead bot is alive on the plan's map within 300 yd of the spot. A row with this
-    // flag and no `item`, no unit entries or no data done condition (flag 8), and any other kind with it, is refused (BadParam).
+    // flag and no `item`, no unit entries or no data done condition (flag 8), the escort flag (its reads reach beyond the crew guard's cap), and any other kind with it, is refused (BadParam).
     constexpr std::uint32_t kPlanFlagCrewGuard = 33554432;
     constexpr std::uint32_t kPlanEncounterNotStarted = 0;
     constexpr std::uint32_t kPlanEncounterFail = 2;
@@ -659,7 +659,8 @@ namespace ai
         if ((step.flags & kPlanFlagEscortNpc) && step.kind != PlanStepKind::Hold)
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagCrewGuard) &&
-            (step.kind != PlanStepKind::Hold || step.item == 0 || !(step.flags & kPlanFlagDoneData) || step.entries.empty()))
+            (step.kind != PlanStepKind::Hold || step.item == 0 || !(step.flags & kPlanFlagDoneData) || step.entries.empty() ||
+             (step.flags & kPlanFlagEscortNpc)))
             return PlanStepRefusal::BadParam;
         if ((step.flags & kPlanFlagWadeOk) && step.kind != PlanStepKind::Move && step.kind != PlanStepKind::Pull &&
             step.kind != PlanStepKind::Boss)
