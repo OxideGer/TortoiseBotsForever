@@ -170,12 +170,19 @@ bool RaidConsumableAction::Execute(Event& event)
     if (bagItem && spellId)
     {
         ItemTemplate const* const proto = bagItem->GetTemplate();
+        // The shared item-use path's food and drink classifier: the core's own effect categories (food 11, drink 59), which
+        // is what makes the cast stop the bot's movement for the meal.
+        uint32 const effectCategory = tbhost::GetItemEffectCategory(tbhost::GetItemEffectBySlot(proto, 0));
         bool const foodOrDrink = proto->GetClass() == ITEM_CLASS_CONSUMABLE &&
-            (proto->GetSubClass() == 11 || proto->GetSubClass() == 59);   // ItemSubclassConsumable: food, drink
+            (effectCategory == 11 || effectCategory == 59);
         tbhost::itemcast::ItemSpellUse const use = tbhost::itemcast::CastItemSpell(ai, bot, spellId, selectedItem, 0,
             bagItem, nullptr, nullptr, selectedTarget, foodOrDrink);
         if (use.cast)
+        {
+            // The pause the ordinary item use applies: a moving bot must not walk off with the meal still in its mouth.
+            SetDuration(use.castDuration);
             return true;
+        }
     }
     RetryRefused(selectedCategory, selectedItem);
     return false;

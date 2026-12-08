@@ -189,6 +189,9 @@ def check_weapon_item_uses_the_main_hand_target(src):
     assert "bot->GetItemByEntry(selectedItem, ItemSearchLocation::Inventory)" in action
     assert "tbhost::itemcast::CastItemSpell(ai, bot, spellId, selectedItem, 0," in action
     assert "bagItem, nullptr, nullptr, selectedTarget, foodOrDrink)" in action
+    # The item use's own pause and food/drink classifier: a moving bot must not walk off mid-meal.
+    assert "SetDuration(use.castDuration);" in action
+    assert "tbhost::GetItemEffectCategory(tbhost::GetItemEffectBySlot(proto, 0))" in action
     pick = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Pick()")
     assert "tbhost::raidcons::BagUseFor(bot, category)" in pick
     assert "selectedTarget = use.target;" in pick
