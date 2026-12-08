@@ -45,19 +45,10 @@ class RoogugJoiners(unittest.TestCase):
     def test_the_changed_rows_are_clearance_clean_with_their_pins(self):
         steps, units = merged()
         pins = PC.load_pins(PINS)
-        # A: the plan as the migration writes it (the patrol-role rows own their patrollers)
         errors, _ = PC.clearance(steps, units, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
         self.assertEqual(errors, [])
-        # B: the two owned patrollers survive their pulls (a pull never waits for a patrol-role spawn): every finding that follows
-        # is pinned too, with its floor
-        bare = [u for u in units if not (int(u['leg']) == 0 and int(u['seq']) >= FIRST and u['role'] == 'patrol')]
-        self.assertEqual(len(units) - len(bare), 3)
-        errors, _ = PC.clearance(steps, bare, 47, scope=SCOPE, waive=pins, unpulled_lanes=True)
-        self.assertEqual(errors, [])
-        # no pin outlives its finding in both readings (a deleted finding leaves its pin to be deleted too)
-        a = set(PC.unused_pins(pins, steps, units, 47, scope=SCOPE, unpulled_lanes=True))
-        b = set(PC.unused_pins(pins, steps, bare, 47, scope=SCOPE, unpulled_lanes=True))
-        self.assertEqual(sorted(a & b), [])
+        # no pin outlives its finding (a deleted finding leaves its pin to be deleted too)
+        self.assertEqual(PC.unused_pins(pins, steps, units, 47, scope=SCOPE, unpulled_lanes=True), [])
 
     def test_the_plan_files_own_rows_fail_the_same_check(self):
         """BEFORE: the rows this migration replaces carry the joiner findings (mutation proof of the check above)."""
@@ -74,8 +65,8 @@ class RoogugJoiners(unittest.TestCase):
             own.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
         pulls = [(k, r) for k, r in sorted(steps.items()) if k[0] == 0 and k[1] >= FIRST and r['kind'] == 'pull']
         self.assertEqual([k[1] for k, _ in pulls], [29, 30, 32, 33, 34, 35, 36])
-        expect = {29: [4442, 4442, 4516, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440], 33: [4623, 4623],
-                  34: [4442, 4523, 4523], 35: [4442, 4442, 4515], 36: [4442]}
+        expect = {29: [4442, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440], 33: [4623, 4623],
+                  34: [4442, 4523, 4523], 35: [4442, 4442], 36: [4442]}
         # the 4525 20087384 stays leg 3 pull group 8's unit row (a spawn has one), inside group 23's radius
         r32 = steps[(0, 32)]
         self.assertLessEqual(math.hypot(2189.81 - float(r32['x']), 1608.4 - float(r32['y'])), float(r32['radius']))
@@ -101,17 +92,10 @@ class RoogugJoiners(unittest.TestCase):
         self.assertEqual(sorted((u['entry'] and int(u['entry']), u['role']) for u in units if (int(u['leg']), int(u['seq'])) == (0, 37)),
                          [(4442, 'first'), (4516, 'first'), (6168, 'boss')])
 
-    def test_a_patroller_the_pull_owns_never_holds_it(self):
-        """The two patrollers the merged rows own (4442 lane 800873450, 4515 lane 800873790) and group 10's far joiner (4516 20087336, past
-        its radius at home) are patrol-role rows: the pull owns them for the clearance but never waits for one (a pack-role spawn holds the step until it dies, wherever its lane has taken it)."""
-        _, units = merged()
-        patrol = sorted((int(u['seq']), int(u['entry'])) for u in units if int(u['leg']) == 0 and u['role'] == 'patrol' and int(u['seq']) >= FIRST)
-        self.assertEqual(patrol, [(29, 4442), (29, 4516), (35, 4515)])
-
     def test_no_spawn_of_a_listed_entry_stands_in_a_pull_that_is_not_its_own(self):
         """A pull takes every creature of its entries inside its radius: after the merge no spawn of those entries that is another
-        row's (Roogug's two escorts, seq 37) may fall inside; the one allowed is the 4525 20087384 a joiner of group 23 (its unit row is
-        leg 3 pull group 8's, a spawn has one)."""
+        row's (Roogug's two escorts, seq 37) may fall inside; the two allowed are group 10's own radius taking the 4442 patroller 20087345 (the plan
+        file's row, unchanged) and the 4525 20087384 a joiner of group 23 (its unit row is leg 3 pull group 8's, a spawn has one)."""
         import plan_rows_forever as P
         steps, units = merged()
         spawns, _ = P.read_spawns(47)
@@ -129,7 +113,7 @@ class RoogugJoiners(unittest.TestCase):
                 mine = any(u['entry'] == sp['entry'] and math.hypot(sp['x'] - float(u['x']), sp['y'] - float(u['y'])) < 0.6 for u in own[(leg, seq)])
                 if inside and not mine:
                     strays.append((seq, sp['guid'], sp['entry']))
-        self.assertEqual(strays, [(32, 20087384, 4525)])
+        self.assertEqual(strays, [(29, 20087345, 4442), (32, 20087384, 4525)])
 
     def test_every_unit_row_stands_on_a_spawn(self):
         import plan_rows_forever as P

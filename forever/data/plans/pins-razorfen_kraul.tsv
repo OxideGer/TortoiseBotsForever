@@ -1,5 +1,5 @@
 # plan_clearance pins for razorfen_kraul (forever/tools/plan_clearance.py load_pins): a recorded exception with a floor, never a blank cheque.
-# TBF #1045: leg 0 run steps 24-37 (rows 24-28 unchanged: the corridor of the three Agam'ar packs; 29-37 the roogug stretch and its boss after the migration 2026_12_08_01). Every pin is a PATROLLER no row of this
+# TBF #1045: leg 0 run steps 24-37 (rows 24-28 unchanged: the corridor of the three Agam'ar packs; 29-37 the roogug stretch and its boss after the migration 2026_12_08_01). Every pin is a walker or joiner no required unit row of this
 # stretch owns: the 4516 20087363 walks lane 800873630 (x 2172-2174, y 1500-1560, z 67-72) through rows 33-36 and is pulled by leg 1
 # pull group 39 much later. Owning it here would put a unit row on a spot it only passes at times; the pull would then wait for a unit
 # that is elsewhere on its lane. It is one body: if it walks into a fight it is killed with the pack.
