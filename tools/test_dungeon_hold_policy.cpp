@@ -2712,6 +2712,52 @@ static void TestKeyNpcWatchIsScopedToItsEvent()
     CHECK(r.state == State::Paused);
 }
 
+static void TestKeyNpcAttackerGoesBeforeANearerCrewAttackerAndAHealerPickup()
+{
+    // Idle: a unit on another crew member stands nearer, one on the key NPC farther: the pull names the key one.
+    DungeonPlan plan;
+    plan.steps = {Move(-30), CrewHold(), DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    UnitFact near = OnTheCrew(18.0f, 12.0f, 6.0f);
+    near.guid = 8101;
+    near.distLead = 18.0f;
+    UnitFact onKey = OnTheCrew(22.0f, 14.0f, 8.0f);
+    onKey.guid = 8102;
+    onKey.distLead = 22.0f;
+    onKey.victimKey = true;
+    f.units = {near, onKey};
+    std::string order;
+    for (int i = 0; i < 12 && order.empty(); ++i)
+        order = Tick(r, f);
+    CHECK(Has(order, "8102") && !Has(order, "8101"));
+    // In the fight: a healer's pick-up (a unit on a healer, in reach) must not keep the engage at the key NPC's attacker from going first.
+    Run g = Start(&plan, 1);
+    Facts h = Party();
+    h.leadIsTank = true;
+    h.leadStaying = true;
+    h.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(g, h);
+    h.anyInCombat = true;
+    onKey.distLead = 20.0f;
+    h.units = {onKey};
+    UnitFact hitter = Unit(7787, 6.0f, 0, true);
+    hitter.guid = 8103;
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.victimHealer = true;
+    hitter.distLead = 6.0f;
+    hitter.distSpot = 6.0f;
+    h.partyAttackers = {hitter};
+    std::string guard;
+    CHECK(CheckGuard(g, h, 1000, guard));
+    CHECK(Has(guard, "8102") && !Has(guard, "8103"));
+}
+
 int main()
 {
     TestHoldDoneSeenFromAway();
@@ -2775,6 +2821,7 @@ int main()
     TestCrewFightGraceStartsInsideTheLeashEdge();
     TestCrewTankBeyondTheRadiusStillEngagesTheCrewsAttacker();
     TestKeyNpcWatchIsScopedToItsEvent();
+    TestKeyNpcAttackerGoesBeforeANearerCrewAttackerAndAHealerPickup();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

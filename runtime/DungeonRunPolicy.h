@@ -25831,7 +25831,14 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         for (const UnitFact& u : f.units)
             if (CrewGuardUnit(s, u))
                 crew.push_back(u);
-        const UnitFact* const onCrew = PickPull(r, crew, 0);
+        // The one on the key NPC first, whoever stands nearer; else the nearest.
+        std::vector<UnitFact> onKey;
+        for (const UnitFact& u : crew)
+            if (u.victimKey)
+                onKey.push_back(u);
+        const UnitFact* onCrew = PickPull(r, onKey, 0);
+        if (!onCrew)
+            onCrew = PickPull(r, crew, 0);
         if (onCrew)
         {
             idle = StepUnit(f, onCrew->guid); // the pick is of a copy: the pull takes the fact list's own unit
@@ -28144,6 +28151,14 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
             return true;
     }
     const UnitFact* u = hold ? HoldGuardTarget(r, f) : GuardTarget(r, f);
+    // A unit on a crew-guard hold's key NPC is the tank's engage before any pick-up (a healer's one bypasses the pick-up's wait, and
+    // would keep the engage from being asked at all): the pick-up goes after it.
+    if (hold && u)
+    {
+        const UnitFact* const keyEngage = HoldEngageTarget(r, f);
+        if (keyEngage && keyEngage->victimKey)
+            u = nullptr;
+    }
     // A raid trash fight's healer guard: every add on a healer the guard would take counts, not only GuardPick's nearest
     // one (GuardPickHealerAdd), so a covered or capped nearer add does not stall the off-tank fallback for a farther one.
     // With the lead bot dead the off-tank round robin takes every loose mob (GuardTarget's dead-lead branch) and the
