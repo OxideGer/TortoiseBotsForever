@@ -2289,7 +2289,8 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     TortoiseBots::slice::spec::RoleSpecOrder const settled = TortoiseBots::slice::spec::SettleRoleSpecOrder(
         unsigned(bot->GetClass()),
         TortoiseBots::slice::spec::RoleSpecOrder{ write.roleSet, write.role, write.lasting, int(write.specTab),
-            int(PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid)) });
+            int(PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid)),
+            PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid) });
     RoleSpecWrite const eff{ settled.roleSet, settled.role, static_cast<int8>(settled.specTab), settled.lasting };
 
     // Slice 10: a tank order is honoured only by a class this slice gives a tank kit. A real player has no bot kit, so the

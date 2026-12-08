@@ -145,6 +145,7 @@ struct RoleSpecOrder
     bool lasting = false;     // the bot's own order; a role a run, the dungeon finder or a group fill holds leaves it false
     int specTab = -2;         // -2 untouched, -1 cleared, 0..2 forced
     int storedSpecTab = -1;   // the forced tab before this write
+    std::uint8_t storedLasting = 0;   // the bot's lasting role before this write (1 tank, 2 healer, 4 damage, 0 none)
 };
 
 inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
@@ -156,6 +157,15 @@ inline RoleSpecOrder SettleRoleSpecOrder(unsigned classId, RoleSpecOrder order)
     {
         order.roleSet = true;
         order.role = 1 /*RoleTank*/;
+        order.lasting = true;
+    }
+    // A spec write onto another tree undoes the tank role that the protection tree gave (the active and the lasting role alike): the bot's
+    // own protection order made it a tank, and a later holy, retribution, arms or fury spec order is the newer one. A tank role a run, the
+    // dungeon finder or a group fill holds (no lasting tank) is that feature's own and is left alone.
+    if (protTab >= 0 && !order.roleSet && order.specTab >= 0 && order.specTab != protTab && order.storedLasting == 1 /*RoleTank*/)
+    {
+        order.roleSet = true;
+        order.role = 0;
         order.lasting = true;
     }
     // The bot's own non-tank role order supersedes a stored protection tab this write does not name: the role is the newer order, so the tab
