@@ -304,7 +304,13 @@ def check_boundaries():
                # that lets a flag carrier's walk survive the fight.
                "ai/playerbot/policy/bg/AbObjectivePolicy.h", "ai/playerbot/policy/bg/WsgObjectivePolicy.h",
                "ai/playerbot/policy/bg/BgIds.h", "ai/playerbot/policy/bg/BgLimits.h",
-               "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h"}
+               "ai/playerbot/policy/bg/BgObjectiveMove.h", "ai/playerbot/strategy/actions/ReachTargetActions.h",
+               # #1065: the paladin protection action and its victim-escape word are renamed to the Forever spell name
+               # (one-word edits; the paladin action file and the Hire intro comment are touched by the same rename).
+               "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
+               "runtime/policy/hire/HireIntroPolicy.h"}
+
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
@@ -343,6 +349,11 @@ def check_boundaries():
         if not name.startswith("forever/src/host/"):
             continue
         text = read(ROOT / name)
+        if name in DIFF_ONLY_DB_HOST_FILES:
+            # A compat header that already calls the core's database API (ForeverCore compat layer, not this branch's code):
+            # only the lines this branch ADDS are checked, so an unrelated edit there is not a database touch.
+            added = git("diff", "--unified=0", base.stdout.strip(), "--", name).stdout
+            text = "\n".join(l[1:] for l in added.splitlines() if l.startswith("+") and not l.startswith("+++"))
         # A host file may pass the core's database connection strings to a child program; naming those config keys is
         # not a database touch, so they do not count as one.
         code = re.sub(r'"(?:Character|World)Database(?:\.Info|Info)"', '""', text)

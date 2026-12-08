@@ -157,7 +157,7 @@ namespace ai
             case VictimEscape::Vanish: return "vanish";
             case VictimEscape::IceBlock: return "ice block";
             case VictimEscape::DivineShield: return "divine shield";
-            case VictimEscape::AskProtection: return "hand of protection";
+            case VictimEscape::AskProtection: return "blessing of protection";
             default: return "";
         }
     }

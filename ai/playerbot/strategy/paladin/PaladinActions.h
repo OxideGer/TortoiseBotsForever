@@ -872,7 +872,7 @@ namespace ai
     class CastBlessingOfProtectionOnPartyAction : public CastProtectSpellAction
     {
     public:
-        CastBlessingOfProtectionOnPartyAction(PlayerbotAI* ai) : CastProtectSpellAction(ai, "hand of protection") {}
+        CastBlessingOfProtectionOnPartyAction(PlayerbotAI* ai) : CastProtectSpellAction(ai, "blessing of protection") {}
         bool isUseful() override
         {
             Unit* target = GetTarget();
