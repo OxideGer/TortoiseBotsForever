@@ -16,11 +16,14 @@
 
 using ai::CheckHopeless;
 using ai::CheckRescueScope;
+using ai::ChooseRescueDestination;
 using ai::HopelessFacts;
 using ai::RelocateDeathMinimum;
 using ai::RelocateDecision;
 using ai::RelocateEligible;
 using ai::RelocateRefusal;
+using ai::RescueDestination;
+using ai::RescueDestinationFacts;
 using ai::RescueScope;
 
 namespace pure = tbhost::altlevelzone::pure;
@@ -187,6 +190,30 @@ int main()
         CHECK(RelocateEligible(CheckHopeless(GoodScope(), facts)));
     }
     std::cout << "  [PASS] the town death loop moves the bot without a death count\n";
+
+    // A sub-10 rescue checks both destinations against the isolated start list: a listed one is skipped, and when
+    // neither is allowed the bot is not moved at all (it would only die there again).
+    {
+        RescueDestinationFacts facts;
+        facts.startUsable = true;
+        facts.homeBindUsable = true;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::Start);
+        facts.startIsolated = true;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::HomeBind);
+        facts.homeBindIsolated = true;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::None);
+        // AllowIsolatedCustomStartingZones on: a listed zone is usable again.
+        CHECK(ChooseRescueDestination(true, facts) == RescueDestination::Start);
+        // No row for the race and class: the home bind is the only candidate, and it is filtered the same way.
+        facts.startUsable = false;
+        facts.homeBindIsolated = false;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::HomeBind);
+        facts.homeBindIsolated = true;
+        CHECK(ChooseRescueDestination(false, facts) == RescueDestination::None);
+        facts.homeBindUsable = false;
+        CHECK(ChooseRescueDestination(true, facts) == RescueDestination::None);
+    }
+    std::cout << "  [PASS] a rescue never lands in a listed isolated start zone\n";
 
     // The rescue lands in a level-fitting zone other than the one the bot stands in, never a capital or the other
     // team's home zone.

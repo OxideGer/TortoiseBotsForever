@@ -132,6 +132,34 @@ namespace ai
         return decision.refusal == RelocateRefusal::None;
     }
 
+    // Where a sub-10 rescue may send the bot: the racial start when the store has a row for the race and class, the
+    // home bind otherwise. A point whose zone or area is listed in AiPlayerbot.IsolatedStartZones is skipped unless
+    // AllowIsolatedCustomStartingZones is on: the rescue exists to get the bot out of such a zone, so landing it
+    // back there only sets up the next death.
+    struct RescueDestinationFacts
+    {
+        bool startUsable = false;
+        bool startIsolated = false;
+        bool homeBindUsable = false;
+        bool homeBindIsolated = false;
+    };
+
+    enum class RescueDestination : std::uint8_t
+    {
+        None,
+        Start,
+        HomeBind
+    };
+
+    inline RescueDestination ChooseRescueDestination(bool allowIsolatedZones, RescueDestinationFacts const& facts)
+    {
+        if (facts.startUsable && (allowIsolatedZones || !facts.startIsolated))
+            return RescueDestination::Start;
+        if (facts.homeBindUsable && (allowIsolatedZones || !facts.homeBindIsolated))
+            return RescueDestination::HomeBind;
+        return RescueDestination::None;
+    }
+
     // Deaths needed before a misplaced bot is moved (a town loop overrides this). An isolated custom start has no
     // walk out at any level, so one death there is enough; a guarded town reports no area level of its own (the
     // guards, not the zone, are the evidence), so only a sub-10 bot takes the one-death shortcut there.

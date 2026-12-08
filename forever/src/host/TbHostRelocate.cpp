@@ -107,13 +107,40 @@ void DropTravelTarget(PlayerbotAI* ai)
     target->SetExpireIn(1000);
 }
 
-// The racial start a sub-10 bot belongs at; the home bind when the store has no row for the race and class.
+// The racial start a sub-10 bot belongs at; the home bind when the store has no row for the race and class, or when
+// the start is a zone the operator listed. Both destinations are checked: a rescue that lands in a listed zone has
+// not moved the bot out of the deaths it is answering.
+bool IsolatedRescuePoint(WorldLocation const& loc)
+{
+    AreaTableEntry const* const area = WorldPosition(loc).GetArea();
+    if (!area)
+        return false;   // no terrain answer: not evidence of a listed zone
+    uint32 const zoneId = area->ParentAreaID ? area->ParentAreaID : area->ID;
+    return PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->ID);
+}
+
 bool MoveToStart(Player* bot)
 {
     PlayerInfo const* const info = sObjectMgr->GetPlayerInfo(bot->GetRace(), bot->GetClass());
-    if (info && bot->TeleportTo(info->createPosition.Loc))
-        return true;
-    return bot->TeleportTo(bot->m_homebind);
+    ai::RescueDestinationFacts facts;
+    facts.startUsable = info != nullptr;
+    facts.homeBindUsable = true;
+    if (info)
+        facts.startIsolated = IsolatedRescuePoint(info->createPosition.Loc);
+    facts.homeBindIsolated = IsolatedRescuePoint(bot->m_homebind);
+    switch (ai::ChooseRescueDestination(sPlayerbotAIConfig.allowIsolatedCustomStartingZones, facts))
+    {
+        case ai::RescueDestination::Start:
+            return bot->TeleportTo(info->createPosition.Loc);
+        case ai::RescueDestination::HomeBind:
+            return bot->TeleportTo(bot->m_homebind);
+        case ai::RescueDestination::None:
+            break;
+    }
+    TC_LOG_INFO("tortoisebots",
+        "TortoiseBots: no destination for bot {} level {}: its start and home bind are in AiPlayerbot.IsolatedStartZones",
+        bot->GetName(), bot->GetLevel());
+    return false;
 }
 
 // A bot working a farm order farms around where it stands; the plan only
@@ -206,6 +233,13 @@ bool LowbieHome(Player* bot)
         return false;
     if (!ai::ShouldSendLowbieHome(bot->GetLevel(), true, areaLevel, homeLevel))
         return false;
+    if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones && IsolatedRescuePoint(bot->m_homebind))
+    {
+        TC_LOG_INFO("tortoisebots",
+            "TortoiseBots: lowbie {} level {} stays: its home bind is in AiPlayerbot.IsolatedStartZones",
+            bot->GetName(), bot->GetLevel());
+        return false;
+    }
 
     LeaveBotOnlyGroup(bot);
     if (!bot->TeleportTo(bot->m_homebind))
