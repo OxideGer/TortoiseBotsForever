@@ -14,6 +14,7 @@
 #include "MotionMaster.h"
 #include "MovementGenerator.h"
 #include "playerbot/FleeManager.h"
+#include "playerbot/FightTetherGlue.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -4519,6 +4520,9 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
         if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
             continue;
         if (!botPos.canPathTo(cand, bot))
+            continue;
+        // #1049: a flee lands inside the fight tether's bound of the tank, like the lead-trail flee's leash.
+        if (!ai::FightTetherAllowsPoint(ai, bot, cand.getX(), cand.getY(), cand.getZ()))
             continue;
         if (!MoveTo(bot->GetMapId(), cand.getX(), cand.getY(), cand.getZ()))
             continue;

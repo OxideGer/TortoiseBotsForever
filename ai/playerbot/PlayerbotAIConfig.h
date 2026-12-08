@@ -1308,6 +1308,9 @@ public:
     // over and nobody moving for ReturnWalkBackIdleSec is walked back to it, ReturnWalkBackTries times a step, then the run pauses
     // "walk-back failed" (DungeonRunPolicy.h DriftWalkBackTick, #930, #921); Tries 0: off.
     float dungeonRunReturnWalkBackYd;
+    // The fight tether of a bot-only dungeon run (FightTetherPolicy.h, #1049): in a fight every member but the tank stays within this
+    // many yards of the tank (the stand during a stand pull), a healer within its heal range of it too; 0: off.
+    float dungeonRunFightTetherYd;
     uint32 dungeonRunReturnWalkBackIdleSec;
     uint32 dungeonRunReturnWalkBackTries;
     // A member revived away from the party walks to the lead bot instead of the plan's earlier points or a follow through the
