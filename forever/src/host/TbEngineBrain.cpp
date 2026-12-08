@@ -676,7 +676,6 @@ void Tick(Brain* brain, uint32 diff)
         DeliverChat(brain);                                        // S1-R2: the chat lines the hook queued since the last step
         TortoiseBots::h3::BeforeEngineTick(brain->bot, brain->ai);   // H3: the bot's queued orders, before its tick
         tbhost::taxi::TickLandingWatch(brain->bot);
-        tbhost::ride::TickRide(brain->bot, diff);
         onyxia::Tick(brain->bot, brain->ai, diff);
         // #215: during a ride (waiting at the dock, stepping onto the deck, aboard) the ride alone moves the bot: the
         // engine's follow walked it off the dock and out of the deck in world space. A fight still gets the engine.
