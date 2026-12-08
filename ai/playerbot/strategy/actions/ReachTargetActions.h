@@ -43,6 +43,10 @@ namespace ai
     // the leash's edge in the stand-pull fight and a point move to (wx, wy, wz) inside the edge is due, at most once per
     // kStandPullWalkBackMs a member. Called from the host's engine tick (TbOrders.cpp SuperviseStandLeash).
     bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
+    // #1080/#1088 r4: whether the walk the party's leash or the fight tether is about to make goes into the ring of a live
+    // hostile proximity mine (AvoidAoePolicy.h's table). The host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed)
+    // asks it for both party walks, so a leash point re-picked by its own sight fallback is checked before the move too.
+    bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z);
 
     class ReachTargetAction : public MovementAction, public Qualified
     {
@@ -847,7 +851,7 @@ namespace ai
 
         // True for reach actions whose target is always meant to be attacked
         // (melee, pull) - false for "reach spell", which is also used to close
-        // distance on friendly targets (e.g. Hand of Protection/Freedom).
+        // distance on friendly targets (e.g. Blessing of Protection/Freedom).
         virtual bool RequiresAttackableTarget() const { return false; }
 
         bool IsWithinReach(Unit* target)

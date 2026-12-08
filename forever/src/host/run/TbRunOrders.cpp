@@ -935,6 +935,10 @@ OrderAnswer DoWalk(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = bot->GetMapId();
+    // #1016: the stand hold's walk of the tank back to its stand carries the hold's token (the host drops it when the hold is gone by the time it
+    // runs) and keeps the tank's pull handoff across its reset.
+    if (ctx.runRec && !ctx.runRec->run.standHoldSentWalk.empty() && order == ctx.runRec->run.standHoldSentWalk)
+        batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;

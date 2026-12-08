@@ -103,6 +103,9 @@ struct Config
     bool pullStand = false;
     bool standClearance = false;
     bool standDiscipline = false;
+    bool standPullLosPause = false;
+    bool standPullLeash = true;
+    bool standPullPlainFallback = false;   // #1028: a stand pull's patroller that never came into shot is pulled plain, no pause
     bool walkBackRescue = true;
     bool stallGuards = false;
     bool aggroEstimate = false;
@@ -168,6 +171,9 @@ inline void ApplyConfig(Facts& f, Config const& c)
     f.pullStand = c.pullStand;
     f.standClearance = c.standClearance;
     f.standDiscipline = c.standDiscipline;
+    f.standPullLosPause = c.standPullLosPause;
+    f.standPullLeash = c.standPullLeash;
+    f.standPullPlainFallback = c.standPullPlainFallback;
     f.walkBackRescue = c.walkBackRescue;
     f.stallGuards = c.stallGuards;
     f.joinerCeiling = c.aggroEstimate ? c.aggroCeiling : 0;
@@ -1105,6 +1111,8 @@ struct LeadObs
     UnitFact attacker;              // the nearest such mob
     bool reaching = false;          // the lead's own pull is still reaching its target
     std::uint32_t reachAggro = 0;
+    bool pullRead = false;          // the lead's pull strategy was asked (#1016)
+    bool pullActive = false;        // PullStrategy::HasPullStarted() || IsCommandActive()
 };
 
 inline void ReadLeadFacts(Facts& f, LeadObs const& l)
@@ -1141,6 +1149,8 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
             f.leadAttacker = l.attacker;
         f.leadReaching = l.reaching;
         f.reachAggro = l.reachAggro;
+        f.leadPullRead = l.pullRead;
+        f.leadPullActive = l.pullActive;
     }
 }
 
@@ -1174,8 +1184,13 @@ struct StandPullUnitObs
 {
     bool read = false;
     bool los = false;
+    bool losStandRead = false; // the sight from the stand's point was asked (a stand-pull row's unit within the shot)
+    bool losStand = false;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
+    // One full lap of the patrol it walks, read from its waypoint path (its own, or its formation leader's): see
+    // DungeonRun::WaypointCycleMs. 0: no path read.
+    std::uint32_t cycleMs = 0;
 };
 using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLos, StandPullUnitObs& out)>;
 
@@ -1184,7 +1199,8 @@ using StandPullUnitReadFn = std::function<void(std::uint64_t handle, bool wantLo
 // margin: fx::LeadShotYd sets it on an authored stand-pull step with a ranged pull alone), so every other row keeps the
 // defaults and pays no sight query. The sight is asked only for a unit within the shot (a unit farther out is out of
 // shot whatever it sees). A handle the world cannot resolve keeps the defaults. Returns the sight queries asked.
-// UnitFact::cycleMs stays 0: the gate then waits kPatrolPullCycleMs (PatrolCycleWaitMs), capped at its own 600 s.
+// UnitFact::cycleMs is the patrol's lap from its waypoint path (StandPullUnitObs::cycleMs, #1028): the gate then waits a
+// full lap and a margin (PatrolCycleWaitMs). A lap the glue could not read stays 0: kPatrolPullCycleMs, as before.
 // Nothing is read while the party fights (Facts::anyInCombat: both gates return at once then), and a unit listed twice
 // (in two lists) is read once a tick, its first answer reused.
 inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
@@ -1193,27 +1209,46 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
     if (f.leadShotYd <= DungeonRun::kShotMarginYd || f.anyInCombat || !read)
         return asked;
     std::vector<std::pair<std::uint64_t, StandPullUnitObs>> seen; // this tick's answers by handle
+    // #1016: the read's nearest unit left (Facts::packNearestLeft, the stand pull's away-patrol re-pull) is asked for its sight from the stand too,
+    // by its distance from the lead bot (the policy sets distLead when it pulls it): the sight pause covers that pull as well. Its other fields
+    // (patrols, the tank's own sight) stay as the read left them.
+    UnitFact* const nearestLeft = f.packNearestLeft.guid ? &f.packNearestLeft : nullptr;
+    std::vector<UnitFact*> asks;
     for (std::vector<UnitFact>* const list : {&f.units, &f.packResidue, &f.patrollers})
         for (UnitFact& u : *list)
+            asks.push_back(&u);
+    if (nearestLeft)
+        asks.push_back(nearestLeft);
+    for (UnitFact* const unit : asks)
+    {
+        UnitFact& u = *unit;
+        bool const left = nearestLeft && &u == nearestLeft;
+        float const yd = left ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.x, u.y, u.z) : u.distLead;
+        bool const wantLos = yd <= f.leadShotYd;
+        StandPullUnitObs o;
+        auto const it = std::find_if(seen.begin(), seen.end(),
+            [&u](const std::pair<std::uint64_t, StandPullUnitObs>& e) { return e.first == u.guid; });
+        if (it != seen.end())
+            o = it->second;
+        else
         {
-            bool const wantLos = u.distLead <= f.leadShotYd;
-            StandPullUnitObs o;
-            auto const it = std::find_if(seen.begin(), seen.end(),
-                [&u](const std::pair<std::uint64_t, StandPullUnitObs>& e) { return e.first == u.guid; });
-            if (it != seen.end())
-                o = it->second;
-            else
-            {
-                read(u.guid, wantLos, o);
-                seen.emplace_back(u.guid, o);
-                if (o.read && wantLos)
-                    ++asked;
-            }
-            if (!o.read)
-                continue;
-            u.losLead = wantLos && o.los;
-            u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+            read(u.guid, wantLos, o);
+            seen.emplace_back(u.guid, o);
+            if (o.read && wantLos)
+                ++asked;
         }
+        if (!o.read)
+            continue;
+        if (!left)
+            u.losLead = wantLos && o.los;
+        u.losStandKnown = wantLos && o.losStandRead; // #1016: the sight from the stand's point, asked only with the tank's own
+        u.losStand = u.losStandKnown && o.losStand;
+        if (!left)
+        {
+            u.patrols = o.ownWaypoint || o.followsWaypointLeader;
+            u.cycleMs = o.cycleMs;
+        }
+    }
     return asked;
 }
 
@@ -1240,6 +1275,9 @@ struct StandPatrolObs
     std::uint64_t formation = 0;        // the formation it walks in (CreatureObs::formation; 0: not read)
 };
 
+// One full lap of a patrol's waypoint path by its handle (0: not read), asked by FillStandPatrols for the patrols it keeps.
+using StandPatrolLapFn = std::function<std::uint32_t(std::uint64_t handle)>;
+
 // Whether the glue scans for Facts::standPatrols this tick: a stand-pull PULL row (the gate's row; boss rows never read
 // the list) with a shot (fx::LeadShotYd past the margin), the lead bot alive, nobody fighting (the gate returns at once).
 inline bool StandPatrolsWanted(const Facts& f, const DungeonRun::Run& r)
@@ -1261,7 +1299,8 @@ inline float StandPatrolScanYd(const Facts& f)
 // residue, patrollers, any creature of their formations or of the pack's spawns' formations: the pack is not its own
 // other patrol), attackable (a waypoint trigger or an unselectable NPC never holds a row). The kMaxStandPatrols nearest,
 // nearest first. Returns how many.
-inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen)
+inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float rowZ, std::vector<StandPatrolObs> const& seen,
+    StandPatrolLapFn const& lapOf = StandPatrolLapFn())
 {
     f.standPatrols.clear();
     if (!StandPatrolsWanted(f, r))
@@ -1303,6 +1342,7 @@ inline std::size_t FillStandPatrols(Facts& f, const DungeonRun::Run& r, float ro
         u.attackable = true;
         u.patrols = true;
         u.formation = o->formation;
+        u.cycleMs = lapOf ? lapOf(o->handle) : 0; // asked of the kept patrols only: the read is not free (#1028)
         f.standPatrols.push_back(u);
     }
     return f.standPatrols.size();
@@ -1672,6 +1712,22 @@ struct ObjectObs
     bool readable = false;
 };
 
+// An open_proof row's proof (ai::kPlanKindOpenProof): a spawned game object of the row's one `entries` entry (a living creature with
+// ai::kPlanFlagProofCreature) within the row's radius of its point. `read` is false when the search could not have found it (the lead dead, off the
+// plan's map or too far, the grid not loaded): an unread proof is never a proof, and never reported as absent either.
+struct ProofObs
+{
+    bool read = false;
+    bool up = false;
+};
+
+// The facts of an open_proof row: Facts::proofRead / proofUp, which the run's OpenProofStep and the already-up shortcut of TaskStep decide on.
+inline void ReadOpenProof(Facts& f, ProofObs const& p)
+{
+    f.proofRead = p.read || p.up;
+    f.proofUp = p.up;
+}
+
 inline void ReadWaitObject(Facts& f, ObjectObs const& o)
 {
     f.objectReadable = o.readable;
@@ -1981,6 +2037,9 @@ public:
     // S9 (F9): the wait_object step's object, the wait_clear step's hostiles and the party's bags for a task step. A world that cannot answer says so
     // (NotKnown) and the facts keep the "nothing there" value.
     virtual ObjectObs ObjectAt(ai::PlanStep const& /*step*/) { NotKnown("objectState"); return ObjectObs(); }
+    // An open_proof row's proof (the row's one `entries` entry within its radius of x,y,z). A world that cannot answer says so (NotKnown) and the proof
+    // stays "not read": never a proof (#1035: the glue read none, so every open_proof row paused at its first use).
+    virtual ProofObs ProofAt(ai::PlanStep const& /*step*/) { NotKnown("proof"); return ProofObs(); }
     // A gossip row's door: the nearest spawned game object of `entry` within `radius` yd of x,y,z (the door may stand
     // farther from the talk's point than a row's own object's 5 yd; Shadowfang Keep's courtyard). Same readability.
     virtual ObjectObs ObjectNear(std::uint32_t /*entry*/, float /*x*/, float /*y*/, float /*z*/, float /*radius*/)
@@ -2315,6 +2374,9 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open's object is its door: the run counts the step done when it reads open already.
             if (step->kind == ai::PlanStepKind::Open && !step->openProof)
                 ReadWaitObject(f, w.ObjectAt(*step));
+            // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
+            if (step->kind == ai::PlanStepKind::Open && step->openProof)
+                ReadOpenProof(f, w.ProofAt(*step));
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

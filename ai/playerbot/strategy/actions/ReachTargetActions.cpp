@@ -4,6 +4,7 @@
 #include "playerbot/policy/combat/FightTetherPolicy.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"   // #1088 r3: the keep-out ring read of a leash point
 #include "playerbot/FightTetherGlue.h"
+#include "playerbot/AvoidAoePolicy.h"
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
@@ -53,6 +54,37 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     }
     return true;
 }
+}
+
+// #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
+// Dark Iron Land Mine, AvoidAoePolicy.h): it ends in one, or it starts outside and crosses one on its straight line (WalkEntersAoeHazard;
+// a walk out of a ring is no refusal). The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out moves the
+// members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up). One scan of the mine's
+// entry around the member, only when the map lists a mine and only for a walk the leash is about to make.
+// #1088 r4: exported (ReachTargetActions.h) for the host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed): both party walks ask
+// it there too, so a point the leash's own sight fallback picked after its check is still checked before the move.
+bool ai::StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
+{
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap())
+        return false;
+    for (ai::ProximityMine const& mine : ai::kProximityMines)
+    {
+        if (mine.mapId != bot->GetMapId())
+            continue;
+        float const dx = x - bot->GetPositionX(), dy = y - bot->GetPositionY();
+        float const scan = ai::ProximityMineRingYd(mine) + std::sqrt(dx * dx + dy * dy) + 1.0f;
+        std::list<Creature*> found;
+        bot->GetCreatureListWithEntryInGrid(found, mine.entry, scan);
+        for (Creature* const unit : found)
+        {
+            if (!unit || !unit->IsInWorld() || !unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot))
+                continue;
+            if (ai::WalkEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()),
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z))
+                return true;
+        }
+    }
+    return false;
 }
 
 int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float reachYd, float& wx, float& wy, float& wz)
@@ -131,6 +163,9 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (lastMove.size() > 4096)
         lastMove.clear();
     lastMove[key] = now;
+    // The walk goes into a live mine's ring (#1080): the member stays where it is for this window, no walk into the blast.
+    if (StandPullWalkEntersMineRing(bot, wx, wy, wz))
+        return 1;
     return 2;
 }
 
@@ -196,6 +231,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     if (lastWalk.size() > 4096)
         lastWalk.clear();
     lastWalk[key] = now;
+    // A walk back into a live mine's ring would undo the avoid-aoe step-out and walk the member into the blast (#1080).
+    if (StandPullWalkEntersMineRing(bot, wx, wy, wz))
+        return false;
     // The walk-back point must see the member's target (a caster is not walked out of sight of what it is casting at).
     if (facts.hasTarget && !StandPullPointSees(bot, target, wx, wy, wz))
     {
@@ -460,7 +498,10 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // no headway, so the existing direct walk (the reference's own spot, tried after kFightTetherDirectAfterWalks) and the backoff
     // still engage, and a member whose edge point stays ringed is not stuck retrying it forever; the retry costs one read per
     // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
-    if (sPlayerbotAIConfig.avoidCreatureAuras && PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false))
+    // #1083 (Gnomeregan's mine rings) is part of the same veto, on the final point and before the hold: a tether walk that crosses
+    // into a live mine's ring is refused here as well, so the walk-back never leads the member into the blast.
+    if ((sPlayerbotAIConfig.avoidCreatureAuras && PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false)) ||
+        StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).
     Unit* const current = ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get() : nullptr;

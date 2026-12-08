@@ -112,7 +112,7 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertNotIn("FightTetherDist(m.x, m.y, m.z, tether.ax, tether.ay, tether.az)", sup)
 
     def test_both_leash_walks_ask_the_one_walk_allowed_check(self):
-        # When #1083 lands, StandPullWalkEntersMineRing goes into PartyWalkAllowed (whichever PR lands second adds the call).
+        # #1083's mine-ring check is asked at the same one gate (PartyWalkAllowed), by both party walks.
         self.assertIn("bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)", ORDERS)
         leash = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         tether = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
@@ -125,7 +125,9 @@ class FightTetherWiringTest(unittest.TestCase):
         walk = body(ORDERS, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)")
         self.assertIn("sPlayerbotAIConfig.avoidCreatureAuras", walk)
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false)", walk)
-        self.assertNotIn("MineRing", walk)  # #1083 adds its own ring here when it lands second
+        # #1088 r4 (with #1083): the same gate asks the live proximity mine's ring (the leash's one check, exported in the reach
+        # header), so a leash walk re-picked by its own sight fallback is refused too.
+        self.assertIn("ai::StandPullWalkEntersMineRing(bot, wx, wy, wz)", walk)
         verdict = body(REACH_CPP, "int ai::StandPullLeashVerdict(")
         held = verdict.index("facts.bx : wx")
         self.assertIn("StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged)", verdict)
@@ -144,6 +146,21 @@ class FightTetherWiringTest(unittest.TestCase):
         for earlier in ("FightTetherWalkBack(", "++walked.noHeadway", "lastWalk[key] = now;"):
             self.assertLess(sup.index(earlier), ring)
         self.assertLess(ring, sup.index("walked.holdOn = true;"))
+
+    def test_a_tether_walk_into_a_live_mine_ring_is_refused(self):
+        # #1088 r4 (with #1083): the tether's veto carries the leash's own live-mine-ring check on the same line as the keep-out
+        # ring, on the final point, after the throttle and before walked.holdOn: a walk that crosses a mine's ring is refused and
+        # sets no 8 s target hold.
+        sup = body(REACH_CPP, "bool ai::FightTetherSupervise(")
+        veto = sup.index("StandPullWalkEntersMineRing(bot, wx, wy, wz)")
+        self.assertIn("EndPointRinged(ai, wx, wy, wz, nullptr, false)) ||", sup[veto - 200:veto])
+        self.assertIn("return false;", sup[veto:veto + 80])
+        self.assertLess(sup.index("lastWalk[key] = now;"), veto)
+        self.assertLess(veto, sup.index("Unit* const current"))
+        self.assertLess(veto, sup.index("walked.holdOn = true;"))
+        # One check, declared once: the reach header for the engine side, the host's own declaration for PartyWalkAllowed.
+        self.assertIn("bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z);", REACH_H)
+        self.assertIn("namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }", ORDERS)
 
     def test_a_firing_point_outside_the_bound_steps_back_inside_it(self):
         # #1088 r3: a winding path can hold an in-range, in-sight stretch inside the bound before the corner that the chosen

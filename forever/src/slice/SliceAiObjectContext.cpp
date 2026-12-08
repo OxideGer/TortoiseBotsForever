@@ -809,7 +809,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (216 of its keys)
+    // the registry of TriggerContext (217 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -876,6 +876,7 @@ namespace slice
             creators["has aggro"] = [](PlayerbotAI* ai) { return new HasAggroTrigger(ai); };
             creators["party member attacked"] = [](PlayerbotAI* ai) { return new PartyMemberAttackedTrigger(ai); };
             creators["protect party member"] = [](PlayerbotAI* ai) { return new ProtectPartyMemberTrigger(ai); };
+            creators["blessing of protection target"] = [](PlayerbotAI* ai) { return new BlessingOfProtectionTargetTrigger(ai); };
             creators["tank face needed"] = [](PlayerbotAI* ai) { return new TankFaceNeededTrigger(ai); };
             creators["high threat"] = [](PlayerbotAI* ai) { return new HighThreatTrigger(ai); };
             creators["return to stay position"] = [](PlayerbotAI* ai) { return new ReturnToStayPositionTrigger(ai); };
@@ -1187,7 +1188,7 @@ namespace slice
         }
     };
 
-    // the registry of ValueContext (289 of its keys)
+    // the registry of ValueContext (290 of its keys)
     class SliceValueContext : public NamedObjectContext<UntypedValue>
     {
     public:
@@ -1363,6 +1364,7 @@ namespace slice
             creators["inventory item ids"] = [](PlayerbotAI* ai) { return new InventoryItemIdValue(ai); };
             creators["incoming heals"] = [](PlayerbotAI* ai) { return new IncomingHealsValue(ai); };
             creators["master position"] = [](PlayerbotAI* ai) { return new MasterPositionValue(ai); };
+            creators["blessing of protection target"] = [](PlayerbotAI* ai) { return new BlessingOfProtectionTarget(ai); };
             creators["party member to resurrect"] = [](PlayerbotAI* ai) { return new PartyMemberToResurrect(ai); };
             creators["party member without item"] = [](PlayerbotAI* ai) { return new PartyMemberWithoutItemValue(ai); };
             creators["party member without food"] = [](PlayerbotAI* ai) { return new PartyMemberWithoutFoodValue(ai); };
@@ -1486,7 +1488,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 326, kTriggers = 351, kValues = 289;
+    constexpr unsigned kStrategies = 111, kActions = 326, kTriggers = 352, kValues = 290;
 }
 }
 

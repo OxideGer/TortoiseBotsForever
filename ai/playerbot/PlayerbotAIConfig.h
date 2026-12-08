@@ -8,6 +8,7 @@
 #include "host/TbLegacyConfig.h"
 #include "Talentspec.h"
 #include "ActionLogPolicy.h"
+#include "CastEventPolicy.h"
 #include "LogFileRotation.h"
 #include "WorldBuffPolicy.h"
 #include "SharedDefines.h"
@@ -1236,6 +1237,9 @@ public:
     // holding the main tank role) instead of the pause, when the way to it keeps clear of another pack
     // (DungeonRunPolicy.h StragglerPullTick; default off).
     bool dungeonRunStragglerPull = false;
+    // A non-boss stand pull whose patroller never came into shot within its wait pulls it as a plain pull again, as it did
+    // before #1028 (runtime/DungeonRunPolicy.h PatrolStandPullGate). Off (default): the run pauses naming the patroller.
+    bool dungeonRunStandPullPlainFallback = false;
     // The run leader's near-wipe stop: this many wipe events (a near wipe, a wipe, the revive after either) within
     // dungeonRunNearWipeStopMinutes of running time pause the run once the fight is over. 0: off.
     uint32 dungeonRunNearWipeStop;
@@ -1257,6 +1261,13 @@ public:
     // waited for at that stand or clear of the next pull's pack before the row fires (DungeonRunPolicy.h
     // HoldForShot, StandDisciplineOutOfPlace; default off).
     bool dungeonRunStandDiscipline;
+    // 1: a stand-pull row's pull whose unit the stand cannot see pauses the run with "stand <point> has no line of sight to <unit>"
+    // instead of the tank walking off the stand to shoot it (DungeonRunPolicy.h StandPullNoLosCheck). 0 (default): the line is only
+    // logged and the pull goes out as before (a corner stand's pullback can be the plan's design).
+    bool dungeonRunStandPullLosPause;
+    // 1 (default): once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, until it is under 50% hp,
+    // a healer is hit out of range or the fight times out (DungeonRunPolicy.h StandTankHoldTick). 0: no walk back, no hold.
+    bool dungeonRunStandPullLeash;
     // The run leader marks crowd control on a pack from what the raid has when the pull brings more than
     // dungeonRunAutoCcAbove bodies (DungeonRunPolicy.h RunAutoCcPickOrder; default off), the fear families only with
     // dungeonRunAutoCcRisky.
@@ -1614,6 +1625,10 @@ public:
     // The boss timeline in each fight record (health, victims, watched auras); needs combatMonitor and Observability.
     bool combatTimeline = false;
     bool raidBossDiagnostics = false;
+    // One "Cast" row per bot, spell, rank, target kind and combat state for each window into bot_events.csv: off, the cast
+    // path counts nothing (CastEventPolicy.h). Needs bot_events.csv in AllowedLogFiles.
+    bool castEvents = false;
+    uint32 castEventWindowSeconds = 60;
     std::list<std::string> allowedLogFiles;
     std::list<std::string> debugFilter;
 
@@ -1671,6 +1686,9 @@ public:
     void logEvent(PlayerbotAI* ai, std::string eventName, std::string info1 = "", std::string info2 = "",
         std::string info3 = "", std::string info4 = "", std::string info5 = "");
     void logEvent(PlayerbotAI* ai, std::string eventName, ObjectGuid guid, std::string info2);
+    // Several rows of one event for one bot, written with one lock and one flush (no dashboard mirror: for counted
+    // telemetry rows). Each row is info1..info5.
+    void logEventRows(PlayerbotAI* ai, std::string const& eventName, std::vector<std::array<std::string, 5>> const& rows);
 
     bool CanLogAction(PlayerbotAI* ai, std::string actionName, bool isExecute, std::string lastActionName);
 

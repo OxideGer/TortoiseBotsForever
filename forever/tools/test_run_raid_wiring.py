@@ -253,7 +253,7 @@ def check_boundaries():
                "ai/playerbot/policy/move/BotSwimPolicy.h", "ai/playerbot/WorldPosition.cpp",
                "ai/playerbot/WorldPosition.h", # the lowered-point mark the move dispatch reads
                "ai/playerbot/strategy/actions/MovementActions.cpp", "ai/playerbot/strategy/actions/MovementActions.h",
-               "ai/playerbot/strategy/actions/PositionAction.cpp",
+               "ai/playerbot/strategy/actions/PositionAction.cpp", "runtime/StayArrivalPolicy.h",   # #1037: no stay walk during an opening cast
                "ai/playerbot/strategy/PassiveMultiplier.cpp",   # the watchdog runs for a passive bot too
                # The breath watchdog's keys: the trigger header and the action/trigger contexts that register them.
                "ai/playerbot/strategy/triggers/DungeonTriggers.h", "ai/playerbot/strategy/triggers/TriggerContext.h",
@@ -283,6 +283,10 @@ def check_boundaries():
                "ai/playerbot/MovementModePolicy.h", "ai/playerbot/PullJoinWindowPolicy.h",
                "ai/playerbot/PlayerbotAI.cpp", "ai/playerbot/PlayerbotAI.h",
                "ai/playerbot/strategy/actions/PullActions.cpp", "ai/playerbot/strategy/triggers/PullTriggers.cpp",
+               # A pack's summoned proximity mine (Gnomeregan's Dark Iron Land Mine, #1080) is an avoid-aoe hazard: its table
+               # and rules, the trigger list that names it and the stand-pull leash's walk check change with it.
+               "ai/playerbot/AvoidAoePolicy.h", "ai/playerbot/strategy/values/PossibleTargetsValue.cpp",
+               "ai/playerbot/strategy/actions/ReachTargetActions.cpp",
                # Copying the player's jumps and the catch-up (issue #956) are the follow's own feature: the trail policy that
                # holds the per-bot state and the gates, and Karrz's two ported rule headers, change with it.
                "ai/playerbot/FollowTrailPolicy.h", "ai/playerbot/strategy/actions/FollowActions.h", "ai/playerbot/policy/move/OwnerTrailPolicy.h",
@@ -310,8 +314,23 @@ def check_boundaries():
                # constrains, and the hunter's kite landing behind the bound.
                "ai/playerbot/policy/combat/FightTetherPolicy.h", "ai/playerbot/policy/combat/StandPullLeashPolicy.h",
                "ai/playerbot/policy/combat/RangedApproachPolicy.h",
-               "ai/playerbot/FightTetherGlue.h", "ai/playerbot/strategy/actions/ReachTargetActions.cpp",
-               "ai/playerbot/strategy/hunter/HunterActions.cpp"}
+               "ai/playerbot/FightTetherGlue.h",
+               "ai/playerbot/strategy/hunter/HunterActions.cpp",
+               # #1065: the paladin protection action and its victim-escape word are renamed to the Forever spell name
+               # (one-word edits; the paladin action file and the Hire intro comment are touched by the same rename).
+               "ai/playerbot/VictimEscapePolicy.h", "ai/playerbot/strategy/paladin/PaladinActions.h",
+               "runtime/policy/hire/HireIntroPolicy.h",
+               # #1082: the Blessing of Protection target choice (the pure rule, its standalone test is tools/test_bop_target_policy.cpp)
+               "ai/playerbot/policy/class/BopTargetPolicy.h",
+               # #1082 round 3: the shared Blessing of Protection value and trigger, and the three paladin rows that pair them.
+               "ai/playerbot/strategy/values/PartyMemberToHeal.cpp", "ai/playerbot/strategy/values/PartyMemberToHeal.h",
+               "ai/playerbot/strategy/values/ValueContext.h", "ai/playerbot/strategy/triggers/GenericTriggers.h",
+               "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
+               "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp",
+               # #1082 round 4: the one tank predicate and the encounter-veto function both Blessing of Protection paths call.
+               "ai/playerbot/strategy/actions/VictimEscapeActions.h"}
+
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
@@ -350,6 +369,11 @@ def check_boundaries():
         if not name.startswith("forever/src/host/"):
             continue
         text = read(ROOT / name)
+        if name in DIFF_ONLY_DB_HOST_FILES:
+            # A compat header that already calls the core's database API (ForeverCore compat layer, not this branch's code):
+            # only the lines this branch ADDS are checked, so an unrelated edit there is not a database touch.
+            added = git("diff", "--unified=0", base.stdout.strip(), "--", name).stdout
+            text = "\n".join(l[1:] for l in added.splitlines() if l.startswith("+") and not l.startswith("+++"))
         # A host file may pass the core's database connection strings to a child program; naming those config keys is
         # not a database touch, so they do not count as one.
         code = re.sub(r'"(?:Character|World)Database(?:\.Info|Info)"', '""', text)
