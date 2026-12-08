@@ -456,7 +456,7 @@ namespace slice
         }
     };
 
-    // the registry of ActionContext (200 of its keys)
+    // the registry of ActionContext (201 of its keys)
     class SliceActionContext : public NamedObjectContext<Action>
     {
     public:
@@ -588,6 +588,7 @@ namespace slice
             creators["rpg emote"] = [](PlayerbotAI* ai) { return new RpgEmoteAction(ai); };
             creators["rpg cancel"] = [](PlayerbotAI* ai) { return new RpgCancelAction(ai); };
             creators["rpg use"] = [](PlayerbotAI* ai) { return new RpgUseAction(ai); };
+            creators["rpg item"] = [](PlayerbotAI* ai) { return new RpgItemAction(ai); };
             creators["rpg start quest"] = [](PlayerbotAI* ai) { return new RpgStartQuestAction(ai); };
             creators["rpg end quest"] = [](PlayerbotAI* ai) { return new RpgEndQuestAction(ai); };
             creators["rpg sell"] = [](PlayerbotAI* ai) { return new RpgSellAction(ai); };
@@ -809,7 +810,7 @@ namespace slice
         }
     };
 
-    // the registry of TriggerContext (217 of its keys)
+    // the registry of TriggerContext (218 of its keys)
     class SliceTriggerContext : public NamedObjectContext<Trigger>
     {
     public:
@@ -979,6 +980,7 @@ namespace slice
             creators["rpg train"] = [](PlayerbotAI* ai) { return new RpgTrainTrigger(ai); };
             creators["rpg use"] = [](PlayerbotAI* ai) { return new RpgUseTrigger(ai); };
             creators["rpg quest use"] = [](PlayerbotAI* ai) { return new RpgQuestUseTrigger(ai); };
+            creators["rpg item"] = [](PlayerbotAI* ai) { return new RpgItemTrigger(ai); };
             creators["quest log nearly full"] = [](PlayerbotAI* ai) { return new QuestLogNearlyFullTrigger(ai); };
             creators["rpg spell"] = [](PlayerbotAI* ai) { return new RpgSpellTrigger(ai); };
             creators["rpg craft"] = [](PlayerbotAI* ai) { return new RpgCraftTrigger(ai); };
@@ -1489,7 +1491,7 @@ namespace slice
     };
 
     // Counted when the constructor runs; SliceRegisteredCounts() reports them for the one-line boot log.
-    constexpr unsigned kStrategies = 111, kActions = 326, kTriggers = 352, kValues = 291;
+    constexpr unsigned kStrategies = 111, kActions = 327, kTriggers = 353, kValues = 291;
 }
 }
 
