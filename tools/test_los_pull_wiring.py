@@ -158,10 +158,12 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("kLosPullMaxYd + kLosPullIdleYd", idle)             # the point's own reach
         self.assertIn("kLosPullMaxPathYd + kLosPullPathIdleYd", idle)     # the lead and every follower
         self.assertIn("for (const PathPoint& f : followers)", idle)
+
     def test_the_hold_ends_when_a_shooter_sees_a_bot_again(self):
         self.assertIn("r.losSightKnown && !r.losExposed.empty()", POLICY)
         self.assertIn("a shooter sees \" + r.losExposed + \" again, fighting", POLICY)
         self.assertIn("if (r.losPhase != LosPullPhase::Go && r.losPhase != LosPullPhase::Hold)", POLICY)  # the answer is recorded in the hold too
+
     def test_the_hold_carries_the_sight_pulls_own_move_number(self):
         self.assertIn("++r.losMoveSerial;", POLICY)
         self.assertIn("serial == r.losMoveSerial", POLICY)
