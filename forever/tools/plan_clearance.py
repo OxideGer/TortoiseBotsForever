@@ -61,6 +61,7 @@ import plan_rows_forever as P  # noqa: E402
 STAND_PULL_FLAG = 8192
 POOL_GUID = 25000000
 OWN_TOL_YD = 0.6
+MOVE_KINDS = ('move', 'move_direct', 'move_hop_exact')
 
 
 def _seg_point(p, a, b):
@@ -314,7 +315,7 @@ def clearance(steps, units, map_id, walk_yd=15.0, walk_error_yd=10.0, stand_yd=2
         here = (float(r['x']), float(r['y']), float(r['z']))
         kind = r['kind']
         inscope = scope is None or scope(q)
-        if kind == 'move':
+        if kind in MOVE_KINDS:
             n_pull = approach_pull(i)
             own, own_lanes = own_of(n_pull) if n_pull else ((), ())
             # a stand: the move right before a stand pull (only rest rows between; a boss or any other row between means no stand)
