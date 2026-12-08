@@ -96,6 +96,10 @@ class Wiring(unittest.TestCase):
         self.assertIn("entry.xpBands = xpBands", repost)
         self.assertIn("ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player))", repost,
                       "a re-post whose cap drops must release the fill's own bots above it")
+        release = fill[fill.index("void ReleaseClaimsAboveCap"):]
+        release = release[:release.index("\n}\n")]
+        self.assertIn("bot->GetGroup() != playerGroup", release,
+                      "a solo re-post drops a stale claim without ungrouping a bot from the party it stayed with")
 
     def test_boot_line_rule_reads_are_quiet(self):
         scripts = strip_comments(read(SCRIPTS))
