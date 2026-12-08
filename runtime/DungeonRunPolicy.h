@@ -33658,7 +33658,7 @@ inline void LosSightAnswered(Run& r, const std::vector<std::string>& exposed)
 {
     r.losSightWanted = false;
     r.losSightMs = 0;
-    if (r.losPhase != LosPullPhase::Go)
+    if (r.losPhase != LosPullPhase::Go && r.losPhase != LosPullPhase::Hold)
         return;
     r.losSightKnown = true;
     r.losExposed.clear();
@@ -33827,6 +33827,10 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         {
             r.losPhase = LosPullPhase::Hold;
             r.losMs = 0;
+            // The hold asks its own sight question: a shooter that regains sight of a bot there ends it (the cover no longer holds).
+            r.losSightKnown = false;
+            r.losSightMs = 0;
+            r.losExposed.clear();
         }
         else if (arrived && r.losGatherMs >= kLosPullGatherMs)
         {
@@ -33888,6 +33892,15 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
         else
             LosPullEnd(r, "line-of-sight pull: held " + std::to_string(kLosPullHoldMs / 1000) + " s, fighting");
         return !order.empty();
+    }
+    // A shooter that regains sight of a bot in the hold: the cover no longer holds, the fight is the bots' own again.
+    r.losSightMs += dt;
+    if (!r.losSightWanted && r.losSightMs >= kLosPullSightEveryMs)
+        r.losSightWanted = true;
+    if (r.losSightKnown && !r.losExposed.empty())
+    {
+        LosPullEnd(r, "line-of-sight pull: a shooter sees " + r.losExposed + " again, fighting");
+        return false;
     }
     return false;
 }

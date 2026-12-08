@@ -45506,6 +45506,28 @@ static void TestLosIdleReadCoversEveryFollowerWay()
     CHECK(kLosPullIdleReadYd == 75.0f);
 }
 
+// #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
+static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    CHECK(Tick(r, f) == "move -6.0 3.0 0.0");
+    f.leadX = -6;
+    f.leadY = 3;
+    CHECK(LosArrive(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    for (int i = 0; i < 2 && !r.losSightWanted; ++i)
+        CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Hold);
+    CHECK(r.losSightWanted);
+    LosSightAnswered(r, {"Bot2"});
+    CHECK(r.losSightKnown);
+    CHECK(Tick(r, f).empty() && r.losPhase == LosPullPhase::Spent);
+    CHECK(LosEnd(r) == "line-of-sight pull: a shooter sees Bot2 again, fighting");
+    CHECK(!LosPullKeepsHold(r));
+}
+
 // The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
 static void TestLosPullSuspendsTheStandLeashMembers()
 {
@@ -61207,6 +61229,7 @@ int main()
     TestLosPullRouteIsClearForTheFollowersToo();
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
+    TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
