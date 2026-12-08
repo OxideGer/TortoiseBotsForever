@@ -24683,6 +24683,47 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(r.directLosRetryStep == 2 && !r.walkBack);
         CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
     }
+    // A walk that only stalled short of the launch point arms nothing (its stalled arrival is not the point): the
+    // earlier point is walked back to once instead of the retry from short of it.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(15); // 5 yd short of the launch point (20)
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 8 && r.directLosBackPoint == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Running && r.walkBack);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // A move accepted, the lead bot never getting there: the walk's terminal failure walks back to the earlier point
+    // once, not the stuck pause (the rescue it would otherwise take is off here).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.walkBackRescue = false;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        // The walk to the launch point is spent: its tries ran out with the lead bot still 20 yd off.
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0);
+        CHECK(r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+    }
     // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
     {
         DungeonPlan legStart;

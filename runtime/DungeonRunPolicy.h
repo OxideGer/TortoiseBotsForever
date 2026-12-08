@@ -11475,6 +11475,51 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     return true;
 }
 
+// The earlier plain move point of the leg tried once in the launch point's place (DirectLosWalkBackEnd, and the
+// walk's own terminal failure: DirectLosWalkBackStuck): the walk back goes on there. False: none.
+inline bool StartDirectLosFallback(Run& r)
+{
+    std::size_t const back = LegMovePointBefore(r, r.directLosWalkPoint, r.plan->steps[r.step].leg);
+    if (back == static_cast<std::size_t>(-1))
+        return false;
+    r.directLosBackPoint = back;
+    r.walkBackIdx = r.walkBackStart = back;
+    r.walkBackDirect = false;
+    r.walkBackRestarted = false;
+    r.walkBackRefusals = 0;
+    r.approachHops = 0;
+    r.gatherWaived = false;
+    r.gatherRefusals = 0;
+    r.islandSuspect = false;
+    r.directLosWalk = true;
+    EnterPhase(r, Phase::Begin);
+    r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + r.directLosAnswer +
+        "): the point of step " + std::to_string(r.directLosWalkPoint + 1) +
+        " could not be reached; walking the lead bot back to the earlier point of step " +
+        std::to_string(back + 1) + " instead";
+    return true;
+}
+
+// The walk to one of the direct step's walk back points is spent (the move was accepted, the lead bot never got
+// there: WalkTo's own terminal failure): the earlier point of the leg is walked back to once instead of the stuck
+// pause, or, with both points spent, the run pauses with the step's refusal. True: the walk is taken over.
+inline bool DirectLosWalkBackStuck(Run& r, float x, float y, float z)
+{
+    if (!r.directLosWalk || !r.plan || r.step >= r.plan->steps.size())
+        return false;
+    auto atPoint = [&](std::size_t idx)
+    {
+        return idx < r.plan->steps.size() && r.plan->steps[idx].x == x && r.plan->steps[idx].y == y &&
+            r.plan->steps[idx].z == z;
+    };
+    if (!atPoint(r.directLosWalkPoint) && !atPoint(r.directLosBackPoint))
+        return false;
+    if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
+        return true;
+    DirectLosWalkBackPause(r);
+    return true;
+}
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -13271,6 +13316,9 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             if (WalkBackStuckRescue(r, f, dist, x, y, goalZ))
                 return false;
             if (ApproachWalkStuck(r, f, dist, x, y, z))
+                return false;
+            // The direct step's walk back point accepted, never reached: the earlier point once, else its pause.
+            if (DirectLosWalkBackStuck(r, x, y, z))
                 return false;
             // The engine's recovery chain is spent. A partial route whose guard budget still has room is re-sent past the
             // walk's own tries, so the loop gets the nine answers the guard needs instead of the three the pause allows.
@@ -21628,9 +21676,19 @@ inline std::string WalkBackNote(const std::string& note)
     return note.compare(0, prefix.size(), prefix) == 0 ? note : prefix + note;
 }
 
-// The direct step's walk back arrived (DirectLosWalkBack): the one retry is armed for the next send. "Arrived" is the
-// walk's own verdict (WalkTo: the swim goal's surface height, its stalled arrival), taken in the tick that read the
-// facts for the point, so a wet point whose surface lies above the plan z counts as reached.
+// Whether the lead bot stands within the arrival radius of plan point `idx` as the walk judges it: the same goal
+// height WalkTo uses (a wet point's swim surface, when this tick's read named the point), so a point whose surface
+// lies above its plan z still counts as reached.
+inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx)
+{
+    if (!r.plan || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[idx];
+    float const goalZ = WalkGoalZ(f, p.x, p.y, p.z);
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, goalZ) <= kArriveYd;
+}
+
+// The direct step's walk back arrived (DirectLosWalkBack): the one retry is armed for the next send.
 inline void ArmDirectLosRetry(Run& r)
 {
     r.directLosRetryStep = r.step;
@@ -21649,35 +21707,14 @@ inline void EndDirectLosWalkBack(Run& r)
 }
 
 // The end of the direct step's walk back without its point reached (DirectLosWalkBack): a walk back whose point was
-// refused and passed spends no retry. It tries the next earlier plain move point of the same leg once; with none, or
-// that one refused too (DirectLosFallbackGivenUp), the run pauses with the refusal's text (the pause a second refusal
-// gives), without the walk back being sent again. True (the tick is spent).
+// refused, passed or only stalled short of it spends no retry. It tries the next earlier plain move point of the same
+// leg once; with none, or that one refused too (DirectLosFallbackGivenUp), the run pauses with the refusal's text
+// (the pause a second refusal gives), without the walk back being sent again. True (the tick is spent).
 inline bool DirectLosWalkBackEnd(Run& r)
 {
     r.directLosWalk = false;
-    if (r.directLosBackPoint == static_cast<std::size_t>(-1))
-    {
-        std::size_t const back = LegMovePointBefore(r, r.directLosWalkPoint, r.plan->steps[r.step].leg);
-        if (back != static_cast<std::size_t>(-1))
-        {
-            r.directLosBackPoint = back;
-            r.walkBackIdx = r.walkBackStart = back;
-            r.walkBackDirect = false;
-            r.walkBackRestarted = false;
-            r.walkBackRefusals = 0;
-            r.approachHops = 0;
-            r.gatherWaived = false;
-            r.gatherRefusals = 0;
-            r.islandSuspect = false;
-            r.directLosWalk = true;
-            EnterPhase(r, Phase::Begin);
-            r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + r.directLosAnswer +
-                "): the point of step " + std::to_string(r.directLosWalkPoint + 1) +
-                " could not be walked to; walking the lead bot back to the earlier point of step " +
-                std::to_string(back + 1) + " instead";
-            return true;
-        }
-    }
+    if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
+        return true;
     DirectLosWalkBackPause(r);
     return true;
 }
@@ -21949,18 +21986,21 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         // on (the hole's direct steps, then the rest), each one a hop of its
         // own, not a straight walk with the straight walk's cap.
         NoteReached(r, f, r.walkBackIdx);
-        // The direct step's walk back reached its point (WalkTo's own arrival: the walk is done): its one retry, and
-        // at the earlier point the walk back ends here (the launch point is not walked again).
-        if (r.directLosWalk &&
-            (r.walkBackIdx == r.directLosWalkPoint || r.walkBackIdx == r.directLosBackPoint))
-        {
-            bool const back = r.walkBackIdx == r.directLosBackPoint;
+        // The direct step's walk back reached the launch point (within the arrival radius, the walk's own goal
+        // height): its one retry. A walk that only stalled short of it arms nothing and the walk back falls back
+        // below. At the earlier point the walk back ends here either way (the launch point is not walked again).
+        if (r.directLosWalk && r.walkBackIdx == r.directLosWalkPoint && DirectLosAtPoint(r, f, r.walkBackIdx))
             ArmDirectLosRetry(r);
-            if (back)
+        if (r.directLosWalk && r.walkBackIdx == r.directLosBackPoint)
+        {
+            if (DirectLosAtPoint(r, f, r.walkBackIdx))
             {
+                ArmDirectLosRetry(r);
                 EndDirectLosWalkBack(r);
-                return true;
             }
+            else
+                DirectLosWalkBackPause(r); // both points of the one walk back spent
+            return true;
         }
         // A stretch of the route that comes back by this point is left out (RouteShortcut): its points are the
         // next ones after it.
