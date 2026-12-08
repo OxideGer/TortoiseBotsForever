@@ -165,7 +165,11 @@ int main()
         CHECK(EffectiveGearTier(true, 60, 3) == 3);
         CHECK(EffectiveGearTier(false, 60, 3) == 0);
         CHECK(EffectiveGearTier(true, 59, 3) == 0);
-        CHECK(EffectiveGearTier(true, 60, 99) == 7);
+        CHECK(EffectiveGearTier(true, 60, 99) == 6);
+        // Issue #1071: Forever has six hire tiers (tier 7 is dropped) and a tier-7 request shows as Naxxramas.
+        CHECK(EffectiveGearTier(true, 60, 7) == 6);
+        CHECK(EffectiveGearTier(true, 60, 6) == 6);
+        CHECK(std::string(hire::TierDisplayName(EffectiveGearTier(true, 60, 7))) == "Naxxramas");
         CHECK(EffectiveGearTier(true, 60, 0) == 0);
     }
 

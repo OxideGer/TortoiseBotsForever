@@ -3,6 +3,7 @@
 // onto hire::Status and does the work. Unit-tested by forever/tools/test_hire_provision_pure.cpp.
 #pragma once
 
+#include "host/hire/TbHireTiersPure.h"
 #include "runtime/HireCost.h"
 #include "runtime/HireFeePolicy.h"
 #include "runtime/HireLevelPolicy.h"
@@ -143,7 +144,8 @@ inline uint8_t EffectiveGearTier(bool tiersEnabled, uint32_t hireLevel, uint8_t 
 {
     if (!tiersEnabled || hireLevel != kHireGearHireLevel)
         return 0;
-    return requestedTier > kHireGearTierMax ? kHireGearTierMax : requestedTier;
+    // Forever has six hire tiers (issue #1071): the provisioned tier never passes hire::kTierMax.
+    return requestedTier > hire::kTierMax ? hire::kTierMax : requestedTier;
 }
 
 struct HireFeeConfig

@@ -14,6 +14,7 @@
 #include "host/player/TbPlayerOps.h"
 #include "host/player/TbPlayerReviveRulePure.h"
 #include "host/player/TbPlayerRolePure.h"
+#include "host/hire/TbHireTiersPure.h"
 #include "host/TbSummonPartyPure.h"
 #include "host/player/TbUpkeep.h"
 
@@ -346,7 +347,8 @@ bool HandleHireRaid(Player* player, std::string_view args)
         hire::SendRaidRefusedAddonLine(player, out);
         return true;
     }
-    char const* tierName = HireTierName(out.tier);
+    // Forever names (issue #1071): tier 7 has no Forever name, so it is labelled with no name at all.
+    char const* tierName = TortoiseBots::hire::TierDisplayName(out.tier);
     std::string line = "TortoiseBots: hire raid: hiring " + std::to_string(out.planned) + " companions: " +
         std::to_string(out.planTanks) + " tank / " + std::to_string(out.planHealers) + " healer / " +
         std::to_string(out.planDps) + " dps, tier " + std::to_string(out.tier);
