@@ -1752,12 +1752,17 @@ bool AoeThreatNearbyTrigger::IsActive()
                 {
                     // A registered ring the bot already stands in clips the
                     // step-out itself (ClipPath cuts the route at its first
-                    // waypoint, inside the ring), so the hazard may only block
-                    // re-entry: skip it while the bot is still inside.
-                    AoeHazardCircle const ring{ listed->GetPositionX(), listed->GetPositionY(), listed->GetPositionZ(), ringYd };
-                    if (InsideAoeHazard(ring, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+                    // waypoint, inside the hazard), so the hazard may only block
+                    // re-entry: skip it while the bot is still inside the radius
+                    // the hazard is registered with, not the tighter detonation
+                    // ring (an escape landing in the one yard between them would
+                    // otherwise stall every ordinary move from that spot).
+                    float const hazardYd = ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
+                    AoeHazardCircle const hazardRing{ listed->GetPositionX(), listed->GetPositionY(),
+                        listed->GetPositionZ(), hazardYd };
+                    if (InsideAoeHazard(hazardRing, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
                         continue;
-                    Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));
+                    Hazard hazard(guid, kCreatureAuraHazardSeconds, hazardYd);
                     hazard.SetRefreshOnReAdd();
                     SET_AI_VALUE(Hazard, "add hazard", std::move(hazard));
                 }

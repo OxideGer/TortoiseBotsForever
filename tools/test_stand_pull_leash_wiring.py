@@ -168,10 +168,13 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(mine, fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));"))
         block = fn[mine:fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));")]
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),", block)
-        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));", block)
+        self.assertIn("float const hazardYd = ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());", block)
         self.assertIn("ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))", block)
-        # the ring is not registered while the bot stands inside it: that would clip its own step-out (ClipPath)
-        self.assertIn("if (InsideAoeHazard(ring, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))", block)
+        # the ring is not registered while the bot stands inside the radius it is registered with: that would clip
+        # its own step-out (ClipPath), and the tighter detonation ring would leave a one-yard band that stalls moves
+        self.assertIn("if (InsideAoeHazard(hazardRing, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))", block)
+        self.assertIn("AoeHazardCircle const hazardRing{", block)
+        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, hazardYd);", block)
         self.assertIn("continue;", block)
 
     def test_landings_clear_every_mine_ring_and_ignore_mines_as_unpulled_hostiles(self):
