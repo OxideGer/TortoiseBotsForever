@@ -1339,6 +1339,31 @@ OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::strin
     return Accept(answer, only.empty() ? "party" : "bot:" + only, answer.bots);
 }
 
+// #1045: a dead bot the run's far-body rescue still owns (DungeonRunPolicy.h FarGhostRaise): its body lies more than
+// kReviveBringOutYd from the living lead bot, in this instance copy, in a bot-only non-raid party of a bot-led run with
+// DungeonRunReviveRouteReturn on, and the rescue has a try left. The rescue raises it BY the teleport to the lead bot; a release
+// here would revive it on the spot, in the pack that killed it (a refused teleport falls through to nothing else).
+bool FarRescueOwnsBody(Party const& ctx, ResolvedParty const& party, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty() || !sPlayerbotAIConfig.dungeonRunReviveRouteReturn)
+        return false;
+    DungeonRun::Run const& run = ctx.runRec->run;
+    Player* const lead = party.lead;
+    if (!lead || bot == lead || !lead->IsAlive() || run.state != DungeonRun::State::Running || run.wipeReturnOwed || run.wipeReturnDue)
+        return false;
+    Group* const group = lead->GetGroup();
+    if (!group || group->isRaidGroup())
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (!BotMgr::Instance().IsBot(slot.guid))
+            return false; // a real player, or a slot that cannot be read: no teleport on a guess
+    if (!bot->FindMap() || bot->FindMap() != lead->FindMap())
+        return false; // another copy of the dungeon (or not placed)
+    if (bot->GetDistance(lead) <= DungeonRun::kReviveBringOutYd)
+        return false;
+    return DungeonRun::FarRescueTriesLeft(run, bot->GetName());
+}
+
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
 // lead. A bot that already released (a ghost) is on its own way back and is left alone. Nothing dead: refused not-dead.
 OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs)
@@ -1364,9 +1389,9 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
             ++ghosts;
             continue;
         }
-        // #1045: a body the run's far-ghost rescue is raising by the teleport to the lead bot this very tick (the glue carries it out
-        // before the orders): a release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
-        if (bot->IsBeingTeleported())
+        // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
+        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, party, bot))
         {
             ++ghosts;
             continue;

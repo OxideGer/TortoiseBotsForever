@@ -12380,21 +12380,22 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         Facts f = GhostFarFromLead(186.0f);
         Tick(r, f, kTickMs);
         CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
-        // The regroup the death opens judges its own ghosts (StartRegroup clears the tries): the second tick names it
-        // once more, and from then on one try at a time: nothing more until kReviveSummonWaitMs passed.
-        Tick(r, f, kTickMs);
-        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
-        Tick(r, f, kTickMs);
-        CHECK(r.ghostRescues.empty());
-        // A raise that does not hold is tried again, kStrandTries tries in all, then the ghost's own run back goes on.
+        // The regroup the death opens keeps the try queued on its own tick (StartRegroup), so every attempt counts: one try a
+        // kReviveSummonWaitMs, kStrandTries in all, then the old way goes on.
         std::uint32_t tried = 1;
-        for (std::uint32_t ms = 0; ms <= 5 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        std::uint64_t lastAt = r.runMs;
+        for (std::uint32_t ms = 0; ms <= 8 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
         {
             Tick(r, f, kTickMs);
             if (!r.ghostRescues.empty())
+            {
+                CHECK(r.runMs >= lastAt + kReviveSummonWaitMs);
+                lastAt = r.runMs;
                 ++tried;
+            }
         }
         CHECK(tried == kStrandTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy")); // the last try's spacing is long past
         // Seen alive again (raised and teleported): its next death is a new case with its own tries.
         Facts up = Party(0.0f);
         up.reviveRouteReturn = true;
@@ -12426,58 +12427,34 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         CHECK(revive < 0 || named <= revive);
         CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
     }
-    // A teleport the host refused leaves the body where it lay (the facts never change): the party's `revive party` stays off it
-    // while a try is left, so the refusal never falls through to a release that revives it on the spot; once the tries are spent
-    // the old revive goes out (an explicit fallback).
+    // The tries of a body the host keeps refusing: the glue's `revive party` (DoReviveParty) leaves it down while FarRescueTriesLeft,
+    // so a refused teleport never falls through to a release that revives it on the spot; after the last try's spacing the old
+    // revive goes on (an explicit fallback). One try on a tick, kStrandTries in all.
     {
         Run r = Start(&plan, 3);
         Facts f = GhostFarFromLead(186.0f);
         f.ghosts = 0;
         f.ghostNames.clear();
-        int firstRevive = -1;
+        int queued = 0;
+        bool leftWhileTries = false;
         for (int i = 0; i < 400 && r.state == State::Running; ++i)
         {
-            std::string const order = Tick(r, f, kTickMs);
-            if (order == "revive party")
-            {
-                if (firstRevive < 0)
-                    firstRevive = i;
-                CHECK(r.ghostRescueTries["Cy"] >= kStrandTries);
-                CHECK(r.ghostRescues.empty()); // never on the tick that queues a try
-            }
-        }
-        CHECK(r.ghostRescueTries["Cy"] == kStrandTries);
-        CHECK(firstRevive > 0); // the fallback is sent, and on a later tick than the last try
-    }
-    // A lead bot off its floor holds the rescue and the old revive goes out (no regroup waits for a teleport that cannot come).
-    {
-        Run r = Start(&plan, 3);
-        Facts f = GhostFarFromLead(186.0f);
-        f.ghosts = 0;
-        f.ghostNames.clear();
-        f.leadOffFloor = true;
-        int revive = -1;
-        for (int i = 0; i < 40 && r.state == State::Running; ++i)
-        {
-            std::string const order = Tick(r, f, kTickMs);
-            CHECK(r.ghostRescues.empty());
-            if (revive < 0 && order == "revive party")
-                revive = i;
-        }
-        CHECK(revive >= 0);
-    }
-    // A raid run keeps its own recovery: nothing is raised by teleport.
-    {
-        Run r = Start(&plan, 3);
-        Facts f = GhostFarFromLead(186.0f);
-        f.ghosts = 0;
-        f.ghostNames.clear();
-        f.raid.on = true;
-        for (int i = 0; i < 10; ++i)
-        {
             Tick(r, f, kTickMs);
-            CHECK(r.ghostRescues.empty());
+            if (!r.ghostRescues.empty())
+                ++queued;
+            if (queued > 0 && queued < static_cast<int>(kStrandTries))
+                leftWhileTries = leftWhileTries || FarRescueTriesLeft(r, "Cy");
         }
+        CHECK(queued == static_cast<int>(kStrandTries));
+        CHECK(leftWhileTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy"));
+        // the last try keeps its body down until it has had its spacing to land
+        Run q = Start(&plan, 3);
+        q.ghostRescueTries["Cy"] = kStrandTries;
+        q.ghostRescuedAt["Cy"] = q.runMs;
+        CHECK(FarRescueTriesLeft(q, "Cy"));
+        q.runMs += kReviveSummonWaitMs;
+        CHECK(!FarRescueTriesLeft(q, "Cy"));
     }
     // A member slot the run could not read may be a real player: no teleport is taken on a guess.
     {

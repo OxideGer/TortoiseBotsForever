@@ -31,11 +31,8 @@ class FarGhostWiring(unittest.TestCase):
         self.assertIn("f.unreadMemberSlots != 0", owned)
         self.assertIn("f.raid.on", owned)
         self.assertIn("corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd", owned)
-        self.assertIn("tried->second >= kStrandTries", owned)
-        # the party's revive stays off an owned member (a refused teleport must never fall through to a release)
-        tick_end = policy[policy.index("// #1045: the party's revive would raise a far body"):]
-        self.assertIn('if (order == "revive party" && !f.leadOffFloor && !f.leadInCombat && !EngagedPlanBoss(r, f))', tick_end[:900])
-        self.assertIn("FarRescueOwned(r, f)", tick_end[:1100])
+        self.assertIn("FarRescueTriesLeft(r, name)", owned)
+        self.assertIn("inline bool FarRescueTriesLeft(", policy)
 
     def test_the_glue_raises_and_teleports_the_named_ghosts(self):
         glue = text("forever/src/host/run/TbRun.cpp")
@@ -46,17 +43,23 @@ class FarGhostWiring(unittest.TestCase):
         self.assertIn("BotMgr::Instance().IsBot(bot->GetGUID())", body)
         # the far ghost is raised BY the teleport (a refused teleport leaves ghost and corpse), not marked as a practice revive
         far = body[body.index("bool const far ="):body.index("bot->ResurrectPlayer(1.0f, false);")]
+        self.assertIn("        if (far)\n        {", far)  # the branch itself, not a stub
         self.assertIn("!rec.run.wipeReturnOwed && !rec.run.wipeReturnDue", far)
         self.assertIn("h4::TeleportBotNextTo(bot, lead, true, line, nullptr, false, false, true, false, false)", far)
         self.assertNotIn("ResurrectPlayer", far)
         # another copy of the lead bot's dungeon is skipped before any raise
         self.assertLess(body.index("bot->GetInstanceId() != lead->GetInstanceId()"), body.index("bot->ResurrectPlayer(1.0f, false);"))
 
-    def test_the_party_revive_leaves_a_body_being_raised_by_the_teleport(self):
+    def test_the_party_revive_leaves_a_body_the_rescue_owns(self):
         orders = text("forever/src/host/run/TbRunOrders.cpp")
+        owns = orders[orders.index("bool FarRescueOwnsBody("):orders.index("// `revive party`: every dead bot releases")]
+        for needle in ("!ctx.fromRun || !ctx.runRec || !ctx.commander.IsEmpty() || !sPlayerbotAIConfig.dungeonRunReviveRouteReturn",
+                       "run.wipeReturnOwed || run.wipeReturnDue", "group->isRaidGroup()", "!BotMgr::Instance().IsBot(slot.guid)",
+                       "bot->FindMap() != lead->FindMap()", "DungeonRun::kReviveBringOutYd", "DungeonRun::FarRescueTriesLeft(run, bot->GetName())"):
+            self.assertIn(needle, owns)
         body = orders[orders.index("OrderAnswer DoReviveParty("):]
         body = body[:body.index("batch.Add(bot, \"release\", true, false);")]
-        self.assertIn("bot->IsBeingTeleported()", body)
+        self.assertIn("if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, party, bot))", body)
 
     def test_the_teleport_marks_a_practice_revive_only_when_asked(self):
         h4 = text("forever/src/host/TbH4.cpp")

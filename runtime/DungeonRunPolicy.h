@@ -7977,8 +7977,22 @@ inline void BeginRegroup(Run& r)
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
-    r.ghostRescueTries.clear(); // a new regroup judges its own ghosts
-    r.ghostRescuedAt.clear();
+    // A new regroup judges its own ghosts; a far body's rescue queued on this very tick (FarGhostRaise runs before the regroup
+    // opens) keeps its try, so the cap and the spacing count every attempt.
+    for (auto it = r.ghostRescueTries.begin(); it != r.ghostRescueTries.end();)
+    {
+        if (std::find(r.ghostRescues.begin(), r.ghostRescues.end(), it->first) != r.ghostRescues.end())
+            ++it;
+        else
+            it = r.ghostRescueTries.erase(it);
+    }
+    for (auto it = r.ghostRescuedAt.begin(); it != r.ghostRescuedAt.end();)
+    {
+        if (std::find(r.ghostRescues.begin(), r.ghostRescues.end(), it->first) != r.ghostRescues.end())
+            ++it;
+        else
+            it = r.ghostRescuedAt.erase(it);
+    }
 }
 
 // The approach stand of a step (ApproachStand) is forgotten once the step is done.
@@ -19116,10 +19130,11 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // - A body beside the lead bot (or one whose place is unknown, or in another copy of the dungeon) keeps the old way: the
 //   revive and the short walk or corpse run.
 // - The revive bring's gates (a plan boss engaged, the lead bot in combat or off its floor) and a full wipe's return (it owns its
-//   ghosts) hold the rescue: the next quiet tick names it (a raid run, with its own recovery, is never taken here). While those
-//   gates hold, the party's revive goes out as before. While the rescue owns a member (FarRescueOwned: it has tries left) the
-//   party's `revive party` does not go out (Tick drops it), so a teleport the host refused never falls through to a release that
-//   would revive the body on the spot; once the tries are spent the old revive goes on (a death loop there ends in its pause).
+//   ghosts) hold the rescue: the next quiet tick names it (a raid run, with its own recovery, is never taken here; the regroup's own "still
+//   dead" pause names a body that stays down). While the rescue owns a member (FarRescueTriesLeft) the
+//   glue's `revive party` leaves that body down (DoReviveParty), so a teleport the host refused never falls through to a release that
+//   would revive the body on the spot, and the nearby dead are still released; once the tries are spent the old revive goes on
+//   (a death loop there ends in its pause).
 // Returns true when a rescue was named this tick.
 constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a body outside the lead's map object
 
@@ -19128,6 +19143,18 @@ constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a 
 // player: no teleport is taken on a guess), a living lead bot, AiPlayerbot.DungeonRunReviveRouteReturn on, no full wipe's
 // return (it owns its dead), and a dead member (not absent, not the carrier) whose body is farther than
 // kReviveBringOutYd and not in another copy of the dungeon, with a rescue try left (kStrandTries).
+// A far body's rescue still has a try for `name`: fewer than kStrandTries named, or the last one inside its spacing
+// (kReviveSummonWaitMs) to land. The glue's `revive party` (DoReviveParty) leaves such a body down: a teleport the host
+// refused must never fall through to a release that revives it on the spot.
+inline bool FarRescueTriesLeft(const Run& r, const std::string& name)
+{
+    auto const tried = r.ghostRescueTries.find(name);
+    if (tried == r.ghostRescueTries.end() || tried->second < kStrandTries)
+        return true;
+    auto const last = r.ghostRescuedAt.find(name);
+    return last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs;
+}
+
 inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
 {
     std::vector<std::string> owned;
@@ -19150,15 +19177,8 @@ inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
         // instance reaches: the body is left alone.
         if (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd)
             continue;
-        // The last try is owned until it has had its spacing to land (kReviveSummonWaitMs): the party's revive never goes out
-        // on the tick that queues it, and the fallback after it is a later tick's.
-        auto const tried = r.ghostRescueTries.find(name);
-        if (tried != r.ghostRescueTries.end() && tried->second >= kStrandTries)
-        {
-            auto const last = r.ghostRescuedAt.find(name);
-            if (last == r.ghostRescuedAt.end() || r.runMs >= last->second + kReviveSummonWaitMs)
-                continue; // the raise did not hold: the old way goes on
-        }
+        if (!FarRescueTriesLeft(r, name))
+            continue; // the raise did not hold: the old way goes on
         owned.push_back(name);
     }
     return owned;
@@ -33062,22 +33082,6 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
         r.note += (r.note.empty() ? "" : "; ") + heldNote;
     if (!dropNote.empty())
         r.note += (r.note.empty() ? "" : "; ") + dropNote;
-    // #1045: the party's revive would raise a far body on the spot, in the pack that killed it: while the far-body rescue owns a
-    // dead member (a refused teleport is tried again) no `revive party` goes out; it is sent again once the tries are spent.
-    // The rescue's own gates (a lead bot off its floor, in combat, a plan boss engaged) hold it, and the old revive then goes out
-    // rather than a regroup that waits for a teleport that cannot come.
-    if (order == "revive party" && !f.leadOffFloor && !f.leadInCombat && !EngagedPlanBoss(r, f))
-    {
-        std::vector<std::string> const owned = FarRescueOwned(r, f);
-        if (!owned.empty())
-        {
-            order.clear();
-            r.reviveSent = false;
-            for (std::string const& name : owned)
-                r.reviveCovered.erase(name);
-            r.note = "regroup: " + owned.front() + " lies far from the lead bot: it is raised by the teleport to the lead bot, not revived where it fell";
-        }
-    }
     // The pull's joiners, measured over its window: one line, appended to the tick's note once the rest of the
     // tick has written it (a fight note would otherwise replace it), never carried by later status or pause notes.
     if (r.joinerReportDue)
