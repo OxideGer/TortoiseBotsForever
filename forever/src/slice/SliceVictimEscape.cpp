@@ -153,8 +153,9 @@ bool OtherNonTankTarget(PlayerbotAI* ai, Unit* boss, Player* victim)
     for (ThreatReference const* ref : boss->GetThreatManager().GetUnsortedThreatList())
     {
         // An offline reference (the member left the boss's reach) stays in the list but the core never picks it as the
-        // victim, so it is no successor.
-        if (!ref || !ref->IsOnline())
+        // victim, so it is no successor. A suppressed one (threat kept after a breakable crowd control ends) can still be
+        // picked: the core's own victim selection uses IsAvailable.
+        if (!ref || !ref->IsAvailable())
             continue;
         Unit* const unit = ref->GetVictim();
         Player* const player = unit ? unit->ToPlayer() : nullptr;
@@ -446,6 +447,12 @@ bool IsProtectedTankMember(PlayerbotAI* ai, Player* member)
     // The run's lead tank: the `main tank` value (the raid's Main Tank, else a tank Main Assist, else the first tank).
     bool const leadTank = ai && ai->GetAiObjectContext()->GetValue<Unit*>("main tank")->Get() == member;
     return IsProtectedTank(PlayerbotAI::IsTank(member), markedMainTank, markedMainAssist, leadTank);
+}
+
+bool ProtectionTargetStillAllowed(PlayerbotAI* ai, Unit* target)
+{
+    Player* const player = target ? target->ToPlayer() : nullptr;
+    return player && !IsProtectedTankMember(ai, player) && !ProtectionVetoedByEncounter(ai, player);
 }
 
 bool ProtectionVetoedByEncounter(PlayerbotAI* ai, Player* victim)

@@ -1,6 +1,7 @@
 #pragma once
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/strategy/actions/VictimEscapeActions.h"
 #include "playerbot/ServerFacade.h"
 
 namespace ai
@@ -877,7 +878,17 @@ namespace ai
         virtual std::string GetTargetName() override { return "blessing of protection target"; }
         bool isUseful() override
         {
-            return GetTarget() && CastProtectSpellAction::isUseful();
+            Unit* const target = GetTarget();
+            if (!target)
+                return false;
+            // The target value is cached across updates: recheck the tank and encounter vetoes on this exact target now,
+            // and drop the cached pick when they no longer hold so the next update selects again.
+            if (!ProtectionTargetStillAllowed(ai, target))
+            {
+                ai->GetAiObjectContext()->GetValue<Unit*>("blessing of protection target")->Reset();
+                return false;
+            }
+            return CastProtectSpellAction::isUseful();
         }
     };
 

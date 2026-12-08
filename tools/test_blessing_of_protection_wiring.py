@@ -65,7 +65,8 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         for needle in ("GroupMainTankGuidCompat", "GroupMainAssistGuidCompat", '"main tank"', "PlayerbotAI::IsTank(member)"):
             self.assertIn(needle, impl)
         # An offline threat reference is no successor: the core never picks it as the victim.
-        self.assertIn("!ref->IsOnline()", escape)
+        self.assertIn("!ref->IsAvailable()", escape)   # the core selects with IsAvailable (suppressed refs stay pickable)
+        self.assertNotIn("IsOnline()", escape)
         # The boss-escape path no longer tests the bare role.
         self.assertNotIn("PlayerbotAI::IsTank(victim)", escape)
         self.assertNotIn("PlayerbotAI::IsTank(player)", escape)
@@ -74,6 +75,11 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         # The veto is one policy function, read by VictimEscapeAllowed and by the ordinary selector.
         self.assertIn("VictimEscapeEncounterVeto(guards)", policy)
         self.assertIn("return VictimEscapeEncounterVeto(guards);", escape)
+
+    def test_cast_rechecks_the_cached_target(self):
+        bop = PALADIN_ACTIONS[PALADIN_ACTIONS.index("class CastBlessingOfProtectionOnPartyAction"):PALADIN_ACTIONS.index("class UpdatePaladinPveStrategiesAction")]
+        self.assertIn("ProtectionTargetStillAllowed(ai, target)", bop)
+        self.assertIn('"blessing of protection target")->Reset()', bop)
 
     def test_paladin_rows_use_the_bop_trigger(self):
         for rel in ("ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
