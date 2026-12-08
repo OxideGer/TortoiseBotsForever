@@ -2712,6 +2712,46 @@ static void TestKeyNpcWatchIsScopedToItsEvent()
     CHECK(r.state == State::Paused);
 }
 
+static void TestKeyNpcAttackerOnAnUnflaggedHoldGetsNoPriority()
+{
+    // The watch reads the key NPC on an unflagged hold too (before his gossip row): a unit on him there is no crew-guard pick, and a unit
+    // outside the guard's reach on a flagged hold is none either: the healer's pick-up stays.
+    DungeonPlan plain;
+    plain.steps = {Move(-30), CrewHold(false), DoorWait()};
+    Run r = Start(&plain, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    f.anyInCombat = true;
+    UnitFact inside = Unit(7787, 6.0f, 0, true);
+    inside.guid = 8201;
+    inside.engaged = true;
+    inside.victimKey = true;
+    inside.victimCrew = true;
+    inside.crewX = 4.0f;
+    inside.distLead = 6.0f;
+    UnitFact hitter = Unit(7787, 7.0f, 0, true);
+    hitter.guid = 8202;
+    hitter.engaged = true;
+    hitter.hitting = true;
+    hitter.victimHealer = true;
+    hitter.distLead = 7.0f;
+    hitter.distSpot = 7.0f;
+    f.units = {inside, hitter};
+    f.partyAttackers = {hitter};
+    CHECK(!KeyNpcAttacker(plain.steps[1], inside));
+    std::string guard;
+    for (int i = 0; i < 12 && guard.empty(); ++i)
+        CheckGuard(r, f, 1000, guard);
+    CHECK(Has(guard, "8202") && !Has(guard, "8201")); // the healer pick-up goes
+    PlanStep flagged = CrewHold();
+    CHECK(!KeyNpcAttacker(flagged, [&] { UnitFact u = inside; u.crewX = 60.0f; return u; }())); // the crew beyond radius + 10 of the spot
+    CHECK(KeyNpcAttacker(flagged, inside));
+}
+
 static void TestKeyNpcAttackerGoesBeforeANearerCrewAttackerAndAHealerPickup()
 {
     // Idle: a unit on another crew member stands nearer, one on the key NPC farther: the pull names the key one.
@@ -2839,6 +2879,7 @@ int main()
     TestCrewTankBeyondTheRadiusStillEngagesTheCrewsAttacker();
     TestKeyNpcWatchIsScopedToItsEvent();
     TestKeyNpcAttackerGoesBeforeANearerCrewAttackerAndAHealerPickup();
+    TestKeyNpcAttackerOnAnUnflaggedHoldGetsNoPriority();
     TestHoldNoteNamesTheUnitsOffTheCircle();
     TestHoldSweepClockRestartsWhenAUnitArrives();
     TestHoldSweepClockIgnoresAUnitFlickeringInAndOut();

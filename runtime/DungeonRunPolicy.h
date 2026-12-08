@@ -25120,6 +25120,13 @@ inline bool CrewGuardUnit(const ai::PlanStep& s, const UnitFact& u)
         ai::PlanDistance(u.x, u.y, u.z, u.crewX, u.crewY, u.crewZ) <= kCrewGuardYd;
 }
 
+// A unit on the hold's key NPC that the crew guard may take (CrewGuardUnit's own reach): only on a flagged hold, never by victimKey alone
+// (the watch reads the key NPC on every step from the hold to his gossip row, flagged or not).
+inline bool KeyNpcAttacker(const ai::PlanStep& s, const UnitFact& u)
+{
+    return u.victimKey && CrewGuardUnit(s, u);
+}
+
 // The lead bot stands beside a friendly NPC of the event that a unit is on (CrewGuardUnit): the fight there is the hold's, so the fight
 // leash does not bring the tank back to the spot (HoldLeashTick).
 inline bool CrewLeashBounded(const ai::PlanStep& s, const Facts& f)
@@ -25834,7 +25841,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         // The one on the key NPC first, whoever stands nearer; else the nearest.
         std::vector<UnitFact> onKey;
         for (const UnitFact& u : crew)
-            if (u.victimKey)
+            if (KeyNpcAttacker(s, u))
                 onKey.push_back(u);
         const UnitFact* onCrew = PickPull(r, onKey, 0);
         if (!onCrew)
@@ -27278,7 +27285,7 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
             holding = true;
     // A healer's attacker first, then any awake unit, then the tank's own.
     // A unit on the event's key NPC (a crew-guard hold) goes before every other.
-    auto const rank = [](const UnitFact& u) { return u.victimKey ? -1 : u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
+    auto const rank = [hold](const UnitFact& u) { return KeyNpcAttacker(*hold, u) ? -1 : u.victimHealer ? 0 : u.victimLead ? 2 : 1; };
     const UnitFact* best = nullptr;
     for (const UnitFact& u : f.units)
     {
@@ -27289,7 +27296,7 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
         if (u.victimNpc || CcOrderOut(r, u.guid))
             continue;
         // A unit on the event's key NPC is not held back by the tank's own fight (only by being the one it was sent at last).
-        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer && !u.victimKey)))
+        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer && !KeyNpcAttacker(*hold, u))))
             continue;
         if (!best || rank(u) < rank(*best) || (rank(u) == rank(*best) && u.distLead < best->distLead))
             best = &u;
@@ -28156,7 +28163,7 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     if (hold && u)
     {
         const UnitFact* const keyEngage = HoldEngageTarget(r, f);
-        if (keyEngage && keyEngage->victimKey && r.guardOrders < kGuardOrdersPerFight) // only while the engage can go out: a spent budget leaves the pick-up
+        if (keyEngage && KeyNpcAttacker(*InHoldArea(r, f), *keyEngage) && r.guardOrders < kGuardOrdersPerFight) // only while the engage can go out: a spent budget leaves the pick-up
             u = nullptr;
     }
     // A raid trash fight's healer guard: every add on a healer the guard would take counts, not only GuardPick's nearest
