@@ -28156,7 +28156,7 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     if (hold && u)
     {
         const UnitFact* const keyEngage = HoldEngageTarget(r, f);
-        if (keyEngage && keyEngage->victimKey)
+        if (keyEngage && keyEngage->victimKey && r.guardOrders < kGuardOrdersPerFight) // only while the engage can go out: a spent budget leaves the pick-up
             u = nullptr;
     }
     // A raid trash fight's healer guard: every add on a healer the guard would take counts, not only GuardPick's nearest

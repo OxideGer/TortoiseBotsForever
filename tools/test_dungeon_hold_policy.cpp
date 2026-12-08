@@ -2756,6 +2756,23 @@ static void TestKeyNpcAttackerGoesBeforeANearerCrewAttackerAndAHealerPickup()
     std::string guard;
     CHECK(CheckGuard(g, h, 1000, guard));
     CHECK(Has(guard, "8102") && !Has(guard, "8103"));
+    // The engage budget spent: the healer's pick-up stays eligible (its own budget), the key NPC's attacker no longer blocks it.
+    Run c = Start(&plan, 1);
+    Facts d = Party();
+    d.leadIsTank = true;
+    d.leadStaying = true;
+    d.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(c, d);
+    d.anyInCombat = true;
+    d.units = {onKey};
+    d.partyAttackers = {hitter};
+    c.guardOrders = kGuardOrdersPerFight;
+    CHECK(HoldGuardTarget(c, d) == &d.partyAttackers[0]);
+    std::string capped;
+    for (int i = 0; i < 12 && capped.empty(); ++i)
+        CheckGuard(c, d, 1000, capped);
+    CHECK(Has(capped, "8103"));
 }
 
 int main()
