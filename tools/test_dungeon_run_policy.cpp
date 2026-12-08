@@ -11127,8 +11127,8 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             Tick(r, f);
             ++ticks;
         }
-        // The clock resumes on the tick that reads the lead at the point: the walk is over there (dist 0), so the 60 s start there.
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 60);
+        // The tick that reads the lead at the point still has the walk in flight, so it holds the clock; the 60 s start after it.
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 61);
         CHECK(r.note.find("no living NPC of entry 7607 came within 40 yd in 60 s") != std::string::npos);
     }
 
@@ -11159,7 +11159,7 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             ++walkTicks;
         }
         CHECK(r.state == State::Running && r.orderSent && r.step == 0);
-        CHECK(r.gossipNoNpcMs == 56000); // the walk in (its last 20 yd inside the ring included) spent nothing; the arrival tick counted
+        CHECK(r.gossipNoNpcMs == 55000); // the walk in (its last 20 yd inside the ring included) spent nothing; the arrival tick held too
         unsigned ticks = 0;
         while (r.state == State::Running && ticks < 200)
         {
@@ -11167,7 +11167,7 @@ static void TestGossipWaitsForAnNpcOnItsWay()
             Tick(r, f);
             ++ticks;
         }
-        CHECK(r.state == State::Paused && r.step == 0 && ticks == 4); // the rest of the 60 s, once the lead stands at the point
+        CHECK(r.state == State::Paused && r.step == 0 && ticks == 5); // the 5 s left, once the lead stands at the point
         CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 
@@ -11197,6 +11197,54 @@ static void TestGossipWaitsForAnNpcOnItsWay()
         }
         CHECK(r.state == State::Paused && r.step == 0);
         CHECK(ticks >= 48 && ticks <= 54); // the 50 yd walk (held) plus the 5 s left at the point
+        CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
+    }
+
+    // A hop that crosses inside the ring is still the approach (#1064 review): its walk points are intermediate, so the clock holds
+    // through the hop; the remaining timeout runs only after the hop arrives and the Walk phase is left.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        std::string const order = Tick(r, f);
+        CHECK(order == "gossip 7607 Tanky 1");
+        OrderRefused(r, order, nobody);
+        f.carrierBusy = true;
+        for (int i = 0; i < 55; ++i)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Running && r.gossipNoNpcMs == 55000);
+        f.carrierBusy = false;
+        f.leadX = 60.0f; // 50 yd from the point, out of sight: the step hops in
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachRead = true;
+        f.approachX = 30.0f; // the hop point, 20 yd short of the point at x=10
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        f.taskReply = 0;
+        f.leadX -= 1.0f;
+        Tick(r, f); // the hop starts: a walk to the hop point
+        CHECK(r.phase == Phase::Walk && r.walkX == 30.0f);
+        unsigned ticks = 1;
+        while (r.state == State::Running && r.phase == Phase::Walk && ticks < 200)
+        {
+            f.taskReply = 0;
+            f.leadX -= 1.0f;
+            Tick(r, f);
+            ++ticks;
+            if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, 10.0f, 0.0f, 0.0f) <= kGossipWalkYd)
+                CHECK(r.gossipNoNpcMs == 55000); // inside the ring and still hopping: nothing counted
+        }
+        CHECK(r.state == State::Running && r.phase != Phase::Walk && ticks > 1);
+        while (r.state == State::Running && ticks < 400)
+        {
+            f.taskReply = 0;
+            Tick(r, f);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused && r.step == 0);
         CHECK(r.note.find("came within 40 yd in 60 s") != std::string::npos);
     }
 }

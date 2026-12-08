@@ -24871,11 +24871,11 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
         return;
     }
     // The clock counts real elapsed time since the first refusal (the waits and the orders in flight), but only while the lead bot
-    // stands within kGossipWalkYd of the step's point and none of the way to it is left (#1064): an approach walk, or the walk back
-    // after a wipe, does not spend the row's timeout. The distance is read too: a walk that already arrived leaves the Walk phase in
-    // place (the carrier may still be busy), and that stale phase is no walk in flight, or the clock would freeze for good.
-    bool const walking = r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z &&
-        ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) > kArriveYd;
+    // stands within kGossipWalkYd of the step's point and no approach is under way (#1064): an approach walk (also a hop: a walk
+    // whose point is an intermediate hop, continued by ApproachHop), or the walk back after a wipe, does not spend the row's
+    // timeout. A walk or hop that arrives leaves the Walk phase (ApproachHop and the walk below), so a busy carrier cannot freeze
+    // the clock on a stale phase.
+    bool const walking = r.phase == Phase::Walk;
     if (r.gossipNoNpcSince && !walking && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kGossipWalkYd)
         r.gossipNoNpcMs += dt;
     // One deadline from the first refusal, whatever the step is doing: a retry in flight that nobody answers, a busy carrier and the gaps
@@ -24912,6 +24912,9 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
             r.note = what + ": walking to the NPC";
             if (!WalkTo(r, f, s.x, s.y, s.z, false, dt, order))
                 return;
+            // Arrived (also an accepted short arrival): the walk is over, so a busy carrier cannot leave a stale Walk phase that
+            // reads as an approach (#1064).
+            EnterPhase(r, Phase::Begin);
         }
         if (f.carrierBusy)
         {
