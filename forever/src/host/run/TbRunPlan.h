@@ -15,6 +15,7 @@
 
 #include "ai/playerbot/FollowTrailPolicy.h"
 #include "ai/playerbot/policy/combat/RunnerFinishPolicy.h"
+#include "ai/playerbot/policy/combat/FightTetherPolicy.h"
 #include "ai/playerbot/policy/combat/StandPullLeashPolicy.h"
 
 class Player;
@@ -51,6 +52,11 @@ bool UnitIsFleeing(Unit* unit);
 // Read by the member's own reach (ReachTargetActions.cpp StandPullLeashVerdict). Like FightAnchorOfMember it reads the
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
+
+// #1049: the fight tether of the bot-only dungeon run this player is a (non-tank) member of (AiPlayerbot.DungeonRunFightTetherYd, FightTetherPolicy.h):
+// the anchor (the tank, or the stand during a stand pull) and the tank's spot, read live. False: no running bot-only run, the player is its tank, the
+// key is 0, the lead bot is not on the player's map, or no fight (neither the player nor the lead bot is in combat). Same lock-free read as above.
+bool FightTetherOfMember(Player* member, ai::FightTether& tether);
 // How the player's way moves a bot (AiPlayerbot.FollowOwnerSteps, AiPlayerbot.CatchUpToOwner): None (no run), BotLed (a member of a live bot-led
 // run or its lead: the run's own orders and summons move it), PlayerLedLead (the lead bot of a live player-led run: it walks the run's pulls)
 // or PlayerLedMember (a follower of the player of a player-led run). A run that has ended counts as none. Called from a bot's AI update on a map thread: it only reads the run table, which the world thread writes outside the map-update phase (as PlanOfMember does).
