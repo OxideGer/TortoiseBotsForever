@@ -14005,6 +14005,31 @@ static void TestStandPullWipeGhostDoesNotHoldTheBodies_1104()
     CHECK(r.note.find("running back as ghosts") == std::string::npos);
 }
 
+// T11: a patrol joins the party after the stand return armed. It is no graveyard fight (that exception is a full
+// wipe's), so the rescue never teleports the party out of it one bot at a time: it waits for the fight to end. Fails
+// before the fix: WipeGraveyardFight took the patrol fight for the entrance's and the first member's teleport went out.
+static void TestStandPullReturnNeverTeleportsOutOfAFight_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe);
+    Facts fight = up;
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {Unit(77, 1, 10.0f)}; // a patrol, no unit of the step's own read
+    RescueReadClear(fight, r);
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, fight).empty()); // no teleport out of the fight
+    CHECK(r.skipMembersSent == 0);
+    CHECK(r.strandDue && r.wipeReturnStandRow); // the return still waits
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -64133,6 +64158,7 @@ int main()
     TestStandPullArmedReturnRefusedWalksBack_1104();
     TestStandPullWipePromotedToFullWipe_1104();
     TestStandPullWipeGhostDoesNotHoldTheBodies_1104();
+    TestStandPullReturnNeverTeleportsOutOfAFight_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

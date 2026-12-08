@@ -20163,6 +20163,11 @@ inline bool WipeGraveyardFight(const Run& r, const Facts& f)
 {
     if (!WipeReturnInFlight(r) || !f.players.empty() || f.dead != 0 || r.wipeFightBeforeUp || !r.wipeFightAfterUp)
         return false;
+    // #1104: the entrance fight is a full wipe's (the party revived at the graveyard walks into its pack). A stand-row
+    // near wipe's party stands beside the pack that killed it: a fight it is in is the run's own, and no teleport of the
+    // return may leave it behind (the return waits for the fight to end instead).
+    if (r.wipeReturnStandRow)
+        return false;
     if ((!f.anyInCombat && !f.leadInCombat) || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
