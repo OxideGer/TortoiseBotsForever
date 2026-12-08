@@ -805,6 +805,9 @@ def fix_blackfathom_deeps(steps, units, log):
 # Fixes made after a plan's migration was applied. The exporter's run applies PLAN_FIXES then these; a re-anchor of the
 # applied file (--applied-input) applies only these, because PLAN_FIXES asserts the exporter's own input.
 LATER_FIXES = {}  # none yet: the leg 6 lane reorder (TBF #1078 rounds 2-3) was reverted and is tracked in its own issue
+# --applied-input re-anchors an applied migration; only plans whose applied rows are re-anchored this way are allowed (any other
+# plan's applied rows would lose their scripted pulls to the pruning: Stratholme Undead's wave pull, TBF #1078 Codex medium)
+APPLIED_INPUT_PLANS = {'shadowfang_keep'}
 
 PLAN_FIXES = {
     'razorfen_kraul': fix_razorfen_kraul,
@@ -1244,6 +1247,8 @@ def main():
         if not P['ai_dungeon_plan'][1]:
             raise SystemExit(f"{a.plan}: no ai_dungeon_plan row in {a.sql}")
     plan = dict(P['ai_dungeon_plan'][1][0])
+    if a.applied_input and plan['plan'] not in APPLIED_INPUT_PLANS:
+        raise SystemExit(f"--applied-input is only for {sorted(APPLIED_INPUT_PLANS)}; {plan['plan']} keeps its applied rows")
     if a.source:
         plan['source'] = a.source[:64]
     steps = [dict(s) for s in P['ai_dungeon_step'][1]]

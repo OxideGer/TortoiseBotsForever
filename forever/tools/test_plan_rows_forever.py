@@ -2279,6 +2279,22 @@ def test_shadowfang_keep_regenerates_from_applied_input():
     return []
 
 
+def test_applied_input_is_limited_to_its_plan():
+    """TBF #1078 (Codex medium): --applied-input re-anchors an applied migration and prunes its pulls without units, so it is
+    only allowed for the plans in APPLIED_INPUT_PLANS. Stratholme Undead keeps its scripted wave pull (leg 4 step 32)."""
+    import subprocess, tempfile
+    strat = shipped().get('stratholme_undead')
+    if strat is None:
+        return ['stratholme_undead is not a shipped plan']
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'strat.sql')
+        run = subprocess.run([sys.executable, os.path.join(HERE, 'plan_rows_forever.py'), '--sql', strat[0], '--out', out,
+                              '--applied-input'], capture_output=True, text=True)
+        if run.returncode == 0 or 'only for' not in run.stderr:
+            return ['--applied-input did not refuse stratholme_undead']
+    return []
+
+
 def main():
     test_reanchor_rules()
     print('re-anchor rules: PASS')
@@ -2380,6 +2396,11 @@ def main():
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
+    applied_problems = test_applied_input_is_limited_to_its_plan()
+    print('applied-input is limited to its plan:', 'PASS' if not applied_problems else 'FAIL')
+    for problem in applied_problems:
+        print('   ', problem)
+    bad += bool(applied_problems)
     problems = test_shadowfang_keep_regenerates_from_applied_input()
     print('shadowfang_keep regenerates from the applied input:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
