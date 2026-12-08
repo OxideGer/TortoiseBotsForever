@@ -2471,9 +2471,9 @@ def gn_ramp_problems(rows, units):
 
 def gn_floor_findings(rows, units):
     """[(row, move row, idx, entry, guid, gap_yd)]: every unit row of a leg 3 stand pull (flag GN_STAND_FLAG) from
-    GN_FLOOR_FROM_SEQ on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. The lower ramp's six
-    are random movers (MovementType 1) whose unit rows sit on their spawns, so a unit on another storey is a mob pulled up or down
-    a floor: 20033472 is 13.2 yd below its row's stand and paths ~250 yd round to it."""
+    GN_FLOOR_FROM_SEQ on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. A unit on another
+    storey is a mob pulled up or down a floor: the shipped row's 6232 20033472 stands 13.2 yd below its stand and could only be
+    reached ~250 yd round the balcony."""
     spawns, _paths = P.read_spawns(90)
     spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
     order = sorted(rows)
