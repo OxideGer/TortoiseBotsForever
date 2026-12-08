@@ -57,10 +57,14 @@ tools/regen-after-merge.sh
 The script runs every generator once, then each generator's `--check` (and the run-knob table test).
 Only when all of them pass does it stage the generated files (resolving git's conflict for them) and
 clear the pending list; any failure keeps the list and the conflict so you can fix the source and run it
-again. It also refreshes the run-knob table's citations. Running it explicitly with an empty list still
-runs the generators and checks, so a merge that changed only a generator input cannot pass unnoticed;
-in that case the changes are left unstaged for you to review. Review the staged files and commit the
-merge:
+again. It stages a file only when the pending entry is one of the driver-managed files and that file is
+still unmerged in this worktree, so an entry left by an aborted merge cannot sweep unrelated edits into
+a commit. The authored run-knob table is never staged by the script; it prints a reminder when the
+citation refresh changed it.
+
+Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
+only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to
+review. Review the staged files and commit the merge:
 
 ```sh
 git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
@@ -68,8 +72,9 @@ git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
 git commit --no-edit
 ```
 
-If the merge is stopped for other conflicts, resolve those first, then run the regen step before
-`git commit`. If a merge commit already exists (for example you regenerated after committing), use
+If the merge is stopped for other conflicts, resolve **and stage** those first, then run the regen
+step before `git commit`; it refuses to regenerate from conflict-marker sources or an unmerged knob
+table. If a merge commit already exists (for example you regenerated after committing), use
 `git commit --amend --no-edit`.
 
 The decision replay fixture `tools/fixtures/decisions/synthetic-pull.json` is an output of the

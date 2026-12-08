@@ -39,8 +39,8 @@ KNOB_STUBS = {
 import pathlib, sys
 if "--check" in sys.argv:
     sys.exit(0)
-pathlib.Path("forever/conf/aiplayerbot.conf.dist").write_text("merged conf\\n")
-pathlib.Path("docs/server/config-keys.md").write_text("merged keys\\n")
+pathlib.Path("forever/conf/aiplayerbot.conf.dist").write_text("base conf\\n")
+pathlib.Path("docs/server/config-keys.md").write_text("base keys\\n")
 """,
     "forever/tools/test_run_knobs.py": """\
 import sys
@@ -211,6 +211,62 @@ class MergeDriverTest(unittest.TestCase):
         self.git("commit", "-q", "--no-edit", cwd=linked)
         self.assertEqual(self.git("show", "HEAD:" + GENERATED, cwd=linked), "merged header\n")
 
+    def test_aborted_merge_does_not_enable_staging(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        self.commit_change("ours")
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+        pending = self.pending_path(self.git_dir())
+        self.assertTrue(pending.is_file())
+
+        self.git("merge", "--abort")
+        self.assertTrue(pending.is_file())  # git leaves the driver's file behind
+        (self.root / KNOBS).write_text("unstaged authored note\n", encoding="utf-8")
+
+        regen = self.run_script("regen-after-merge.sh")
+        self.assertIn("ignoring pending " + GENERATED, regen.stdout)
+        self.assertFalse(pending.exists())
+        status = self.git("status", "--short")
+        self.assertIn(" M " + KNOBS, status)
+        self.assertNotIn("M  " + GENERATED, status)
+
+    def test_conflicted_knob_table_blocks_regen_until_staged(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        (self.root / KNOBS).write_text(
+            "alpha\ttheirs note\nbravo\tnote B\ncharlie\tnote C\ndelta\tnote D\n"
+            "echo\tnote E\nfoxtrot\tnote F\ngolf\tnote G\nhotel\tnote H\n",
+            encoding="utf-8")
+        self.git("commit", "-q", "-am", "theirs knobs")
+        self.git("checkout", "-q", "main")
+        (self.root / KNOBS).write_text(
+            "alpha\tours note\nbravo\tnote B\ncharlie\tnote C\ndelta\tnote D\n"
+            "echo\tnote E\nfoxtrot\tnote F\ngolf\tnote G\nhotel\tnote H\n",
+            encoding="utf-8")
+        self.git("commit", "-q", "-am", "ours knobs")
+
+        self.run_script("setup-git-merge.sh")
+        merge = self.merge("theirs")
+        self.assertNotEqual(merge.returncode, 0)
+        self.assertIn("UU " + KNOBS, self.git("status", "--short"))
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours base\n")
+
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("resolve these conflicts first", regen.stdout)
+        self.assertIn(KNOBS, regen.stdout)
+        # Generators must not run from a conflicted table or conflict-marker sources.
+        self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "ours base\n")
+
+        # Resolving the worktree without staging leaves the index entry unmerged: still refused.
+        (self.root / KNOBS).write_text("alpha\tresolved note\n", encoding="utf-8")
+        self.assertNotEqual(self.run_script("regen-after-merge.sh", check=False).returncode, 0)
+
+        self.git("add", KNOBS)
+        regen = self.run_script("regen-after-merge.sh")
+        self.assertIn("nothing pending", regen.stdout)
+
     def test_regen_keeps_pending_on_failure(self):
         # Make the first generator fail; regen must leave the conflict and the list in place.
         (self.root / "forever/tools/gen_aiplayerbot_conf.py").write_text("import sys\nsys.exit(1)\n",
@@ -226,7 +282,7 @@ class MergeDriverTest(unittest.TestCase):
 
         regen = self.run_script("regen-after-merge.sh", check=False)
         self.assertNotEqual(regen.returncode, 0)
-        self.assertIn("pending list is kept", regen.stdout)
+        self.assertIn("FAILED", regen.stdout)
         self.assertTrue(self.pending_path(self.git_dir()).is_file())
         self.assertIn("UU " + GENERATED, self.git("status", "--short"))
 
