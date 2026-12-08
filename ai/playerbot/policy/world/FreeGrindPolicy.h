@@ -3,9 +3,10 @@
 // W1 (review fix): which units a free (masterless) host bot may START a fight with. A free bot plays the world unsupervised, so it only
 // opens fights the world can accept: an ordinary hostile or neutral NPC. A player, anything a player controls (pet, guardian, totem),
 // a quest giver, vendor, trainer, flight master, innkeeper, guard or civilian, a kill that lowers a standing, a friendly unit, a mob
-// another player has tapped and dangerous prey (the grind deny list, a rare elite, boss or rare) are all refused. Self-defence is NOT
-// this decision: the attackers loop of FindTargetForGrinding returns anything already fighting the bot or its group before the possible
-// targets are read.
+// another player has tapped and a grind deny-list entry (the Southshore assassins, the Nightmare Incursion bosses) are all refused.
+// Rules about creature rank stay outside: AiPlayerbot.HuntRares sends a free bot after a rare of its own level, and an elite needs
+// `can fight elite`. Self-defence is NOT this decision: the attackers loop of FindTargetForGrinding returns anything already fighting
+// the bot or its group before the possible targets are read.
 //
 // Pure (no core types): forever/tools/test_free_grind_policy.cpp checks the rule; GrindTargetValue.cpp fills the facts from the unit.
 
@@ -42,8 +43,9 @@ struct FreeGrindFacts
     bool civilian = false;
     bool killLowersReputation = false;
     bool tappedByAnotherPlayer = false;
-    // A grind deny-list entry (the Southshore assassins, the Nightmare Incursion bosses) or a rare elite, boss or rare:
-    // ai::GrindPreyDenied (GrindSpotPolicy.h) owns the list, this is only its answer for the candidate.
+    // A grind deny-list entry (the Southshore assassins, the Nightmare Incursion bosses): ai::GrindPreyDenied
+    // (GrindSpotPolicy.h) owns the list, this is only its answer for the candidate. Rare, rare elite and boss ranks are
+    // not part of it: the rare hunt (RareHuntPolicy.h) and the elite gate decide those.
     bool deniedPrey = false;
 };
 
@@ -89,7 +91,7 @@ inline char const* FreeGrindRefusalText(FreeGrindRefusal refusal)
         case FreeGrindRefusal::Civilian: return "civilian";
         case FreeGrindRefusal::ReputationLowering: return "kill lowers reputation";
         case FreeGrindRefusal::TappedByAnotherPlayer: return "tapped by another player";
-        case FreeGrindRefusal::DeniedPrey: return "dangerous prey (deny list, rare or boss)";
+        case FreeGrindRefusal::DeniedPrey: return "dangerous prey (deny list)";
         default: return "";
     }
 }

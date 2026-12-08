@@ -297,13 +297,14 @@ namespace ai
         return rank == 0;
     }
 
-    // Whether an entry may never become an open-world grind prey, whatever the core's hostility says (#1074): the
-    // Southshore Shadowy Assassin ambush spawns (entry 2434, thirteen stealthed standing spawns in Hillsbrad that kill
-    // low-level bots) and the Nightmare Incursion bosses of ForeverCore 2026_11_22_33 (one spawn each). Ranks 2, 3 and 4
-    // are refused on every entry too: a rare elite, a boss or a rare is not a bot's solo kill. Elite (1) stays prey, as
-    // it always was. Pure data, safe on the world thread; both the destination gate (TravelMgr) and the free bot's
-    // target pick (FreeGrindPolicy.h) ask it, so they can never disagree.
-    inline bool GrindPreyDenied(std::uint32_t entry, std::uint32_t classification)
+    // Whether an entry may never become a grind prey, whatever the core's hostility says (#1074): the Southshore
+    // Shadowy Assassin ambush spawns (entry 2434, thirteen stealthed standing spawns in Hillsbrad that kill low-level
+    // bots) and the Nightmare Incursion bosses of ForeverCore 2026_11_22_33 (one spawn each). The list is the whole
+    // rule: creature rank is NOT read here, because AiPlayerbot.HuntRares (default 1) sends a free bot after a rare of
+    // its own level, and a rank rule would refuse exactly the rare it is told to hunt (and every instance boss).
+    // Pure data, safe on the world thread; both the destination gate (TravelMgr) and the free bot's target pick
+    // (FreeGrindPolicy.h) ask it, so they can never disagree.
+    inline bool GrindPreyDenied(std::uint32_t entry)
     {
         switch (entry)
         {
@@ -319,10 +320,8 @@ namespace ai
             case 221391:
                 return true;
             default:
-                break;
+                return false;
         }
-        // CreatureClassifications: 2 rare elite, 3 boss (obsolete), 4 rare.
-        return classification == 2 || classification == 3 || classification == 4;
     }
 
     // How many bots one grind destination may hold before the picker sends the next
