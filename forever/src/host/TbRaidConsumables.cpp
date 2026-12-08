@@ -12,6 +12,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #endif
 
+#include "Conditions/ConditionMgr.h"
 #include "Config.h"
 #include "Group.h"
 #include "GroupReference.h"
@@ -358,6 +359,14 @@ bool WellFedXpActive(Player* bot)
     return false;
 }
 
+// Whether the core would grant Forever's +5% kill XP with the Well Fed aura now: the aura's script asks PlayerCondition
+// 142418 (the levelling event's world state and level range). Eating only for a boost the core will not give spends the
+// ration for the stamina alone, so the open-world food is not due then either (#1074).
+bool WellFedXpGranted(Player* bot)
+{
+    return bot && ConditionMgr::IsPlayerMeetingCondition(bot, 142418);
+}
+
 bool GroupHasRealPlayer(Player* bot)
 {
     if (!bot)
@@ -442,8 +451,10 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
         return use;
     if (!CategoryMapAllows(bot, category))
         return use;
-    // The boost is already on from some food: spend no ration on another (#1074), open world only.
-    if (category == Category::Food && OpenWorldLevellingFood(bot, category) && WellFedXpActive(bot))
+    // The boost is already on from some food, or the core would not give it now: spend no ration on another (#1074), open
+    // world only.
+    if (category == Category::Food && OpenWorldLevellingFood(bot, category) &&
+        (WellFedXpActive(bot) || !WellFedXpGranted(bot)))
         return use;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -483,8 +494,9 @@ std::vector<std::uint32_t> FoodBagItems(Player* bot)
     std::vector<std::uint32_t> items;
     if (!bot || !CategoryMapAllows(bot, Category::Food) || !OpenWorldLevellingFood(bot, Category::Food))
         return items;
-    // A Well Fed aura is already on (from this table or another food): nothing to eat (#1074).
-    if (WellFedXpActive(bot))
+    // A Well Fed aura is already on (from this table or another food), or the core would not grant the XP boost now:
+    // nothing to eat (#1074).
+    if (WellFedXpActive(bot) || !WellFedXpGranted(bot))
         return items;
     Role own = Role::Count;
     if (!RoleOf(bot, own))
@@ -513,8 +525,9 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
         return false;
     if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat()))
         return false;
-    if (category == Category::Food && OpenWorldLevellingFood(bot, category) && WellFedXpActive(bot))
-        return false;   // the Well Fed boost is already on, from this table or another food (#1074)
+    if (category == Category::Food && OpenWorldLevellingFood(bot, category) &&
+        (WellFedXpActive(bot) || !WellFedXpGranted(bot)))
+        return false;   // the boost is already on, or the core would not grant it now (#1074)
     Role role = Role::Count;
     if (!RoleOf(bot, role))
         return false;
@@ -597,7 +610,7 @@ std::vector<std::string> MissingCategories(Player* bot)
     Map* const map = bot->GetMap();
     if (map && map->IsWorldMap())
     {
-        if (!OpenWorldLevellingFood(bot, Category::Food) || WellFedXpActive(bot))
+        if (!OpenWorldLevellingFood(bot, Category::Food) || WellFedXpActive(bot) || !WellFedXpGranted(bot))
             return missing;
         std::uint8_t lowestFoodLevel = 0;
         for (Row const& row : rows)

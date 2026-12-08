@@ -186,7 +186,9 @@ def check_weapon_item_uses_the_main_hand_target(src):
     # ration the bot really carries (#1074).
     assert "RaidConsBagItemForCompat" not in code_only(src[ACTION_CPP])
     assert "UseItem(event.GetOwner()" not in action
-    assert "bot->GetItemByEntry(selectedItem, ItemSearchLocation::Inventory)" in action
+    assert "BagItemNotInTrade(bot, selectedItem)" in action
+    trade = func(code_only(src[ACTION_CPP]), "Item* BagItemNotInTrade(Player* bot, uint32 itemId)")
+    assert "item->IsInTrade()" in trade
     assert "tbhost::itemcast::CastItemSpell(ai, bot, spellId, selectedItem, 0," in action
     assert "bagItem, nullptr, nullptr, selectedTarget, foodOrDrink)" in action
     # The item use's own pause and food/drink classifier: a moving bot must not walk off mid-meal.
@@ -304,6 +306,8 @@ def check_well_fed_suppresses_outdoor_food(src):
     missing = func(host, "std::vector<std::string> MissingCategories(Player* bot)")
     assert "map->IsWorldMap()" in missing
     assert "lowestFoodLevel" in missing
+    # The core only grants the +5% kill XP when its own player condition holds: no meal for a boost it will not give.
+    assert "ConditionMgr::IsPlayerMeetingCondition(bot, 142418)" in func(host, "bool WellFedXpGranted(Player* bot)")
     policy = code_only(src[POLICY])
     assert "inline constexpr std::uint32_t kWellFedXpAuras[]" in policy
 

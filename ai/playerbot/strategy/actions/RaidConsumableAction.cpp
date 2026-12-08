@@ -17,6 +17,20 @@ std::string RetryKey(ai::raidcons::Category category, uint32 itemId)
     return std::string(ai::raidcons::kRefusedUseRetryKey) + ai::raidcons::CategoryWord(category);
 }
 
+// The bags' copy of an item, skipping a stack offered in an open trade: a cast would consume the stack the trade shows.
+Item* BagItemNotInTrade(Player* bot, uint32 itemId)
+{
+    Item* found = nullptr;
+    bot->ForEachItem(ItemSearchLocation::Inventory, [&found, itemId](Item* item)
+    {
+        if (item->GetEntry() != itemId || item->IsInTrade())
+            return ItemSearchCallbackResult::Continue;
+        found = item;
+        return ItemSearchCallbackResult::Stop;
+    });
+    return found;
+}
+
 // The bag item's first on-use spell, as a player's use sends it (0 when it has none the core can cast).
 uint32 BagItemOnUseSpell(Item* item)
 {
@@ -165,7 +179,7 @@ bool RaidConsumableAction::Execute(Event& event)
     // pool's default list), which leaves the core's item cast without an Item* and refuses every ration the bot really
     // carries: mode 1 would never eat or drink (#1074). The item target stays the equipped main hand for a weapon row,
     // exactly as a player's client sends it. A refusal starts the named cooldown, so it is not repeated on the next trigger.
-    Item* const bagItem = bot->GetItemByEntry(selectedItem, ItemSearchLocation::Inventory);
+    Item* const bagItem = BagItemNotInTrade(bot, selectedItem);
     uint32 const spellId = BagItemOnUseSpell(bagItem);
     if (bagItem && spellId)
     {
