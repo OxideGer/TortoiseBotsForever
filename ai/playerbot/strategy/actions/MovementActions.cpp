@@ -41,6 +41,9 @@
 #include "playerbot/CastKeepsRunningPolicy.h"
 #include "playerbot/JumpPolicy.h"
 #include "../../../../runtime/policy/movement/WalkModePolicy.h"
+#include "../../../../runtime/policy/movement/TransportFollowPolicy.h"
+#include "playerbot/policy/travel/TransportWaitPolicy.h" // the stop's own exit walks the ride's ground edge search
+#include "host/TbHostTransport.h"
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/policy/move/BotSwimPolicy.h"
 #include "SpellAuraDefines.h"
@@ -70,7 +73,9 @@
 #include "playerbot/policy/combat/RunnerLiquidPolicy.h"
 
 #include <atomic>
+#include <cstdint>
 #include <limits>
+#include <unordered_map>
 #include "Phasing/PhasingHandler.h"
 
 using namespace ai;
@@ -650,12 +655,6 @@ static bool DryNavmeshPoint(Player* bot, float x, float y, float zRef, WorldPosi
 // instances a mounted bot follows this much further out (mod-playerbots
 // MovementAction::Follow also widens the follow distance for mounted bots).
 static constexpr float kMountedFollowSpacing = 3.0f;
-
-// Elevator boarding (issue #216): maximum 3D distance at which a bot may step
-// directly onto the master's transport. Large enough to cover the gap between
-// the shaft edge and a docked platform, small enough that the bot waits for it
-// instead of teleporting across the shaft.
-static constexpr float kTransportBoardDistance = 15.0f;
 
 // "Move to loot" give-up watchdog: when navmesh pathing degrades to a direct spline
 // (MovementAction::ResolveMovePath appends the end position), MoveTo reports success while the
@@ -1392,13 +1391,57 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
         else
         {
-            time_t const now = time(nullptr);
-            if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
+            // #1152: a stored point far above any ground or water under it (a bad travel point, z 17478 over
+            // Northshire) would launch a straight line into the sky, and the bot hangs there until the stuck teleport.
+            // Check the end and the highest stored point. A map with no static surface under a point answers
+            // INVALID_HEIGHT (-100000): that is a missing sample, not a floor far below, so the leg is kept (a bot
+            // taxi-landed on Rut'theran's dock stood on one and was refused every tick). A real air point is not
+            // flown: walk the stored prefix before it, so the same leg is not refused again from the same spot. Only
+            // a floating point right ahead (no prefix to walk) fails the move, and the caller's retry budget drops
+            // the target instead of replaying the leg forever.
+            std::size_t airAt = path.size();
+            if (Map* const map = bot->GetMap())
             {
-                replayLog.routeReplayLogAt = now;
-                TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
-                    (bot->GetName().c_str()), static_cast<uint32>(path.size()),
-                    path.back().getX(), path.back().getY(), path.back().getZ());
+                std::size_t highest = path.size() - 1;
+                for (std::size_t i = 1; i < path.size(); ++i)
+                    if (path[i].getZ() > path[highest].getZ())
+                        highest = i;
+                for (std::size_t const i : { path.size() - 1, highest })
+                {
+                    if (i >= airAt)
+                        continue;
+                    float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(), path[i].getX(),
+                        path[i].getY(), path[i].getZ());
+                    if (ai::StoredLegHangsInTheAir(path[i].getZ(), surface))
+                    {
+                        TB_LOG_DETAIL("TortoiseBots: %s: route replay bypasses a stored point in the air (%.1f %.1f "
+                            "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[i].getX(),
+                            path[i].getY(), path[i].getZ(), surface, static_cast<uint32>(i),
+                            static_cast<uint32>(path.size()));
+                        airAt = i;
+                    }
+                }
+            }
+            if (airAt < path.size())
+            {
+                path.resize(airAt);
+                if (path.size() < 2)
+                {
+                    replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+                    dispatchMove.setPath(TravelPath());
+                    return false;
+                }
+            }
+            else
+            {
+                time_t const now = time(nullptr);
+                if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
+                {
+                    replayLog.routeReplayLogAt = now;
+                    TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
+                        (bot->GetName().c_str()), static_cast<uint32>(path.size()),
+                        path.back().getX(), path.back().getY(), path.back().getZ());
+                }
             }
         }
     }
@@ -1870,7 +1913,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     LiquidData here{};
     f.swimmableHere = TerrainSwimmable(terrain, startPos.getX(), startPos.getY(), startPos.getZ(), 1.5f, &here);
     f.endSwimmable = TerrainSwimmable(terrain, endPos.getX(), endPos.getY(), endPos.getZ());
-    // Karazhan Crypt shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
+    // Custom raid shaft dive (Fix 2): for the mid-water 0x11 shortcut, the end must be in water too.
     // Sampled at +0.5 yd like SwimPathFits' sight test, so the floor under the end is not read as a wall.
     if (f.coreType == (ai::kPathTypeNormal | ai::kPathTypeNotUsingPath))
     {
@@ -4031,14 +4074,187 @@ float MovementAction::MoveDelay(float distance)
     return distance / bot->GetSpeed(MOVE_RUN);
 }
 
-bool MovementAction::FollowOnTransport(Unit* target)
+namespace
 {
-    // ForeverCore's passenger model (transport legs board through the W5 ride seam) does not support following a unit
-    // across transports.
-    (void)target;
-    return false;
+    // #577: one INFO line per bot and decision change, never per tick, so the next live run reads the follow's ride
+    // decisions without Detail logging. "board" is the relocation onto the master's own stopped deck spot, "leave" the
+    // relocation to his settled position off every platform, "hold" a wait for a stop or a reachable master, "detach"
+    // a cleared stale transport state. Returning to no decision is silent.
+    enum FollowRideLog : int
+    {
+        FollowRideNone = 0,
+        FollowRideBoard = 1,
+        FollowRideLeave = 2,
+        FollowRideHold = 3,
+        FollowRideDetach = 4
+    };
+
+    char const* FollowRideLogName(int state)
+    {
+        switch (state)
+        {
+            case FollowRideBoard: return "board";
+            case FollowRideLeave: return "leave";
+            case FollowRideHold: return "hold";
+            case FollowRideDetach: return "detach";
+            default: return "none";
+        }
+    }
+
+    void LogFollowRide(Player* bot, Unit* target, int state, float distance2d, float levelGap)
+    {
+        static thread_local std::unordered_map<std::uint64_t, int> lastState;
+        int& last = lastState[bot->GetGUID().GetCounter()];
+        if (last == state)
+            return;
+        last = state;
+        if (state == FollowRideNone)
+            return;
+        sLog.outString("[W5] follow-ride bot=%s master=%s decision=%s dist2d=%.1f dz=%.1f",
+            bot->GetName().c_str(), target->GetName().c_str(), FollowRideLogName(state), distance2d, levelGap);
+    }
+
+    // The master's settle watch behind TransportFollowPolicy::MasterSettled: one per bot, reset every tick the master
+    // rides a platform so his step-off starts the clock. The 1 s keeps a relocation from chasing a position a teleport
+    // or a fall has not finished moving.
+    bool MasterSettledFor(Player* bot, Unit* target, bool masterAboard)
+    {
+        static thread_local std::unordered_map<std::uint64_t, ai::TransportFollowPolicy::MasterSettledWatch> watches;
+        ai::TransportFollowPolicy::MasterSettledWatch& watch = watches[bot->GetGUID().GetCounter()];
+        if (masterAboard)
+        {
+            ai::TransportFollowPolicy::ResetMasterSettled(watch);
+            return false;
+        }
+        Player* const master = target->ToPlayer();
+        bool const teleporting = master && master->IsBeingTeleported();
+        return ai::TransportFollowPolicy::MasterSettled(watch,
+            target->HasUnitMovementFlag(MOVEMENTFLAG_FALLING), teleporting,
+            target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(), WorldTimer::getMSTime());
+    }
+
+    // The board lands the bot just beside the master on the deck rather than inside him; local yards, on the platform's
+    // own deck plane.
+    constexpr float kBoardSpotSideOffsetYd = 0.5f;
 }
 
+// The follow step's hold while a transport decision says wait: the walk under way stops and the follow generator goes,
+// so nothing carries the bot on until the decision changes (review of 3cd066baa).
+void MovementAction::HoldTransportFollow()
+{
+    if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE || !bot->movespline->Finalized())
+    {
+        bot->GetMotionMaster()->Clear();
+        bot->StopMoving();
+    }
+}
+
+bool MovementAction::FollowOnTransport(Unit* target)
+{
+    if (!target || !bot->IsInWorld() || !target->IsInWorld() || bot->GetMapId() != target->GetMapId())
+        return false;
+
+    // #577: a passenger whose attach landed while its platform moved (a catch-up teleport onto a
+    // moving lift) carries an offset off the deck (+4.4 / -3.39 yd on the Deeprun Tram) and can neither board nor step
+    // off: the deck check answers "not on the deck" and the platform is the same. Put it back on the deck surface under
+    // it first, or detach it when the hull has none there, and decide on the corrected state.
+    WorldObject* const botPlatformObject = tbhost::ride::PlatformObjectOf(bot);
+    if (botPlatformObject)
+        tbhost::ride::ResetPassengerOnDeck(bot, botPlatformObject);
+    // Either platform implementation counts: a ship or zeppelin, and the Deeprun Tram and the city lifts (animated
+    // type-11 game objects) (review of 666975d9f, high 1). A vehicle seat is a TransportBase too: a bot carried by one
+    // stays the core's vehicle business, and a master riding one has no deck to step onto.
+    TransportBase* const botPlatform = PlatformOfCompat(bot);
+    TransportBase* const masterPlatform = PlatformOfCompat(target);
+    if ((bot->GetTransport() && !botPlatform) || (target->GetTransport() && !masterPlatform))
+        return false;
+
+    WorldObject* const masterPlatformObject = masterPlatform ? tbhost::ride::PlatformObjectOf(target) : nullptr;
+
+    ai::TransportFollowPolicy::TransportFollowInput in;
+    in.botAboard = botPlatform != nullptr;
+    in.masterAboard = masterPlatform != nullptr;
+    in.sameTransport = botPlatform == masterPlatform;
+    in.botStaleTransport = !bot->GetTransport() && !bot->m_movementInfo.transport.guid.IsEmpty();
+    // Feet to feet (review of 1139adb93): GetDistance subtracts both combat reaches.
+    in.distance2d = bot->GetExactDist2d(target);
+    in.levelGap = std::fabs(bot->GetPositionZ() - target->GetPositionZ());
+    // The master's platform must stand at its stop before the bot is put on it; an unreadable platform reads as moving.
+    if (masterPlatformObject)
+        in.platformStopped = tbhost::ride::PlatformStopped(masterPlatformObject);
+    // A bot aboard its own platform rides it until that platform stops; an unreadable platform never lets it off.
+    in.botPlatformStopped = !in.botAboard;
+    if (in.botAboard)
+        in.botPlatformStopped = botPlatformObject && tbhost::ride::PlatformStopped(botPlatformObject);
+    // The leave gate: the master is off every transport and his own position has held still (never falling, never a
+    // teleport in flight). The watch resets while he rides, so his step-off starts the clock; the relocation below is
+    // to that position alone.
+    if (in.botAboard || in.masterAboard)
+        in.masterSettled = MasterSettledFor(bot, target, in.masterAboard);
+
+    switch (ai::TransportFollowPolicy::DecideTransportFollow(in))
+    {
+        case ai::TransportFollowPolicy::TransportFollowStep::None:
+            LogFollowRide(bot, target, FollowRideNone, in.distance2d, in.levelGap);
+            return false;
+        case ai::TransportFollowPolicy::TransportFollowStep::DetachStale:
+            // State with no transport behind it freezes every later move: drop
+            // it here, without a teleport, and let ordinary following resume.
+            LogFollowRide(bot, target, FollowRideDetach, in.distance2d, in.levelGap);
+            ClearStaleTransportStateCompat(bot);
+            return false;
+        case ai::TransportFollowPolicy::TransportFollowStep::Wait:
+            // Out of reach, a moving platform, or a falling master: a HOLD,
+            // not a hand-off (review of 3cd066baa): the core follow checks
+            // neither transports nor a falling target, so ordinary following
+            // would walk a passenger off toward the master or up a lift shaft.
+            // Stop and consume the follow step; this step looks again next tick.
+            LogFollowRide(bot, target, FollowRideHold, in.distance2d, in.levelGap);
+            HoldTransportFollow();
+            return true;
+        case ai::TransportFollowPolicy::TransportFollowStep::Board:
+        {
+            // The master's own transport offset is the only trusted deck spot: relocate the bot there (just beside him)
+            // and make it a passenger. No walk, no navmesh or static-height sample; the decision has checked that the
+            // platform stands at its stop.
+            LogFollowRide(bot, target, FollowRideBoard, in.distance2d, in.levelGap);
+            Position offset = masterPlatform->GetPositionOffsetTo(target->GetPosition());
+            offset.Relocate(offset.GetPositionX() + kBoardSpotSideOffsetYd, offset.GetPositionY(),
+                offset.GetPositionZ(), target->GetOrientation());
+            Position const deckSpot = masterPlatform->GetPositionWithOffset(offset);
+            bot->GetMotionMaster()->Clear();
+            if (Map* const map = bot->GetMap())
+                map->PlayerRelocation(bot, deckSpot.GetPositionX(), deckSpot.GetPositionY(), deckSpot.GetPositionZ(),
+                    deckSpot.GetOrientation());
+            masterPlatform->AddPassenger(bot, offset);
+            // The core's transport-enter movement in the platform's frame, as a vehicle seat is entered, so every client
+            // that sees the bot learns it is aboard (review of 1139adb93, high 3).
+            bot->GetMotionMaster()->LaunchMoveSpline([offset](Movement::MoveSplineInit& init)
+            {
+                init.DisableTransportPathTransformations();
+                init.MoveTo(offset.GetPositionX(), offset.GetPositionY(), offset.GetPositionZ(), false, true);
+                init.SetFacing(offset.GetOrientation());
+                init.SetTransportEnter();
+            });
+            return true;
+        }
+        case ai::TransportFollowPolicy::TransportFollowStep::Leave:
+        {
+            // The master is off every transport and settled, and this platform stands at its stop: drop the seat and
+            // put the bot on his own position. No ground probe, no edge search, no walk across the boundary; the
+            // platform no longer carries it, so a same-map relocation is what the host ride seam uses.
+            LogFollowRide(bot, target, FollowRideLeave, in.distance2d, in.levelGap);
+            bot->GetMotionMaster()->Clear();
+            botPlatform->RemovePassenger(bot);
+            // A same-map teleport, not a bare relocation: every client sees the bot land, and its movement info drops
+            // the transport. Combat and the pet stay.
+            bot->TeleportTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
+                target->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT | TELE_TO_NOT_UNSUMMON_PET);
+            return true;
+        }
+    }
+    return false;
+}
 
 void MovementAction::WaitForReach(float distance)
 {
