@@ -46,15 +46,19 @@ fi
 # the index, so a check that passed on newer bytes would commit output that does not match its source.
 # The three generated outputs are expected to differ here; the run-knob table is an input (its --fix
 # output is left unstaged, so stage it before running this script again).
+stray_ignored=$(git ls-files --others --ignored --exclude-standard -- ai forever runtime CMakeLists.txt \
+    | grep -E '\.(c|cc|cpp|h|hpp|py|csv|tsv|txt)$' || true)
 dirty=""
-for path in $(git diff --name-only) $(git ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt); do
+for path in $(git diff --name-only) \
+        $(git ls-files --others --exclude-standard -- ai forever runtime CMakeLists.txt) \
+        $stray_ignored; do
     case "$path" in
         docs/server/config-keys.md|forever/conf/aiplayerbot.conf.dist|runtime/DecisionCaptureFields.gen.h) ;;
         *) dirty="$dirty $path" ;;
     esac
 done
 if [ -n "$dirty" ]; then
-    echo "tbf-regen: these uncommitted changes would be checked but not committed:" >&2
+    echo "tbf-regen: these uncommitted or ignored files would be checked but not committed:" >&2
     printf '  %s\n' $dirty >&2
     echo "tbf-regen: stage or discard them, then run this script again" >&2
     exit 1
@@ -92,6 +96,15 @@ if [ -s "$pending" ]; then
         fi
     done < "$pending"
 fi
+
+# A generated file deleted in the index (a resolved modify/delete) must not be written back by the
+# generators: the developer chose to remove it, and staging the recreation would reverse that.
+for path in $generated; do
+    if [ -z "$(git ls-files -- "$path")" ]; then
+        echo "tbf-regen: $path is deleted in the index; restore it or keep the deletion and resolve it by hand" >&2
+        exit 1
+    fi
+done
 
 # An unmerged generated path with no matching record has to be resolved by hand: generating over a
 # modify/delete conflict would overwrite the surviving copy before the user decides whether it stays.

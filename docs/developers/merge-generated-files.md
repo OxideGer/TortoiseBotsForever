@@ -69,9 +69,24 @@ checks could pass on bytes that the commit does not record. Stage or discard tho
 
 Running it explicitly with an empty list still runs the generators and checks, so a merge that changed
 only a generator input cannot pass unnoticed; in that case the changes are left unstaged for you to
-review. Review the staged files and commit the merge:
+review, and you stage every output the script lists before committing. It also refuses when a generated
+file is deleted in the index (a modify/delete you resolved as a deletion), so the generators cannot
+recreate what you removed, and when an untracked or ignored source file sits under the generator input
+trees.
+
+With a live pending record the script stages every output; review and commit:
 
 ```sh
+git diff --cached
+git commit --no-edit
+```
+
+With no live record, review and stage the outputs, then commit:
+
+```sh
+git status --short
+git add forever/data/run-knobs-139.tsv docs/server/config-keys.md \
+        forever/conf/aiplayerbot.conf.dist runtime/DecisionCaptureFields.gen.h
 git commit --no-edit
 ```
 

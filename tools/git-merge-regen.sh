@@ -5,7 +5,8 @@
 #   %O = merge base, %A = our version (the result goes here), %B = their version, %P = path in the repo
 #
 # Generated files are rebuilt from their sources, so hand-merging them is wrong: the driver keeps our
-# version, records the path in .git/tbf-regen-pending, and leaves the path unresolved (non-zero exit)
+# version, records the path and both blob ids in .git/tbf-regen-pending, and leaves the path unresolved
+# (non-zero exit)
 # so git cannot commit the stale bytes. The pending list is per worktree (it lives in that worktree's
 # git directory). tools/regen-after-merge.sh rebuilds the file, checks it, and only then stages it and
 # clears the list; git's merge conflict for the path is resolved at that point, not before.

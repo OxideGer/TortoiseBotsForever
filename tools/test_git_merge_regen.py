@@ -238,7 +238,7 @@ class MergeDriverTest(unittest.TestCase):
         # The unstaged authored note is a generator input, so the regen step must refuse, not stage.
         regen = self.run_script("regen-after-merge.sh", check=False)
         self.assertNotEqual(regen.returncode, 0)
-        self.assertIn("uncommitted changes", regen.stdout)
+        self.assertIn("uncommitted or ignored files", regen.stdout)
         self.assertIn(KNOBS, regen.stdout)
         status = self.git("status", "--short")
         self.assertIn(" M " + KNOBS, status)
@@ -309,6 +309,38 @@ class MergeDriverTest(unittest.TestCase):
         self.assertIn("resolve these generated conflicts by hand", regen.stdout)
         self.assertEqual((self.root / GENERATED).read_text(encoding="utf-8"), "mod version\n")
         self.assertIn(GENERATED, self.git("diff", "--name-only", "--diff-filter=U"))
+
+    def test_staged_deletion_is_not_recreated_by_a_live_conflict(self):
+        self.git("checkout", "-q", "-b", "theirs")
+        (self.root / "docs/server/config-keys.md").write_text("theirs keys\n", encoding="utf-8")
+        self.commit_change("theirs")
+        self.git("checkout", "-q", "main")
+        (self.root / "docs/server/config-keys.md").write_text("ours keys\n", encoding="utf-8")
+        self.commit_change("ours")
+
+        self.run_script("setup-git-merge.sh")
+        self.assertNotEqual(self.merge("theirs").returncode, 0)
+        self.assertIn("UU docs/server/config-keys.md", self.git("status", "--short"))
+        self.assertIn("UU " + GENERATED, self.git("status", "--short"))
+
+        # Resolve the keys conflict as a deletion; the header conflict stays live.
+        self.git("rm", "-q", "-f", "docs/server/config-keys.md")
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("docs/server/config-keys.md is deleted in the index", regen.stdout)
+        self.assertFalse((self.root / "docs/server/config-keys.md").exists())
+        self.assertIn("UU " + GENERATED, self.git("status", "--short"))
+
+    def test_ignored_source_file_blocks_regen(self):
+        (self.root / "forever/src").mkdir(parents=True)
+        (self.root / "forever/src/scratch.cpp").write_text("int scratch;\n", encoding="utf-8")
+        with open(self.root / ".git/info/exclude", "a", encoding="utf-8") as fh:
+            fh.write("forever/src/scratch.cpp\n")
+
+        regen = self.run_script("regen-after-merge.sh", check=False)
+        self.assertNotEqual(regen.returncode, 0)
+        self.assertIn("forever/src/scratch.cpp", regen.stdout)
+        self.assertIn("ignored", regen.stdout)
 
     def test_regen_keeps_pending_on_failure(self):
         # Make the first generator fail; regen must leave the conflict and the list in place.
