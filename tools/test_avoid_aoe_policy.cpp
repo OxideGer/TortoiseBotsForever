@@ -330,19 +330,28 @@ int main()
 
     // #1080: a listed proximity mine (Gnomeregan's Dark Iron Land Mine 8035: Detonation on any player within 10 yd once armed).
     // The ring is the trigger range plus the margin; only the listed map and entry count; every role but a tank in combat
-    // keeps out of it; a landing of a step-out must clear the ring of another mine.
+    // next to a mine still arming keeps out of it; a landing of a step-out must clear the ring of another mine.
     ai::ProximityMine const* const mine = ai::FindProximityMine(90, 8035);
     CHECK(mine && mine->triggerYd == 10.0f);
     CHECK(!ai::FindProximityMine(90, 6212));   // the Agent that summons it is no mine
     CHECK(!ai::FindProximityMine(349, 8035));  // the entry on another map
     CHECK(ai::ProximityMineRingYd(*mine) == 10.0f + ai::kProximityMineMarginYd);
     CHECK(ai::ProximityMineRingYd(*mine) <= kMaxAoeAvoidRadiusYd); // the sensors' own reach
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true));    // a healer in combat
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, false));    // a tank out of combat
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true));    // the tank holding the pack
-    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true));  // AvoidCreatureAuras off: a no-op
-    CHECK(!ai::ProximityMineAvoidedBy(true, false, true, false, true));  // a dead mine
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, false, false, true));  // a friendly one (never the party's own)
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, false)); // a healer in combat
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, true));  // ... armed or arming
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, false, false)); // a tank out of combat
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false)); // the tank holding the pack while the mine arms
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, false)); // AvoidCreatureAuras off: a no-op
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, true));  // ... armed or arming
+    CHECK(!ai::ProximityMineAvoidedBy(true, false, true, false, true, false)); // a dead mine
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, false, false, true, false)); // a friendly one (never the party's own)
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, true)); // #1133: the tank steps out of an armed mine
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, true, true, true)); // AvoidCreatureAuras off: still a no-op for the tank
+    CHECK(mine->armingAura == 11816);
+    // The tank's step-out drags its target out of an armed ring, never falls back to the bot-only escape: a normal and a
+    // large target reach both fit the drag cap against the mine's ring.
+    CHECK(ai::TankDragFitsCap(ai::ProximityMineRingYd(*mine), 1.5f, 1.5f));
+    CHECK(ai::TankDragFitsCap(ai::ProximityMineRingYd(*mine), 5.0f, 1.5f));
     AoeHazardCircle const ring = ai::ProximityMineCircle(*mine, -775.0f, 575.0f, -290.0f);
     CHECK(ai::InsideAoeHazard(ring, -775.0f, 575.0f + 11.9f, -290.0f));   // inside the ring
     CHECK(!ai::InsideAoeHazard(ring, -775.0f, 575.0f + 12.1f, -290.0f));  // just outside it
@@ -375,7 +384,7 @@ int main()
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -14.0f, 0.0f, 0.0f)); // stops short of the ring
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -20.0f, 0.0f, 0.0f)); // no walk at all
     CHECK(!ai::WalkEntersAoeHazard(AoeHazardCircle{}, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f)); // no radius
-    std::cout << "  [PASS] proximity mines: ring, listed entries, roles, landings and walks\n";
+    std::cout << "  [PASS] proximity mines: ring, listed entries, roles (armed mines for the tank), landings and walks\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;
