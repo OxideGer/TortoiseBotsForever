@@ -10766,6 +10766,7 @@ inline bool IslandConfirmed(Run& r, const Facts& f, float tx, float ty, float tz
 inline OtherPartBlock OtherPartRescueWhy(const Run& r, const Facts& f);
 inline bool OtherPartRescue(Run& r, const Facts& f);
 inline bool OtherPartWaitTick(Run& r, const Facts& f, std::string& gaveUp);
+inline bool DirectLosPointFailed(Run& r); // below (after DirectLosWalkBackPause): never an island hop for the walk back
 
 // The lead bot stands on a navmesh island (IslandConfirmed)
 // on its way to (tx,ty,tz): before any point is passed or a hop counted, it is
@@ -10808,6 +10809,13 @@ inline void IslandEscape(Run& r, const Facts& f, float tx, float ty, float tz, c
     std::string const spot = Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ);
     if (r.islandEscapes >= kIslandEscapes || r.stepEscapes >= kStepEscapes)
     {
+        // The direct step's walk back owns its recovery: its earlier point, then the step's own refusal, never an
+        // island pause (DirectLosPointFailed).
+        if (r.directLosWalk)
+        {
+            DirectLosPointFailed(r);
+            return;
+        }
         Pause(r, "the lead bot stands on a navmesh island at " + spot + ": no path toward " + what + " (" +
             std::to_string(r.stepEscapes >= kStepEscapes ? kStepEscapes : kIslandEscapes) +
             " straight hops off it did not help); move it off, then .bot run resume");
@@ -10852,6 +10860,20 @@ inline void DirectLosWalkBackPause(Run& r)
     r.directLosAnswer.clear();
     r.walkBack = false;
     Pause(r, "cmd " + order + " refused: " + answer);
+}
+
+inline bool StartDirectLosFallback(Run& r); // below (after the launch point)
+
+// The direct step's walk back point failed where an island read would hop the lead bot off it (IslandEscape, at either
+// IslandConfirmed site or with its hops spent): the leg's earlier point is tried once instead (StartDirectLosFallback),
+// and with none, or with it spent already, the run pauses with the step's own refusal. Never a hop or teleport, which
+// would replay the stretch of route the walk back is undoing.
+inline bool DirectLosPointFailed(Run& r)
+{
+    if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
+        return true;
+    DirectLosWalkBackPause(r);
+    return true;
 }
 
 // The earlier point the direct step's walk back tried in its launch point's place is being given up without arriving
@@ -11442,6 +11464,10 @@ inline std::size_t DirectLosLaunchPoint(const Run& r)
     return LegMovePointBefore(r, r.step, r.plan->steps[r.step].leg);
 }
 
+// Whether the lead bot stands where the walk to plan point `idx` ends (defined with the walk back's arrival below):
+// DirectLosWalkBack reads a launch point the lead bot already stands on.
+inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx);
+
 // The current direct step's own order refused for no line of sight, with no
 // walk back on and a plain move point before it in its leg: the lead bot walks
 // back there (the way the row was meant to be taken), and the retry is armed
@@ -11449,9 +11475,10 @@ inline std::size_t DirectLosLaunchPoint(const Run& r)
 // point is refused and passed spends no retry, it tries the next earlier point
 // of the leg once, else the generic pause as before. Once a step (Run::
 // directLosWalkStep: a resume keeps it): a second refusal, a walk back already
-// on or no such point is the generic pause as before. True when the walk back
-// was started.
-inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::string& answer)
+// on or no such point is the generic pause as before. `facts` known: a launch point the lead bot already stands on
+// is not walked to at all (the retry would go out from the spot it was refused at). True when the walk back was
+// started.
+inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     const PlanStep* s = Current(r);
     if (!r.plan || r.state != State::Running || r.walkBack || !s || s->kind != PlanStepKind::MoveDirect)
@@ -11481,7 +11508,21 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     r.walkBackRefusals = 0;
     r.approachHops = 0;
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
+    // The pass spot belongs to the walk back that recorded it: one of an earlier walk back's says nothing about this
+    // one's points (PassWalkBackPoint would read a second point given up from one spot into an island).
+    r.passSpotKnown = false;
     EnterPhase(r, Phase::Begin);
+    // The lead bot already stands on the launch point (inside its follow range, where its walk to the point would end
+    // anyway): there is no walk to send there, and the retry would go out from the very spot the order was refused at.
+    // The leg's earlier point is tried at once, and with none the run pauses without sending the order again. An exact
+    // launch point keeps its walk: only its own proof puts the lead bot on it (ExactWalkTo), so a lead bot standing a
+    // few yards off it is walked there as before.
+    if (facts && ExactLaunch(r.plan, r.step) != idx && DirectLosAtPoint(r, *facts, idx))
+    {
+        if (!StartDirectLosFallback(r))
+            DirectLosWalkBackPause(r);
+        return true;
+    }
     r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + answer + "): walking the lead bot back to the point of step " +
         std::to_string(idx + 1) + ", then the direct step once more";
     return true;
@@ -11507,6 +11548,7 @@ inline bool StartDirectLosFallback(Run& r)
     r.gatherWaived = false;
     r.gatherRefusals = 0;
     r.islandSuspect = false;
+    r.passSpotKnown = false; // the pass spot belongs to the walk back that recorded it
     r.directLosWalk = true;
     EnterPhase(r, Phase::Begin);
     r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + r.directLosAnswer +
@@ -12145,7 +12187,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
 
     // The step's own direct order refused for no line of sight: walk the lead bot back to its leg's last plain
     // move point, once, then the direct step goes out again (DirectLosWalkBack).
-    if (DirectLosWalkBack(r, order, answer))
+    if (DirectLosWalkBack(r, order, answer, facts))
         return;
 
     if (r.walkBack && r.plan && r.walkBackIdx < r.step)
@@ -13347,6 +13389,17 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     }
     if (r.walkStillMs >= kWalkRetryMs)
     {
+        // The direct step's walk back can end short of its point with nothing left to close: the executor's
+        // return-to-stay re-walks the lead bot only beyond its follow range, so a range over kArriveYd leaves it
+        // standing inside that range for good. That spot is the point as far as the order can take it (the arrival
+        // DirectLosAtPoint judges); an exact waypoint keeps its own proof (ExactWalkTo).
+        if (r.directLosWalk && r.walkBack && r.plan && r.walkBackIdx < r.plan->steps.size() &&
+            !IsExactPoint(r.plan, r.walkBackIdx) && ExactLaunch(r.plan, r.step) != r.walkBackIdx)
+        {
+            const PlanStep& bp = r.plan->steps[r.walkBackIdx];
+            if (bp.x == x && bp.y == y && bp.z == z && DirectLosAtPoint(r, f, r.walkBackIdx))
+                return arrived(f.leadX, f.leadY, f.leadZ);
+        }
         if (StallFallback(r, f, x, y, goalZ, direct, order))
             return false;
         if (r.walkTries >= kWalkTries)
@@ -21831,6 +21884,12 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         // spot, and DirectStillToCross decides there.
         if (p.kind != PlanStepKind::MoveDirect && IslandConfirmed(r, f, p.x, p.y, p.z))
         {
+            // The direct step's walk back owns its recovery: the earlier point, never an island hop.
+            if (r.directLosWalk)
+            {
+                DirectLosPointFailed(r);
+                return true;
+            }
             IslandEscape(r, f, p.x, p.y, p.z, what, order);
             return true;
         }
@@ -22030,6 +22089,12 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     if (!direct && r.phase != Phase::Walk && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) > kArriveYd &&
         IslandConfirmed(r, f, p.x, p.y, p.z))
     {
+        // The direct step's walk back owns its recovery: the earlier point, never an island hop.
+        if (r.directLosWalk)
+        {
+            DirectLosPointFailed(r);
+            return true;
+        }
         IslandEscape(r, f, p.x, p.y, p.z, "the point of step " + std::to_string(r.walkBackIdx + 1), order);
         return true;
     }
