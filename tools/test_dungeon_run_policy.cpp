@@ -30530,6 +30530,359 @@ static Facts GraveyardParty()
     return f;
 }
 
+// Issue #1031 (live Razorfen Downs rfd-dev-1-2003, step 94): the pack at the pull is down, the mage stands 50.4 yd from the lead
+// bot where the navmesh has no way to it, and the gather's summon of it (a walk to the lead bot on this host) is refused
+// `unreachable`. Before: the refusal ended the summon, no teleport followed, and the run paused "a bot is 50.4 yd from the
+// lead bot" four times with nobody named. Now: the refusal hands the member to the far bring (`bring`, the teleport) and the
+// gather waits for it, no pause.
+static void TestSummonRefusedUnreachableIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    f.members = {Mem("Rdwar", 0), mage};
+    f.maxMemberYd = 50.4f;
+    std::string order;
+    GatherCeiling(r, f, order, "the party did not gather within 30 s");
+    CHECK(order == "summon Rdmag");
+    OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    CHECK(r.state != State::Paused);
+    order = Tick(r, f);
+    CHECK(order == "bring Rdmag");
+    // It lands beside the lead bot: the gather completes and nothing pauses.
+    f.members[1] = Mem("Rdmag", 3.0f);
+    f.maxMemberYd = 3.0f;
+    (void)Tick(r, f);
+    CHECK(r.state != State::Paused);
+    CHECK(r.farBringDue.count("Rdmag") == 0);
+}
+
+// ... the same in a regroup (a resume of the pause): the regroup's own summon is refused `unreachable` and the far bring takes it,
+// instead of the 60 s pause the live run took four times.
+static void TestRegroupSummonRefusedUnreachableIsBrought()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    BeginRegroup(r);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.moveReachYd = 150.0f;
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    f.members = {Mem("Rdwar", 0), mage};
+    f.maxMemberYd = 50.4f;
+    bool brought = false;
+    for (int i = 0; i < 400 && r.state == State::Running && !brought; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order == "summon Rdmag")
+            OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
+        brought = order == "bring Rdmag";
+    }
+    CHECK(brought && r.state == State::Running);
+}
+
+// Issue #1031: the pause names the bot that is far and where it stands, not only the distance. The far bring off (the revive
+// return off), the member stays out and the 30 s gather pause (a pull) and the 60 s regroup pause both say who and where.
+static void TestGatherPauseNamesTheFarBotAndWhere()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    MemberFact mage = Mem("Rdmag", 50.4f);
+    mage.x = 40.0f;
+    mage.y = 30.6f;
+    mage.z = 1.5f;
+    auto facts = [&]()
+    {
+        Facts f = Party(0);
+        f.members = {Mem("Rdwar", 0), mage};
+        f.maxMemberYd = 50.4f;
+        f.units = {Unit(7, 7347, 50)};
+        return f;
+    };
+    // The pull's gather ceiling (the straggler is summoned once, then waited on; the refused summon ends it).
+    Run r = Start(&p);
+    r.step = 1;
+    Facts f = facts();
+    for (int i = 0; i < 600 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, f);
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(r, order, "unreachable: no path", &f);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the party did not gather within") != std::string::npos);
+    CHECK(r.note.find("Rdmag is 50.4 yd from the lead bot, at 40.0 30.6 1.5") != std::string::npos);
+    CHECK(r.note.find("a bot is") == std::string::npos);
+    // The regroup's ceiling.
+    Run g = Start(&p);
+    g.step = 1;
+    BeginRegroup(g);
+    for (int i = 0; i < 1200 && g.state == State::Running; ++i)
+    {
+        std::string const order = Tick(g, f);
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(g, order, "unreachable: no path", &f);
+    }
+    CHECK(g.state == State::Paused);
+    CHECK(g.note.find("regroup: the party did not gather within 60 s (Rdmag is 50.4 yd from the lead bot, at 40.0 30.6 1.5)") == 0);
+}
+
+// Issue #1031 (review): a summon refused `unreachable` is no far bring when the lead bot is the far one (the party stands together:
+// the lead bot may be the one on a disconnected floor, and a teleport of the party onto it recovers nothing), nor in a raid, nor
+// with the facts not at hand.
+static void TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f)};
+    stray.maxMemberYd = 52.0f;
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdpri", "unreachable: no path", &stray);
+    CHECK(r.farBringDue.empty());
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    Run q = Start(&p);
+    q.step = 1;
+    Facts raid = lone;
+    raid.raid.on = true;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &raid);
+    CHECK(q.farBringDue.empty());
+    Facts players = lone;
+    players.players.push_back(PlayerFact());
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &players);
+    CHECK(q.farBringDue.empty());
+    OrderRefused(q, "summon Rdmag", "unreachable: no path");
+    CHECK(q.farBringDue.empty());
+    // The lead bot revived in another part of the instance (SummonToOtherPartLead's summon): that recovery owns it.
+    q.leadOtherPart = true;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(q.farBringDue.empty());
+    q.leadOtherPart = false;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(q.farBringDue.count("Rdmag") == 1);
+}
+
+// Issue #1031 (review of #1039): a held unreachable bring must not keep the regroup waiting for ever. The early regroup summon is refused,
+// the bring is queued, then the party stands together away from the lead bot: the bring is held, the straggler ladder takes the members
+// over (a held bring teleports nobody), and past the ceilings the regroup pauses naming the lead bot.
+static void TestHeldUnreachableBringDoesNotHoldTheRegroupForEver()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    BeginRegroup(r);
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdmag", 50.0f, 6.0f), spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f)};
+    stray.maxMemberYd = 52.0f;
+    stray.units = {Unit(7, 7347, 50)};
+    for (int i = 0; i < 3000 && r.state == State::Running; ++i)
+    {
+        std::string const order = Tick(r, stray);
+        CHECK(order != "bring Rdmag");
+        if (order.compare(0, 7, "summon ") == 0)
+            OrderRefused(r, order, "unreachable: no path", &stray);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the party did not gather within") != std::string::npos);
+    CHECK(r.note.find("the lead bot is ") != std::string::npos);
+}
+
+// ... an unread party slot (a real player loading or offline) is no bot-only proof: no bring is queued, and a queued one is held.
+static void TestUnreadMemberSlotHoldsTheUnreachableBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    Run r = Start(&p);
+    r.step = 1;
+    Facts unread = lone;
+    unread.unreadMemberSlots = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &unread);
+    CHECK(r.farBringDue.empty());
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1);
+    CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
+    CHECK(UnreachableBringHeld(r, unread, "Rdmag"));
+}
+
+// ... and checked again when the teleport comes due: armed with the lead bot near the party, then the lead bot becomes the outlier
+// (the party clusters away from it) before the bring is sent: it is held, the lead bot's walk goes instead, and the ceiling does
+// not wait for a teleport that is not coming.
+static void TestQueuedUnreachableBringIsHeldForAStrayLead()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(r.farBringDue.count("Rdmag") == 1 && r.farBringUnreachable.count("Rdmag") == 1);
+    // The party now stands together away from the lead bot (the lead bot is the outlier): no `bring`.
+    Facts stray = Party(0);
+    stray.reviveRouteReturn = true;
+    stray.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdmag", 50.0f, 6.0f)};
+    stray.maxMemberYd = 52.0f;
+    stray.units = {Unit(7, 7347, 50)};
+    CHECK(UnreachableBringHeld(r, stray, "Rdmag"));
+    CHECK(!FarBringPending(r, stray));
+    for (int i = 0; i < 5 && r.state == State::Running; ++i)
+        CHECK(Tick(r, stray) != "bring Rdmag");
+    // The lead bot is back with the party: the bring goes again.
+    CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
+    // The lead bot revived in another part of the instance while the bring was queued: held, with no tight cluster to say so.
+    r.leadOtherPart = true;
+    CHECK(UnreachableBringHeld(r, lone, "Rdmag"));
+    CHECK(!FarBringPending(r, lone));
+    r.leadOtherPart = false;
+}
+
+// ... the same when the party is on another floor of the lead bot (a tight cluster 12 yd below it): out of the gather by height, so the
+// lead bot is the far one, a refused summon queues no bring and a queued one is held.
+static void TestStrayLeadOnAnotherFloorHoldsTheBring()
+{
+    auto below = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, 12.2f, -12.0f);
+        m.x = x;
+        m.y = y;
+        m.z = -12.0f;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {below("Rdpri", 2.0f, 1.0f), below("Rdrog", 3.0f, 0.0f), below("Rdmag", 1.0f, 2.0f)};
+    f.maxMemberYd = 12.2f;
+    FarBotRead const read = ReadFarBot(f);
+    CHECK(read.leadStray);
+    CHECK(read.text.find("the lead bot is ") == 0);
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &f);
+    CHECK(r.farBringDue.empty());
+    r.farBringDue.insert("Rdmag");
+    r.farBringUnreachable.insert("Rdmag");
+    CHECK(UnreachableBringHeld(r, f, "Rdmag"));
+}
+
+// ... one more outlier (a fourth member 100 yd out) does not break it: three of the four stand together, the lead bot is the far
+// one, so a refused summon queues no bring and a queued one is held.
+static void TestStrayLeadWithAnOutlierHoldsTheBring()
+{
+    auto spot = [](char const* name, float x, float y)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y));
+        m.x = x;
+        m.y = y;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f), spot("Rdhun", 50.0f, 6.0f), spot("Rdmag", 100.0f, 8.0f)};
+    f.maxMemberYd = 100.3f;
+    FarBotRead const read = ReadFarBot(f);
+    CHECK(read.leadStray);
+    CHECK(read.text.find("Rdpri, Rdrog, Rdhun") != std::string::npos && read.text.find("Rdmag") == std::string::npos);
+    Run r = Start(&p);
+    r.step = 1;
+    OrderRefused(r, "summon Rdmag", "unreachable: no path", &f);
+    CHECK(r.farBringDue.empty());
+    // Two clusters of two (no majority) and a lone far bot are not a stray lead.
+    Facts two = Party(0);
+    two.members = {spot("A", 48.0f, 10.0f), spot("B", 52.0f, 12.0f), spot("C", -60.0f, 5.0f), spot("D", -62.0f, 8.0f)};
+    CHECK(!ReadFarBot(two).leadStray);
+}
+
+// ... but three bots stacked on two floors 9 yd apart (the same spot seen from above) are no majority on either floor: the lead bot is
+// not read as the stray one (the gather's own floor rule), and when they do stand on one floor the named point is where one of
+// them stands.
+static void TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint()
+{
+    auto at = [](char const* name, float x, float y, float z)
+    {
+        MemberFact m = Mem(name, std::sqrt(x * x + y * y + z * z), z);
+        m.x = x;
+        m.y = y;
+        m.z = z;
+        return m;
+    };
+    Facts stacked = Party(0);
+    stacked.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 51.0f, 1.0f, 9.0f), at("C", 50.0f, 1.0f, 0.0f), at("D", 51.0f, 0.0f, 9.0f)};
+    FarBotRead const split = ReadFarBot(stacked);
+    CHECK(!split.leadStray); // two and two across the floors: no majority
+    // An intermediate-height bot does not join two floors: heights 0, 6, 12, 12 span 12 yd, so the best one-floor band (6, 12, 12) is
+    // three of the six eligible members (two stand with the lead bot): no majority, the lead bot is not the stray one.
+    Facts stairs = Party(0);
+    stairs.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 50.0f, 1.0f, 6.0f), at("C", 51.0f, 0.0f, 12.0f), at("D", 51.0f, 1.0f, 12.0f),
+        Mem("N1", 3.0f), Mem("N2", 4.0f)};
+    CHECK(!ReadFarBot(stairs).leadStray);
+    Facts one = Party(0);
+    one.members = {at("A", 50.0f, 0.0f, 0.0f), at("B", 56.0f, 4.0f, 0.0f), at("C", 50.0f, 6.0f, 0.0f)};
+    FarBotRead const read = ReadFarBot(one);
+    CHECK(read.leadStray);
+    bool occupied = false;
+    for (MemberFact const& m : one.members)
+        occupied = occupied || (m.x == read.px && m.y == read.py && m.z == read.pz);
+    CHECK(occupied);
+}
+
 // #898 SFK: a party death at the Fenrus approach revives the party at the entrance graveyard. The revived priest drinks
 // where it stands, then the run brings it to the lead bot by `bring` (the existing teleport): it never walks the plan's
 // way back through the courtyard packs. The lead bot stands out of combat through it.
@@ -62594,6 +62947,16 @@ int main()
     TestFailedRouteStrandSummonsThenBrings();
     TestRouteReturnReachIsThreeDimensionalAndTooFarIsNoPause();
     TestSummonRefusedOutOfReachIsBrought();
+    TestSummonRefusedUnreachableIsBrought();
+    TestRegroupSummonRefusedUnreachableIsBrought();
+    TestGatherPauseNamesTheFarBotAndWhere();
+    TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
+    TestQueuedUnreachableBringIsHeldForAStrayLead();
+    TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
+    TestUnreadMemberSlotHoldsTheUnreachableBring();
+    TestStrayLeadOnAnotherFloorHoldsTheBring();
+    TestStrayLeadWithAnOutlierHoldsTheBring();
+    TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint();
     TestRevivePartyBringsThePriestFromTheGraveyard();
     TestReviveBringFiresAfterTheDrinkCap();
     TestReviveBringWaitsOutTheLeadBotsFight();

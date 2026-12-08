@@ -168,6 +168,7 @@ constexpr float kGatherYd = 20.0f;                // every living bot this close
 constexpr float kHopPullYd = 15.0f;               // units this close to the next hop are pulled first
 constexpr std::uint32_t kGatherCapMs = 30000;
 constexpr std::uint32_t kGatherComingMaxMs = 90000; // a straggler that keeps coming is waited for this long in all
+constexpr float kLeadStrayClusterYd = 10.0f;          // the party stands "together" when every far member is this close to their centre (#1031)
 constexpr float kSummonYd = 40.0f;                // at a gather's ceiling a bot this far that ...
 constexpr float kStragglerDzYd = 8.0f;            // ... or this far up or down (another floor) ...
 constexpr float kStragglerGainYd = 5.0f;          // ... came less than this closer since the last sample is summoned
@@ -3869,6 +3870,10 @@ struct Run
     // member is back or gone; farBringTries and farBringMs are the step's (ResetStep clears them): kRouteReturnBringTries
     // teleports a member a step, kRouteReturnResendMs apart, then the run pauses naming it.
     std::unordered_set<std::string> farBringDue;
+    // #1031: the far-bring members that came from a gather summon refused `unreachable` (OrderRefused): their teleport is
+    // held, whenever it comes due, while the party is a raid, has a real player, or the lead bot is the far one
+    // (UnreachableBringHeld). Pruned with farBringDue (FarBringTick).
+    std::unordered_set<std::string> farBringUnreachable;
     std::unordered_map<std::string, std::uint32_t> farBringTries;
     std::unordered_map<std::string, std::uint32_t> farBringMs;
     // The steps of the run that needed a far bring for a member (each once), the last one counted and the run of
@@ -7162,6 +7167,9 @@ inline void UpdateStraggle(Run& r, const Facts& f, std::uint32_t dt)
 // lead bot by the server's path (WalkOrder: it holds there, its follow no longer walks it off); kStragglerSummonMs
 // after that walk and still out, it is summoned to the lead bot (`cmd summon`, the gather's own summon). True when
 // an order goes out (the note says which).
+// Defined with the far bring (below ReadFarBot): a far bring from an unreachable summon that is held at dispatch.
+inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name);
+
 inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
 {
     if (!order.empty() || !GatherWaiting(r) || !f.leadAlive || f.anyInCombat || LeadInOtherPart(r, f))
@@ -7171,8 +7179,9 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
     {
         auto const it = r.straggle.find(m.name);
         if (it == r.straggle.end() || m.inCombat || m.attackers || m.frozen || !OutOfGather(m) ||
-            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name) || r.farBringDue.count(m.name))
-            continue; // a member the far bring teleports (#968) gets no walk over its bring
+            MemberQualifiesForRouteReturn(r, f, m) || r.summonWalks.count(m.name) ||
+            (r.farBringDue.count(m.name) && !UnreachableBringHeld(r, f, m.name)))
+            continue; // a member the far bring teleports (#968) gets no walk over its bring; a held bring teleports nobody (#1031)
         bool const due = (it->second.rung == 0 && it->second.outMs >= kStragglerWalkMs) ||
             (it->second.rung == 1 && it->second.rungMs >= kStragglerSummonMs);
         if (due && (!pick || m.yd > pick->yd))
@@ -7618,6 +7627,126 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
     r.note = "the walk of " + name + " to the lead was refused (" + answer + ")" +
         (it != r.straggle.end() && it->second.rung == 1 ? ": summoned next" : "");
     return true;
+}
+
+// #1031 (live Razorfen Downs step 94): "a bot is 50.4 yd from the lead bot" named nobody and no place, so the log could not tell a
+// mage stuck in a navmesh pocket from a lead bot that went off alone. The far bot read: the farthest member by name and where it
+// stands ("Rdmag is 50.4 yd from the lead bot, at x y z"), or, when most of the party stands together out of the lead bot's
+// reach (out of the gather by distance or floor, OutOfGather: the largest cluster of them, each within kLeadStrayClusterYd of its
+// seed, is two or more and most of the eligible party), the LEAD bot is the far one:
+// "the lead bot is 50.4 yd from the party (Rdpri, Rdrog at x y z)". The pause says so; no walk of the lead bot is automatic.
+struct FarBotRead
+{
+    bool leadStray = false;
+    std::string text;
+    float px = 0.0f, py = 0.0f, pz = 0.0f; // the party's centre (leadStray only)
+};
+
+inline FarBotRead ReadFarBot(const Facts& f)
+{
+    FarBotRead out;
+    const MemberFact* farthest = nullptr;
+    std::vector<const MemberFact*> farOnes;
+    std::size_t nearCount = 0;
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty())
+            continue;
+        if (!farthest || m.yd > farthest->yd)
+            farthest = &m;
+        if (m.offPlanMap || m.otherCopy)
+            continue;
+        if (OutOfGather(m)) // past kGatherYd, or on another floor (kStragglerDzYd): the ladder's own rule
+            farOnes.push_back(&m);
+        else
+            ++nearCount;
+    }
+    // The largest tight cluster of the out-of-gather members (each within kLeadStrayClusterYd of its seed member): when it is two
+    // or more and a majority of the eligible party, the party stands together and the lead bot is the one that is off. A further
+    // outlier does not break it (the other far members count as not with the party).
+    std::vector<const MemberFact*> best;
+    for (const MemberFact* seed : farOnes)
+    {
+        std::vector<const MemberFact*> around;
+        for (const MemberFact* m : farOnes)
+            if (ai::PlanDistance(m->x, m->y, m->z, seed->x, seed->y, seed->z) <= kLeadStrayClusterYd)
+                around.push_back(m);
+        // One floor: the members whose heights span at most kStragglerDzYd (the gather's own height rule) from the lowest of the
+        // band, the best band of the ones around this seed.
+        for (const MemberFact* low : around)
+        {
+            std::vector<const MemberFact*> band;
+            for (const MemberFact* m : around)
+                if (m->z >= low->z && m->z - low->z <= kStragglerDzYd)
+                    band.push_back(m);
+            if (band.size() > best.size())
+                best = band;
+        }
+    }
+    std::size_t const eligible = nearCount + farOnes.size();
+    if (best.size() >= 2 && best.size() * 2 > eligible)
+    {
+        float cx = 0.0f, cy = 0.0f, cz = 0.0f;
+        for (const MemberFact* m : best)
+        {
+            cx += m->x;
+            cy += m->y;
+            cz += m->z;
+        }
+        float const n = static_cast<float>(best.size());
+        cx /= n;
+        cy /= n;
+        cz /= n;
+        // The point named is where a member of the cluster stands (the one nearest its centre), never an average that no
+        // bot occupies (between two floors, say).
+        const MemberFact* centre = best.front();
+        for (const MemberFact* m : best)
+            if (ai::PlanDistance(m->x, m->y, m->z, cx, cy, cz) < ai::PlanDistance(centre->x, centre->y, centre->z, cx, cy, cz))
+                centre = m;
+        cx = centre->x;
+        cy = centre->y;
+        cz = centre->z;
+        float const away = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cx, cy, cz);
+        if (away > kGatherYd || std::fabs(cz - f.leadZ) > kStragglerDzYd)
+        {
+            std::string names;
+            for (const MemberFact* m : best)
+                names += (names.empty() ? "" : ", ") + m->name;
+            out.leadStray = true;
+            out.px = cx;
+            out.py = cy;
+            out.pz = cz;
+            out.text = "the lead bot is " + Num(away) + " yd from the party (" + names + " at " + Num(cx) + " " + Num(cy) +
+                " " + Num(cz) + ")";
+            return out;
+        }
+    }
+    if (!farthest)
+    {
+        out.text = "a bot is " + Num(f.maxMemberYd) + " yd from the lead bot";
+        return out;
+    }
+    out.text = farthest->name + " is " + Num(farthest->yd) + " yd from the lead bot" +
+        (farthest->offPlanMap ? std::string(" (outside the instance)")
+         : farthest->otherCopy ? std::string(" (in another copy of the instance)")
+                               : ", at " + Num(farthest->x) + " " + Num(farthest->y) + " " + Num(farthest->z));
+    return out;
+}
+
+// The text a gather pause carries for who is far and where (ReadFarBot).
+inline std::string FarBotText(const Facts& f)
+{
+    return ReadFarBot(f).text;
+}
+
+// A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
+// player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
+// bot is the far one (ReadFarBot): the pause names the lead bot for a person to decide, and a teleport onto
+// a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
+inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
+{
+    return r.farBringUnreachable.count(name) &&
+        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray);
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -11402,6 +11531,23 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         if (tooFar)
         {
             r.note = order + " refused (" + answer + "): walking the cleared route back instead";
+            return;
+        }
+        // #1031 (live Razorfen Downs step 94): the summon is a walk of the member to the lead bot on this host, and the host found
+        // no navmesh route for it (`unreachable`: the mage stood 50.4 yd out, off every path to the lead bot). Nothing else would
+        // move it and the gather paused four times on it: the far bring (`bring`, the teleport, with its own gates, tries and
+        // step caps) owns it from here, as for a summon refused beyond ReactDistance.
+        // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
+        // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
+        // disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded lead
+        // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
+        // recovery owns that summon). Without the facts at hand nothing is handed over.
+        if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && facts->unreadMemberSlots == 0 &&
+            !facts->raid.on && !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
+        {
+            r.farBringDue.insert(name);
+            r.farBringUnreachable.insert(name);
+            r.note = order + " refused (" + answer + "): no walk reaches the lead bot for it: the teleport brings it";
             return;
         }
     }
@@ -16295,7 +16441,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         else if (r.phaseMs >= kGatherCapMs)
         {
             GatherCeiling(r, f, order, "the party did not gather within " + std::to_string(kGatherCapMs / 1000) +
-                " s (a bot is " + Num(f.maxMemberYd) + " yd from the lead bot)");
+                " s (" + FarBotText(f) + ")");
         }
         r.standPullShotGuid = 0; // the pull never went out (gather first)
         return;
@@ -21418,7 +21564,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         else if (r.phaseMs >= kGatherCapMs)
         {
             GatherCeiling(r, f, order, "the party did not gather within " + std::to_string(kGatherCapMs / 1000) +
-                " s before a direct step (a bot is " + Num(f.maxMemberYd) + " yd from the lead bot)", true);
+                " s before a direct step (" + FarBotText(f) + ")", true);
         }
         return true;
     }
@@ -24319,7 +24465,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
         else if (r.phaseMs >= kGatherCapMs)
         {
             GatherCeiling(r, f, order, "the party did not gather within " + std::to_string(kGatherCapMs / 1000) +
-                " s before a direct step (a bot is " + Num(f.maxMemberYd) + " yd from the lead bot)", true);
+                " s before a direct step (" + FarBotText(f) + ")", true);
         }
         return;
     }
@@ -30251,6 +30397,8 @@ inline bool FarBringPending(const Run& r, const Facts& f)
     {
         if (r.reviveBring.count(name))
             continue; // the revive bring owns it (with its own cap)
+        if (UnreachableBringHeld(r, f, name))
+            continue;
         auto const tries = r.farBringTries.find(name);
         if (tries != r.farBringTries.end() && tries->second >= kRouteReturnBringTries)
             continue;
@@ -30290,6 +30438,10 @@ inline bool FarBringStepLimit(Run& r, const std::string& name)
 inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     (void)dt;
+    for (auto it = r.farBringUnreachable.begin(); it != r.farBringUnreachable.end();)
+        it = r.farBringDue.count(*it) ? std::next(it) : r.farBringUnreachable.erase(it);
+    if (!r.farBringUnreachable.empty())
+        (void)LeadInOtherPart(r, f); // the verdict UnreachableBringHeld reads, from this tick's facts
     if (r.farBringDue.empty())
         return false;
     // The revive return off: no teleport of a member back (the old follow and summon walk), as the route return reads it.
@@ -30321,7 +30473,7 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         // One movement owner: the route return and the revive bring keep their members (a route that is still walking is
         // making progress; only one that failed is handed to the far bring).
         if (m.name.empty() || !r.farBringDue.count(m.name) || r.reviveBring.count(m.name) ||
-            r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name))
+            r.routeReturn.count(m.name) || r.routeReturnResumeFromSummon.count(m.name) || UnreachableBringHeld(r, f, m.name))
             continue;
         // A fight, a freeze, a hold, another map or copy holds the rest.
         if (m.offPlanMap || m.otherCopy || m.frozen || m.held || m.inCombat || m.attackers > 0)
@@ -35212,8 +35364,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         r.note = "regroup: " + fighting + " in a fight: waiting for it to come when the fight ends";
                     else
                         Pause(r, "regroup: the party did not gather within " +
-                            std::to_string(r.regroupGatherCapMs / 1000) + " s (a bot is " + Num(f.maxMemberYd) +
-                            " yd from the lead bot)");
+                            std::to_string(r.regroupGatherCapMs / 1000) + " s (" + FarBotText(f) + ")");
                 }
             }
             return order;
