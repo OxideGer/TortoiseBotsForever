@@ -91,7 +91,14 @@ static void TestBoard()
     in = Base();
     in.masterAboard = true;
     in.sameTransport = false;
-    in.platformStopped = false;    // under way: never board
+    in.platformStopped = false;    // just left its stop, still within reach: board onto his deck offset
+    CHECK(DecideTransportFollow(in) == TransportFollowStep::Board);
+
+    in = Base();
+    in.masterAboard = true;
+    in.sameTransport = false;
+    in.platformStopped = false;    // under way and out of reach: hold, never walk toward it
+    in.levelGap = 20.0f;
     CHECK(DecideTransportFollow(in) == TransportFollowStep::Wait);
 
     in = Base();

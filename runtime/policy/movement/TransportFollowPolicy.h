@@ -160,13 +160,15 @@ namespace ai::TransportFollowPolicy
             // A bot already riding stays on its own platform: boarding is for a bot on its own feet.
             if (in.botAboard)
                 return TransportFollowStep::Wait;
-            // Never walk toward a deck under way: hold until the platform stops.
-            if (!in.platformStopped)
-                return TransportFollowStep::Wait;
-            // Within the relocation's reach the board is taken now. Farther off, ordinary following walks the bot to the
-            // pier or the station edge; the board itself is a relocation, never a walk.
+            // Within the relocation's reach the board is taken now, also when the platform has just left its stop: the
+            // board lands on the master's own deck offset, and a lift's stopped window is shorter than one follow tick
+            // per bot (live round 6: one bot of three boarded at the Great Lift's bottom stop).
             if (in.distance2d <= kBoardReachYd && in.levelGap <= kBoardLevelYd)
                 return TransportFollowStep::Board;
+            // Out of reach: never walk toward a deck under way. At a stop, ordinary following walks the bot to the pier
+            // or the station edge.
+            if (!in.platformStopped)
+                return TransportFollowStep::Wait;
             return TransportFollowStep::None;
         }
 
