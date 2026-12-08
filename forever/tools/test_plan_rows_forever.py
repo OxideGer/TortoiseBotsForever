@@ -4840,7 +4840,7 @@ GN_FLOOR_GAP_YD = 8.0           # plan_clearance's storey height
 GN_OWN_YD = 0.6                 # a unit row owns the spawn it stands on this close (the plan check's one-to-one match)
 GN_LANE = 800334960             # the lane of the walk's own ramp, the Arcane Nullifier's waypoint path
 GN_STAND_FLAG = 8192            # the existing stand pull flag (no new bit is used)
-GN_FLOOR_FROM_SEQ = 48          # the round's own rows: seq 47's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
+GN_FLOOR_FROM_SEQ = 49          # the round's own rows: seq 48's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
 
 
 def gn_apply_fix(rows, units, text):
@@ -5031,8 +5031,8 @@ def test_gnomeregan_ramp_walk_clear_1094():
     living spawn is inside the same-floor reach (22 yd) or the cross-floor reach (17.5 yd) of the walk, and none is within 22 yd 3D
     of the stand. Before the migration the rules find the three same-floor Agents around the old 18.5 yd stand and the lower-floor
     6232 of the shipped pull group 13 row; after the whole overlay (#1099 and TBF #1133) the nearest living spawn is still the lower
-    ramp's 20033498 across a storey. The migration is idempotent, writes leg 3 from seq 45 only, and #1133's renumbering leaves 51
-    rows (179 steps) where it owns exactly the three Agents at seq 49; plan_clearance finds no error naming seq 48, 49 or 50 once the
+    ramp's 20033498 across a storey. The migration is idempotent, writes leg 3 from seq 45 only, and #1133's renumbering leaves 52
+    rows (180 steps) where it owns exactly the three Agents at seq 50; plan_clearance finds no error naming seq 49, 50 or 51 once the
     plan's pins file holds the stand's random mover 20033498."""
     rows, units = gn_base_plan()
     problems = []
@@ -5085,45 +5085,45 @@ def test_gnomeregan_ramp_walk_clear_1094():
         bad = [r for r in table.get(t, (None, []))[1] if int(r['leg']) != 3 or int(r['seq']) < 45]
         if bad:
             problems.append(f'the migration inserts {len(bad)} {t} rows outside leg 3 seq 45 and up')
-    if len([k for k in final_rows if k[0] == 3]) != 51:
-        problems.append(f'leg 3 has {len([k for k in final_rows if k[0] == 3])} rows, not 51')
-    if len(final_rows) != 179:
-        problems.append(f'the plan has {len(final_rows)} rows, not 179')
+    if len([k for k in final_rows if k[0] == 3]) != 52:
+        problems.append(f'leg 3 has {len([k for k in final_rows if k[0] == 3])} rows, not 52')
+    if len(final_rows) != 180:
+        problems.append(f'the plan has {len(final_rows)} rows, not 180')
     spawns, _paths = P.read_spawns(90)
     spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
     owners = gn_owners(final_rows, final_units, spawns)
-    own13 = {g for g, o in owners.items() if o == (3, 49)}
+    own13 = {g for g, o in owners.items() if o == (3, 50)}
     if own13 != {20031985, 20030131, 20030336}:
-        problems.append(f'leg 3 seq 49 owns {sorted(own13)}, not its three balcony 6212')
-    row = final_rows.get((3, 49))
+        problems.append(f'leg 3 seq 50 owns {sorted(own13)}, not its three balcony 6212')
+    row = final_rows.get((3, 50))
     if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG or row['entries'] != '6212':
-        problems.append(f'leg 3 seq 49 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
-    if final_rows.get((3, 48), {}).get('kind') != 'move':
-        problems.append('leg 3 seq 48 is not the walk/stand row before the pull')
+        problems.append(f'leg 3 seq 50 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
+    if final_rows.get((3, 49), {}).get('kind') != 'move':
+        problems.append('leg 3 seq 49 is not the walk/stand row before the pull')
     without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
-    if (3, 50) not in final_rows or without_seq(final_rows[(3, 50)]) != without_seq(rows[(3, 47)]):
-        problems.append('leg 3 seq 50 is not the shipped pull group 14 row')
+    if (3, 51) not in final_rows or without_seq(final_rows[(3, 51)]) != without_seq(rows[(3, 47)]):
+        problems.append('leg 3 seq 51 is not the shipped pull group 14 row')
     was_u = sorted((u for u in units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
-    now_u = sorted((u for u in final_units if (int(u['leg']), int(u['seq'])) == (3, 50)), key=lambda u: int(u['idx']))
+    now_u = sorted((u for u in final_units if (int(u['leg']), int(u['seq'])) == (3, 51)), key=lambda u: int(u['idx']))
     if [without_seq(u) for u in was_u] != [without_seq(u) for u in now_u]:
-        problems.append('leg 3 seq 50 does not keep its unit rows')
-    # plan_clearance on the changed rows: no error naming seq 48, 49 or 50. The one finding left is the stand 24.7 yd from the
+        problems.append('leg 3 seq 51 does not keep its unit rows')
+    # plan_clearance on the changed rows: no error naming seq 49, 50 or 51. The one finding left is the stand 24.7 yd from the
     # random mover 20033498 on the plan's own storey 7.6 yd below: it never joined at 18.0-20.8 yd in two live runs, and no
     # point on the lane segment clears both it and 20031985 at 25 yd, so it is pinned in the plan's pins file; a stale pin fails.
     if not os.path.exists(GN_PINS):
         problems.append(f'{os.path.basename(GN_PINS)} is missing')
     else:
         pins = PC.load_pins(GN_PINS)
-        want_pins = {(3, 48, 'pack', 20033498), (3, 32, 'lane', 800301440), (3, 33, 'join', 20031986),
-                     (3, 33, 'join', 20033457), (3, 32, 'pack', 20030123), (3, 32, 'pack', 20033492)}
+        want_pins = {(3, 49, 'pack', 20033498), (3, 33, 'lane', 800301440), (3, 34, 'join', 20031986),
+                     (3, 34, 'join', 20033457)}
         if set(pins) != want_pins:
-            problems.append(f'the pins file holds {sorted(pins)}, not the plan\'s six pins')
-        unwaived, _warnings = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 47, 50)))
-        if not any(re.search(r'\bseq 48 stand\b', e) and '20033498' in e for e in unwaived):
+            problems.append(f'the pins file holds {sorted(pins)}, not the plan\'s four pins')
+        unwaived, _warnings = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 48, 51)))
+        if not any(re.search(r'\bseq 49 stand\b', e) and '20033498' in e for e in unwaived):
             problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
-        errors, warnings_out = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 47, 50)), waive=pins)
+        errors, warnings_out = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 48, 51)), waive=pins)
         for e in errors:
-            if re.search(r'\bseq (48|49|50)\b', e):
+            if re.search(r'\bseq (49|50|51)\b', e):
                 problems.append('plan_clearance: ' + e)
         # printed, not enforced (the helper's contract): the walk and stand lie on lane 800334960, the ramp the plan has always
         # walked (the shipped plan warns 0.0-0.1 yd on it), and the party must walk that floor
@@ -5136,7 +5136,7 @@ def test_gnomeregan_ramp_walk_clear_1094():
 # died to 6234 at -696.8 545.1 / -695.2 545.5, the priest to 6212 at -673.9 539.7, the tank to 6234 at -663.0 531.7 (gnome-1083's
 # mage died at -669.5 533.4 to a 6212). Those spots are two packs no row of the plan owned, on the sloped floor 4-13 yd below the
 # approach (plan_clearance missed them: it judges on one storey, z within 8 yd). Two stand pulls from the group-7 approach point take
-# them before the wall, and every old leg 3 row from seq 29 on moves three seqs down.
+# them before the wall, with a walk back to the stand after the south pull, and every old leg 3 row from seq 29 on moves four seqs down.
 def gn_g7_side_hits(rows, units):
     """(the `pull group 7;` row, its stand row, [(guid, entry, yd)]): every spawn still alive at that row and not owned by it that
     stands closer than GN_G7_SIDE_YD (41) to the row's stand (the move row right before it). A spawn is dead at rows after the first
@@ -5170,8 +5170,9 @@ def test_gnomeregan_group7_side_packs_1133():
     43 yd; 20030128 stands 40.0). Before the migration the rule finds exactly the four guid/distance hits of the live runs; after it
     the nearest spawn left is 6232 20030254 at 42.7 yd. Seq 29 and 31 are 8192 stand pulls: seq 29 is held from the seq 28 point,
     seq 31 from a back-off stand 5 yd along the line from that point toward the south pack's centre (round 2: the pack 25.4/29.5 yd
-    away, inside a tank's 27-30 yd shot, outside ~20 yd aggro, and no spawn at all within 20 yd 3D); each owns its two spawns.
-    Every old leg 3 row from seq 29 on moves to seq + 3 unchanged; the plan grows by three rows; the migration is idempotent, writes
+    away, inside a tank's 27-30 yd shot, outside ~20 yd aggro, and no spawn at all within 20 yd 3D); each owns its two spawns, and
+    seq 32 walks back to that stand so a plain-pull fallback does not leave the party on the pack's point for the 7849 walk.
+    Every old leg 3 row from seq 29 on moves to seq + 4 unchanged; the plan grows by four rows; the migration is idempotent, writes
     leg 3 seq 29 and up only, and plan_clearance finds no error naming seq 28-34 on the final plan."""
     problems = []
     before_rows, before_units = gn_final_plan(skip=(os.path.basename(GN_G7_FIX),))
@@ -5206,6 +5207,11 @@ def test_gnomeregan_group7_side_packs_1133():
         pre = after_rows.get((3, seq - 1))
         if pre is None or pre['kind'] != 'move' or max(abs(float(pre[c]) - v) for c, v in zip('xyz', want)) > 0.001:
             problems.append(f'leg 3 seq {seq} has no move row right before it at {" ".join("%.3f" % v for v in want)}')
+    # seq 32 walks back to the stand: a plain-pull fallback (no ranged opener, a resume past the cap or out of sight) leaves the
+    # party on the south pack's point, and the next row is the 7849 approach whose line passes pull group 7's pack
+    back = after_rows.get((3, 32))
+    if back is None or back['kind'] != 'move' or max(abs(float(back[c]) - v) for c, v in zip('xyz', south_stand)) > 0.001:
+        problems.append(f'leg 3 seq 32 is not a move back to the south stand at {" ".join("%.3f" % v for v in south_stand)}')
     all_spawns, _paths = P.read_spawns(90)
     spawns = [s for s in all_spawns if s['guid'] < 25000000 and not s['path']]
     owners = gn_owners(after_rows, after_units, spawns)
@@ -5231,25 +5237,25 @@ def test_gnomeregan_group7_side_packs_1133():
                   if s['guid'] < 25000000 and math.dist(south_stand, (s['x'], s['y'], s['z'])) < 20.0)
     if near:
         problems.append(f'spawn(s) within 20 yd 3D of the seq 30 back-off stand: {near}')
-    # the renumbering: every old leg 3 row from seq 29 on is the new row at seq + 3, byte for byte apart from the seq
+    # the renumbering: every old leg 3 row from seq 29 on is the new row at seq + 4, byte for byte apart from the seq
     without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
     for (leg, seq) in sorted(before_rows):
         if leg != 3 or seq < 29:
             continue
-        new = after_rows.get((3, seq + 3))
+        new = after_rows.get((3, seq + 4))
         if new is None or without_seq(new) != without_seq(before_rows[(leg, seq)]):
-            problems.append(f'leg 3 seq {seq} is not the old row at seq {seq + 3}')
+            problems.append(f'leg 3 seq {seq} is not the old row at seq {seq + 4}')
     for u in before_units:
         if int(u['leg']) != 3 or int(u['seq']) < 29:
             continue
         new = next((v for v in after_units if (int(v['leg']), int(v['seq']), int(v['idx']))
-                    == (3, int(u['seq']) + 3, int(u['idx']))), None)
+                    == (3, int(u['seq']) + 4, int(u['idx']))), None)
         if new is None or without_seq(new) != without_seq(u):
-            problems.append(f'leg 3 seq {u["seq"]} unit {u["idx"]} is not the old unit at seq {int(u["seq"]) + 3}')
-    if len([k for k in after_rows if k[0] == 3]) != len([k for k in before_rows if k[0] == 3]) + 3:
-        problems.append('leg 3 did not grow by three rows')
-    if len(after_rows) != len(before_rows) + 3:
-        problems.append('the plan did not grow by three steps')
+            problems.append(f'leg 3 seq {u["seq"]} unit {u["idx"]} is not the old unit at seq {int(u["seq"]) + 4}')
+    if len([k for k in after_rows if k[0] == 3]) != len([k for k in before_rows if k[0] == 3]) + 4:
+        problems.append('leg 3 did not grow by four rows')
+    if len(after_rows) != len(before_rows) + 4:
+        problems.append('the plan did not grow by four steps')
     # the migration: idempotent, leg 3 seq 29 and up only
     again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
     if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):

@@ -1,5 +1,5 @@
 # gnomeregan clearance pins (issue #1094, round 2): the findings of forever/tools/plan_clearance.py on the plan's changed leg 3 rows
-# (seq 28-50 after TBF #1133's three-row insert at seq 29) that no plan row fixes. test_plan_rows_forever.py runs the helper over those
+# (seq 28-51 after TBF #1133's four-row insert at seq 29) that no plan row fixes. test_plan_rows_forever.py runs the helper over those
 # rows with these as waivers: a pin holds only while the distance stays at floor_yd or more (a closer finding is an error again), and a
 # pin no finding needs fails the test.
 # Classes:
@@ -9,13 +9,8 @@
 #          node); a stand pull gets no own-lane exemption from the helper, and the lane's only patroller is pulled by the next row.
 #   join   the 7849's unit row is its spawn (lane node 1) beside pull group 8's pack, but the 7849 is fought at waypoint 5, 98.3 yd
 #          north of the wall, so the pack cannot join; the helper measures the joiner from the spawn, not the fight point.
-#   fallback  the stand pull's unseen/past-cap departure: the helper walks from the row's own point on to the next row, and that
-#          route from the south pack's point to the 7849 waypoint passes pull group 7's pack. The stand route and the stand itself
-#          are clean, and the stand leash holds the party at the stand once the pack is engaged.
 leg	seq	kind	id	floor_yd	class	reason
-3	48	pack	20033498	24.7	mover	random mover on the same storey 7.6 yd below; never joined at 18.0-20.8 yd in two live runs (2026-12-08); no point on the lane segment clears both it and 20031985 at 25 yd
-3	32	lane	800301440	0.0	lane	the walk into the 7849 stand ends on waypoint 5 of its own lane (the stand is that node); the lane's only patroller is pulled by the next row, and a stand pull gets no own-lane exemption
-3	33	join	20031986	8.5	join	the 7849's unit row is its spawn (lane node 1) beside pull group 8's pack; the 7849 is fought at waypoint 5, 98.3 yd north (its own row), so the pack cannot join (no joiner in the 2026-12-08 run)
-3	33	join	20033457	13.0	join	the 7849's unit row is its spawn (lane node 1) beside pull group 8's pack; the 7849 is fought at waypoint 5, 98.3 yd north (its own row), so the pack cannot join (no joiner in the 2026-12-08 run)
-3	32	pack	20030123	4.7	fallback	only the stand pull's unseen/past-cap departure from the south pack's point goes on to the 7849 waypoint past pull group 7's pack; the stand route is 25 yd clear and both live runs pulled the pack from the stand, so the departure does not run
-3	32	pack	20033492	9.6	fallback	only the stand pull's unseen/past-cap departure from the south pack's point goes on to the 7849 waypoint past pull group 7's pack; the stand route is 25 yd clear and both live runs pulled the pack from the stand, so the departure does not run
+3	49	pack	20033498	24.7	mover	random mover on the same storey 7.6 yd below; never joined at 18.0-20.8 yd in two live runs (2026-12-08); no point on the lane segment clears both it and 20031985 at 25 yd
+3	33	lane	800301440	0.0	lane	the walk into the 7849 stand ends on waypoint 5 of its own lane (the stand is that node); the lane's only patroller is pulled by the next row, and a stand pull gets no own-lane exemption
+3	34	join	20031986	8.5	join	the 7849's unit row is its spawn (lane node 1) beside pull group 8's pack; the 7849 is fought at waypoint 5, 98.3 yd north (its own row), so the pack cannot join (no joiner in the 2026-12-08 run)
+3	34	join	20033457	13.0	join	the 7849's unit row is its spawn (lane node 1) beside pull group 8's pack; the 7849 is fought at waypoint 5, 98.3 yd north (its own row), so the pack cannot join (no joiner in the 2026-12-08 run)
