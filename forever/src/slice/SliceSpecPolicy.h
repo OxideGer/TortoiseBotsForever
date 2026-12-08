@@ -127,8 +127,24 @@ inline int PickSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab,
 inline int ResolveKitSpecTab(unsigned classId, std::uint32_t level, int forcedSpecTab, std::uint8_t effectiveRole, int tab0, int tab1, int tab2)
 {
     int const tab = PickSpecTab(classId, level, forcedSpecTab, tab0, tab1, tab2);
+    // A forced spec wins, except that a forced tank tree gives way to a forced non-tank role: the order names the role, and the
+    // tank kits cast Righteous Fury / hold threat, which a dps or healer order does not want (issue #1029: a protection hire
+    // ordered `.tb role <bot> dps` kept its protection kit and recast the aura). A role that still holds the tank bit, or none,
+    // keeps the forced tab.
     if (forcedSpecTab >= 0 && forcedSpecTab <= 2)
+    {
+        bool const forcedTankTree =
+            (classId == ClassWarrior && forcedSpecTab == 2) ||
+            (classId == ClassPaladin && forcedSpecTab == 1);
+        if (forcedTankTree && (effectiveRole & 1 /*RoleTank*/) == 0)
+        {
+            if (effectiveRole & 4 /*RoleDps*/)
+                return classId == ClassWarrior ? 0 : 2;                 // arms / retribution
+            if (effectiveRole & 2 /*RoleHealer*/)
+                return classId == ClassPaladin ? 0 : forcedSpecTab;     // holy
+        }
         return forcedSpecTab;
+    }
 
     // One tanking tree per class: a forced tank plays it even with talent
     // points still in a damage tree, so the group that reads the bot as the

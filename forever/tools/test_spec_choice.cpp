@@ -50,7 +50,8 @@ int main()
     CHECK(sp::PickSpecTab(sp::ClassMage, 20, -1, 0, 0, 11) == 2);    // frost
     CHECK(sp::PickSpecTab(sp::ClassDruid, 20, -1, 11, 0, 0) == 0);   // balance
 
-    // 3. ResolveKitSpecTab: forced spec wins; otherwise role overrides tank/non-tank prot
+    // 3. ResolveKitSpecTab: a forced spec wins, except that a forced tank tree gives way to a forced non-tank role; otherwise
+    // the role overrides tank/non-tank prot
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 20, -1, hy::RoleTank, 11, 0, 0) == 2);
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 20, -1, hy::RoleTank, 0, 11, 0) == 2);
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 6, -1, hy::RoleTank, 0, 0, 0) == 2);
@@ -65,6 +66,14 @@ int main()
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 20, -1, hy::RoleDps, 0, 11, 0) == 2);
     CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 20, -1, hy::RoleHealer, 0, 11, 0) == 0);
     CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 20, 1, hy::RoleDps, 11, 0, 0) == 1);
+
+    // #1029: a forced tank tree gives way to a forced non-tank role; every other forced spec still wins.
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleDps, 0, 5, 31) == 2);     // forced protection, ordered dps -> retribution
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleHealer, 0, 5, 31) == 0);  // forced protection, ordered healer -> holy
+    CHECK(sp::ResolveKitSpecTab(sp::ClassWarrior, 40, 2, hy::RoleDps, 0, 5, 31) == 0);     // forced protection, ordered dps -> arms
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 0, hy::RoleDps, 0, 5, 31) == 0);     // forced holy stays holy
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank, 0, 5, 31) == 1);    // forced protection + tank role stays protection
+    CHECK(sp::ResolveKitSpecTab(sp::ClassPaladin, 40, 1, hy::RoleTank | hy::RoleDps, 0, 5, 31) == 1);  // a role that still holds the tank bit keeps it
 
     // 3b. A forced role names the class's single tree for that role, so the
     // role alone re-targets gear without a respec.
