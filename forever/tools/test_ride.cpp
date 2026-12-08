@@ -59,13 +59,8 @@ int main()
             "finding5_on_deck_boards");
     }
 
-    // 2. Finding 7: approach with no navmesh path gives up; usable path check rejects NOPATH.
+    // 2. Finding 7: an approach with no usable edge fails the order; a refused approach gives up.
     {
-        Check(!ai::IsApproachPathUsable(0x08u /*PATHFIND_NOPATH*/, 0),
-            "finding7_nopath_unusable");
-        Check(ai::IsApproachPathUsable(0x01u /*PATHFIND_NORMAL*/, 3),
-            "finding7_normal_path_usable");
-
         ai::TransportWaitInput in;
         in.mapReady = true;
         in.onBoard = false;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -47,12 +48,6 @@ inline bool IsOnTransportDeck(bool hasDeckZ, float botZ, float deckZ, float maxZ
     if (!hasDeckZ)
         return false;
     return std::fabs(botZ - deckZ) <= maxZDiff;
-}
-
-inline bool IsApproachPathUsable(std::uint32_t pathType, std::size_t pointCount)
-{
-    constexpr std::uint32_t kNoPath = 0x08;
-    return (pathType & kNoPath) == 0 && pointCount >= 2;
 }
 
 inline bool ShouldRescanTransport(
@@ -231,7 +226,7 @@ inline bool PickBoardingPoint(std::vector<DeckPoint> const& samples, float botX,
 
 enum class DeckApproachMode : std::uint8_t
 {
-    Navmesh = 0,   // far: walk the navmesh path to the dock edge (the deck itself is not on the navmesh)
+    Navmesh = 0,   // far: walk the navmesh to the floor edge at the deck's level next to it (the deck itself is off the navmesh)
     Direct = 1     // near: a straight step from the dock onto the deck point
 };
 
@@ -239,6 +234,44 @@ enum class DeckApproachMode : std::uint8_t
 inline DeckApproachMode ChooseDeckApproach(float dist2DToDeckPoint, float directStepYd)
 {
     return dist2DToDeckPoint <= directStepYd ? DeckApproachMode::Direct : DeckApproachMode::Navmesh;
+}
+
+// #577: the last navmesh point before a deck that stands at station-floor height over a trench, the
+// water or a shaft (the tram car over its track trench at 6.9, the Deeprun lift over the shaft, a ship over the sea).
+// A path to the deck point can end on the polygon BELOW such a deck, the bot walks down it and ends under the floor
+// (live: z 2.6 / -0.7 / -11.5 under the tram stop, z -2.5 under the Ironforge floor). The walk instead ends at the first
+// ground point at the deck's own level on the line from the deck point toward the bot (the platform edge, the pier), and
+// the deck is one straight step from there. FloorAt(x, y, floorZ) answers the ground under a point, false for none.
+// Pure: the caller supplies the map ray.
+template <typename FloorAt>
+inline bool FindDeckEdgePoint(float deckX, float deckY, float deckZ, float botX, float botY, float band, FloorAt floorAt,
+                              DeckPoint& out)
+{
+    float const dx = botX - deckX;
+    float const dy = botY - deckY;
+    float const d = std::sqrt(dx * dx + dy * dy);
+    if (d < 0.01f)
+        return false;
+    constexpr float kEdgeStepYd = 1.0f;
+    int const steps = static_cast<int>(std::ceil(d / kEdgeStepYd));
+    for (int i = 0; i <= steps; ++i)
+    {
+        float const along = std::min(i * kEdgeStepYd, d);
+        float const t = along / d;
+        float const x = deckX + dx * t;
+        float const y = deckY + dy * t;
+        float floorZ = 0.0f;
+        if (floorAt(x, y, floorZ) && std::fabs(floorZ - deckZ) <= band)
+        {
+            out.x = x;
+            out.y = y;
+            out.z = floorZ;
+            return true;
+        }
+        if (along >= d)
+            break;
+    }
+    return false;
 }
 
 // #215 stale state: a bot that boarded and is no longer a passenger (it fell off, or something moved it) has lost the

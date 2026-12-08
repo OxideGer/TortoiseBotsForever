@@ -857,8 +857,6 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     }
 
-    // Transport boarding and alighting are not modelled on this core.
-
     // Viscidus (opt-in "viscidus glob focus", map 531 only): sample the encounter.
     UpdateViscidus(this);
 
@@ -1186,6 +1184,11 @@ void PlayerbotAI::UpdateOwnerSteps()
         ownerSteps.instanceId = map->GetInstanceId();
     }
 
+    // #577 (live round 3): the catch-up's landing is his own world position for 30 s after he stood on a platform, not
+    // the near point (which resolves to the floor under the tram or into the water beside a pier).
+    if (owner->GetTransport())
+        ownerSteps.lastAboardMs = nowMs;
+
     // Only a player on his own two feet leaves a way worth copying. Anything else (a ride, a vehicle, water, the air, a teleport in
     // progress, death) puts him in the "carried" class below and his recorded way is dropped.
     auto const carried = [](Player* p)
@@ -1286,15 +1289,20 @@ void PlayerbotAI::UpdateOwnerSteps()
         if (CatchUpDue(ownerSteps.catchUp, nowMs) &&
             CatchUpUpdate(ownerSteps.catchUp, eligible, false, gap, bot->GetPositionZ() - owner->GetPositionZ(), nowMs))
         {
-            // The spot beside him is the core's own near-point search. The summon helper is not used: the slice build links a stand-in
-            // for it that always answers "no spot" (SliceLinkStubs.cpp), which kept the first live check's far bot where it was.
+            // #577 (live rounds 2 and 3): just after the tram, a lift or a boat, the spot beside him is not trustworthy:
+            // the core's near-point search resolved to the floor under the tram's station and into the water beside the
+            // pier. While he stood on a platform in the last 30 s, land on his own world position. Otherwise the spot
+            // beside him is the core's own near-point search. The summon helper is not used: the slice build links a
+            // stand-in for it that always answers "no spot" (SliceLinkStubs.cpp), which kept the first live check's far
+            // bot where it was.
             float x = owner->GetPositionX(), y = owner->GetPositionY(), z = owner->GetPositionZ();
+            if (!OwnerCatchUpOwnSpot(ownerSteps.lastAboardMs, nowMs))
             {
                 float nx = x, ny = y, nz = z;
                 GetNearPointCompat(owner, bot, nx, ny, nz, 0.0f, std::min(GetRange("follow"), 5.0f), owner->GetOrientation() + float(M_PI));
                 float const floorZ = map->GetHeight(PhasingHandler::GetEmptyPhaseShift(), nx, ny, nz + 2.0f);
                 bool const inSight = owner->IsWithinLOS(nx, ny, nz, LINEOFSIGHT_ALL_CHECKS);
-                if (OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight))
+                if (OwnerBesideSpotSane(owner->GetPositionZ(), nz, floorZ > INVALID_HEIGHT, floorZ, inSight) && OwnerCatchUpLevelOk(owner->GetPositionZ(), nz))
                     x = nx, y = ny, z = nz;
             }
             {
