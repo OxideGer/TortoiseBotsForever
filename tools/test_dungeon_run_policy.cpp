@@ -24724,6 +24724,49 @@ static void TestDirectLosRetryOnlyAfterArrival()
         CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
         CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
     }
+    // A wet launch point whose walk goes out at its swim surface is refused: the refusal is that point's walk, so
+    // the earlier point is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 20.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 20.0 0.0 5.0"); // the surface goal, above the launch point's plan z
+        OrderRefused(r, "move 20.0 0.0 5.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the end: the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.state == State::Running);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The earlier point hidden behind no walkable way, with a replay floor before it: both points are spent and the
+    // run pauses there, never replaying from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.walkBackIdx == 1); // nothing replayed from the floor
+    }
     // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
     {
         DungeonPlan legStart;

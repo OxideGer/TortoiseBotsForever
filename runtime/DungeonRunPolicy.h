@@ -12130,7 +12130,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (r.walkBack && r.plan && r.walkBackIdx < r.step)
     {
         const PlanStep& p = r.plan->steps[r.walkBackIdx];
-        if (order == MoveOrder(p.x, p.y, p.z, p.kind == PlanStepKind::MoveDirect))
+        // The point's own move, or the one WalkTo sent at the walk's goal height (a wet point's swim surface lies
+        // above its plan z): both are that point's walk.
+        bool const pointOrder = order == MoveOrder(p.x, p.y, p.z, p.kind == PlanStepKind::MoveDirect) ||
+            (r.walkX == p.x && r.walkY == p.y && r.walkZ == p.z &&
+                order == MoveOrder(p.x, p.y, r.walkGoalZ, p.kind == PlanStepKind::MoveDirect));
+        if (pointOrder)
         {
             std::string const point = "walk back: the point of step " + std::to_string(r.walkBackIdx + 1);
             if (IsPathRefusal(answer) && DirectStillToCross(r, r.walkBackIdx))
@@ -21849,6 +21854,13 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             return true;
         if (noWay || r.approachHops >= cap)
         {
+            // The direct step's walk back gave up its earlier point with no way to it: both of its points are spent,
+            // so it pauses now, never a replay from an earlier point (which can lie in a prior leg).
+            if (DirectLosFallbackGivenUp(r))
+            {
+                DirectLosWalkBackPause(r);
+                return true;
+            }
             std::string const why = noWay ? "no walkable path toward " + what
                                                      : std::to_string(cap) + " hops did not reach " + what;
             if (PauseRestoreHoleReplay(r, why))
