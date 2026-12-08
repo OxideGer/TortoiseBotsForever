@@ -315,7 +315,9 @@ def check_boundaries():
                "ai/playerbot/strategy/values/PartyMemberToHeal.cpp", "ai/playerbot/strategy/values/PartyMemberToHeal.h",
                "ai/playerbot/strategy/values/ValueContext.h", "ai/playerbot/strategy/triggers/GenericTriggers.h",
                "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
-               "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp"}
+               "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp",
+               # #1082 round 4: the one tank predicate and the encounter-veto function both Blessing of Protection paths call.
+               "ai/playerbot/strategy/actions/VictimEscapeActions.h"}
 
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
 

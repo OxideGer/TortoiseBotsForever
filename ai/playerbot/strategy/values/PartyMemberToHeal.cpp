@@ -17,6 +17,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RaidTankRolePolicy.h"
 #include "playerbot/policy/class/BopTargetPolicy.h"
+#include "playerbot/strategy/actions/VictimEscapeActions.h"
 #include "../../../runtime/CommandedGroupQuery.h"
 #include "ObjectAccessor.h"
 #include <algorithm>
@@ -478,10 +479,6 @@ Unit* BlessingOfProtectionTarget::Calculate()
     if (!group)
         return NULL;
 
-    // The raid's marked main tank and main assist count as tanks whatever their spec (#1082).
-    ObjectGuid const mainTankGuid = GroupFlagHolder(group, MEMBER_FLAG_MAINTANK);
-    ObjectGuid const mainAssistGuid = GroupFlagHolder(group, MEMBER_FLAG_MAINASSIST);
-
     std::vector<Unit*> victims;
     std::vector<BopCandidate> candidates;
     std::list<ObjectGuid> attackers = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible attack targets")->Get();
@@ -497,11 +494,17 @@ Unit* BlessingOfProtectionTarget::Calculate()
         if (std::find(victims.begin(), victims.end(), victim) != victims.end())
             continue;
 
+        Player* const victimPlayer = (Player*)victim;
         BopCandidate candidate;
-        candidate.isTank = ai->IsTank((Player*)victim) || victim->GetGUID() == mainTankGuid || victim->GetGUID() == mainAssistGuid;
+        // The same tank predicate and encounter vetoes as the boss-escape protection (VictimEscapeActions.h): a marked
+        // Main Tank / Main Assist or the run's lead tank is never picked, nor a boss's duty-holding or only-target victim.
+        candidate.isTank = IsProtectedTankMember(ai, victimPlayer);
         candidate.forbearance = ai->HasAura("forbearance", victim);
+        candidate.encounterVeto = ProtectionVetoedByEncounter(ai, victimPlayer);
         candidate.healthPct = victim->GetHealthPct();
-        candidate.distance = sServerFacade.GetDistance2d(victim, bot);
+        candidate.distance = victim == bot ? 0.0f : bot->GetDistance(victim);
+        candidate.zDelta = bot->GetPositionZ() - victim->GetPositionZ();
+        candidate.lineOfSight = victim == bot || sServerFacade.IsWithinLOSInMap(bot, victim);
         victims.push_back(victim);
         candidates.push_back(candidate);
     }

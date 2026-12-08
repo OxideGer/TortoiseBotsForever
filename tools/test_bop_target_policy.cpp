@@ -79,6 +79,61 @@ int main()
         CHECK(PickBopTarget(selfTank) == -1);
     }
 
+    // Round 4: an encounter veto (a boss-duty victim, the only non-tank on the threat list) cannot be bypassed here.
+    {
+        BopCandidate puller = Make(10.0f);
+        puller.encounterVeto = true;
+        std::vector<BopCandidate> onlyPuller = { puller };
+        CHECK(PickBopTarget(onlyPuller) == -1);
+        std::vector<BopCandidate> pullerAndOther = { puller, Make(25.0f) };
+        CHECK(PickBopTarget(pullerAndOther) == 1);
+    }
+    // Round 4: the lowest-health victim behind a corner or on another floor does not block a castable ally.
+    {
+        BopCandidate behindCorner = Make(8.0f);
+        behindCorner.lineOfSight = false;
+        BopCandidate otherFloor = Make(9.0f);
+        otherFloor.zDelta = -20.0f;
+        std::vector<BopCandidate> v = { behindCorner, otherFloor, Make(25.0f) };
+        CHECK(PickBopTarget(v) == 2);
+        std::vector<BopCandidate> twoVictims = { behindCorner, Make(27.0f) };
+        CHECK(PickBopTarget(twoVictims) == 1);
+        // Nobody castable now: no pick (no movement fallback).
+        std::vector<BopCandidate> noneCastable = { behindCorner, otherFloor };
+        CHECK(PickBopTarget(noneCastable) == -1);
+        CHECK(!ai::BopCastableNow(behindCorner));
+        CHECK(!ai::BopCastableNow(otherFloor));
+        CHECK(ai::BopCastableNow(Make(10.0f)));
+        BopCandidate edgeZ = Make(10.0f);
+        edgeZ.zDelta = 8.0f;
+        CHECK(ai::BopCastableNow(edgeZ));
+        edgeZ.zDelta = 8.5f;
+        CHECK(!ai::BopCastableNow(edgeZ));
+    }
+    // Round 4: the shared protected-tank predicate (both paths) refuses a marked main tank or assist whose role is dps.
+    {
+        CHECK(ai::IsProtectedTank(true, false, false, false));
+        CHECK(ai::IsProtectedTank(false, true, false, false));   // marked Main Tank, dps role
+        CHECK(ai::IsProtectedTank(false, false, true, false));   // marked Main Assist, dps role
+        CHECK(ai::IsProtectedTank(false, false, false, true));   // the run's lead tank
+        CHECK(!ai::IsProtectedTank(false, false, false, false));
+        // The boss-escape gate refuses such a victim like the ordinary selector does.
+        ai::VictimEscapeGuards open;
+        bool const markedDps = ai::IsProtectedTank(false, true, false, false);
+        CHECK(ai::VictimEscapeFor(true, markedDps, true, true, 5, ai::VictimEscapeReady(), open) == ai::VictimEscape::None);
+        CHECK(ai::VictimEscapeFor(true, false, true, true, 5, ai::VictimEscapeReady(), open) == ai::VictimEscape::AskProtection);
+        // The encounter veto is one function for both paths.
+        ai::VictimEscapeGuards duty;
+        duty.holdsDuty = true;
+        ai::VictimEscapeGuards onlyTarget;
+        onlyTarget.otherNonTankTarget = false;
+        CHECK(ai::VictimEscapeEncounterVeto(duty));
+        CHECK(ai::VictimEscapeEncounterVeto(onlyTarget));
+        CHECK(!ai::VictimEscapeEncounterVeto(open));
+        CHECK(ai::VictimEscapeFor(true, false, true, true, 5, ai::VictimEscapeReady(), duty) == ai::VictimEscape::None);
+        CHECK(ai::VictimEscapeFor(true, false, true, true, 5, ai::VictimEscapeReady(), onlyTarget) == ai::VictimEscape::None);
+    }
+
     std::cout << "All Blessing of Protection target tests passed.\n";
     return 0;
 }

@@ -45,12 +45,32 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         value = (ROOT / "ai/playerbot/strategy/values/PartyMemberToHeal.cpp").read_text(encoding="utf-8")
         start = value.index("Unit* BlessingOfProtectionTarget::Calculate()")
         body = value[start:value.index("Unit* PartyMemberToProtect::Calculate()")]
-        self.assertIn("MEMBER_FLAG_MAINTANK", body)          # the raid main tank is a tank whatever its spec
-        self.assertIn("MEMBER_FLAG_MAINASSIST", body)
-        self.assertIn("ai->IsTank((Player*)victim)", body)
+        # Round 4: the tank predicate and the encounter vetoes are the boss-escape path's own functions.
+        self.assertIn("IsProtectedTankMember(ai, victimPlayer)", body)
+        self.assertIn("ProtectionVetoedByEncounter(ai, victimPlayer)", body)
+        self.assertNotIn("ai->IsTank(", body)                 # no second, narrower tank test
         self.assertIn('ai->HasAura("forbearance", victim)', body)
+        self.assertIn("IsWithinLOSInMap(bot, victim)", body)   # castable now: sight, same floor, range
+        self.assertIn("zDelta", body)
         self.assertIn("PickBopTarget(candidates)", body)
         self.assertNotIn("pVictim == bot", body)              # the caster is a candidate
+
+    def test_both_paths_share_the_tank_predicate_and_vetoes(self):
+        escape = (ROOT / "forever/src/slice/SliceVictimEscape.cpp").read_text(encoding="utf-8")
+        policy = VICTIM_ESCAPE
+        # The predicate: role OR marked Main Tank OR marked Main Assist OR the run's lead tank, defined once.
+        self.assertIn("inline bool IsProtectedTank(bool roleTank, bool markedMainTank, bool markedMainAssist, bool runLeadTank)", policy)
+        impl = escape[escape.index("bool IsProtectedTankMember(PlayerbotAI* ai, Player* member)"):escape.index("bool ProtectionVetoedByEncounter")]
+        for needle in ("GroupMainTankGuidCompat", "GroupMainAssistGuidCompat", '"main tank"', "PlayerbotAI::IsTank(member)"):
+            self.assertIn(needle, impl)
+        # The boss-escape path no longer tests the bare role.
+        self.assertNotIn("PlayerbotAI::IsTank(victim)", escape)
+        self.assertNotIn("PlayerbotAI::IsTank(player)", escape)
+        self.assertNotIn("PlayerbotAI::IsTank(member)", escape.replace(impl, ""))
+        self.assertIn("IsProtectedTankMember(ai, victim)", escape)
+        # The veto is one policy function, read by VictimEscapeAllowed and by the ordinary selector.
+        self.assertIn("VictimEscapeEncounterVeto(guards)", policy)
+        self.assertIn("return VictimEscapeEncounterVeto(guards);", escape)
 
     def test_paladin_rows_use_the_bop_trigger(self):
         for rel in ("ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
