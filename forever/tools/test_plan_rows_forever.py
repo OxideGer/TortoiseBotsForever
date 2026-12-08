@@ -32,8 +32,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plan_rows_forever as P  # noqa: E402
+import plan_clearance as PC  # noqa: E402
 
-ROOT = os.path.dirname(HERE)                  # .../forever
+ROOT = os.environ.get('TORTOISEBOTS_ROOT') or os.path.dirname(HERE)  # .../forever
 REPO = os.path.dirname(ROOT)                  # the checkout
 PLAN_FILES = sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql')))
 WIDTH = {('ai_dungeon_plan', 'plan'): 32, ('ai_dungeon_plan', 'source'): 64, ('ai_dungeon_plan', 'comment'): 255,
@@ -82,8 +83,9 @@ def shipped():
     """{plan: (path, map)}: the newest file of every plan (an older file is superseded by name order).
     A later migration that only updates a plan's rows (no ai_dungeon_plan row of its own) is not a plan."""
     out = {}
-    for path in PLAN_FILES:
-        text = open(path, encoding='utf-8').read()
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_*.sql'))):
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
         table = P.parse_sql(text)
         if 'ai_dungeon_plan' not in table:
             continue
@@ -95,8 +97,8 @@ def shipped():
 
 
 def read_plan(path):
-    table = P.parse_sql(open(path, encoding='utf-8').read())
-    return table
+    with open(path, encoding='utf-8') as f:
+        return P.parse_sql(f.read())
 
 
 def header_counts(path, name):
@@ -1443,27 +1445,529 @@ ZF_FIX_LEGS = (9, 11)          # the only legs the fix migration may write
 ZF_RETURN = [(1706.0, 1206.0, 9.15), (1690.667, 1199.733, 9.433)]
 
 
-def zf_apply_fix(rows, units, text):
-    """The zulfarrak step and unit rows after the fix migration: its DELETEs, its INSERTs, its UPDATE."""
-    table = P.parse_sql(text)
+def _split_sql_statements(text):
+    """Split SQL text into statements on ';' outside single quotes, backticks and comments."""
+    out, buf = [], []
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            buf.append(ch)
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            buf.append(ch)
+            if ch == '`':
+                in_bt = False
+        elif ch == '-' and i + 1 < n and text[i + 1] == '-':
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        elif ch == '/' and i + 1 < n and text[i + 1] == '*':
+            end = text.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        elif ch == "'":
+            in_sq = True
+            buf.append(ch)
+        elif ch == '`':
+            in_bt = True
+            buf.append(ch)
+        elif ch == ';':
+            stmt = ''.join(buf).strip()
+            if stmt:
+                out.append(stmt)
+            buf = []
+        else:
+            buf.append(ch)
+        i += 1
+    stmt = ''.join(buf).strip()
+    if stmt:
+        out.append(stmt)
+    return out
+
+
+def _split_outside(text, sep_pattern):
+    """Split `text` on `sep_pattern` only at parenthesis depth 0 outside quotes."""
+    rx = re.compile(sep_pattern, re.I)
+    out, start = [], 0
+    i, n = 0, len(text)
+    in_sq = in_bt = False
+    depth = 0
+    while i < n:
+        ch = text[i]
+        if in_sq:
+            if ch == "'" and i + 1 < n and text[i + 1] == "'":
+                i += 2
+                continue
+            if ch == '\\' and i + 1 < n:
+                i += 2
+                continue
+            if ch == "'":
+                in_sq = False
+        elif in_bt:
+            if ch == '`':
+                in_bt = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '`':
+            in_bt = True
+        elif ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            m = rx.match(text, i)
+            if m:
+                out.append(text[start:i].strip())
+                i = m.end()
+                start = i
+                continue
+        i += 1
+    out.append(text[start:].strip())
+    return out
+
+
+def _parse_sql_literal(expr):
+    """Parse a SQL string or numeric literal; returns None if not a simple literal."""
+    expr = expr.strip()
+    if len(expr) >= 2 and expr[0] == "'" and expr[-1] == "'":
+        inner = expr[1:-1]
+        # verify no unescaped single quote inside
+        i, n, buf = 0, len(inner), []
+        while i < n:
+            if inner[i] == "'":
+                if i + 1 < n and inner[i + 1] == "'":
+                    buf.append("'")
+                    i += 2
+                    continue
+                return None
+            buf.append(inner[i])
+            i += 1
+        return ''.join(buf)
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", expr):
+        return float(expr) if '.' in expr else int(expr)
+    return None
+
+
+# The shipped schema's defaults (forever/sql/world/2026_11_20_00_tortoisebots_plans.sql, plus `door` from
+# 2026_11_23_01_tortoisebots_step_door.sql): an INSERT may omit these columns and the server fills them, so the overlay must carry
+# them too or clearance reads a missing `flags`. None: the column has no default, so its INSERT must name it (the server rejects the
+# INSERT that leaves it out).
+STEP_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'kind': None, 'entry': 0, 'x': 0, 'y': 0, 'z': 0, 'radius': 0, 'item': 0,
+                'param': 0, 'door': 0, 'flags': 0, 'timeout_s': 0, 'entries': '', 'comment': ''}
+UNIT_COLUMNS = {'plan': None, 'leg': None, 'seq': None, 'idx': None, 'entry': None, 'x': None, 'y': None, 'z': None,
+                'role': 'pack', 'comment': ''}
+
+
+def _canonical_col(col, columns, source, stmt):
+    """The schema's spelling of a column (MySQL resolves a column name case-insensitively), or raise for a column it has not."""
+    name = col.lower()
+    if name not in columns:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return name
+
+
+def _canonical_row(row, columns, source, stmt):
+    """The row keyed by the schema's column names; an unknown column, or the same column named twice, raises."""
+    out = {}
+    for col, value in row.items():
+        name = _canonical_col(col, columns, source, stmt)
+        if name in out:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        out[name] = value
+    return out
+
+
+def _fill_schema_defaults(row, columns, source, stmt):
+    """Add every defaulted column the INSERT left out (a column whose default is None must be in the INSERT: the server needs it)."""
+    for col, default in columns.items():
+        if col not in row:
+            if default is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            row[col] = default
+
+
+def _apply_duplicate_update(row, values_row, text, source, stmt, columns):
+    """Apply an INSERT's ON DUPLICATE KEY UPDATE assignments to the row already in the table: `col` = VALUES(`col`) takes the
+    inserted tuple's value, a literal sets it, `col` = `col` changes nothing; any other expression raises, so the overlay never
+    validates a row the server will not load. A `plan` assignment is a cross-plan move the overlay cannot model: it raises."""
+    for item in _split_outside(text, r"\s*,\s*"):
+        mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+        if not mc:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        col, rhs = _canonical_col(mc.group(1), columns, source, stmt), mc.group(2).strip()
+        if col == 'plan':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a row changing plan: not modelled (TBF #1098)
+        if (mv := re.fullmatch(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", rhs, re.I)):
+            row[col] = values_row[_canonical_col(mv.group(1), columns, source, stmt)]
+        elif (lit := _parse_sql_literal(rhs)) is not None:
+            row[col] = lit
+        elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), columns, source, stmt) == col:
+            row[col] = int(row[col]) | int(mb.group(2))
+        elif re.fullmatch(rf"`?{re.escape(col)}`?", rhs, re.I):
+            pass
+        else:
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+
+
+def _split_values_tuples(text, source, stmt):
+    """The top-level `(...)` tuples of an INSERT's VALUES text, whatever the line breaks or separators: quote-aware, and any text
+    between tuples other than commas or whitespace raises (the overlay never drops a tuple it cannot read)."""
+    out, depth, start, in_sq, i = [], 0, None, False, 0
+    while i < len(text):
+        ch = text[i]
+        if in_sq:
+            if ch == '\\' and i + 1 < len(text):
+                i += 2
+                continue
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        elif ch == "'":
+            in_sq = True
+        elif ch == '(':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append(text[start:i + 1])
+                start = None
+            elif depth < 0 or start is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        elif depth == 0 and not ch.isspace() and ch != ',':
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+        i += 1
+    if depth != 0 or not out:
+        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    return out
+
+
+def apply_migration(rows, units, text, name, source='<migration>'):
+    """Apply every DELETE, INSERT and UPDATE of `ai_dungeon_step` / `ai_dungeon_step_unit` for plan `name`.
+
+    An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
+    a plain INSERT there raises, since the server would not load it. A ROLLBACK puts the rows back to the BEGIN: the server keeps
+    only the committed ones, so the overlay never validates rows a rolled-back migration left behind (TBF #1098). Savepoints are
+    not modelled: `ROLLBACK TO` raises."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
-    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'zulfarrak' AND `leg` = (\d+);",
-                         text):
-        leg = int(m.group(2))
-        if m.group(1) == 'ai_dungeon_step':
-            rows = {k: v for k, v in rows.items() if k[0] != leg}
-        else:
-            units = [u for u in units if int(u['leg']) != leg]
-    for s in table.get('ai_dungeon_step', (None, []))[1]:
-        rows[(int(s['leg']), int(s['seq']))] = dict(s)
-    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `x` = ([-\d.]+), `y` = ([-\d.]+), `z` = ([-\d.]+),.*?"
-                         r"WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND `seq` = (\d+)", text, re.S):
-        row = rows.get((int(m.group(4)), int(m.group(5))))
-        if row is not None:
-            row['x'], row['y'], row['z'] = m.group(1), m.group(2), m.group(3)
+    snapshot = None   # the rows at BEGIN: a ROLLBACK restores them (MySQL keeps a rolled-back transaction's writes nowhere)
+    for stmt in _split_sql_statements(text):
+        if re.match(r"^(?:START\s+TRANSACTION|BEGIN)\b", stmt, re.I):
+            # MySQL has no nested transactions: a second BEGIN commits the open one, so the current rows become the snapshot
+            snapshot = ({k: dict(v) for k, v in rows.items()}, [dict(u) for u in units])
+            continue
+        if re.match(r"^COMMIT\b", stmt, re.I):
+            snapshot = None
+            continue
+        if re.match(r"^ROLLBACK\b", stmt, re.I):
+            if re.match(r"^ROLLBACK\s+(?:TO|AND)\b", stmt, re.I):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # savepoint / chained rollback: not modelled
+            if snapshot is not None:
+                rows, units = snapshot
+                snapshot = None
+            continue
+        if re.match(r"^(?:ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue
+        m_del = re.match(r"^DELETE\s+FROM\s+`?(\w+)`?\s+WHERE\s+(.+)$", stmt, re.I | re.S)
+        if m_del:
+            tbl, where = m_del.group(1), m_del.group(2)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = None
+            for clause in _split_outside(where, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?leg`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq_eq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>=\s*(\d+)", clause, re.I)):
+                    seq_ge = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<\s*(\d+)", clause, re.I)):
+                    seq_lt = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*<=\s*(\d+)", clause, re.I)):
+                    seq_le = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
+                    seq_gt = int(mc.group(1))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+
+            def _match_del(rl, rq):
+                if leg is not None and rl != leg:
+                    return False
+                if leg_in is not None and rl not in leg_in:
+                    return False
+                if seq_eq is not None and rq != seq_eq:
+                    return False
+                if seq_ge is not None and rq < seq_ge:
+                    return False
+                if seq_lt is not None and rq >= seq_lt:
+                    return False
+                if seq_le is not None and rq > seq_le:
+                    return False
+                if seq_gt is not None and rq <= seq_gt:
+                    return False
+                return True
+
+            if tbl == 'ai_dungeon_step':
+                rows = {k: v for k, v in rows.items() if not _match_del(k[0], k[1])}
+            else:
+                units = [u for u in units if not _match_del(int(u['leg']), int(u['seq']))]
+            continue
+
+        m_ins = re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(\w+)`?\s*\(([^)]*)\)\s*VALUES\s+(.+)$", stmt, re.I | re.S)
+        if m_ins:
+            tbl = m_ins.group(1)
+            if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+                continue
+            ignore = bool(re.match(r"^INSERT\s+IGNORE", stmt, re.I))
+            values = m_ins.group(3)
+            m_dup = re.search(r"\bON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.+)$", values, re.I | re.S)
+            dup_part = m_dup.group(1).strip() if m_dup else None
+            if m_dup:
+                values = values[:m_dup.start()]
+            tuples = _split_values_tuples(values, source, stmt)
+            norm = (re.sub(r"\)\s*VALUES\s*", ") VALUES\n", stmt[:m_ins.start(3)], count=1, flags=re.I)
+                    + ",\n".join(tuples) + ";\n")
+            norm = re.sub(r"^INSERT\s+IGNORE\s+", "INSERT ", norm, count=1, flags=re.I)   # the parser knows the plain form
+            parsed = P.parse_sql(norm)
+            if tbl not in parsed or len(parsed[tbl][1]) != len(tuples):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # a tuple the parser did not read is never dropped
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
+            inserted = [_canonical_row(r, cols, source, stmt) for r in parsed[tbl][1]]
+            for r in inserted:
+                _fill_schema_defaults(r, cols, source, stmt)   # the columns this INSERT leaves out load with the schema's default
+            if tbl == 'ai_dungeon_step':
+                for s in inserted:
+                    if s.get('plan') != name:
+                        continue
+                    key = (int(s['leg']), int(s['seq']))
+                    if key in rows:
+                        # the server applies the ON DUPLICATE KEY UPDATE to the row already there (IGNORE keeps it untouched)
+                        if dup_part:
+                            _apply_duplicate_update(rows[key], s, dup_part, source, stmt, cols)
+                            new_key = (int(rows[key]['leg']), int(rows[key]['seq']))
+                            if new_key != key:
+                                if new_key in rows:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                rows[new_key] = rows.pop(key)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
+                        rows[key] = dict(s)
+            else:
+                by_key = {(int(u['leg']), int(u['seq']), int(u['idx'])): u for u in units}
+                for u in inserted:
+                    if u.get('plan') != name:
+                        continue
+                    key = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if key in by_key:
+                        if dup_part:
+                            _apply_duplicate_update(by_key[key], u, dup_part, source, stmt, cols)
+                            new_key = (int(by_key[key]['leg']), int(by_key[key]['seq']), int(by_key[key]['idx']))
+                            if new_key != key:
+                                if new_key in by_key:   # the primary key: the server rejects the INSERT too
+                                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                                by_key[new_key] = by_key.pop(key)
+                        elif not ignore:
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                    else:
+                        units.append(dict(u))
+                        by_key[key] = units[-1]
+            continue
+
+        m_upd = re.match(r"^UPDATE\s+`?(\w+)`?\s+SET\s+", stmt, re.I | re.S)
+        if m_upd and m_upd.group(1) in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+            tbl = m_upd.group(1)
+            parts = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")   # a quoted SET value may hold the word WHERE
+            if len(parts) < 2:
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            set_part, where_part = parts[0], " WHERE ".join(parts[1:])
+            plan_val = leg = leg_in = seq = kind = None
+            abs_guards = []
+            for clause in _split_outside(where_part, r"\s+AND\s+"):
+                if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
+                    plan_val = mc.group(1)
+                elif (mc := re.fullmatch(r"`?leg`?\s*=\s*(\d+)", clause, re.I)):
+                    leg = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?leg`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
+                elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
+                    seq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
+                    kind = mc.group(1)
+                elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
+                    abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val is None or seq is None or (leg is None and leg_in is None):
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
+            assigns = []
+            for item in _split_outside(set_part, r"\s*,\s*"):
+                mc = re.match(r"^`?(\w+)`?\s*=\s*(.+)$", item, re.S)
+                if not mc:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                col, rhs = _canonical_col(mc.group(1), cols, source, stmt), mc.group(2).strip()
+                lit = _parse_sql_literal(rhs)
+                if lit is not None:
+                    assigns.append((col, 'set', lit))
+                elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), cols, source, stmt) == col:
+                    assigns.append((col, 'bitor', int(mb.group(2))))
+                else:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if any(col == 'plan' for col, _op, _val in assigns):
+                # a row leaving its plan: the destination plan's replay never sees it, so the overlay refuses both (TBF #1098)
+                raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            if plan_val != name:
+                continue
+
+            def _apply_to(row):
+                if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
+                    return False
+                for col, op, val in assigns:
+                    if op == 'bitor':
+                        row[col] = int(row[col]) | val
+                    else:
+                        row[col] = val
+                return True
+
+            leg_match = lambda rl: (leg is None or rl == leg) and (leg_in is None or rl in leg_in)
+            if tbl == 'ai_dungeon_step':
+                for key in [k for k in list(rows) if k[1] == seq and leg_match(k[0])]:
+                    row = rows[key]
+                    if kind is not None and row['kind'] != kind:
+                        continue
+                    if not _apply_to(row):
+                        continue
+                    dest = (int(row['leg']), int(row['seq']))
+                    if dest != key:
+                        if dest in rows:   # the primary key: the server rejects the UPDATE too
+                            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+                        rows.pop(key)
+                        rows[dest] = row
+            else:
+                for u in list(units):
+                    if int(u['seq']) != seq or not leg_match(int(u['leg'])):
+                        continue
+                    before = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if not _apply_to(u):
+                        continue
+                    after = (int(u['leg']), int(u['seq']), int(u['idx']))
+                    if after != before and any(
+                            v is not u and (int(v['leg']), int(v['seq']), int(v['idx'])) == after for v in units):
+                        raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+            continue
+
+        if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
+            raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
     return rows, units
+
+
+def _statement_plan(stmt):
+    """The plan a DELETE or UPDATE of a step table writes, or None when its plan predicate cannot be read (quoted or bare)."""
+    m_upd = re.match(r"^UPDATE\s+`?\w+`?\s+SET\s+", stmt, re.I | re.S)
+    if m_upd:
+        parts = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")   # a quoted SET value may hold the word WHERE
+        if len(parts) < 2:
+            return None
+        where = " WHERE ".join(parts[1:])
+    else:
+        m_del = re.match(r"^DELETE\s+FROM\s+`?\w+`?\s+WHERE\s+", stmt, re.I | re.S)
+        if not m_del:
+            return None
+        where = stmt[m_del.end():]
+    for clause in _split_outside(where, r"\s+AND\s+"):
+        mc = re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)
+        if mc:
+            return mc.group(1)
+    return None
+
+
+def _statement_sets_plan(stmt):
+    """True when an UPDATE of a step table assigns the `plan` column: a cross-plan transfer the overlay refuses (TBF #1098)."""
+    m_upd = re.match(r"^UPDATE\s+`?\w+`?\s+SET\s+", stmt, re.I | re.S)
+    if not m_upd:
+        return False
+    set_part = _split_outside(stmt[m_upd.end():], r"\s+WHERE\s+")[0]   # a quoted SET value may hold the word WHERE
+    return any(re.match(r"^`?plan`?\s*=", item, re.I) for item in _split_outside(set_part, r"\s*,\s*"))
+
+
+def _writes_plan_steps(text, name):
+    """True when `text` has an INSERT, DELETE or UPDATE of the step tables for plan `name`.
+
+    The plan predicate counts quoted and bare (`` WHERE `plan` = 'x' `` and `WHERE plan = 'x'`). A DELETE or UPDATE whose plan
+    predicate cannot be read counts as this plan's: `apply_migration` then raises instead of the overlay skipping a valid
+    migration (TBF #1098). A statement naming another plan is not ours and stays out, so its shapes still cannot fail this plan --
+    except a cross-plan move (an UPDATE that assigns `plan`): it changes both plans, and apply_migration refuses it rather than
+    passing the destination plan without the row. Any other statement writing a step table (REPLACE INTO, a shape the parser does
+    not model) counts as this plan's too, so apply_migration raises instead of the overlay passing stale rows."""
+    for stmt in _split_sql_statements(text):
+        if not re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
+            continue
+        if re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if not re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\s*\([^)]*\)\s*VALUES\b",
+                            stmt, re.I | re.S):
+                return True   # INSERT ... SELECT or another form the parser cannot read: apply_migration raises
+            if f"'{name}'" in stmt:
+                return True
+        elif re.match(r"^(?:DELETE\s+FROM|UPDATE)\s+`?(?:ai_dungeon_step|ai_dungeon_step_unit)`?\b", stmt, re.I):
+            if _statement_plan(stmt) in (None, name) or _statement_sets_plan(stmt):
+                return True
+        elif re.match(r"^(?:START\s+TRANSACTION|BEGIN|COMMIT|ROLLBACK|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+TABLE|SET)\b", stmt, re.I):
+            continue   # schema and session statements: apply_migration skips them too
+        else:
+            return True
+    return False
+
+
+def final_plan(name, skip=()):
+    """(steps {(leg, seq): row}, units [row]) of `name` after its newest plan file and every later migration naming it.
+
+    `skip` (a name, a path, or a fragment of a name) leaves migrations out: the plan as it was before them."""
+    base_path, _mp = shipped()[name]
+    with open(base_path, encoding='utf-8') as f:
+        base_text = f.read()
+    # the whole base file in statement order: a base that inserts its rows and then updates them loads the updated ones
+    rows, units = apply_migration({}, [], base_text, name, source=os.path.basename(base_path))
+    skip_set = {skip} if isinstance(skip, str) else set(skip)
+    base_name = os.path.basename(base_path)
+    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*.sql'))):
+        bname = os.path.basename(path)
+        if bname <= base_name or any(s == path or s in bname for s in skip_set):
+            continue
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        if not _writes_plan_steps(text, name):
+            continue
+        rows, units = apply_migration(rows, units, text, name, source=bname)
+    return rows, units
+
+
+def zf_apply_fix(rows, units, text):
+    """The zulfarrak step and unit rows after the fix migration: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, units, text, 'zulfarrak')
 
 
 def zf_xyz(row):
@@ -2670,7 +3174,10 @@ def test_zulfarrak_stairs_event():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_EVENT_HOLDS):
         problems.append(f'the event migration writes rows {sorted(touched)}, not {sorted(ZF_EVENT_HOLDS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the event migration is not idempotent')
     probe = []
     for line in open(ZF_MESH_POINTS, encoding='utf-8'):
@@ -3095,39 +3602,18 @@ ZF_STAIRS_ROWS = {(12, 11): 'move', (12, 17): 'hold', (13, 0): 'hold'}   # the o
 
 
 def zf_apply_updates(rows, text):
-    """The rows after a migration's `UPDATE ai_dungeon_step SET `col` = number, ... WHERE plan, leg, seq, kind` statements."""
-    rows = {k: dict(v) for k, v in rows.items()}
-    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET (.*?)\s+WHERE `plan` = 'zulfarrak' AND `leg` = (\d+) AND "
-                         r"`seq` = (\d+) AND `kind` = '(\w+)';", text, re.S):
-        row = rows.get((int(m.group(2)), int(m.group(3))))
-        if row is None:
-            continue
-        assert row['kind'] == m.group(4), f'update of leg {m.group(2)} seq {m.group(3)} names kind {m.group(4)}'
-        for col, val in re.findall(r"`(\w+)` = ([-\d.]+)", m.group(1)):
-            row[col] = val
-    return rows
+    """The rows after a migration's UPDATE statements: thin wrapper over `apply_migration`."""
+    return apply_migration(rows, (), text, 'zulfarrak')[0]
 
 
 def zf_final_rows(skip=()):
-    """(the plan file's rows, the rows after EVERY zulfarrak migration on the tree, in filename order): the plan file, then each
-    other `*zulfarrak*.sql` file's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a
-    later one adds, e.g. a leg 8 change). An UPDATE of a row the applied plan does not have is skipped."""
-    base = None
-    later = []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            base = ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
-                    [u for u in table['ai_dungeon_step_unit'][1]])
-            later = []
-        elif not any(s in os.path.basename(path) for s in skip):
-            later.append(path)
-    rows, units = base
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return base[0], rows
+    """(the plan file's rows, the rows after every zulfarrak migration on the tree, in filename order): the plan file, then each
+    later migration's DELETEs, INSERTs and UPDATEs (the leg 9 fix, the trigger, the stairs fix, and whatever a later one adds, e.g. a
+    leg 8 change); `skip` leaves migrations out (a file name, a path, or a fragment of the name)."""
+    base_path, _mp = shipped()['zulfarrak']
+    base = {(int(s['leg']), int(s['seq'])): dict(s) for s in read_plan(base_path)['ai_dungeon_step'][1]}
+    rows, _ = final_plan('zulfarrak', skip=skip)
+    return base, rows
 
 
 def test_zulfarrak_stairs_fix():
@@ -3149,7 +3635,10 @@ def test_zulfarrak_stairs_fix():
     touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
     if touched != set(ZF_STAIRS_ROWS):
         problems.append(f'the stairs migration writes rows {sorted(touched)}, not {sorted(ZF_STAIRS_ROWS)}')
-    if zf_apply_updates(rows, text) != rows:
+    once = zf_apply_updates(rows, text)
+    if zf_apply_updates(once, text) != once or any(
+            {c: v for c, v in once[k].items() if c != 'comment'} != {c: v for c, v in rows[k].items() if c != 'comment'}
+            for k in rows):
         problems.append('the stairs migration is not idempotent')
     # (1) the stairs move: moved up the ramp, still between its neighbours, listed on the mesh.
     old, new = zf_xyz(before[(12, 11)]), zf_xyz(rows[(12, 11)])
@@ -4206,21 +4695,8 @@ def zf_final_plan(skip=None):
     """(steps {(leg, seq): row}, units [row]) of zulfarrak after the plan file and every later zulfarrak migration in filename
     order (like zf_final_rows, with the unit rows too); `skip` leaves one migration, or a tuple of them, out: the plan as it was
     before them."""
-    skips = {skip} if isinstance(skip, str) else set(skip or ())
-    rows, units, later = None, None, []
-    for path in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*zulfarrak*.sql'))):
-        if path.endswith('_tortoisebots_plan_zulfarrak.sql'):
-            table = read_plan(path)
-            rows = {(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]}
-            units = list(table['ai_dungeon_step_unit'][1])
-            later = []
-        elif path not in skips:
-            later.append(path)
-    for path in later:
-        text = open(path, encoding='utf-8').read()
-        rows, units = zf_apply_fix(rows, units, text)
-        rows = zf_apply_updates(rows, text)
-    return rows, units
+    skips = (skip,) if isinstance(skip, str) else tuple(skip or ())
+    return final_plan('zulfarrak', skip=skips)
 
 
 def zf_wait_guard_problems(rows, units, wait_key, accounted=()):
@@ -4341,6 +4817,292 @@ def test_zulfarrak_stairs_wait_guards_owned_1054():
     problems += [f'clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
     errs, _warns = PC.clearance(late_rows, cut, 209, scope=PC.scope_rows(14))
     problems += [f'late-start clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
+    return problems
+
+
+# TBF #1094 (round 2): the gnomeregan leg 3 pull group 13. Two level-32 live runs died at the ramp foot: gnome-1083 on the walk
+# (step 167) and gnome-1099b on round 1's stand pull of the lower-ramp packs (step 168: the tank ended 68.4 yd away in pull group
+# 13's area and the healer died 6 times to pull group 14's 6234 20031984). The map data: the ramp the plan walks (the Arcane
+# Nullifier 800334960's lane) runs 12.6-13.3 yd ABOVE the lane of 800301430, and the two floors meet only far EAST at -663 714
+# -327, past pull group 14, so a pull or chase from the upper ramp to a lower-floor unit paths ~250 yd east along the balcony and
+# back (the 1099b tank path). Cross-floor mobs 18.0-20.8 yd away across a 10-13 yd drop did not join in either run; the 1083
+# killers were Agents on the SAME floor, 18.5-21.4 yd from the old stand (-748 697 -317.5), whose pull group 13 row also owns a
+# lower-floor 6232 (20033472, 13.2 yd below it: the long path).
+# The round-2 rows: one walk to a stand 25 yd short of pull group 13, then its three balcony 6212 only; pull group 14 is unchanged.
+GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gnomeregan_ramp_packs.sql')
+GN_PINS = os.path.join(ROOT, 'data', 'plans', 'gnomeregan-clearance-pins.tsv')
+GN_SAME_FLOOR_REACH_YD = 22.0   # a pack wakes at ~20 yd and these Agents have a level over a level-32 party (gnome-1083: 18.5)
+GN_CROSS_FLOOR_REACH_YD = 17.5  # gnome-1083 and gnome-1099b: 18.0-20.8 yd across a 10-13 yd drop never joined
+GN_FLOOR_GAP_YD = 8.0           # plan_clearance's storey height
+GN_OWN_YD = 0.6                 # a unit row owns the spawn it stands on this close (the plan check's one-to-one match)
+GN_LANE = 800334960             # the lane of the walk's own ramp, the Arcane Nullifier's waypoint path
+GN_STAND_FLAG = 8192            # the existing stand pull flag (no new bit is used)
+GN_FLOOR_FROM_SEQ = 45          # the round's own rows: seq 44's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
+
+
+def gn_apply_fix(rows, units, text):
+    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs and its
+    INSERTs, applied like the db does. A model of the generic final_plan overlay (TBF #1098) until that lands."""
+    rows = {k: dict(v) for k, v in rows.items()}
+    units = [dict(u) for u in units]
+    for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'gnomeregan' "
+                         r"AND `leg` = (\d+) AND `seq` >= (\d+);", text):
+        leg, seq = int(m.group(2)), int(m.group(3))
+        if m.group(1) == 'ai_dungeon_step':
+            rows = {k: v for k, v in rows.items() if not (k[0] == leg and k[1] >= seq)}
+        else:
+            units = [u for u in units if not (int(u['leg']) == leg and int(u['seq']) >= seq)]
+    table = P.parse_sql(text)
+    for s in table.get('ai_dungeon_step', (None, []))[1]:
+        rows[(int(s['leg']), int(s['seq']))] = dict(s)
+    units += [dict(u) for u in table.get('ai_dungeon_step_unit', (None, []))[1]]
+    return rows, units
+
+
+def gn_base_plan():
+    """(steps, units) of the shipped gnomeregan plan file (no later gnomeregan migration exists on dev)."""
+    path = shipped()['gnomeregan'][0]
+    table = read_plan(path)
+    return ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
+            list(table['ai_dungeon_step_unit'][1]))
+
+
+def gn_owners(rows, units, spawns):
+    """{guid: (leg, seq)}: in plan order the first pull or boss row with a unit row of the spawn's entry standing on it."""
+    by_row = {}
+    for u in units:
+        by_row.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+    owners = {}
+    for q in sorted(rows):
+        if rows[q]['kind'] not in ('pull', 'boss'):
+            continue
+        for u in by_row.get(q, []):
+            for s in spawns:
+                if s['guid'] in owners or s['entry'] != int(u['entry']):
+                    continue
+                if math.dist((float(u['x']), float(u['y']), float(u['z'])), (s['x'], s['y'], s['z'])) <= GN_OWN_YD:
+                    owners[s['guid']] = q
+    return owners
+
+
+def gn_seg_near(p, a, b):
+    """(the exact 3D distance, the closest point) from point `p` to the segment `a`-`b`."""
+    ab = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    den = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]
+    t = 0.0 if den == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / den))
+    near = (a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2])
+    return math.dist(p, near), near
+
+
+def gn_group_rows(rows):
+    """((3, 44), (3, 46)): the plan's `pull group 12;` and `pull group 13;` rows, (None, None) when either is not single."""
+    order = sorted(rows)
+    firsts = [q for q in order if rows[q]['comment'].startswith('pull group 12;')]
+    lasts = [q for q in order if rows[q]['comment'].startswith('pull group 13;')]
+    if len(firsts) != 1 or len(lasts) != 1:
+        return None, None
+    return firsts[0], lasts[0]
+
+
+def gn_walk_poly(rows, q, prev):
+    """The party's way to a leg 3 walk row `q`: the previous move row's point, the GN_LANE nodes 6-10 whose y lies strictly
+    between the two rows' y (ordered along the walk: the lane is the walkable line), then the row's point."""
+    r, was = rows[q], rows[prev]
+    start = (float(was['x']), float(was['y']), float(was['z']))
+    end = (float(r['x']), float(r['y']), float(r['z']))
+    _spawns, paths = P.read_spawns(90)
+    nodes = [n for n in paths.get(GN_LANE, ())[5:10] if min(start[1], end[1]) < n[1] < max(start[1], end[1])]
+    nodes.sort(key=lambda n: n[1], reverse=end[1] < start[1])
+    return [start] + nodes + [end]
+
+
+def gn_reach_limit(what, gap):
+    """The distance a walk or a stand must keep from a living spawn: the same-floor reach within a storey (GN_FLOOR_GAP_YD), the
+    cross-floor reach across it, and the same-floor reach for a stand on any floor."""
+    if what == 'stand':
+        return GN_SAME_FLOOR_REACH_YD
+    return GN_SAME_FLOOR_REACH_YD if gap <= GN_FLOOR_GAP_YD else GN_CROSS_FLOOR_REACH_YD
+
+
+def gn_walk_reach(rows, units):
+    """[(row, 'walk'|'stand', guid, entry, d_yd, gap_yd)] for every living spawn at every leg 3 `move` row between the plan's
+    `pull group 12;` and `pull group 13;` rows. 'walk' is the exact 3D point-to-polyline distance (gn_walk_poly) with the height
+    gap at the closest point; 'stand' is the 3D distance from the last walk row's point (the walk's end) and its spawn's height
+    gap. A spawn is dead from the first pull or boss row that owns it on; the row after the walk is judged with the rest."""
+    first, last = gn_group_rows(rows)
+    if first is None:
+        return []
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(rows, units, spawns)
+    order = sorted(rows)
+    walks = [q for q in order if first < q < last and rows[q]['kind'] == 'move']
+    found = []
+    for q in walks:
+        prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
+        if not prev:
+            continue
+        poly = gn_walk_poly(rows, q, prev[-1])
+        for s in spawns:
+            o = owners.get(s['guid'])
+            if o is not None and o <= q:
+                continue
+            p = (s['x'], s['y'], s['z'])
+            d, near = min((gn_seg_near(p, a, b) for a, b in zip(poly, poly[1:])), key=lambda x: x[0])
+            found.append((q, 'walk', s['guid'], s['entry'], d, abs(near[2] - s['z'])))
+    if walks:
+        q = walks[-1]
+        end = (float(rows[q]['x']), float(rows[q]['y']), float(rows[q]['z']))
+        for s in spawns:
+            o = owners.get(s['guid'])
+            if o is not None and o <= q:
+                continue
+            found.append((q, 'stand', s['guid'], s['entry'], math.dist(end, (s['x'], s['y'], s['z'])),
+                          abs(end[2] - s['z'])))
+    return found
+
+
+def gn_ramp_problems(rows, units):
+    """One problem per gn_walk_reach finding that breaks a reach: a walk inside the same-floor (22 yd) or the cross-floor
+    (17.5 yd) reach, and the stand inside 22 yd of any living spawn on any floor."""
+    if gn_group_rows(rows) == (None, None):
+        return ['the plan has no single `pull group 12;` and `pull group 13;` row']
+    problems = []
+    for q, what, guid, entry, d, gap in gn_walk_reach(rows, units):
+        want = gn_reach_limit(what, gap)
+        if d < want:
+            problems.append(f'leg {q[0]} seq {q[1]} {what}: living {entry} {guid} at {d:.1f} yd, {gap:.1f} yd off its floor '
+                            f'(want {want:g} or more)')
+    return problems
+
+
+def gn_floor_findings(rows, units):
+    """[(row, move row, idx, entry, guid, gap_yd)]: every unit row of a leg 3 stand pull (flag GN_STAND_FLAG) from
+    GN_FLOOR_FROM_SEQ on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. A unit on another
+    storey is a mob pulled up or down a floor: the shipped row's 6232 20033472 stands 13.2 yd below its stand and could only be
+    reached ~250 yd round the balcony."""
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    order = sorted(rows)
+    found = []
+    for q in order:
+        r = rows[q]
+        if q[0] != 3 or q[1] < GN_FLOOR_FROM_SEQ or r['kind'] != 'pull' or int(r['flags']) != GN_STAND_FLAG:
+            continue
+        prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
+        if not prev:
+            continue
+        pz = float(rows[prev[-1]]['z'])
+        for u in units:
+            if (int(u['leg']), int(u['seq'])) != q or abs(float(u['z']) - pz) <= GN_FLOOR_GAP_YD:
+                continue
+            at = (float(u['x']), float(u['y']), float(u['z']))
+            guid = next((s['guid'] for s in spawns if s['entry'] == int(u['entry'])
+                         and math.dist((s['x'], s['y'], s['z']), at) <= GN_OWN_YD), None)
+            found.append((q, prev[-1], int(u['idx']), int(u['entry']), guid, abs(float(u['z']) - pz)))
+    return found
+
+
+def gn_floor_problems(rows, units):
+    """The gn_floor_findings as problem lines."""
+    return [f'leg {q[0]} seq {q[1]} unit {idx} ({entry} {guid}): {gap:.1f} yd from its move row {prev[1]} '
+            f'(want {GN_FLOOR_GAP_YD:g} or less)' for q, prev, idx, entry, guid, gap in gn_floor_findings(rows, units)]
+
+
+def test_gnomeregan_ramp_walk_clear_1094():
+    """TBF #1094 (round 2): the leg 3 rows walk to a stand 25 yd short of pull group 13 and pull its three balcony 6212 only, so no
+    living spawn is inside the same-floor reach (22 yd) or the cross-floor reach (17.5 yd) of the walk, and none is within 22 yd 3D
+    of the stand. Before the migration the rules find the three same-floor Agents around the old 18.5 yd stand and the lower-floor
+    6232 of the shipped pull group 13 row; after it the nearest living spawn is still the lower ramp's 20033498 across a storey. The
+    migration is idempotent, writes leg 3 from seq 45 only, leaves 48 rows (176 steps), owns exactly the three Agents, and
+    plan_clearance finds no error naming seq 45, 46 or 47 once the plan's pins file holds the stand's random mover 20033498."""
+    rows, units = gn_base_plan()
+    problems = []
+    if gn_group_rows(rows) != ((3, 44), (3, 46)):
+        problems.append(f'the shipped leg 3 pull group 12/13 rows are {gn_group_rows(rows)}, not (3, 44) and (3, 46)')
+    # the rules bite on the plan as shipped: the three Agents 18.5-21.4 yd from the old stand, same floor, and the lower-floor
+    # 6232 13.2 yd below the shipped pull group 13 row's stand
+    want_before = {(3, 45, 'walk', 20031985, 18.5), (3, 45, 'walk', 20030336, 20.8), (3, 45, 'walk', 20030131, 21.4),
+                   (3, 45, 'stand', 20031985, 18.5), (3, 45, 'stand', 20030336, 20.8), (3, 45, 'stand', 20030131, 21.4)}
+    got_before = {(q[0], q[1], what, guid, round(d, 1)) for q, what, guid, entry, d, gap in gn_walk_reach(rows, units)
+                  if d < gn_reach_limit(what, gap)}
+    before = gn_ramp_problems(rows, units)
+    if len(before) != len(want_before) or got_before != want_before:
+        problems.append(f'the walk/stand rules do not find the three same-floor Agents at the old 18.5 yd stand: {before}')
+    floor_before = [(q[1], guid, round(gap, 1)) for q, prev, idx, entry, guid, gap in gn_floor_findings(rows, units)]
+    if floor_before != [(46, 20033472, 13.2)]:
+        problems.append(f'the floor rule does not find the lower-floor 6232 of the shipped pull group 13 row: {floor_before}')
+    if not os.path.exists(GN_FIX):
+        return problems + [f'{os.path.basename(GN_FIX)} is missing']
+    text = open(GN_FIX, encoding='utf-8').read()
+    after_rows, after_units = gn_apply_fix(rows, units, text)
+    problems += gn_ramp_problems(after_rows, after_units)
+    problems += gn_floor_problems(after_rows, after_units)
+    # the fixed rows are narrow, not empty: the nearest living spawn on the walk is still the lower ramp's 20033498, 17.97 yd away
+    # across a 10.8 yd drop, and the stand's nearest is the lower-floor 6234 20031988 at 24.3 yd
+    reach = gn_walk_reach(after_rows, after_units)
+    near_walk = min((f for f in reach if f[1] == 'walk'), key=lambda f: f[4], default=None)
+    near_stand = min((f for f in reach if f[1] == 'stand'), key=lambda f: f[4], default=None)
+    if near_walk is None or near_walk[2] != 20033498 or abs(near_walk[4] - 17.97) > 0.05 or abs(near_walk[5] - 10.8) > 0.05:
+        problems.append(f'the fixed walk is not 17.97 yd (gap 10.8) from the lower ramp\'s 20033498: {near_walk}')
+    if near_stand is None or near_stand[2] != 20031988 or abs(near_stand[4] - 24.3) > 0.05:
+        problems.append(f'the fixed stand is not 24.3 yd from the lower-floor 20031988: {near_stand}')
+    # the migration: idempotent, leg 3 from seq 45 only, the shipped row counts, pull group 14 untouched
+    again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
+    if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('gnomeregan', (\d+),", text, re.M))
+    if legs != {'3'}:
+        problems.append(f'the migration writes legs {sorted(legs)}, not leg 3 only')
+    if not re.search(r"DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 45;.*?"
+                     r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 45;.*?"
+                     r"INSERT INTO `ai_dungeon_step`", text, re.S):
+        problems.append('the migration does not delete leg 3 rows from seq 45 (children first) before inserting them')
+    table = P.parse_sql(text)
+    for t in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+        bad = [r for r in table.get(t, (None, []))[1] if int(r['leg']) != 3 or int(r['seq']) < 45]
+        if bad:
+            problems.append(f'the migration inserts {len(bad)} {t} rows outside leg 3 seq 45 and up')
+    if len([k for k in after_rows if k[0] == 3]) != 48:
+        problems.append(f'leg 3 has {len([k for k in after_rows if k[0] == 3])} rows, not 48')
+    if len(after_rows) != 176:
+        problems.append(f'the plan has {len(after_rows)} rows, not 176')
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(after_rows, after_units, spawns)
+    own13 = {g for g, o in owners.items() if o == (3, 46)}
+    if own13 != {20031985, 20030131, 20030336}:
+        problems.append(f'leg 3 seq 46 owns {sorted(own13)}, not its three balcony 6212')
+    row = after_rows.get((3, 46))
+    if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG or row['entries'] != '6212':
+        problems.append(f'leg 3 seq 46 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
+    if after_rows.get((3, 45), {}).get('kind') != 'move':
+        problems.append('leg 3 seq 45 is not the walk/stand row before the pull')
+    if after_rows.get((3, 47)) != rows.get((3, 47)):
+        problems.append('leg 3 seq 47 is not the shipped pull group 14 row')
+    was_u = sorted((u for u in units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
+    now_u = sorted((u for u in after_units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
+    if was_u != now_u:
+        problems.append('leg 3 seq 47 does not keep its unit rows')
+    # plan_clearance on the changed rows: no error naming seq 45, 46 or 47. The one finding left is the stand 24.7 yd from the
+    # random mover 20033498 on the plan's own storey 7.6 yd below: it never joined at 18.0-20.8 yd in two live runs, and no
+    # point on the lane segment clears both it and 20031985 at 25 yd, so it is pinned in the plan's pins file; a stale pin fails.
+    if not os.path.exists(GN_PINS):
+        problems.append(f'{os.path.basename(GN_PINS)} is missing')
+    else:
+        pins = PC.load_pins(GN_PINS)
+        if set(pins) != {(3, 45, 'pack', 20033498)}:
+            problems.append(f'the pins file holds {sorted(pins)}, not the one pack pin of leg 3 seq 45')
+        unwaived, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
+        if not any(re.search(r'\bseq 45 stand\b', e) and '20033498' in e for e in unwaived):
+            problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
+        errors, warnings_out = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
+        for e in errors:
+            if re.search(r'\bseq (45|46|47)\b', e):
+                problems.append('plan_clearance: ' + e)
+        # printed, not enforced (the helper's contract): the walk and stand lie on lane 800334960, the ramp the plan has always
+        # walked (the shipped plan warns 0.0-0.1 yd on it), and the party must walk that floor
+        PC.print_warnings(warnings_out)
     return problems
 
 
@@ -4605,6 +5367,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns()
     print('zulfarrak stairs base wait guards:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_gnomeregan_ramp_walk_clear_1094()
+    print('gnomeregan ramp walk clear:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
