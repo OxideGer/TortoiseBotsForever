@@ -4,7 +4,7 @@
 --   * group 10 (4442, 4519, 4516 x2) keeps its row (centre and radius as before: a wider one took Roogug's escort 20087334 into the pull);
 --     the 4516 20087336 12.7 yd from its east unit and the 4442 patroller 20087345 of lane 800873450 join its fight and are pinned;
 --   * groups 20, 21, 22 (4532, 4518 x2, 4532) are one fight (13-18 yd between them);
---   * group 23 (4440) takes the 4525 20087384 13.7 yd from it inside its radius (its unit row stays leg 3 pull group 8: a spawn has one row; pinned);
+--   * group 23 (4440) keeps its row; the 4525 20087384 13.7 yd from it joins its fight and is pinned (its unit row stays leg 3 pull group 8);
 --   * groups 25, 26, 27 (4523 x2, 4442) are one fight; groups 28 and 29 (4442 x2) are one fight (the 4515 patroller 20087379 of lane
 --     800873790 walks 9.8 yd from them: pinned, never a required unit: a pull would wait for it when it is out on its lane).
 --   Rows 28, 33 (the approach point), group 24 (4623) and group 30 (4442, 4515) are unchanged; rows 28-41 become 28-36 and the Roogug boss row (seq 42, its three unit rows) is carried over as seq 37, so leg 0 now
@@ -22,7 +22,7 @@ INSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, 
 ('razorfen_kraul', 0, 29, 'pull', 0, 2104.140, 1601.530, 80.710, 24.000, 0, 0, 0, 0, '4442,4519,4516', 'pull group 10, row unchanged (the 4516 12.7 yd from its east unit and the 4442 patroller of lane 800873450 join its fight: pinned)'),
 ('razorfen_kraul', 0, 30, 'pull', 0, 2136.310, 1619.693, 81.730, 12.400, 0, 0, 0, 0, '4532,4518', 'pull groups 20, 21 and 22 as one fight: the 4532 and the 4518 pair stand 13-18 yd from each other, so each pulled alone brought the rest'),
 ('razorfen_kraul', 0, 31, 'move', 0, 2110.000, 1600.000, 82.100, 0.000, 0, 0, 0, 0, '', 'pull group 23 approach'),
-('razorfen_kraul', 0, 32, 'pull', 0, 2186.460, 1602.410, 80.165, 10.000, 0, 0, 0, 0, '4440,4525', 'pull group 23, its radius holds the 4525 13.7 yd from it (a joiner; its unit row stays leg 3 pull group 8, a spawn has one row)'),
+('razorfen_kraul', 0, 32, 'pull', 0, 2183.110, 1596.420, 79.920, 10.000, 0, 0, 0, 0, '4440', 'pull group 23'),
 ('razorfen_kraul', 0, 33, 'pull', 0, 2178.010, 1570.430, 74.940, 13.800, 0, 0, 0, 0, '4623', 'pull group 24'),
 ('razorfen_kraul', 0, 34, 'pull', 0, 2154.443, 1538.073, 72.639, 14.000, 0, 0, 0, 0, '4523,4442', 'pull groups 25, 26 and 27 as one fight: the two 4523 stand 12 yd apart and the 4442 14 yd from the second'),
 ('razorfen_kraul', 0, 35, 'pull', 0, 2175.940, 1524.485, 71.400, 10.000, 0, 0, 0, 0, '4442', 'pull groups 28 and 29 as one fight: the two 4442 stand 12.7 yd apart'),

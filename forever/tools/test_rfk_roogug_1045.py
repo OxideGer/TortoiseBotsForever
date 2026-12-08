@@ -68,9 +68,6 @@ class RoogugJoiners(unittest.TestCase):
         self.assertEqual([k[1] for k, _ in pulls], [29, 30, 32, 33, 34, 35, 36])
         expect = {29: [4442, 4516, 4516, 4519], 30: [4518, 4518, 4532, 4532], 32: [4440], 33: [4623, 4623],
                   34: [4442, 4523, 4523], 35: [4442, 4442], 36: [4442]}
-        # the 4525 20087384 stays leg 3 pull group 8's unit row (a spawn has one), inside group 23's radius
-        r32 = steps[(0, 32)]
-        self.assertLessEqual(math.hypot(2189.81 - float(r32['x']), 1608.4 - float(r32['y'])), float(r32['radius']))
         for (leg, seq), row in pulls:
             got = sorted(int(u['entry']) for u in own[(leg, seq)])
             self.assertEqual(got, expect[seq], (seq, got))
@@ -95,8 +92,8 @@ class RoogugJoiners(unittest.TestCase):
 
     def test_no_spawn_of_a_listed_entry_stands_in_a_pull_that_is_not_its_own(self):
         """A pull takes every creature of its entries inside its radius: after the merge no spawn of those entries that is another
-        row's (Roogug's two escorts, seq 37) may fall inside; the two allowed are group 10's own radius taking the 4442 patroller 20087345 (the plan
-        file's row, unchanged) and the 4525 20087384 a joiner of group 23 (its unit row is leg 3 pull group 8's, a spawn has one)."""
+        row's (Roogug's two escorts, seq 37) may fall inside; the one allowed is group 10's own radius taking the 4442 patroller 20087345 (the plan
+        file's row, unchanged)."""
         import plan_rows_forever as P
         steps, units = merged()
         spawns, _ = P.read_spawns(47)
@@ -114,7 +111,7 @@ class RoogugJoiners(unittest.TestCase):
                 mine = any(u['entry'] == sp['entry'] and math.hypot(sp['x'] - float(u['x']), sp['y'] - float(u['y'])) < 0.6 for u in own[(leg, seq)])
                 if inside and not mine:
                     strays.append((seq, sp['guid'], sp['entry']))
-        self.assertEqual(strays, [(29, 20087345, 4442), (32, 20087384, 4525)])
+        self.assertEqual(strays, [(29, 20087345, 4442)])
 
     def test_the_deletes_stay_inside_the_stretch_they_replace(self):
         """Both DELETEs are bounded to seq 28-42 (the plan file's leg 0 ends at 42): a step or unit row appended after it survives."""
