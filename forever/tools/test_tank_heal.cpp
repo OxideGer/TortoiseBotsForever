@@ -135,6 +135,13 @@ int main()
         CHECK(hy::PickSubstituteTankGuid(party, false) == 60);
     }
 
+    // #1029: a paladin ordered out of the tank role drops its Righteous Fury aura; a tank order or a release keeps it.
+    CHECK(hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleDps));
+    CHECK(hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleHealer));
+    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleTank));
+    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassPaladin, hy::RoleNone));
+    CHECK(!hy::DropsRighteousFuryOnRole(hy::ClassWarrior, hy::RoleDps));
+
     // ---- 2. Multi-healer assignment policy ----
     ai::HealingBands const bands{30.0f, 60.0f, 85.0f, 95.0f};
     // Candidates sorted by HealingPriority: DPS1 (50% low), DPS2 (55% low), Tank (80% medium)

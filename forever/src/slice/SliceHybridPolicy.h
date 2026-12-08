@@ -57,6 +57,14 @@ inline TankOrderStep PlanTankOrder(unsigned classId, bool tankOrder, bool stored
     return TankOrderStep{ true, storedTank, aiTank };
 }
 
+// A paladin ordered out of the tank role drops Righteous Fury (25780): the aura is the tank's threat buff, and the role change rebuilds a
+// retribution (dps) or holy (healer) kit that never casts it again (issue #1029), so one already up must not keep its threat under the new
+// role. A tank order and a release (role none) keep it: the kit may still resolve to protection.
+inline bool DropsRighteousFuryOnRole(unsigned classId, std::uint8_t role)
+{
+    return classId == ClassPaladin && (role == RoleDps || role == RoleHealer);
+}
+
 // A run's lead tank: the warrior tank, the bear druid and the protection paladin. The caller tests the tank role first (the run reads
 // `PlayerbotAI::IsTank` for the warrior and the druid the same way); the tank role picks the class's tanking tree, and the paladin's
 // protection kit taunts with Judgement while Seal of Fury is up (Judgement of Fury). The talents are not read here: a tank role with

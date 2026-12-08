@@ -2281,6 +2281,10 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
                 Roles()[guid] = write.role;
             else
                 Roles().erase(guid);
+            // #1029: a paladin ordered out of the tank role drops the tank's threat aura. The rebuilt kit (retribution or holy) never
+            // casts it again, so one already up would otherwise keep generating threat under the new role.
+            if (TortoiseBots::slice::hybrid::DropsRighteousFuryOnRole(unsigned(bot->GetClass()), write.role))
+                bot->RemoveAurasDueToSpell(25780);
         }
     }
     int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
