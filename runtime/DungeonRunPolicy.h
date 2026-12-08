@@ -19116,7 +19116,8 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // - A body beside the lead bot (or one whose place is unknown, or in another copy of the dungeon) keeps the old way: the
 //   revive and the short walk or corpse run.
 // - The revive bring's gates (a plan boss engaged, the lead bot in combat or off its floor) and a full wipe's return (it owns its
-//   ghosts) hold the rescue: the next quiet tick names it. While the rescue owns a member (FarRescueOwned: it has tries left) the
+//   ghosts) hold the rescue: the next quiet tick names it (a raid run, with its own recovery, is never taken here). While those
+//   gates hold, the party's revive goes out as before. While the rescue owns a member (FarRescueOwned: it has tries left) the
 //   party's `revive party` does not go out (Tick drops it), so a teleport the host refused never falls through to a release that
 //   would revive the body on the spot; once the tries are spent the old revive goes on (a death loop there ends in its pause).
 // Returns true when a rescue was named this tick.
@@ -19130,8 +19131,8 @@ constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a 
 inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
 {
     std::vector<std::string> owned;
-    if (!f.reviveRouteReturn || !f.players.empty() || f.unreadMemberSlots != 0 || r.state != State::Running || !f.leadAlive ||
-        f.deadNames.empty() || r.wipeReturnOwed || r.wipeReturnDue)
+    if (!f.reviveRouteReturn || !f.players.empty() || f.raid.on || f.unreadMemberSlots != 0 || r.state != State::Running ||
+        !f.leadAlive || f.deadNames.empty() || r.wipeReturnOwed || r.wipeReturnDue)
         return owned;
     auto listed = [](const std::vector<std::string>& names, const std::string& name)
     {
@@ -19149,9 +19150,15 @@ inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
         // instance reaches: the body is left alone.
         if (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd)
             continue;
+        // The last try is owned until it has had its spacing to land (kReviveSummonWaitMs): the party's revive never goes out
+        // on the tick that queues it, and the fallback after it is a later tick's.
         auto const tried = r.ghostRescueTries.find(name);
         if (tried != r.ghostRescueTries.end() && tried->second >= kStrandTries)
-            continue; // the raise did not hold: the old way goes on
+        {
+            auto const last = r.ghostRescuedAt.find(name);
+            if (last == r.ghostRescuedAt.end() || r.runMs >= last->second + kReviveSummonWaitMs)
+                continue; // the raise did not hold: the old way goes on
+        }
         owned.push_back(name);
     }
     return owned;
@@ -19181,6 +19188,8 @@ inline bool FarGhostRaise(Run& r, const Facts& f)
     {
         auto const last = r.ghostRescuedAt.find(name);
         if (last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs)
+            continue;
+        if (r.ghostRescueTries[name] >= kStrandTries)
             continue;
         ++r.ghostRescueTries[name];
         r.ghostRescuedAt[name] = r.runMs;
@@ -33055,7 +33064,9 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
         r.note += (r.note.empty() ? "" : "; ") + dropNote;
     // #1045: the party's revive would raise a far body on the spot, in the pack that killed it: while the far-body rescue owns a
     // dead member (a refused teleport is tried again) no `revive party` goes out; it is sent again once the tries are spent.
-    if (order == "revive party")
+    // The rescue's own gates (a lead bot off its floor, in combat, a plan boss engaged) hold it, and the old revive then goes out
+    // rather than a regroup that waits for a teleport that cannot come.
+    if (order == "revive party" && !f.leadOffFloor && !f.leadInCombat && !EngagedPlanBoss(r, f))
     {
         std::vector<std::string> const owned = FarRescueOwned(r, f);
         if (!owned.empty())

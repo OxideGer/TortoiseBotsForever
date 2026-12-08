@@ -29,6 +29,7 @@ class FarGhostWiring(unittest.TestCase):
         # who the rescue owns: far non-sentinel dead bodies of a bot-only party (an unread member slot defers), tries left
         owned = policy[policy.index("inline std::vector<std::string> FarRescueOwned("):start]
         self.assertIn("f.unreadMemberSlots != 0", owned)
+        self.assertIn("f.raid.on", owned)
         self.assertIn("corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd", owned)
         self.assertIn("tried->second >= kStrandTries", owned)
         # the party's revive stays off an owned member (a refused teleport must never fall through to a release)

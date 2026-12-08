@@ -12443,10 +12443,41 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
                 if (firstRevive < 0)
                     firstRevive = i;
                 CHECK(r.ghostRescueTries["Cy"] >= kStrandTries);
+                CHECK(r.ghostRescues.empty()); // never on the tick that queues a try
             }
         }
         CHECK(r.ghostRescueTries["Cy"] == kStrandTries);
-        CHECK(firstRevive != 0);
+        CHECK(firstRevive > 0); // the fallback is sent, and on a later tick than the last try
+    }
+    // A lead bot off its floor holds the rescue and the old revive goes out (no regroup waits for a teleport that cannot come).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.leadOffFloor = true;
+        int revive = -1;
+        for (int i = 0; i < 40 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+            if (revive < 0 && order == "revive party")
+                revive = i;
+        }
+        CHECK(revive >= 0);
+    }
+    // A raid run keeps its own recovery: nothing is raised by teleport.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.raid.on = true;
+        for (int i = 0; i < 10; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
     }
     // A member slot the run could not read may be a real player: no teleport is taken on a guess.
     {
