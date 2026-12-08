@@ -187,9 +187,14 @@ Unit* GrindTargetValue::FindOrderPrey()
             continue;
         // Same free-bot rule as any other pull: a kill that moves a standing
         // or a service NPC stays refused. A neutral creature is allowed.
-        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
-            !TortoiseBots::world::FreeBotMayStartFight(FreeGrindFactsOf(unit, bot)))
-            continue;
+        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
+        {
+            auto facts = FreeGrindFactsOf(unit, bot);
+            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+                facts.deniedPrey = false;
+            if (!TortoiseBots::world::FreeBotMayStartFight(facts))
+                continue;
+        }
 
         float const dist = sServerFacade.GetDistance2d(bot, unit);
         if (best && dist >= bestDist)
@@ -419,7 +424,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         // random bot, whose pick stays as it was (the compat pair answers false there).
         if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
         {
-            auto const facts = FreeGrindFactsOf(unit, bot);
+            auto facts = FreeGrindFactsOf(unit, bot);
+            // The quest exception above holds here too: a kill an active quest needs is fair prey for a free bot.
+            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+                facts.deniedPrey = false;
             if (!TortoiseBots::world::FreeBotMayStartFight(facts))
             {
                 logGrind(unit, "ignored (free bot: " + FreeGrindRefusalReason(facts) + ").");
