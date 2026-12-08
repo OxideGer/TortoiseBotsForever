@@ -24551,10 +24551,11 @@ static void TestDirectLosWalksBackOnce()
     Run r = Start(&plan, 2);
     OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
     CHECK(r.state == State::Running);
-    CHECK(r.walkBack && r.walkBackIdx == 1);
-    CHECK(r.directLosRetryStep == 2);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.directLosWalk);
+    CHECK(r.directLosWalkStep == 2 && r.directLosWalkPoint == 1);
+    CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1)); // armed only once the lead bot stands there
     CHECK(r.note.find("the point of step 2") != std::string::npos);
-    // A resume of the same step keeps the latch: the same refusal pauses.
+    // A resume of the same step does not give the walk back again: the same refusal pauses.
     r.walkBack = false;
     ResetStep(r);
     OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
@@ -24574,10 +24575,97 @@ static void TestDirectLosWalksBackOnce()
     Run h = Start(&hole, 2);
     OrderRefused(h, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
     CHECK(h.state == State::Paused);
-    // A refusal that is not no-los is the pause as today, with no latch.
+    // A refusal that is not no-los is the pause as today, with no walk back.
     Run n = Start(&plan, 2);
     OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
     CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
+    CHECK(n.directLosWalkStep == static_cast<std::size_t>(-1) && !n.directLosWalk);
+}
+
+// #1143 round 2: the walk back's single retry is armed only when the lead bot is confirmed on the point it walked
+// back to; a launch point whose path is refused (passed, the walk back ends elsewhere) spends no retry but tries the
+// leg's next earlier plain move point once; with no point reached, today's pause. Never a second retry a step.
+static void TestDirectLosRetryOnlyAfterArrival()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+
+    // The launch point walked to: the retry is armed on arrival only, then goes out once; a second no-los pauses.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        f = Party(20);
+        CHECK(Tick(r, f).empty()); // the point of step 2: reached
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(Tick(r, f).empty()); // the walk back's end: the retry armed
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 2);
+    }
+    // The lead bot already stands on the launch point: the walk back arrives at once, one retry.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(20);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f).empty());
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // The launch point's path refused and passed: the leg's next earlier point is walked back to instead, once,
+    // and the retry goes out from there.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(Tick(r, f).empty()); // the end: not on the launch point, the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.note.find("earlier point of step 1") != std::string::npos);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty()); // arrived: the walk back ends and the retry is armed
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack); // no second walk back
+    }
+    // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
+    {
+        DungeonPlan legStart;
+        legStart.steps = {withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&legStart, 1);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 0);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBackIdx == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 1);
+        // A resume of the step does not give the walk back again.
+        ResetStep(r);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack);
+    }
 }
 
 // Codex/Opus on 269503e0: one partial path toward one point does not prove an
@@ -64202,6 +64290,7 @@ int main()
     TestEscapeSegmentCheck();
     TestIslandLeavesDirectStepsAlone();
     TestDirectLosWalksBackOnce();
+    TestDirectLosRetryOnlyAfterArrival();
     TestSingleIslandReadingChangesNothing();
     TestSecondReadingConfirmsTheIsland();
     TestWalkBackNoSpotPassesThePoint();
