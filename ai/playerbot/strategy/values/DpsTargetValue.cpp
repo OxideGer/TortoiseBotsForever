@@ -746,6 +746,7 @@ Unit* DpsTargetValue::Calculate()
         return add;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
+    if (rti && AttackersValue::IgnoresTrainingDummy(rti, bot)) rti = nullptr;   // a marked dummy is no pick without an order
 
     // #846: the tank's fight comes before the mark. With the group tank on a mob that is not the skull (or with the
     // skull on a pull target no tank holds), DPS assists the tank's target instead of the skull - the kill that keeps
@@ -887,7 +888,7 @@ Unit* DpsAoeTargetValue::Calculate()
             return explicitTarget;
 
     Unit* rti = RtiTargetValue::CalculateFocus();
-    if (rti && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
+    if (rti && !AttackersValue::IgnoresTrainingDummy(rti, bot) && !AttackersValue::IsKeepoutSetAside(rti, bot) && !HeldDpsTarget(ai, bot, rti)) return rti;
 
     FindMaxHpTargetStrategy strategy(ai);
     return TargetValue::FindTarget(&strategy);

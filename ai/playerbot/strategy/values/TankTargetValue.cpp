@@ -346,7 +346,7 @@ Unit* TankTargetValue::Calculate()
     // (A tank never holds a creature aura set-aside; a non-tank on "tank
     // assist" does, and its set-aside mark falls through like a dps pick.)
     Unit* rti = RtiTargetValue::CalculateFocus();
-    if (rti && AttackersValue::IsKeepoutSetAside(rti, bot))
+    if (rti && (AttackersValue::IsKeepoutSetAside(rti, bot) || AttackersValue::IgnoresTrainingDummy(rti, bot)))   // a marked dummy is no pick without an order
         rti = nullptr;
     // A ranged_only subject is out of the melee tanks' reach: they take the adds and the boss's threat stays with the
     // ranged until it lands.

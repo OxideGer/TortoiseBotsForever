@@ -78,10 +78,10 @@ SLICE3_KEYS = {
               "release pull hold, return to pull position, wait for attack keep safe distance, tank face away, set facing, "
               "successor white cap noop, threat reset white stop noop, attack my target, attack rti target, follow chat shortcut, "
               "stay chat shortcut, follow target",
-    "trigger": "tank assist, lose aggro, has aggro, party member attacked, protect party member, tank face needed, high threat, "
+    "trigger": "tank assist, lose aggro, has aggro, party member attacked, protect party member, blessing of protection target, tank face needed, high threat, "
                "return to stay position, pull start, pull end, pull hold expired, pull anchor done, return to pull position, "
                "wait for attack safe distance, successor white cap, threat reset white stop",
-    "value": "master position",
+    "value": "master position, blessing of protection target",
 }
 # Slice 4 (package P4, FOREVER-SLICE4-SPEC section 3, listed with creator file:line in forever/docs/SLICE4-P-NOTES.md section 4): death and resurrection. Left out on
 # purpose (each one does less): repop, spirit healer, should spirit healer, find corpse, revive from corpse, corpse near, dead (trigger),

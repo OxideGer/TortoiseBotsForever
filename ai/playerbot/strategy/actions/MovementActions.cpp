@@ -5096,6 +5096,22 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
             outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
             return true;
         }
+        // A listed proximity mine (Gnomeregan's Dark Iron Land Mine, #1080):
+        // every role but a tank in combat steps out of its ring, armed or still
+        // arming (it blows on the first player in range once armed). The ring is
+        // the mine's trigger range plus a margin, centre to centre in 3D.
+        if (ProximityMine const* mine = unit->IsCreature() ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr)
+        {
+            if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
+                    PlayerbotAI::IsTank(bot), bot->IsInCombat()))
+                continue;
+            AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+            if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+                continue;
+            outRadius = circle.radius;
+            outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+            return true;
+        }
         // Selectable spinning bosses (Herod 8989) count; a selectable mob
         // with a permanent burning aura (Fire Shield II 184) does not — its
         // school-damage pulse keeps the invisible-emitter-only rule, or
@@ -5231,6 +5247,22 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
     std::vector<AoeHazardCircle> dynObjHazards;
     CollectDamagingDynObjHazards(ai, bot, dynObjHazards);
     damagingHazards.insert(damagingHazards.end(), dynObjHazards.begin(), dynObjHazards.end());
+    // Every live proximity mine round the bot (#1080): a landing inside a mine's ring is no safer than the one being left (the
+    // Agents drop one every 20-24 s, three or four stand round the tank). A scan of its own: the cached 15 yd trigger list
+    // does not reach the widest landing (20 yd) plus a ring (Codex review of #1083).
+    if (sPlayerbotAIConfig.avoidCreatureAuras)
+    {
+        for (ProximityMine const& mine : kProximityMines)
+        {
+            if (mine.mapId != bot->GetMapId())
+                continue;
+            std::list<Creature*> found;
+            bot->GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine));
+            for (Creature* const unit : found)
+                if (unit && unit->IsInWorld() && sServerFacade.IsAlive(unit) && sServerFacade.IsHostileTo(unit, bot))
+                    damagingHazards.push_back(ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()));
+        }
+    }
     // Candidate point for a heading: `stepYd` from the bot, on the ground.
     auto candidateAt = [&](int i, float stepYd)
     {
@@ -5325,6 +5357,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 // unpulled hostile to avoid: every landing is within its aggro
                 // range. Other unpulled hostiles still count.
                 if (guid == keepoutSource)
+                    continue;
+                // A proximity mine (#1080) wakes nothing: it is the hazard, the ring test above already keeps the landing out of it.
+                if (unit->IsCreature() && FindProximityMine(unit->GetMapId(), unit->GetEntry()))
                     continue;
                 if (sServerFacade.IsDistanceLessThan(sServerFacade.GetDistance2d(unit, out.getX(), out.getY()),
                     sPlayerbotAIConfig.aggroDistance))
