@@ -19882,6 +19882,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.rescueHoldMs = 0;
         if (wipeReturn)
         {
+            // A landed wipe return spends no tries for the next one: the failed tries before it (strandTries) belonged to
+            // this return, and a later wipe at the same step would otherwise run out of teleports (#1044 review).
+            r.strandTries = 0;
             // The party stands on the point the return chose: the run goes on from that step's plan position, and a
             // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
             WipeReturnLanded(r, r.strandIdx, "the full wipe's return: the party landed at the point of step " +

@@ -12183,9 +12183,18 @@ static void TestWipeReturnLandingFoughtOffThePointIsLanded()
     Facts base = armed(off12);
     Facts off = base;
     off.leadX = 90.0f - 12.2f;
+    off12.strandTries = 2; // two failed tries of this return before it landed: a landed wipe return resets them
     settle(off12, off);
+    CHECK(off12.strandTries == 0);
     CHECK(!off12.strandOn && off12.strandStep == off12.step && off12.state != State::Paused && off12.strandTries == 0);
     CHECK(off12.note.find("failed") == std::string::npos);
+    // Landed exactly on the point after two failed tries: the tries are reset too.
+    Run exact = Start(&plan, 3);
+    Facts exactBase = armed(exact);
+    exactBase.leadX = 90.0f;
+    exact.strandTries = 2;
+    settle(exact, exactBase);
+    CHECK(!exact.strandOn && exact.strandStep == exact.step && exact.strandTries == 0);
     // 12.2 yd off straight above the point (another floor): a failed try.
     Run above = Start(&plan, 3);
     Facts aboveBase = armed(above);
