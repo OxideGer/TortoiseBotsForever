@@ -8,6 +8,7 @@
 #include "host/TbLegacyConfig.h"
 #include "Talentspec.h"
 #include "ActionLogPolicy.h"
+#include "CastEventPolicy.h"
 #include "LogFileRotation.h"
 #include "WorldBuffPolicy.h"
 #include "SharedDefines.h"
@@ -1621,6 +1622,10 @@ public:
     // The boss timeline in each fight record (health, victims, watched auras); needs combatMonitor and Observability.
     bool combatTimeline = false;
     bool raidBossDiagnostics = false;
+    // One "Cast" row per bot, spell, rank, target kind and combat state for each window into bot_events.csv: off, the cast
+    // path counts nothing (CastEventPolicy.h). Needs bot_events.csv in AllowedLogFiles.
+    bool castEvents = false;
+    uint32 castEventWindowSeconds = 60;
     std::list<std::string> allowedLogFiles;
     std::list<std::string> debugFilter;
 
@@ -1678,6 +1683,9 @@ public:
     void logEvent(PlayerbotAI* ai, std::string eventName, std::string info1 = "", std::string info2 = "",
         std::string info3 = "", std::string info4 = "", std::string info5 = "");
     void logEvent(PlayerbotAI* ai, std::string eventName, ObjectGuid guid, std::string info2);
+    // Several rows of one event for one bot, written with one lock and one flush (no dashboard mirror: for counted
+    // telemetry rows). Each row is info1..info5.
+    void logEventRows(PlayerbotAI* ai, std::string const& eventName, std::vector<std::array<std::string, 5>> const& rows);
 
     bool CanLogAction(PlayerbotAI* ai, std::string actionName, bool isExecute, std::string lastActionName);
 

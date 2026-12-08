@@ -1406,6 +1406,8 @@ bool PlayerbotAIConfig::Initialize()
     combatMonitor = config.GetBoolDefault("AiPlayerbot.CombatMonitor", false);
     combatTimeline = config.GetBoolDefault("AiPlayerbot.CombatTimeline", false);
     raidBossDiagnostics = config.GetBoolDefault("AiPlayerbot.RaidBossDiagnostics", false);
+    castEvents = config.GetBoolDefault("AiPlayerbot.CastEvents", false);
+    castEventWindowSeconds = ai::castevent::ClampWindowSeconds(config.GetIntDefault("AiPlayerbot.CastEventWindowSeconds", 60));
     LoadListString<std::list<std::string>>(config.GetStringDefault("AiPlayerbot.AllowedLogFiles", "bot_events.csv,deaths.csv"), allowedLogFiles);
     logRetentionDays = uint32(std::max(0, config.GetIntDefault("AiPlayerbot.LogRetentionDays", 3)));
     updateCheck = config.GetBoolDefault("AiPlayerbot.UpdateCheck", true);
@@ -2104,37 +2106,49 @@ void PlayerbotAIConfig::logf(std::string fileName, const char* format, ...)
     fflush(stdout);
 }
 
+namespace
+{
+// time, bot, event, position, race, class, level: the columns every bot_events.csv row starts with.
+std::string EventRowPrefix(PlayerbotAI* ai, std::string const& eventName)
+{
+    Player* bot = ai->GetBot();
+
+    std::ostringstream out;
+    out << sPlayerbotAIConfig.GetTimestampStr() << "+00,";
+    out << bot->GetName() << ",";
+    out << eventName << ",";
+    out << std::fixed << std::setprecision(2);
+    WorldPosition(bot).printWKT(out);
+
+    out << std::to_string(bot->GetRace()) << ",";
+    out << std::to_string(bot->GetClass()) << ",";
+    float subLevel = ai->GetLevelFloat();
+
+    out << subLevel << ",";
+    return out.str();
+}
+
+std::string EventRowTail(std::string const& info1, std::string const& info2, std::string const& info3,
+    std::string const& info4, std::string const& info5)
+{
+    std::ostringstream out;
+    out << "\"" << info1 << "\",";
+    out << "\"" << info2 << "\"";
+    if (!info3.empty() || !info4.empty() || !info5.empty())
+    {
+        out << ",\"" << info3 << "\",";
+        out << "\"" << info4 << "\",";
+        out << "\"" << info5 << "\"";
+    }
+    return out.str();
+}
+}
+
 void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, std::string info1, std::string info2,
     std::string info3, std::string info4, std::string info5)
 {
     if (hasLog("bot_events.csv"))
-    {
-        Player* bot = ai->GetBot();
-
-        std::ostringstream out;
-        out << sPlayerbotAIConfig.GetTimestampStr() << "+00,";
-        out << bot->GetName() << ",";
-        out << eventName << ",";
-        out << std::fixed << std::setprecision(2);
-        WorldPosition(bot).printWKT(out);
-
-        out << std::to_string(bot->GetRace()) << ",";
-        out << std::to_string(bot->GetClass()) << ",";
-        float subLevel = ai->GetLevelFloat();
-
-        out << subLevel << ",";
-
-        out << "\"" << info1 << "\",";
-        out << "\"" << info2 << "\"";
-        if (!info3.empty() || !info4.empty() || !info5.empty())
-        {
-            out << ",\"" << info3 << "\",";
-            out << "\"" << info4 << "\",";
-            out << "\"" << info5 << "\"";
-        }
-
-        log("bot_events.csv", out.str().c_str());
-    }
+        log("bot_events.csv", (EventRowPrefix(ai, eventName) + EventRowTail(info1, info2, info3, info4, info5)).c_str());
 
     // Mirror the dashboard-relevant subset to the observability daemon over
     // UDP. Deliberately outside the hasLog() gate: the activity rollup is a
@@ -2148,6 +2162,23 @@ void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, std::st
             TortoiseBots::RunTraceService::Instance().NoteBotEvent(ai, eventName, info1, info2);
     }
 };
+
+void PlayerbotAIConfig::logEventRows(PlayerbotAI* ai, std::string const& eventName,
+    std::vector<std::array<std::string, 5>> const& rows)
+{
+    if (rows.empty() || !hasLog("bot_events.csv"))
+        return;
+
+    std::string const prefix = EventRowPrefix(ai, eventName);
+    std::string text;
+    for (std::array<std::string, 5> const& row : rows)
+    {
+        if (!text.empty())
+            text += '\n';
+        text += prefix + EventRowTail(row[0], row[1], row[2], row[3], row[4]);
+    }
+    log("bot_events.csv", text.c_str());
+}
 
 void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, ObjectGuid guid, std::string info2)
 {
