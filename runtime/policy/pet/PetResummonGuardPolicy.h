@@ -43,6 +43,10 @@ inline constexpr uint32_t PET_RESUMMON_DEFER_MS = 5000;
 // tick the load starts, so the core's timer is left to fire.
 inline constexpr float PET_RESUMMON_SAFE_HEALTH_PCT = 80.0f;
 
+// The core arms its resummon 4 s after login; the host touches the timer only this long after login (or once it has
+// pushed it), never a pet parked for travel or a mount later on.
+inline constexpr long PET_RESUMMON_LOGIN_WINDOW_S = 60;
+
 struct PetResummonGuardInputs
 {
     bool alive = true;
