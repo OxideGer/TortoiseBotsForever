@@ -178,15 +178,35 @@ class ProximityMineWiringTest(unittest.TestCase):
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
         self.assertIn("damagingHazards.push_back(ProximityMineCircle(", fn)
-        # a mine's escape never cuts across it (the route rule is on both the ordered and the widened landing pick)
-        self.assertGreaterEqual(fn.count("if (hazardIsMine && WalkCrossesAoeCentre("), 1)
-        self.assertGreaterEqual(fn.count("MineEscapeRouteFits(route, hazardCenter, radius)"), 2)
+        # a mine's escape is scored on its route (both the ordered and the widened landing pick), never on the
+        # straight line, and the straight-line bend veto is gone: a corridor corner outside the ring is fine
+        self.assertEqual(fn.count("MineEscapeRouteFits(route, hazardCenter, radius)"), 2)
+        self.assertNotIn("WalkCrossesAoeCentre(", fn)
         self.assertIn("hazardIsMine = true;", body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n"))
         # its own scan, wide enough for the widest landing: the cached 15 yd trigger list does not reach it (Codex review of #1083)
         self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine, kWidestAoeStepYd))", fn)
         self.assertLess(fn.index("damagingHazards.push_back(ProximityMineCircle("), fn.index("LandingInsideHazard(damagingHazards"))
         unpulled = fn[fn.index("bool nearUnpulled = false;"):fn.index("if (nearUnpulled)")]
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", unpulled)
+
+    def test_mine_step_out_dispatches_the_route_it_scored(self):
+        # Codex review of #1134 H1: passing only the landing let the dispatcher substitute a cached last path or re-plan
+        # (hazard rewrite) / clip a different route. Both picks hand the scored route to MoveTo2.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
+        self.assertIn("MoveTo2(out, false, IsReaction(), false, true, nullptr, nullptr, &route)", fn)
+        self.assertIn("nullptr, nullptr, &route);", fn)  # the widened pick's landing route
+        mto2 = body(move, "bool MovementAction::MoveTo2(", "\n}\n")
+        exact = mto2.index("if (exactPath)")
+        self.assertLess(exact, mto2.index("ResolveMovePath(startPos, endPos, mover, lastMove)"))
+        self.assertIn("movePath.addPath(*exactRoute);", mto2)
+        # no shortcut, no clip, no swim hand-off over it
+        self.assertIn("if (!exactPath && !bot->GetTransport())", mto2)
+        self.assertIn("if (!exactPath)\n        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);", mto2)
+        dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
+        # no hazard rewrite and no stored-leg replay over it either
+        self.assertIn("bool const hazardRewrote = exactRoute ? false : GeneratePathAvoidingHazards(path);", dispatch)
+        self.assertIn("if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(", dispatch)
 
 
 if __name__ == "__main__":

@@ -465,28 +465,6 @@ namespace ai
         return InsideAoeHazard(hazard, ax + dx * t, ay + dy * t, az + dz * t);
     }
 
-    // Whether a straight walk to a landing cuts back across the hazard it is
-    // leaving: the route passes clearly closer to the centre than the bot
-    // stands now (more than half a yard, so a strafe along the rim is not a
-    // crossing). A landing on the far side is outside the ring, but the walk to
-    // it spends longer inside than the escape step, longer than the lead time a
-    // mine's step-out is given; such a route is not taken while an outward one
-    // is available.
-    inline bool WalkCrossesAoeCentre(float cx, float cy, float cz, float ax, float ay, float az, float bx, float by, float bz)
-    {
-        float const dx = bx - ax, dy = by - ay, dz = bz - az;
-        float const len2 = dx * dx + dy * dy + dz * dz;
-        if (len2 <= 0.0f)
-            return false;
-        float t = ((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / len2;
-        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-        float const px = ax + dx * t - cx, py = ay + dy * t - cy, pz = az + dz * t - cz;
-        float const qx = ax - cx, qy = ay - cy, qz = az - cz;
-        float const closest = std::sqrt(px * px + py * py + pz * pz);
-        float const start = std::sqrt(qx * qx + qy * qy + qz * qz);
-        return closest < start - 0.5f;
-    }
-
     // How much ground a route (the bot's position first, then its waypoints)
     // covers before it first leaves the circle it starts inside. The exit on a
     // segment is interpolated, so a sparse navmesh leg is measured by the ground
@@ -532,6 +510,57 @@ namespace ai
             prev = cur;
         }
         return -1.0f;
+    }
+
+    // Whether a route comes back into a circle after leaving it: a leg whose
+    // closest approach to the centre (3D, the same measure as InsideAoeHazard)
+    // lies inside the radius. A route that starts outside is judged from its
+    // first leg; one that starts inside may walk out, and only the legs after
+    // the exit count (a straight leg with both ends outside cannot re-enter).
+    inline bool RouteReentersAoe(const AoeHazardCircle& circle, const std::vector<AoePoint>& route)
+    {
+        if (route.size() < 2 || circle.radius <= 0.0f)
+            return false;
+        bool outside = !InsideAoeHazard(circle, route.front().x, route.front().y, route.front().z);
+        for (std::size_t i = 1; i < route.size(); ++i)
+        {
+            AoePoint const& a = route[i - 1];
+            AoePoint const& b = route[i];
+            if (!outside)
+            {
+                outside = !InsideAoeHazard(circle, b.x, b.y, b.z);
+                continue;
+            }
+            float const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            float const len2 = dx * dx + dy * dy + dz * dz;
+            float t = 0.0f;
+            if (len2 > 0.0f)
+            {
+                t = ((circle.x - a.x) * dx + (circle.y - a.y) * dy + (circle.z - a.z) * dz) / len2;
+                t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+            }
+            if (InsideAoeHazard(circle, a.x + dx * t, a.y + dy * t, a.z + dz * t))
+                return true;
+        }
+        return false;
+    }
+
+    // Whether a route out of a mine's ring holds to the lead time's travel
+    // budget: it leaves the ring within one ring radius of walking (the lead is
+    // the time the bot needs to cross the ring at run speed, plus a scheduling
+    // margin, so more ground than that inside is slower than the mine's clock),
+    // and it never comes back into the ring on the way. Bends toward the mine
+    // are the escape itself while the route is inside; outside, only a leg that
+    // actually comes within the ring is a return (a corridor corner that stays
+    // clear is fine).
+    inline bool MineEscapeRouteFits(const AoeHazardCircle& ring, const std::vector<AoePoint>& route)
+    {
+        if (route.size() < 2)
+            return false;
+        float const exitYd = RouteInsideLengthYd(ring, route);
+        if (exitYd < 0.0f || exitYd > ring.radius + 0.5f)
+            return false;
+        return !RouteReentersAoe(ring, route);
     }
 
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's

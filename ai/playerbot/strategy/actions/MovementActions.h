@@ -118,7 +118,9 @@ namespace ai
             bool isWalking);
 
         // False when the path leads nowhere (fewer than two points): nothing was launched.
-        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking);
+        // exactRoute: the caller's points are the checked route, so the hazard rewrite and the
+        // stored-leg replay (which both re-path it) are skipped.
+        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
         // policy says so. True when the bot was teleported.
@@ -138,7 +140,10 @@ namespace ai
 
         // packHold non-null: the route also ends just outside the aggro radius of the first
         // unpulled hostile creature on it (dungeon hold-before-pack follow); see ClipPath.
-        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr);
+        // exactRoute non-null: dispatch exactly these points, skipping route reuse, the shortcut,
+        // the clip and the hazard rewrite (the mine step-out scores the route it will walk).
+        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr,
+            std::vector<WorldPosition> const* exactRoute = nullptr);
 
         bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr);
         // A chase to a unit walks through the same interrupt: the site names the reason there too.

@@ -1262,7 +1262,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -1360,7 +1360,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         return true;
     }
 
-    bool const hazardRewrote = GeneratePathAvoidingHazards(path);
+    // The hazard rewrite and the stored-leg replay below both re-path the
+    // points; an exact route (the mine step-out's scored path) must reach the
+    // spline as checked.
+    bool const hazardRewrote = exactRoute ? false : GeneratePathAvoidingHazards(path);
     if (path.size() < 2)
     {
         AI_VALUE(LastMovement&, "last movement").moveFailReason = MOVE_FAIL_HAZARD_SHORT;
@@ -1371,12 +1374,12 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // path from the bot to the leg's end and walk that instead; when the end
     // cannot be reached, try a nearer stored point (half the index, a bounded
     // number of times). Only on land, and never over a hazard rewrite (which
-    // keeps its own bent shape): a mesh answer over a water or missing leg
-    // must never replace the stored points. The fallback keeps today's stored
-    // points, rate-limited on its own stamp so the lead can measure how often
-    // it still runs.
+    // keeps its own bent shape) or an exact route: a mesh answer over a water
+    // or missing leg must never replace the stored points. The fallback keeps
+    // today's stored points, rate-limited on its own stamp so the lead can
+    // measure how often it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
-    if (!hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
+    if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
     {
@@ -2122,7 +2125,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 }
 
  
- bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite)
+ bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite, std::vector<WorldPosition> const* exactRoute)
 {
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
     // A new try: its own fail reason and path type only (the FAILED line's note).
@@ -2241,20 +2244,35 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     bool isWalking = false;
 
+    // A caller that scored this very route (the mine step-out checks the path
+    // it will walk) hands it in: the resolver below would answer with a cached
+    // last path to a nearby landing, and the shortcut, the clip and the hazard
+    // rewrite can all bend or cut the route back into what it was cleared of.
+    bool const exactPath = exactRoute && exactRoute->size() >= 2;
     WorldPosition::LastPathStepType() = 0;
-    TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
-    lastMove.movePathType = WorldPosition::LastPathStepType();
+    TravelPath movePath;
+    if (exactPath)
+        movePath.addPath(*exactRoute);
+    else
+    {
+        movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
+        lastMove.movePathType = WorldPosition::LastPathStepType();
+    }
 
     lastMove.setPath(movePath);
 
     // A bot in water whose own route goes nowhere: the core's swim (SwimHandoff). Round 1: the
     // follow's packHold reaches the hand-off (a hold never hands off); the hand-off clips its own
-    // route with the same ClipPath instead of running before it.
-    switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+    // route with the same ClipPath instead of running before it. Never for an exact route: the
+    // hand-off would replace the scored path.
+    if (!exactPath)
     {
-        case SwimHandoffResult::Moving: return true;
-        case SwimHandoffResult::Refused: return false;
-        case SwimHandoffResult::NotTaken: break;
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        {
+            case SwimHandoffResult::Moving: return true;
+            case SwimHandoffResult::Refused: return false;
+            case SwimHandoffResult::NotTaken: break;
+        }
     }
 
     if (movePath.empty())
@@ -2264,7 +2282,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     }
 
 
-    if (!bot->GetTransport())
+    if (!exactPath && !bot->GetTransport())
         movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);
 
     if (movePath.empty())
@@ -2311,7 +2329,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         lastMove.setPath(movePath);
     }
 
-    movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
+    if (!exactPath)
+        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
 
     WorldPosition magmaAt;
     if (magmaGuard && !movePath.empty() && RouteEntersMagma(bot, startPos, movePath, magmaAt))
@@ -2498,7 +2517,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
-    if (!DispatchMovement(movePath, generatePath, masterWalking))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());
@@ -5188,10 +5207,9 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
     return false;
 }
 
-// A mine's escape route must hold to the lead time's budget: it leaves the
-// ring (the bot's run speed times the lead) and does not bend back toward the
-// mine on the way, judged on the path that will be dispatched rather than on
-// the straight line to the landing.
+// A mine's escape route must hold to the lead time's budget, judged on the
+// path that will be dispatched rather than on the straight line to the landing
+// (AvoidAoePolicy.h MineEscapeRouteFits).
 static bool MineEscapeRouteFits(std::vector<WorldPosition> const& route, const WorldPosition& centre, float ringYd)
 {
     if (route.size() < 2)
@@ -5200,14 +5218,7 @@ static bool MineEscapeRouteFits(std::vector<WorldPosition> const& route, const W
     points.reserve(route.size());
     for (WorldPosition const& p : route)
         points.push_back(ai::AoePoint{ p.getX(), p.getY(), p.getZ() });
-    for (std::size_t i = 1; i < points.size(); ++i)
-        if (ai::WalkCrossesAoeCentre(centre.getX(), centre.getY(), centre.getZ(),
-                points[i - 1].x, points[i - 1].y, points[i - 1].z,
-                points[i].x, points[i].y, points[i].z))
-            return false;
-    ai::AoeHazardCircle const circle{ centre.getX(), centre.getY(), centre.getZ(), ringYd };
-    float const exitYd = ai::RouteInsideLengthYd(circle, points);
-    return exitYd >= 0.0f && exitYd <= ringYd + 0.5f;
+    return ai::MineEscapeRouteFits(ai::AoeHazardCircle{ centre.getX(), centre.getY(), centre.getZ(), ringYd }, points);
 }
 
 bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float radius)
@@ -5370,12 +5381,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             else if (cand.distance(hazardCenter) <= radius)
                 continue;
-            // A mine's escape never cuts across it: a far-side landing is out of
-            // the ring, but the walk to it stays inside the detonation range
-            // longer than the step-out's lead time covers.
-            if (hazardIsMine && WalkCrossesAoeCentre(hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(),
-                    botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), cand.getZ()))
-                continue;
+            // A mine's escape never cuts across it or lingers inside: judged on
+            // the route below, the path that will be walked.
             bool inOtherKeepout = false;
             for (OtherKeepout const& other : otherKeepouts)
             {
@@ -5394,9 +5401,10 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             WorldPosition out = cand;
             if (!bot->IsWithinLOS(out.getX(), out.getY(), out.getZ() + bot->GetCollisionHeight()))
                 continue;
+            std::vector<WorldPosition> route;
             if (hazardIsMine)
             {
-                std::vector<WorldPosition> const route = botPos.getPathTo(out, bot);
+                route = botPos.getPathTo(out, bot);
                 if (!out.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
                     continue;
             }
@@ -5427,7 +5435,14 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             }
             if (nearUnpulled)
                 continue;
-            if (!MoveTo(bot->GetMapId(), out.getX(), out.getY(), out.getZ(), false, IsReaction(), false, true))
+            // A mine's step-out walks exactly the route that was scored: the
+            // dispatcher's own resolver could answer with a cached last route to
+            // this landing, and its shortcut, clip and hazard rewrite can bend
+            // or cut the route back into the ring.
+            bool const moved = hazardIsMine
+                ? MoveTo2(out, false, IsReaction(), false, true, nullptr, nullptr, &route)
+                : MoveTo(bot->GetMapId(), out.getX(), out.getY(), out.getZ(), false, IsReaction(), false, true);
+            if (!moved)
                 continue;
             lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                 bot->GetMapId(), botPos.GetAngleTo(out),
@@ -5463,6 +5478,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         float headings[kAoeFallbackHeadings] = {};
         AoeFallbackHeadings(headings);
         std::vector<AoeLanding> landings;
+        // One entry per landing: the route scored for it, empty for anything
+        // but a mine (whose escape is dispatched exactly).
+        std::vector<std::vector<WorldPosition>> landingRoutes;
         float const steps[3] = { step, kAoeFallbackStepYd, kAoeFallbackWideStepYd };
         for (float stepYd : steps)
         {
@@ -5473,15 +5491,17 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 cand.setZ(cand.GetHeight());
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
+                std::vector<WorldPosition> route;
                 if (hazardIsMine)
                 {
-                    std::vector<WorldPosition> const route = botPos.getPathTo(cand, bot);
+                    route = botPos.getPathTo(cand, bot);
                     if (!cand.isPathTo(route) || !MineEscapeRouteFits(route, hazardCenter, radius))
                         continue;
                 }
                 else if (!botPos.canPathTo(cand, bot))
                     continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
+                landingRoutes.push_back(std::move(route));
             }
         }
         AoeHazardCircle const current{ hazardCenter.getX(), hazardCenter.getY(), hazardCenter.getZ(), radius };
@@ -5489,7 +5509,12 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (pick >= 0)
         {
             AoeLanding const& out = landings[pick];
-            if (MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true))
+            std::vector<WorldPosition> const& route = landingRoutes[pick];
+            bool const moved = route.empty()
+                ? MoveTo(bot->GetMapId(), out.x, out.y, out.z, false, IsReaction(), false, true)
+                : MoveTo2(WorldPosition(bot->GetMapId(), out.x, out.y, out.z), false, IsReaction(), false, true,
+                    nullptr, nullptr, &route);
+            if (moved)
             {
                 lastMove.fleeFailures.BeginAttempt(target ? tbhost::GuidKey(target->GetGUID()) : 0,
                     bot->GetMapId(), botPos.GetAngleTo(WorldPosition(bot->GetMapId(), out.x, out.y, out.z)),

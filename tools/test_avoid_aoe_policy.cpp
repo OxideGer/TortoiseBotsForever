@@ -408,14 +408,27 @@ int main()
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -15.0f, 0.0f, 0.0f));  // stops short of the ring
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -20.0f, 0.0f, 0.0f)); // no walk at all
     CHECK(!ai::WalkEntersAoeHazard(AoeHazardCircle{}, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f)); // no radius
-    // A mine's step-out never cuts across the mine: the far-side landing is out of the ring, but the walk through
-    // the centre spends longer inside the detonation range than the lead time covers. Radial out, a strafe along
-    // the rim and a start at the centre are all fine.
-    CHECK(ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, -15.0f, 0.0f, 0.0f));
-    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));
-    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 20.0f, 0.0f));
-    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f));
-    CHECK(!ai::WalkCrossesAoeCentre(0.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f, 5.0f, 0.0f, 0.0f));
+    // A mine's step-out is scored on the route it walks: it must leave the ring within one ring radius of ground
+    // (the lead time's travel at run speed) and never come back in. Bends toward the mine are the escape itself
+    // while inside; outside, only a leg that comes within the ring is a return.
+    ai::AoeHazardCircle const escapeRing{ 0.0f, 0.0f, 0.0f, 14.5f };
+    CHECK(ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 16.0f, 0.0f } })); // radial out: 1.5 yd inside
+    // A corridor jog inward, then out: 3.5 yd inside, under the 15 yd budget.
+    CHECK(ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 12.0f, 0.0f }, { 0.0f, 15.0f, 0.0f } }));
+    // A leg that bends back toward the mine but stays outside the ring is a corner, not a return.
+    CHECK(ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 16.0f, 0.0f }, { 0.0f, 15.0f, 0.0f } }));
+    // The far-side landing: out of the ring, but 19.5 yd of ground stays inside, over the lead time's travel.
+    CHECK(!ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 5.0f, 0.0f }, { 0.0f, -15.0f, 0.0f } }));
+    // A route that leaves and then comes back in, and one that ends inside.
+    CHECK(ai::RouteReentersAoe(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 12.0f, 0.0f } }));
+    CHECK(!ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 12.0f, 0.0f } }));
+    CHECK(!ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 0.0f, 10.0f, 0.0f } }));
+    // A leg that stays clear of the ring is no re-entry; a leg across the ring is; two points inside are the
+    // escape continuing.
+    CHECK(!ai::RouteReentersAoe(escapeRing, { { 0.0f, 20.0f, 0.0f }, { 0.0f, 16.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } }));
+    CHECK(ai::RouteReentersAoe(escapeRing, { { 0.0f, 20.0f, 0.0f }, { 0.0f, 10.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } }));
+    CHECK(!ai::RouteReentersAoe(escapeRing, { { 0.0f, 13.0f, 0.0f }, { 3.0f, 13.0f, 0.0f } }));
+    CHECK(ai::MineEscapeRouteFits(escapeRing, { { 0.0f, 16.0f, 0.0f }, { 0.0f, 20.0f, 0.0f } })); // outside to outside
     // The route's ground to the ring edge, not the landing's distance: a straight 20 yd walk from the centre of a
     // 14.5 yd ring leaves after 14.5 yd, a walk that ends inside reports -1 and a start outside reports 0.
     ai::AoeHazardCircle const routeRing{ 0.0f, 0.0f, 0.0f, 14.5f };
