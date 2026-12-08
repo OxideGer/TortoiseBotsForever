@@ -478,6 +478,8 @@ void TestRoleFromTalents()
     CHECK(Resolve(7, "", Tabs(0, 0, 31)) == g::Role::Healer);     // restoration shaman
     CHECK(Resolve(7, "", Tabs(31, 0, 0)) == g::Role::Caster);
     CHECK(Resolve(11, "", Tabs(0, 31, 0)) == g::Role::Melee);     // feral
+    // A bear kit the combat factory plays as a tank (the caller passes forced=Tank for it) is geared as a tank, not as the feral tab's melee.
+    CHECK(Resolve(11, "", Tabs(0, 31, 0), g::Role::Tank) == g::Role::Tank);
     CHECK(Resolve(11, "", Tabs(0, 0, 31)) == g::Role::Healer);
     CHECK(Resolve(3, "", Tabs(0, 31, 0)) == g::Role::Ranged);
     CHECK(Resolve(3, "") == g::Role::Ranged);
@@ -607,6 +609,8 @@ void TestSchoolBlockAndTank()
         shadow.Add(g::StatShadowDamage, 20);
         CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 0) == 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 0) > 0);   // affliction
         CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 2) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 2) > 0);   // destruction
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 1) > 0 && g::ScoreItem(shadow, g::Role::Caster, 9, 1) > 0);   // demonology: Immolate
+        CHECK(g::ScoreItem(fire, g::Role::Caster, 9, 0) == 0);
     }
     // Twenty frost damage is worth nothing to a shadow priest and so never beats twelve general spell power.
     {

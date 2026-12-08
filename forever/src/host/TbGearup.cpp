@@ -135,6 +135,8 @@ gearup::Role RoleFor(Player* target, gearup::Role asked)
         forced = gearup::Role::Healer;
     else if (wanted == 4)   // BOT_ROLE_DPS
         forced = gearup::Role::Dps;
+    else if (PlayerbotAI::IsTank(target))   // no order, but the combat kit plays it as a tank (a bear, a shaman tank)
+        forced = gearup::Role::Tank;
     return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, KitSpecTab(target));
 }
 
