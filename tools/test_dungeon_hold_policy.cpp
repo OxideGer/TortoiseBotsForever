@@ -2578,8 +2578,13 @@ static void TestKeyNpcAttackerBypassesAHoldingTank()
     CHECK(HoldEngageTarget(r, f) == nullptr);
     f.units = {onCrew, onKey};
     CHECK(HoldEngageTarget(r, f) == &f.units[1]);
-    // Not the one it was sent at last.
+    // The one it was sent at last (a refused attack leaves the latch) is sent at again: a unit on the key NPC is not left to die; the
+    // engage's own spacing and budget bound it. A plain crew attacker keeps the latch rule.
     r.holdEngageGuid = 6001;
+    CHECK(HoldEngageTarget(r, f) == &f.units[1]);
+    f.units = {onCrew};
+    r.holdEngageGuid = 6002;
+    f.leadHit = false;
     CHECK(HoldEngageTarget(r, f) == nullptr);
 }
 

@@ -27296,7 +27296,8 @@ inline const UnitFact* HoldEngageTarget(const Run& r, const Facts& f)
         if (u.victimNpc || CcOrderOut(r, u.guid))
             continue;
         // A unit on the event's key NPC is not held back by the tank's own fight (only by being the one it was sent at last).
-        if (!f.leadStaying && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer && !KeyNpcAttacker(*hold, u))))
+        // A unit on the key NPC may be sent at again though it was the last one (a refused attack leaves the latch): the engage's own spacing and budget bound it.
+        if (!f.leadStaying && !KeyNpcAttacker(*hold, u) && (u.victimLead || u.guid == r.holdEngageGuid || (holding && !u.victimHealer)))
             continue;
         if (!best || rank(u) < rank(*best) || (rank(u) == rank(*best) && u.distLead < best->distLead))
             best = &u;
