@@ -321,9 +321,18 @@ def check_boundaries():
                "ai/playerbot/strategy/triggers/TriggerContext.h", "ai/playerbot/strategy/paladin/GenericPaladinStrategy.cpp",
                "ai/playerbot/strategy/paladin/PaladinStrategy.cpp", "ai/playerbot/strategy/paladin/HolyPaladinStrategy.cpp",
                # #1082 round 4: the one tank predicate and the encounter-veto function both Blessing of Protection paths call.
-               "ai/playerbot/strategy/actions/VictimEscapeActions.h"}
+               "ai/playerbot/strategy/actions/VictimEscapeActions.h",
+               # #1075: the Turtle-only removals (raid registrations, the dead map row, the mount and
+               # race rows) and the isolated-zone config list; these files hold no run policy.
+               "ai/playerbot/MagmaHazardPolicy.h", "ai/playerbot/PlayerbotFactory.h",
+               "ai/playerbot/TravelNode.cpp", "ai/playerbot/policy/travel/MountShopPolicy.h",
+               "ai/playerbot/strategy/StrategyContext.h",
+               "ai/playerbot/strategy/triggers/EmeraldSanctumDungeonTriggers.h",
+               "runtime/BotNameData.h", "runtime/BotNames.h", "runtime/RemoteCommanderPolicy.h"}
 
-    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h"}
+    # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
+    # only deletes the unused high-elf compat, so only added lines are checked.
+    DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h"}
 
     def perf_guard_only(name, base_sha):
         """True when the shared file's change is only perf-guard instrumentation and its config read."""
