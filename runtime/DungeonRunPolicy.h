@@ -33439,6 +33439,9 @@ constexpr std::uint32_t kLosPullSightEveryMs = 1000; // at the point, the glue i
 constexpr std::uint32_t kLosPullHurtMs = 3000;   // a bot lost health this recently: a unit that is still and far is hurting it
 constexpr float kLosPullMaxPathYd = 2.0f * kLosPullMaxYd; // a point whose path is longer is a detour past what the search read
 constexpr float kLosPullPathIdleYd = 15.0f;     // no pack out of combat this close to any stretch of the path
+// The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
+// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
+constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
@@ -33520,6 +33523,23 @@ inline bool LosRouteClear(const Run& r, const LosCandidate& lead, const std::vec
         if (LosPointRejectKind(r, f, idle, team) != LosReject::None)
             return false;
     return true;
+}
+
+// An out-of-combat hostile belongs in the sight pull's one idle read when it can matter to any route the search checks: within the point's
+// own reach around the reference (the stand) or within kLosPullMaxPathYd + kLosPullPathIdleYd of the lead or of a follower (each follower's
+// own way is read from where it stands, and that way is at most kLosPullMaxPathYd long).
+inline bool LosIdleCounts(float ux, float uy, float uz, float refX, float refY, float refZ, float leadX, float leadY, float leadZ,
+    const std::vector<PathPoint>& followers)
+{
+    if (ai::PlanDistance(ux, uy, uz, refX, refY, refZ) <= kLosPullMaxYd + kLosPullIdleYd)
+        return true;
+    float const wayReach = kLosPullMaxPathYd + kLosPullPathIdleYd;
+    if (ai::PlanDistance(ux, uy, uz, leadX, leadY, leadZ) <= wayReach)
+        return true;
+    for (const PathPoint& f : followers)
+        if (ai::PlanDistance(ux, uy, uz, f.x, f.y, f.z) <= wayReach)
+            return true;
+    return false;
 }
 
 // The rejected points of a search by kind, for the run log: "12 seen by a shooter, 4 no or partial path, ..." (only the kinds

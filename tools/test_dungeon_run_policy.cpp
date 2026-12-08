@@ -45478,6 +45478,34 @@ static void TestLosPullRouteIsClearForTheFollowersToo()
     CHECK(LosRejectCounts(r, {bad}, {}, 0) == "1 a follower's way");
 }
 
+// #1063: the idle read covers a follower's own route too: a pack 50 yd from the tank and 10 yd from a follower counts (the old 45 yd
+// lead filter missed it), and the route check refuses a follower way that passes it.
+static void TestLosIdleCountsAPackBesideAFollowerFarFromTheLead()
+{
+    std::vector<PathPoint> near = {PathPoint{40, 0, 0}};
+    CHECK(LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, near));        // 50 yd from the tank, 10 yd from a follower
+    CHECK(!LosIdleCounts(50, 0, 0, 0, 0, 0, 0, 0, 0, {}));         // no follower there: past the lead's own 45 yd
+    std::vector<PathPoint> far = {PathPoint{40, 0, 0}};
+    CHECK(!LosIdleCounts(60, 60, 0, 0, 0, 0, 0, 0, 0, far));       // 84 yd from everyone
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    LosCandidate lead = LosPoint(0, 0, 5);
+    std::vector<StandHostile> idle = {StandHostile{50, 5, 0, 7}};
+    LosCandidate way = LosPoint(0, 3, 9);
+    way.path = {PathPoint{45, 0, 0}, PathPoint{55, 5, 0}, PathPoint{0, 3, 0}};
+    CHECK(LosRouteClear(r, lead, {}, idle, 0));                    // the lead bot's own way is clear ...
+    CHECK(!LosRouteClear(r, lead, {way}, idle, 0));                // ... the follower's passes the pack
+}
+
+// #1063: one read radius covers every follower's way: a follower stands at most kLosPullMaxPathYd from the lead, its way is at most
+// kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts.
+static void TestLosIdleReadCoversEveryFollowerWay()
+{
+    CHECK(kLosPullIdleReadYd == 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd >= kLosPullMaxPathYd + kLosPullMaxPathYd + kLosPullPathIdleYd);
+    CHECK(kLosPullIdleReadYd == 75.0f);
+}
+
 // The old stand leash does not walk the ranged members back toward the shooters while a sight pull has the party in cover.
 static void TestLosPullSuspendsTheStandLeashMembers()
 {
@@ -61177,6 +61205,8 @@ int main()
     TestLosPullRouteIsReadAgainBeforeTheMove();
     TestLosPullSightAnswerDiesWithTheArrival();
     TestLosPullRouteIsClearForTheFollowersToo();
+    TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
+    TestLosIdleReadCoversEveryFollowerWay();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
