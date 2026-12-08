@@ -1095,7 +1095,7 @@ def test_zulfarrak_stairs_event():
     return problems
 
 
-ZF_CREW_GUARD_FLAG = 8388608     # ai::kPlanFlagCrewGuard
+ZF_CREW_GUARD_FLAG = 33554432     # ai::kPlanFlagCrewGuard
 ZF_KEY_NPC = 7607                # Weegli Blastfuse: only he opens the End Door, and he respawns in 5 h (18000 s)
 ZF_CREW_GUARD_SQL = os.path.join(ROOT, 'sql', 'world', '2026_12_09_02_tortoisebots_plan_zulfarrak_crew_guard.sql')
 ZF_CREW_MAX_YD = 10.0            # the spot stands within this of every crew point: the party stands with the crew
