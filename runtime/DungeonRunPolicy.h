@@ -19142,7 +19142,8 @@ constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a 
 // them until the rescue's tries are spent): a bot-only party (a member slot the run could not read counts as a possible
 // player: no teleport is taken on a guess), a living lead bot, AiPlayerbot.DungeonRunReviveRouteReturn on, no full wipe's
 // return (it owns its dead), and a dead member (not absent, not the carrier) whose body is farther than
-// kReviveBringOutYd and not in another copy of the dungeon, with a rescue try left (kStrandTries).
+// kReviveBringOutYd and not in another copy of the dungeon, with a rescue try left (kStrandTries). A paused run still owns them
+// (the glue's self-recovery revives on the paused tick, and FarGhostRaise names the rescue once the run runs again).
 // A far body's rescue still has a try for `name`: fewer than kStrandTries named, or the last one inside its spacing
 // (kReviveSummonWaitMs) to land. The glue's `revive party` (DoReviveParty) leaves such a body down: a teleport the host
 // refused must never fall through to a release that revives it on the spot.
@@ -19158,7 +19159,7 @@ inline bool FarRescueTriesLeft(const Run& r, const std::string& name)
 inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
 {
     std::vector<std::string> owned;
-    if (!f.reviveRouteReturn || !f.players.empty() || f.raid.on || f.unreadMemberSlots != 0 || r.state != State::Running ||
+    if (!f.reviveRouteReturn || !f.players.empty() || f.raid.on || f.unreadMemberSlots != 0 || r.state == State::Done ||
         !f.leadAlive || f.deadNames.empty() || r.wipeReturnOwed || r.wipeReturnDue)
         return owned;
     auto listed = [](const std::vector<std::string>& names, const std::string& name)

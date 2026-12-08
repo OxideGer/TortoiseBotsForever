@@ -577,8 +577,8 @@ void ApplyGhostRescues(RunRec& rec, uint32 nowMs)
         // return owns its own ghosts) is raised BY the teleport (the core's revive at the teleport), so a teleport the host
         // refuses (a fight, an entry refusal) leaves the ghost and its corpse as they were and the policy tries again later:
         // a bot raised first and then refused would stand alive where its ghost was, with its corpse gone.
-        bool const far = lead && bot != lead && lead->IsAlive() && !rec.run.wipeReturnOwed && !rec.run.wipeReturnDue;
-        if (far)
+        bool const farBody = lead && bot != lead && lead->IsAlive() && !rec.run.wipeReturnOwed && !rec.run.wipeReturnDue;
+        if (farBody)
         {
             h3::Rec line("teleport");
             h4::TeleportResult const moved = h4::TeleportBotNextTo(bot, lead, true, line, nullptr, false, false, true, false, false);

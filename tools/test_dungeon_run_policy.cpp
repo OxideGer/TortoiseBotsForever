@@ -12456,6 +12456,20 @@ static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
         q.runMs += kReviveSummonWaitMs;
         CHECK(!FarRescueTriesLeft(q, "Cy"));
     }
+    // A paused run still owns a far body (the glue's self-recovery revives on the tick that pauses): no rescue is queued while it
+    // is paused, and the body stays owned.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        r.state = State::Paused;
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        CHECK(!FarGhostRaise(r, f));
+        r.state = State::Done;
+        CHECK(FarRescueOwned(r, f).empty());
+    }
     // A member slot the run could not read may be a real player: no teleport is taken on a guess.
     {
         Run r = Start(&plan, 3);
