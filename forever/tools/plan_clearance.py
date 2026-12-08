@@ -33,10 +33,11 @@ Rules, per row inside `scope`:
     Only the LAST move into a plain pull or boss (rest rows may sit between) may pass that pull's own units and lanes; the earlier
     moves of the chain are checked normally (a chain of 12 moves passing 3 yd from a pack pulled on the 13th row is an error), and
     a STAND pull has no exemption: no move may pass within 10 yd of its own units (the stand exists to keep the party away). The first
-    point of a `hops` walk is the party's last spot and the last the row;
-  * stand: the move (`move`, `move_direct`, `move_hop_exact`) right before a stand pull (flag 8192) with only `rest` rows between
-    (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from every living unit and
-    lane except the pull's own;
+    point of a `hops` walk is the party's last spot and the last the row; a `move_direct` / `move_hop_exact` walks the straight line
+    itself (supplied hops are not its route), so `hops` is ignored there;
+  * stand: the move (`move`, `move_direct`, `move_hop_exact`) right before a stand pull (flag 8192, on a `pull` or a `boss` row) with
+    only `rest` rows between (a boss row or any other row between means no stand): the point must stay `stand_yd` (25, an error) from
+    every living unit and lane except the pull's own, and the party stays there for the row's fight;
   * rest not right before a stand pull: like a walk, `rest_error_yd` / `rest_yd`;
   * joiner (every pull and boss row; a boss row without unit rows owns its own boss spawn, see liveness): a living unit the row
     does not own within `join_error_yd` (16.5, 3D) of the row's own positions is an ERROR on that row (it joins the fight), within
