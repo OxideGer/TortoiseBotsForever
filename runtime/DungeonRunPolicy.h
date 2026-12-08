@@ -4125,6 +4125,9 @@ struct Run
     std::uint32_t losMs = 0;     // the phase's clock
     std::uint32_t losOrders = 0; // `move` orders sent this fight
     std::string losOrder;        // the last `move` (OrderRefused tells it from the walk's)
+    // The last sight-pull `move`, kept past the pull's end (not cleared by EndLosPull): a refused or expired settlement of it must not
+    // reach the generic pause once the pull itself is over.
+    std::string losMoveOrder;
     // The rest under way ends at the light lines (RestLinesFor: the next fight is a small pull, or there is none ahead).
     bool restLight = false;
     // The step before was a pull or boss whose fight the party won (FightStep: "pack cleared", "boss down" after a
@@ -11099,6 +11102,14 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (r.losPhase == LosPullPhase::Go && !r.losOrder.empty() && order == r.losOrder)
     {
         LosPullEnd(r, "line-of-sight pull refused (" + answer + "): fighting");
+        return;
+    }
+    // The same move refused after the pull ended (a queued order settled late or expired): the pull's own rules already ended it and the fight
+    // goes on; never the generic pause the run would need a resume for.
+    if (!r.losMoveOrder.empty() && order == r.losMoveOrder)
+    {
+        r.losMoveOrder.clear();
+        r.note = "line-of-sight pull: its move was refused late (" + answer + "): fighting";
         return;
     }
     // The test speed leash's hold on the lead bot's own spot (SpeedLeashTick) refused: cmd move refuses before it
@@ -33857,6 +33868,7 @@ inline bool LosPullTick(Run& r, const Facts& f, const PlanStep& s, std::uint32_t
                 ++r.losOrders;
                 order = MoveOrder(r.losX, r.losY, r.losZ, false);
                 r.losOrder = order;
+                r.losMoveOrder = order;
                 r.note = "line-of-sight pull: the party steps out of sight of " + std::to_string(r.losShooters.size()) +
                     " ranged unit(s) at " + Num(r.losX) + " " + Num(r.losY) + " " + Num(r.losZ) + " (" + Num(away) + " yd)";
                 return true;

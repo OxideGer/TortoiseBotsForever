@@ -45533,6 +45533,23 @@ static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
     CHECK(!LosPullKeepsHold(r));
 }
 
+// A sight pull's move settled late (a queued order refused or expired after the pull ended) is the pull's own, never the generic pause.
+static void TestLosPullMoveRefusedAfterThePullEndsIsNoPause()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    std::string const move = Tick(r, f);
+    CHECK(move == "move -6.0 3.0 0.0");
+    LosPullEnd(r, "line-of-sight pull: the point was not reached in 10 s, fighting");
+    CHECK(r.state == State::Running);
+    OrderRefused(r, move, "failed: expired");
+    CHECK(r.state == State::Running);                       // never the generic pause
+    CHECK(r.note.find("its move was refused late") != std::string::npos);
+}
+
 // #1063: the hold cleanup matches the sight pull's own move number, not its coordinates: an ordinary hold at the same point (serial 0)
 // and an older move are left alone, and another step never matches.
 static void TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint()
@@ -61261,6 +61278,7 @@ int main()
     TestLosIdleReadCoversEveryFollowerWay();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
+    TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();

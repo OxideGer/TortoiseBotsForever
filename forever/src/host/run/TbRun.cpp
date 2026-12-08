@@ -1413,6 +1413,11 @@ uint32 ReleaseParty(RunRec& rec, uint32 nowMs, bool skipStay)
 uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)
 {
     Observe(rec, nowMs, nullptr);
+    // The end of a run ends its sight pull with it: its phase goes and its hold is released now, whatever the release below does (a stop in a
+    // fight defers the party release, and an ended run never ticks again to release it).
+    if (rec.run.losPhase != DungeonRun::LosPullPhase::Watch)
+        DungeonRun::EndLosPull(rec.run);
+    h3::ReleaseLosPullHold(rec.leader);
     ClearRunMarks(rec);
     // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
     // would then only see the leader.

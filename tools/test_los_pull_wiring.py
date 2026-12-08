@@ -209,6 +209,19 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn('std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);', ORDERS)
         # Every order of the sight move carries it: the tank's come and each follower's follow.
         self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
+    def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
+        self.assertIn("losMoveOrder", POLICY)
+        refused = body(POLICY, "inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
+        i = refused.index("if (!r.losMoveOrder.empty() && order == r.losMoveOrder)")
+        self.assertIn("return;", refused[i:i + 250])
+        go = refused.index("r.losPhase == LosPullPhase::Go && !r.losOrder.empty()")
+        self.assertLess(go, i)                                # after the live pull's own handler
+
+    def test_a_finished_run_ends_the_pull_and_releases_the_hold(self):
+        finish = body(RUN, "uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)")
+        self.assertIn("DungeonRun::EndLosPull(rec.run);", finish)
+        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", finish)
+
     def test_a_paused_run_ends_the_pull_and_lets_the_hold_go(self):
         i = RUN.index("---- paused: only the pauses that end by themselves")
         part = RUN[i:i + 1200]

@@ -2148,8 +2148,8 @@ void ReleaseLosPullHold(ObjectGuid leader)
     if (!bot)
         return;
     auto const found = RunHolds().find(bot->GetGUID());
-    if (found == RunHolds().end())
-        return;
+    if (found == RunHolds().end() || found->second.losSerial == 0)
+        return;   // no record, or an ordinary hold: never a run lookup
     run::RunRec* const runRec = RunOf(bot);
     if (!runRec || runRec->leader != bot->GetGUID() || DungeonRun::LosPullKeepsHold(runRec->run) ||
         !DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial))
