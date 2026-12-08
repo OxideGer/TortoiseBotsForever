@@ -371,9 +371,9 @@ static void TestWaterOverTheFloorIsFallenInto()
     CHECK(kb::DecideGround(OwnLanding(5.0f), [&] { return lava; }, NoHazard).why == kb::Ground::Hazard);
 }
 
-// A second knockback replaces the grounding fall between ticks (sampled as the same flight): its apex is its own, so the fall
-// damage of its landing is from its own height, not the interrupted fall's.
-static void TestReplacingKnockbackStartsItsOwnApex()
+// A second knockback replaces the grounding fall between ticks (sampled as the same flight): its x/y restart from here, but the
+// interrupted height still counts, so the landing is charged from the higher apex; an apex at or below 0 is as real as any.
+static void TestReplacingKnockbackKeepsTheApex()
 {
     kb::State state;
     kb::Observe(state, Air(1, 429, 10.0f, 10.0f, 5.03f, 1000, 700), Dry);
@@ -384,10 +384,24 @@ static void TestReplacingKnockbackStartsItsOwnApex()
     state.apexZ = 20.0f;                                                         // the host seeds the first apex
     kb::Step fly = kb::Observe(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500), Dry);  // a new knockback replaced it, no idle tick
     CHECK(fly.kind == kb::Kind::Flying && fly.apexZ > 19.9f);                    // Observe alone keeps the old apex ...
-    kb::RestartFlight(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500));        // ... the host restarts it for a replacing spline
-    CHECK(state.apexZ > 0.9f && state.apexZ < 1.1f);
+    kb::RestartFlightKeepingApex(state, Air(1, 429, 15.0f, 10.0f, 1.0f, 2000, 500));   // ... and the host keeps it on the restart
+    CHECK(state.apexZ > 19.9f);
     kb::Step end = kb::Observe(state, Ground(1, 429, 20.0f, 10.0f, -3.4f, 2500), Dry);
-    CHECK(end.kind == kb::Kind::Land && end.apexZ < 1.1f && end.chargesFall);
+    CHECK(end.kind == kb::Kind::Land && end.apexZ > 19.9f && end.chargesFall);
+    // A plain restart still starts from its own point.
+    kb::State plain;
+    kb::Observe(plain, Air(1, 429, 10.0f, 10.0f, 5.0f, 1000, 700), Dry);
+    plain.apexZ = 20.0f;
+    kb::RestartFlight(plain, Air(1, 429, 10.0f, 10.0f, 1.0f, 1100, 500));
+    CHECK(plain.apexZ > 0.9f && plain.apexZ < 1.1f);
+    // An apex at or below 0 is real: the restart keeps the higher of the two.
+    kb::State low;
+    kb::Observe(low, Air(1, 429, 10.0f, 10.0f, -2.0f, 1000, 700), Dry);
+    low.apexZ = -1.0f;
+    kb::RestartFlightKeepingApex(low, Air(1, 429, 11.0f, 10.0f, -6.0f, 1500, 500));
+    CHECK(low.apexZ > -1.1f && low.apexZ < -0.9f);
+    kb::RestartFlightKeepingApex(low, Air(1, 429, 11.0f, 10.0f, 2.0f, 1600, 500));
+    CHECK(low.apexZ > 1.9f && low.apexZ < 2.1f);
 }
 
 // The snap re-reads the floor at the bot's current position: where it is now over a different floor, the decision differs.
@@ -564,7 +578,7 @@ int main()
     TestWallPinnedBotOverDeckIsNotDroppedThrough();
     TestProbeOnlyFloorIsUsedWhenTheMapLookupFails();
     TestWaterOverTheFloorIsFallenInto();
-    TestReplacingKnockbackStartsItsOwnApex();
+    TestReplacingKnockbackKeepsTheApex();
     TestSnapDecisionFollowsTheCurrentFloor();
     TestBotJustPastALedgeIsDropped();
     TestInterruptedFallIsNotArrived();

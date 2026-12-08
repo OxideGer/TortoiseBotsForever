@@ -175,8 +175,8 @@ def check_ground(pure, thrown, brain, brain_h):
     if "kb::FallRanUnseen(sample.z, record.groundFloorZ, record.groundFromZ)" not in update or "ChargeFall(bot, record.groundApexZ)" not in update:
         raise AssertionError("a fall that ran between two turns loses its damage")
     flying = thrown[thrown.index("case Kind::Flying:"):thrown.index("case Kind::Land:")]
-    if "RestartFlight(record.flight, sample);" not in flying:
-        raise AssertionError("a replacing knockback inherits the interrupted fall's apex")
+    if "RestartFlightKeepingApex(record.flight, sample);" not in flying:
+        raise AssertionError("a replacing knockback in the air resets the interrupted apex")
     if "record.groundFall && !record.groundPending && !fallSpline" not in flying:
         raise AssertionError("a knockback during the fall is still taken for the grounding fall")
     # #1062: a teleport is never taken for the grounding fall, and a re-throw carries the interrupted height.
@@ -191,8 +191,14 @@ def check_ground(pure, thrown, brain, brain_h):
         if needle not in drop:
             raise AssertionError("the grounding drop misses " + needle)
     if ("record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);" not in start or
-            "record.carryApexZ = 0.0f;" not in start):
+            "record.carryApex = false;" not in start):
         raise AssertionError("a re-throw start does not take the carried apex")
+    if "if (record.carryApex)" not in start or "record.carryApexZ = 0.0f;" in start:
+        raise AssertionError("the carried apex uses a zero sentinel: an apex at or below 0 is real")
+    if "record.carryApex = true;" not in drop:
+        raise AssertionError("the grounding drop does not set the carried apex")
+    if "inline void RestartFlightKeepingApex(State& state, Sample const& s)" not in pure:
+        raise AssertionError("the in-air replacement restart does not keep the apex")
     note = thrown[thrown.index("void NoteTeleport(ObjectGuid guid)"):]
     note = note[:note.index("\n}\n")]
     if "if (record.groundFall || record.groundPending)" not in note or "record.groundTeleportSeen = true;" not in note:
@@ -382,7 +388,7 @@ def mutation_proofs():
         ("ground: snap 3d move", lambda: check_ground(
             PURE, THROWN.replace("std::abs(sample.z - record.groundFromZ) <= kSnapZToleranceYd", "true"), BRAIN, BRAIN_H)),
         ("ground: apex of a replacing knockback", lambda: check_ground(
-            PURE, THROWN.replace("RestartFlight(record.flight, sample);", ""), BRAIN, BRAIN_H)),
+            PURE, THROWN.replace("RestartFlightKeepingApex(record.flight, sample);", "RestartFlight(record.flight, sample);"), BRAIN, BRAIN_H)),
         ("ground: teleport down taken for the fall", lambda: check_ground(
             PURE, THROWN.replace("bool const fellTooFast = kb::FasterThanAFall(record.groundFromZ, sample.z, sample.nowMs - record.groundLaunchMs);",
                                  "bool const fellTooFast = false;"), BRAIN, BRAIN_H)),
@@ -398,6 +404,10 @@ def mutation_proofs():
             BRAIN, BRAIN_H)),
         ("ground: rethrow apex not taken", lambda: check_ground(
             PURE, THROWN.replace("record.flight.apexZ = std::max(record.flight.apexZ, record.carryApexZ);", ""), BRAIN, BRAIN_H)),
+        ("ground: carry sentinel", lambda: check_ground(
+            PURE, THROWN.replace("if (record.carryApex)", "if (record.carryApexZ > 0.0f)"), BRAIN, BRAIN_H)),
+        ("ground: carry flag not set", lambda: check_ground(
+            PURE, THROWN.replace("record.carryApex = true;", ""), BRAIN, BRAIN_H)),
         ("ground: water over an unmeshed bed", lambda: check_ground(
             PURE.replace("out.groundZ = f.liquidLevel - kWaterStopDepthYd > f.mapFloorZ ? f.liquidLevel - kWaterStopDepthYd : f.mapFloorZ;",
                          "out.groundZ = f.mapFloorZ;"), THROWN, BRAIN, BRAIN_H)),

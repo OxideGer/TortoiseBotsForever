@@ -277,6 +277,17 @@ inline void RestartFlight(State& state, Sample const& s)
     state.y = s.y;
 }
 
+// A new knockback replaced the fall's spline in the air while the bot stayed on the fall's column: the flight's x/y restart from here,
+// but the highest point the interrupted fall reached still counts (the core keeps the highest z since the fall began,
+// Player::UpdateFallInformationIfNeed), so the landing is never under-charged. An apex at or below 0 is as real as any other.
+inline void RestartFlightKeepingApex(State& state, Sample const& s)
+{
+    float const apex = state.apexZ;
+    RestartFlight(state, s);
+    if (apex > state.apexZ)
+        state.apexZ = apex;
+}
+
 // The bot's own footing, from what the host read under it: the nearest navmesh polygon (its horizontal offset from the bot and its z)
 // and the collision floor under its x/y. Pure.
 inline bool IsSupported(bool polyFound, float polyDxyYd, float polyZ, bool collisionFound, float collisionZ, float feetZ)
