@@ -365,10 +365,20 @@ namespace ai
     };
 
     // How long before its arming aura ends a tank in combat starts the step-out:
-    // the move has to be under way on the bot's next AI tick, and the core fires
-    // the mine on the first player in range in the tick the aura expires. Not a
-    // config key: it is bot scheduling plus the walk out, not a server setting.
-    constexpr std::uint32_t kProximityMineLeadTimeMs = 1500;
+    // the move has to be under way before the core can fire the mine, and the
+    // worst case is crossing the whole ring from the mine's centre (the escape
+    // path leaves the ring in at most the ring's radius) at the bot's current
+    // run speed. This margin covers the bot's next AI tick and the move reaching
+    // the core. Not a config key: it is bot scheduling plus travel, not a server
+    // setting.
+    constexpr std::uint32_t kProximityMineScheduleMarginMs = 400;
+
+    inline std::uint32_t ProximityMineLeadTimeMs(float ringYd, float runSpeedYdPerSec)
+    {
+        constexpr float baselineRunSpeedYdPerSec = 7.0f; // the pinned core's player run speed
+        float const speed = runSpeedYdPerSec > 0.0f ? runSpeedYdPerSec : baselineRunSpeedYdPerSec;
+        return std::uint32_t(ringYd / speed * 1000.0f) + kProximityMineScheduleMarginMs;
+    }
 
     // Extra yards past the core's trigger range and both combat reaches, so a
     // step-out that lands on the rim does not stand inside the range after the
@@ -394,16 +404,18 @@ namespace ai
 
     // Whether a mine counts for this bot: alive, hostile to it, and (for a tank
     // in combat) at the point where the step-out has to start: the mine is
-    // armed, or its arming aura has no more than the lead time left. Every other
-    // role steps out of an arming mine too. `armingLeftMs` is the arming aura's
-    // remaining duration (negative: permanent, so it never arms and the tank
-    // keeps holding). An ARMED mine counts for the tank too (#1133: live
-    // Gnomeregan step 169 lost the tank to one): the step-out drags the target
-    // it holds along (StrafeToSafety's tank drag).
+    // armed, or its arming aura has no more than the lead time left (the travel
+    // to clear the ring at the bot's speed plus the scheduling margin,
+    // ProximityMineLeadTimeMs). Every other role steps out of an arming mine
+    // too. `armingLeftMs` is the arming aura's remaining duration (negative:
+    // permanent, so it never arms and the tank keeps holding). An ARMED mine
+    // counts for the tank too (#1133: live Gnomeregan step 169 lost the tank to
+    // one): the step-out drags the target it holds along (StrafeToSafety's tank
+    // drag).
     inline bool ProximityMineAvoidedBy(bool toggleOn, bool mineAlive, bool mineHostile, bool isTank, bool inCombat,
-        bool armed, std::int32_t armingLeftMs)
+        bool armed, std::int32_t armingLeftMs, std::uint32_t leadMs)
     {
-        bool const stepsOutNow = armed || (armingLeftMs >= 0 && std::uint32_t(armingLeftMs) <= kProximityMineLeadTimeMs);
+        bool const stepsOutNow = armed || (armingLeftMs >= 0 && std::uint32_t(armingLeftMs) <= leadMs);
         return toggleOn && mineAlive && mineHostile && (!(isTank && inCombat) || stepsOutNow);
     }
 

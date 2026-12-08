@@ -156,7 +156,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         mine = sensor.index("FindProximityMine(unit->GetMapId(), unit->GetEntry())")
         self.assertLess(mine, sensor.index("bool const selectable"))
         self.assertIn("ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),", sensor)
-        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs))", sensor)
+        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,", sensor)
+        self.assertIn("ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN))))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
@@ -167,8 +168,8 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(mine, fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));"))
         block = fn[mine:fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));")]
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),", block)
-        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds,", block)
-        self.assertIn("ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()))", block)
+        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));", block)
+        self.assertIn("ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))", block)
         self.assertIn("continue;", block)
 
     def test_landings_clear_every_mine_ring_and_ignore_mines_as_unpulled_hostiles(self):

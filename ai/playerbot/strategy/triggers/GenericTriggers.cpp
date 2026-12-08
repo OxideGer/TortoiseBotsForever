@@ -1745,11 +1745,12 @@ bool AoeThreatNearbyTrigger::IsActive()
                         armed = false;
                         armingLeftMs = arming->GetDuration();
                     }
+                float const ringYd = ProximityMineRingYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());
                 if (ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),
-                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs))
+                        PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,
+                        ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))
                 {
-                    Hazard hazard(guid, kCreatureAuraHazardSeconds,
-                        ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));
+                    Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach()));
                     hazard.SetRefreshOnReAdd();
                     SET_AI_VALUE(Hazard, "add hazard", std::move(hazard));
                 }

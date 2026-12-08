@@ -47,7 +47,7 @@ The addon's `interrupt` action picks one party member that can interrupt the cur
 
 ## Hazards
 
-Bots step out of harmful ground effects and area auras when `AiPlayerbot.HazardEvasionDistance` (12 yards) and `AiPlayerbot.AvoidCreatureAuras` (on) apply. This is a general reaction, not per-boss scripting: a boss mechanic that needs a specific movement (a kite, a jump, a lineup) is still your call. The same goes for Gnomeregan's Dark Iron Land Mines: the party steps out of a mine's ring (a pack-holding tank waits until the last 1.5 seconds of arming, then steps out before the mine can fire, dragging its target along), and neither the stand-pull leash nor the fight tether walks anyone into one.
+Bots step out of harmful ground effects and area auras when `AiPlayerbot.HazardEvasionDistance` (12 yards) and `AiPlayerbot.AvoidCreatureAuras` (on) apply. This is a general reaction, not per-boss scripting: a boss mechanic that needs a specific movement (a kite, a jump, a lineup) is still your call. The same goes for Gnomeregan's Dark Iron Land Mines: the party steps out of a mine's ring (a pack-holding tank waits until the walk out fits in the arming time left — about 2.5 seconds at normal speed — then steps out before the mine can fire, dragging its target along), and neither the stand-pull leash nor the fight tether walks anyone into one.
 
 ## Following and catching up
 

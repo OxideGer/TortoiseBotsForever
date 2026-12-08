@@ -5119,11 +5119,12 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                     armed = false;
                     armingLeftMs = arming->GetDuration();
                 }
-            if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
-                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs))
-                continue;
             AoeHazardCircle const circle = ProximityMineCircle(*mine, unit->GetPositionX(), unit->GetPositionY(),
                 unit->GetPositionZ(), unit->GetCombatReach(), bot->GetCombatReach());
+            if (!ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),
+                    PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,
+                    ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN))))
+                continue;
             if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
                 continue;
             outRadius = circle.radius;

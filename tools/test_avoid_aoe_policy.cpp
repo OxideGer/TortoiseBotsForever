@@ -342,20 +342,27 @@ int main()
     // No fixed cap: a wider mine reach widens the real detonation range, and a ring capped under it would call a spot safe
     // that the core fires on.
     CHECK(ai::ProximityMineRingYd(*mine, 5.0f, botReach) == 10.0f + 5.0f + botReach + ai::kProximityMineMarginYd);
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, false, 4000)); // a healer steps out of an arming mine
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, true, 0));     // ... armed
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, false, false, 4000));  // a tank out of combat
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, 4000));  // the tank holds the pack with 4 s of arming left
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, false, 1000));   // ... and starts leaving with 1.0 s left
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, false, ai::kProximityMineLeadTimeMs));
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, ai::kProximityMineLeadTimeMs + 1));
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, -1)); // a permanent arming aura never arms: hold
-    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, false, 4000)); // AvoidCreatureAuras off: a no-op
-    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, true, 0));  // ... armed or arming
-    CHECK(!ai::ProximityMineAvoidedBy(true, false, true, false, true, false, 4000)); // a dead mine
-    CHECK(!ai::ProximityMineAvoidedBy(true, true, false, false, true, false, 4000)); // a friendly one (never the party's own)
-    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, true, 0)); // #1133: the tank steps out of an armed mine
-    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, true, true, true, 0)); // AvoidCreatureAuras off: still a no-op for the tank
+    // The lead time is the ring crossed at the bot's run speed plus the scheduling margin: 14.5 yd at 7 yd/s is 2071 ms,
+    // and 400 ms of scheduling makes it 2471 ms. A slowed bot gets a longer lead, and a non-positive speed falls back to
+    // the core's baseline run speed.
+    std::uint32_t const leadMs = ai::ProximityMineLeadTimeMs(14.5f, 7.0f);
+    CHECK(leadMs == 2471);
+    CHECK(ai::ProximityMineLeadTimeMs(14.5f, 3.5f) == 4542); // a 50 % slow: twice the travel time
+    CHECK(ai::ProximityMineLeadTimeMs(14.5f, 0.0f) == leadMs); // no speed read: the baseline
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, false, 4000, 0)); // a healer steps out of an arming mine
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, false, true, true, 0, 0));     // ... armed
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, false, false, 4000, leadMs));  // a tank out of combat
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, 4000, leadMs));  // the tank holds the pack with 4 s of arming left
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, false, 1000, leadMs));   // ... and starts leaving with 1.0 s left
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, false, leadMs, leadMs));
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, leadMs + 1, leadMs));
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, true, true, true, false, -1, leadMs)); // a permanent arming aura never arms: hold
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, false, 4000, leadMs)); // AvoidCreatureAuras off: a no-op
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, false, true, true, 0, leadMs));  // ... armed or arming
+    CHECK(!ai::ProximityMineAvoidedBy(true, false, true, false, true, false, 4000, leadMs)); // a dead mine
+    CHECK(!ai::ProximityMineAvoidedBy(true, true, false, false, true, false, 4000, leadMs)); // a friendly one (never the party's own)
+    CHECK(ai::ProximityMineAvoidedBy(true, true, true, true, true, true, 0, leadMs)); // #1133: the tank steps out of an armed mine
+    CHECK(!ai::ProximityMineAvoidedBy(false, true, true, true, true, true, 0, leadMs)); // AvoidCreatureAuras off: still a no-op for the tank
     CHECK(mine->armingAura == 11816);
     // The tank's step-out drags its target out of an armed ring, never falls back to the bot-only escape: a normal and a
     // large target reach both fit the drag cap against the mine's ring.
