@@ -184,12 +184,15 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("ai->LiftRunHold(", rel)
         self.assertIn("bot->IsInCombat()", rel)                           # in a fight, not only out of it
         # In a fight the record stays, so the out-of-combat resume still puts the bot's own movement back.
-        self.assertLess(rel.index("if (!inCombat)"), rel.index("RunHolds().erase(found);"))
+        self.assertLess(rel.index("if (!inCombat)"), rel.rindex("RunHolds().erase(found);"))
+        # ... and a newer order that owns the bot (a player's own stay) is never stripped: the stale record goes without a lift.
+        self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ai->LiftRunHold("))
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
         live = body(ORDERS, "bool LosPullMoveLive(Player* bot, Order const& o)")
-        self.assertIn("DungeonRun::LosPullPhase::Go", live)                # only while the move's own phase is live
+        self.assertIn("DungeonRun::LosPullPhase::Go", live)                # the move's own phase ...
+        self.assertIn("DungeonRun::LosPullPhase::Hold", live)              # ... or the hold it leads to (the queued move may still place its stay)
         self.assertIn("DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial)", live)
         run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
         i = run.index("if (o.losSerial != 0 && !LosPullMoveLive(bot, o))")

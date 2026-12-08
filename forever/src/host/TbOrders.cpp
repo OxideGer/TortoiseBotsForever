@@ -733,7 +733,9 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
             DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial))
         {
             RunHolds().erase(found);
-            ai->LiftRunHold(true);
+            // A newer order (a player's own `stay`) owns the bot now: the stale record goes, its movement is not touched.
+            if (ai->RunHoldActive())
+                ai->LiftRunHold(true);
             sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended with no fight to lift it)", bot->GetName().c_str());
         }
         return;
@@ -798,13 +800,14 @@ void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)
     LiftRunHoldInFight(bot, ai);
 }
 
-// Whether a sight-pull move may still run: its own pull is in the move phase, on the order's step and number. A move that outlived its pull
-// (the pull ended between the queue and this tick, a guard ended it, or a newer point was picked) moves nobody and places no hold; asked by
-// the queue before its own side effects, so a discarded move does not cancel a pending interrupt either.
+// Whether a sight-pull move may still run: its own pull is live, on the order's step and number. The hold phase counts too: the policy may
+// enter it before the engine ran the queued move (the tank was already within the arrival yards), and that move's stay is what keeps the
+// tank in cover. A move that outlived its pull (the pull ended between the queue and this tick, a guard ended it, or a newer point was
+// picked) moves nobody and places no hold; the queue asks this before its own side effects, so a discarded move cancels nothing either.
 bool LosPullMoveLive(Player* bot, Order const& o)
 {
     run::RunRec* const rec = bot ? RunOf(bot) : nullptr;
-    return rec && rec->run.losPhase == DungeonRun::LosPullPhase::Go &&
+    return rec && (rec->run.losPhase == DungeonRun::LosPullPhase::Go || rec->run.losPhase == DungeonRun::LosPullPhase::Hold) &&
         DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
 }
 
@@ -2154,9 +2157,14 @@ void ReleaseLosPullHold(ObjectGuid leader)
     PlayerbotAI* const ai = AiOf(bot);
     if (!ai)
         return;
+    // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): drop the stale record, never touch
+    // its movement. An active flag means the hold is still the run's own.
+    if (!ai->RunHoldActive())
+    {
+        RunHolds().erase(found);
+        return;
+    }
     bool const inCombat = bot->IsInCombat();
-    if (inCombat && !ai->RunHoldActive())
-        return;   // already lifted by an earlier tick: the record waits for the out-of-combat movement recovery
     bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
     // In a fight the record stays: the out-of-combat resume drops it and puts the bot's own movement back (a record erased here would
