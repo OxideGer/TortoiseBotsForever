@@ -7187,7 +7187,8 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // took it, so in a regroup the walk's own failure hands it to the far bring (FarBringTick: the `bring`
                 // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
                 // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
-                // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before).
+                // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before); the
+                // dispatch gate holds it while a slot is unread.
                 if (r.regroup && f.players.empty() && !f.raid.on && f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
@@ -7713,8 +7714,8 @@ inline bool StragglerLadderPending(Run& r, const Facts& f)
 // The ladder's walk refused (no path for the bot, a bot gone or busy): its summon goes out on the next tick
 // instead of kStragglerSummonMs later. A route return's walk refused beyond ReactDistance is no pause: no walk reaches
 // that point, so the route's own stall budget sends its `bring` teleport next (kRouteReturnBringTries), and the run
-// pauses only once those tries are spent, or at once with a real player in the party (who would see a teleport) and
-// when the facts are not at hand to tell.
+// pauses only once those tries are spent, or at once with a real player in the party (who would see a teleport), with an
+// unread member slot (no bot-only proof) and when the facts are not at hand to tell.
 inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::string& answer,
     const Facts* facts = nullptr)
 {
@@ -7727,7 +7728,7 @@ inline bool StragglerWalkRefused(Run& r, const std::string& order, const std::st
     {
         std::string const pause = "route return: " + name + "'s next point is beyond AiPlayerbot.ReactDistance (" +
             answer + "): bring it closer, then .bot run resume";
-        if (!facts || !facts->players.empty() || route->second.brings >= kRouteReturnBringTries)
+        if (!facts || !facts->players.empty() || facts->unreadMemberSlots != 0 || route->second.brings >= kRouteReturnBringTries)
         {
             Pause(r, pause);
             return true;
@@ -31560,8 +31561,9 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                     r.note = "route return: " + reason + ": the lead bot is off the floor, no teleport lands on it";
                     return true;
                 }
-                // A real player in the party would see the teleport: the gather's own follow walks the member in instead.
-                if (!f.players.empty() || it->second.brings >= kRouteReturnBringTries)
+                // A real player in the party (or a member slot still loading) would see the teleport: the gather's own follow
+                // walks the member in instead.
+                if (!f.players.empty() || f.unreadMemberSlots != 0 || it->second.brings >= kRouteReturnBringTries)
                 {
                     r.note = "route return: " + reason + (f.players.empty() ?
                         ": the regroup gathers it" : " (a real player is in the party: no teleport): the regroup gathers it");
@@ -31673,9 +31675,10 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
                 continue;
             }
             // No point of the cleared route leads it back: the teleport brings it, as the lead walk's stall does
-            // (kRouteReturnBringTries), when a bot-only party may be teleported at all and no walk reaches the member
-            // (within one walk's reach the gather's own follow gets its try first, as before).
-            if (f.players.empty() && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries &&
+            // (kRouteReturnBringTries), when a bot-only party may be teleported at all (no real player, no unread member
+            // slot) and no walk reaches the member (within one walk's reach the gather's own follow gets its try first, as
+            // before).
+            if (f.players.empty() && f.unreadMemberSlots == 0 && !f.leadOffFloor && it->second.brings < kRouteReturnBringTries &&
                 f.moveReachYd > 0.0f && m->yd > f.moveReachYd)
             {
                 if (FarBringStepLimit(r, who))
@@ -31716,14 +31719,14 @@ inline bool RouteReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::strin
 }
 
 // A member the far bring may still teleport to the lead bot this step: alive, out of a fight, not frozen or held, on the
-// plan's map in this copy and out of the gather, with a try left, under the teleport's own gates (a bot-only party, a
-// living lead bot on its floor and out of combat, no plan boss engaged). True: the gather's, the ladder's and the
+// plan's map in this copy and out of the gather, with a try left, under the teleport's own gates (a bot-only party, no unread
+// member slot, a living lead bot on its floor and out of combat, no plan boss engaged). True: the gather's, the ladder's and the
 // strand's ceilings wait for the bring instead of pausing.
 inline bool FarBringPending(const Run& r, const Facts& f)
 {
     if (r.farBringDue.empty() || r.state != State::Running || !r.plan || !f.reviveRouteReturn)
         return false;
-    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const std::string& name : r.farBringDue)
     {
@@ -31796,9 +31799,10 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     }
     if (r.farBringDue.empty())
         return false;
-    // The teleport's own gates: a real player in the party would see it, and a lead bot off the floor or in a fight is no
-    // landing (as the route return's teleport and the summon read them).
-    if (!f.players.empty() || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+    // The teleport's own gates: a real player in the party would see it, an unread member slot is no bot-only party either
+    // (#1113), and a lead bot off the floor or in a fight is no landing (as the route return's teleport and the summon read
+    // them).
+    if (!f.players.empty() || f.unreadMemberSlots != 0 || !f.leadAlive || f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
         return false;
     for (const MemberFact& m : f.members)
     {

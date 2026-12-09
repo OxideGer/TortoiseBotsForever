@@ -354,11 +354,11 @@ The run protects itself with these rules:
   packs the party has not pulled (`AiPlayerbot.DungeonRunReviveRouteReturn`, default `1`; `0` is the old follow). A member resurrected near its party just
   follows, and a player-led run always keeps the follow (the bots follow the player). A member that did not get closer to the lead bot by 5 yd for 60 s
   (`AiPlayerbot.DungeonRunRouteReturnStallSec`; the time the walk is held back by a party fight does not count) is brought to it by teleport (bot-only
-  parties: a real player in the party would see it, and the ordinary gather walks the member in there); two teleports, each with its own budget, then the
+  parties: a real player in the party would see it, a member slot still loading holds it, and the ordinary gather walks the member in there); two teleports, each with its own budget, then the
   ordinary gather takes the member; the route itself never pauses the run (the gather keeps its own ceiling). A member farther from
   the lead bot than one `walk` reaches (`AiPlayerbot.ReactDistance`, measured in the same straight 3D line the walk judge uses, so a
   climb counts) is never walked to it: the stall budget's teleport brings it in instead, and a walk refused `too-far` is no pause
-  either, it stalls the route into that teleport (bot-only parties: a real player keeps the old pause). A summon walk the run had
+  either, it stalls the route into that teleport (bot-only parties: a real player, or a member slot still loading, keeps the old pause). A summon walk the run had
   converted for a straggler, refused as beyond that reach while the member lies behind the lead bot on the plan's route, falls back
   to the plan's own cleared points, one `walk` per point, to the lead bot's own point; there a point beyond one `walk`'s reach is
   passed, and three points without a way on, or a teleport the member's own route could not finish, end the route: the member is
@@ -400,7 +400,7 @@ The run protects itself with these rules:
 - It sends no step while a member is dead and regroups first.
 - It retries a refused gather once and then skips it.
 - It stops waiting for a straggler at the gather ceiling (30 s, 60 s on regroup); a straggler in a fight is waited for inside the same 90 s budget, and one still out then walks back (a summon by the run is a walk order, never a teleport). A member out of walk reach whose teleport is still due is waited for instead of paused on, up to that teleport's two tries.
-- It first walks a straggler by path; the run's summon of it is the same walk to the lead bot (no teleport). A member no walk reaches is instead brought by the run's own teleport in a bot-only party, never with a real player in the party, in a fight, dead, frozen, held, on another map or copy, onto a lead bot off its floor or in a fight, or with a plan boss engaged.
+- It first walks a straggler by path; the run's summon of it is the same walk to the lead bot (no teleport). A member no walk reaches is instead brought by the run's own teleport in a bot-only party, never with a real player in the party or a member slot still loading, in a fight, dead, frozen, held, on another map or copy, onto a lead bot off its floor or in a fight, or with a plan boss engaged.
 - It never sends a member to a lead bot that stands off the floor: more than 5 yards of air under it (a staircase or ramp reads a few yards above the floor under it, so the margin covers them; a hovering bot is a storey down), read the way the teleport landing reads the floor, so a lead bot left hovering in mid-air is no summon point and its own landing or rescue comes first. A wedged member's teleport return is no summon and still runs. A lead bot on a game-object platform or an elevator counts as on the floor. A lead bot left hanging that way for 30 seconds pauses the run with both heights.
 - It runs a member with attackers back to the party as a passive follower within 120 yd.
 - It pauses once on a missing item and then skips the dependent steps.

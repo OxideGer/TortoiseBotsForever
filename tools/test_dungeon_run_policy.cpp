@@ -32612,9 +32612,17 @@ static void TestHeldUnreachableBringDoesNotHoldTheRegroupForEver()
     stray.members = {spot("Rdmag", 50.0f, 6.0f), spot("Rdpri", 48.0f, 10.0f), spot("Rdrog", 52.0f, 12.0f)};
     stray.maxMemberYd = 52.0f;
     stray.units = {Unit(7, 7347, 50)};
+    struct SentOrder
+    {
+        std::string order;
+        std::string note;
+    };
+    std::vector<SentOrder> orders;
     for (int i = 0; i < 3000 && r.state == State::Running; ++i)
     {
         std::string const order = Tick(r, stray);
+        if (!order.empty())
+            orders.push_back(SentOrder{order, r.note});
         CHECK(order != "bring Rdmag");
         if (order.compare(0, 7, "summon ") == 0)
             OrderRefused(r, order, "unreachable: no path", &stray);
@@ -32622,6 +32630,31 @@ static void TestHeldUnreachableBringDoesNotHoldTheRegroupForEver()
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("the party did not gather within") != std::string::npos);
     CHECK(r.note.find("the lead bot is ") != std::string::npos);
+    // The ladder still did its part while the held bring teleported nobody: a straggler walk went out, every member the ladder
+    // walked was summoned only after its walk (the ladder's order: walk first, then the summon), and no teleport was sent at all.
+    // The regroup's stuck summon (15 s still) and the gather's own summon are no ladder rung: on this host each is already a
+    // walk to the lead bot, and only the ladder's says so in its note ("... after its walk: ... summoned to the lead").
+    std::size_t firstWalk = std::string::npos;
+    for (std::size_t i = 0; i < orders.size() && firstWalk == std::string::npos; ++i)
+        if (orders[i].order.compare(0, 5, "walk ") == 0)
+            firstWalk = i;
+    CHECK(firstWalk != std::string::npos);
+    bool ladderSummon = false;
+    for (std::size_t i = 0; i < orders.size(); ++i)
+    {
+        CHECK(orders[i].order.compare(0, 6, "bring ") != 0);
+        if (orders[i].order.compare(0, 7, "summon ") != 0 || orders[i].note.find(" after its walk") == std::string::npos)
+            continue;
+        ladderSummon = true;
+        std::string const name = orders[i].order.substr(7);
+        std::string const prefix = "walk " + name;
+        bool walkedFirst = false;
+        for (std::size_t j = 0; j < i && !walkedFirst; ++j)
+            walkedFirst = orders[j].order.compare(0, prefix.size(), prefix) == 0 &&
+                (orders[j].order.size() == prefix.size() || orders[j].order[prefix.size()] == ' ');
+        CHECK(walkedFirst); // the first walk <name> came before the ladder's summon <name>
+    }
+    CHECK(ladderSummon); // the ladder reached its summon rung for the stragglers it walked
 }
 
 // ... an unread party slot (a real player loading or offline) is no bot-only proof: no bring is queued, and a queued one is held.
@@ -32643,6 +32676,103 @@ static void TestUnreadMemberSlotHoldsTheUnreachableBring()
     CHECK(r.farBringDue.count("Rdmag") == 1);
     CHECK(!UnreachableBringHeld(r, lone, "Rdmag"));
     CHECK(UnreachableBringHeld(r, unread, "Rdmag"));
+}
+
+// #1113: an unread party slot holds every far bring's teleport, not only the one from an unreachable summon. A bring queued
+// from another source stays queued (no `bring` order), and the gather's read says no bring is due, so no ceiling waits for a
+// teleport that is not coming. With no unread slot the bring goes.
+static void TestUnreadMemberSlotHoldsTheFarBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p);
+    r.step = 1;
+    r.farBringDue.insert("Rdmag");
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    f.maxMemberYd = 50.4f;
+    f.unreadMemberSlots = 1;
+    std::string order;
+    CHECK(!FarBringTick(r, f, kTickMs, order)); // old code sent `bring Rdmag` here
+    CHECK(order.empty());
+    CHECK(r.farBringDue.count("Rdmag") == 1); // kept: the bring goes once the slot is read
+    CHECK(!FarBringPending(r, f));            // and no gather ceiling waits for it meanwhile
+    f.unreadMemberSlots = 0;
+    CHECK(FarBringTick(r, f, kTickMs, order));
+    CHECK(order == "bring Rdmag");
+}
+
+// #1113: the regroup's summon-walk failure hand-off (UpdateSummonWalks) keeps its far bring while a member slot is unread:
+// the bring's dispatch gate holds it, so the failed walk's record is not lost and the bring goes once the slot reads.
+static void TestUnreadMemberSlotKeepsTheRegroupHandoff()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Run r = Start(&p, 1);
+    r.regroup = true;
+    StartSummonWalk(r, "Cy", 138.0f);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.unreadMemberSlots = 1;
+    f.members = {Mem("Cy", 138.0f)};
+    f.maxMemberYd = 138.0f;
+    for (std::uint32_t ms = 0; ms <= SummonWalkBudgetMs(138.0f, kStragglerSettleMs) + kTickMs; ms += kTickMs)
+        UpdateSummonWalks(r, f, kTickMs);
+    CHECK(r.summonWalks.empty());
+    CHECK(r.farBringDue.count("Cy") == 1); // the walk's failure is queued, not dropped, while the slot reads unread
+    std::string order = Tick(r, f);
+    CHECK(order.compare(0, 6, "bring ") != 0); // the dispatch gate holds it: no teleport yet
+    CHECK(r.farBringDue.count("Cy") == 1);
+    f.unreadMemberSlots = 0;
+    order = Tick(r, f);
+    CHECK(order == "bring Cy"); // once the slot reads, the held bring goes out
+}
+
+// #1113: the route return's own fallback teleport (a walk refused beyond ReactDistance) is the route's, but it lands in the
+// party all the same: an unread member slot pauses naming the member instead of sending it, as a real player in the party does.
+static void TestUnreadMemberSlotPausesTheRouteReturnBring()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Move, 100, 0, 0),
+        Step(PlanStepKind::Move, 200, 0, 0), PullStep(300, {11322})};
+    auto refusedWalk = [&](std::uint32_t unread, Run& r, Facts& f)
+    {
+        r.step = 3;
+        r.waitFor.insert("Rhpri");
+        f = Party(200);
+        f.reviveRouteReturn = true;
+        f.routeReturnFarYd = 30.0f;
+        f.routeReturnStallMs = 5000;
+        f.unreadMemberSlots = unread;
+        MemberFact tanky = Mem("Tanky", 0);
+        tanky.x = 200.0f;
+        MemberFact priest = Mem("Rhpri", 152.32f, 60.0f);
+        priest.x = 60.0f;
+        priest.z = 60.0f;
+        f.members = {tanky, priest};
+        f.maxMemberYd = 152.32f;
+        std::string order;
+        (void)RouteReturnTick(r, f, kTickMs, order);
+        CHECK(order.rfind("walk Rhpri ", 0) == 0);
+        OrderRefused(r, order, "too-far: The point is more than 150 yd (AiPlayerbot.ReactDistance) from the lead bot. "
+            "Move in shorter legs.", &f);
+    };
+    Run unreadRun = Start(&p);
+    Facts unreadFacts;
+    refusedWalk(1, unreadRun, unreadFacts);
+    CHECK(unreadRun.state == State::Paused); // old code went on and sent `bring Rhpri`
+    CHECK(unreadRun.note.find("route return: Rhpri's next point is beyond AiPlayerbot.ReactDistance") == 0);
+    CHECK(unreadRun.note.find("bring it closer, then .bot run resume") != std::string::npos);
+    Run botRun = Start(&p);
+    Facts botFacts;
+    refusedWalk(0, botRun, botFacts);
+    CHECK(botRun.state == State::Running);
+    CHECK(botRun.note.find("the teleport brings it") != std::string::npos);
+    botRun.runMs += botFacts.routeReturnStallMs; // the stalled route's budget is due
+    std::string order;
+    (void)RouteReturnTick(botRun, botFacts, kTickMs, order);
+    CHECK(order == "bring Rhpri");
 }
 
 // ... and checked again when the teleport comes due: armed with the lead bot near the party, then the lead bot becomes the outlier
@@ -65905,6 +66035,9 @@ int main()
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
     TestUnreadMemberSlotHoldsTheUnreachableBring();
+    TestUnreadMemberSlotHoldsTheFarBring();
+    TestUnreadMemberSlotKeepsTheRegroupHandoff();
+    TestUnreadMemberSlotPausesTheRouteReturnBring();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestStrayLeadWithAnOutlierHoldsTheBring();
     TestStrayLeadClusterIsOneFloorAndAnOccupiedPoint();
