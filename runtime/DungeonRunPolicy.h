@@ -21842,11 +21842,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         else
             held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
     }
-    // The stand-row return's stand was read held: the refusal sticks for the step, so the walk back the rescue falls
-    // back to never takes an earlier point's later read for the stand's and walks the party into the pack. Latched
-    // here, where the stand's own read is judged, before the earlier points' reads replace it in the facts.
+    // The stand-row return's stand was read held, or its read never answered: the refusal sticks for the step, so the
+    // walk back the rescue falls back to never takes an earlier point's later read for the stand's and walks the party
+    // into the pack. Latched here, where the stand's own read is judged, before the earlier points' reads replace it in
+    // the facts. An unanswered read is no clear one either: the walk back reads the stand first (a clear read lifts the
+    // refusal there).
+    const PlanStep& standStep = r.plan->steps[r.strandIdx];
     if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && r.strandIdx + 1 == r.step &&
-        StandPointRefused(f, r.plan->steps[r.strandIdx]))
+        (StandPointRefused(f, standStep) || RescueLiveReach(f, standStep.x, standStep.y, standStep.z) == nullptr))
         r.standRefused = true;
     // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step

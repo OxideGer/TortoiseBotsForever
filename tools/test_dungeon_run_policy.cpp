@@ -14803,6 +14803,58 @@ static void TestStandPullRescueLatchesTheHeldStand_1104()
     CHECK(r.note.find("wipe return refused:") == 0);
 }
 
+// T25 (the #1104 follow-up, path C): the stand's own read never answers. The rescue waits kRescueScanWaitMs and then
+// treats the stand as held (never sending the lead bot onto a point nobody read), but the refusal must latch like a
+// held read's: the walk back the rescue falls back to reads the stand before passing it. Fails before the fix:
+// standRefused stayed false and the walk back walked to the unread stand.
+static void TestStandPullRescueLatchesAnUnreadStand_1104()
+{
+    // The entrance row, a route row, the stand, and the stand-pull pull row.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f); // the glue never answers a read: rescueRead stays false
+    CHECK(!up.rescueRead);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand and asks for its read
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    // No read answers: the rescue waits kRescueScanWaitMs, then the stand counts as held. Its refusal latches there,
+    // before the earlier points' own reads take the stand's place in the facts (fails before the fix: nothing latched
+    // an unread stand).
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs; ms += kTickMs)
+        CHECK(Tick(r, up).empty());
+    CHECK(r.standRefused);
+    CHECK(r.state == State::Running);
+    // The earlier points the rescue reads next never answer either: it gives up and walks back, never to the unread
+    // stand.
+    for (std::uint32_t ms = 0; ms <= 30 * kTickMs && r.strandDue && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, up).find("50.0") == std::string::npos); // no order to the unread stand
+    CHECK(!r.strandDue);                    // the rescue gave up on the stand
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the route row before the stand
+    // The lead bot reaches the earlier point: the walk back comes to the stand next.
+    Facts arrived = up;
+    arrived.leadX = 30.0f;
+    Tick(r, arrived);
+    CHECK(r.walkBack && r.walkBackIdx == 2);
+    // The party is back together beside the lead bot.
+    for (MemberFact& m : arrived.members)
+    {
+        m.x = 30.0f;
+        m.yd = 2.0f;
+    }
+    arrived.maxMemberYd = 2;
+    // No fresh read of the stand: no walk this tick, the stand is read first and passed only on a clear answer.
+    CHECK(Tick(r, arrived).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(r.note.compare(0, std::string("walk back: reading the stand of step").size(),
+        "walk back: reading the stand of step") == 0);
+    CHECK(r.state == State::Running); // never walked into the unread stand
+}
+
 // T24 (the #1104 round 2 MED): a refused stand's refusal survives `.bot run resume`. The resume's step reset and its
 // regroup clear everything of the step, standRefused too; the walk back the resume starts then came to the stand with
 // no refusal and no fresh read of it. The refusal is kept, so the walk back reads the stand before passing it: a held
@@ -66178,6 +66230,7 @@ int main()
     TestStandPullHeldStandStaysRefusedAfterEarlierReads_1104();
     TestStandPullFallbackRereadsTheStandBeforePassing_1104();
     TestStandPullRescueLatchesTheHeldStand_1104();
+    TestStandPullRescueLatchesAnUnreadStand_1104();
     TestStandPullRefusedStandSurvivesResume_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
