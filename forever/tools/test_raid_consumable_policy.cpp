@@ -542,6 +542,36 @@ int main()
             index.data(), index.size(), true) == nullptr);
     }
 
+    // LevellingFoodHoldsWithoutTheBoost: a core with the food data but no Well Fed XP-boost script never puts the boost
+    // on, so the food would be eaten again on every three-second trigger, and the "skip a food whose own buff is up"
+    // rule would make two foods alternate and drain both stacks. One meal buys a 30 s wait and then a 10 min hold, and
+    // the bot logs it once (#1074 follow-up).
+    {
+        rc::LevellingFoodWatch w;
+        bool logNow = false;
+        CHECK(rc::LevellingFoodAllowed(w, 1000, false, logNow) && !logNow);       // no meal yet: food is due
+        rc::NoteLevellingMeal(w, 1000);
+        CHECK(!rc::LevellingFoodAllowed(w, 20000, false, logNow) && !logNow);     // the meal is under way
+        CHECK(!rc::LevellingFoodAllowed(w, 31000, false, logNow) && logNow);      // 30 s gone: the hold starts, log once
+        CHECK(!rc::LevellingFoodAllowed(w, 40000, false, logNow) && !logNow);     // still held, not logged again
+        CHECK(rc::LevellingFoodAllowed(w, 631000, false, logNow) && !logNow);     // the ten minutes are over
+        rc::NoteLevellingMeal(w, 700000);
+        CHECK(!rc::LevellingFoodAllowed(w, 731000, false, logNow) && !logNow);    // a second hold logs nothing
+        // A boost that comes during a hold clears the watch: the food is due again, and a meal before the boost is too.
+        CHECK(rc::LevellingFoodAllowed(w, 740000, true, logNow) && !logNow);
+        CHECK_EQ(w.mealMs, 0u);
+        CHECK_EQ(w.holdStartMs, 0u);
+        rc::NoteLevellingMeal(w, 800000);
+        CHECK(rc::LevellingFoodAllowed(w, 805000, true, logNow) && !logNow);
+        CHECK_EQ(w.mealMs, 0u);
+        CHECK_EQ(w.holdStartMs, 0u);
+        // 0 is never a valid stamp (it means "none"): the host maps it to 1.
+        rc::LevellingFoodWatch zero;
+        rc::NoteLevellingMeal(zero, 0);
+        CHECK_EQ(zero.mealMs, 1u);
+        CHECK(!rc::LevellingFoodAllowed(zero, 20000, false, logNow) && !logNow);
+    }
+
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     std::printf("RESULT: %s (%d checks)\n", g_fail == 0 ? "PASS" : "FAIL", g_checks);
     return g_fail == 0 ? 0 : 1;
