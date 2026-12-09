@@ -865,7 +865,12 @@ bool PlayerbotAIConfig::Initialize()
     LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.RandomBotSpellIds", ""), randomBotSpellIds);
 	LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.PvpProhibitedZoneIds", "2255,656,2361,2362,2363,976,35,2268,3425,392,541,1446,3828,3712,3738,3565,3539,3623,4152,3988,4658,4284,4418,4436,4275,4323"), pvpProhibitedZoneIds);
 	LoadList<std::list<uint32> >(config.GetStringDefault("AiPlayerbot.ExtraTownGuardEntries", "5996,5997,5998,5999,6000,6001,6002,6003"), extraTownGuardEntries);
-    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.ExcludedZoneIds", "16593"), excludedZoneIds);
+    // 616 = Mount Hyjal (4.x): its graveyards do not release for these bots
+    // (dead-too-long rescues, revival at the corpse in the killer camp), so a
+    // bot sent there dies for the whole errand. The zone level is unknown in
+    // ai_playerbot_zone_level, which the farm planner now reads as unsafe; this
+    // also keeps random travel and quest picks out of it.
+    LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.ExcludedZoneIds", "16593,616"), excludedZoneIds);
     LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.AllowedCustomTransportEntries", "900002"), allowedCustomTransportEntries);
     LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.TravelWalkBridgeZones", "16591"), travelWalkBridgeZones);
     LoadList<std::vector<uint32> >(config.GetStringDefault("AiPlayerbot.TravelWalkBridgeAnchorZones", "44"), travelWalkBridgeAnchorZones);

@@ -190,6 +190,21 @@ Unit* GrindTargetValue::FindOrderPrey()
         float const dist = sServerFacade.GetDistance2d(bot, unit);
         if (best && dist >= bestDist)
             continue;
+        // An order drop or skin mob can stand inside an elite camp: the
+        // source fits the bot's level (GuildOrderDropMobFor), the camp does
+        // not. The order leg works alone even when the bot carries a distant
+        // group id, so the camp rule is the solo one: a masterless bot from
+        // level 4 refuses a kill with a hostile elite in the 40 yd danger
+        // band. Round 23: Wolffury, level 59, died nine times in the
+        // Hinterlands treant camp of level 60-62 elites.
+        if (!ai->HasRealPlayerMaster() && bot->GetLevel() >= 4)
+        {
+            WorldPosition mobPos(unit);
+            uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
+                ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
+            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel()))
+                continue;
+        }
         best = unit;
         bestDist = dist;
     }

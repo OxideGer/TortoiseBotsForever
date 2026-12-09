@@ -1386,6 +1386,13 @@ public:
     {
         return ai::travel_zone::IsExcluded(zoneOrAreaId, excludedZoneIds);
     }
+    // A custom zone the walk graph only bridges through (Riverglades): the
+    // route from one continent side to the other crosses it, but it is not
+    // planned farm ground.
+    bool IsWalkBridgeZone(uint32 zoneOrAreaId) const
+    {
+        return ai::travel_zone::IsExcluded(zoneOrAreaId, travelWalkBridgeZones);
+    }
     bool IsTransportEntryAllowed(uint64 entry) const
     {
         return ai::travel_zone::TransportAllowed(entry, allowedCustomTransportEntries);
