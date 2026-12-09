@@ -2038,8 +2038,10 @@ struct PackSpawnFact
     // The pull read classified its creature as Left this tick (beyond the band, on another floor): not the row's to
     // pull, so it never holds the row (a cleared row must not wait on it).
     bool readLeft = false;
-    // #946: a wait_clear guard that walks its own waypoint path (the spawn's creature_addon PathId): it holds no wait
-    // (WaitClearSpawnHolds: its walk takes it out of the row), but the wait may finish it when it runs (GuardFleeFinishable).
+    // #946: a spawn that walks its own waypoint path (the spawn's creature_addon PathId). A walker that is the pull
+    // row's own pack unit (role "pack") holds the wait until it dies, or the wait's timeout pauses the run
+    // (WaitClearSpawnHolds); a walker found only by the radius scan (role "") holds nothing: its walk takes it out of the
+    // row. Either way the wait may finish it when it runs (GuardFleeFinishable).
     bool walksPath = false;
 };
 
@@ -12609,15 +12611,17 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 // unfought bystander and the party walked to the group 11 stand 11 yd from it, the two-pack fight the row prevents).
 // A creature that moves on its own guards no spawn (WaitClearSpotIsSpawnBound).
 // A spawn the row guards (Facts::waitClearSpawns) still holds it: alive by its spawn id, hostile and attackable. The
-// movement type decides nothing here (the host reads a creature that follows a waypoint leader as roaming, and the
-// Gnomeregan wall's 6232 was dropped as one, 12-05): the glue already left out a creature's own waypoint path, and a
-// pull row's patrol-role spawn never guards a wait.
+// movement type decides little here (the host reads a creature that follows a waypoint leader as roaming, and the
+// Gnomeregan wall's 6232 was dropped as one, 12-05): a walker that is the pull row's own pack unit (role "pack") holds
+// the wait until it dies, or the wait's timeout pauses the run (the Maraudon larva 13533 was out on its 617 yd lap when
+// the wait, 1 s after arrival, saw nothing near the spot); a walker found only by the radius scan (role "") holds
+// nothing, and a pull row's patrol-role spawn never guards a wait.
 inline bool WaitClearSpawnHolds(const Run& r, const PackSpawnFact& s)
 {
     // A spawn the run gave up on (the pull row's pullback refused it unreachable, or its re-pulls left it for the step:
     // the run-wide sets) never holds the wait either: that row went on without it, and so does this one.
-    return s.role != "patrol" && !s.walksPath && s.alive && s.guid && s.hostile && s.attackable && !r.unreachable.count(s.guid) &&
-        !r.residueOutOfReach.count(s.guid);
+    return s.role != "patrol" && (s.role == "pack" || !s.walksPath) && s.alive && s.guid && s.hostile && s.attackable &&
+        !r.unreachable.count(s.guid) && !r.residueOutOfReach.count(s.guid);
 }
 
 inline std::uint32_t WaitClearSpawnLeft(const Run& r, const PlanStep& s, const Facts& f)
@@ -12648,7 +12652,8 @@ inline std::string WaitClearGuardList(const Run& r, const PlanStep& s, const Fac
         if (WaitClearSpawnHolds(r, w))
         {
             named.insert(w.entry);
-            add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId));
+            add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId) +
+                (w.walksPath ? " (walks its waypoint path)" : ""));
         }
     for (const HostileSpot& h : f.clearUnits)
         if (WaitClearSpotIsSpawnBound(s, h) && named.insert(h.entry).second)
@@ -38400,11 +38405,18 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 if (spawnLeft)
                 {
                     // The spawn this row guards is still alive: never advance to the next stand on it (the old
-                    // boundary dropped an unengaged survivor as a bystander and the next pull met it).
+                    // boundary dropped an unengaged survivor as a bystander and the next pull met it). A walker that is
+                    // the pull row's own pack unit holds wherever its path has taken it: the text names it as on its
+                    // path, not at its spawn.
+                    bool walkerHolds = false;
+                    for (const PackSpawnFact& w : f.waitClearSpawns)
+                        if (w.walksPath && WaitClearSpawnHolds(r, w))
+                            walkerHolds = true;
                     std::string const entries = WaitClearGuardList(r, *s, f);
-                    Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " +
-                        (entries.empty() ? std::string("a hostile") : entries) +
-                        " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip");
+                    std::string const named = entries.empty() ? std::string("a hostile") : entries;
+                    Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + named +
+                        (walkerHolds ? " still alive: kill it, then .bot run resume, or .bot run skip"
+                                     : " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip"));
                 }
                 // The wait ran out: hostiles left that do not fight the party (a
                 // bystander on any floor, a patrol that walked in) finish the step
