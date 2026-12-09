@@ -214,6 +214,60 @@ static void TestRitualFailuresPause()
     CHECK(r.state == State::Paused && Has(r.note, "no answer") && ticks <= 6);
 }
 
+// uld-full-1200 step 121 (keepers altar 130511): the gather timed out with Ulrog 23 yd off, the resume re-picked the
+// party and the event started. The run now retries the gather once on the same step without the bots the timeout named,
+// and pauses on a second timeout. A resume does not give the retry back.
+static void TestRitualGatherTimeoutRetriesOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {KeepersRitual()};
+    char const* timeout = "ritual: ritual gathering timed out (not at the altar: Heals 22.7 yd)";
+    Run r = Start(&plan);
+    Facts f = Party();
+    CHECK(Tick(r, f) == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+    CHECK(r.phase == Phase::AwaitTask);
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once without Heals"));
+    CHECK(Has(r.note, "not at the altar: Heals 22.7 yd"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string order;
+    for (int i = 0; i < 200 && order.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            order = o;
+    }
+    CHECK(order.compare(0, 7, "ritual ") == 0);
+    CHECK(order.find(" Heals") == std::string::npos);
+    CHECK(order.find(" Rogue") != std::string::npos); // the next-nearest bot fills in
+    CHECK(r.phase == Phase::AwaitTask);
+    // A second timeout on the step is the pause with today's text.
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && Has(r.note, "ritual 130511 failed") && Has(r.note, "gathering timed out"));
+    // A resume does not give the retry back: the resumed order's timeout pauses again.
+    CHECK(Resume(r));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string resumed;
+    for (int i = 0; i < 2000 && resumed.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            resumed = o;
+    }
+    CHECK(!resumed.empty());
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Paused && Has(r.note, "failed"));
+}
+
 static void TestKeepersHoldFightsTheWavesToTheEnd()
 {
     DungeonPlan plan;
@@ -1258,6 +1312,7 @@ int main()
     TestHoldOwnsItsEventUnits();
     TestRitualStartsTheEvent();
     TestRitualFailuresPause();
+    TestRitualGatherTimeoutRetriesOnce();
     TestKeepersHoldFightsTheWavesToTheEnd();
     TestEncounterFailGoesBackToTheStart();
     TestHoldByUnitsAndItsCeiling();
