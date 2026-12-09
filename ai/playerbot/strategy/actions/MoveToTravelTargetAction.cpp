@@ -17,6 +17,7 @@
 #include "playerbot/TravelMgr.h"
 #include "host/travel/TbTravelNodeCore.h"
 #include "playerbot/TravelRepickPolicy.h"
+#include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/TravelLegChainPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
@@ -412,7 +413,26 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
     WorldPosition const botPos(bot);
     bool const watched = ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) ||
         ai->HasPlayerNearby(location, sPlayerbotAIConfig.reactDistance);
-    if (ai::WatchedRescueMayStep(watched, target->IsForced()))
+    bool botAirborne = false;
+    if (watched && !bot->IsFlying())
+    {
+        if (Map* const map = bot->GetMap())
+        {
+            float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(),
+                botPos.getX(), botPos.getY(), botPos.getZ());
+            if (ai::StoredLegHangsInTheAir(botPos.getZ(), surface))
+            {
+                WorldPosition probe = botPos;
+                bool const hasNavmeshFloor = probe.isMmapLoaded(bot->GetInstanceId()) &&
+                    probe.ClosestCorrectPoint(2.0f, 3.0f, bot->GetInstanceId()) &&
+                    std::fabs(probe.getZ() - botPos.getZ()) <= 3.0f;
+                botAirborne = ai::DispatchPointHangsInTheAir(bot->IsFlying(), bot->GetTransport() != nullptr,
+                    botPos.getZ(), surface, hasNavmeshFloor);
+            }
+        }
+    }
+    bool const blockedByWatch = ai::StuckTravelRescueWatched(watched, botAirborne);
+    if (ai::WatchedRescueMayStep(blockedByWatch, target->IsForced()))
     {
         // A watched rescue refuses the teleport but the walk is unwatched:
         // stepping toward the target instead of returning silently keeps
@@ -424,7 +444,7 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
         }
         return false;
     }
-    if (watched)
+    if (blockedByWatch)
         return false;
 
     AiObjectContext* context = ai->GetAiObjectContext();
@@ -445,7 +465,7 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
             found = true;
             break;
         }
-        if (!found || ai->HasPlayerNearby(landing, sPlayerbotAIConfig.reactDistance))
+        if (!found || (!botAirborne && ai->HasPlayerNearby(landing, sPlayerbotAIConfig.reactDistance)))
             return false;
         landedOn = "node";
     }
