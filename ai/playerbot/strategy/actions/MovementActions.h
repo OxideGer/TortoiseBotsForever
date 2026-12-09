@@ -240,14 +240,14 @@ namespace ai
     private:
         bool GeneratePathAvoidingHazards(std::vector<WorldPosition>& movePath);
         // Shared by the follow and chase keep-out holds: plan against each
-        // listed creature near the bot for goal (gx, gy), then (ax, ay) if the
-        // first is clear; `engaged` carries the hysteresis, `nativeType` is
+        // listed creature near the bot for goal (gx, gy, gz), then (ax, ay) if
+        // the first is clear; `engaged` carries the hysteresis, `nativeType` is
         // the core generator (follow or chase) stopped when holding.
         // `first` (the chase target) is planned against before the cached
         // 15 yd list, so a target that is itself a keep-out creature is
         // known from any distance. `tankChase`: the bot is a tank on a chase,
         // which skips the rows that give tanks a pass.
-        bool HoldOutsideKeepout(float gx, float gy, float ax, float ay, ObjectGuid& engaged,
+        bool HoldOutsideKeepout(float gx, float gy, float gz, float ax, float ay, ObjectGuid& engaged,
             MovementGeneratorType nativeType, Unit* first = nullptr, bool tankChase = false);
 
         LedgeStepDownClock ledgeStepDown;

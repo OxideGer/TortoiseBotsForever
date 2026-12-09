@@ -114,6 +114,15 @@ namespace ai
         return true;
     }
 
+    // How far above or below a mine the hold's deciding points are: the bot's
+    // spot and the goal it follows or chases to, whichever is closer to the
+    // mine's height. A bot on a ledge above a mine whose goal is down at the
+    // mine's level is held as on the mine's floor.
+    inline float ProximityMineHoldDz(float mineZ, float botZ, float goalZ)
+    {
+        return std::min(std::fabs(mineZ - botZ), std::fabs(mineZ - goalZ));
+    }
+
     // The marker that makes a live listed creature a keep-out: its aura, or
     // nothing for an aura-less row (auraSpellId 0), where the creature is the
     // hazard whenever it is alive.

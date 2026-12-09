@@ -21,7 +21,10 @@ class MineFollowChaseWiringTest(unittest.TestCase):
         fn = body(MOVEMENT, "bool MovementAction::HoldOutsideKeepout(")
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", fn)
         self.assertIn("ProximityMineKeepoutRowAt(*mine,", fn)
-        self.assertIn("unit->GetPositionZ() - bot->GetPositionZ()", fn)
+        self.assertIn("ProximityMineHoldDz(unit->GetPositionZ(), bot->GetPositionZ(), gz)", fn)
+        # The goal's height reaches the hold from both callers: follow and chase pass the target's z.
+        self.assertIn("HoldOutsideKeepout(slotX, slotY, target->GetPositionZ(), target->GetPositionX(), target->GetPositionY(),", MOVEMENT)
+        self.assertIn("HoldOutsideKeepout(gx, gy, target->GetPositionZ(), gx, gy, keepoutChaseEngaged, CHASE_MOTION_TYPE,", MOVEMENT)
         # Judged on the trigger's own terms, exactly as GenericTriggers.cpp registers the mine's hazard.
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(unit), sServerFacade.IsHostileTo(unit, bot),", fn)
         self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat())", fn)

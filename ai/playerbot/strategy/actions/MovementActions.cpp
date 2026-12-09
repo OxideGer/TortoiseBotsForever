@@ -3220,7 +3220,7 @@ bool MovementAction::HoldFollowOutsideKeepout(Unit* target, float distance, floa
     float const slotAngle = target->GetOrientation() + angle;
     float const slotX = target->GetPositionX() + distance * cos(slotAngle);
     float const slotY = target->GetPositionY() + distance * sin(slotAngle);
-    return HoldOutsideKeepout(slotX, slotY, target->GetPositionX(), target->GetPositionY(),
+    return HoldOutsideKeepout(slotX, slotY, target->GetPositionZ(), target->GetPositionX(), target->GetPositionY(),
         keepoutFollowEngaged, FOLLOW_MOTION_TYPE);
 }
 
@@ -3677,7 +3677,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     // does not see a sludge chased from farther away until the bot is almost
     // in its pulse.
     Unit* const targetUnit = target->ToUnit();
-    if (!HoldOutsideKeepout(gx, gy, gx, gy, keepoutChaseEngaged, CHASE_MOTION_TYPE, targetUnit, tankChase))
+    if (!HoldOutsideKeepout(gx, gy, target->GetPositionZ(), gx, gy, keepoutChaseEngaged, CHASE_MOTION_TYPE, targetUnit, tankChase))
     {
         keepoutChaseHoldTarget = ObjectGuid();
         return false;
@@ -3735,7 +3735,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     return true;
 }
 
-bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, ObjectGuid& engaged,
+bool MovementAction::HoldOutsideKeepout(float gx, float gy, float gz, float ax, float ay, ObjectGuid& engaged,
     MovementGeneratorType nativeType, Unit* first, bool tankChase)
 {
     float const bx = bot->GetPositionX(), by = bot->GetPositionY();
@@ -3775,8 +3775,11 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, 
                 PlayerbotAI::IsTank(bot), bot->IsInCombat());
         if (mineRowInUse)
         {
-            // #1116: the bands are 2D, so a mine on another floor holds nobody.
-            if (!ProximityMineKeepoutRowAt(*mine, unit->GetPositionZ() - bot->GetPositionZ(), mineRow))
+            // #1116: the bands are 2D, so a mine is judged by the height of the
+            // bot and of the goal it is heading for: a bot above a mine whose
+            // goal stands at the mine's level is still held.
+            if (!ProximityMineKeepoutRowAt(*mine,
+                    ProximityMineHoldDz(unit->GetPositionZ(), bot->GetPositionZ(), gz), mineRow))
                 continue;
             row = &mineRow;
         }

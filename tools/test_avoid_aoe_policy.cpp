@@ -436,6 +436,14 @@ int main()
     CHECK(!ai::ProximityMineKeepoutRowAt(*mine, 13.0f, offFloor));               // 13 yd up is outside the 12 yd ring
     std::cout << "  [PASS] a mine holds a bot only on its own floor\n";
 
+    // #1116 r3: the hold's height is the closer of the bot's spot and the goal: a bot 15 yd above a mine whose goal stands at the
+    // mine's level is held (dz 0), a goal 15 yd up over a bot on the mine's floor too; both above (14 yd) is no row at 12 yd.
+    CHECK(ai::ProximityMineHoldDz(0.0f, 15.0f, 0.0f) == 0.0f);  // the goal is at the mine's level
+    CHECK(ai::ProximityMineHoldDz(0.0f, 0.0f, 15.0f) == 0.0f);  // the bot stands at the mine's level
+    CHECK(ai::ProximityMineHoldDz(0.0f, 15.0f, 14.0f) == 14.0f); // both above: the closer one
+    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, ai::ProximityMineHoldDz(0.0f, 15.0f, 14.0f), offFloor));
+    std::cout << "  [PASS] the hold reads the bot's and the goal's height\n";
+
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;
 }
