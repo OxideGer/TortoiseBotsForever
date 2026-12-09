@@ -347,7 +347,10 @@ def check_boundaries():
                "ai/playerbot/policy/raid/RaidConsumablePolicy.h", "ai/playerbot/policy/world/FreeGrindPolicy.h",
                "ai/playerbot/strategy/actions/RaidConsumableAction.cpp",
                "ai/playerbot/strategy/triggers/RaidConsumableTrigger.h",
-               "ai/playerbot/strategy/values/GrindTargetValue.cpp"}
+               "ai/playerbot/strategy/values/GrindTargetValue.cpp",
+               # The combat kit's spec tab is the factory's own resolution: the role/spec feature reads it there (a forced
+               # non-tank role disarms a protection tab), so that factory header changes with it.
+               "ai/playerbot/AiFactory.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
