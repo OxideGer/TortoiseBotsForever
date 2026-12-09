@@ -3470,6 +3470,7 @@ def test_plan_migration_strings_fit_their_columns():
 DME_LIVE_FIX = '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql'
 DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
 DME_LIVE_GROUPS_FIX = '2026_12_08_01_tortoisebots_plan_dire_maul_east_live_groups.sql'
+DME_STAND_FIX = '2026_12_10_03_tortoisebots_plan_dire_maul_east_stand_54.sql'
 # The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
 DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
 
@@ -3971,6 +3972,57 @@ def dme_stand_pull_distances(steps, by_step, units, spawns, paths):
     return errors
 
 
+DME_STAND_EVIDENCE_YD = 1.0   # the stand is on a point the plan or a spawn proves
+DME_STAND_STOREY_YD = 3.0     # the lower floor lies 20+ yd below the upper one: only its own storey can reach the stand
+
+
+def _dme_stand_54_errors(steps, units, spawns):
+    """Run steps 54 and 56 of dire_maul_east stand on upper-floor ground and 22+ yd from every pack still alive.
+
+    dme-1731 (2026-12-09): both stood at -60 -380, which has no z -4 spawn within 15 yd (spawns-map429.tsv holds the
+    upper floor's lane y -345..-365 and the satyr row y -395..-405; the lower floor lies under the point), and the lead's
+    walk there turned back west on partial routes (two stall:partial pauses) to the opening stand. Each stand now sits
+    within 1 yd in 2D and in height of an upper-floor static spawn or of a point another plan row walks, 22+ yd from every
+    pack unit still alive when the party stands there (plan order: a pack pulled by an earlier row is dead; the lower
+    floor is another storey), and inside the 33 yd ranged shot of the pack its stand pull serves."""
+    errors = []
+    static = [s for s in spawns if not s['path'] and abs(s['z'] + 4.05) <= 2.0]
+    moved = {(0, 54), (0, 56)}
+    walks = [(k, float(s['x']), float(s['y']), float(s['z'])) for k, s in steps.items()
+             if s['kind'] == 'move' and k not in moved]
+    for seq in (54, 56):
+        key = (0, seq)
+        row = steps.get(key)
+        if row is None or row['kind'] != 'move' or not str(row['comment']).startswith('pull stand'):
+            errors.append(f'dire_maul_east {key} is not a pull stand row')
+            continue
+        at = (float(row['x']), float(row['y']), float(row['z']))
+        evidence = [f'spawn {s["guid"]}' for s in static
+                    if math.hypot(s['x'] - at[0], s['y'] - at[1]) <= DME_STAND_EVIDENCE_YD
+                    and abs(s['z'] - at[2]) <= DME_STAND_EVIDENCE_YD]
+        evidence += [f'row {k[0]}:{k[1]}' for k, x, y, z in walks
+                     if math.hypot(x - at[0], y - at[1]) <= DME_STAND_EVIDENCE_YD
+                     and abs(z - at[2]) <= DME_STAND_EVIDENCE_YD]
+        if not evidence:
+            errors.append(f'dire_maul_east {key} stand {at[0]:.3f} {at[1]:.3f} {at[2]:.3f} is within 1 yd of no upper-floor '
+                          f'spawn and no other plan row point: it is off the upper floor mesh')
+        alive = [(math.hypot(float(u['x']) - at[0], float(u['y']) - at[1]), u) for u in units
+                 if (int(u['leg']), int(u['seq'])) >= key and abs(float(u['z']) - at[2]) <= DME_STAND_STOREY_YD]
+        alive.sort(key=lambda pair: pair[0])
+        for d, u in alive:
+            if d < DME_AGGRO_YD:
+                errors.append(f'dire_maul_east {key} stand: {u["entry"]} of {u["leg"]}:{u["seq"]} is {d:.1f} yd away '
+                              f'(a living pack, min {DME_AGGRO_YD:.0f})')
+        pull = steps.get((0, seq + 1))
+        if pull is None or pull['kind'] != 'pull':
+            errors.append(f'dire_maul_east {key}: no pull row serves its stand')
+            continue
+        to_centre = math.hypot(float(pull['x']) - at[0], float(pull['y']) - at[1])
+        if to_centre > DME_SHOT_YD:
+            errors.append(f'dire_maul_east {key}: its pull centre is {to_centre:.1f} yd away (want <= {DME_SHOT_YD:.0f}: the shot)')
+    return errors
+
+
 def test_dire_maul_east_camp_fix():
     """Issue #931 (round 2 of the Dire Maul East live run): the tangler opening, the strip at y -200 and the satyr camps.
 
@@ -4353,6 +4405,13 @@ def test_dire_maul_east_live_groups():
         got = sorted(int(u['entry']) for u in by_step.get(k, []))
         if got != sorted(entries):
             errors.append(f'{comment} owns {got}, want {sorted(entries)}')
+    # The stand fix of the dme-1731 run (2026-12-09): rows 54 and 56 move onto the upper floor. The rule also runs on the
+    # plan without the fix, where it must flag both old -60 -380 points: otherwise it cannot catch this issue.
+    final_steps, final_units = final_plan('dire_maul_east')
+    errors += _dme_stand_54_errors(final_steps, final_units, spawns)
+    unfixed = _dme_stand_54_errors(*final_plan('dire_maul_east', skip=DME_STAND_FIX), spawns)
+    if sum('no upper-floor spawn' in e for e in unfixed) != 2:
+        errors.append('the stand rule does not flag both -60 -380 stands on the plan without its fix: it cannot catch this issue')
     return errors
 
 
