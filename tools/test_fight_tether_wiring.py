@@ -230,11 +230,16 @@ class FightTetherWiringTest(unittest.TestCase):
         # #1141: the core chase at the end of MoveIntoRange was the one walk no tether check covered.
         fn = body(REACH_H, "virtual bool MoveIntoRange(Unit* target, float distance)", "\n        }\n")
         self.assertEqual(fn.count("ChaseTo("), 1)
-        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"), fn.index("ChaseTo(target, distance"))
+        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, range)"), fn.index("ChaseTo(target, distance"))
+        # The hold is asked with the full reach (the pick's measure), not the chase's stop distance.
+        self.assertNotIn("FightTetherReachHeld(ai, bot, target, distance)", fn)
         # Only a hostile chase: a healer's walk to its patient is not held by the hostile pick's envelope.
         self.assertIn("if (!sServerFacade.IsFriendlyTo(bot, target))", fn)
-        # And the chase's own end for a far or out-of-sight unit is that unit's spot (ChaseTo hands it to a walk there).
-        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, distance)"),
+        # And the chase's own end for a far or out-of-sight unit is that unit's spot (ChaseTo hands it to a walk there). The bound is
+        # asked first and the sight ray only for a spot outside it: with the tether off the chase pays no second ray.
+        self.assertLess(fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"),
+                        fn.index("IsWithinLOSInMap(target"))
+        self.assertLess(fn.index("FightTetherReachHeld(ai, bot, target, range)"),
                         fn.index("FightTetherAllowsPoint(ai, bot, target->GetPositionX()"))
         self.assertIn("botPosition.distance(targetPosition) > sPlayerbotAIConfig.sightDistance", fn)  # ChaseTo's own measure
         self.assertIn("!bot->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS)", fn)

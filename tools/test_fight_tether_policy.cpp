@@ -126,9 +126,10 @@ int main()
         CHECK(!FightTetherOutside(t, melee));
     }
 
-    // A unit the member would have to leave the bound for is no pick (new targets beyond the bound). A ranged member's walk back ends
-    // kFightTetherEdgeMarginYd inside the bound, so the pick uses that same envelope: a unit 1.5 yd inside the old edge (bound + reach)
-    // is no pick any more (it was one: the walk refused it and the unit was held 8 s for nothing), one 4 yd inside still is.
+    // A unit the member would have to leave the bound for is no pick (new targets beyond the bound). The approach stops reach - 3.5 yd
+    // short of the unit, so its walk's envelope is the bound + reach - 3.5; the pick's edge, bound - 3 + reach, sits 0.5 yd looser
+    // than the walk and so never refuses a unit the walk can reach. A unit 1.5 yd inside the old edge (bound + reach) is no pick any
+    // more (it was one: the walk refused it and the unit was held 8 s for nothing), one 4 yd inside still is.
     {
         FightTether t = TankTether();
         FightTetherMember mage = At(FightTetherRole::Ranged, 10.0f);

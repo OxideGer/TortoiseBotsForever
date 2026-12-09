@@ -238,10 +238,12 @@ namespace ai
     }
 
     // Whether the member may go for a unit at (ux, uy, uz) with a reach of reachYd (a spell's range, the melee reach): not when it
-    // would have to stand past the bound to reach it. A ranged or healer member's walk back ends kFightTetherEdgeMarginYd inside the
-    // bound (FightTetherWalkBack), so its pick uses the same envelope, the bound less that margin: a pick at the bound plus the reach
-    // is picked, its walk refused, and the unit is held kFightTetherTargetHoldMs for nothing. A melee member's walk is the chase's,
-    // which ends at the bound itself, and it is only asked about a runner (FightTetherApplies).
+    // would have to stand past the bound to reach it. A ranged or healer member's approach stops RangedApproachStopDistance(reach)
+    // less the contact distance short of the unit (reach - 3.5 yd for a spell's range), so its walk reaches a unit at most the
+    // bound plus that stop distance out. The pick stops at the bound less kFightTetherEdgeMarginYd plus the reach: 0.5 yd looser
+    // than the walk, so it never refuses a unit the walk could reach, while a pick at the bound plus the reach was taken, its walk
+    // refused, and the unit then held kFightTetherTargetHoldMs for nothing. A melee member's walk is the chase's, which ends at the
+    // bound itself, and it is only asked about a runner (FightTetherApplies).
     inline bool FightTetherMayReach(FightTether const& t, FightTetherMember const& m, float ux, float uy, float uz, float reachYd)
     {
         if (!FightTetherApplies(t, m))
