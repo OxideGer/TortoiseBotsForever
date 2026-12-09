@@ -405,9 +405,13 @@ std::vector<FarmZoneTargetFailure> FarmZoneFailures(uint32_t botGuidLow,
 // plan zone through the zone-move path. A drop or skin spot's empty dwell
 // only counts after the bot has worked the zone kDropSkinZoneDwellSeconds:
 // its first dwells prove nothing while prey is still being found or
-// respawning. World thread only (travel pick).
+// respawning. `arrivedInZone` is false while the bot has not stood in the
+// zone, and `travelStuck` marks a failed walk or taxi there: neither waits
+// for the dwell clock, because neither says anything about the ground.
+// World thread only (travel pick).
 void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin = false,
-    uint32_t zoneDwellSec = UINT32_MAX);
+    uint32_t zoneDwellSec = UINT32_MAX, bool arrivedInZone = true,
+    bool travelStuck = false);
 
 // An order-leg zone search landed: the consecutive-failure count for the
 // zone resets. Farm only; the leg streak restarts on a leg change instead.

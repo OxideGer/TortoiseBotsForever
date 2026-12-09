@@ -4,6 +4,7 @@
 #include "../runtime/GuildOrderGiveUpPolicy.h"
 
 #include <cstdio>
+#include <vector>
 
 using namespace TortoiseBots::GuildOrders;
 
@@ -47,6 +48,22 @@ int main()
     CHECK(NextZonePick(false, 0, 7, 1) == 0);
     // An empty plan picks nothing: the caller ends the order as no source.
     CHECK(NextZonePick(false, 0, 0, 0) == 0);
+    // The re-pick after a failed search never lands on the zone just left:
+    // a re-sorted plan can put it at the stored start, and drop/skin zones
+    // carry liveNodes -1 yet remain pickable.
+    {
+        FarmZone first; first.zoneId = 10; first.liveNodes = 1;
+        FarmZone second; second.zoneId = 20; second.liveNodes = -1;
+        FarmZone third; third.zoneId = 30; third.liveNodes = 0;
+        std::vector<FarmZone> zones{ first, second, third };
+        CHECK(NextFarmZonePick(zones, 0, 10) == 1);
+        CHECK(NextFarmZonePick(zones, 2, 30) == 0);
+        CHECK(NextFarmZonePick(zones, 1, 10) == 1);
+        std::vector<FarmZone> one{ first };
+        CHECK(NextFarmZonePick(one, 0, 10) == 0);
+        std::vector<FarmZone> none;
+        CHECK(NextFarmZonePick(none, 0, 10) == none.size());
+    }
     CHECK(ClassifyZoneMove(3600, 0) == ZoneMoveTrigger::NoProgress);
     CHECK(ClassifyZoneMove(7200, 2) == ZoneMoveTrigger::NoProgress);
 
@@ -162,6 +179,11 @@ int main()
     CHECK(!SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds - 1));
     CHECK(SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds));
     CHECK(SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds * 3));
+    // A failed walk or taxi is a verdict on the road, and a bot that never
+    // reached the zone has not worked its ground: neither waits for the dwell.
+    CHECK(SearchFailsMoveZoneGated(3, false, true, 0, false));
+    CHECK(SearchFailsMoveZoneGated(3, false, true, 0, true, true));
+    CHECK(!SearchFailsMoveZoneGated(2, false, true, 0, false));
     // A zone that already paid keeps the bot whatever the dwell.
     CHECK(!SearchFailsMoveZoneGated(9, true, true, kDropSkinZoneDwellSeconds * 3));
 

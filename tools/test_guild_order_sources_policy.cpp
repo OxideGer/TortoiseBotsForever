@@ -669,6 +669,14 @@ int main()
         CHECK(FarmSpotDangerRingYd(SourceDrop) == kFarmSpotPullDangerYd);
         CHECK(FarmSpotDangerRingYd(SourceSkin) == kFarmSpotPullDangerYd);
         CHECK(FarmSpotDangerRingYd(SourceOre | SourceDrop) == kFarmSpotCampDangerYd);
+        // A plan names zone ground: a sub-area resolves to its parent, and a
+        // walk-bridge zone never plans at all.
+        CHECK(NormalizeFarmZoneId(0, 0, false) == 0);
+        CHECK(NormalizeFarmZoneId(2079, 0, false) == 2079);
+        CHECK(NormalizeFarmZoneId(2079, 17, false) == 17);
+        CHECK(NormalizeFarmZoneId(16591, 0, false) == 16591);
+        CHECK(NormalizeFarmZoneId(16591, 0, true) == 0);
+        CHECK(NormalizeFarmZoneId(2079, 17, true) == 0);
         // Two zones equally close: the richer spot (its own walk included)
         // ranks first. A richer camp 632 yd out no longer outranks the one at
         // hand: the zone distance decides before the yield.

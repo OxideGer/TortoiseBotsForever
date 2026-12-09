@@ -164,7 +164,7 @@ class ZoneProgressResetTest(unittest.TestCase):
         # The first in-zone tick must compare against the pick-time count, or
         # an item looted on the way there is swallowed as the baseline.
         self.assertRegex(FARM, r"if \(!trip\.zoneSinceMs\)\s*\{\s*trip\.zoneSinceMs = nowMs;\s*"
-            r"if \(bagCount > trip\.lastCount\)")
+            r"trip\.routeRefusals = 0;\s*if \(bagCount > trip\.lastCount\)")
 
 
 class DropDwellGraceTest(unittest.TestCase):
@@ -175,8 +175,9 @@ class DropDwellGraceTest(unittest.TestCase):
             r"trip\.drop \|\| trip\.skin, zoneDwellSec\)")
 
     def test_store_gates_the_count(self):
-        self.assertIn("SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec)",
+        self.assertIn("SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec,",
             search_failed())
+        self.assertIn("arrivedInZone, travelStuck)", search_failed())
         self.assertNotIn("if (SearchFailsMoveZone(record.searchFailsInZone, gathered))", search_failed())
 
 
@@ -207,6 +208,57 @@ class DeliveryRobustnessTest(unittest.TestCase):
     def test_overdue_row_is_nudged(self):
         self.assertIn("record.deliverNow = true;", between(STORE,
             "bool DeliveryStoreNoteWalkOverdue(", "void ForgetDeliveryStoreWatch("))
+
+
+class RoundTwoTravelRecoveryTest(unittest.TestCase):
+    """Fix 1: a stalled flight point, a refused road and a jumping plan."""
+
+    def test_stalled_flight_point_is_retired_at_once(self):
+        travel = step_travel()
+        self.assertIn("bool const flightPoint = trip.flightPlanned || trip.stallFlightTried;", travel)
+        self.assertIn("trip.tried.insert(trip.pointIndex);", travel)
+        self.assertIn("trip.stallFlightTried = true;", travel)
+        self.assertRegex(travel, r"NoteSearchFailed\(botGuidLow, zoneId,\s*"
+            r"trip\.drop \|\| trip\.skin, zoneDwellSec, arrivedInZone, true\);")
+        # The point is retired after the first stall, before the three-stall
+        # walk ladder can spend two more minutes at the same master.
+        self.assertLess(travel.index("if (flightPoint)"),
+            travel.index("FarmTravelStallMovesZone(trip.travelStalls)"))
+
+    def test_the_stall_clock_stops_in_combat(self):
+        self.assertRegex(step_travel(),
+            r"if \(bot->IsInCombat\(\)\)\s*trip\.lastMoveMs = 0;")
+
+    def test_one_route_refusal_asks_for_a_flight_before_moving_the_zone(self):
+        travel = step_travel()
+        refusal = travel[travel.index("else if (routeRefused)"):]
+        self.assertIn("++trip.routeRefusals;", refusal)
+        self.assertIn("if (trip.routeRefusals > 1)", refusal)
+        self.assertIn("trip.forceFlight = true;", refusal)
+        self.assertLess(refusal.index("if (trip.routeRefusals > 1)"),
+            refusal.index("else\n                trip.forceFlight = true;"))
+        # A zone change spends the count; a same-zone arrival does too.
+        self.assertGreaterEqual(travel.count("trip.routeRefusals = 0;"), 2)
+
+    def test_the_repick_after_a_failed_search_skips_the_zone_left(self):
+        travel = step_travel()
+        self.assertIn("NextFarmZonePick(plan.zones,", travel)
+        self.assertIn("row->farmZoneLeftId);", travel)
+
+    def test_the_planner_normalizes_area_ids_and_rejects_bridges(self):
+        self.assertIn("NormalizeFarmZoneId(rawAreaId,", FARM)
+        self.assertIn("sPlayerbotAIConfig.IsWalkBridgeZone(rawAreaId)", FARM)
+
+    def test_boarding_stage_uses_the_loaded_npc_and_names_its_failure(self):
+        self.assertIn("tbhost::taxi::FlightMasterAtNode(bot, planFrom, stageMapId", BOARD)
+        self.assertIn('"[W9] flight-board-fail bot={} node={} dist={} at_master={} why={}"', BOARD)
+        self.assertIn('"flight board fail node"', BOARD)
+        self.assertIn("NoteFlightBoardFail(ai, bot, fromNode,", boarding())
+
+    def test_the_working_arm_is_logged(self):
+        self.assertIn('"[W9] order-arm bot={} item={} zone={}"', STORE)
+        self.assertLess(STORE.index("SetOrderWorking(rec.botGuidLow, true);"),
+            STORE.index("[W9] order-arm"))
 
 
 class RecoveryTravelTest(unittest.TestCase):

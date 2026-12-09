@@ -47,7 +47,8 @@ class ZoneHoldWiring(unittest.TestCase):
         self.assertIn("NoteSearchFailed(botGuidLow, zoneId)", FARM)
         # A drop or skin spot's first empty dwells are waited out (the gate);
         # the count and the three-empty rule are unchanged.
-        self.assertIn("SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec)", ORDERS)
+        self.assertIn("SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec,", ORDERS)
+        self.assertIn("arrivedInZone, travelStuck)", ORDERS)
 
 
 if __name__ == "__main__":

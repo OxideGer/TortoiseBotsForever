@@ -942,7 +942,11 @@ void BuildGuildOrderSourceIndex()
         // not the classic area *bit* a stored fish row uses.
         if (!area || AreaIsInstance(area))
             return false;
-        uint32_t const zoneId = AreaZoneIdOrSelfWL4(area);
+        uint32_t const rawAreaId = AreaIdWL4(area);
+        bool const bridgeZone = sPlayerbotAIConfig.IsWalkBridgeZone(rawAreaId) ||
+            (area->ParentAreaID && sPlayerbotAIConfig.IsWalkBridgeZone(area->ParentAreaID));
+        uint32_t const zoneId = TortoiseBots::GuildOrders::NormalizeFarmZoneId(rawAreaId,
+            area->ParentAreaID, bridgeZone);
         if (!zoneId || instanceAreas.count(zoneId) || !FarmZoneMapSoloWalkable(point.WorldPosition::GetMapId()))
             return false;
         // One shared list: an order never plans a source in an excluded zone,
@@ -1680,6 +1684,13 @@ struct Trip
     float lastMoveY = 0.0f;
     uint32_t lastMoveMs = 0;
     uint32_t travelStalls = 0;
+    // The current point is a staged flight master: a standstill there means
+    // the taxi never boards, and a second two-minute wait proves nothing new.
+    bool flightPlanned = false;
+    bool stallFlightTried = false;
+    // Order-margin refusals on this zone's points. The first retires the point
+    // and forces a flight; a refusal after that is a zone with no way in.
+    uint32_t routeRefusals = 0;
     // The next SetTarget must plan a flight even where the walk is safe: the
     // leg was stalled on foot, or the zone it leaves killed the bot.
     bool forceFlight = false;
@@ -1940,6 +1951,7 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
     // same force applies to a walk route the order margin refuses, and to a
     // bot already standing above its level: it flies out instead of walking.
     bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);
+    trip.flightPlanned = planned;
     if (approachReroute)
         TC_LOG_INFO("tortoisebots", "[W9] reroute-flight bot={} item={} zone={} planned={}",
             bot->GetName(), trip.itemId, trip.zoneId, planned ? 1 : 0);
@@ -1968,6 +1980,8 @@ void ClearSpot(Trip& trip)
 {
     trip.pointIndex = size_t(-1);
     trip.pointSinceMs = 0;
+    trip.flightPlanned = false;
+    trip.stallFlightTried = false;
 }
 
 // The worked clock starts on arrival, not on zone selection: the trip there
@@ -1981,6 +1995,7 @@ bool StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
     if (!trip.zoneSinceMs)
     {
         trip.zoneSinceMs = nowMs;
+        trip.routeRefusals = 0;
         if (bagCount > trip.lastCount)
         {
             trip.lastCount = bagCount;
@@ -1994,6 +2009,7 @@ bool StartZoneClockOnArrival(Trip& trip, uint32_t nowMs, uint32_t bagCount)
         trip.lastCount = bagCount;
         trip.zoneSinceMs = nowMs;
         trip.gainedInZone = true;
+        trip.routeRefusals = 0;
         return true;
     }
     return false;
@@ -2411,7 +2427,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
 
         size_t const pick = trigger == ZoneMoveTrigger::NoNodes && noNodePick < plan.zones.size()
             ? noNodePick
-            : NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size());
+            : NextFarmZonePick(plan.zones,
+                NextZonePick(listed, listedIndex, row->zoneIndex, plan.zones.size()),
+                row->farmZoneLeftId);
         if (pick >= plan.zones.size())
         {
             lock.unlock();
@@ -2441,6 +2459,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             trip.pointDrops = 0;
             trip.travelStalls = 0;
             trip.lastMoveMs = 0;
+            trip.routeRefusals = 0;
             // A one-zone plan re-arms the same zone; its worked-hour clock
             // keeps running, because that verdict is what ends it.
             if (!reArmsSameZone)
@@ -2473,6 +2492,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.pointDrops = 0;
         trip.travelStalls = 0;
         trip.lastMoveMs = 0;
+        trip.routeRefusals = 0;
     }
     for (FarmZone const& zone : plan.zones)
         if (zone.zoneId == zoneId)
@@ -2692,6 +2712,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.pointDrops = 0;
         trip.travelStalls = 0;
         trip.lastMoveMs = 0;
+        trip.flightPlanned = false;
+        trip.stallFlightTried = false;
         trip.armed = false;
     }
 
@@ -2721,6 +2743,11 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         // as progress: standing on the spot is the spot's own business (dwell,
         // gather, fight).
         ai::WorldPosition const& point = trip.destination->Point();
+        // A fight is not a travel verdict: the bot stands still on purpose.
+        // Reset the progress baseline so the combat time never counts as a
+        // stalled walk once the fight ends.
+        if (bot->IsInCombat())
+            trip.lastMoveMs = 0;
         bool const atPoint = point.GetMapId() == botPos.GetMapId() &&
             point.sqDistance2d(botPos) <= kArriveYd * kArriveYd;
         if (atPoint)
@@ -2744,22 +2771,45 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
             else if (FarmTravelStalled(true, trip.lastMoveMs, nowMs))
             {
                 Creature* master = tbhost::taxi::NearestFlightMaster(bot, 60.0f);
+                bool const flightPoint = trip.flightPlanned || trip.stallFlightTried;
                 ++trip.travelStalls;
                 TC_LOG_INFO("tortoisebots",
-                    "[W9] farm-travel-stall bot={} item={} zone={} stalls={} dist={} at_master={} flight={}",
+                    "[W9] farm-travel-stall bot={} item={} zone={} stalls={} dist={} at_master={} flight={} flight_planned={}",
                     bot->GetName(), itemId, zoneId, trip.travelStalls,
                     uint32_t(std::sqrt(point.sqDistance2d(botPos))), master ? master->GetEntry() : 0,
-                    bot->IsInFlight() ? 1 : 0);
+                    bot->IsInFlight() ? 1 : 0, trip.flightPlanned ? 1 : 0);
                 DropTarget(bot, trip);
                 trip.armed = false;
                 trip.lastMoveMs = 0;
+                uint32_t const zoneDwellSec =
+                    trip.zoneSinceMs ? (nowMs - trip.zoneSinceMs) / 1000 : 0;
+                bool const arrivedInZone = BotFarmZoneId(bot) == zoneId;
+                if (flightPoint)
+                {
+                    // The point was a flight master and the taxi still never
+                    // boarded; a second wait at the same master only spends
+                    // another two minutes. Retire the point as a travel-stuck
+                    // search: docking and model details left bots standing at
+                    // Everlook for ten to forty minutes apiece.
+                    trip.travelStalls = 0;
+                    if (trip.pointIndex != size_t(-1))
+                        trip.tried.insert(trip.pointIndex);
+                    TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId,
+                        trip.drop || trip.skin, zoneDwellSec, arrivedInZone, true);
+                    DropTarget(bot, trip);
+                    ClearSpot(trip);
+                    trip.destination.reset();
+                    outReason = "walking";
+                    return true;
+                }
                 if (FarmTravelStallMovesZone(trip.travelStalls))
                 {
                     // Three stalls on one spot: the travel layer cannot get the
                     // bot there from here. Retire it like an empty search so
                     // the picker changes point, and the zone on the third.
                     trip.travelStalls = 0;
-                    TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
+                    TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId,
+                        trip.drop || trip.skin, zoneDwellSec, arrivedInZone, true);
                     DropTarget(bot, trip);
                     ClearSpot(trip);
                     trip.destination.reset();
@@ -2768,7 +2818,10 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
                 }
                 // Re-arm below with a fresh budget: the next SetTarget must
                 // plan a flight so a standstill at a flight master becomes a
-                // boarding attempt instead of another two idle minutes.
+                // boarding attempt instead of another two idle minutes. Keep
+                // the retry sticky so a second standstill on this point, even
+                // without a taxi plan, retires it at once.
+                trip.stallFlightTried = true;
                 trip.forceFlight = true;
                 targetOurs = false;
             }
@@ -2806,11 +2859,22 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         else if (routeRefused)
         {
             // The order margin refused this point's walk and no flight plan
-            // exists: retire it exactly like a failed search, so the third
-            // one moves the zone instead of walking the killing corridor.
+            // exists. The first refusal retires the point and asks the next
+            // one for a flight first: the point is unreachable, but the zone
+            // may still have a way in. Only a refusal after that retry is a
+            // zone verdict, so one bad point cannot move a farmable zone.
             if (trip.pointIndex != size_t(-1))
                 trip.tried.insert(trip.pointIndex);
-            TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId);
+            ++trip.routeRefusals;
+            if (trip.routeRefusals > 1)
+            {
+                uint32_t const zoneDwellSec =
+                    trip.zoneSinceMs ? (nowMs - trip.zoneSinceMs) / 1000 : 0;
+                TortoiseBots::GuildOrders::NoteSearchFailed(botGuidLow, zoneId,
+                    trip.drop || trip.skin, zoneDwellSec, BotFarmZoneId(bot) == zoneId, true);
+            }
+            else
+                trip.forceFlight = true;
             DropTarget(bot, trip);
             ClearSpot(trip);
             trip.destination.reset();

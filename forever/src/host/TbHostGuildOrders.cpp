@@ -6617,7 +6617,8 @@ void TouchOrderRow(uint32_t botGuidLow)
     PersistFarmRowLocked(s, record);
 }
 
-void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec)
+void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec,
+    bool arrivedInZone, bool travelStuck)
 {
     if (!botGuidLow || !zoneId)
         return;
@@ -6631,7 +6632,8 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOr
         return;
     bool const gathered = FarmZoneHasProgress(record.farmZoneGathered);
     ++record.searchFailsInZone;
-    if (SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec))
+    if (SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec,
+            arrivedInZone, travelStuck))
     {
         // The zone id is cleared for the next pick; the leg remembers which
         // zone it left so the [W9] zone-move line can name it and the row can
@@ -6939,9 +6941,11 @@ void NoteFarmZoneGathered(uint32_t botGuidLow, uint32_t zoneId)
     tbhost::guild_orders::FarmStoreNoteZoneGathered(botGuidLow, zoneId);
 }
 
-void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec)
+void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec,
+    bool arrivedInZone, bool travelStuck)
 {
-    tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId, dropOrSkin, zoneDwellSec);
+    tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId, dropOrSkin, zoneDwellSec,
+        arrivedInZone, travelStuck);
 }
 
 void NoteSearchLanded(uint32_t botGuidLow)
@@ -7193,6 +7197,8 @@ bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args)
         // host's order gate and the moving-bot check both read it); without
         // this arm a GM-made order sat in the row and nothing ever ran it.
         tbhost::guild_orders::SetOrderWorking(rec.botGuidLow, true);
+        TC_LOG_INFO("tortoisebots", "[W9] order-arm bot={} item={} zone={}",
+            bot->GetName(), itemId, rec.farmZoneId);
 
         TC_LOG_INFO("tortoisebots", "[W9] order id={} bot={} item={} have=0 want={} type={}",
             itemId, bot->GetName(), itemId, amount, GuildOrders::TypeToken(orderType));

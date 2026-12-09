@@ -11,6 +11,7 @@
 #include "playerbot/ServerFacade.h"
 #include "host/TbBehaviourStats.h"
 #include "host/TbHostGuildOrderFarm.h"
+#include "host/TbHostTaxi.h"
 #include "playerbot/LootObjectStack.h"
 #include "PathGenerator.h"
 #include "playerbot/TravelMgr.h"
@@ -29,6 +30,7 @@
 #include "runtime/GuildOrderStore.h"
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
+#include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include "DB2Stores.h"
@@ -637,6 +639,30 @@ static void ClearFlightPlan(PlayerbotAI* ai)
     AiObjectContext* context = ai->GetAiObjectContext();
     SET_AI_VALUE2(int32, "manual int", "flight from node", (int32)0);
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)0);
+    SET_AI_VALUE2(int32, "manual int", "flight board fail node", (int32)0);
+}
+
+// One live log line per plan when the staged boarding does not happen: the
+// ticket gate and the walk can both stand still without saying why.
+static void NoteFlightBoardFail(PlayerbotAI* ai, Player* bot, uint32 fromNode,
+    WorldPosition const& botLocation, bool atMaster, char const* why)
+{
+    if (AI_VALUE2(int32, "manual int", "flight board fail node") == (int32)fromNode)
+        return;
+    SET_AI_VALUE2(int32, "manual int", "flight board fail node", (int32)fromNode);
+    TaxiNodesEntry const* node = sTaxiNodesStore.LookupEntry(fromNode);
+    float dist = -1.0f;
+    if (node && node->ContinentID == botLocation.GetMapId())
+    {
+        float const dx = node->Pos.X - botLocation.getX();
+        float const dy = node->Pos.Y - botLocation.getY();
+        float const dz = node->Pos.Z - botLocation.getZ();
+        dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    TC_LOG_INFO("tortoisebots",
+        "[W9] flight-board-fail bot={} node={} dist={} at_master={} why={}",
+        bot->GetName(), fromNode, int32(dist >= 0.0f ? std::lround(dist) : -1),
+        atMaster ? 1 : 0, why ? why : "");
 }
 
 // The evaluation behind DecideFlightPlanForTarget, without touching the
@@ -888,7 +914,10 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
     // master. At 5 yd (INTERACTION_DISTANCE) a bot standing at the master in
     // the tower never boarded at all (Doric: 80 minutes at one).
     if (botLocation.distance(masterPos) > kFlightBoardNodeSlackYd)
+    {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, false, "node-far");
         return false;
+    }
 
     std::list<ObjectGuid> npcs = AI_VALUE(std::list<ObjectGuid>, "nearest npcs");
     Creature* flightMaster = nullptr;
@@ -899,7 +928,17 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
             break;
     }
     if (!flightMaster)
+    {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, false, "no-master");
         return false;
+    }
+    if (tbhost::taxi::NodeOfFlightMaster(bot, flightMaster) != fromNode)
+    {
+        // The plan was staged at a node this master does not serve (a shared
+        // hub's other-faction master): boarding would learn the wrong node.
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, true, "wrong-node");
+        return false;
+    }
 
     ai->RemoveShapeshift();
     ai->Unmount();
@@ -910,6 +949,7 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
     std::string failCode;
     if (!tbhost::taxi::Fly(bot, flightMaster, toNode, &failCode))
     {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, true, failCode.c_str());
         ClearFlightPlan(ai);
         return false;
     }
@@ -1241,10 +1281,28 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         }
         else
         {
-            x = stageEntry->Pos.X;
-            y = stageEntry->Pos.Y;
-            z = stageEntry->Pos.Z;
-            mapId = stageEntry->ContinentID;
+            // The DBC node can sit a floor below the master the bot must talk
+            // to (Everlook: node z 701.6, plaza z 725). Walk to the loaded
+            // NPC when the grid has it; the DBC position is the fallback for
+            // a grid that has not loaded yet, retried next tick.
+            uint32_t stageMapId = stageEntry->ContinentID;
+            float stageX = stageEntry->Pos.X;
+            float stageY = stageEntry->Pos.Y;
+            float stageZ = stageEntry->Pos.Z;
+            if (tbhost::taxi::FlightMasterAtNode(bot, planFrom, stageMapId, stageX, stageY, stageZ))
+            {
+                x = stageX;
+                y = stageY;
+                z = stageZ;
+                mapId = stageMapId;
+            }
+            else
+            {
+                x = stageEntry->Pos.X;
+                y = stageEntry->Pos.Y;
+                z = stageEntry->Pos.Z;
+                mapId = stageEntry->ContinentID;
+            }
         }
         hasFlightPlan = ReadFlightPlan(ai, planFrom, planTo);
     }

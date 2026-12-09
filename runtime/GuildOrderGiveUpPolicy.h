@@ -247,6 +247,26 @@ inline size_t NextLiveZonePick(std::vector<FarmZone> const& zones, size_t start,
     return zones.size();
 }
 
+// The next planned zone after `start`, never the zone the leg just left. Used
+// when a failed search cleared the row's zone: the plan may have re-sorted so
+// the zone it abandoned now sits at the stored index, and the plain pick would
+// wrap straight back into the same ground. Drop and skin zones carry no node
+// rows (liveNodes -1), so this pick does not filter on live nodes; the NoNodes
+// rule above owns that. A one-zone plan has nowhere else to go and keeps the
+// wrap.
+inline size_t NextFarmZonePick(std::vector<FarmZone> const& zones, size_t start, uint32_t skipZoneId)
+{
+    if (zones.empty())
+        return zones.size();
+    for (size_t step = 0; step < zones.size(); ++step)
+    {
+        size_t const i = (start + step) % zones.size();
+        if (zones[i].zoneId != skipZoneId)
+            return i;
+    }
+    return start % zones.size();
+}
+
 // Which of two farm zones is the safer ground for a death move: a zone the
 // bot can survive beats one it cannot, then the travel layer's verdict, then
 // the lower mob level. An unknown level never wins that key. A tie keeps the
@@ -377,11 +397,17 @@ inline bool SearchFailsMoveZone(uint32_t searchFailsInZone, bool zoneGathered = 
 inline constexpr uint32_t kDropSkinZoneDwellSeconds = 5 * 60;
 
 inline bool SearchFailsMoveZoneGated(uint32_t searchFailsInZone, bool zoneGathered,
-    bool dropOrSkin, uint32_t zoneDwellSec)
+    bool dropOrSkin, uint32_t zoneDwellSec, bool arrivedInZone = true, bool travelStuck = false)
 {
     if (!SearchFailsMoveZone(searchFailsInZone, zoneGathered))
         return false;
-    return !dropOrSkin || zoneDwellSec >= kDropSkinZoneDwellSeconds;
+    // The dwell grace is about working a drop or skin zone: its first empty
+    // spots prove nothing while prey is still being found. A travel-stuck
+    // vote is about the road, and a bot that never arrived has not worked the
+    // ground at all, so neither waits for the dwell clock.
+    if (travelStuck || !dropOrSkin || !arrivedInZone)
+        return true;
+    return zoneDwellSec >= kDropSkinZoneDwellSeconds;
 }
 
 // A farm trip that stays armed but stops closing the distance: the travel

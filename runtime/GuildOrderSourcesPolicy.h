@@ -44,6 +44,20 @@ inline bool FarmZoneMapSoloWalkable(uint32_t mapId)
     return mapId == 0 || mapId == 1 || mapId == 530 || mapId == 571;
 }
 
+// The plan names real zone ground, never a sub-area id and never a transit
+// bridge. A sub-area resolves to its parent zone so the leg, the zone memory
+// and the zone level all describe the same ground; a walk-bridge zone
+// (Riverglades) is crossed on foot to reach other ground, not farmed, and a
+// plan that emitted it rotated inside one area under a second id.
+inline uint32_t NormalizeFarmZoneId(uint32_t areaId, uint32_t parentAreaId, bool walkBridgeZone)
+{
+    if (!areaId)
+        return 0;
+    if (walkBridgeZone)
+        return 0;
+    return parentAreaId ? parentAreaId : areaId;
+}
+
 // Drops below this chance never look farmable: rare world drops would
 // otherwise win zones by spawn count while the bot grinds hundreds of kills.
 inline constexpr float kMinFarmDropChancePct = 1.0f;
