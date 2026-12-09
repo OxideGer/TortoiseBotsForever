@@ -33931,13 +33931,27 @@ inline bool LeadFarFromPlan(const Run& r, const Facts& f)
     return f.leadAlive && PlanNearestYd(r, f.leadX, f.leadY, f.leadZ) > kOtherPartYd;
 }
 
-// The lead bot stands on the plan (within kGatherYd of one of its points): where the run is, whatever the party
-// behind it looks like. A stray lead bot on another floor is not this, and the unreachable summon's handoff keeps
-// its old rule there (the pause names the lead bot).
+// The lead bot stands where the run is: on the current step's point or the one before it, within kGatherYd
+// horizontally and kDetourCloseMaxDz above or below it. Never the nearest point of the whole plan (PlanNearestYd):
+// a lead bot fallen 10-15 yd under a bridge point would read as on it, and the handoff would teleport the party
+// down there. A stray lead bot off those points is not this, and the unreachable summon's handoff keeps its old
+// rule there (the pause names the lead bot).
 inline bool LeadOnPlan(const Run& r, const Facts& f)
 {
-    float const yd = PlanNearestYd(r, f.leadX, f.leadY, f.leadZ); // -1: the plan has no point to stand on
-    return f.leadAlive && yd >= 0.0f && yd <= kGatherYd;
+    if (!f.leadAlive || !r.plan || r.step >= r.plan->steps.size())
+        return false;
+    std::size_t const first = r.step > 0 ? r.step - 1 : 0;
+    for (std::size_t i = first; i <= r.step; ++i)
+    {
+        const PlanStep& s = r.plan->steps[i];
+        if (s.x == 0.0f && s.y == 0.0f && s.z == 0.0f)
+            continue; // a step without a point
+        float const dx = f.leadX - s.x;
+        float const dy = f.leadY - s.y;
+        if (std::sqrt(dx * dx + dy * dy) <= kGatherYd && std::fabs(f.leadZ - s.z) <= kDetourCloseMaxDz)
+            return true;
+    }
+    return false;
 }
 
 inline bool HeldByFarUnitsOnly(const MemberFact& m)
@@ -33973,9 +33987,10 @@ constexpr std::uint32_t kCombatDropRepeatMs = 10000;
 // all five members flagged in combat, and the 180 s fight ceiling paused the run on every resume ("kept on by
 // nothing hostile engaged"; kStaleCombatGraceMs only waits the flag out). Step 110 showed the same flag on three
 // members at the pool's north edge, and a bot in combat does not follow, so the gather paused on them. A flag that
-// has fought nothing for kDeadFightDropMs (no member or engaged unit lost hp, no boss step, no event) is dropped as
-// the left-over flag after a wipe is: the bot's name goes into Run::combatDrops and Run::combatDropLeftOver, and
-// the existing re-read pauses after kStrandTries drops that did not clear it.
+// has fought nothing for kDeadFightDropMs (no member or engaged unit lost hp, no boss step, no event, and
+// CombatDropBlocker reads nothing fighting: the member's flag is no fight while another member is engaged with a
+// live unit) is dropped as the left-over flag after a wipe is: the bot's name goes into Run::combatDrops and
+// Run::combatDropLeftOver, and the existing re-read pauses after kStrandTries drops that did not clear it.
 inline void DeadFightTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     bool lost = false;
@@ -34006,8 +34021,9 @@ inline void DeadFightTick(Run& r, const Facts& f, std::uint32_t dt)
         for (const UnitFact& u : m.engaged)
             readUnit(u);
     const PlanStep* const step = Current(r);
-    bool const eligible = r.state == State::Running && f.players.empty() && !f.raid.on && !lost && !InEvent(r) &&
-        (!step || step->kind != PlanStepKind::Boss) && !EngagedPlanBoss(r, f);
+    bool const eligible = r.state == State::Running && f.players.empty() && !f.raid.on && !lost && f.engagedRead &&
+        !CombatDropBlocker(r, f) && !InEvent(r) && (!step || step->kind != PlanStepKind::Boss) &&
+        !EngagedPlanBoss(r, f);
     std::unordered_map<std::string, std::uint32_t> next;
     next.reserve(f.members.size());
     for (const MemberFact& m : f.members)
