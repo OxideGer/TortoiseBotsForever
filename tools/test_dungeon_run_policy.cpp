@@ -20813,11 +20813,12 @@ static void TestPatrolRoundSizesAndCapsTheAwayWait()
 // 800546360, one point twice). A real lane (800546520's first three nodes) walks.
 static void TestWaypointPathWalks()
 {
-    CHECK(kPatrolMinSpanYd == 2.0f);
+    CHECK(kPatrolMinSpanYd == 0.5f);
     CHECK(!WaypointPathWalks({}));
     CHECK(!WaypointPathWalks({{742.923f, -127.961f, -56.251f, 0}}));
     CHECK(!WaypointPathWalks({{742.923f, -127.961f, -56.251f, 0}, {742.923f, -127.961f, -56.251f, 0}}));
-    CHECK(!WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {1.5f, 0.0f, 0.0f, 0}}));
+    CHECK(!WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {0.3f, 0.0f, 0.0f, 0}}));
+    CHECK(WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {1.5f, 0.0f, 0.0f, 0}}));
     CHECK(WaypointPathWalks({{0.0f, 0.0f, 0.0f, 0}, {2.5f, 0.0f, 0.0f, 0}}));
     CHECK(WaypointPathWalks({{756.757f, -82.444f, -57.381f, 0}, {767.826f, -89.537f, -57.559f, 0},
         {762.118f, -97.707f, -56.376f, 0}}));

@@ -37,8 +37,14 @@ class WaypointSpanGlue(unittest.TestCase):
         self.assertNotIn("== WAYPOINT_MOTION_TYPE", self.glue)
         # the four own reads: ObserveCreature, wait_clear's scan, the stand pull's units, the other patrols' scan
         self.assertEqual(self.glue.count("o.ownWaypoint = WalksWaypointPath(creature);"), 4)
-        # ... and the four formation-leader reads next to them
-        self.assertEqual(self.glue.count("WalksWaypointPath(leader)"), 4)
+        # ... and the four formation-leader reads next to them, plus the lap read's pair
+        self.assertEqual(self.glue.count("WalksWaypointPath(leader)"), 5)
+
+    def test_the_lap_read_uses_the_helper(self):
+        lap = block(self.glue, "std::uint32_t PatrolLapMs(RunState* state, Creature* creature)", "// Once per spawn per run")
+        self.assertIn("!WalksWaypointPath(creature)", lap)
+        self.assertIn("!WalksWaypointPath(leader)", lap)
+        self.assertNotIn("WAYPOINT_MOTION_TYPE", lap)
 
     def test_the_helper_asks_the_policy_for_the_span(self):
         helper = block(self.glue, "bool WalksWaypointPath(Creature* creature)\n{", "// A listed patroller's lap")
@@ -53,7 +59,7 @@ class WaypointSpanGlue(unittest.TestCase):
     def test_the_policy_helper_is_a_span_check(self):
         policy = repo("runtime/DungeonRunPolicy.h")
         span = block(policy, "constexpr float kPatrolMinSpanYd", "// A pause a script adds at a waypoint")
-        self.assertIn("kPatrolMinSpanYd = 2.0f", span)
+        self.assertIn("kPatrolMinSpanYd = 0.5f", span)
         self.assertIn("nodes.size() < 2", span)
         self.assertIn("ai::PlanDistance(nodes[0].x, nodes[0].y, nodes[0].z, nodes[i].x, nodes[i].y, nodes[i].z)", span)
         self.assertIn("kPatrolMinSpanYd)", span)

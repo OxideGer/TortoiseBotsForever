@@ -1782,11 +1782,11 @@ std::uint32_t PatrolLapMs(RunState* state, Creature* creature)
     if (!creature)
         return 0;
     Creature* walker = creature;
-    if (creature->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+    if (!WalksWaypointPath(creature))
     {
         CreatureGroup* const group = creature->GetFormation();
         Creature* const leader = group ? group->GetLeader() : nullptr;
-        if (!leader || leader == creature || !leader->IsAlive() || leader->GetDefaultMovementType() != WAYPOINT_MOTION_TYPE)
+        if (!leader || leader == creature || !leader->IsAlive() || !WalksWaypointPath(leader))
             return 0;
         walker = leader;
     }

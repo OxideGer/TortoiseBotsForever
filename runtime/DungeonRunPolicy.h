@@ -699,8 +699,9 @@ inline std::uint32_t WaypointCycleMs(const std::vector<WaypointCycleNode>& nodes
     return static_cast<std::uint32_t>(ms);
 }
 // A path whose nodes do not move is no patrol: VMaNGOS spawn paths with one point twice (Maraudon 800546360) leave the
-// creature standing where it spawned, so nothing on that path ever brings it into a shot or past a stand.
-constexpr float kPatrolMinSpanYd = 2.0f;
+// creature standing where it spawned, so nothing on that path ever brings it into a shot or past a stand. Such a path
+// spans 0.000-0.006 yd; half a yard tells it from a short real patrol, which spans yards.
+constexpr float kPatrolMinSpanYd = 0.5f;
 inline bool WaypointPathWalks(const std::vector<WaypointCycleNode>& nodes)
 {
     if (nodes.size() < 2)
