@@ -18,7 +18,9 @@
 // the rules stay testable in tools/test_avoid_aoe_policy.cpp.
 // No core includes.
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -368,6 +370,17 @@ namespace ai
         return nullptr;
     }
 
+    // Whether the map lists any proximity mine at all: the chase hold's tank
+    // early return must not skip a map on which a mine can hold a tank's
+    // target (#1116).
+    inline bool ProximityMineMapListed(std::uint32_t mapId)
+    {
+        for (ProximityMine const& mine : kProximityMines)
+            if (mine.mapId == mapId)
+                return true;
+        return false;
+    }
+
     // The ring the bots keep out of: trigger range plus margin. Never past
     // kMaxAoeAvoidRadiusYd (the sensors' own reach).
     inline float ProximityMineRingYd(ProximityMine const& mine)
@@ -426,6 +439,29 @@ namespace ai
             t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
         }
         return InsideAoeHazard(hazard, ax + dx * t, ay + dy * t, az + dz * t);
+    }
+
+    // #1116: the path a pathfinding walk actually takes, not only the straight
+    // line from A to B (the leash sends a walk the navmesh may bend around
+    // geometry). The first leg uses WalkEntersAoeHazard, so a walk that starts
+    // inside and leaves is still the allowed way out; every later leg counts as
+    // entering when it starts or ends inside the ring or crosses it, so
+    // re-entering after leaving is refused. Fewer than two points: no walk.
+    inline bool PathEntersAoeHazard(const AoeHazardCircle& hazard, std::vector<std::array<float, 3>> const& pts)
+    {
+        if (pts.size() < 2)
+            return false;
+        if (WalkEntersAoeHazard(hazard, pts[0][0], pts[0][1], pts[0][2], pts[1][0], pts[1][1], pts[1][2]))
+            return true;
+        for (std::size_t i = 2; i < pts.size(); ++i)
+        {
+            if (InsideAoeHazard(hazard, pts[i - 1][0], pts[i - 1][1], pts[i - 1][2]) ||
+                InsideAoeHazard(hazard, pts[i][0], pts[i][1], pts[i][2]) ||
+                WalkEntersAoeHazard(hazard, pts[i - 1][0], pts[i - 1][1], pts[i - 1][2],
+                    pts[i][0], pts[i][1], pts[i][2]))
+                return true;
+        }
+        return false;
     }
 
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's

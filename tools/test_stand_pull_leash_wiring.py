@@ -143,8 +143,10 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("mine.mapId != bot->GetMapId()", fn)
         self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, scan)", fn)
         self.assertIn("!unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot)", fn)
-        self.assertIn("ai::WalkEntersAoeHazard(ai::ProximityMineCircle(", fn)
-        self.assertIn("bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z", fn)  # from where the member stands
+        # #1116: the walk's path is judged (the loose pathfind the leash sends), the straight line from where the member stands
+        # stays as the fallback when the path is empty or has fewer than two points.
+        self.assertIn("ai::PathEntersAoeHazard(circle, walkPath)", fn)
+        self.assertIn("ai::WalkEntersAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z)", fn)
 
     def test_sensor_lists_the_mine_and_steps_members_out(self):
         values = (ROOT / "ai/playerbot/strategy/values/PossibleTargetsValue.cpp").read_text()

@@ -3664,7 +3664,7 @@ bool MovementAction::HoldChaseOutsideKeepout(WorldObject* target, float distance
     // Not for the rows that give tanks no pass (Living Poison): HoldOutsideKeepout
     // skips only the exempt rows for a tank.
     bool const tankChase = PlayerbotAI::IsTank(bot);
-    if (tankChase && !CreatureAuraMapHasNonTankExemptRow(bot->GetMapId()))
+    if (tankChase && !CreatureAuraMapHasNonTankExemptRow(bot->GetMapId()) && !ProximityMineMapListed(bot->GetMapId()))
     {
         keepoutChaseEngaged = ObjectGuid();
         keepoutChaseHoldTarget = ObjectGuid();
@@ -3764,10 +3764,27 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, 
     {
         Unit* unit = ai->GetUnit(guid);
         CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(unit);
-        if (!CreatureAuraKeepoutApplies(true, row, true, true, guid == explicitTarget))
-            continue;
-        if (tankChase && CreatureAuraChaseExempt(*row, true))
-            continue; // a tank's chase is not held at this row
+        // #1116: a live proximity mine holds follow and chase like a keep-out
+        // row, judged on the trigger's own terms (alive, hostile, no tank in
+        // combat). Its ring is the keep-out, so a goal inside it is a hold.
+        CreatureAuraKeepout mineRow{};
+        ProximityMine const* const mine = (!row && unit && unit->IsCreature())
+            ? FindProximityMine(unit->GetMapId(), unit->GetEntry()) : nullptr;
+        bool const mineRowInUse = mine &&
+            ProximityMineAvoidedBy(true, sServerFacade.IsAlive(unit), sServerFacade.IsHostileTo(unit, bot),
+                PlayerbotAI::IsTank(bot), bot->IsInCombat());
+        if (mineRowInUse)
+        {
+            mineRow = ProximityMineKeepoutRow(*mine);
+            row = &mineRow;
+        }
+        else
+        {
+            if (!CreatureAuraKeepoutApplies(true, row, true, true, guid == explicitTarget))
+                continue;
+            if (tankChase && CreatureAuraChaseExempt(*row, true))
+                continue; // a tank's chase is not held at this row
+        }
         bool const wasEngaged = guid == engaged;
         float const cx = unit->GetPositionX(), cy = unit->GetPositionY();
         float hx = 0.0f, hy = 0.0f;

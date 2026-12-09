@@ -1,5 +1,7 @@
 #include "../ai/playerbot/AvoidAoePolicy.h"
+#include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -376,6 +378,39 @@ int main()
     CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 0.0f, 0.0f, -20.0f, 0.0f, 0.0f)); // no walk at all
     CHECK(!ai::WalkEntersAoeHazard(AoeHazardCircle{}, -20.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f)); // no radius
     std::cout << "  [PASS] proximity mines: ring, listed entries, roles, landings and walks\n";
+
+    // #1116: a live mine's ring as a keep-out row holds follow and chase like a listed creature aura. The row's pulse and keep-out
+    // are the mine's ring, never tank-exempt (the tank pass is ProximityMineAvoidedBy's), and a follow goal inside the ring is not a
+    // follow: a bot 15 yd out whose goal stands 3 yd from the mine plans an approach to the hold ring (or a hold), while a goal 30 yd
+    // away leaves the native follow alone.
+    ai::CreatureAuraKeepout const mineKeepout = ai::ProximityMineKeepoutRow(*mine);
+    CHECK(mineKeepout.mapId == 90u && mineKeepout.creatureEntry == 8035u);
+    CHECK(mineKeepout.keepoutRadius == ai::ProximityMineRingYd(*mine)); // 12 yd: the trigger range plus the margin
+    CHECK(mineKeepout.pulseRadius == ai::ProximityMineRingYd(*mine));
+    CHECK(!mineKeepout.tankExempt);
+    float hx = 0.0f, hy = 0.0f;
+    CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 15.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0.0f, hx, hy) !=
+        ai::CreatureAuraFollowStep::Follow); // the goal is inside the ring: no follow
+    CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 15.0f, 0.0f, 30.0f, 0.0f, 0.0f, 0.0f, hx, hy) ==
+        ai::CreatureAuraFollowStep::Follow); // the goal is well past the ring: follow
+    std::cout << "  [PASS] a live mine's ring is a keep-out row for follow and chase\n";
+
+    // #1116: the stand-pull walk is judged by the path the navmesh takes, not only its straight line A->B. A two-leg path around the
+    // ring is clear; a path whose second leg crosses the ring is refused although the straight line A->B misses it (the old
+    // WalkEntersAoeHazard result); a walk that starts inside and leaves on leg 1 is the allowed ring exit; leaving and coming back on
+    // a later leg is refused.
+    using WalkPath = std::vector<std::array<float, 3>>;
+    WalkPath const around = { { -20.0f, -20.0f, 0.0f }, { -20.0f, 20.0f, 0.0f }, { 20.0f, 20.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, around)); // both legs 20 yd off the centre
+    WalkPath const detour = { { -20.0f, 13.0f, 0.0f }, { -20.0f, -13.0f, 0.0f }, { 20.0f, 13.0f, 0.0f } };
+    CHECK(!ai::WalkEntersAoeHazard(m, -20.0f, 13.0f, 0.0f, 20.0f, 13.0f, 0.0f)); // the straight line misses (13 yd off)
+    CHECK(ai::PathEntersAoeHazard(m, detour)); // but the second leg crosses the ring
+    WalkPath const out = { { 3.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f }, { 25.0f, 5.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, out)); // starts inside, leaves on leg 1: the way out
+    WalkPath const back = { { 3.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f }, { 25.0f, 5.0f, 0.0f }, { 5.0f, 0.0f, 0.0f } };
+    CHECK(ai::PathEntersAoeHazard(m, back)); // leaves on leg 1, back in on leg 3
+    CHECK(!ai::PathEntersAoeHazard(m, WalkPath{ { 20.0f, 0.0f, 0.0f } })); // fewer than two points: no walk
+    std::cout << "  [PASS] the stand-pull walk is judged by its path\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;

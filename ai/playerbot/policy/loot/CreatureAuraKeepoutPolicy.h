@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+#include "../../AvoidAoePolicy.h"
+
 namespace ai
 {
     struct CreatureAuraKeepout
@@ -85,6 +87,16 @@ namespace ai
             if (row.mapId == mapId && row.creatureEntry == creatureEntry)
                 return &row;
         return nullptr;
+    }
+
+    // #1116: the mine's ring as a keep-out row, so follow and chase hold at it
+    // exactly as at a listed creature aura. No marking aura (the creature is
+    // the hazard while alive), the pulse is the ring and the keep-out is the
+    // same ring, and no tank pass: a tank in combat is already exempt through
+    // ProximityMineAvoidedBy before this row is built.
+    inline CreatureAuraKeepout ProximityMineKeepoutRow(ProximityMine const& mine)
+    {
+        return { mine.mapId, mine.entry, 0u, ProximityMineRingYd(mine), ProximityMineRingYd(mine), false };
     }
 
     // The marker that makes a live listed creature a keep-out: its aura, or
