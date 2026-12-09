@@ -133,7 +133,7 @@ gearup::Role RoleFor(Player* target, gearup::Role asked)
     // in any form). Never PlayerbotAI::IsTank: it also reads a shield or the group's substitute tank as a tank, and gearing on that feeds itself.
     bool const bearKit = AiFactory::BuildsBearKit(target, PlayerbotAIStorage::Instance().GetAI(target));
     uint8 const storedRole = PlayerbotAIStorage::Instance().GetPlayerForcedRole(target->GetGUID());
-    gearup::Role const forced = gearup::OrderedRoleFor(gearup::GearupRoleCode(storedRole, WantedRole(target->GetGUID())), bearKit);
+    gearup::Role const forced = gearup::OrderedRoleFor(gearup::GearupRoleCode(storedRole, WantedRole(target->GetGUID()), bearKit), bearKit);
     return gearup::ResolveRole(uint8(target->GetClass()), asked, forced, KitSpecTab(target));
 }
 

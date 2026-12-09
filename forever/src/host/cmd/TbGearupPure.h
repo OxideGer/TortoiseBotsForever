@@ -182,9 +182,12 @@ inline Role OrderedRoleFor(uint8_t wantedOrder, bool bearKit)
 
 // The role order gearup reads: the stored forced role first (a hired companion's role, and what the combat AI reads for IsTank/IsHeal), a
 // single BOT_ROLE_* code (1, 2 or 4), else the `.tb` role order. `storedRole` is 0 for none and may hold more than one bit; only a single
-// tank, healer or dps code is an order.
-inline uint8_t GearupRoleCode(uint8_t storedRole, uint8_t orderedRole)
+// tank, healer or dps code is an order. A stored dps code does not outrank the bear kit: a level 10-19 feral played as a bear has no Cat
+// Form, so the kit's tank role wins unless the player gave its own `.tb role dps` (an explicit order stays an order).
+inline uint8_t GearupRoleCode(uint8_t storedRole, uint8_t orderedRole, bool bearKit)
 {
+    if (storedRole == 4 && bearKit)
+        return orderedRole;
     return storedRole == 1 || storedRole == 2 || storedRole == 4 ? storedRole : orderedRole;
 }
 
