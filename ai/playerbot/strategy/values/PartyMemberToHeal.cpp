@@ -487,7 +487,7 @@ Unit* BlessingOfProtectionTarget::Calculate()
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* const victim = ObjectAccessor::FindPlayer(slot.guid);
-        if (!victim || !victim->IsInWorld() || !sServerFacade.IsAlive(victim) || victim->GetMapId() != bot->GetMapId())
+        if (!victim || !victim->IsInWorld() || victim->GetMap() != bot->GetMap() || !sServerFacade.IsAlive(victim))
             continue;
         if (victim->GetHealthPct() > kBopProtectHealthPct)
             continue;

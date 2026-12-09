@@ -68,6 +68,12 @@ class BlessingOfProtectionWiringTest(unittest.TestCase):
         self.assertIn("getAttackers()", body)
         self.assertLess(body.index("kBopProtectHealthPct"), body.index("IsWithinLOSInMap"))
         self.assertLess(body.index("kBopProtectHealthPct"), body.index("ProtectionVetoedByEncounter"))
+        # A member in another instance of the same map has the same map id but another map object, and that object's
+        # attacker set belongs to that map's thread: the guard must compare the map pointer before any such read.
+        self.assertNotIn("GetMapId() != bot->GetMapId()", body)
+        self.assertIn("GetMap() != bot->GetMap()", body)
+        self.assertLess(body.index("GetMap() != bot->GetMap()"), body.index("getAttackers()"))
+        self.assertLess(body.index("GetMap() != bot->GetMap()"), body.index("ProtectionVetoedByEncounter"))
 
     def test_both_paths_share_the_tank_predicate_and_vetoes(self):
         escape = (ROOT / "forever/src/slice/SliceVictimEscape.cpp").read_text(encoding="utf-8")
