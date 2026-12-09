@@ -1092,6 +1092,8 @@ struct Run
   fightWalkerMs: std::uint32_t
   wipeReturnDue: bool
   wipeReturnOwed: bool
+  wipeReturnStandRow: bool
+  standWalkBlocked: bool
   wipeUpMs: std::uint32_t
   wipeClockResetDue: bool
   otherPartWaitOn: bool
