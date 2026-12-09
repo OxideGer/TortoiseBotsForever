@@ -6223,7 +6223,8 @@ inline void NoteDeadSeen(Run& r, const Facts& f)
     }
 }
 
-// A member revived away from the party (at the entrance after a release) that walks back alone through the same
+// A member revived away from the party (at the entrance after a release, or on its own body when its release or the run's revive
+// reached it first: #1045, FarGhostRaise) that walks back alone through the same
 // hostiles dies again and again: it is up between its deaths, so the regroup's "still dead after" clock never runs
 // out (each gather restarts it), and WaitForFallen's regroups are not counted against kAutoRegroupsPerStep. Each
 // member's deaths at the current step are counted (a name new in Facts::deadNames); the same member dead
@@ -8406,8 +8407,22 @@ inline void BeginRegroup(Run& r)
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
-    r.ghostRescueTries.clear(); // a new regroup judges its own ghosts
-    r.ghostRescuedAt.clear();
+    // A new regroup judges its own ghosts; a far body's rescue queued on this very tick (FarGhostRaise runs before the regroup
+    // opens) keeps its try, so the cap and the spacing count every attempt.
+    for (auto it = r.ghostRescueTries.begin(); it != r.ghostRescueTries.end();)
+    {
+        if (std::find(r.ghostRescues.begin(), r.ghostRescues.end(), it->first) != r.ghostRescues.end())
+            ++it;
+        else
+            it = r.ghostRescueTries.erase(it);
+    }
+    for (auto it = r.ghostRescuedAt.begin(); it != r.ghostRescuedAt.end();)
+    {
+        if (std::find(r.ghostRescues.begin(), r.ghostRescues.end(), it->first) != r.ghostRescues.end())
+            ++it;
+        else
+            it = r.ghostRescuedAt.erase(it);
+    }
 }
 
 // The approach stand of a step (ApproachStand) is forgotten once the step is done.
@@ -20339,6 +20354,114 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
                 " s: revived where it stands and teleported to the lead bot"
             : label + ": waiting for " + listed + " (revived, teleporting to the lead bot)";
     return waiting;
+}
+
+// Issue #1045 (Razorfen Kraul run, steps 27-166): a member that dies far from the lead bot, beside a live pack, comes
+// alive ON its body, in the pack that killed it, and dies again (a priest 8 times, a rogue 9, at one spot 186 yd from the lead
+// bot) until the death-loop pause. On this core a bot that releases inside a non-raid dungeon is revived at once, and the
+// run's own `revive party` raises the bodies where they lie, so the member is alive in its pack before any rule sees it. The
+// revive bring (ReviveBringTick) only takes a member once it is alive, and a member in a fight of its own is left standing
+// where it is, so the bring never came in time. A bot-only party has no use for a revive on the spot: a dead member (its body
+// lying, or released and running back as a ghost) whose body is more than kReviveBringOutYd from the lead bot is raised BY the
+// teleport to the lead bot (the glue's Run::ghostRescues, the full wipe's return's own raise-and-teleport), whatever the party
+// is doing, and before the same tick's `revive party` (the glue carries the rescues out first).
+// - Only a dead member (Facts::deadNames: a body, or a ghost) with a placed body (Facts::rezMembers) farther than
+//   kReviveBringOutYd from the lead bot, a living lead bot, no real player in the party, and AiPlayerbot.DungeonRunReviveRouteReturn
+//   on (off: the old revive and corpse run).
+// - One try a kReviveSummonWaitMs, kStrandTries tries a bot (Run::ghostRescuedAt / ghostRescueTries, shared with the
+//   wipe return); a member seen alive again starts over. The raise is the teleport's own (a refused teleport leaves the
+//   body where it lay), so a try that does not hold is tried again.
+// - A body beside the lead bot (or one whose place is unknown, or in another copy of the dungeon) keeps the old way: the
+//   revive and the short walk or corpse run.
+// - The revive bring's gates (a plan boss engaged, the lead bot in combat or off its floor) and a full wipe's return (it owns its
+//   ghosts) hold the rescue: the next quiet tick names it (a raid run, with its own recovery, is never taken here; the regroup's own "still
+//   dead" pause names a body that stays down). While the rescue owns a member (FarRescueTriesLeft) the
+//   glue's `revive party` leaves that body down (DoReviveParty), so a teleport the host refused never falls through to a release that
+//   would revive the body on the spot, and the nearby dead are still released; once the tries are spent the old revive goes on
+//   (a death loop there ends in its pause).
+// Returns true when a rescue was named this tick.
+constexpr float kFarGhostSentinelYd = 999.0f; // ReadRezRoster's corpseYd for a body outside the lead's map object
+
+// The dead members the far-body rescue owns right now (FarGhostRaise names them, and the party's own revive stays off
+// them until the rescue's tries are spent): a bot-only party (a member slot the run could not read counts as a possible
+// player: no teleport is taken on a guess), a living lead bot, AiPlayerbot.DungeonRunReviveRouteReturn on, no full wipe's
+// return (it owns its dead), and a dead member (not absent, not the carrier) whose body is farther than
+// kReviveBringOutYd and not in another copy of the dungeon, with a rescue try left (kStrandTries). A paused run still owns them
+// (the glue's self-recovery revives on the paused tick, and FarGhostRaise names the rescue once the run runs again).
+// A far body's rescue still has a try for `name`: fewer than kStrandTries named, or the last one inside its spacing
+// (kReviveSummonWaitMs) to land. The glue's `revive party` (DoReviveParty) leaves such a body down: a teleport the host
+// refused must never fall through to a release that revives it on the spot.
+inline bool FarRescueTriesLeft(const Run& r, const std::string& name)
+{
+    auto const tried = r.ghostRescueTries.find(name);
+    if (tried == r.ghostRescueTries.end() || tried->second < kStrandTries)
+        return true;
+    auto const last = r.ghostRescuedAt.find(name);
+    return last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs;
+}
+
+inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
+{
+    std::vector<std::string> owned;
+    if (!f.reviveRouteReturn || !f.players.empty() || f.raid.on || f.unreadMemberSlots != 0 || r.state == State::Done ||
+        !f.leadAlive || f.deadNames.empty() || r.wipeReturnOwed || r.wipeReturnDue)
+        return owned;
+    auto listed = [](const std::vector<std::string>& names, const std::string& name)
+    {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    for (std::string const& name : f.deadNames)
+    {
+        if (name.empty() || name == f.carrier || listed(f.absentNames, name))
+            continue;
+        float corpseYd = -1.0f;
+        for (auto const& body : f.rezMembers)
+            if (body.dead && body.placed && body.name == name)
+                corpseYd = body.corpseYd;
+        // The sentinel (ReadRezRoster gives 1000): the body lies in another copy of the dungeon, which no teleport of the lead's
+        // instance reaches: the body is left alone.
+        if (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd)
+            continue;
+        if (!FarRescueTriesLeft(r, name))
+            continue; // the raise did not hold: the old way goes on
+        owned.push_back(name);
+    }
+    return owned;
+}
+
+inline bool FarGhostRaise(Run& r, const Facts& f)
+{
+    if (!f.reviveRouteReturn || !f.players.empty() || r.state != State::Running)
+        return false;
+    // A member seen alive again (or one that left) starts over: its next death is its own case.
+    for (auto it = r.ghostRescueTries.begin(); it != r.ghostRescueTries.end();)
+    {
+        if (MemberNamed(f, it->first))
+        {
+            r.ghostRescuedAt.erase(it->first);
+            it = r.ghostRescueTries.erase(it);
+        }
+        else
+            ++it;
+    }
+    // The revive bring's own gates: a raised member lands beside the lead bot at once, so never into a plan boss's fight, a
+    // lead bot in combat or off its floor; and never during a full wipe's return, which owns its ghosts (WipeGhostReturn).
+    if (f.leadOffFloor || f.leadInCombat || EngagedPlanBoss(r, f))
+        return false;
+    bool named = false;
+    for (std::string const& name : FarRescueOwned(r, f))
+    {
+        auto const last = r.ghostRescuedAt.find(name);
+        if (last != r.ghostRescuedAt.end() && r.runMs < last->second + kReviveSummonWaitMs)
+            continue;
+        if (r.ghostRescueTries[name] >= kStrandTries)
+            continue;
+        ++r.ghostRescueTries[name];
+        r.ghostRescuedAt[name] = r.runMs;
+        r.ghostRescues.push_back(name);
+        named = true;
+    }
+    return named;
 }
 
 // A full party's wipe (every member dead, the autoRegroup branch) regroups at the entrance while the dead release, and
@@ -36289,6 +36412,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // the fight handling below still runs.
     bool const runBackWait = RunBack(r, f, dt);
     std::string const runBackNote = runBackWait ? r.note : std::string();
+    // A dead member whose body lies far from the lead bot is raised BY the teleport to it, never revived on the spot or left to
+    // run back into the pack that killed it (FarGhostRaise, #1045): the glue carries Run::ghostRescues out after this tick.
+    FarGhostRaise(r, f);
     // A member the run brings back from far away is teleported, in a fight or not (FarReturnTick).
     if (FarReturnTick(r, f, dt, order))
         return order;
