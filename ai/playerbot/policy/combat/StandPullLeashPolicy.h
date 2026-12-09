@@ -238,4 +238,32 @@ namespace ai
             return false;
         return true;
     }
+
+    // fu-holdleash: the sweeping hold's leash on the tank's reach (DungeonRun::HoldTankLeashFor fills it while the run is in a
+    // HoldSweeps hold's event fight, r.holdSweepFightMs 0, a step that is no escort). zf-stairs-2010: the tank's chase followed a
+    // Sandfury down the ramp to the stairs' base, 50 yd off the spot, between the run's own 4 s move orders (HoldLeashTick);
+    // zf-full2-1733: 29.7 yd off on wave 2, then the wipe. A unit that runs down the ramp is the wave's, not the tank's.
+    struct HoldTankLeash
+    {
+        bool on = false;
+        float x = 0.0f, y = 0.0f, z = 0.0f; // the hold spot
+        float edgeYd = 0.0f;                // the fight edge: the hold's radius + kHoldLeashOverYd
+        float crewYd = 0.0f;                // radius + kCrewSweepOverYd for a kPlanFlagCrewGuard hold, else 0
+    };
+
+    // The tank's reach toward a hostile under a sweeping hold's leash: Free within the edge (the unit comes to the spot);
+    // Free for one on a party member or a friendly NPC of the event within the crew bound (the crew-guard hold's own reach,
+    // CrewGuardUnit); else Hold: no walk, and the caller ends a chase of THIS target under way. A fleeing unit is NOT freed
+    // here (unlike StandPullTankReach): a runner down the ramp is the wave's, the party kills it when it comes back.
+    inline StandPullReach HoldTankReach(HoldTankLeash const& l, float tx, float ty, float tz, bool victimIsPartyOrFriendlyNpc)
+    {
+        if (!l.on)
+            return StandPullReach::Free;
+        float const d = StandPullLeashDistance(tx, ty, tz, l.x, l.y, l.z);
+        if (d <= l.edgeYd)
+            return StandPullReach::Free;
+        if (l.crewYd > 0.0f && victimIsPartyOrFriendlyNpc && d <= l.crewYd)
+            return StandPullReach::Free;
+        return StandPullReach::Hold;
+    }
 }

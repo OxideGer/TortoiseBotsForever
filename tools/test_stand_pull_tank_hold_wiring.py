@@ -5,6 +5,7 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+REACH = ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp"
 CONFIG = (ROOT / "ai/playerbot/PlayerbotAIConfig.cpp").read_text()
 CONF_DIST = (ROOT / "forever/conf/aiplayerbot.conf.dist").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
@@ -92,6 +93,32 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         # #1028 put the patrol read and the lap it feeds in one guarded block: both stay as the step read left them.
         self.assertIn("if (!left)\n        {\n            u.patrols = o.ownWaypoint || o.followsWaypointLeader;\n"
                       "            u.cycleMs = o.cycleMs;", fn)
+
+    def test_the_hold_leash_is_asked_in_both_tank_paths(self):
+        # fu-holdleash: a sweeping hold's own leash on the tank, after the stand-pull hold in the tank's reach, and in the per-tick
+        # supervision for a chase under way (a chase that started inside the edge ends once the unit is past it).
+        reach = REACH.read_text()
+        verdict = body(reach, "int ai::StandPullLeashVerdict(")
+        self.assertIn("tank && HoldTankHeld(bot, target)", verdict)  # no stand pull to read
+        self.assertLess(verdict.index("if (StandPullTankHeld(bot, target, leash, facts))"),
+                        verdict.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
+        supervise = body(reach, "bool ai::StandPullLeashSupervise(")
+        self.assertIn("HoldTankHeld(bot, chased);", supervise)
+        self.assertLess(supervise.index("StandPullTankHeld(bot, chased"), supervise.index("HoldTankHeld(bot, chased);"))
+
+    def test_the_hold_leash_reads_the_run_and_ends_only_its_own_chase(self):
+        reach = REACH.read_text()
+        held = body(reach, "bool HoldTankHeld(Player* bot, Unit* target)")
+        self.assertIn("PlayerbotAI::IsTank(bot, true)", held)
+        self.assertIn("run::HoldLeashOfTank(bot, leash)", held)
+        self.assertIn("ai::HoldTankReach(leash,", held)
+        # a party member is read through the victim's owner; a friendly NPC (a creature) counts too; the tank itself is no crew bound case.
+        self.assertIn("IsInSameRaidWith(victimOwner)", held)
+        self.assertIn("victim && !victimOwner && sServerFacade.IsFriendlyTo(bot, victim)", held)
+        # only a chase of THIS target under way ends: a dodge, a follow or a run walk is left alone.
+        self.assertIn("mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE", held)
+        self.assertIn("sServerFacade.GetChaseTarget(bot) == target", held)
+        self.assertIn("mm.Clear();", held)
 
 
 if __name__ == "__main__":

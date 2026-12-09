@@ -29045,6 +29045,27 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
     return true;
 }
 
+// The same sweeping hold's fight leash, read by the tank's own reach (ai::HoldTankLeash, HoldTankReach): the spot, the fight edge
+// (radius + kHoldLeashOverYd) and the crew bound (radius + kCrewSweepOverYd). HoldLeashTick only sends its move order every
+// kHoldLeashRepeatMs; in between, the tank's chase followed a unit down the ramp in zf-stairs-2010 (50 yd off the spot) and
+// zf-full2-1733 (29.7 yd on wave 2), so the reach holds a chase of a unit past the edge and ends it.
+inline ai::HoldTankLeash HoldTankLeashFor(const Run& r)
+{
+    ai::HoldTankLeash l;
+    const PlanStep* const s = Current(r);
+    if (!s || r.state != State::Running || !HoldSweeps(*s) || !r.holdArrived || !r.eventOn || r.holdSweepFightMs > 0 ||
+        (s->flags & ai::kPlanFlagEscortNpc) != 0) // an escort hold follows its NPC
+        return l;
+    l.on = true;
+    l.x = s->x;
+    l.y = s->y;
+    l.z = s->z;
+    l.edgeYd = s->radius + kHoldLeashOverYd;
+    if ((s->flags & ai::kPlanFlagCrewGuard) != 0)
+        l.crewYd = s->radius + kCrewSweepOverYd;
+    return l;
+}
+
 // The tank on "stay" on the hold spot does not fight at all: an attack
 // action is a movement action, and a staying bot's movement actions are not
 // useful (19z12 attempt 1: Trian's "tank assist" was useless and "select new

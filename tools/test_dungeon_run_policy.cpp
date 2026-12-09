@@ -44017,6 +44017,31 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
 }
 
+// fu-holdleash: a sweeping hold's own leash on the tank's reach (HoldTankReach): the spot at the origin, the fight edge 14 yd
+// (radius 8 + kHoldLeashOverYd 6), the crew bound 18 yd (radius 8 + kCrewSweepOverYd 10). zf-stairs-2010: the tank's chase
+// followed a Sandfury down the ramp, 50 yd off the spot, while HoldLeashTick's 4 s move order could not keep up.
+static void TestHoldTankReachHoldsPastTheEdge()
+{
+    using ai::StandPullReach;
+    ai::HoldTankLeash l;
+    l.on = true;
+    l.edgeYd = 14.0f;
+    l.crewYd = 18.0f;
+    CHECK(ai::HoldTankReach(l, 10.0f, 0.0f, 0.0f, false) == StandPullReach::Free); // inside the edge
+    CHECK(ai::HoldTankReach(l, 14.0f, 0.0f, 0.0f, false) == StandPullReach::Free); // on the edge
+    CHECK(ai::HoldTankReach(l, 14.1f, 0.0f, 0.0f, false) == StandPullReach::Hold); // past it
+    // A party member or a friendly NPC on the crew: freed out to the crew bound only.
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Free);
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, false) == StandPullReach::Hold);
+    CHECK(ai::HoldTankReach(l, 20.0f, 0.0f, 0.0f, true) == StandPullReach::Hold);
+    // No crew bound (a hold without kPlanFlagCrewGuard): a party member is no reason past the edge.
+    l.crewYd = 0.0f;
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Hold);
+    // Off: free at any distance.
+    l.on = false;
+    CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f, false) == StandPullReach::Free);
+}
+
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
 // within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
 // logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
@@ -65624,6 +65649,7 @@ int main()
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
+    TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();
