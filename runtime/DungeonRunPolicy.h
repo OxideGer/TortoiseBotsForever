@@ -7434,10 +7434,6 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
 
 inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (used from RunawaySummon), defined by the fight progress
 
-// The lead bot stands on a point of the plan (declared here: the unreachable summon's handoff reads it before
-// pausing on a stray lead bot), defined with LeadFarFromPlan.
-inline bool LeadOnPlan(const Run& r, const Facts& f);
-
 // A member the far bring (FarBringTick) may still teleport to the lead bot this step (declared here: the gather's and the
 // strand's ceilings read it before pausing).
 inline bool FarBringPending(const Run& r, const Facts& f);
@@ -7980,15 +7976,12 @@ inline std::string FarBotText(const Facts& f)
 
 // A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
 // player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
-// bot is the far one off every point of the plan (ReadFarBot and LeadOnPlan): the pause names the lead bot for a person to
-// decide, and a teleport onto a lead bot the party cannot reach would strand the party with it (#1031 review: checked again
-// at every dispatch, not once). A lead bot standing on the plan is where the run is: the party behind it is what the bring
-// is for.
+// bot is the far one (ReadFarBot): the pause names the lead bot for a person to decide, and a teleport onto
+// a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
     return r.farBringUnreachable.count(name) &&
-        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart ||
-            (ReadFarBot(f).leadStray && !LeadOnPlan(r, f)));
+        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray);
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -12184,15 +12177,12 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // move it and the gather paused four times on it: the far bring (`bring`, the teleport, with its own gates, tries and
         // step caps) owns it from here, as for a summon refused beyond ReactDistance.
         // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
-        // when the lead bot is the far one off every point of the plan (ReadFarBot: the party stands together and the lead bot
-        // may be the one on a disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded
-        // lead bot is no recovery. A lead bot standing on a point of the plan is where the run is (the live Blackfathom Deeps
-        // step 110: the lead stood on leg 2 seq 0, the three members together 145 yd behind it, and the bring never ran):
-        // the party behind it is what the bring is for. Never while the lead bot stands in another part of the instance
-        // (SummonToOtherPartLead's own recovery owns that summon). Without the facts at hand nothing is handed over.
+        // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
+        // disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded lead
+        // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
+        // recovery owns that summon). Without the facts at hand nothing is handed over.
         if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && facts->unreadMemberSlots == 0 &&
-            !facts->raid.on && !r.leadOtherPart &&
-            !(ReadFarBot(*facts).leadStray && !LeadOnPlan(r, *facts)))
+            !facts->raid.on && !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
         {
             r.farBringDue.insert(name);
             r.farBringUnreachable.insert(name);
@@ -33931,29 +33921,6 @@ inline bool LeadFarFromPlan(const Run& r, const Facts& f)
     return f.leadAlive && PlanNearestYd(r, f.leadX, f.leadY, f.leadZ) > kOtherPartYd;
 }
 
-// The lead bot stands where the run is: on the current step's point or the one before it, within kGatherYd
-// horizontally and kDetourCloseMaxDz above or below it. Never the nearest point of the whole plan (PlanNearestYd):
-// a lead bot fallen 10-15 yd under a bridge point would read as on it, and the handoff would teleport the party
-// down there. A stray lead bot off those points is not this, and the unreachable summon's handoff keeps its old
-// rule there (the pause names the lead bot).
-inline bool LeadOnPlan(const Run& r, const Facts& f)
-{
-    if (!f.leadAlive || !r.plan || r.step >= r.plan->steps.size())
-        return false;
-    std::size_t const first = r.step > 0 ? r.step - 1 : 0;
-    for (std::size_t i = first; i <= r.step; ++i)
-    {
-        const PlanStep& s = r.plan->steps[i];
-        if (s.x == 0.0f && s.y == 0.0f && s.z == 0.0f)
-            continue; // a step without a point
-        float const dx = f.leadX - s.x;
-        float const dy = f.leadY - s.y;
-        if (std::sqrt(dx * dx + dy * dy) <= kGatherYd && std::fabs(f.leadZ - s.z) <= kDetourCloseMaxDz)
-            return true;
-    }
-    return false;
-}
-
 inline bool HeldByFarUnitsOnly(const MemberFact& m)
 {
     if (!m.engagedRead || m.engaged.empty() || m.yd > kGatherYd)
@@ -34172,6 +34139,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         keepDeadDrops();
         return note;
     }
+    std::unordered_set<std::string> const deadDropped(r.combatDrops.begin() + deadBefore, r.combatDrops.end());
     std::unordered_map<std::string, Run::CombatDropState> next;
     for (const MemberFact& m : f.members)
     {
@@ -34201,10 +34169,16 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             set.push_back(u.guid);
         std::sort(set.begin(), set.end());
         Run::CombatDropState st;
-        Run::CombatDropKind const kind = wedged      ? Run::CombatDropKind::Wedged
-            : farHeld                                ? Run::CombatDropKind::FarHeld
-            : unfought                               ? Run::CombatDropKind::Unengaged
-                                                     : Run::CombatDropKind::Unattackable;
+        Run::CombatDropKind kind = wedged      ? Run::CombatDropKind::Wedged
+            : farHeld                          ? Run::CombatDropKind::FarHeld
+            : unfought                         ? Run::CombatDropKind::Unengaged
+                                               : Run::CombatDropKind::Unattackable;
+        // A rescue due on the tick a dead-fight clock ran out takes the same member as its left-over flag, whose
+        // Unattackable shape with no engaged units the glue's re-check refuses: the name would keep its flag and the
+        // drop spacing would delay the next clear. A name DeadFightTick queued this tick keeps the Unengaged shape it
+        // went out with, so the clear still happens.
+        if (kind == Run::CombatDropKind::Unattackable && deadDropped.count(m.name))
+            kind = Run::CombatDropKind::Unengaged;
         auto const it = r.combatDrop.find(m.name);
         if (it != r.combatDrop.end() && it->second.set == set && it->second.kind == kind)
             st = it->second;

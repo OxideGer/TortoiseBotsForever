@@ -33832,74 +33832,6 @@ static void TestStrayLeadWithAnOutlierHoldsTheBring()
     CHECK(!ReadFarBot(two).leadStray);
 }
 
-// Blackfathom Deeps bfd-full2-1836 step 110 (live 2026-12-09): three members stood together 145 yd behind a lead bot
-// that stood on leg 2 seq 0's own point, the summon was refused `unreachable`, and the far bring never ran: ReadFarBot
-// called the lead bot the stray one because three of three members clustered. A lead bot standing on a plan point is
-// where the run is: the party behind it is what the bring is for, so the handoff and the queued bring both go.
-// The `!LeadOnPlan` mutation (keep the old !leadStray test) queues nothing.
-static void TestUnreachableSummonBringsThePartyToALeadOnThePlan()
-{
-    auto behind = [](char const* name)
-    {
-        MemberFact m = Mem(name, 145.3f, -1.4f);
-        m.x = -333.0f;
-        m.y = 281.0f;
-        m.z = -52.3f;
-        return m;
-    };
-    DungeonPlan p;
-    p.steps = {Step(PlanStepKind::Move, -353.3f, 137.1f, -50.9f)};
-    Facts f = Party(-353.3f);
-    f.leadY = 137.1f;
-    f.leadZ = -50.9f;
-    f.reviveRouteReturn = true;
-    f.members = {behind("Bfpri"), behind("Bfmag"), behind("Bfrog")};
-    f.maxMemberYd = 145.3f;
-    CHECK(ReadFarBot(f).leadStray);
-    CHECK(LeadOnPlan(Start(&p), f));
-    Run r = Start(&p);
-    OrderRefused(r, "summon Bfpri", "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
-    CHECK(r.farBringDue.count("Bfpri") == 1);
-    CHECK(r.note.find("the teleport brings it") != std::string::npos);
-    CHECK(!UnreachableBringHeld(r, f, "Bfpri"));
-    std::string order;
-    CHECK(FarBringTick(r, f, kTickMs, order));
-    CHECK(order == "bring Bfpri");
-
-    // The lead bot 40 yd off every point of the plan: the old rule stands, no handoff, the pause names the lead bot.
-    Facts stray = f;
-    stray.leadX = -313.3f;
-    Run q = Start(&p);
-    OrderRefused(q, "summon Bfpri", "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &stray);
-    CHECK(q.farBringDue.empty());
-    CHECK(ReadFarBot(stray).leadStray);
-    CHECK(!LeadOnPlan(q, stray));
-
-    // The lead bot 12 yd under the step's point (a bridge deck over it): the current point's horizontal distance is 0,
-    // but the height is not, so it is not on plan and the handoff keeps to the old stray rule. The plan's nearest point
-    // mutation (PlanNearestYd) reads it on plan at 12 yd in 3D.
-    Facts under = f;
-    under.leadZ = -62.9f;
-    CHECK(ReadFarBot(under).leadStray);
-    CHECK(!LeadOnPlan(Start(&p), under));
-    Run u = Start(&p);
-    OrderRefused(u, "summon Bfpri", "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &under);
-    CHECK(u.farBringDue.empty());
-
-    // The step before the current one counts too (a lead bot left on the previous row's point while the next is ordered).
-    DungeonPlan two;
-    two.steps = {Step(PlanStepKind::Move, -353.3f, 137.1f, -50.9f), Step(PlanStepKind::Move, -300.0f, 140.0f, -50.9f)};
-    Run onPrev = Start(&two);
-    onPrev.step = 1;
-    CHECK(LeadOnPlan(onPrev, f));
-
-    // A plan with no point at all (a zero step is no point: PlanNearestYd reads -1) is no "on the plan" either.
-    DungeonPlan none;
-    none.steps = {Step(PlanStepKind::Move, 0, 0, 0)};
-    Facts origin = Party(0);
-    CHECK(!LeadOnPlan(Start(&none), origin));
-}
-
 // ... but three bots stacked on two floors 9 yd apart (the same spot seen from above) are no majority on either floor: the lead bot is
 // not read as the stray one (the gather's own floor rule), and when they do stand on one floor the named point is where one of
 // them stands.
@@ -42047,6 +41979,35 @@ static void TestDeadFightRedropFailsIntoThePause()
     }
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("combat would not clear on Bfwar: 3 drops this step left it in combat") == 0);
+}
+
+// Codex r2: a rescue became due on the tick the dead-fight clock ran out. The rescue's own left-over shape
+// (Unattackable, with nothing engaged) must not replace the shape the dead-fight drop went out with: the glue's
+// re-check refuses Unattackable with an empty engaged list, so the flag would stay and the drop spacing would delay
+// its next clear. The name keeps the Unengaged kind and survives DropCombatNames.
+// The missing `deadDropped` override mutation leaves the kind Unattackable and the re-check names nobody.
+static void TestDeadFightDropSurvivesARescueInTheSameTick()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 100)};
+    Facts f = Party(100);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    MemberFact m = Mem("Bfwar", 0);
+    m.inCombat = true;
+    m.engagedRead = true;
+    f.members = {m};
+    Run r = Start(&plan);
+    for (std::uint32_t i = 0; i + 1 < kDeadFightDropMs / kTickMs; ++i)
+    {
+        CombatDropTick(r, f, kTickMs);
+        CHECK(r.combatDrops.empty());
+    }
+    r.strandDue = true; // the rescue goes out on the tick the dead-fight clock runs out
+    CHECK(!CombatDropTick(r, f, kTickMs).empty());
+    CHECK((r.combatDrops == std::vector<std::string>{"Bfwar"}));
+    CHECK(DropKindOf(r, "Bfwar") == Run::CombatDropKind::Unengaged);
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Bfwar"}));
 }
 
 // The regroup's rescue teleport at the site clears a non-empty hold (the living party held at the fight spot):
@@ -68086,7 +68047,6 @@ int main()
     TestRegroupSummonRefusedUnreachableIsBrought();
     TestGatherPauseNamesTheFarBotAndWhere();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
-    TestUnreachableSummonBringsThePartyToALeadOnThePlan();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
     TestUnreadMemberSlotHoldsTheUnreachableBring();
@@ -68149,6 +68109,7 @@ int main()
     TestCombatDropEmptyEngagedSetDropsNothing();
     TestDeadFightFlagIsDroppedAfter30s();
     TestDeadFightRedropFailsIntoThePause();
+    TestDeadFightDropSurvivesARescueInTheSameTick();
     TestFarHoldIsDroppedAwayFromThePlan();
     TestFarHoldNeverDropsAPlanBossOrHoldUnit();
     TestDireMaulWestR36FarCombatThenRescue();
