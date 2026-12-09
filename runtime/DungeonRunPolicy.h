@@ -2043,6 +2043,11 @@ struct PackSpawnFact
     // (WaitClearSpawnHolds); a walker found only by the radius scan (role "") holds nothing: its walk takes it out of the
     // row. Either way the wait may finish it when it runs (GuardFleeFinishable).
     bool walksPath = false;
+    // #1043: the map could not read this spawn at all (its creature in no loaded grid and no respawn pending), so it
+    // is no corpse and no cleared spawn. A wait_clear lists an unread spawn only for the pull row's own waypoint walker
+    // (the glue pushes one only when role is "pack"): out on its path it is anywhere, so it holds like a read walker
+    // instead of clearing the row. Unread, its guid and flags say nothing (0, false).
+    bool unread = false;
 };
 
 // The evidence a held event unit's wait or pause asks the glue for (Run::heldProbeDue; #959: Mograine at 1 hp and no
@@ -12615,9 +12620,13 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 // Gnomeregan wall's 6232 was dropped as one, 12-05): a walker that is the pull row's own pack unit (role "pack") holds
 // the wait until it dies, or the wait's timeout pauses the run (the Maraudon larva 13533 was out on its 617 yd lap when
 // the wait, 1 s after arrival, saw nothing near the spot); a walker found only by the radius scan (role "") holds
-// nothing, and a pull row's patrol-role spawn never guards a wait.
+// nothing, and a pull row's patrol-role spawn never guards a wait. A spawn the map could not read at all holds while it
+// is that walker: an unread walker is not a cleared one.
 inline bool WaitClearSpawnHolds(const Run& r, const PackSpawnFact& s)
 {
+    // A spawn the map could not read (#1043) holds while it is the pull row's own walker: not read is not cleared.
+    if (s.unread)
+        return s.role == "pack" && s.walksPath;
     // A spawn the run gave up on (the pull row's pullback refused it unreachable, or its re-pulls left it for the step:
     // the run-wide sets) never holds the wait either: that row went on without it, and so does this one.
     return s.role != "patrol" && (s.role == "pack" || !s.walksPath) && s.alive && s.guid && s.hostile && s.attackable &&
@@ -12653,7 +12662,8 @@ inline std::string WaitClearGuardList(const Run& r, const PlanStep& s, const Fac
         {
             named.insert(w.entry);
             add(std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId) +
-                (w.walksPath ? " (walks its waypoint path)" : ""));
+                (w.unread ? " (walks its waypoint path, not read)"
+                          : w.walksPath ? " (walks its waypoint path)" : ""));
         }
     for (const HostileSpot& h : f.clearUnits)
         if (WaitClearSpotIsSpawnBound(s, h) && named.insert(h.entry).second)
