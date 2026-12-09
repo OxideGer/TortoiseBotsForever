@@ -49889,6 +49889,41 @@ static void TestLosPullMoveRefusedAfterThePullEndsIsNoPause()
     CHECK(r.note.find("its move was refused late") != std::string::npos);
 }
 
+// #1130: a `move` the run sends again outside the sight pull's Go phase, to the same point, is an ordinary move: its refusal must
+// reach the normal rules, not be taken for the pull's late one (that match is dropped when the ordinary order goes out).
+static void TestLosPullOldMoveSentAgainOrdinarilyIsNotSwallowed()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    std::string const move = Tick(r, f);
+    CHECK(move == "move -6.0 3.0 0.0");
+    CHECK(r.losMoveOrder == move);
+    LosPullEnd(r, "line-of-sight pull: the point was not reached in 10 s, fighting");
+    ForgetLosMoveOnOrdinarySend(r, move);                   // the run sends the same steps at the bots again
+    CHECK(r.losMoveOrder.empty());
+    OrderRefused(r, move, "failed: unreachable");
+    CHECK(r.note.find("its move was refused late") == std::string::npos);
+}
+
+// #1130: the pull's own move, sent again while its Go phase is under way, keeps the late-refusal match (a refusal of it is the
+// pull's own, LosPullEnd's way, never the generic rules).
+static void TestLosPullOwnResendKeepsTheLateMatch()
+{
+    DungeonPlan plan;
+    Run r = LosFightRun(plan);
+    Facts f = LosFightFacts(30);
+    CHECK(LosTicksToSearch(r, f) > 0);
+    LosPullPicked(r, {LosPoint(-6, 3, 9)}, {}, 0);
+    std::string const move = Tick(r, f);
+    CHECK(move == "move -6.0 3.0 0.0");
+    CHECK(r.losPhase == LosPullPhase::Go);
+    ForgetLosMoveOnOrdinarySend(r, move);
+    CHECK(r.losMoveOrder == move);
+}
+
 // #1063: the hold cleanup matches the sight pull's own move number, not its coordinates: an ordinary hold at the same point (serial 0)
 // and an older move are left alone, and another step never matches.
 static void TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint()
@@ -65758,6 +65793,8 @@ int main()
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
+    TestLosPullOldMoveSentAgainOrdinarilyIsNotSwallowed();
+    TestLosPullOwnResendKeepsTheLateMatch();
     TestLosPullSuspendsTheStandLeashMembers();
     TestLosPullIgnoresUnitsOnPetsAndRootedOnes();
     TestLosPullKeepsTheHoldAndDropsItAfterTheFight();
