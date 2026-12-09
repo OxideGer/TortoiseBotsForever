@@ -194,6 +194,15 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("PlanGuardedWalkRecheck(", fn)
         self.assertIn("mm.GetDestination(", fn)
         self.assertIn("PartyWalkAllowed(ai, rec.x, rec.y, rec.z)", fn)
+        # A root or a cast makes the core StopMoving during the point move and GetDestination return false; the record is kept and
+        # made due, so the first tick after the root ends asks the gate before the core's own re-path is walked far.
+        hold = fn.index("case ai::GuardedWalkRecheck::Hold:")
+        wait = fn.index("case ai::GuardedWalkRecheck::Wait:", hold)
+        self.assertIn("rec.checkMs = now - ai::kGuardedWalkRecheckMs;", fn[hold:wait])
+        self.assertNotIn("walks.erase", fn[hold:wait])
+        # The leash point's height is a blend and the core snaps the destination to the ground: only the flat distance is compared.
+        self.assertIn("ai::GuardedWalkFlatOffYd(dx, dy, rec.x, rec.y), now - rec.checkMs", fn)
+        self.assertNotIn("offZ", fn)
         stop = fn.index("if (PartyWalkAllowed(ai, rec.x, rec.y, rec.z))")
         self.assertIn("mm.Clear();", fn[stop:])
         self.assertIn("mm.Clear(MOTION_SLOT_DEFAULT);", fn[stop:])

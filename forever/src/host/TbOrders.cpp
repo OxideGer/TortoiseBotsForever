@@ -601,8 +601,9 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
 // #1116 f2: the send-time ring check above is not enough. The leash and the tether send a pathfinding point move, and nothing looked
 // at it again while it ran: a mine an agent drops on the remaining route, or a re-path the core makes after a root or a speed change,
 // walked the member into the ring. The point each walk was sent to is remembered here, and a walk still running (the same point move,
-// its destination gone no farther than kGuardedWalkDestYd) is asked again every kGuardedWalkRecheckMs; a ring that appeared on it
-// stops the walk. The leash and the tether send again on their own throttles, and their send-time check decides the next walk.
+// its flat destination gone no farther than kGuardedWalkDestYd) is asked again every kGuardedWalkRecheckMs; a ring that appeared on it
+// stops the walk. A walk the core pauses for a root keeps its record, so the route it re-paths is asked before it is walked.
+// The leash and the tether send again on their own throttles, and their send-time check decides the next walk.
 struct GuardedWalk
 {
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -642,13 +643,17 @@ void RecheckGuardedPartyWalk(Player* bot, PlayerbotAI* ai)
     bool const pointMove = mm.GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE;
     float dx = 0.0f, dy = 0.0f, dz = 0.0f;
     bool const hasDest = mm.GetDestination(dx, dy, dz);
-    float const offX = dx - rec.x, offY = dy - rec.y, offZ = dz - rec.z;
-    float const destOffYd = std::sqrt(offX * offX + offY * offY + offZ * offZ);
     uint32 const now = NowMs();
-    switch (ai::PlanGuardedWalkRecheck(pointMove, hasDest, destOffYd, now - rec.checkMs))
+    switch (ai::PlanGuardedWalkRecheck(pointMove, hasDest, ai::GuardedWalkFlatOffYd(dx, dy, rec.x, rec.y), now - rec.checkMs))
     {
         case ai::GuardedWalkRecheck::Forget:
             walks.erase(it);
+            return;
+        case ai::GuardedWalkRecheck::Hold:
+            // A root or a cast makes the core StopMoving during the point move and GetDestination return false; when it ends the
+            // core re-paths on its own, with no walk gate on that route. Keeping the record and making the check due means the
+            // first tick after the root ends asks the gate, before that route is walked far.
+            rec.checkMs = now - ai::kGuardedWalkRecheckMs;
             return;
         case ai::GuardedWalkRecheck::Wait:
             return;
