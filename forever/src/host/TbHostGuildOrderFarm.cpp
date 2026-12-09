@@ -1694,6 +1694,10 @@ struct Trip
     // The next SetTarget must plan a flight even where the walk is safe: the
     // leg was stalled on foot, or the zone it leaves killed the bot.
     bool forceFlight = false;
+    // The ms clock when this trip started a hearth to escape a zone with no
+    // reachable flight master. While the settle window holds, the leg leaves
+    // the bot to the cast and the teleport instead of re-arming the walk.
+    uint32_t hearthEscapeMs = 0;
     std::unique_ptr<FarmZoneDestination> destination;
 };
 
@@ -1707,6 +1711,22 @@ std::unordered_map<uint32_t, std::unique_ptr<Trip>>& Trips()
 {
     static std::unordered_map<uint32_t, std::unique_ptr<Trip>> trips;
     return trips;
+}
+
+// The bag count NoteFarmBagGain saw last for one bot, and which order zone it
+// belonged to. A different item or zone seeds a fresh line instead of
+// comparing against the old order's bags.
+struct GainBaseline
+{
+    uint32_t itemId = 0;
+    uint32_t zoneId = 0;
+    uint32_t count = 0;
+};
+
+std::unordered_map<uint32_t, GainBaseline>& GainBaselines()
+{
+    static std::unordered_map<uint32_t, GainBaseline> baselines;
+    return baselines;
 }
 
 // Bots whose follow row this leg lifted for an order trip. The entry outlives
@@ -1925,6 +1945,10 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
         ZoneDeathFlightActive(botGuidLow, trip.itemId, trip.zoneId, nowMs);
     bool const stallFlight = trip.forceFlight;
     trip.forceFlight = false;
+    // A started hearth owns the leg until it lands: re-arming the walk now
+    // would send the bot back toward the ground it is escaping.
+    if (HearthEscapeSettling(nowMs, trip.hearthEscapeMs))
+        return false;
     std::string blocker;
     bool const routeSafe = ai::SharedOrderRouteIsSurvivable(bot, &trip.destination->Point(), blocker);
     bool const startsAboveLevel = ai::TravelRouteAreaTooHighForOrder(
@@ -1952,6 +1976,29 @@ bool SetTarget(Player* bot, Trip& trip, bool& routeRefused)
     // bot already standing above its level: it flies out instead of walking.
     bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);
     trip.flightPlanned = planned;
+    // Already on the ground the death move chose: nothing to escape. This is
+    // also the arrival tick, when the flag is cleared below.
+    bool const inOrderZone = trip.zoneId != 0 && BotFarmZoneId(bot) == trip.zoneId;
+    if (HearthEscapeWanted(zoneDeathFlight, planned, inOrderZone))
+    {
+        // The ground that killed the bot has no reachable flight master, so
+        // the walk out is the same road again (round 23: Wolffury hopped four
+        // zones and Doric eight). The stone is the escape; when it cannot
+        // start (missing, cooling down, in combat) the walk below still moves
+        // the leg instead of parking it here.
+        bool const started = !bot->IsInCombat() &&
+            ai->DoSpecificAction("hearthstone", ai::Event("guild order farm escape"), true);
+        if (started)
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] zone-death-hearth bot={} item={} from={} zone={} ok=1",
+                bot->GetName(), trip.itemId, BotFarmZoneId(bot), trip.zoneId);
+            trip.hearthEscapeMs = nowMs ? nowMs : 1;
+            DropTarget(bot, trip);
+            trip.armed = false;
+            trip.lastMoveMs = 0;
+            return false;
+        }
+    }
     if (approachReroute)
         TC_LOG_INFO("tortoisebots", "[W9] reroute-flight bot={} item={} zone={} planned={}",
             bot->GetName(), trip.itemId, trip.zoneId, planned ? 1 : 0);
@@ -2095,6 +2142,48 @@ uint32_t BotFarmZoneId(Player* bot)
     // Some ground carries no area row (a seam between zones): no zone then.
     AreaTableEntry const* area = WorldPosition(bot).GetArea();
     return area ? AreaZoneIdOrSelfWL4(area) : 0;
+}
+
+void NoteFarmBagGain(Player* bot, uint32_t botGuidLow, uint32_t itemId)
+{
+    if (!bot || !botGuidLow || !itemId || !bot->IsInWorld())
+        return;
+    // Only a gain in the order's own planned zone says that zone still pays:
+    // the walk there, a repair stop, or a city bank says nothing about it.
+    std::optional<OrderRecord> const row = tbhost::guild_orders::FindOrder(botGuidLow);
+    if (!row || row->state != OrderState::Working || row->type != OrderType::Farm ||
+        row->itemId != itemId || !row->farmZoneId)
+        return;
+    uint32_t const zoneId = BotFarmZoneId(bot);
+    if (!zoneId || zoneId != row->farmZoneId)
+        return;
+
+    uint32_t const bagCount = tbhost::guild_orders::BotBagItemCount(bot, itemId);
+    bool gained = false;
+    {
+        std::lock_guard<std::mutex> lock(TripMutex());
+        GainBaseline& base = GainBaselines()[botGuidLow];
+        if (base.itemId != itemId || base.zoneId != zoneId)
+        {
+            // First read of this order's bags in this zone: this tick is the
+            // line, not a gain.
+            base.itemId = itemId;
+            base.zoneId = zoneId;
+            base.count = bagCount;
+            return;
+        }
+        if (bagCount <= base.count)
+        {
+            // A delivery, a sale or a mail hand-over lowered the line; the
+            // next real gain is measured from there.
+            base.count = bagCount;
+            return;
+        }
+        base.count = bagCount;
+        gained = true;
+    }
+    if (gained)
+        TortoiseBots::GuildOrders::NoteFarmZoneGathered(botGuidLow, zoneId);
 }
 
 bool OrderPreyHuntActive(Player* bot)
@@ -2305,6 +2394,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint32_t itemId, std::string& 
         trip.lastMoveMs = 0;
         trip.travelStalls = 0;
         trip.forceFlight = false;
+        trip.hearthEscapeMs = 0;
         trip.itemId = itemId;
         if (trip.gatherMissItemId != itemId)
         {
@@ -2894,6 +2984,7 @@ void ClearTrip(Player* bot)
         return;
     uint32_t const botGuidLow = bot->GetGUID().GetCounter();
     std::lock_guard<std::mutex> lock(TripMutex());
+    GainBaselines().erase(botGuidLow);
     auto it = Trips().find(botGuidLow);
     if (it == Trips().end())
         return;
@@ -3136,6 +3227,7 @@ void ForgetTrip(uint32_t botGuidLow)
     {
         std::lock_guard<std::mutex> lock(TripMutex());
         Trips().erase(botGuidLow);
+        GainBaselines().erase(botGuidLow);
         LiftedFollow().erase(botGuidLow);
     }
     ClearApproachReroute(botGuidLow);

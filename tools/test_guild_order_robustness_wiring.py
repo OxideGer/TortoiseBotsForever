@@ -251,7 +251,10 @@ class RoundTwoTravelRecoveryTest(unittest.TestCase):
 
     def test_boarding_stage_uses_the_loaded_npc_and_names_its_failure(self):
         self.assertIn("tbhost::taxi::FlightMasterAtNode(bot, planFrom, stageMapId", BOARD)
-        self.assertIn('"[W9] flight-board-fail bot={} node={} dist={} at_master={} why={}"', BOARD)
+        # ai/ has no TC_LOG_INFO; the line is a printf-format sLog line.
+        self.assertIn('"[W9] flight-board-fail bot=%s node=%u dist=%d at_master=%d why=%s"', BOARD)
+        self.assertIn("sLog.outString(", BOARD)
+        self.assertNotIn('TC_LOG_INFO("tortoisebots",\n        "[W9] flight-board-fail', BOARD)
         self.assertIn('"flight board fail node"', BOARD)
         self.assertIn("NoteFlightBoardFail(ai, bot, fromNode,", boarding())
 

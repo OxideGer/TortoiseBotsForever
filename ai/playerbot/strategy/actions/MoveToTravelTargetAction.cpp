@@ -647,6 +647,7 @@ static void ClearFlightPlan(PlayerbotAI* ai)
 static void NoteFlightBoardFail(PlayerbotAI* ai, Player* bot, uint32 fromNode,
     WorldPosition const& botLocation, bool atMaster, char const* why)
 {
+    AiObjectContext* context = ai->GetAiObjectContext();
     if (AI_VALUE2(int32, "manual int", "flight board fail node") == (int32)fromNode)
         return;
     SET_AI_VALUE2(int32, "manual int", "flight board fail node", (int32)fromNode);
@@ -659,9 +660,8 @@ static void NoteFlightBoardFail(PlayerbotAI* ai, Player* bot, uint32 fromNode,
         float const dz = node->Pos.Z - botLocation.getZ();
         dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     }
-    TC_LOG_INFO("tortoisebots",
-        "[W9] flight-board-fail bot={} node={} dist={} at_master={} why={}",
-        bot->GetName(), fromNode, int32(dist >= 0.0f ? std::lround(dist) : -1),
+    sLog.outString("[W9] flight-board-fail bot=%s node=%u dist=%d at_master=%d why=%s",
+        bot->GetName().c_str(), fromNode, int32(dist >= 0.0f ? std::lround(dist) : -1),
         atMaster ? 1 : 0, why ? why : "");
 }
 

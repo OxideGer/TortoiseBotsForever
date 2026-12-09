@@ -1316,6 +1316,10 @@ public:
             outReason = "not-in-world";
             return false;
         }
+        // A gathered item lands in the core tick before the host's, so the
+        // before/after snapshot below never sees it. Measure the bags every
+        // tick instead: a rise in the planned zone restarts its clocks.
+        tbhost::guild_order_farm::NoteFarmBagGain(bot, botGuidLow, itemId);
         if (tbhost::prof::HasActiveErrand(bot))
         {
             outReason = tbhost::prof::ActiveErrandPhase(bot);

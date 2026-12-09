@@ -7,6 +7,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 FARM = (ROOT / "forever/src/host/TbHostGuildOrderFarm.cpp").read_text()
 ADDON = (ROOT / "forever/src/host/TbAddonOrders.cpp").read_text()
 ORDERS = (ROOT / "forever/src/host/TbHostGuildOrders.cpp").read_text()
+PROF = (ROOT / "forever/src/host/TbHostProfession.cpp").read_text()
+GRIND = (ROOT / "ai/playerbot/strategy/values/GrindTargetValue.cpp").read_text()
 GIVEUP = (ROOT / "runtime/GuildOrderGiveUpPolicy.h").read_text()
 CONTRACT = (ROOT / "runtime/GuildOrderContract.h").read_text()
 
@@ -293,6 +295,59 @@ class FarmSpotWiring(unittest.TestCase):
         self.assertIn("[W9] zone-move bot={} item={} from={} to={} deaths={} reason={}", ORDERS)
         self.assertIn("record.reason = moveReason;", ORDERS)
         self.assertIn("record.farmZoneLeftId = record.farmZoneId;", ORDERS)
+
+    def test_between_tick_gains_restart_the_zone_clocks(self):
+        # Round 23: Plainmeister and Myraniel worked their whole 890 s with
+        # fzg=0 while carrying the item in the planned zone. The errand's loot
+        # lands in the core tick before the host's, so the tick's own
+        # before/after delta never saw it; the farm step now measures the bags
+        # against the last count this rule saw.
+        start = ORDERS.index("bool StepFarm(uint32_t botGuidLow, uint32_t itemId, std::string& outReason) override")
+        step = ORDERS[start:ORDERS.index("\n    }\n", start)]
+        self.assertIn("tbhost::guild_order_farm::NoteFarmBagGain(bot, botGuidLow, itemId);", step)
+        self.assertLess(step.index("NoteFarmBagGain("), step.index("HasActiveErrand("))
+        self.assertIn("void NoteFarmBagGain(Player* bot, uint32_t botGuidLow, uint32_t itemId)", FARM)
+        self.assertIn("if (base.itemId != itemId || base.zoneId != zoneId)", FARM)
+        self.assertIn("zoneId != row->farmZoneId", FARM)
+        self.assertIn("GainBaselines().erase(botGuidLow);", FARM)
+
+    def test_no_flight_plan_escapes_a_death_zone_by_hearthstone(self):
+        # Round 23: Wolffury and Doric hopped four to eight zones from a lethal
+        # camp because no flight master was reachable there and the leg kept
+        # walking the same road. A hearth is the escape; the walk stays the
+        # fallback when the stone cannot start.
+        self.assertIn("inline bool HearthEscapeWanted(bool zoneDeathFlight, bool flightPlanned, bool inOrderZone)",
+                      (ROOT / "forever/src/host/TbHostGuildOrderFarmPure.h").read_text())
+        self.assertIn("if (HearthEscapeSettling(nowMs, trip.hearthEscapeMs))", FARM)
+        self.assertIn("bool const inOrderZone = trip.zoneId != 0 && BotFarmZoneId(bot) == trip.zoneId;", FARM)
+        self.assertIn("if (HearthEscapeWanted(zoneDeathFlight, planned, inOrderZone))", FARM)
+        self.assertIn('ai->DoSpecificAction("hearthstone", ai::Event("guild order farm escape"), true)', FARM)
+        self.assertIn('"[W9] zone-death-hearth bot={} item={} from={} zone={} ok=1"', FARM)
+        self.assertIn("trip.hearthEscapeMs = nowMs ? nowMs : 1;", FARM)
+
+    def test_order_hunt_refuses_an_elite_camp(self):
+        # Round 23: Wolffury, level 59, died nine times in the Hinterlands
+        # treant camp (level 60-62 elites). The source level fits; the camp
+        # does not, and the 40 yd spot ring does not see it.
+        start = GRIND.index("Unit* GrindTargetValue::FindOrderPrey()")
+        hunt = GRIND[start:GRIND.index("\n}\n", start)]
+        self.assertIn("if (!ai->HasRealPlayerMaster() && bot->GetLevel() >= 4)", hunt)
+        self.assertIn("GetHighestHostileEliteLevelNear(", hunt)
+        self.assertIn("ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel())", hunt)
+
+    def test_a_gather_errand_surfaces_a_drowning_bot(self):
+        # Round 23: Dinkla dived to an underwater Stranglekelp node and the
+        # errand's own move never surfaced her (the AI breath watchdog is
+        # behind AiPlayerbot.DungeonRunSwim, off by default): nine deaths.
+        start = PROF.index("GatherErrandState& g = entry.gather;")
+        tick = PROF[start:]
+        self.assertIn("ai::BotSwimPolicy::BreathWatchStep(underWater,", tick)
+        self.assertIn("bot->GetMirrorTimerLeft(BREATH_TIMER)", tick)
+        self.assertIn("SPELL_AURA_WATER_BREATHING", tick)
+        self.assertIn("ai::BotLiquidRead(bot, level, floorZ, hazard)", tick)
+        self.assertIn('"[W7] gather-surface bot={} node={} breath={} z={}"', tick)
+        self.assertIn("entry.outcome = { g.orderSeq, \"pending:surfacing\", false };", tick)
+        self.assertLess(tick.index("BreathWatchStep("), tick.index("g.phaseElapsedMs += diffMs;"))
 
 
 if __name__ == "__main__":
