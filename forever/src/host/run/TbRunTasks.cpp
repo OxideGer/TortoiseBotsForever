@@ -323,8 +323,10 @@ void Finish(ObjectGuid owner, RunTasks& rt, Task const& task, bool ok, std::stri
     // A failed loot-like task can leave its window open: under group loot the open window keeps the corpse's round-robin
     // claim, so no other bot could take the item until it was released (uld-full-1200 step 21: a drinking bot's window
     // opened, took nothing and timed out empty; only the resume let the lead bot loot). Released here, the policy's
-    // next answer asks the next bot (DungeonRunPolicy.h LootWindowEmptyText).
-    if (!ok && task.rec.lootLike)
+    // next answer asks the next bot (DungeonRunPolicy.h LootWindowEmptyText). A task that ends because the bot left
+    // this commander's party is not a failed loot attempt of this run: a window that bot holds belongs to its new
+    // commander, so that Finish never releases it.
+    if (!ok && task.rec.lootLike && code != RC::kCodeUnavailable)
         if (Player* bot = ObjectAccessor::FindPlayer(task.bot))
             if (bot->IsInWorld() && bot->GetLootByWorldObjectGUID(task.target))
                 LootReleaseCompat(bot, task.target);

@@ -298,7 +298,7 @@ Once a second the run reads the party and the current step's surroundings and an
 | `gossip` | Ends at once when its `door` already reads open; a gone or dead NPC with the door shut pauses naming the door (flag 4096 ends it skipped). Else sends the talk and waits for one answer. |
 | `use_item`, `use_on` | Sends the matching order once a carrier with the items is found. A `use_item` is cast from the carrier's bags where it stands (no walk), and the task ends when the cast is over; a `use_on` ACK alone does not end the step because the object must change state or the boss must show within 30 s. |
 | `wait_object`, `wait_clear` | Waits as the Step kinds table says, bounded by `timeout_s`. |
-| `rest`, `ritual` | Rests through the rest gate, and a ritual answer starts the event while an error or no answer pauses. A gather that times out names the party bots not at the altar and is retried once on the same step without them; a second timeout, or any other answer, pauses. |
+| `rest`, `ritual` | Rests through the rest gate, and a ritual answer starts the event while an error or no answer pauses. A gather that times out names the party bots not at the altar and is retried once on the same step without them; the lead bot that carries the order stays in the retry even when the timeout named it. A second timeout, or any other answer, pauses. |
 | `hold` | See Events. |
 
 ### Exact waypoints

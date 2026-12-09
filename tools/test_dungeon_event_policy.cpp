@@ -266,6 +266,28 @@ static void TestRitualGatherTimeoutRetriesOnce()
     f.taskText = timeout;
     Tick(r, f);
     CHECK(r.state == State::Paused && Has(r.note, "failed"));
+    // The timeout can name the carrier as well (it stood off the altar): RitualBots keeps the carrier in the retry
+    // always, so the note says only what really stays out.
+    r = Start(&plan);
+    f = Party();
+    CHECK(!Tick(r, f).empty());
+    f.taskReply = 2;
+    f.taskText = "ritual: ritual gathering timed out (not at the altar: Tanky 1.2 yd, Heals 22.7 yd)";
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once without Heals"));
+    CHECK(!Has(r.note, "without Tanky"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string carrierOrder;
+    for (int i = 0; i < 200 && carrierOrder.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            carrierOrder = o;
+    }
+    CHECK(carrierOrder.find(" Tanky") != std::string::npos);
+    CHECK(carrierOrder.find(" Heals") == std::string::npos);
 }
 
 static void TestKeepersHoldFightsTheWavesToTheEnd()

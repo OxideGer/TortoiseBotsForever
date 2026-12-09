@@ -91,7 +91,9 @@ class LootRefusalTruthful(unittest.TestCase):
         # uld-full-1200 step 21: under group loot a window that opened and took nothing kept the corpse's round-robin
         # claim until a resume. Finish releases it on a failed loot-like task, so the policy can ask the next bot.
         finish = body(RUN_TASKS, "void Finish(")
-        self.assertIn("!ok && task.rec.lootLike", finish)
+        # The same Finish also ends a task whose bot left the commander's party; that window is the new commander's,
+        # so the release skips the unavailable code.
+        self.assertIn("!ok && task.rec.lootLike && code != RC::kCodeUnavailable", finish)
         self.assertIn("GetLootByWorldObjectGUID(task.target)", finish)
         self.assertIn("LootReleaseCompat(bot, task.target)", finish)
 

@@ -26464,6 +26464,10 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
             r.ritualRetryStep = r.step;
             std::string const detail = RitualGatherDetail(f.taskText);
             r.ritualExclude = RitualGatherNames(detail);
+            // The timeout can name the carrier too (it stood off the altar), and RitualBots keeps the carrier in the
+            // retry always: the note says only what really stays out.
+            r.ritualExclude.erase(std::remove(r.ritualExclude.begin(), r.ritualExclude.end(), f.carrier),
+                r.ritualExclude.end());
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
             std::string names;
