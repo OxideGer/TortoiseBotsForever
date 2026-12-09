@@ -5329,6 +5329,9 @@ def test_applied_input_is_limited_to_its_plan():
 # off-mesh point of step 45.
 DMN_BASE = '2026_11_23_14_tortoisebots_plan_dire_maul_north.sql'
 DMN_FIX = '2026_12_09_00_tortoisebots_plan_dire_maul_north_live1.sql'
+DMN_ENTRANCE_FIX = '2026_12_10_08_tortoisebots_plan_dire_maul_north_entrance.sql'
+DMN_ENTRANCE = (254.920, -19.463, -2.560)  # the areatrigger 3189 landing: where the run teleports the party to step 0
+DMN_ENTRANCE_MIN_YD = 40.0                 # step 0 stays this far (3D) from every unit of the plan: no pack at the start
 DMN_MESH_POINTS = os.path.join(ROOT, 'data', 'dire-maul-north-mesh-points.tsv')
 DMN_MESH_MAX_YD = 5.0         # the run refuses a move whose path ends farther than this from its point (off-mesh)
 DMN_SNAPPED_MAX_YD = 0.5      # a point this migration snapped is on the mesh
@@ -5721,13 +5724,14 @@ def test_dire_maul_north_live_fix(fix=DMN_FIX):
     # (2) the opening and pull group 6.
     problems += dmn_opening_problems(rows, units)
     problems += dmn_clearance_problems(rows, units)
-    # (3) the mesh list.
+    # (3) the mesh list: the final plan (the entrance migration moves leg 0 seq 0).
+    final_rows, _final_units = final_plan('dire_maul_north')
     probe = dmn_mesh_probe()
     if probe is None:
         problems.append('forever/data/dire-maul-north-mesh-points.tsv is missing')
     else:
         missing = []
-        for k, r in sorted((k, r) for k, r in rows.items() if r['kind'] in ('move', 'move_direct')):
+        for k, r in sorted((k, r) for k, r in final_rows.items() if r['kind'] in ('move', 'move_direct')):
             near = [e for e in probe if e[0] == r['kind'] and all(abs(a - b) <= 0.0015 for a, b in zip(e[1], dmn_xyz(r)))]
             if not near:
                 missing.append(k)
@@ -5739,14 +5743,67 @@ def test_dire_maul_north_live_fix(fix=DMN_FIX):
             problems.append(f'move rows of the plan whose point is not in the mesh list (probe them and add them): {missing[:8]}')
         for pt in ((361.59, -18.69, -24.98), (341.33, 13.05, -21.03), (800.13, 478.19, 37.51)):
             hit = [e for e in probe if all(abs(a - b) <= 0.0015 for a, b in zip(e[1], pt))]
-            used = any(all(abs(a - b) <= 0.0015 for a, b in zip(dmn_xyz(r), pt)) for r in rows.values())
+            used = any(all(abs(a - b) <= 0.0015 for a, b in zip(dmn_xyz(r), pt)) for r in final_rows.values())
             if not used:
                 problems.append(f'the snapped point {pt} is not a row of the plan')
             elif not hit or max(e[2] for e in hit) > DMN_SNAPPED_MAX_YD:
                 problems.append(f'the snapped point {pt} is not on the mesh list within {DMN_SNAPPED_MAX_YD} yd')
         for pt in ((343.72, 13.05, -15.39), (361.59, -18.69, -19.78), (800.13, 478.19, 33.42)):
-            if any(all(abs(a - b) <= 0.0015 for a, b in zip(dmn_xyz(r), pt)) for r in rows.values()):
+            if any(all(abs(a - b) <= 0.0015 for a, b in zip(dmn_xyz(r), pt)) for r in final_rows.values()):
                 problems.append(f'the off-mesh point {pt} is still a row of the plan')
+    return problems
+
+
+def test_dire_maul_north_entrance():
+    """dmn-r2: the run teleports the party to step 0, so leg 0 seq 0 is the instance entrance (the areatrigger 3189 landing),
+    not the spawn of pull group 0's Gordok Brute (the live run dmn-full-1811 landed in that pack and the tank died at t=0).
+
+    * leg 0 seq 0 is 254.920 -19.463 -2.560 and a move row;
+    * every other step row and every unit row is the plan without the file;
+    * seq 0 is 40 yd or more (3D) from every unit row of the plan;
+    * the mesh list's line for (0, 0) is that point, 1.5 yd or less off the mesh;
+    * the migration is idempotent."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', DMN_ENTRANCE_FIX)
+    if not os.path.exists(path):
+        return [f'{DMN_ENTRANCE_FIX} is missing: step 0 is still pull group 0\'s spawn, so the party lands in the pack']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_north')
+    was_rows, was_units = final_plan('dire_maul_north', skip='dire_maul_north_entrance')
+    first = rows.get((0, 0))
+    if first is None:
+        problems.append('the plan has no leg 0 seq 0 row')
+    elif first['kind'] != 'move' or dmn_xyz(first) != DMN_ENTRANCE:
+        problems.append(f'leg 0 seq 0 is {dmn_xyz(first)} ({first["kind"]}), not the instance entrance {DMN_ENTRANCE} (move)')
+    if set(rows) != set(was_rows):
+        problems.append('the migration adds or drops step rows')
+    moved = sorted(k for k in set(rows) & set(was_rows) if k != (0, 0) and rows[k] != was_rows[k])
+    if moved:
+        problems.append(f'the migration changes other step rows: {moved[:8]}')
+    if units != was_units:
+        problems.append('the migration changes unit rows')
+    nearest = min((math.dist(DMN_ENTRANCE, dmn_xyz(u)) for u in units), default=float('inf'))
+    if nearest < DMN_ENTRANCE_MIN_YD:
+        problems.append(f'the entrance is {nearest:.1f} yd from a unit row (under {DMN_ENTRANCE_MIN_YD:.0f}: the party lands in a pack)')
+    probe = None
+    for line in open(DMN_MESH_POINTS, encoding='utf-8'):
+        if line.startswith('#') or not line.strip():
+            continue
+        leg, seq, kind, x, y, z, off = line.rstrip('\n').split('\t')[:7]
+        if (int(leg), int(seq)) == (0, 0):
+            probe = (kind, (float(x), float(y), float(z)), float(off))
+    if probe is None:
+        problems.append('the mesh list has no line for leg 0 seq 0 (probe the entrance point)')
+    elif probe[0] != 'move' or any(abs(a - b) > 0.0015 for a, b in zip(probe[1], DMN_ENTRANCE)):
+        problems.append(f'the mesh list line for leg 0 seq 0 is {probe}, not the entrance point')
+    elif probe[2] > 1.5:
+        problems.append(f'the entrance point is {probe[2]:.2f} yd off the mesh (over 1.5)')
+    once = apply_migration(was_rows, was_units, text, 'dire_maul_north', source=DMN_ENTRANCE_FIX)
+    twice = apply_migration(once[0], once[1], text, 'dire_maul_north', source=DMN_ENTRANCE_FIX)
+    if once != (rows, units):
+        problems.append('applying the migration to the plan without it does not give the final plan')
+    if twice != once:
+        problems.append('the migration is not idempotent')
     return problems
 
 
@@ -5924,6 +5981,11 @@ def main():
     bad += bool(deleted_problems)
     problems = test_dire_maul_north_live_fix()
     print('dire_maul_north live fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_north_entrance()
+    print('dire_maul_north entrance:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
