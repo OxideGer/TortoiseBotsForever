@@ -356,8 +356,8 @@ def check_levelling_food_holds_without_the_boost(src):
     assert "LevellingFoodAllowed(" in held
     assert "WellFedXpBoostActive(bot)" in held
     assert "getMSTime()" in held
-    # One line per bot, never one per trigger.
-    assert "eat levelling food but no Well Fed XP boost came within 30 s" in held
+    # One line per bot, never one per trigger; it names the missing boost and the hold it starts.
+    assert "ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min" in held
 
     # The three open-world gates hold the food while the watch says so.
     for fn in ("ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)",
