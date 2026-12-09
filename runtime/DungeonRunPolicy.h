@@ -22171,17 +22171,32 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // #1104 follow-up: the walk back came to the stand of a stand-row return the return refused (standRefused). The
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
-    // when the read is clear, the return's refusal (a pause) when it is still held.
+    // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
     if (r.standRefused && StandPullRowStand(r) && r.walkBackIdx + 1 == r.step)
     {
         const PlanStep& stand = r.plan->steps[r.walkBackIdx];
         if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
         {
+            // The read's own wait: a stand the glue never answers for must not hold the walk back (and the run) in
+            // this tick for ever. Started fresh when this walk back is the one asking (another flow's pending read of
+            // another point is no wait of the stand's), cleared by the answer below.
+            if (!r.rescueScanWanted ||
+                ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, stand.x, stand.y, stand.z) > kArriveYd)
+                r.rescueScanMs = 0;
+            r.rescueScanMs += dt;
+            if (r.rescueScanMs >= kRescueScanWaitMs)
+            {
+                Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +
+                    " did not answer its live read (the party does not walk back into it)");
+                r.rescueScanWanted = false;
+                return true;
+            }
             RequestRescueScan(r, r.walkBackIdx);
             r.note = "walk back: reading the stand of step " + std::to_string(r.walkBackIdx + 1) +
                 " for live hostiles before walking to it";
             return true;
         }
+        r.rescueScanMs = 0; // the stand's read answered
         if (StandPointRefused(f, stand))
         {
             Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +

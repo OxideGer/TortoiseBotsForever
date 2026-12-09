@@ -14805,8 +14805,9 @@ static void TestStandPullRescueLatchesTheHeldStand_1104()
 
 // T25 (the #1104 follow-up, path C): the stand's own read never answers. The rescue waits kRescueScanWaitMs and then
 // treats the stand as held (never sending the lead bot onto a point nobody read), but the refusal must latch like a
-// held read's: the walk back the rescue falls back to reads the stand before passing it. Fails before the fix:
-// standRefused stayed false and the walk back walked to the unread stand.
+// held read's: the walk back the rescue falls back to reads the stand before passing it, and a read that never answers
+// bounds the walk back (kRescueScanWaitMs, then the run pauses with the refusal) instead of holding the run for ever.
+// Fails before the fix: standRefused stayed false and the walk back walked to the unread stand.
 static void TestStandPullRescueLatchesAnUnreadStand_1104()
 {
     // The entrance row, a route row, the stand, and the stand-pull pull row.
@@ -14853,6 +14854,15 @@ static void TestStandPullRescueLatchesAnUnreadStand_1104()
     CHECK(r.note.compare(0, std::string("walk back: reading the stand of step").size(),
         "walk back: reading the stand of step") == 0);
     CHECK(r.state == State::Running); // never walked into the unread stand
+    // The glue never answers: the walk back does not wait on it forever. After kRescueScanWaitMs the run pauses with
+    // the return's refusal, the refusal stays latched, and no order walks the party toward the stand.
+    for (std::uint32_t ms = 0; ms <= kRescueScanWaitMs && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, arrived).find("50.0") == std::string::npos);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note == "wipe return refused: the stand of step 3 did not answer its live read "
+                    "(the party does not walk back into it)");
+    CHECK(!r.rescueScanWanted);
+    CHECK(r.standRefused);
 }
 
 // T24 (the #1104 round 2 MED): a refused stand's refusal survives `.bot run resume`. The resume's step reset and its
