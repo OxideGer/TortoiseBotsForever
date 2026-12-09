@@ -3825,7 +3825,9 @@ struct Run
         resumeGateRereadAsked = false;
         resumeGateHeldBy.clear();
     }
-    std::size_t resumeGateUnreadStep = static_cast<std::size_t>(-1);  // the step whose unread point already paused once (the next resume walks)
+    // #1013: the plan points whose read did not come and already paused the run once. Each one passes alone on the resume that follows it,
+    // and a step judges up to two (a direct row's landing and its launch): one slot let those two trade the pause for ever.
+    std::vector<std::size_t> resumeGateUnreadSeen;
     // The rescue teleport's read of the point it is armed for (a rescue never sends the lead bot alone onto a point
     // live hostiles hold): the glue reads the living hostiles around (rescueScanX/Y/Z) on the tick after the request,
     // Facts::rescueRead, and StrandedTeleportTick refuses the point then. Cleared when the rescue is sent or reset.
@@ -8713,6 +8715,7 @@ inline void NextStep(Run& r, const std::string& note)
     // The gate is for the first move that walks: a move the party already stood on (a wipe return's landing) hands it to the next move row;
     // any other step done, or a run that goes on to a pull, a boss or a hold, has used it up.
     r.ResumeGateClear();
+    r.resumeGateUnreadSeen.clear(); // a step done forgets the points it passed unread: a later return to it pauses on them afresh
     r.resumeGateLandingOk = static_cast<std::size_t>(-1);
     if (r.resumeGateOn && !(r.resumeGateStandOn && r.plan && r.step < r.plan->steps.size() &&
         (r.plan->steps[r.step].kind == PlanStepKind::Move || r.plan->steps[r.step].kind == PlanStepKind::MoveDirect)))
@@ -25391,16 +25394,17 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
 // point). A pack the plan's own next pulls cover (OwnNextPullsHoldPoint) is no refusal: the pull takes it from there. A held point pauses
 // the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step).
 // RULE: before the first move after a resume, the gate reads the step's own plan points, the landing first and then the exact launch; each
-// read point must be clear. An unread point passes only that point (after one pause) and never turns the gate off. The arrival shortcut uses
+// read point must be clear. Each unread point passes only itself, once, and never turns the gate off: a landing and a launch that both stay
+// unread are passed in turn, so the next resume walks instead of trading the pause between them. The arrival shortcut uses
 // the exact radius (kExactArriveYd) on an exact point. The path between points (hops, detour, island escape, backoff) is out of scope and
 // walks as on the old walk.
 // `s` / `idx`: the point and the plan step it is. The two places that send the first move after a resume call it: the route replay
 // (WalkBack, to every replay point in turn: the gate stays armed through the replay) and the step's own move (MoveStep). A direct row still
 // to be launched from an exact waypoint is gated at its landing first, then at that waypoint (the walk to it goes unread otherwise), then at
-// its landing again once the launch is proved. The gate stays armed until the walk to the step's own point starts (Phase::Walk), and a point
-// that has cleared is read again every kResumeGateRereadMs while the walk waits (a gather, a direct join): a move goes out on a read no
-// older than that. A point whose re-read fails clears its streak. The gate's whole time on a point is capped (kResumeGateCapMs). True: the
-// move holds this tick.
+// its landing again once the launch is proved. The gate stays armed until the walk to the step's own point starts (Phase::Walk; a walk the
+// test speed's leash holds where it stands has not started, so its point is still read), and a point that has cleared is read again every
+// kResumeGateRereadMs while the walk waits (a gather, a direct join): a move goes out on a read no older than that. A point whose re-read
+// fails clears its streak. The gate's whole time on a point is capped (kResumeGateCapMs). True: the move holds this tick.
 inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::size_t idx, std::uint32_t dt)
 {
     if (!r.resumeGateOn)
@@ -25419,15 +25423,20 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     }
     if (r.phase == Phase::Walk && r.walkX == s.x && r.walkY == s.y && r.walkZ == s.z)
     {
-        // The walk to this point is on its way: the check was the one before the order. A replay stays armed for its next point, and a
-        // direct row's launch walk keeps the gate for the landing the launch leads to.
         r.rescueScanWanted = false;
-        if (!r.walkBack && idx == r.step)
+        // The test speed's leash holds the walk where it stands (no move of the party's): its point is still read, and a pack that
+        // reaches it pauses the run before the leash lets the walk go.
+        if (!r.speedLeash)
         {
-            r.resumeGateOn = false;
-            r.ResumeGateClear();
+            // The walk to this point is on its way: the check was the one before the order. A replay stays armed for its next point,
+            // and a direct row's launch walk keeps the gate for the landing the launch leads to.
+            if (!r.walkBack && idx == r.step)
+            {
+                r.resumeGateOn = false;
+                r.ResumeGateClear();
+            }
+            return false;
         }
-        return false;
     }
     // The party already stands on the point: this move walks nowhere; the gate waits for the first move that does. An exact point is
     // reached only within kExactArriveYd, so a lead bot 2 yd off it is still walking there and its pack is read.
@@ -25479,10 +25488,11 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
             r.note = "resumed: reading the point of " + which + " for a live pack before the walk";
             return true;
         }
-        if (r.resumeGateUnreadStep == idx)
+        if (std::find(r.resumeGateUnreadSeen.begin(), r.resumeGateUnreadSeen.end(), idx) != r.resumeGateUnreadSeen.end())
         {
             // It paused once for this point; the resume that came after it passes this point alone. The gate stays armed for the step's
-            // other point (the launch after an unread landing, the landing after an unread launch). A replay stays armed for its next point.
+            // other point (the launch after an unread landing, the landing after an unread launch), whose own pause is remembered too.
+            // A replay stays armed for its next point.
             r.ResumeGateClear();
             r.resumeGateMs = kRescueScanWaitMs; // the wait was spent: the pass is immediate, not a second reading of the same point
             r.rescueScanWanted = false;
@@ -25491,7 +25501,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         r.resumeGateOn = false;
         r.ResumeGateClear();
         r.rescueScanWanted = false;
-        r.resumeGateUnreadStep = idx;
+        r.resumeGateUnreadSeen.push_back(idx);
         Pause(r, "resume would walk to " + point + " (" + which +
             ") and its live hostiles could not be read: resume again to walk it, or .tb run skip leaves the step out");
         return true;

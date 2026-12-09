@@ -1279,6 +1279,98 @@ static void TestAnUnreadReplayPointKeepsTheGateForTheNextOne()
     CHECK(r.note.find("step 2") != std::string::npos);
 }
 
+// Round 6 (#1021): a direct row has two points, and neither read may come: the landing pauses, then the launch pauses, and one slot remembered
+// only the point that paused last, so each resume passed one and paused on the other for ever. Each unread point passes once: the third resume
+// sends the launch walk with no read and no pause.
+static void TestTwoUnreadPointsEachPassOnce()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far(); // no read ever answers
+    f.seen = true;
+    for (int i = 0; i < 60 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("could not be read") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos); // the landing
+    // Resume 2: the landing passes (it paused once), the unread launch pauses.
+    CHECK(ResumeInPlace(r));
+    for (int i = 0; i < 60 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("could not be read") != std::string::npos);
+    CHECK(r.note.find("step 1") != std::string::npos); // the launch
+    // Resume 3: both points passed (each after its own read wait): the walk to the launch goes out, nothing pauses.
+    CHECK(ResumeInPlace(r));
+    std::string order;
+    for (int i = 0; i < 20 && order.empty() && r.state == State::Running; ++i)
+        MoveStep(r, f, plan.steps[r.step], kTickMs, order);
+    CHECK(r.state == State::Running);
+    CHECK(order == MoveOrder(plan.steps[0].x, plan.steps[0].y, plan.steps[0].z, false));
+    CHECK(r.phase == Phase::Walk && r.walkX == plan.steps[0].x);
+    // A step done forgets the points it passed unread: a later return to step 2 pauses on its landing afresh (an unread pass is not
+    // carried over into the next arrival).
+    NextStep(r, "the launch walk went out");
+    WipeReturnLanded(r, 1, "the wipe's return landed the party");
+    for (int i = 0; i < 60 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("could not be read") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos); // the landing, paused again
+}
+
+// Round 6 (#1021): the test speed's leash holds a walk where it stands (no move of the party's goes out), so the resume gate stays armed and
+// reads the point: a pack that reaches it while the party waits pauses the run, and the leash's release sends no move into it.
+static void TestTheSpeedLeashKeepsTheGateArmed()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(200.0f), PullAt(320.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    r.testSpeed = 2.0f;
+    r.speedNow = 2.0f;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    f.seen = true;
+    MemberFact m;
+    m.name = "Ann";
+    m.yd = 40.0f;
+    m.x = -40.0f;
+    f.members = {m};
+    f.maxMemberYd = 40.0f;
+    ReadFor(f, plan.steps[1], {});
+    std::string order;
+    auto step = [&]()
+    {
+        order.clear();
+        MoveStep(r, f, plan.steps[r.step], kTickMs, order);
+    };
+    step(); // the first clear read
+    CHECK(r.state == State::Running && order.empty());
+    step(); // the second: the move goes out ... into the leash's hold
+    CHECK(r.state == State::Running);
+    CHECK(r.speedLeash);
+    CHECK(order == MoveOrder(f.leadX, f.leadY, f.leadZ, false));
+    CHECK(r.phase == Phase::Walk && r.walkX == plan.steps[1].x);
+    // The party waits on the leash and a pack reaches the point: the gate is still armed and pauses the run.
+    ReadFor(f, plan.steps[1], {5.0f});
+    for (int i = 0; i < 90 && r.state == State::Running; ++i)
+        step();
+    CHECK(r.state == State::Paused);
+    CHECK(r.speedLeash); // the leash never let the walk go
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos);
+    // The party closed up (the leash would release): the paused run sends no move toward the pack.
+    Facts g = f;
+    g.members[0].yd = 5.0f;
+    g.maxMemberYd = 5.0f;
+    CHECK(Tick(r, g).empty());
+    CHECK(r.state == State::Paused);
+}
+
 int main()
 {
     TestHeldPointPausesAfterResume();
@@ -1319,6 +1411,8 @@ int main()
     TestTheOtherTeamsTargetIsNoRefusal();
     TestTheRegroupRefusalResumePausesAfterTheRecheck();
     TestAnUnreadReplayPointKeepsTheGateForTheNextOne();
+    TestTwoUnreadPointsEachPassOnce();
+    TestTheSpeedLeashKeepsTheGateArmed();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;
 }
