@@ -6838,6 +6838,163 @@ static void TestLootQuestOnlyChestIsDoneNotAPause()
     CHECK(!LootQuestOnlyText("Nothing in it for this bot: the contents are quest-only") && !LootQuestOnlyText("(refused: in-use)"));
 }
 
+// #1127: a bot a quest-only chest's loot walk cannot reach (its task fails "stopped short" / "did not reach ... in time") is
+// no proof about the chest, so it is skipped like a bags-full bot and its need is named as never read; a bot that cannot reach
+// the chest on the FIRST try (no quest-only answer in yet) still pauses the step as before.
+static void TestLootQuestOnlyUnreachableBotIsSkipped()
+{
+    char const* quest = "failed: Nothing in it for this bot: the contents are quest-only and this bot has no use for them (refused: not-for-quest).";
+    char const* bagsFull = "failed: Nothing in it for this bot: its bags are full (refused: bags-full).";
+    char const* shortWalk = "unreachable: The bot stopped short of the object and cannot get closer.";
+    char const* walkTimeout = "unreachable: The bot did not reach the object in time.";
+    auto chestPlan = []()
+    {
+        DungeonPlan plan;
+        PlanStep chest = Step(PlanStepKind::Loot, 1, 2, 3);
+        chest.entry = 128403;
+        chest.flags = ai::kPlanFlagQuestOnlyOk; // the plan attests: quest items only
+        plan.steps = {chest, Step(PlanStepKind::Move, 9)};
+        return plan;
+    };
+    auto party = []()
+    {
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5), Mem("Stabby", 6)};
+        return f;
+    };
+    DungeonPlan plan = chestPlan();
+
+    // A: Tanky answers quest-only, Healy cannot reach the chest, Stabby answers quest-only: Stabby is still asked, and only at
+    // the end does the row pause, naming Healy in the bots it tried: the chest was never read for Healy, so it is not counted
+    // as looted.
+    for (char const* unreachable : {shortWalk, walkTimeout})
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = unreachable;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0); // old code pauses here
+        f.taskReply = 0;
+        std::string const order = Tick(r, f);
+        CHECK(order.compare(0, 5, "loot ") == 0 && order.find(" Stabby") != std::string::npos && r.step == 0);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0); // old code: counted as looted once every bot answered
+        CHECK(r.note.find("counted as looted") == std::string::npos);
+        CHECK(r.note.find("tried Tanky Healy Stabby") != std::string::npos);
+    }
+
+    // A2: a fight cuts the second bot's walk, the resend then fails unreachable: the quest-only context survives the cut and
+    // the next bot is asked (the in-combat resend no longer drops lootQuestOnly).
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = "in-combat: The bot is in combat and stopped.";
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0 && !r.orderSent);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos); // the same bot's order goes out again after the fight
+        f.taskReply = 2;
+        f.taskText = shortWalk;
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.step == 0); // old code: the cut's clear of lootQuestOnly pauses here
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Stabby") != std::string::npos);
+    }
+
+    // B: after a quest-only answer the untried bot nearest the chest (Near, 4 yd from the row's point) is asked before one
+    // farther from it (Far, 29 yd).
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Far", 30), Mem("Near", 5)};
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = quest;
+        Tick(r, f);
+        f.taskReply = 0;
+        CHECK(NextLootBot(r, f, plan.steps[0]) == "Near"); // old code: roster order returns Far
+        CHECK(Tick(r, f).find(" Near") != std::string::npos);
+        // The round-robin turn still wins over the nearest pick.
+        f.taskReply = 0;
+        f.lootTurn = "Far";
+        CHECK(NextLootBot(r, f, plan.steps[0]) == "Far");
+    }
+
+    // B2: the rank is the distance to the chest, not to the lead bot: a bot 5 yd behind the lead is farther from a chest 40 yd
+    // ahead than one the party left at 38 yd (Tanky stands at 0,0).
+    {
+        DungeonPlan farChest = chestPlan();
+        farChest.steps[0].x = 40.0f;
+        farChest.steps[0].y = 0.0f;
+        Run r = Start(&farChest);
+        Facts f = Party(0);
+        MemberFact behind = Mem("A", 5);
+        behind.x = -5.0f;
+        f.members = {Mem("Tanky", 0), behind, Mem("B", 38)};
+        r.lootQuestOnly = true;
+        r.lootTried = {"Tanky"};
+        CHECK(NextLootBot(r, f, farChest.steps[0]) == "B"); // old code (yd to the lead) returns A
+    }
+
+    // C: an unreachable failure on the first bot, with no quest-only answer in yet, still pauses as before (a walk problem
+    // of the step is no proof about the chest).
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = shortWalk;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("stopped short of the object") != std::string::npos);
+    }
+
+    // D: bags-full and unreached answers only, no quest-only answer: no proof, the step pauses as LootGivenUp does now.
+    {
+        Run r = Start(&plan);
+        Facts f = party();
+        CHECK(Tick(r, f).find(" Tanky") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = bagsFull;
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Healy") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = shortWalk;
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        f.taskReply = 0;
+        CHECK(Tick(r, f).find(" Stabby") != std::string::npos);
+        f.taskReply = 2;
+        f.taskText = walkTimeout;
+        Tick(r, f);
+        f.taskReply = 0;
+        Tick(r, f);
+        CHECK(r.state == State::Paused && r.step == 0);
+        CHECK(r.note.find("counted as looted") == std::string::npos);
+    }
+}
+
 // #940 (round 2): the cut survives what ResetStep does to a step: a Resume (the owner resumes after the in-combat resends
 // ran out) and a full wipe with its regroup between the cut and the resend. The chest the run opened is still counted looted.
 static void TestLootFightCutSurvivesResumeAndWipe()
@@ -48607,9 +48764,10 @@ static void TestFrozenMembersTakeNoMovingOrder()
         frozen.frozen = true;
         f.members = {frozen, Mem("Looter", 12)};
         f.lootTurn = "Gazed";
-        CHECK(NextLootBot(r, f) == "Looter");
+        PlanStep row = Step(PlanStepKind::Loot, 0, 0);
+        CHECK(NextLootBot(r, f, row) == "Looter");
         f.members[0].frozen = false;
-        CHECK(NextLootBot(r, f) == "Gazed");
+        CHECK(NextLootBot(r, f, row) == "Gazed");
     }
     {
         // The guard's pick-up: a frozen main tank stands still, and takes the mob once its aura is gone.
@@ -65136,6 +65294,7 @@ int main()
     TestLootRefusalTriesTheTurnBotThenEachBot();
     TestLootAlreadyOpenAfterTheFightItStartedIsDone();
     TestLootQuestOnlyChestIsDoneNotAPause();
+    TestLootQuestOnlyUnreachableBotIsSkipped();
     TestLootFightCutSurvivesResumeAndWipe();
     TestLootAlreadyOpenOnTheFirstAnswerIsDone();
     TestGoneChestForeverCoreRefusalIsDone();
