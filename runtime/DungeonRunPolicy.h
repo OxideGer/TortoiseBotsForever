@@ -638,6 +638,7 @@ constexpr std::uint32_t kCeilingQuietMs = 5000; // a ceiling pause whose party s
 constexpr std::uint32_t kLeadBackSettleMs = 5000; // a lead bot back on the plan's map this long resumes its off-map pause
 constexpr std::uint32_t kPlayerHoldBackSettleMs = 5000; // a player back with the party this long resumes his hold pause
 constexpr std::uint32_t kStaleCombatGraceMs = 20000; // a combat flag with nothing hostile engaged is waited out this long in all of one fight, then the fight ceiling runs again
+constexpr std::uint32_t kDeadFightDropMs = 30000;  // a bot in combat that fights nothing (no hp lost on either side) this long drops the flag (DeadFightTick)
 constexpr std::uint32_t kStaleConfirmMs = 3000;      // ... and it must stand this long without a break before a wait_object is finished over it
 constexpr std::uint32_t kRestCapMs = 60000;
 constexpr std::uint32_t kRestRepeatMs = 20000;
@@ -4664,6 +4665,13 @@ struct Run
     // for the wedged shape (the others for the units they are held by), so a bot named for an unattackable unit is
     // never dropped for looking wedged on the re-read.
     std::unordered_set<std::string> combatDropWedged;
+    // DeadFightTick: per bot in combat, how long its flag has stood with no hp lost on either side this step (a loss,
+    // an event or a boss step starts it over), and the health reads of the last tick it compares against: every
+    // member's healthPct, and the hp of every engaged unit (f.engagedUnits and each member's own). Bounded by the
+    // party and the engaged pack; cleared by ResetStep and at the run's end.
+    std::unordered_map<std::string, std::uint32_t> deadFightMs;
+    std::unordered_map<std::string, std::uint32_t> deadFightHp;
+    std::unordered_map<std::uint64_t, std::uint32_t> deadFightUnitHp;
     // CannotDieTick: per engaged unit (guid) at 1 hp (or 1 % or less) its entry, the hit points it stands at, and how
     // long a party member has had it as its victim since without a change. Kept out of combat and by ResetStep when
     // the step's leg stays: a drop leaves the party out of combat with the unit, and its next attack is held at once;
@@ -5871,6 +5879,9 @@ inline void ResetStep(Run& r)
     ClearFightProgress(r);
     r.combatDropFails.clear(); // a new step (or a resume) judges its drops afresh
     r.combatDropLeftOver.clear();
+    r.deadFightMs.clear(); // a new step (or a resume) starts the dead-fight clocks over
+    r.deadFightHp.clear();
+    r.deadFightUnitHp.clear();
     r.patrolWaitMs = 0;
     ResetStragglerPull(r);
     r.packRepulls = 0;
@@ -8740,6 +8751,9 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.wipeReturnStandRow = false;
     r.standRefused = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
+    r.deadFightMs.clear();
+    r.deadFightHp.clear();
+    r.deadFightUnitHp.clear();
     r.heldWaived.clear();
     r.heldSkipFight.clear();
     r.heldPauseEngaged.clear();
@@ -33936,6 +33950,75 @@ inline bool CombatDropBlocker(const Run& r, const Facts& f)
 // How long apart two combat drops of one bot are at least (a re-aggro starts the grace over anyway).
 constexpr std::uint32_t kCombatDropRepeatMs = 10000;
 
+// Blackfathom Deeps bfd-full2-1836 step 278 (live 2026-12-09): the party stood together at 100 % hp with no target,
+// all five members flagged in combat, and the 180 s fight ceiling paused the run on every resume ("kept on by
+// nothing hostile engaged"; kStaleCombatGraceMs only waits the flag out). Step 110 showed the same flag on three
+// members at the pool's north edge, and a bot in combat does not follow, so the gather paused on them. A flag that
+// has fought nothing for kDeadFightDropMs (no member or engaged unit lost hp, no boss step, no event) is dropped as
+// the left-over flag after a wipe is: the bot's name goes into Run::combatDrops and Run::combatDropLeftOver, and
+// the existing re-read pauses after kStrandTries drops that did not clear it.
+inline void DeadFightTick(Run& r, const Facts& f, std::uint32_t dt)
+{
+    bool lost = false;
+    std::unordered_map<std::string, std::uint32_t> memberHp;
+    memberHp.reserve(f.members.size());
+    for (const MemberFact& m : f.members)
+    {
+        if (m.name.empty())
+            continue;
+        auto const prev = r.deadFightHp.find(m.name);
+        if (prev != r.deadFightHp.end() && m.healthPct < prev->second)
+            lost = true;
+        memberHp.emplace(m.name, m.healthPct);
+    }
+    std::unordered_map<std::uint64_t, std::uint32_t> unitHp;
+    auto const readUnit = [&](const UnitFact& u)
+    {
+        if (!u.maxHealth)
+            return; // no hp read: no loss
+        auto const prev = r.deadFightUnitHp.find(u.guid);
+        if (prev != r.deadFightUnitHp.end() && u.health < prev->second)
+            lost = true;
+        unitHp[u.guid] = u.health;
+    };
+    for (const UnitFact& u : f.engagedUnits)
+        readUnit(u);
+    for (const MemberFact& m : f.members)
+        for (const UnitFact& u : m.engaged)
+            readUnit(u);
+    const PlanStep* const step = Current(r);
+    bool const eligible = r.state == State::Running && f.players.empty() && !f.raid.on && !lost && !InEvent(r) &&
+        (!step || step->kind != PlanStepKind::Boss) && !EngagedPlanBoss(r, f);
+    std::unordered_map<std::string, std::uint32_t> next;
+    next.reserve(f.members.size());
+    for (const MemberFact& m : f.members)
+    {
+        // Only a member whose own engaged list was read and is empty: the glue's re-check carries the drop as that
+        // shape, and a read that did not happen proves no such flag (the direct straggler held in a fight, live 12-08).
+        if (m.name.empty() || !m.inCombat || !eligible || !m.engagedRead || !m.engaged.empty())
+            continue;
+        std::uint32_t ms = 0;
+        auto const had = r.deadFightMs.find(m.name);
+        if (had != r.deadFightMs.end())
+            ms = had->second;
+        ms = std::min(kDeadFightDropMs, ms + dt);
+        auto const last = r.combatDroppedAt.find(m.name);
+        bool const spaced = last == r.combatDroppedAt.end() || r.runMs >= last->second + kCombatDropRepeatMs;
+        if (ms < kDeadFightDropMs || !spaced)
+        {
+            next[m.name] = ms;
+            continue;
+        }
+        // A drop: the existing re-read counts it as a failed clear if the flag comes back (kStrandTries pauses).
+        r.combatDrops.push_back(m.name);
+        r.combatDropLeftOver.insert(m.name);
+        r.combatDroppedAt[m.name] = r.runMs;
+    }
+    r.deadFightMs = std::move(next);
+    r.deadFightHp = std::move(memberHp);
+    r.deadFightUnitHp = std::move(unitHp);
+}
+
 // Gnomeregan r23 step 181 (2026-10-23): the Alarm-a-bomb 2600 (7897), which the group cannot attack, took the
 // priest as its victim. He and the hunter stood in combat 35 yd from the lead bot for 8 min: a bot in combat
 // with nothing it can target only shields and fades, and neither `follow` nor the run back moved it; the gather
@@ -34012,6 +34095,15 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             return std::string();
         }
     }
+    // A flag that fights nothing for kDeadFightDropMs drops here (DeadFightTick), before the kind loops below read
+    // the same members; its note is made from the names it added, and its drop is carried with the Unengaged shape
+    // (in combat with nothing engaged) the glue's re-check reads for such a flag.
+    std::size_t const deadBefore = r.combatDrops.size();
+    DeadFightTick(r, f, dt);
+    std::string note;
+    for (std::size_t i = deadBefore; i < r.combatDrops.size(); ++i)
+        note += (note.empty() ? "" : "; ") + r.combatDrops[i] +
+            " dropped a combat flag that fought nothing for " + std::to_string(kDeadFightDropMs / 1000) + " s";
     bool const letGo = r.state == State::Running && UnattackableLetGoStep(r);
     bool const farOff = r.state == State::Running && LeadFarFromPlan(r, f);
     // The latch is set by the tick before this call (UnengagedFightTick), so a fight the run has already stopped
@@ -34029,12 +34121,22 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
     // left-over flag would refuse it on the host (DoRescue: "<name> is in combat.") and stall the return on the
     // teleport's own wait. Bots only, as every drop here.
     bool const rescueComing = r.state == State::Running && f.players.empty() && (WipeReturnDecided(r) || r.strandDue);
+    auto const keepDeadDrops = [&]()
+    {
+        for (std::size_t i = deadBefore; i < r.combatDrops.size(); ++i)
+            if (r.combatDrop.find(r.combatDrops[i]) == r.combatDrop.end())
+            {
+                Run::CombatDropState st;
+                st.kind = Run::CombatDropKind::Unengaged;
+                r.combatDrop[r.combatDrops[i]] = std::move(st);
+            }
+    };
     if (!letGo && !farOff && !wedgedOn && !rescueComing && !unengaged)
     {
         r.combatDrop.clear();
-        return std::string();
+        keepDeadDrops();
+        return note;
     }
-    std::string note;
     std::unordered_map<std::string, Run::CombatDropState> next;
     for (const MemberFact& m : f.members)
     {
@@ -34118,6 +34220,7 @@ inline std::string CombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
         next[m.name] = std::move(st);
     }
     r.combatDrop = std::move(next);
+    keepDeadDrops();
     // The lead bot's own left-over flag refuses its teleport the same way ("The lead bot is in combat.").
     if (rescueComing && f.leadInCombat && f.engagedRead && f.engagedUnits.empty() && !f.carrier.empty())
     {
