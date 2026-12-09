@@ -455,6 +455,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 ### Combat reads
 
 - A stale flag gets 20 s grace, then the ceiling runs.
+- A bot that stays in combat while it fights nothing for 30 s (no target, its health not dropping, and no engaged unit losing hp) drops that flag by itself on a step that is not a boss step and outside an event, so the step goes on instead of the ceiling pausing on it; a flag that comes back after three such drops pauses the run naming the bot.
 - A unit that only holds a combat flag (it is at full health, no member or pet has it as a victim, and it hits nobody) stops counting as the fight once the pull's 25 s no-fight retry has passed: the step goes on and the ceiling does not pause on it, and the bots' and their pets' own flags are cleared (never a real player's). A boss or event unit of the plan is never such a unit, whatever the step: its room's fight stays.
 - A critter or a one-hp ambient creature is never an engaged unit: a combat flag held by such units alone ends the fight at once, with no ceiling.
 - An unattackable-only fight is let go, with no ceiling.
