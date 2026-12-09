@@ -34579,9 +34579,84 @@ static void TestStaleCombatTickDoesNotClearAHeldPackRow()
     CHECK(r.step == 0 && r.state == State::Running);
 }
 
+// The Maraudon larva 13533 (mara-rest25-1715): a wait_clear after a pull row whose own unit row it is ended 1 s after
+// arrival -- the walker (walksPath) held nothing and the larva was out on its 617 yd lap -- and the larva joined the
+// next 14 fights. The pull row's own pack unit (role "pack") now holds the wait until it dies; a walker only the
+// radius scan found (role "") holds nothing, the old behaviour.
+static void TestWaitClearHoldsItsPullRowWalker()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 600;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    // (a) At the wait: the row's own walker is alive, nothing is within 8 yd. The wait holds (BEFORE: it advanced at once).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;                                  // at the wait the pull row before it fed
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        for (int i = 0; i < 10; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.step == 1 && r.state == State::Running);
+        }
+        CHECK(Has(r.note, "13533 spawn 20054127"));
+    }
+    // (b) It dies: the next tick advances.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        PackSpawnFact dead = walker;
+        dead.alive = false;
+        f.waitClearSpawns = {dead};
+        Tick(r, f);
+        CHECK(r.step == 2 && r.state == State::Running);
+        CHECK(Has(r.note, "no hostile left near the spot"));
+    }
+    // (c) The timeout with the walker alive pauses the run; its text names the walker as on its path, not at its spawn.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {walker};
+        Tick(r, f);                                  // the wait's clock starts
+        Tick(r, f, 600 * 1000);
+        CHECK(r.step == 1 && r.state == State::Paused);
+        CHECK(r.note == "waited 600 s; 13533 spawn 20054127 (walks its waypoint path) still alive: kill it, then .bot run "
+                         "resume, or .bot run skip");
+    }
+    // (d) A walker only the radius scan found (role ""): no hold, the wait advances at once.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        PackSpawnFact unnamed = walker;
+        unnamed.role = "";
+        f.waitClearSpawns = {unnamed};
+        Tick(r, f);
+        CHECK(r.step == 2 && r.state == State::Running);
+        CHECK(Has(r.note, "no hostile left near the spot"));
+    }
+}
+
 // #946 (Maraudon run 11): a wait_clear's own guard that runs at low health is finished past kFleeFinishLeashYd, within
-// kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path (walksPath: no guard hold), fled at
-// 0-13 % sixteen times in one 465 s wait and came back whole: the wait now chases it (one order per flight), the party walks
+// kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path, so as the pull row's own pack
+// unit it holds the wait (walksPath: TestWaitClearHoldsItsPullRowWalker); it fled at 0-13 % sixteen times in one 465 s wait
+// and came back whole: the wait chases it (one order per flight), the party walks
 // back to the spot once it is dead, and the wait clears. Never toward a live unpulled pack and never into a damaging liquid.
 static void TestWaitClearGuardRunnerIsFinishedPastTheLeash()
 {
@@ -34608,7 +34683,13 @@ static void TestWaitClearGuardRunnerIsFinishedPastTheLeash()
     PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
     walker.spawnId = 20054127;
     walker.walksPath = true;
-    CHECK(!WaitClearSpawnHolds(Run(), walker)); // a waypoint walker holds no wait, as before
+    CHECK(WaitClearSpawnHolds(Run(), walker)); // the pull row's own pack unit holds wherever its path has taken it
+    PackSpawnFact unnamed = walker;
+    unnamed.role = "";
+    CHECK(!WaitClearSpawnHolds(Run(), unnamed)); // a walker found only by the radius scan holds nothing
+    PackSpawnFact patrol = walker;
+    patrol.role = "patrol";
+    CHECK(!WaitClearSpawnHolds(Run(), patrol));
     // (a) The larva runs at 5 % 45 yd out (past the 30 yd leash, within 60 of the spot): chased, killed, back, cleared.
     {
         DungeonPlan plan = Plan();
@@ -64595,6 +64676,7 @@ int main()
     TestPackSpawnBeyondTheBandHoldsTheRow();
     TestStaleCombatTickDoesNotClearAHeldPackRow();
     TestWaitClearHoldsOnItsGuardSpawnsById();
+    TestWaitClearHoldsItsPullRowWalker();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();
