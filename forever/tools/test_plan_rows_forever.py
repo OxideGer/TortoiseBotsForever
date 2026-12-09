@@ -5440,9 +5440,10 @@ DMN_CLEARANCE_WAIVE = {
 def dmn_clearance_problems(rows, units):
     """plan_clearance.clearance_errors (the shared check, TBF #1026) over leg 0 of dire_maul_north: every walk (a plain pull's walk
     into the pack too) stays 10 yd, every rest and every stand 25 yd from every living pack and patrol lane at its row, except one
-    waiver with a floor (DMN_CLEARANCE_WAIVE). `ahead=0`: no walk is let off a lane or pack that a later row pulls (the corridor
-    Brute's pull is seq 3; a plain pull of group 1 before it walked 7.0 yd from its loop)."""
-    return PC.clearance_errors(rows, units, 429, scope=lambda q: q[0] == 0, ahead=0, waive=DMN_CLEARANCE_WAIVE)
+    waiver with a floor (DMN_CLEARANCE_WAIVE). No look-ahead: the helper already keeps every unowned lane alive for the whole
+    plan, so a walk is not let off a lane or pack that a later row pulls (the corridor Brute's pull is seq 3; a plain pull of
+    group 1 before it walked 7.0 yd from its loop)."""
+    return PC.clearance_errors(rows, units, 429, scope=lambda q: q[0] == 0, waive=DMN_CLEARANCE_WAIVE)
 
 
 def dmn_opening_problems(rows, units):
