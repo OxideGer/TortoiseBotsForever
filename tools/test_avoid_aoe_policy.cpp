@@ -410,7 +410,31 @@ int main()
     WalkPath const back = { { 3.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f }, { 25.0f, 5.0f, 0.0f }, { 5.0f, 0.0f, 0.0f } };
     CHECK(ai::PathEntersAoeHazard(m, back)); // leaves on leg 1, back in on leg 3
     CHECK(!ai::PathEntersAoeHazard(m, WalkPath{ { 20.0f, 0.0f, 0.0f } })); // fewer than two points: no walk
+
+    // #1116 r2: a repeated start (a stitched path puts its start first) collapses, so a bot inside a ring is not refused the
+    // walk out; every leg up to the first point outside the ring is that way out; a walk that never leaves is a walk into it.
+    WalkPath const repeated = { { 3.0f, 0.0f, 0.0f }, { 3.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, repeated)); // the repeat is no leg: the way out
+    WalkPath const stillInside = { { 3.0f, 0.0f, 0.0f }, { 6.0f, 0.0f, 0.0f }, { 9.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, stillInside)); // legs 1-3 stay inside, leg 4 is the way out
+    WalkPath const inside = { { 3.0f, 0.0f, 0.0f }, { 5.0f, 0.0f, 0.0f } };
+    CHECK(ai::PathEntersAoeHazard(m, inside)); // starts and stays inside
+    WalkPath const noLeg = { { 20.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, noLeg)); // the repeat leaves one point: no walk
+    WalkPath const stoodStill = { { 3.0f, 0.0f, 0.0f }, { 3.0f, 0.0f, 0.0f } };
+    CHECK(!ai::PathEntersAoeHazard(m, stoodStill)); // {start, start} inside is no walk, not a refusal of the way out
     std::cout << "  [PASS] the stand-pull walk is judged by its path\n";
+
+    // #1116 r2: follow and chase hold at a mine's ring only on the bot's own floor; the row's radii are the ring's slice at that
+    // height (the bands are 2D, the ring is 3D).
+    ai::CreatureAuraKeepout onFloor{};
+    ai::CreatureAuraKeepout offFloor{};
+    CHECK(ai::ProximityMineKeepoutRowAt(*mine, 0.0f, onFloor));
+    CHECK(onFloor.keepoutRadius == ai::ProximityMineRingYd(*mine) && onFloor.pulseRadius == onFloor.keepoutRadius);
+    CHECK(ai::ProximityMineKeepoutRowAt(*mine, 5.0f, offFloor));
+    CHECK(std::fabs(offFloor.keepoutRadius - std::sqrt(144.0f - 25.0f)) < 0.001f); // 10.91 yd at 5 yd up
+    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, 13.0f, offFloor));               // 13 yd up is outside the 12 yd ring
+    std::cout << "  [PASS] a mine holds a bot only on its own floor\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;

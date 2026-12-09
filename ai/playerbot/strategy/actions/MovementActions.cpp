@@ -3775,7 +3775,9 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, 
                 PlayerbotAI::IsTank(bot), bot->IsInCombat());
         if (mineRowInUse)
         {
-            mineRow = ProximityMineKeepoutRow(*mine);
+            // #1116: the bands are 2D, so a mine on another floor holds nobody.
+            if (!ProximityMineKeepoutRowAt(*mine, unit->GetPositionZ() - bot->GetPositionZ(), mineRow))
+                continue;
             row = &mineRow;
         }
         else

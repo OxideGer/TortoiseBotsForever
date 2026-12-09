@@ -442,23 +442,42 @@ namespace ai
     }
 
     // #1116: the path a pathfinding walk actually takes, not only the straight
-    // line from A to B (the leash sends a walk the navmesh may bend around
-    // geometry). The first leg uses WalkEntersAoeHazard, so a walk that starts
-    // inside and leaves is still the allowed way out; every later leg counts as
-    // entering when it starts or ends inside the ring or crosses it, so
-    // re-entering after leaving is refused. Fewer than two points: no walk.
+    // line from A to B (the navmesh bends a walk around geometry). Consecutive
+    // points under 0.1 yd apart collapse first: a stitched path repeats its
+    // start, and a repeated start would be a zero-length first leg ending
+    // inside the ring, refusing the way out. Every leg that ends at or before
+    // the first point outside the ring is that way out and is allowed; a leg
+    // after it counts as entering when it starts or ends inside the ring or
+    // crosses it, so re-entering is refused. Fewer than two points: no walk.
     inline bool PathEntersAoeHazard(const AoeHazardCircle& hazard, std::vector<std::array<float, 3>> const& pts)
     {
-        if (pts.size() < 2)
-            return false;
-        if (WalkEntersAoeHazard(hazard, pts[0][0], pts[0][1], pts[0][2], pts[1][0], pts[1][1], pts[1][2]))
-            return true;
-        for (std::size_t i = 2; i < pts.size(); ++i)
+        std::vector<std::array<float, 3>> clean;
+        clean.reserve(pts.size());
+        for (std::array<float, 3> const& p : pts)
         {
-            if (InsideAoeHazard(hazard, pts[i - 1][0], pts[i - 1][1], pts[i - 1][2]) ||
-                InsideAoeHazard(hazard, pts[i][0], pts[i][1], pts[i][2]) ||
-                WalkEntersAoeHazard(hazard, pts[i - 1][0], pts[i - 1][1], pts[i - 1][2],
-                    pts[i][0], pts[i][1], pts[i][2]))
+            if (!clean.empty())
+            {
+                std::array<float, 3> const& prev = clean.back();
+                float const dx = p[0] - prev[0], dy = p[1] - prev[1], dz = p[2] - prev[2];
+                if (dx * dx + dy * dy + dz * dz < 0.01f)
+                    continue;
+            }
+            clean.push_back(p);
+        }
+        if (clean.size() < 2)
+            return false;
+        std::size_t firstOutside = 0;
+        while (firstOutside < clean.size() &&
+            InsideAoeHazard(hazard, clean[firstOutside][0], clean[firstOutside][1], clean[firstOutside][2]))
+            ++firstOutside;
+        if (firstOutside == clean.size())
+            return true; // the walk never leaves the ring
+        for (std::size_t i = firstOutside + 1; i < clean.size(); ++i)
+        {
+            if (InsideAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2]) ||
+                InsideAoeHazard(hazard, clean[i][0], clean[i][1], clean[i][2]) ||
+                WalkEntersAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2],
+                    clean[i][0], clean[i][1], clean[i][2]))
                 return true;
         }
         return false;

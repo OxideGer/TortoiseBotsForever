@@ -8,6 +8,7 @@
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
+#include "PathGenerator.h"
 #include "host/run/TbRunPlan.h"
 #include <unordered_map>
 
@@ -58,49 +59,55 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
 // Dark Iron Land Mine, AvoidAoePolicy.h): it ends in one, or it starts outside and crosses one on the way (PathEntersAoeHazard on the
-// path the walk takes; the straight line from the member is the fallback when the path cannot be built, and a walk out of a ring is no
-// refusal). #1116: the leash sends a pathfinding walk, so the path is judged, not only the line. The pack that comes to the stand drops
-// them at its own feet, and the avoid-aoe step-out moves the members out of their rings; a walk back or an edge move into one would undo
-// it (walk out, walk back, blown up). One scan of the mine's entry around the member, only when the map lists a mine and only for a walk
-// the leash is about to make.
+// path the walk takes; the straight line from the member is the fallback when the navmesh finds no path, and a walk out of a ring is no
+// refusal). #1116: the leash sends a MOVE_PATHFINDING point move, so its own PathGenerator path is judged, not only the line, and a
+// mine on a detour is found. The pack that comes to the stand drops them at its own feet, and the avoid-aoe step-out moves the
+// members out of their rings; a walk back or an edge move into one would undo it (walk out, walk back, blown up). One scan of the
+// mine's entry over the walk's reach, only when the map lists a mine and only for a walk the leash is about to make.
 // #1088 r4: exported (ReachTargetActions.h) for the host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed): both party walks ask
 // it there too, so a point the leash's own sight fallback picked after its check is still checked before the move.
 bool ai::StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
 {
-    if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap())
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !bot->GetMap() || !ai::ProximityMineMapListed(bot->GetMapId()))
         return false;
-    // #1116: the leash sends a pathfinding walk, so the check judges the walk's
-    // path, not only the straight bot -> (x, y, z) line. The path costs a
-    // pathfind, so it is built once per call and only when a live listed mine
-    // of the map is found in the scan below.
+    // The leash walks with MOVE_PATHFINDING: one PathGenerator::CalculatePath(dest,
+    // false), which its point generator travels as a straight line when the
+    // navmesh finds no path. The path is built once here, as the walk builds it.
+    float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
     std::vector<std::array<float, 3>> walkPath;
-    auto enters = [&](ai::AoeHazardCircle const& circle)
+    float far = 0.0f;
+    PathGenerator path(bot);
+    if (path.CalculatePath(x, y, z, false) && !(static_cast<uint32>(path.GetPathType()) & PATHFIND_NOPATH))
     {
-        if (walkPath.empty())
+        for (G3D::Vector3 const& point : path.GetPath())
         {
-            WorldPosition const here(bot);
-            std::vector<WorldPosition> const points = here.GetPathTo(WorldPosition(bot->GetMapId(), x, y, z), bot);
-            walkPath.push_back({ bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() });
-            for (WorldPosition const& point : points)
-                walkPath.push_back({ point.getX(), point.getY(), point.getZ() });
+            walkPath.push_back({ point.x, point.y, point.z });
+            float const dx = point.x - bx, dy = point.y - by;
+            float const dist = std::sqrt(dx * dx + dy * dy);
+            if (dist > far)
+                far = dist;
         }
-        if (walkPath.size() < 2)
-            return ai::WalkEntersAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), x, y, z);
-        return ai::PathEntersAoeHazard(circle, walkPath);
-    };
+    }
+    if (walkPath.size() < 2)
+    {
+        walkPath = { { bx, by, bz }, { x, y, z } };
+        float const dx = x - bx, dy = y - by;
+        far = std::sqrt(dx * dx + dy * dy);
+    }
     for (ai::ProximityMine const& mine : ai::kProximityMines)
     {
         if (mine.mapId != bot->GetMapId())
             continue;
-        float const dx = x - bot->GetPositionX(), dy = y - bot->GetPositionY();
-        float const scan = ai::ProximityMineRingYd(mine) + std::sqrt(dx * dx + dy * dy) + 1.0f;
+        // Every mine the walk's own reach can touch: a mine off the straight
+        // line but on a detour around it is on the path now.
+        float const scan = ai::ProximityMineRingYd(mine) + far + 1.0f;
         std::list<Creature*> found;
         bot->GetCreatureListWithEntryInGrid(found, mine.entry, scan);
         for (Creature* const unit : found)
         {
             if (!unit || !unit->IsInWorld() || !unit->IsAlive() || !sServerFacade.IsHostileTo(unit, bot))
                 continue;
-            if (enters(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ())))
+            if (ai::PathEntersAoeHazard(ai::ProximityMineCircle(mine, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()), walkPath))
                 return true;
         }
     }

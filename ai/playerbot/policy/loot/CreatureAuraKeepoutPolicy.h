@@ -99,6 +99,21 @@ namespace ai
         return { mine.mapId, mine.entry, 0u, ProximityMineRingYd(mine), ProximityMineRingYd(mine), false };
     }
 
+    // #1116: the mine row for a bot `dz` yards above or below the mine. The
+    // follow and chase bands are 2D while the ring is a 3D distance, so a mine
+    // within the scan but outside the ring vertically must not hold the bot;
+    // the row's radii are the ring's slice at the bot's height. False: no row.
+    inline bool ProximityMineKeepoutRowAt(ProximityMine const& mine, float dz, CreatureAuraKeepout& out)
+    {
+        float const ring = ProximityMineRingYd(mine);
+        float const off = std::fabs(dz);
+        if (off >= ring)
+            return false;
+        float const radius = std::sqrt(ring * ring - off * off);
+        out = { mine.mapId, mine.entry, 0u, radius, radius, false };
+        return true;
+    }
+
     // The marker that makes a live listed creature a keep-out: its aura, or
     // nothing for an aura-less row (auraSpellId 0), where the creature is the
     // hazard whenever it is alive.

@@ -1,6 +1,6 @@
-"""#1116: a live Gnomeregan mine (AvoidAoePolicy.h kProximityMines) holds native follow and the chase fallback like a keep-out row,
-and the stand-pull walk is judged by the path the leash's pathfinding walk takes, not only its straight line. The pure rules are in
-tools/test_avoid_aoe_policy.cpp; these pins keep the glue the policy cannot see."""
+"""#1116: a live Gnomeregan mine (AvoidAoePolicy.h kProximityMines) holds native follow and the chase fallback like a keep-out row
+(on the bot's own floor), and the stand-pull walk is judged by the path the leash's own MOVE_PATHFINDING walk takes, not only its
+straight line. The pure rules are in tools/test_avoid_aoe_policy.cpp; these pins keep the glue the policy cannot see."""
 import pathlib
 import unittest
 
@@ -20,7 +20,8 @@ class MineFollowChaseWiringTest(unittest.TestCase):
     def test_hold_outside_keepout_uses_the_mine_row(self):
         fn = body(MOVEMENT, "bool MovementAction::HoldOutsideKeepout(")
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", fn)
-        self.assertIn("ProximityMineKeepoutRow(*mine)", fn)
+        self.assertIn("ProximityMineKeepoutRowAt(*mine,", fn)
+        self.assertIn("unit->GetPositionZ() - bot->GetPositionZ()", fn)
         # Judged on the trigger's own terms, exactly as GenericTriggers.cpp registers the mine's hazard.
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(unit), sServerFacade.IsHostileTo(unit, bot),", fn)
         self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat())", fn)
@@ -42,10 +43,20 @@ class MineFollowChaseWiringTest(unittest.TestCase):
     def test_stand_pull_walk_is_judged_by_its_path(self):
         fn = body(REACH, "bool ai::StandPullWalkEntersMineRing(")
         self.assertIn("PathEntersAoeHazard", fn)
-        self.assertIn("GetPathTo(WorldPosition(bot->GetMapId(), x, y, z), bot)", fn)
-        # The straight-line check stays as the fallback when the path is empty or has fewer than two points.
-        self.assertIn("WalkEntersAoeHazard(circle,", fn)
+        # The leash's own MOVE_PATHFINDING walk: one CalculatePath, its GetPath() as-is (it already starts at the bot).
+        self.assertIn("PathGenerator path(bot)", fn)
+        self.assertIn("path.CalculatePath(x, y, z, false)", fn)
+        self.assertIn("PATHFIND_NOPATH", fn)
+        self.assertIn("path.GetPath()", fn)
+        self.assertNotIn("GetPathTo(", fn)
+        # The scan reaches the farthest path point, so a mine on a detour is found.
+        self.assertIn("ai::ProximityMineRingYd(mine) + far + 1.0f", fn)
         self.assertIn("inline bool PathEntersAoeHazard", AVOID)
+
+    def test_the_mine_row_slice_is_taken_at_the_bots_height(self):
+        fn = body(KEEPOUT, "inline bool ProximityMineKeepoutRowAt(", "\n    }\n")
+        self.assertIn("if (off >= ring)", fn)
+        self.assertIn("std::sqrt(ring * ring - off * off)", fn)
 
 
 if __name__ == "__main__":
