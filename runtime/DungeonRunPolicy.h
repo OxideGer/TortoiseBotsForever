@@ -7336,6 +7336,10 @@ inline bool StragglerLadderTick(Run& r, const Facts& f, std::string& order)
 
 inline bool EngagedPlanBoss(const Run& r, const Facts& f); // declared here (used from RunawaySummon), defined by the fight progress
 
+// The lead bot stands on a point of the plan (declared here: the unreachable summon's handoff reads it before
+// pausing on a stray lead bot), defined with LeadFarFromPlan.
+inline bool LeadOnPlan(const Run& r, const Facts& f);
+
 // A member the far bring (FarBringTick) may still teleport to the lead bot this step (declared here: the gather's and the
 // strand's ceilings read it before pausing).
 inline bool FarBringPending(const Run& r, const Facts& f);
@@ -7864,12 +7868,15 @@ inline std::string FarBotText(const Facts& f)
 
 // A far bring that came from a summon refused `unreachable` (Run::farBringUnreachable) waits while the party is a raid or has a real
 // player, while the lead bot stands in another part of the instance (Run::leadOtherPart, refreshed by FarBringTick), or while the lead
-// bot is the far one (ReadFarBot): the pause names the lead bot for a person to decide, and a teleport onto
-// a lead bot the party cannot reach would strand the party with it (#1031 review: checked again at every dispatch, not once).
+// bot is the far one off every point of the plan (ReadFarBot and LeadOnPlan): the pause names the lead bot for a person to
+// decide, and a teleport onto a lead bot the party cannot reach would strand the party with it (#1031 review: checked again
+// at every dispatch, not once). A lead bot standing on the plan is where the run is: the party behind it is what the bring
+// is for.
 inline bool UnreachableBringHeld(const Run& r, const Facts& f, const std::string& name)
 {
     return r.farBringUnreachable.count(name) &&
-        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart || ReadFarBot(f).leadStray);
+        (f.raid.on || !f.players.empty() || f.unreadMemberSlots != 0 || r.leadOtherPart ||
+            (ReadFarBot(f).leadStray && !LeadOnPlan(r, f)));
 }
 
 // The ceiling of a pull's or a direct step's gather (kGatherCapMs). In order:
@@ -11917,12 +11924,15 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         // move it and the gather paused four times on it: the far bring (`bring`, the teleport, with its own gates, tries and
         // step caps) owns it from here, as for a summon refused beyond ReactDistance.
         // Not in a raid or with a real player in the party (the far bring's older sources serve a raid as before), and never
-        // when the lead bot is the far one (ReadFarBot: the party stands together and the lead bot may be the one on a
-        // disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded lead
-        // bot is no recovery. Never while the lead bot stands in another part of the instance (SummonToOtherPartLead's own
-        // recovery owns that summon). Without the facts at hand nothing is handed over.
+        // when the lead bot is the far one off every point of the plan (ReadFarBot: the party stands together and the lead bot
+        // may be the one on a disconnected floor): the pause names the lead bot, and a teleport of the party onto a stranded
+        // lead bot is no recovery. A lead bot standing on a point of the plan is where the run is (the live Blackfathom Deeps
+        // step 110: the lead stood on leg 2 seq 0, the three members together 145 yd behind it, and the bring never ran):
+        // the party behind it is what the bring is for. Never while the lead bot stands in another part of the instance
+        // (SummonToOtherPartLead's own recovery owns that summon). Without the facts at hand nothing is handed over.
         if (answer.compare(0, 11, "unreachable") == 0 && !busy && facts && facts->players.empty() && facts->unreadMemberSlots == 0 &&
-            !facts->raid.on && !r.leadOtherPart && !ReadFarBot(*facts).leadStray)
+            !facts->raid.on && !r.leadOtherPart &&
+            !(ReadFarBot(*facts).leadStray && !LeadOnPlan(r, *facts)))
         {
             r.farBringDue.insert(name);
             r.farBringUnreachable.insert(name);
@@ -32857,6 +32867,15 @@ constexpr std::uint32_t kFarHoldGraceMs = 15000;
 inline bool LeadFarFromPlan(const Run& r, const Facts& f)
 {
     return f.leadAlive && PlanNearestYd(r, f.leadX, f.leadY, f.leadZ) > kOtherPartYd;
+}
+
+// The lead bot stands on the plan (within kGatherYd of one of its points): where the run is, whatever the party
+// behind it looks like. A stray lead bot on another floor is not this, and the unreachable summon's handoff keeps
+// its old rule there (the pause names the lead bot).
+inline bool LeadOnPlan(const Run& r, const Facts& f)
+{
+    float const yd = PlanNearestYd(r, f.leadX, f.leadY, f.leadZ); // -1: the plan has no point to stand on
+    return f.leadAlive && yd >= 0.0f && yd <= kGatherYd;
 }
 
 inline bool HeldByFarUnitsOnly(const MemberFact& m)

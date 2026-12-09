@@ -32344,6 +32344,56 @@ static void TestStrayLeadWithAnOutlierHoldsTheBring()
     CHECK(!ReadFarBot(two).leadStray);
 }
 
+// Blackfathom Deeps bfd-full2-1836 step 110 (live 2026-12-09): three members stood together 145 yd behind a lead bot
+// that stood on leg 2 seq 0's own point, the summon was refused `unreachable`, and the far bring never ran: ReadFarBot
+// called the lead bot the stray one because three of three members clustered. A lead bot standing on a plan point is
+// where the run is: the party behind it is what the bring is for, so the handoff and the queued bring both go.
+// The `!LeadOnPlan` mutation (keep the old !leadStray test) queues nothing.
+static void TestUnreachableSummonBringsThePartyToALeadOnThePlan()
+{
+    auto behind = [](char const* name)
+    {
+        MemberFact m = Mem(name, 145.3f, -1.4f);
+        m.x = -333.0f;
+        m.y = 281.0f;
+        m.z = -52.3f;
+        return m;
+    };
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, -353.3f, 137.1f, -50.9f)};
+    Facts f = Party(-353.3f);
+    f.leadY = 137.1f;
+    f.leadZ = -50.9f;
+    f.reviveRouteReturn = true;
+    f.members = {behind("Bfpri"), behind("Bfmag"), behind("Bfrog")};
+    f.maxMemberYd = 145.3f;
+    CHECK(ReadFarBot(f).leadStray);
+    CHECK(LeadOnPlan(Start(&p), f));
+    Run r = Start(&p);
+    OrderRefused(r, "summon Bfpri", "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &f);
+    CHECK(r.farBringDue.count("Bfpri") == 1);
+    CHECK(r.note.find("the teleport brings it") != std::string::npos);
+    CHECK(!UnreachableBringHeld(r, f, "Bfpri"));
+    std::string order;
+    CHECK(FarBringTick(r, f, kTickMs, order));
+    CHECK(order == "bring Bfpri");
+
+    // The lead bot 40 yd off every point of the plan: the old rule stands, no handoff, the pause names the lead bot.
+    Facts stray = f;
+    stray.leadX = -313.3f;
+    Run q = Start(&p);
+    OrderRefused(q, "summon Bfpri", "unreachable: The lead bot has no walkable path to that point (no navmesh route reaches it).", &stray);
+    CHECK(q.farBringDue.empty());
+    CHECK(ReadFarBot(stray).leadStray);
+    CHECK(!LeadOnPlan(q, stray));
+
+    // A plan with no point at all (a zero step is no point: PlanNearestYd reads -1) is no "on the plan" either.
+    DungeonPlan none;
+    none.steps = {Step(PlanStepKind::Move, 0, 0, 0)};
+    Facts origin = Party(0);
+    CHECK(!LeadOnPlan(Start(&none), origin));
+}
+
 // ... but three bots stacked on two floors 9 yd apart (the same spot seen from above) are no majority on either floor: the lead bot is
 // not read as the stray one (the gather's own floor rule), and when they do stand on one floor the named point is where one of
 // them stands.
@@ -65579,6 +65629,7 @@ int main()
     TestRegroupSummonRefusedUnreachableIsBrought();
     TestGatherPauseNamesTheFarBotAndWhere();
     TestUnreachableSummonIsNoFarBringForAStrayLeadOrARaid();
+    TestUnreachableSummonBringsThePartyToALeadOnThePlan();
     TestQueuedUnreachableBringIsHeldForAStrayLead();
     TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
     TestUnreadMemberSlotHoldsTheUnreachableBring();
