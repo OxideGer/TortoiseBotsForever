@@ -37516,6 +37516,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // the lead on stay (it keeps the pack) and brings the rest back to it; the bots' own finish pick reads
                 // the same pack rule, so none goes after the runner again.
                 r.fleeOrderOut = false;
+                if (r.guardChaseGuid == flee->guid)
+                {
+                    // #1111: a wait guard's chase the in-combat pack veto stops is over too: the walk back is owed and the wait counts again;
+                    // fleeChaseGuid stays, so this flight gets no second order.
+                    r.guardChaseGuid = 0;
+                    r.guardChaseBack = true;
+                }
                 r.note = "fighting: the chase of " + std::to_string(flee->entry) +
                     " stops, another pack stands by its way";
                 order = "follow";
