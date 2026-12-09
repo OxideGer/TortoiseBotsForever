@@ -6885,6 +6885,7 @@ inline bool SummonLeadFloorOk(Run& r, const Facts& f, const std::string& name)
 // A lead bot hanging off the floor blocks every summon to it, and the gather's ceiling answers that by starting the
 // gather over, which resets its clock: the run would retry forever. 30 s of it pauses the run instead, naming both
 // heights; a lead bot that lands inside them continues as before.
+inline bool OffFloorRescue(Run& r, const Facts& f); // defined below (after WalkBackStuckRescue)
 constexpr std::uint32_t kLeadOffFloorPauseMs = 30000;
 inline std::string LeadOffFloorPauseText(const Facts& f)
 {
@@ -6900,6 +6901,8 @@ inline bool LeadOffFloorPauseTick(Run& r, const Facts& f)
     r.summonRefusedOffFloor = false;
     if (!refused || !f.leadOffFloor || r.state != State::Running || r.leadOffFloorMs < kLeadOffFloorPauseMs)
         return false;
+    if (OffFloorRescue(r, f))
+        return true;
     Pause(r, LeadOffFloorPauseText(f));
     return true;
 }
@@ -7901,7 +7904,12 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
                 if (!SummonLeadFloorOk(r, f, farthest->name))
                 {
                     if (r.leadOffFloorMs >= kLeadOffFloorPauseMs)
-                        Pause(r, LeadOffFloorPauseText(f));
+                    {
+                        if (!OffFloorRescue(r, f))
+                            Pause(r, LeadOffFloorPauseText(f));
+                        else
+                            EnterPhase(r, Phase::Begin);
+                    }
                     else
                         EnterPhase(r, Phase::Gather);
                     return;
@@ -7940,7 +7948,12 @@ inline void GatherCeiling(Run& r, const Facts& f, std::string& order, const std:
             if (!SummonLeadFloorOk(r, f, farthest->name))
             {
                 if (r.leadOffFloorMs >= kLeadOffFloorPauseMs)
-                    Pause(r, LeadOffFloorPauseText(f));
+                {
+                    if (!OffFloorRescue(r, f))
+                        Pause(r, LeadOffFloorPauseText(f));
+                    else
+                        EnterPhase(r, Phase::Begin);
+                }
                 else
                     EnterPhase(r, Phase::Gather);
                 return;
@@ -13085,6 +13098,33 @@ inline bool WalkBackStuckRescue(Run& r, const Facts& f, float dist, float x, flo
     r.note = "walk back: the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
         StuckNote(r, f) + ": it is teleported to a safe point on the way it came (step " + std::to_string(target + 1) +
         ") out of combat";
+    return true;
+}
+
+// bfd-full-1500 (Blackfathom Deeps step 184, Blackfathom Deeps 2026-12-09): the lead bot stood 12 yd over its floor
+// (the height read -57.4 vs floor -69.7), every summon to it was refused (SummonLeadFloorOk), and the off-floor pause
+// had no way out: three resumes paused again within 10-25 s and only a GM could move the lead bot. It is the same
+// stuck-lead rescue the walk back has: out of combat, the lead bot is teleported to the last reached point on the way it
+// came (LastReachedBefore, then SafePointAtOrBefore: never beside a live pack), once a step and kStrandTries a step,
+// and the walk back goes on from there. False: the pause as before (in combat, the step's latch used, no reached point).
+inline bool OffFloorRescue(Run& r, const Facts& f)
+{
+    if (r.state != State::Running || !r.plan || !f.leadAlive || !f.leadOffFloor || f.leadInCombat ||
+        !RescueAllowed(r, f))
+        return false;
+    std::size_t const last = LastReachedBefore(r, r.step);
+    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return false;
+    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
+    if (target == static_cast<std::size_t>(-1))
+        return false;
+    const PlanStep& p = r.plan->steps[target];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kArriveYd)
+        return false;
+    RescueDue(r, f, target);
+    r.leadOffFloorMs = 0;
+    r.note = "the lead bot is off the floor (" + Num(f.leadZ) + " vs floor " + Num(f.leadFloorZ) +
+        "): it is teleported to the last reached point (step " + std::to_string(target + 1) + ") out of combat";
     return true;
 }
 

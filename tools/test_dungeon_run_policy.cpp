@@ -38378,6 +38378,105 @@ static void TestLeadOffFloorPausesTheGather()
     }
 }
 
+// bfd-full-1500 (Blackfathom Deeps step 184): the lead bot stood 12 yd over its floor with every summon to it refused,
+// and the off-floor pause had no way out (three resumes paused again in 10-25 s; only a GM could move it). Out of
+// combat the run now teleports it to the last reached point, the bounded rescue every stuck lead already has.
+static void TestLeadOffFloorTeleportsToTheLastReachedPoint()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    auto offFloor = []()
+    {
+        Facts f = Party(0);
+        f.leadAlive = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.leadOffFloor = true;
+        f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 68.0f)};
+        f.maxMemberYd = 68.0f;
+        f.units = {Unit(7, 1, 20)};
+        return f;
+    };
+    {
+        // 30 s of the gather: the rescue goes to the last reached point (step 0), and the run keeps running.
+        Run r = Start(&plan, 1);
+        Facts f = offFloor();
+        std::uint32_t ticks = 0;
+        while (r.state == State::Running && !r.strandDue && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            ++ticks;
+        }
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 0);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7): it is teleported to the last reached point "
+            "(step 1) out of combat");
+    }
+    {
+        // The step's teleport latch used: the pause as before, nothing more.
+        Run r = Start(&plan, 1);
+        Facts f = offFloor();
+        r.strandStep = r.step;
+        std::uint32_t ticks = 0;
+        while (r.state == State::Running && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            ++ticks;
+        }
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
+    }
+    {
+        // The party in a fight: the rescue waits for it, so the pause as before (a refused summon at the tick's end,
+        // as RunawaySummon never picks a bot while the party fights).
+        DungeonPlan sitePlan;
+        sitePlan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 2000.0f)};
+        Run r = Start(&sitePlan, 1);
+        Facts f = Party(0);
+        f.raid.on = true;
+        f.total = 5;
+        f.alive = 5;
+        f.leadAlive = true;
+        f.leadOffFloor = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.anyInCombat = true;
+        f.members = {Mem("Tanky", 0), Mem("Rhan", 150)};
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        CHECK(!SummonLeadFloorOk(r, f, "Rhan"));
+        CHECK(r.summonRefusedOffFloor);
+        CHECK(LeadOffFloorPauseTick(r, f));
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
+        CHECK(!r.strandDue);
+    }
+    {
+        // A summon site that is not the gather (RunawaySummon): the same rescue, out of combat.
+        DungeonPlan sitePlan;
+        sitePlan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 2000.0f)};
+        Run r = Start(&sitePlan, 1);
+        Facts f = Party(0);
+        f.raid.on = true;
+        f.total = 5;
+        f.alive = 5;
+        f.leadAlive = true;
+        f.leadOffFloor = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.members = {Mem("Tanky", 0), Mem("Rhan", 150)};
+        std::string order;
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
+        CHECK(r.summonRefusedOffFloor);
+        CHECK(LeadOffFloorPauseTick(r, f));
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 0);
+        CHECK(r.leadOffFloorMs == 0);
+    }
+}
+
 // A lead bot on a game-object platform or elevator reads as off the floor (the terrain floor and the mesh probe do not
 // know the deck), and every summon is refused. A transport under it, or a walkable surface the core's height read finds
 // within kSurfaceYd of the feet, is a floor; a surface further down is not (the Banish hover stays off the floor).
@@ -65219,6 +65318,7 @@ int main()
     TestNoSummonOntoALeadOffTheFloor();
     TestNoSummonOntoAnOffFloorLeadAtEverySite();
     TestLeadOffFloorPausesTheGather();
+    TestLeadOffFloorTeleportsToTheLastReachedPoint();
     TestLeadOnAGameObjectFloor();
     TestLeadOffFloorPausesAtEverySummonSite();
     TestOffFloorLeadNeverStallsTheTick();
