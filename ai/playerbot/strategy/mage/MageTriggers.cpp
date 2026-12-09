@@ -121,23 +121,22 @@ bool WandBlocksNukeTrigger::IsActive()
         noManaRowActive,
         WandSpellProbe::Blocked,
         nukeThreatVetoed};
-    // Too little mana for the spec's filler: the "<filler> unaffordable"
-    // row wands on purpose. Arcane/fire fall back to Frostbolt before the
-    // wand, so the wand is only owned while both the filler and Frostbolt
-    // are unaffordable; frost's filler is Frostbolt already, so the extra
-    // probe changes nothing there.
+    // The "<filler> unaffordable" row owns this wand: too little mana for
+    // the filler, or an immune filler (the reflect guard's answer). Arcane/
+    // fire fall back to Frostbolt before the wand, so the immune side owns
+    // the wand only while Frostbolt is refused the same way; frost's filler
+    // is Frostbolt already.
     std::string const filler = SpecFillerNuke(ai);
     state.manaShortRowActive = ManaShortForNuke(ai, bot, filler) &&
         (filler == "frostbolt" || ManaShortForNuke(ai, bot, "frostbolt"));
+    state.manaShortRowActive = state.manaShortRowActive || ai::ImmuneRowOwnsWand(NukeImmuneOn(ai, filler, target), NukeImmuneOn(ai, "frostbolt", target), filler == "frostbolt");
     return ShouldStopWandToCast(state);
 }
 
 bool NukeUnaffordableTrigger::IsActive()
 {
     Unit* target = AI_VALUE(Unit*, "current target");
-    // #1119: a filler the target reflects (or is immune to) wands too, as SpellReflectPolicy.h promises.
-    return ai::WandForUnusableNuke(ManaShortForNuke(ai, bot, nuke), NukeImmuneOn(ai, nuke, target),
-        NukeImmuneOn(ai, "frostbolt", target), nuke == "frostbolt");
+    return ai::WandForUnusableNuke(ManaShortForNuke(ai, bot, nuke), NukeImmuneOn(ai, nuke, target));
 }
 
 bool AnyMageArmorTrigger::IsActive()

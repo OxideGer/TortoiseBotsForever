@@ -229,14 +229,19 @@ int main()
     CHECK(!NukeUnaffordable(false, 0, 290));
     CHECK(!NukeUnaffordable(true, 100, 0));
     // #1119: a filler the target reflects (or is immune to) wands too, as
-    // SpellReflectPolicy.h promises: either the filler is Frostbolt itself,
-    // or Frostbolt is refused the same way (arcane/fire fall back to it,
-    // the shape of the mana rule above).
-    CHECK(WandForUnusableNuke(true, false, false, false));   // mana short
-    CHECK(WandForUnusableNuke(false, true, false, true));    // frost filler reflected
-    CHECK(!WandForUnusableNuke(false, true, false, false));  // fire filler reflected, Frostbolt castable
-    CHECK(WandForUnusableNuke(false, true, true, false));    // filler and Frostbolt refused
-    CHECK(!WandForUnusableNuke(false, false, false, true));  // nothing refused
+    // SpellReflectPolicy.h promises: the row acts for too little mana or an
+    // immune filler.
+    CHECK(WandForUnusableNuke(true, false));   // mana short
+    CHECK(WandForUnusableNuke(false, true));   // filler immune
+    CHECK(!WandForUnusableNuke(false, false)); // usable, affordable filler
+    // The immune row queues Frostbolt first, so it owns the wand only once
+    // Frostbolt is refused too (frost's filler is Frostbolt; arcane/fire
+    // cast Frostbolt, which must stop the wand instead of feeding an
+    // endless stop/restart loop on a frost-immune target).
+    CHECK(ImmuneRowOwnsWand(true, false, true));   // frost filler immune
+    CHECK(!ImmuneRowOwnsWand(true, false, false)); // fire filler immune, Frostbolt castable
+    CHECK(ImmuneRowOwnsWand(true, true, false));   // filler and Frostbolt immune
+    CHECK(!ImmuneRowOwnsWand(false, true, true));  // nothing immune
     // The stop leaves that wand alone even when a cheaper probe is only
     // GCD-blocked (arcane/fire mage between Frostbolt's and its filler's
     // cost), so it does not ping-pong; a wanted heal still stops it.
@@ -247,6 +252,9 @@ int main()
         CHECK(!ShouldStopWandToCast(s));
         s.bestHeal = P::GlobalCooldownOnly;
         CHECK(ShouldStopWandToCast(s));
+        WandState c{true, P::Castable, false, false};
+        c.manaShortRowActive = true;
+        CHECK(!ShouldStopWandToCast(c));
         WandState h{true, P::Castable, false, false};
         h.manaShortRowActive = true;
         h.healerMustStop = true;

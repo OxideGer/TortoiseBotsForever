@@ -195,13 +195,21 @@ namespace ai
     // SpellReflectPolicy.h promises ("the rotation uses a wand, melee or
     // another target"). The reflect veto answers SPELL_FAILED_IMMUNE, which
     // the rotation reads as a refusal and falls through to the "<filler>
-    // unaffordable" -> shoot row; that row must start the wand for this
-    // refusal as well as for too little mana. Arcane/fire fall back to
-    // Frostbolt before the wand, so their wand is only owned while Frostbolt
-    // is refused the same way; frost's filler is Frostbolt already.
-    inline bool WandForUnusableNuke(bool manaShort, bool fillerImmune, bool frostboltImmune, bool fillerIsFrostbolt)
+    // unaffordable" row; that row must act for this refusal as well as for
+    // too little mana, so its trigger asks this rule.
+    inline bool WandForUnusableNuke(bool manaShort, bool fillerImmune)
     {
-        return manaShort || (fillerImmune && (fillerIsFrostbolt || frostboltImmune));
+        return manaShort || fillerImmune;
+    }
+
+    // The row that answers an immune filler queues Frostbolt then the wand,
+    // so the immune side owns the wand only once Frostbolt is refused the
+    // same way: arcane/fire cast Frostbolt instead of wanding, while frost's
+    // filler is Frostbolt already (and its rotation has no other nuke to
+    // fall back to, so it must not stop the wand every swing).
+    inline bool ImmuneRowOwnsWand(bool fillerImmune, bool frostboltImmune, bool fillerIsFrostbolt)
+    {
+        return fillerImmune && (fillerIsFrostbolt || frostboltImmune);
     }
 
     // The raid row "has aggro -> shoot" (mage and warlock raid strategies)

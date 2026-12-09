@@ -5,6 +5,9 @@ reflected mage filler starts the wand (SpellReflectPolicy.h promises it).
     guard just above it (the spell override list included), not IsPositive().
 (b) NukeUnaffordableTrigger::IsActive adds the immune/reflected probe to the
     mana-short rule through WandPolicy.h's WandForUnusableNuke.
+(c) WandBlocksNukeTrigger::IsActive asks WandPolicy.h's ImmuneRowOwnsWand, so
+    an immune filler owns the wand (no stop/restart loop) only once the
+    rotation's Frostbolt fallback is refused the same way.
 """
 import pathlib
 import unittest
@@ -32,10 +35,15 @@ class SpellReflectWiringTest(unittest.TestCase):
         fn = body(TRIGGERS, "bool NukeUnaffordableTrigger::IsActive()", "\n}\n")
         self.assertIn("WandForUnusableNuke(", fn)
         self.assertIn('NukeImmuneOn(ai, nuke, target)', fn)
+
+    def test_wand_stop_asks_the_immune_row(self):
+        fn = body(TRIGGERS, "bool WandBlocksNukeTrigger::IsActive()", "\n}\n")
+        self.assertIn("ImmuneRowOwnsWand(", fn)
         self.assertIn('NukeImmuneOn(ai, "frostbolt", target)', fn)
 
     def test_wand_rule_lives_in_the_pure_header(self):
         self.assertIn("bool WandForUnusableNuke(bool manaShort", WANDPOLICY)
+        self.assertIn("bool ImmuneRowOwnsWand(bool fillerImmune", WANDPOLICY)
 
 
 if __name__ == "__main__":
