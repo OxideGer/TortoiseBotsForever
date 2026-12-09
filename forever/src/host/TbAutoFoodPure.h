@@ -83,5 +83,13 @@ inline bool TopUpCooldownElapsed(uint64_t lastMs, uint64_t nowMs, uint64_t inter
     return lastMs == 0 || (nowMs >= lastMs && (nowMs - lastMs) >= intervalMs);
 }
 
+// A dungeon run's `rest` order tops a run member's rations up before it eats or drinks (maro-full-1105, 2026-12-09: a commanded
+// run party is no pool, free or hired bot, so the ration ladder never stocked it, and a dry level-50 mage regained 33 % mana
+// in the full rest's 60 s).
+inline bool RunRestStocksRations(bool autoFoodOn, bool inRun, bool needMana, bool needHealth)
+{
+    return autoFoodOn && inRun && (needMana || needHealth);
+}
+
 } // namespace autofood
 } // namespace TortoiseBots

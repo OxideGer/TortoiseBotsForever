@@ -324,6 +324,17 @@ void TestCombatItems()
     CHECK(ItemsOfKind(Kit(kClassRogue, 60), KitKind::CombatItem).empty());
 }
 
+// The run's `rest` order stocks a run member's rations only with the switch on, inside a run, and with something short.
+void TestRunRestStocksRations()
+{
+    CHECK(!autofood::RunRestStocksRations(false, true, true, true));    // TortoiseBots.AutoFood off
+    CHECK(!autofood::RunRestStocksRations(true, false, true, true));    // not a run member
+    CHECK(!autofood::RunRestStocksRations(true, true, false, false));   // nothing short
+    CHECK(autofood::RunRestStocksRations(true, true, true, false));     // mana short
+    CHECK(autofood::RunRestStocksRations(true, true, false, true));     // health short
+    CHECK(autofood::PickDrinkItem(50) == 8766);                         // level 45-60 water
+}
+
 } // namespace
 
 int main()
@@ -341,6 +352,8 @@ int main()
     std::printf("  [PASS] class consumable lines\n");
     TestCombatItems();
     std::printf("  [PASS] named combat items\n");
+    TestRunRestStocksRations();
+    std::printf("  [PASS] dungeon-run rest rations\n");
     std::printf("All field kit policy tests passed (%d checks).\n", checks);
     return 0;
 }
