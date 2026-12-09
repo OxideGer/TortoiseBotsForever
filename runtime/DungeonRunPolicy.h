@@ -4192,6 +4192,10 @@ struct Run
     // in liquid) and no earlier point the wipe's return accepts is left. StartWalkBack starts no walk then, and its
     // caller pauses with the return's own refusal: the party never walks into the pack (StandReturnWalksBack).
     bool standWalkBlocked = false;
+    // #1104 follow-up: the stand-row return's stand was found refused (live hostiles hold it, or it is in liquid), and
+    // the refusal sticks for the step: a later walk back that comes to the stand reads it again instead of trusting
+    // the read of an earlier point, and only a fresh read of the stand finding it clear lifts it.
+    bool standRefused = false;
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
@@ -5573,6 +5577,8 @@ inline void ResetStep(Run& r)
     r.farBringTries.clear();
     r.farBringMs.clear();
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
+    // #1104 follow-up: a refused stand belongs to the step the return was armed at; a fresh step reads it again.
+    r.standRefused = false;
     EnterPhase(r, Phase::Begin);
     r.stepIdleMs = 0;
     r.restDue = true;
@@ -8403,6 +8409,7 @@ inline void BeginRegroup(Run& r)
     r.leadDied = false; // the regroup revives and gathers whoever died
     r.wipeReturnDue = false; // set again by the full party's wipe (wipeReturnOwed); a wipe already seen keeps it owed
     r.wipeReturnStandRow = false; // ... and by StandPullWipeOffStand (the stand's own return)
+    r.standRefused = false; // a new wipe owes a new return: its stand is read again
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
@@ -8601,6 +8608,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.wipeReturnOwed = false; // the run ends: no return is owed across a later start
     r.wipeReturnDue = false;
     r.wipeReturnStandRow = false;
+    r.standRefused = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
     r.heldWaived.clear();
     r.heldSkipFight.clear();
@@ -8654,6 +8662,7 @@ inline void NextStep(Run& r, const std::string& note)
     r.wipeReturnOwed = false;
     r.wipeReturnDue = false;
     r.wipeReturnStandRow = false;
+    r.standRefused = false;
     r.pendingMissing = 0;
     // #940: the loot fight-cut marker belongs to the step it was set in: a step done by any route drops it, so a later
     // return to that step (a wipe go-back) does not name a fight of the earlier visit in its note.
@@ -20216,8 +20225,11 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // even when it lies before a placed run's start step (a run placed on the pull row: the stand is before it); with
     // none, no walk starts and the caller pauses with the return's refusal (StandReturnWalksBack).
     bool const standRefusedWalk = r.wipeReturnStandRow && StandPullRowStand(r) && last + 1 == r.step;
-    if (standRefusedWalk && StandPointRefused(f, r.plan->steps[last]))
+    if (standRefusedWalk && (r.standRefused || StandPointRefused(f, r.plan->steps[last])))
     {
+        // The stand's refusal sticks for the step (standRefused): a later re-arm must not take the read of an earlier
+        // point for the stand's and walk the party into the pack. Only a fresh read of the stand clears it (WalkBack).
+        r.standRefused = true;
         std::size_t const earlier = StandWalkBackEarlierPoint(r, f, last);
         if (earlier == static_cast<std::size_t>(-1))
         {
@@ -21978,6 +21990,30 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     }
     while (r.walkBackIdx < r.step && !IsRunMovePoint(r, r.walkBackIdx))
         ++r.walkBackIdx;
+    // #1104 follow-up: the walk back came to the stand of a stand-row return the return refused (standRefused). The
+    // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
+    // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
+    // when the read is clear, the return's refusal (a pause) when it is still held.
+    if (r.standRefused && StandPullRowStand(r) && r.walkBackIdx + 1 == r.step)
+    {
+        const PlanStep& stand = r.plan->steps[r.walkBackIdx];
+        if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
+        {
+            RequestRescueScan(r, r.walkBackIdx);
+            r.note = "walk back: reading the stand of step " + std::to_string(r.walkBackIdx + 1) +
+                " for live hostiles before walking to it";
+            return true;
+        }
+        if (StandPointRefused(f, stand))
+        {
+            Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +
+                " is still held (the party does not walk back into it)");
+            r.rescueScanWanted = false;
+            return true;
+        }
+        r.standRefused = false;
+        r.rescueScanWanted = false;
+    }
     if (r.walkBackIdx >= r.step)
     {
         if (r.directLosWalk && r.plan && r.step < r.plan->steps.size())
