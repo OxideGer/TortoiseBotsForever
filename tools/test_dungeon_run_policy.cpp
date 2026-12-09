@@ -34699,9 +34699,9 @@ static void TestWaitClearHoldsItsPullRowWalker()
 
 // #1043 f3 (Maraudon orange): a wait_clear that holds only on its pull row's returning walker (nothing else near the
 // spot: WaitClearCount 0) pulls it from where the party waits with the hop pull (a ranged `pullback`) the first tick it
-// is in the lead bot's sight, within kWaitWalkerPullYd of it and within kWaitGuardZYd of its height, with no other
-// living hostile within kWaitWalkerPackYd of it and no live plan pack over its spot, at most kWaitWalkerPulls a wait.
-// BEFORE: the wait sent no order and sat to its timeout.
+// is in the lead bot's sight, within kWaitWalkerPullYd of it, within the tank's shot and within kWaitGuardZYd of its
+// height, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its spot, at most
+// kWaitWalkerPulls a wait. BEFORE: the wait sent no order and sat to its timeout.
 static void TestWaitClearPullsItsReturningWalker()
 {
     auto Plan = []() {
@@ -34726,12 +34726,14 @@ static void TestWaitClearPullsItsReturningWalker()
         w.othersNear = 0;
         return w;
     };
-    // (a) It comes back 20 yd out in sight with nothing beside it: the wait pulls it, counts the pull and names it.
+    // (a) It comes back 20 yd out in sight, inside the tank's 30 yd shot (25 yd at the margin), with nothing beside it:
+    // the wait pulls it, counts the pull and names it.
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
         r.step = 1;                                  // at the wait the pull row before it fed
         Facts f = Party(0);
+        f.leadShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         CHECK(Tick(r, f) == "pullback 119");
         CHECK(r.waitWalkerPulls == 1);
@@ -34739,11 +34741,40 @@ static void TestWaitClearPullsItsReturningWalker()
         CHECK(Has(r.note, "its walker 13533 spawn 20054127 came back within 20.0 yd in sight with no pack beside it"));
         CHECK(Has(r.note, "pulled from here (1 of 3)"));
     }
+    // (b) In sight and within kWaitWalkerPullYd, but past the tank's shot (26 yd from a 30 yd bow): the wait neither
+    // pulls nor sends any order - the `pullback` would walk the tank at it - and its clock goes on.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(26.0f)};
+        for (int i = 0; i < 5; ++i)
+        {
+            CHECK(Tick(r, f).empty());
+            CHECK(r.waitWalkerPulls == 0);
+            CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
+        }
+        CHECK(Has(r.note, "waiting for the spot to clear"));
+    }
+    // (c) No ranged opener at all (leadShotYd 0): the wait as it was before the walker pull.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 0.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.waitWalkerPulls == 0);
+        CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
+    }
 }
 
 // #1043 f3: the same walker is left alone (no pull order, the wait goes on) when the pull's own rules refuse it: out of
-// reach, out of sight, beside another hostile, in a fight, running, evading, under a live plan pack, with another
-// hostile near the spot, or with its pulls spent.
+// reach, out of sight, past the tank's shot, with no shot at all, beside another hostile, in a fight, running, evading,
+// under a live plan pack, with another hostile near the spot, or with its pulls spent.
 static void TestWaitClearLeavesTheWalkerAlone()
 {
     auto Plan = [](bool coveringPack) {
@@ -34777,12 +34808,13 @@ static void TestWaitClearLeavesTheWalkerAlone()
         return w;
     };
     auto NoPull = [&](const char* what, PackSpawnFact w, bool coveringPack = false, bool hostileNear = false,
-                      std::uint32_t pulls = 0) {
+                      std::uint32_t pulls = 0, float shot = 30.0f) {
         DungeonPlan plan = Plan(coveringPack);
         Run r = Start(&plan);
         r.step = 1;
         r.waitWalkerPulls = pulls;
         Facts f = Party(0);
+        f.leadShotYd = shot;                         // a 30 yd bow pulls to 25 yd
         f.waitClearSpawns = {w};
         if (hostileNear)
         {
@@ -34799,6 +34831,8 @@ static void TestWaitClearLeavesTheWalkerAlone()
     };
     PackSpawnFact out = Walker(35.0f);
     NoPull("35 yd away", out);
+    NoPull("26 yd away, past the 30 yd shot's 25 yd reach", Walker(26.0f));
+    NoPull("no ranged opener", Walker(20.0f), false, false, 0, 0.0f);
     PackSpawnFact blind = Walker(20.0f);
     blind.inSight = false;
     NoPull("out of sight", blind);
@@ -34836,6 +34870,7 @@ static void TestWaitClearKeepsItsClockAcrossTheWalkerPull()
     Run r = Start(&plan);
     r.step = 1;
     Facts f = Party(0);
+    f.leadShotYd = 30.0f;                            // a 30 yd bow: the 20 yd walker is in shot
     PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
     walker.spawnId = 20054127;
     walker.walksPath = true;
@@ -34864,6 +34899,64 @@ static void TestWaitClearKeepsItsClockAcrossTheWalkerPull()
     CHECK(paused);
     CHECK(waited <= 100);                            // the ~100 s left, not a fresh 600 s
     CHECK(Has(r.note, "waited 600 s"));
+}
+
+// #1043 f3 round 2: the row's kWaitWalkerPulls counts the pulls it sent, not the ticks it tried. A pull the wait's own
+// hold keeps back (the party still gathering before it) sent nothing, so every one of the three pulls is still there
+// after a gather longer than them. BEFORE: each held tick spent one, and a gather of four ticks left the wait pulling
+// nothing for the rest of its timeout.
+static void TestWaitClearCountsOnlyThePullsItSent()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 600;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    r.step = 1;
+    Facts f = Party(0);
+    f.leadShotYd = 30.0f;
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    walker.posRead = true;
+    walker.x = 20.0f;
+    walker.inSight = true;
+    f.waitClearSpawns = {walker};
+    f.maxMemberYd = 30.0f;                           // a bot out of the gather line: the pull gathers first
+    for (int i = 0; i < 6; ++i)
+    {
+        CHECK(Tick(r, f).compare(0, 9, "pullback ") != 0);
+        CHECK(r.phase == Phase::Gather);
+        CHECK(r.waitWalkerPulls == 0);
+    }
+    f.maxMemberYd = 0.0f;                            // gathered: the pull goes out, and only now it counts
+    CHECK(Tick(r, f) == "pullback 119");
+    CHECK(r.waitWalkerPulls == 1);
+    CHECK(Has(r.note, "pulled from here (1 of 3)"));
+    // The pull is over and the walker comes back: two of the row's pulls are left, and their own gathers spend none.
+    for (std::uint32_t pull = 2; pull <= kWaitWalkerPulls; ++pull)
+    {
+        r.phase = Phase::Wait;
+        r.pullGuid = 0;
+        r.pullHop = false;
+        f.maxMemberYd = 30.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.waitWalkerPulls == pull - 1);
+        }
+        f.maxMemberYd = 0.0f;
+        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(r.waitWalkerPulls == pull);
+    }
+    CHECK(Has(r.note, "pulled from here (3 of 3)"));
 }
 
 
@@ -64894,6 +64987,7 @@ int main()
     TestWaitClearPullsItsReturningWalker();
     TestWaitClearLeavesTheWalkerAlone();
     TestWaitClearKeepsItsClockAcrossTheWalkerPull();
+    TestWaitClearCountsOnlyThePullsItSent();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();

@@ -2838,6 +2838,16 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
                 f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
     }
+    // #1043 f3: a wait_clear's returning-walker pull opens from where the party waits with the same ranged `pullback`, so the
+    // wait reads the lead bot's shot too: DungeonRun::WaitWalkerToPull pulls the walker only within it and otherwise waits as
+    // before, so the tank never walks at it. 0 on every other step.
+    if (const ai::PlanStep* const wait = DungeonRun::Current(rec.run);
+        wait && wait->kind == ai::PlanStepKind::WaitClear && c.lead->IsAlive() && c.lead->IsInWorld())
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
+        ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+        f.leadShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+    }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");
     return finish(true);

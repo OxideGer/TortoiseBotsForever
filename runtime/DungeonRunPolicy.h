@@ -1105,8 +1105,9 @@ constexpr float kFleeFinishLeashYd = 30.0f;
 constexpr float kGuardChaseMaxYd = 60.0f;
 // #1043 f3 (Maraudon orange): a wait_clear that holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0)
 // pulls it instead of sitting to its timeout. A walker that comes back within kWaitWalkerPullYd of the lead bot, in its
-// sight, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its spot, is pulled with
-// the hop pull from where the party waits (WaitWalkerToPull). At most kWaitWalkerPulls pulls a wait row; then it only waits.
+// sight and within its shot, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its
+// spot, is pulled with the hop pull from where the party waits (WaitWalkerToPull). At most kWaitWalkerPulls pulls a wait
+// row; then it only waits.
 constexpr float kWaitWalkerPullYd = 30.0f;
 constexpr float kWaitWalkerPackYd = 15.0f;
 constexpr std::uint32_t kWaitWalkerPulls = 3;
@@ -19795,24 +19796,29 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
 // a healthy walker that comes back past the party without aggroing is let go and the wait sits to its timeout (600-750 s)
 // and pauses "kill it". So while the wait holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0), the
 // first tick the walker is read alive, hostile, attackable, not evading, not fleeing and not engaged, in the lead bot's
-// sight, within kWaitWalkerPullYd of it and within kWaitGuardZYd of its height, with no other living hostile within
+// sight, within kWaitWalkerPullYd of it, within that shot (Facts::leadShotYd - kShotMarginYd: the same `pullback` would
+// otherwise walk the tank at it) and within kWaitGuardZYd of its height, with no other living hostile within
 // kWaitWalkerPackYd of it (the glue's count) and no live plan pack's footprint over its spot (plan packs only, no live
 // read), and the hop pull's own rules let it (not passed, unreachable or neverCame), it is pulled with the hop pull from
 // where the party waits: PullUnit(..., hop = true), a ranged pullback from the stand. Null: none.
 inline const PackSpawnFact* WaitWalkerToPull(const Run& r, const Facts& f, const PlanStep& s)
 {
     for (const PackSpawnFact& w : f.waitClearSpawns)
+    {
+        float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z);
         if (WaitClearSpawnHolds(r, w) && w.walksPath && !w.unread && w.posRead && w.alive && w.hostile && w.attackable &&
             !w.evading && !w.fleeing && !w.engaged && w.inSight && w.othersNear == 0 &&
-            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z) <= kWaitWalkerPullYd &&
+            yd <= kWaitWalkerPullYd && f.leadShotYd > kShotMarginYd && yd <= f.leadShotYd - kShotMarginYd &&
             std::fabs(w.z - f.leadZ) <= kWaitGuardZYd && !PointNearLivePack(r, f.team, w.x, w.y, w.z) &&
             !r.passed.count(w.guid) && !r.unreachable.count(w.guid) && !r.neverCame.count(w.guid))
             return &w;
+    }
     return nullptr;
 }
 
-// The unit fact of a wait_clear walker for its hop pull (WaitWalkerToPull): its own read, the lead bot's distance and the
-// two flags PickPull reads. Everything else stays default (the pull judges nothing else on such a unit).
+// The unit fact of a wait_clear walker for its hop pull (WaitWalkerToPull): its own read, the lead bot's distance and
+// sight (the walker is read in sight: the shot is judged from where the tank stands, as the hop rule's ShootableFromLead
+// asks it) and the two flags PickPull reads. Everything else stays default (the pull judges nothing else on such a unit).
 inline UnitFact WaitWalkerUnit(const Facts& f, const PackSpawnFact& w)
 {
     UnitFact u;
@@ -19824,6 +19830,7 @@ inline UnitFact WaitWalkerUnit(const Facts& f, const PackSpawnFact& w)
     u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z);
     u.hostile = w.hostile;
     u.attackable = w.attackable;
+    u.losLead = w.inSight;
     return u;
 }
 
@@ -38474,9 +38481,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             // #1043 f3: a wait that holds only on a returning walker (nothing else near the spot) pulls it from here with
-            // the hop pull once it is in sight and reach with no pack beside it, at most kWaitWalkerPulls a row. The wait's
-            // clock is kept across the pull and its fight (guardWaitSaved, as the guard chase's walk back), so the timeout
-            // still comes.
+            // the hop pull once it is in sight, within the tank's shot and reach with no pack beside it, at most
+            // kWaitWalkerPulls a row. The wait's clock is kept across the pull and its fight (guardWaitSaved, as the guard
+            // chase's walk back), so the timeout still comes.
             if (nearCount == 0 && spawnLeft > 0 && r.waitWalkerPulls < kWaitWalkerPulls && !f.anyInCombat)
                 if (const PackSpawnFact* const w = WaitWalkerToPull(r, f, *s))
                 {
@@ -38486,15 +38493,18 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         r.guardWaitMs = r.phase == Phase::Wait ? r.phaseMs : 0;
                         r.guardWaitAtMs = r.runMs;
                     }
-                    ++r.waitWalkerPulls;
                     UnitFact const u = WaitWalkerUnit(f, *w);
                     PullUnit(r, f, u, order, nullptr, false, dt, true);
-                    // A pull that went out (AwaitPull) reads its own "pulling <entry>"; a hold of PullUnit's (gather, sap
-                    // wait) keeps its note.
+                    // Only a pull that went out counts (AwaitPull): a hold of PullUnit's (the gather, a sap wait, a healer
+                    // gate) sent nothing and spends none of the row's kWaitWalkerPulls, so a long gather does not use the
+                    // wait's pulls up. A pull that went out reads its own "pulling <entry>" first; its hold keeps its note.
                     if (r.state == State::Running && r.phase == Phase::AwaitPull)
+                    {
+                        ++r.waitWalkerPulls;
                         r.note = "wait: its walker " + std::to_string(w->entry) + " spawn " + std::to_string(w->spawnId) +
                             " came back within " + Num(u.distLead) + " yd in sight with no pack beside it: pulled from here (" +
                             std::to_string(r.waitWalkerPulls) + " of " + std::to_string(kWaitWalkerPulls) + ")";
+                    }
                     break;
                 }
             if (nearCount == 0 && spawnLeft == 0)
