@@ -33733,6 +33733,26 @@ inline bool FleeChaseRead(const Facts& f, const UnitFact& u)
     return f.fleeReadGuid != 0 && f.fleeReadGuid == u.guid;
 }
 
+// Whether the unit a withdrawn chase remembers (Run::fleeChaseGuid) is still running in this tick's read: the lists
+// FleeLiquidWithdraw looks through, the first copy of the guid. Unread, or read no longer fleeing, is not running.
+inline bool FleeUnitStillRunning(const Facts& f, std::uint64_t guid)
+{
+    const UnitFact* seen = nullptr;
+    auto const look = [&](const std::vector<UnitFact>& units)
+    {
+        for (const UnitFact& u : units)
+            if (!seen && u.guid == guid)
+                seen = &u;
+    };
+    look(f.engagedUnits);
+    look(f.partyAttackers);
+    look(f.units);
+    look(f.packResidue);
+    for (const MemberFact& m : f.members)
+        look(m.engaged);
+    return seen && seen->fleeing;
+}
+
 // Whether the glue's read for this runner went unanswered past kFleeReadWaitMs (lead dead, grid unloaded, list cut):
 // the fight then goes on without it, and the chase's pending round settles at its ceiling (SettleFleeRound). The wait
 // starts with the first unanswered tick and ends with an answer or no runner.
@@ -37491,6 +37511,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         GuardReadGaveUpNote(r, f, flee);
         if (GuardChaseOver(r, flee, order))
             return order; // #946: the guard's chase is over: its order is withdrawn, its next flight is a chase of its own
+        // A chase the pack veto (or a read that gave up) stopped leaves fleeChaseGuid set, so that flight is never ordered
+        // twice. Once its unit is not running any more, that flight is over: the guid goes, so its next flight in this
+        // fight is a chase of its own (GuardChaseOver cannot clear it once the veto dropped guardChaseGuid).
+        if (r.fleeChaseGuid != 0 && !r.fleeOrderOut && !FleeUnitStillRunning(f, r.fleeChaseGuid))
+        {
+            r.fleeChaseGuid = 0;
+            r.fleeOrderOut = false;
+        }
         bool const fleeRead = flee && FleeChaseRead(f, *flee);
         bool const fleeWaitedOut = FleeReadWaitedOut(r, f, flee); // an answer (or no runner) ends the wait
         bool const fleePack = flee && fleeRead && FleeChaseIntoPack(r, f, *flee);
