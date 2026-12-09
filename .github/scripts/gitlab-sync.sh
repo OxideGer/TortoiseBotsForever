@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # GitLab sync, run by .github/workflows/gitlab-sync.yml.
-# 1. Copies GitHub dev to GitLab dev.
+# 1. Copies GitHub dev and main to GitLab.
 # 2. Each ready (non-draft) GitLab merge request to dev becomes a GitHub pull request from
 #    branch gitlab/<source branch>; later pushes to the MR update it.
 # 3. A merged or closed pull request closes its merge request, and a closed merge request
@@ -24,8 +24,10 @@ work=$(mktemp -d)
 git init -q "${work}"
 cd "${work}"
 
-git fetch -q "${gh_git}" dev
-run git push -q "${gl_git}" FETCH_HEAD:refs/heads/dev
+for branch in dev main; do
+  git fetch -q "${gh_git}" "${branch}"
+  run git push -q "${gl_git}" "FETCH_HEAD:refs/heads/${branch}"
+done
 
 project_id=$(gl "${api}" | jq -r .id)
 

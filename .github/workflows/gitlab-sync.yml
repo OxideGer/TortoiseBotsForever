@@ -1,8 +1,11 @@
 name: GitLab sync
 
-# Bridges the GitLab copy of this repo: dev goes to GitLab, and ready merge requests to dev
-# come back here as pull requests opened by the TortoiseBots Sync app.
+# Bridges the GitLab copy of this repo: dev and main go to GitLab on every push, and ready
+# merge requests to dev come back here as pull requests opened by the TortoiseBots Sync app.
+# The schedule picks up GitLab merge requests; it is not reliable enough for the copy alone.
 on:
+  push:
+    branches: [dev, main]
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
