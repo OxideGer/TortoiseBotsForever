@@ -5421,7 +5421,11 @@ inline void Pause(Run& r, const std::string& why)
     // pause never names a return that was not theirs.
     if (r.wipeReturnOwed || r.wipeReturnDue)
         NoteWipeReturnRefused(r, "the run paused with the party's wipe return still owed");
-    r.wipeReturnStandRow = false; // #1104: the stand-row latch belongs to the return in flight: a pause ends it
+    // A stand-row return still owed (wipeReturnOwed, named above) keeps its row: the resume's regroup holds for the
+    // party's resurrection first, exactly as the regroup the pause interrupted did. Clearing it released the dead as a
+    // full wipe's (#1104).
+    if (!r.wipeReturnOwed)
+        r.wipeReturnStandRow = false;
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.corpseScanWanted = false; // a paused run holds no read
@@ -9558,7 +9562,11 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
         r.approachStand = 0;
         r.approachStandWanted = false;
     }
+    // A stand-row return still owed keeps its row across the resume's regroup (BeginRegroup clears both): the regroup
+    // the pause interrupted held for the party's resurrection first, and so does this one (#1104).
+    bool const standOwed = r.wipeReturnOwed && r.wipeReturnStandRow;
     BeginRegroup(r);
+    r.wipeReturnStandRow = standOwed;
     r.walkBackDue = true; // a party revived at the entrance walks back the plan's way
     r.note = "resumed: regrouping";
     return true;

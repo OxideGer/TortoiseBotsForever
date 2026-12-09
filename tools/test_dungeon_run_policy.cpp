@@ -13877,6 +13877,45 @@ static void TestStandPullWipeHoldsForThePartysResurrector_1104()
     CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
 }
 
+// T7b: the same hold survives a pause and the resume's regroup. The pause keeps the debt (wipeReturnOwed) it names, so
+// the stand-row latch (wipeReturnStandRow) must stay with it: the resume's BeginRegroup clears both, and the regroup
+// then released the dead with `revive party` as a full wipe's while their bodies lay beside the pack. Fails before the
+// fix: the pause drops the row (checked at once), and the regroup after the resume sends `revive party`.
+static void TestStandPullPauseResumeKeepsTheResHold_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Pause(r, "test");
+    CHECK(r.wipeReturnOwed && r.wipeReturnStandRow); // the debt and the row it belongs to both stay
+    CHECK(Resume(r));
+    CHECK(r.wipeReturnOwed && r.wipeReturnStandRow);
+    Facts held = Party(105.0f);
+    held.dead = 3;
+    held.alive = 2;
+    held.deadNames = {"Ann", "Bo", "Cy"};
+    held.rezHold = true;
+    held.rezMembers = RezRoster(false, 500); // a living priest with its mana
+    for (std::size_t i = 2; i < held.rezMembers.size(); ++i)
+    {
+        held.rezMembers[i].dead = true;
+        held.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, held).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    for (int i = 0; i < 20; ++i)
+        CHECK(Tick(r, held).empty()); // the hold runs: no `revive party` inside its budget
+    CHECK(!r.reviveSent);
+    // The priest raised them: the party up and gathered, and the stand return arms then.
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.wipeReturnStandRow);
+}
+
 // T8: a stand-row return whose armed rescue is refused before any bot moved (a member the host will not move) falls
 // back to the walk back to the stand, never pausing the bot-only party beside the pack; a party one sent teleport
 // already split still pauses with the reason. Fails before the fix: the arming cleared the stand-row latch and the
@@ -64922,6 +64961,7 @@ int main()
     TestStandPullRefusedReturnWalksBack_1104();
     TestStandPullWipeLoopStillPauses_1104();
     TestStandPullWipeHoldsForThePartysResurrector_1104();
+    TestStandPullPauseResumeKeepsTheResHold_1104();
     TestStandPullArmedReturnRefusedWalksBack_1104();
     TestStandPullWipePromotedToFullWipe_1104();
     TestStandPullWipeGhostDoesNotHoldTheBodies_1104();
