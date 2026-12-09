@@ -40436,7 +40436,9 @@ static void TestFarHoldNeverDropsWhilePaused()
         (q.combatDrops == std::vector<std::string>{"Tanky", "Healy"}));
 }
 
-// A bot with its engaged set read but empty stands in no held stretch: no timer runs, no drop, no note.
+// A bot with its engaged set read but empty stands in no held stretch: no far-held timer runs, no far-held drop, no
+// note (the dead-fight clock is its own rule, 30 s, covered by TestDeadFightFlagIsDroppedAfter30s; it has not reached
+// 30 s here).
 // The `m.engaged.empty()` mutation drops the next bot's stretch under its name (or drops it with nothing engaged).
 static void TestCombatDropEmptyEngagedSetDropsNothing()
 {
@@ -40460,11 +40462,172 @@ static void TestCombatDropEmptyEngagedSetDropsNothing()
     f.maxMemberYd = 1;
     Run r = Start(&plan, 2);
     std::string notes;
-    TickTimes(r, f, 2 * kFarHoldGraceMs / kTickMs, notes);
+    TickTimes(r, f, kFarHoldGraceMs / kTickMs, notes);
     CHECK(r.combatDrop.count("Tanky") == 0);
     CHECK(notes.find("Tanky dropped combat") == std::string::npos);
     CHECK(r.combatDrop.count("Varcus") == 1);
 }
+
+// Blackfathom Deeps bfd-full2-1836 step 278 (live 2026-12-09): five members stood together at 100 % hp with no target and
+// kept a combat flag nothing fought; the 180 s fight ceiling paused on every resume. A flag that has fought nothing for
+// kDeadFightDropMs (no hp lost by any member or engaged unit, not a boss step, not an event, the party's engaged read
+// taken and CombatDropBlocker empty) is dropped and carried by the glue's re-check as the Unengaged shape (still in
+// combat, nothing engaged).
+// The mutation (drop the DeadFightTick call in CombatDropTick) keeps every drop empty.
+static void TestDeadFightFlagIsDroppedAfter30s()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 100)};
+    Facts f = Party(100);
+    f.anyInCombat = true;
+    f.engagedRead = true; // the glue's read, empty: nothing fights the flag
+    MemberFact m = Mem("Bfwar", 0);
+    m.inCombat = true;
+    m.engagedRead = true;
+    f.members = {m};
+    f.maxMemberYd = 0;
+    Run r = Start(&plan);
+    std::uint32_t const ticks = kDeadFightDropMs / kTickMs; // 30
+    for (std::uint32_t i = 0; i + 1 < ticks; ++i)
+    {
+        CombatDropTick(r, f, kTickMs);
+        CHECK(r.combatDrops.empty());
+    }
+    std::string const note = CombatDropTick(r, f, kTickMs);
+    CHECK((r.combatDrops == std::vector<std::string>{"Bfwar"}));
+    CHECK(r.combatDropLeftOver.count("Bfwar") == 1);
+    CHECK(note.find("Bfwar dropped a combat flag that fought nothing for 30 s") != std::string::npos);
+    // The glue's re-check keeps it: the member still reads in combat with nothing engaged, and the kind is Unengaged.
+    CHECK(DropKindOf(r, "Bfwar") == Run::CombatDropKind::Unengaged);
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Bfwar"}));
+
+    // Never within 60 s: a boss step, an event (a hold step), a member losing hp, a real player in the party.
+    auto noDrop = [](DungeonPlan plan, Facts facts, bool memberLoses)
+    {
+        Run q = Start(&plan);
+        facts.engagedRead = true; // read empty: the guard under test is the one that holds
+        if (memberLoses)
+            facts.members[0].engagedRead = true;
+        for (std::uint32_t i = 0; i < 2 * kDeadFightDropMs / kTickMs; ++i)
+        {
+            if (memberLoses && i && i % 10 == 0)
+                --facts.members[0].healthPct;
+            CombatDropTick(q, facts, kTickMs);
+            CHECK(q.combatDrops.empty());
+        }
+        CHECK(q.state == State::Running);
+    };
+    {
+        DungeonPlan boss;
+        boss.steps = {Step(PlanStepKind::Boss, 100)};
+        boss.steps[0].entry = 4827;
+        Facts bf = Party(100);
+        bf.members = {m};
+        noDrop(boss, bf, false);
+    }
+    {
+        DungeonPlan event;
+        event.steps = {Step(PlanStepKind::Hold, 100)};
+        event.steps[0].radius = 30;
+        Facts ef = Party(100);
+        ef.members = {m};
+        noDrop(event, ef, false);
+    }
+    {
+        Facts hurt = Party(100);
+        hurt.members = {m};
+        noDrop(plan, hurt, true);
+    }
+    {
+        Facts withPlayer = Party(100);
+        withPlayer.members = {m};
+        withPlayer.players.push_back(PlayerFact());
+        noDrop(plan, withPlayer, false);
+    }
+    // A healer whose own engaged list is read empty while another member is engaged with a live unit: the party is
+    // fighting, so the healer's flag is no dead flag (CombatDropBlocker), for the full 60 s.
+    // The `!CombatDropBlocker(r, f)` mutation in eligible drops Bfpri after 30 s.
+    {
+        Facts fight = Party(100);
+        fight.anyInCombat = true;
+        fight.engagedRead = true;
+        MemberFact healer = Mem("Bfpri", 0);
+        healer.inCombat = true;
+        healer.engagedRead = true;
+        MemberFact tank = Mem("Bfwar", 1);
+        tank.inCombat = true;
+        tank.engagedRead = true;
+        UnitFact live = Unit(0xF130002C39000001ull, 4827, 1);
+        live.maxHealth = 1000;
+        live.health = 1000;
+        live.engaged = true;
+        tank.engaged = {live};
+        fight.engagedUnits = {live};
+        fight.members = {healer, tank};
+        fight.maxMemberYd = 1;
+        Run q = Start(&plan);
+        for (std::uint32_t i = 0; i < 2 * kDeadFightDropMs / kTickMs; ++i)
+        {
+            CombatDropTick(q, fight, kTickMs);
+            CHECK(q.combatDrops.empty());
+        }
+        CHECK(q.state == State::Running);
+    }
+}
+
+// ... a flag that comes back after every drop is the existing left-over failure: kStrandTries drops with the
+// party's engaged read empty (no CombatDropBlocker) still pause the run naming the bot.
+static void TestDeadFightRedropFailsIntoThePause()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 100)};
+    Facts f = Party(100);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    MemberFact m = Mem("Bfwar", 0);
+    m.inCombat = true;
+    m.engagedRead = true;
+    f.members = {m};
+    Run r = Start(&plan);
+    // The run's clock is what the drop spacing reads (a direct CombatDropTick call does not advance it, a Tick does).
+    for (std::uint32_t i = 0; i < 4 * kDeadFightDropMs / kTickMs && r.state == State::Running; ++i)
+    {
+        r.runMs += kTickMs;
+        CombatDropTick(r, f, kTickMs);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("combat would not clear on Bfwar: 3 drops this step left it in combat") == 0);
+}
+
+// Codex r2: a rescue became due on the tick the dead-fight clock ran out. The rescue's own left-over shape
+// (Unattackable, with nothing engaged) must not replace the shape the dead-fight drop went out with: the glue's
+// re-check refuses Unattackable with an empty engaged list, so the flag would stay and the drop spacing would delay
+// its next clear. The name keeps the Unengaged kind and survives DropCombatNames.
+// The missing `deadDropped` override mutation leaves the kind Unattackable and the re-check names nobody.
+static void TestDeadFightDropSurvivesARescueInTheSameTick()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 100)};
+    Facts f = Party(100);
+    f.anyInCombat = true;
+    f.engagedRead = true;
+    MemberFact m = Mem("Bfwar", 0);
+    m.inCombat = true;
+    m.engagedRead = true;
+    f.members = {m};
+    Run r = Start(&plan);
+    for (std::uint32_t i = 0; i + 1 < kDeadFightDropMs / kTickMs; ++i)
+    {
+        CombatDropTick(r, f, kTickMs);
+        CHECK(r.combatDrops.empty());
+    }
+    r.strandDue = true; // the rescue goes out on the tick the dead-fight clock runs out
+    CHECK(!CombatDropTick(r, f, kTickMs).empty());
+    CHECK((r.combatDrops == std::vector<std::string>{"Bfwar"}));
+    CHECK(DropKindOf(r, "Bfwar") == Run::CombatDropKind::Unengaged);
+    CHECK((DropCombatNames(r, f) == std::vector<std::string>{"Bfwar"}));
+}
+
 // The regroup's rescue teleport at the site clears a non-empty hold (the living party held at the fight spot):
 // the bots left at the door are summoned to the teleported lead bot instead of staying held away from the party.
 // The `r.hold.clear()` mutation (drop the clear at the regroup site) leaves the stale hold standing.
@@ -65885,6 +66048,9 @@ int main()
     TestLeadRevivedAwayRescueLeavesFightingFalse();
     TestFarHoldNeverDropsWhilePaused();
     TestCombatDropEmptyEngagedSetDropsNothing();
+    TestDeadFightFlagIsDroppedAfter30s();
+    TestDeadFightRedropFailsIntoThePause();
+    TestDeadFightDropSurvivesARescueInTheSameTick();
     TestFarHoldIsDroppedAwayFromThePlan();
     TestFarHoldNeverDropsAPlanBossOrHoldUnit();
     TestDireMaulWestR36FarCombatThenRescue();
