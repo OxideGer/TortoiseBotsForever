@@ -5,7 +5,9 @@ whether the glue still calls them, so this reads TbRunFacts.cpp.
   * ReadRescueFacts asks RescueScanIsRead (a scan over an unloaded grid is no read) after loading the grids round the point;
   * the creature filter, the read and the note's read all place a creature through CreatureHoldSpot, which goes through
     RescueHoldSpot (an evading creature is read at its home) and no longer drops evading creatures;
-  * the scan visits kRescueEvadeVisitYd, wider than the filter, so an evader is found by its home.
+  * the scan visits kRescueEvadeVisitYd, wider than the filter, so an evader is found by its home;
+  * the lone-trash drop (a lone unlisted non-elite unit) serves the resume gate's read only: ReadRescueFacts drops it behind
+    loneTrashGate, which the glue fills from Run::rescueScanGate (only ResumeLiveGateTick's requests set it).
 
 Run: python3 -m unittest forever/tools/test_rescue_read_wiring.py
 """
@@ -54,10 +56,19 @@ class RescueReadWiring(unittest.TestCase):
         run = open(os.path.join(ROOT, "forever/src/host/run/TbRun.cpp"), encoding="utf-8").read()
         self.assertIn("NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan)", run)
 
-    def test_lone_trash_is_dropped_after_the_search(self):
+    def test_lone_trash_is_dropped_only_for_the_resume_gate(self):
+        # #1021: the lone-trash drop is the resume gate's check only. ReadRescueFacts drops it behind loneTrashGate, and the glue passes
+        # Run::rescueScanGate, which only ResumeLiveGateTick's requests set; a rescue or wipe-return landing counts every aggressive unit.
         self.assertIn("fx::DropLoneTrash(obs)", body("DropLoneTrash"))
         self.assertIn("fx::RescueUnitTrash(o, partyLowest)", body("DropLoneTrash"))
-        self.assertIn("DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);", body("ReadRescueFacts"))
+        read = body("ReadRescueFacts")
+        self.assertRegex(read,
+            r"if \(loneTrashGate\)\n\s+DropLoneTrash\(found, lowest, c\.rec \? c\.rec->run\.plan : nullptr\);")
+        self.assertEqual(read.count("DropLoneTrash(found"), 1)
+        self.assertIn("ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, "
+            "rec.run.rescueScanGate)", SRC)
+        # ... and the units that cannot threaten (a critter, a passive one) are left out on both paths.
+        self.assertIn("RescueCreatureIgnored(static_cast<Creature*>(unit), partyLowest, plan)", SRC)
         self.assertIn("DropLoneTrash(found, lowest, plan);", body("NearestPointHostile"))
 
     def test_scan_is_wider_than_the_filter(self):

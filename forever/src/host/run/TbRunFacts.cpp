@@ -229,7 +229,8 @@ fx::HoldSpot CreatureHoldSpot(Creature const* creature)
 // aggro reach at the party's lowest level. A rescue never sends the lead bot onto a point nobody read, so the policy refuses the teleport
 // while rescueRead is false, and so does a scan that spans an unloaded grid (ReadRescueFacts: no read, never an empty one).
 // A creature the read leaves out because it cannot threaten the party (#1013, fx::RescueUnitIgnored): the lead's live Stratholme run stalled
-// on a lone Plagued Insect that held every resume's point.
+// on a lone Plagued Insect that held every resume's point. The lone-trash exception is the resume check's only (RescueUnitTrash): a rescue or
+// wipe-return landing counts every aggressive unit, so the same insect on a landing holds the teleport.
 bool RescueCreatureIgnored(Creature const* creature, uint32 partyLowest, ai::DungeonPlan const* plan)
 {
     fx::RescueUnitObs o;
@@ -242,8 +243,9 @@ bool RescueCreatureIgnored(Creature const* creature, uint32 partyLowest, ai::Dun
     return fx::RescueUnitIgnored(o, partyLowest);
 }
 
-// A lone unlisted non-elite unit at or below the party's level is left out of the read (fx::DropLoneTrash); two or more together, or one above
-// the party's level, stay. Applied to the units the search kept, before the read is built from them.
+// A lone unlisted non-elite unit at or below the party's level is left out of the read the resume gate judges (fx::DropLoneTrash); two or
+// more together, or one above the party's level, stay. Applied to the units the search kept, before the read is built from them, and only to
+// the gate's request: a rescue or wipe-return landing counts every aggressive unit.
 void DropLoneTrash(std::list<Creature*>& found, uint32 partyLowest, ai::DungeonPlan const* plan)
 {
     std::vector<fx::TrashObs> obs;
@@ -283,7 +285,7 @@ struct RescueHostileNear
     }
 };
 
-void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
+void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f, bool loneTrashGate)
 {
     Player* const lead = c.lead;
     Map* const map = lead->FindMap();
@@ -303,7 +305,10 @@ void ReadRescueFacts(Ctx& c, float x, float y, float z, DungeonRun::Facts& f)
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, c.rec ? c.rec->run.plan : nullptr};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd); // wider than the filter: an evader is found by its home
-    DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);
+    // The lone-trash exception is the resume check's (#1021): its read leaves a lone unlisted non-elite unit out, every other request (a rescue
+    // or wipe-return landing) counts every aggressive unit. Critters and passive units left out above stay left out on both.
+    if (loneTrashGate)
+        DropLoneTrash(found, lowest, c.rec ? c.rec->run.plan : nullptr);
     for (Creature* creature : found)
     {
         ai::AggroMob mob;
@@ -2760,10 +2765,11 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // once its members are moving the skip goes on, and the lead bot's own send is judged on this read, so it is serviced then.
     // A full wipe's return (strandWipe) is read in sight too: the party revives where it fell, within kSeeYd of the point, and
     // its return is never approved first (#946, Maraudon run 13: every point went unread and the return paused).
+    // rec.run.rescueScanGate says the request is the resume gate's own: only that read leaves a lone unlisted non-elite unit out.
     if (rec.run.rescueScanWanted && !(rec.run.strandApproach && !rec.run.strandWipe && !rec.run.skipApproved && f.seen) &&
         c.lead->IsAlive() &&
         c.lead->IsInWorld())
-        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f);
+        ReadRescueFacts(c, rec.run.rescueScanX, rec.run.rescueScanY, rec.run.rescueScanZ, f, rec.run.rescueScanGate);
     // The flee chase's pack read around the runner the run asked about (Run::fleeScanWanted), on the same terms.
     if (rec.run.fleeScanWanted && c.lead->IsAlive() && c.lead->IsInWorld())
         ReadFleeFacts(c, rec.run.fleeScanWanted, rec.run.fleeScanX, rec.run.fleeScanY, rec.run.fleeScanZ,

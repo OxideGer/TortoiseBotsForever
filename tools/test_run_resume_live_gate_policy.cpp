@@ -431,6 +431,31 @@ static void TestAWipeReturnLandingArmsTheGate()
     CHECK(r.step == 2 && !r.resumeGateOn);
 }
 
+// #1021: only the resume gate's own requests flag their read for the lone-trash drop (Run::rescueScanGate); a rescue's or a wipe return's
+// request counts every aggressive unit. The glue applies fx::DropLoneTrash on this flag alone (test_rescue_read_wiring.py).
+static void TestOnlyTheGateRequestsDropLoneTrash()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(200.0f)};
+    Run r = Start(&plan, 1);
+    Facts f = Far();
+    CHECK(RequestRescueScan(r, 1)); // a rescue's request
+    CHECK(r.rescueScanWanted && !r.rescueScanGate);
+    r.rescueScanWanted = false;
+    CHECK(RequestRescueScan(r, 1, true)); // the resume gate's
+    CHECK(r.rescueScanWanted && r.rescueScanGate);
+    // The gate's own reads carry the flag...
+    DungeonPlan p2;
+    Run g = PausedAtMove(p2);
+    CHECK(ResumeInPlace(g));
+    Facts gf = Far();
+    CHECK(AsksForRead(g, gf));
+    CHECK(g.rescueScanGate);
+    // ... and a rescue armed on the same run asks again without it.
+    RescueDue(g, gf, 1);
+    CHECK(g.rescueScanWanted && !g.rescueScanGate);
+}
+
 static void TestTheGlueReadRule()
 {
     // A scan over an unloaded grid is no read: the old code answered it with an empty list, which read as "no hostile here".
@@ -488,6 +513,30 @@ static void ReadFromGlue(Facts& f, const PlanStep& p, std::vector<Seen> const& s
         r.guid = guid++;
         r.entry = 10461;
         r.x = p.x + kept[i].yd;
+        r.y = p.y;
+        r.z = p.z;
+        r.reachYd = 20.0f;
+        f.rescueReach.push_back(r);
+    }
+}
+
+// The landing's read: the glue leaves out only the units that cannot threaten the party (RescueUnitIgnored), never a lone one (#1021).
+static void ReadForLanding(Facts& f, const PlanStep& p, std::vector<Seen> const& seen, std::uint32_t partyLevel)
+{
+    f.rescueRead = true;
+    f.rescueReadX = p.x;
+    f.rescueReadY = p.y;
+    f.rescueReadZ = p.z;
+    f.rescueReach.clear();
+    std::uint32_t guid = 700;
+    for (Seen const& u : seen)
+    {
+        if (fx::RescueUnitIgnored(u.obs, partyLevel))
+            continue;
+        StandPackReach r;
+        r.guid = guid++;
+        r.entry = 10461;
+        r.x = p.x + u.yd;
         r.y = p.y;
         r.z = p.z;
         r.reachYd = 20.0f;
@@ -625,6 +674,26 @@ static void TestASpreadCampHoldsThePoint()
     CHECK(!d[0] && !d[1]);
     d = fx::DropLoneTrash({at(0), at(30.5f)});
     CHECK(d[0] && d[1]);
+}
+
+// #1021: the lone-trash exception is the resume check's only. A landing counts every aggressive unit: one unlisted non-elite unit at the
+// party's own level, its aggro reach covering the landing, holds the teleport (RescueUnitIgnored leaves out only the units that cannot
+// threaten), while the gate's own read leaves the same unit out.
+static void TestALoneUnlistedUnitHoldsALandingButNotTheGateRead()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(200.0f)};
+    Run r = Start(&plan, 1);
+    Facts f = Far();
+    fx::RescueUnitObs lvl = Insect();
+    lvl.level = 60;
+    ReadForLanding(f, plan.steps[1], {{9.9f, lvl}}, 60);
+    CHECK(f.rescueReach.size() == 1); // the landing's read kept it: no lone-trash drop
+    CHECK(SkipReadHostilesHold(r, f, plan.steps[1], f.rescueReach, plan.steps[1].x, plan.steps[1].y, plan.steps[1].z));
+    Facts g = Far();
+    ReadFromGlue(g, plan.steps[1], {{9.9f, lvl}}, 60);
+    CHECK(g.rescueReach.empty()); // the gate's read drops it
+    CHECK(!SkipReadHostilesHold(r, g, plan.steps[1], g.rescueReach, plan.steps[1].x, plan.steps[1].y, plan.steps[1].z));
 }
 
 // Review r5 (low) / Codex r5 (medium): a patrol that flickers in and out of reach cannot hold the gate forever: the gate's total time on a point is capped
@@ -882,10 +951,62 @@ static void ReadHeldAtAskedPoint(Run& r, Facts& f)
     f.rescueReach = {pack};
 }
 
-// #1013 after #1177: the wipe return that pauses for a held point records the rows its own search refused. The resume after
-// that pause replays the way back toward the same held point, and the recorded row pauses it at once, naming the pack: no
-// move goes out into it.
-static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
+// #1013 after #1177: a wipe return that pauses for held points records ONLY the rows its own reads found held (#1021). The resume after
+// that pause replays the way back toward the same held point, and a recorded row pauses it at once, naming the pack: no move goes out
+// into it. A row whose read never answered is not recorded: the resume's own check rechecks it for kResumeGateRecheckMs as any other point.
+static void TestTheWipeReturnHoldRecordsOnlyTheRowsItRead()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1)};
+    Facts up;
+    Run r = WipedParty(plan, up);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
+    std::vector<std::size_t> readRows; // the points the return's own reads answered, each with one pack on it
+    std::size_t unread = static_cast<std::size_t>(-1);
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+    {
+        if (r.rescueScanWanted)
+        {
+            CHECK(!r.rescueScanGate); // the return's own read counts every aggressive unit (#1021)
+            std::size_t row = 0;
+            while (row < plan.steps.size() && plan.steps[row].x != r.rescueScanX)
+                ++row;
+            CHECK(row < plan.steps.size());
+            // One back row's read never answers (an unloaded grid): the search steps on, and the row was never read held.
+            if (unread == static_cast<std::size_t>(-1) && row != 4)
+                unread = row;
+            else if (row != unread)
+            {
+                readRows.push_back(row);
+                ReadHeldAtAskedPoint(r, up);
+            }
+        }
+        Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("every recent point is held by hostiles") != std::string::npos);
+    CHECK(unread != static_cast<std::size_t>(-1));
+    CHECK(std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), 4) != r.wipeReturnHeldSteps.end());
+    for (std::size_t const row : r.wipeReturnHeldSteps)
+        CHECK(row == 4 || std::find(readRows.begin(), readRows.end(), row) != readRows.end()); // only rows a read held
+    CHECK(std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), unread) == r.wipeReturnHeldSteps.end());
+    // The never-read row is gated as any other point: the gate rechecks a held read for about 6 s before it pauses.
+    CHECK(Resume(r)); // the gate is the resume's, never armed by hand on a paused run
+    Facts held = Far();
+    ReadFor(held, plan.steps[unread], {5.0f});
+    int ticks = 0;
+    while (r.state == State::Running && ticks < 30)
+    {
+        ResumeLiveGateTick(r, held, plan.steps[unread], unread, kTickMs);
+        ++ticks;
+    }
+    CHECK(r.state == State::Paused && ticks >= 5 && ticks <= 8); // the recheck, never an at-once pause
+    CHECK(r.note.find("live pack") != std::string::npos);
+}
+
+// #1013 after #1177: a recorded row pauses the resume after the pause at once, naming the pack, with no move order going out into it.
+static void TestTheWipeReturnHoldPausesTheResumeAtOnce()
 {
     DungeonPlan plan;
     plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1)};
@@ -901,7 +1022,7 @@ static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("every recent point is held by hostiles") != std::string::npos);
     CHECK(std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), 4) != r.wipeReturnHeldSteps.end());
-    CHECK(Resume(r)); // the gate is the resume's, never armed by hand on a paused run
+    CHECK(Resume(r));
     std::string orders;
     for (int i = 0; i < 10 && r.state == State::Running; ++i)
     {
@@ -951,6 +1072,41 @@ static void TestTheRegroupRefusalRecordsTheHeldRowsToo()
     CHECK(r.note.find("step 5") != std::string::npos);
 }
 
+// #1021: the regroup refusal records only the rows a pack held. A refusal of another cause (here, a fight the party was in before it was up)
+// records nothing, so the resume's own check treats a held read as any other point: it rechecks for about 6 s, and a patrol that moves on
+// lets the walk go.
+static void TestTheRegroupRefusalWithAnotherCauseRecordsNoRows()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1)};
+    Facts up;
+    Run r = WipedParty(plan, up);
+    r.wipeFightBeforeUp = true; // a fight outlived the party: no entrance fight, the return waits for it
+    up.leadInCombat = true;     // the lead still fights, so the return's cause is the fight and no point is searched
+    for (int i = 0; i < 70 && r.state == State::Running; ++i)
+        Tick(r, up);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("a fight it was in before it was up") != std::string::npos);
+    CHECK(r.wipeReturnHeldSteps.empty()); // another cause: no row was read held, so none is recorded
+    // The resume after it: a held read of the replay point is rechecked, never an at-once pause.
+    CHECK(Resume(r));
+    Facts held = Far();
+    ReadFor(held, plan.steps[4], {5.0f});
+    int ticks = 0;
+    while (r.state == State::Running && ticks < 3)
+    {
+        ResumeLiveGateTick(r, held, plan.steps[4], 4, kTickMs);
+        ++ticks;
+    }
+    CHECK(ticks == 3 && r.state == State::Running);
+    Facts clear = Far();
+    ReadFor(clear, plan.steps[4], {}); // the patrol moved on within the recheck
+    bool walked = false;
+    for (int i = 0; i < 10 && !walked && r.state == State::Running; ++i)
+        walked = !ResumeLiveGateTick(r, clear, plan.steps[4], 4, kTickMs);
+    CHECK(walked && r.state == State::Running); // the walk goes after the recheck
+}
+
 // The unread rule does not spend the replay's gate: a replay point whose read never comes pauses once and then walks, and the
 // next replay point is still read (a pack on it pauses the run), so the second resume's walk opens no later point.
 static void TestAnUnreadReplayPointKeepsTheGateForTheNextOne()
@@ -994,11 +1150,13 @@ int main()
     TestUnreadPointPausesOnceThenWalks();
     TestPacksOfThePlansOwnNextPullAreNoRefusal();
     TestAWipeReturnLandingArmsTheGate();
+    TestOnlyTheGateRequestsDropLoneTrash();
     TestTheGlueReadRule();
     TestUnitsThatCannotThreatenAreLeftOutOfTheRead();
     TestALoneInsectNoLongerStallsTheGateButARealPackStillPauses();
     TestAnUnlistedNonEliteCampHoldsThePoint();
     TestASpreadCampHoldsThePoint();
+    TestALoneUnlistedUnitHoldsALandingButNotTheGateRead();
     TestAFlickeringPatrolPausesAtTheCap();
     TestALongWalkAfterTheClearanceIsNotCapped();
     TestAFightBetweenClearanceAndLaunchForcesAFreshRead();
@@ -1007,8 +1165,10 @@ int main()
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
     TestTheWipeReturnHoldPausesTheSamePointAgain();
     TestARecordedWipeReturnRowWithNoReadWalksOnTheSecondResume();
-    TestTheWipeReturnHoldRecordsTheRowsItRefused();
+    TestTheWipeReturnHoldRecordsOnlyTheRowsItRead();
+    TestTheWipeReturnHoldPausesTheResumeAtOnce();
     TestTheRegroupRefusalRecordsTheHeldRowsToo();
+    TestTheRegroupRefusalWithAnotherCauseRecordsNoRows();
     TestAnUnreadReplayPointKeepsTheGateForTheNextOne();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;

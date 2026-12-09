@@ -3827,6 +3827,9 @@ struct Run
     // live hostiles hold): the glue reads the living hostiles around (rescueScanX/Y/Z) on the tick after the request,
     // Facts::rescueRead, and StrandedTeleportTick refuses the point then. Cleared when the rescue is sent or reset.
     bool rescueScanWanted = false;
+    // #1021: the request is the resume gate's own read, the only one that leaves a lone unlisted non-elite unit out (the glue applies
+    // fx::DropLoneTrash on this flag, ReadRescueFacts): a rescue or wipe-return landing counts every aggressive unit.
+    bool rescueScanGate = false;
     float rescueScanX = 0.0f, rescueScanY = 0.0f, rescueScanZ = 0.0f;
     // The ticks waited for that read (kRescueScanWaitMs, then the point counts as held), the earlier clear points
     // read in turn when a held point has no group to join (kRescueBackReads), the one whose read is pending, and the
@@ -3835,6 +3838,9 @@ struct Run
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
+    // #1021: the earlier points these back reads found held, in the order they were read: a refused return pauses the resume only at rows a
+    // live read held (NoteWipeReturnHeldPoints), never at a candidate nobody read.
+    std::vector<std::size_t> rescueBackHeld;
     // The rescue's destination when it is no plan point (the party's spot, the point being held by live hostiles), and
     // the hold's clock while there is neither a safe point nor a group to join.
     bool strandParty = false;
@@ -4242,9 +4248,9 @@ struct Run
     std::vector<std::size_t> wipeReturnTried;
     // #968 r4: the next held candidate whose live read the wipe's return asks for (WipeReturnWhy), one a tick in turn.
     std::uint32_t wipeReturnReadTurn = 0;
-    // #1013 after #1177: the move rows whose points the wipe return's live hold refused as held when the run paused for it
-    // (NoteWipeReturnHeldPoints, from WipeReturnCandidates). The resume gate pauses at once on the first held read of one of
-    // them, naming the pack the return named, instead of re-reading the point for kResumeGateRecheckMs first: the hold's
+    // #1013 after #1177: the move rows the wipe return's own reads found held when the run paused for it (NoteWipeReturnHeldPoints:
+    // the candidates a pack held, the landing row, the back rows read held). The resume gate pauses at once on the first held read
+    // of one of them, naming the pack the return named, instead of re-reading the point for kResumeGateRecheckMs first: the hold's
     // pause was already the first one for that point, and the pack still standing there is no patrol.
     std::vector<std::size_t> wipeReturnHeldSteps;
     // The fight the revived party walks into at the entrance (WipeGraveyardFight): seen with every member up, or, when
@@ -5931,6 +5937,7 @@ inline void ResetStep(Run& r)
     r.rescueScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
+    r.rescueBackHeld.clear(); // the rows belonged to the rescue this read served
     r.strandSummoned.clear();
     r.strandSummonYd.clear();
     r.strandArrived.clear();
@@ -11277,7 +11284,7 @@ inline std::size_t LastReachedBefore(const Run& r, std::size_t idx);
 inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::size_t idx, std::uint32_t dt); // defined below (#1013)
 inline bool ReplayWalkBack(Run& r, const Facts& f); // defined below (StrandFailed's fallback); body pins ReplayStartPoint
 inline bool PauseRestoreHoleReplay(Run& r, const std::string& why); // defined below (WalkBack's no-way path); also FailingOrder's refusal
-inline bool RequestRescueScan(Run& r, std::size_t idx); // defined below (RescueDue): the rescue point's live read
+inline bool RequestRescueScan(Run& r, std::size_t idx, bool forGate = false); // defined below (RescueDue): the rescue point's live read
 
 // The last resort for a stranded lead bot (owner decision 2026-10-23; Sunken
 // Temple r26 slot 6b step 233: the lead bot went 13 yd down a ledge onto an
@@ -12296,6 +12303,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 r.rescueScanMs = 0;
                 r.rescueBackReads = 0;
                 r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
+                r.rescueBackHeld.clear(); // the rows belonged to the rescue this read served
                 RequestRescueScan(r, r.walkBackIdx); // the rescue only goes onto a point the glue read
                 r.note = point + " refused (" + answer + ") where the hop off the island found no spot: the lead bot " +
                     "is stranded; it is teleported to the last reached point out of combat";
@@ -12900,11 +12908,14 @@ inline bool RescueAllowed(const Run& r, const Facts& f)
 
 // Asks the glue for the live read of plan point `idx` (Facts::rescueRead on the tick after): a rescue never sends
 // the lead bot onto a point nobody read. False: no such point, and the caller holds the rescue instead.
-inline bool RequestRescueScan(Run& r, std::size_t idx)
+// `forGate`: the request is the resume gate's own check, whose read leaves a lone unlisted non-elite unit out
+// (fx::DropLoneTrash); every other request (a rescue or wipe-return landing) counts every aggressive unit (#1021).
+inline bool RequestRescueScan(Run& r, std::size_t idx, bool forGate)
 {
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     r.rescueScanWanted = true;
+    r.rescueScanGate = forGate;
     // A pull step's skip lands on a stand beside the pack, not on the plan point: its read is for that stand.
     bool const skipPoint = r.strandApproach && r.strandStand && idx == r.strandIdx;
     r.rescueScanX = skipPoint ? r.strandStandX : r.plan->steps[idx].x;
@@ -12931,6 +12942,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
+    r.rescueBackHeld.clear(); // the rows belonged to the rescue this read served
     r.strandParty = false;
     r.rescueHoldMs = 0;
     r.strandX = f.leadX;
@@ -18268,6 +18280,7 @@ inline void SendRescue(Run& r, const Facts& f, float tx, float ty, float tz, con
     r.rescueScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
+    r.rescueBackHeld.clear(); // the rows belonged to the rescue this read served
 }
 
 // An approved approach skip's next order: the members' teleports first (SkipNextMember), then the lead bot's (SendRescue).
@@ -20827,14 +20840,14 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
     return out;
 }
 
-// #1013 after #1177: the move rows the wipe return's live hold refused as held before the run paused for it. The resume that
-// follows pauses at once for the first of them whose point a held read returns (ResumeLiveGateTick): the pack still stands
-// there and the hold's own pause already named it, so no re-read waits for a patrol that is not there; a point the return did
-// not judge is gated as before.
-inline void NoteWipeReturnHeldPoints(Run& r, const Facts& f)
+// #1013 after #1177: the move rows the wipe return's own reads found held before the run paused for it (`heldRows`: the candidates its
+// search refused as held, its landing row, and the back rows it read held). The resume that follows pauses at once for the first of them
+// whose point a held read returns (ResumeLiveGateTick): the pack still stands there and the hold's own pause already named it, so no
+// re-read waits for a patrol that is not there; a row no read found held is gated as before.
+inline void NoteWipeReturnHeldPoints(Run& r, const std::vector<std::size_t>& heldRows)
 {
     r.wipeReturnHeldSteps.clear();
-    for (std::size_t const c : WipeReturnCandidates(r, f))
+    for (std::size_t const c : heldRows)
     {
         if (r.wipeReturnHeldSteps.size() >= 8)
             break;
@@ -21721,6 +21734,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             }
             else
             {
+                if (LiveHostileNearPoint(*backRead, back.x, back.y, back.z))
+                    r.rescueBackHeld.push_back(r.rescueBackIdx); // a read found this row held: the refused return names it
                 r.rescueBackFrom = r.rescueBackIdx; // held too: the next one back
                 r.rescueBackIdx = static_cast<std::size_t>(-1);
                 r.rescueScanMs = 0;
@@ -21839,7 +21854,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         WholePartyStops(r, f, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
             " is not taken: the point is held, in liquid or off its floor, or a player is in the party");
         if (r.state == State::Paused && held)
-            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
+        {
+            std::size_t const readRow = r.rescueBackIdx != static_cast<std::size_t>(-1) ? r.rescueBackIdx : r.strandIdx;
+            NoteWipeReturnHeldPoints(r, {readRow}); // #1013: the resume pauses at once at the row this read held (the pack still holds it)
+        }
         return true;
     }
     // The group of members out of combat is the party join (the walk-22 rule); with none the held point steps back to
@@ -21931,7 +21949,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             r.rescueScanWanted = false;
             r.rescueHoldMs = 0;
             r.walkBack = false;
-            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
+            {
+                std::vector<std::size_t> held{ r.strandIdx }; // the landing row and every back row a read found held, nothing else
+                held.insert(held.end(), r.rescueBackHeld.begin(), r.rescueBackHeld.end());
+                NoteWipeReturnHeldPoints(r, held);
+            }
             Pause(r, "wipe return refused: " + why);
             return true;
         }
@@ -25451,7 +25473,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
             if (!r.resumeGateRereadAsked)
             {
                 r.resumeGateRereadAsked = true; // the read is too old for a move to go out on: a fresh one first, the move holds
-                RequestRescueScan(r, idx);
+                RequestRescueScan(r, idx, true); // the gate's own read is the only one that leaves a lone unlisted unit out
                 r.note = "resumed: reading the point of " + which + " again before the walk";
                 return true;
             }
@@ -25461,7 +25483,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         if (r.resumeGateMs < kRescueScanWaitMs)
         {
             r.resumeGateMs += dt;
-            RequestRescueScan(r, idx);
+            RequestRescueScan(r, idx, true);
             r.note = "resumed: reading the point of " + which + " for a live pack before the walk";
             return true;
         }
@@ -25498,7 +25520,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
             ++r.resumeGateClearReads;
         if (r.resumeGateClearReads < kResumeGateClearReads)
         {
-            RequestRescueScan(r, idx);
+            RequestRescueScan(r, idx, true);
             r.note = "resumed: the point of " + which + " reads clear, reading it once more before the walk";
             return true;
         }
@@ -25525,7 +25547,7 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     if (r.resumeGateHeldMs < kResumeGateRecheckMs)
     {
         r.resumeGateHeldMs += dt;
-        RequestRescueScan(r, idx);
+        RequestRescueScan(r, idx, true);
         r.note = "resumed: a live pack holds the point of " + which + ", reading it again before the walk";
         return true;
     }
@@ -36964,7 +36986,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
             r.wipeReturnStandRow = false;
-            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
+            NoteWipeReturnHeldPoints(r, r.wipeReturnTried); // #1013: only the candidates a pack held; another cause records nothing
             Pause(r, "wipe return refused: " + r.wipeReturnRefused + " (the party does not walk back into it)");
             return order;
         }
