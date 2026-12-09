@@ -251,19 +251,19 @@ namespace ai
         float crewYd = 0.0f;                // radius + kCrewSweepOverYd for a kPlanFlagCrewGuard hold, else 0
     };
 
-    // The tank's reach toward a hostile under a sweeping hold's leash: Free within the edge (the unit comes to the spot);
-    // Free for one on a party member, the tank itself included, or a friendly NPC of the event within the crew bound (the
-    // crew-guard hold's own reach, CrewGuardUnit); else Hold: no walk, and the caller ends a chase of THIS target under way.
-    // A fleeing unit is NOT freed here (unlike StandPullTankReach): a runner down the ramp is the wave's, the party kills it
-    // when it comes back.
-    inline StandPullReach HoldTankReach(HoldTankLeash const& l, float tx, float ty, float tz, bool victimIsPartyOrFriendlyNpc)
+    // The tank's reach toward a hostile under a sweeping hold's leash: Free within the edge (the unit comes to the spot) and
+    // inside a crew-guard hold's crew bound (the sweep picks idle units out to radius + 10 yd there, and a taunted unit past the
+    // edge is the crew's, not a chase); else Hold: no walk, and the caller ends a chase of THIS target under way. A fleeing
+    // unit is NOT freed here (unlike StandPullTankReach): a runner down the ramp is the wave's, the party kills it when it
+    // comes back.
+    inline StandPullReach HoldTankReach(HoldTankLeash const& l, float tx, float ty, float tz)
     {
         if (!l.on)
             return StandPullReach::Free;
         float const d = StandPullLeashDistance(tx, ty, tz, l.x, l.y, l.z);
         if (d <= l.edgeYd)
             return StandPullReach::Free;
-        if (l.crewYd > 0.0f && victimIsPartyOrFriendlyNpc && d <= l.crewYd)
+        if (l.crewYd > 0.0f && d <= l.crewYd)
             return StandPullReach::Free;
         return StandPullReach::Hold;
     }

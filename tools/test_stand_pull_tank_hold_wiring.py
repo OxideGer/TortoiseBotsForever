@@ -13,6 +13,7 @@ FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 RUN_ORDERS = (ROOT / "forever/src/host/run/TbRunOrders.cpp").read_text()
 POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
+STAND_PULL = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -112,10 +113,12 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("PlayerbotAI::IsTank(bot, true)", held)
         self.assertIn("run::HoldLeashOfTank(bot, leash)", held)
         self.assertIn("ai::HoldTankReach(leash,", held)
-        # a party member is read through the victim's owner, the tank itself included (a unit on the tank after its taunt);
-        # a friendly NPC (a creature) counts too.
-        self.assertIn("victimOwner == bot || bot->IsInSameRaidWith(victimOwner)", held)
-        self.assertIn("victim && !victimOwner && sServerFacade.IsFriendlyTo(bot, victim)", held)
+        self.assertIn("target->GetPositionZ())", held)  # no victim flag: the reach reads only the target's position
+        self.assertNotIn("victimOwner", held)
+        # the crew bound frees ANY target inside it (an idle unit the sweep picks, a taunted one), not only one on the crew.
+        self.assertIn("if (l.crewYd > 0.0f && d <= l.crewYd)", STAND_PULL)
+        self.assertNotIn("victimIsPartyOrFriendlyNpc", STAND_PULL)
+        self.assertNotIn("victimIsPartyOrFriendlyNpc", held)
         # only a chase of THIS target under way ends: a dodge, a follow or a run walk is left alone.
         self.assertIn("mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE", held)
         self.assertIn("sServerFacade.GetChaseTarget(bot) == target", held)

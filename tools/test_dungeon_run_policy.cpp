@@ -44027,19 +44027,20 @@ static void TestHoldTankReachHoldsPastTheEdge()
     l.on = true;
     l.edgeYd = 14.0f;
     l.crewYd = 18.0f;
-    CHECK(ai::HoldTankReach(l, 10.0f, 0.0f, 0.0f, false) == StandPullReach::Free); // inside the edge
-    CHECK(ai::HoldTankReach(l, 14.0f, 0.0f, 0.0f, false) == StandPullReach::Free); // on the edge
-    CHECK(ai::HoldTankReach(l, 14.1f, 0.0f, 0.0f, false) == StandPullReach::Hold); // past it
-    // A party member or a friendly NPC on the crew: freed out to the crew bound only.
-    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Free); // on the tank itself: its own victim past the edge
-    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, false) == StandPullReach::Hold);
-    CHECK(ai::HoldTankReach(l, 20.0f, 0.0f, 0.0f, true) == StandPullReach::Hold);
-    // No crew bound (a hold without kPlanFlagCrewGuard): a party member is no reason past the edge.
+    CHECK(ai::HoldTankReach(l, 10.0f, 0.0f, 0.0f) == StandPullReach::Free); // inside the edge
+    CHECK(ai::HoldTankReach(l, 14.0f, 0.0f, 0.0f) == StandPullReach::Free); // on the edge
+    // The crew bound: any target inside it is free, an idle unit the sweep picks as well as a taunted one (holding them would
+    // stall the sweep).
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f) == StandPullReach::Free); // idle unit at 16 yd
+    CHECK(ai::HoldTankReach(l, 19.0f, 0.0f, 0.0f) == StandPullReach::Hold);
+    CHECK(ai::HoldTankReach(l, 20.0f, 0.0f, 0.0f) == StandPullReach::Hold);
+    // No crew bound (a hold without kPlanFlagCrewGuard): the edge is the whole reach.
     l.crewYd = 0.0f;
-    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Hold);
+    CHECK(ai::HoldTankReach(l, 14.1f, 0.0f, 0.0f) == StandPullReach::Hold); // past the edge
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f) == StandPullReach::Hold);
     // Off: free at any distance.
     l.on = false;
-    CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f, false) == StandPullReach::Free);
+    CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f) == StandPullReach::Free);
 }
 
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
