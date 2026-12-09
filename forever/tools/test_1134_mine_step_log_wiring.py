@@ -98,13 +98,13 @@ class MineHoldLogWiring(unittest.TestCase):
         self.assertIn("bot->GetName().c_str()", self.hold_log)
 
     def test_a_hold_is_logged_once_per_mine(self):
-        self.assertLess(self.hold_log.index("for (std::uint64_t const logged : mineHoldLogged)"), self.hold_log.index("mineHoldLogged.push_back(key);"))
-        self.assertIn("if (logged == key)\n            return;", self.hold_log)
+        self.assertLess(self.hold_log.index("mineHoldLogged.insert(mine).second"), self.hold_log.index("sLog.outBasic"))
+        self.assertIn("if (!mineHoldLogged.insert(mine).second)\n        return;", self.hold_log)
 
     def test_the_held_set_is_pruned_and_cleared_with_the_fight(self):
         flush = body(self.trigger, "if (!mineHoldLogged.empty())", "for (ObjectGuid const& guid : triggers)")
         self.assertIn("if (!bot->IsInCombat())\n            mineHoldLogged.clear();", flush)
-        self.assertIn("mineHoldLogged.erase(mineHoldLogged.begin() + i);", flush)
+        self.assertIn("it = mineHoldLogged.erase(it);", flush)
 
 
 class LoggingOnlyWiring(unittest.TestCase):

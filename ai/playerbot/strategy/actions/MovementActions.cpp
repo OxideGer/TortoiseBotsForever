@@ -5067,11 +5067,8 @@ void AvoidAoeAction::LogMineStep(AoeStepOutcome outcome, bool moved)
 
 void AvoidAoeAction::LogMineHold(ObjectGuid const& mine, float dist, float ringYd)
 {
-    std::uint64_t const key = mine.GetRawValue();
-    for (std::uint64_t const logged : mineHoldLogged)
-        if (logged == key)
-            return;
-    mineHoldLogged.push_back(key);
+    if (!mineHoldLogged.insert(mine).second)
+        return;
     sLog.outBasic("[BOT] mine-hold %s mine=%u dist=%.1f ring=%.1f",
         bot->GetName().c_str(), uint32(mine.GetCounter()), dist, ringYd);
 }
@@ -5134,19 +5131,19 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
         if (!bot->IsInCombat())
             mineHoldLogged.clear();
         else
-            for (std::size_t i = 0; i < mineHoldLogged.size();)
+            for (std::set<ObjectGuid>::iterator it = mineHoldLogged.begin(); it != mineHoldLogged.end();)
             {
                 bool present = false;
                 for (ObjectGuid const& known : triggers)
-                    if (known.GetRawValue() == mineHoldLogged[i])
+                    if (known == *it)
                     {
                         present = true;
                         break;
                     }
                 if (present)
-                    ++i;
+                    ++it;
                 else
-                    mineHoldLogged.erase(mineHoldLogged.begin() + i);
+                    it = mineHoldLogged.erase(it);
             }
     }
     for (ObjectGuid const& guid : triggers)

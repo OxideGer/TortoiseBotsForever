@@ -16,7 +16,7 @@
 #include "playerbot/policy/combat/TankFacingPolicy.h"
 #include <atomic>
 #include <cstdint>
-#include <vector>
+#include <set>
 
 namespace ai
 {
@@ -402,7 +402,7 @@ namespace ai
         // Mines a tank in combat held (AvoidTriggerNpc's continue), logged once
         // each: pruned when the mine leaves the trigger list, cleared when the
         // fight ends.
-        std::vector<std::uint64_t> mineHoldLogged;
+        std::set<ObjectGuid> mineHoldLogged;
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.
