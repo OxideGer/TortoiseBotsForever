@@ -2222,6 +2222,69 @@ static void TestHoldLeashIsOnlyForTheEventsFight()
     CHECK(LeashOrder(a, g, 6) == "move 0.0 0.0 0.0");
 }
 
+// fu-holdleash (zf-stairs-2010, zf-full2-1733): the tank's own chase walked it back down the ramp after a fleeing/retreating unit while
+// the sweep was due, 50 yd off the spot. HoldLeashTick only sends a MoveOrder every 4 s; the tank's reach under the driven AI now reads
+// this leash (HoldTankLeashFor). Built like TestHoldLeashSendsTheTankBackInAFight; the live ZF row stands at 1887.42 1268.07 42.03,
+// radius 8, flags 35651592 (HoldSweeps + kPlanFlagCrewGuard).
+static void TestHoldTankLeashOnlyInTheEventsFight()
+{
+    CHECK((ai::kPlanFlagDoneData | ai::kPlanFlagDoneDataAtLeast | ai::kPlanFlagCrewGuard) == 35651592);
+    PlanStep zf = ZfDaisHold();
+    zf.radius = 8.0f;
+    zf.flags = 35651592;
+    zf.item = kWeegliBlastfuseEntry;
+    CHECK(ai::NormalizePlanStep(zf) == PlanStepRefusal::None);
+    DungeonPlan plan;
+    plan.steps = {Move(-30), zf, DoorWait()};
+    Run r = Start(&plan, 1);
+    Facts f = Party();
+    f.leadIsTank = true;
+    f.leadStaying = true;
+    f.eventData = 5;
+    for (int i = 0; i < 3; ++i)
+        Tick(r, f);
+    ai::HoldTankLeash const l = HoldTankLeashFor(r);
+    CHECK(l.on);
+    CHECK(l.x == 0.0f && l.y == 0.0f && l.z == 0.0f); // the step's spot
+    CHECK(l.edgeYd == 14.0f);                          // radius 8 + kHoldLeashOverYd 6
+    CHECK(l.crewYd == 18.0f);                          // radius 8 + kCrewSweepOverYd 10 (kPlanFlagCrewGuard)
+    // A hold without the crew flag has no crew bound.
+    plan.steps[1].flags = ai::kPlanFlagDoneData | ai::kPlanFlagDoneDataAtLeast;
+    CHECK(HoldTankLeashFor(r).on && HoldTankLeashFor(r).crewYd == 0.0f);
+    plan.steps[1] = zf;
+    // Each case alone turns it off (every other condition stays on, so a broken one is caught).
+    CHECK(HoldTankLeashFor(r).on);
+    r.holdArrived = false; // the hold not reached
+    CHECK(!HoldTankLeashFor(r).on);
+    r.holdArrived = true;
+    r.eventOn = false; // the event off
+    CHECK(!HoldTankLeashFor(r).on);
+    r.eventOn = true;
+    r.holdSweepFightMs = 1; // the sweep's own pull and its fight are exempt
+    CHECK(!HoldTankLeashFor(r).on);
+    r.holdSweepFightMs = 0;
+    r.state = State::Paused;
+    CHECK(!HoldTankLeashFor(r).on);
+    r.state = State::Running;
+    plan.steps[1].flags = ai::kPlanFlagDoneData | ai::kPlanFlagDoneDataAtLeast | ai::kPlanFlagEscortNpc; // an escort hold follows its NPC
+    CHECK(!HoldTankLeashFor(r).on);
+    plan.steps[1] = zf;
+    // A hold that does not sweep (an encounter: no kPlanFlagDoneDataAtLeast).
+    DungeonPlan open;
+    open.steps = {Move(-30), ArchaedasHold(), DoorWait()};
+    Run o = Start(&open, 1);
+    for (int i = 0; i < 3; ++i)
+        Tick(o, f);
+    CHECK(!HoldTankLeashFor(o).on);
+    // A Move step is no hold.
+    DungeonPlan walk;
+    walk.steps = {Move(-30), Move(-10), DoorWait()};
+    Run w = Start(&walk, 1);
+    for (int i = 0; i < 3; ++i)
+        Tick(w, f);
+    CHECK(!HoldTankLeashFor(w).on);
+}
+
 // ---- TBF #1055: the party defends the pyramid event's crew, and the key NPC's death stops the run at once (kPlanFlagCrewGuard) ----
 static PlanStep CrewHold(bool crew = true)
 {
@@ -2966,6 +3029,7 @@ int main()
     TestHoldLeashWaitsAfterTheSweepsOwnPull();
     TestHoldLeashExemptionEndsWithTheSweepsFight();
     TestHoldLeashIsOnlyForTheEventsFight();
+    TestHoldTankLeashOnlyInTheEventsFight();
     TestHoldFightsAUnitOnTheCrewBeyondTheRadius();
     TestHoldLeashLetsTheTankStandByTheCrew();
     TestKeyNpcDeathStopsTheRunAtOnce();
