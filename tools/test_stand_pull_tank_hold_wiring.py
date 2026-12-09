@@ -119,6 +119,15 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("holdRec->leader == bot->GetGUID()", fn)
         self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", fn)
 
+    def test_a_replaced_walk_is_settled_by_its_own_outcome(self):
+        # #1108 follow-up: a stand walk a newer walk replaced is looked up by its own sequence's outcome, so its fail:cancelled still
+        # reaches the hold; and the last walk outlives the hold (a late drop after the hold ended is no other order's refusal).
+        late = body(RUN_ORDERS, "void TakeLateFailures(RunRec& rec,")
+        self.assertIn("standHoldLastWalk", late)
+        self.assertIn("h3::OrderOutcome(", late)
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        self.assertNotIn("standHoldLastWalk", cleared)
+
 
 if __name__ == "__main__":
     unittest.main()
