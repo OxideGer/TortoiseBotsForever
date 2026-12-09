@@ -1688,7 +1688,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             tbl, where = m_del.group(1), m_del.group(2)
             if tbl not in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
                 continue
-            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = None
+            plan_val = leg = leg_in = seq_eq = seq_ge = seq_lt = seq_le = seq_gt = idx_eq = None
             for clause in _split_outside(where, r"\s+AND\s+"):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
@@ -1706,6 +1706,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     seq_le = int(mc.group(1))
                 elif (mc := re.fullmatch(r"`?seq`?\s*>\s*(\d+)", clause, re.I)):
                     seq_gt = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?idx`?\s*=\s*(\d+)", clause, re.I)):
+                    idx_eq = int(mc.group(1))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if plan_val is None:
@@ -1731,9 +1733,12 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                 return True
 
             if tbl == 'ai_dungeon_step':
+                if idx_eq is not None:
+                    raise ValueError(f"{source}: cannot apply: {stmt[:120]}")   # idx is a unit column
                 rows = {k: v for k, v in rows.items() if not _match_del(k[0], k[1])}
             else:
-                units = [u for u in units if not _match_del(int(u['leg']), int(u['seq']))]
+                units = [u for u in units if not (_match_del(int(u['leg']), int(u['seq']))
+                                                 and (idx_eq is None or int(u['idx']) == idx_eq))]
             continue
 
         m_ins = re.match(r"^INSERT(?:\s+IGNORE)?\s+INTO\s+`?(\w+)`?\s*\(([^)]*)\)\s*VALUES\s+(.+)$", stmt, re.I | re.S)
@@ -3690,6 +3695,34 @@ def test_zulfarrak_stairs_fix():
     return problems
 
 
+def test_zulfarrak_witch_doctor_one_owner():
+    """TBF #1110: the Witch Doctor spawn 20081598 (entry 5650, 1631.850 1158.540 8.992) is owned by leg 8's pull group 1
+    (seq 11) only, not also by leg 9 seq 2, and every move row of leg 8 has its own probe line in
+    forever/data/zulfarrak-mesh-points.tsv (the mesh itself is not in the repository)."""
+    problems = []
+    rows, units = zf_final_plan()
+    wx, wy, wz = 1631.850, 1158.540, 8.992
+    owners = sorted({(int(u['leg']), int(u['seq'])) for u in units
+                     if int(u['entry']) == 5650
+                     and math.dist((float(u['x']), float(u['y']), float(u['z'])), (wx, wy, wz)) <= 0.05})
+    if owners != [(8, 11)]:
+        problems.append(f'the Witch Doctor spawn at {wx} {wy} is owned by {owners}, not only by leg 8 seq 11 (one pull owns it)')
+    probe = set()
+    if not os.path.exists(ZF_MESH_POINTS):
+        problems.append('forever/data/zulfarrak-mesh-points.tsv is missing')
+    else:
+        for line in open(ZF_MESH_POINTS, encoding='utf-8'):
+            if line.startswith('#') or not line.strip():
+                continue
+            leg, seq, kind = line.rstrip('\n').split('\t')[:3]
+            if kind in ('move', 'move_direct'):
+                probe.add((int(leg), int(seq)))
+        missing = sorted(k for k, r in rows.items() if k[0] == 8 and r['kind'] in ('move', 'move_direct') and k not in probe)
+        if missing:
+            problems.append(f'leg 8 move rows with no line (same leg and seq) in zulfarrak-mesh-points.tsv: {missing}')
+    return problems
+
+
 def test_dire_maul_east_live_fix(name=DME_LIVE_FIX):
     """Issue #920's live-run fixes in the rows-only dire_maul_east migration (and, replayed, in issue #931's round 2).
 
@@ -5418,6 +5451,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_fix()
     print('zulfarrak stairs fix:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_witch_doctor_one_owner()
+    print('zulfarrak witch doctor one owner:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
