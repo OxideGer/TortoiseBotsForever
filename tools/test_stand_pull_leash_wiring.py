@@ -156,7 +156,9 @@ class ProximityMineWiringTest(unittest.TestCase):
         mine = sensor.index("FindProximityMine(unit->GetMapId(), unit->GetEntry())")
         self.assertLess(mine, sensor.index("bool const selectable"))
         self.assertIn("ProximityMineAvoidedBy(sPlayerbotAIConfig.avoidCreatureAuras, true, sServerFacade.IsHostileTo(unit, bot),", sensor)
-        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat())", sensor)
+        self.assertIn("PlayerbotAI::IsTank(bot), bot->IsInCombat(), armed, armingLeftMs,", sensor)
+        self.assertIn("std::uint32_t const leadMs = ProximityMineLeadTimeMs(circle.radius, bot->GetSpeed(MOVE_RUN));", sensor)
+        self.assertIn("armed, armingLeftMs, leadMs))", sensor)
         self.assertIn("InsideAoeHazard(circle,", sensor)
 
     def test_a_live_mine_is_a_movement_hazard_for_the_roles_that_avoid_it(self):
@@ -167,18 +169,52 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(mine, fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));"))
         block = fn[mine:fn.index("CreatureAuraKeepout const* row = PossibleTriggersValue::KeepoutFor(ai->GetUnit(guid));")]
         self.assertIn("ProximityMineAvoidedBy(true, sServerFacade.IsAlive(listed), sServerFacade.IsHostileTo(listed, bot),", block)
-        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, ProximityMineHazardYd(*mine));", block)
+        self.assertIn("float const hazardYd = ProximityMineHazardYd(*mine, listed->GetCombatReach(), bot->GetCombatReach());", block)
+        self.assertIn("ProximityMineLeadTimeMs(ringYd, bot->GetSpeed(MOVE_RUN))))", block)
+        # the ring is not registered while the bot stands inside the radius it is registered with: that would clip
+        # its own step-out (ClipPath), and the tighter detonation ring would leave a one-yard band that stalls moves
+        self.assertIn("if (InsideAoeHazard(hazardRing, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))", block)
+        self.assertIn("AoeHazardCircle const hazardRing{", block)
+        self.assertIn("Hazard hazard(guid, kCreatureAuraHazardSeconds, hazardYd);", block)
         self.assertIn("continue;", block)
 
     def test_landings_clear_every_mine_ring_and_ignore_mines_as_unpulled_hostiles(self):
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
         self.assertIn("damagingHazards.push_back(ProximityMineCircle(", fn)
+        # a mine's escape is scored on its route (both the ordered and the widened landing pick), never on the
+        # straight line, and the straight-line bend veto is gone: a corridor corner outside the ring is fine
+        self.assertEqual(fn.count("mineRouteExitYd(route)"), 2)
+        # the exit may not cross another damaging circle: the exact dispatch skips the hazard rewrite
+        self.assertIn("ai::RouteEntersAoeHazard(hazard, points)", fn)
+        self.assertNotIn("WalkCrossesAoeCentre(", fn)
+        self.assertIn("hazardIsMine = true;", body(move, "bool AvoidAoeAction::AvoidTriggerNpc(", "\n}\n"))
         # its own scan, wide enough for the widest landing: the cached 15 yd trigger list does not reach it (Codex review of #1083)
-        self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine))", fn)
+        self.assertIn("GetCreatureListWithEntryInGrid(found, mine.entry, ProximityMineScanYd(mine, kWidestAoeStepYd))", fn)
         self.assertLess(fn.index("damagingHazards.push_back(ProximityMineCircle("), fn.index("LandingInsideHazard(damagingHazards"))
         unpulled = fn[fn.index("bool nearUnpulled = false;"):fn.index("if (nearUnpulled)")]
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", unpulled)
+
+    def test_mine_step_out_dispatches_the_route_it_scored(self):
+        # Codex review of #1134 H1: passing only the landing let the dispatcher substitute a cached last path or re-plan
+        # (hazard rewrite) / clip a different route. Both picks hand the scored route to MoveTo2.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        fn = body(move, "bool AvoidAoeAction::StrafeToSafety(", "\n}\n")
+        self.assertIn("MoveTo2(out, false, IsReaction(), false, true, nullptr, nullptr, &route)", fn)
+        self.assertIn("nullptr, nullptr, &landingRoutes[pick])", fn)  # the widened pick's landing route
+        # a lead-budget exit that does not exist falls back to the shortest clean one instead of standing still
+        self.assertIn("MoveTo2(bestMineOut, false, IsReaction(), false, true, nullptr, nullptr, &bestMineRoute)", fn)
+        mto2 = body(move, "bool MovementAction::MoveTo2(", "\n}\n")
+        exact = mto2.index("if (exactPath)")
+        self.assertLess(exact, mto2.index("ResolveMovePath(startPos, endPos, mover, lastMove)"))
+        self.assertIn("movePath.addPath(*exactRoute);", mto2)
+        # no shortcut, no clip, no swim hand-off over it
+        self.assertIn("if (!exactPath && !bot->GetTransport())", mto2)
+        self.assertIn("if (!exactPath)\n        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);", mto2)
+        dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
+        # no hazard rewrite and no stored-leg replay over it either
+        self.assertIn("bool const hazardRewrote = exactRoute ? false : GeneratePathAvoidingHazards(path);", dispatch)
+        self.assertIn("if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(", dispatch)
 
 
 if __name__ == "__main__":
