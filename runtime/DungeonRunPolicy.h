@@ -9556,6 +9556,9 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
         r.note = "resumed: the escort event goes on: the party holds with its NPC until it ends";
         return true;
     }
+    // A stand the return refused keeps its refusal across the resume's step reset and its regroup (both clear it): the
+    // step does not change, and the walk back the resume starts must read the stand before passing it (#1104).
+    bool const standRefusedKept = r.standRefused;
     ResetStep(r);
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
     // A step that is never skipped starts its refusals over: the next one may
@@ -9576,6 +9579,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     bool const standOwed = r.wipeReturnOwed && r.wipeReturnStandRow;
     BeginRegroup(r);
     r.wipeReturnStandRow = standOwed;
+    r.standRefused = standRefusedKept;
     r.walkBackDue = true; // a party revived at the entrance walks back the plan's way
     r.note = "resumed: regrouping";
     return true;
@@ -21687,6 +21691,12 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         else
             held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
     }
+    // The stand-row return's stand was read held: the refusal sticks for the step, so the walk back the rescue falls
+    // back to never takes an earlier point's later read for the stand's and walks the party into the pack. Latched
+    // here, where the stand's own read is judged, before the earlier points' reads replace it in the facts.
+    if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && r.strandIdx + 1 == r.step &&
+        StandPointRefused(f, r.plan->steps[r.strandIdx]))
+        r.standRefused = true;
     // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
     // is not paused: the run goes on to the next step, whose pull meets those packs from here.
