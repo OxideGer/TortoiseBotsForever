@@ -127,6 +127,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("h3::OrderOutcome(", late)
         cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
         self.assertNotIn("standHoldLastWalk", cleared)
+        # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
+        step_reset = body(POLICY, "inline void ResetStep(Run& r)")
+        self.assertNotIn("standHoldLastWalk", step_reset)
 
 
 if __name__ == "__main__":

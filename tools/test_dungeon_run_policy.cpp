@@ -45749,6 +45749,29 @@ static void TestStandPullReplacedWalkIsGivenBack()
     CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
 }
 
+// #1108: a step change ends the hold (ResetStep) with the walk it sent still queued, and the host's `fail:cancelled` arrives afterwards. The
+// walk is still the stand's own: it settles as such (nothing to do), never as another order's refusal (the straggler note, and for a tank on
+// straggler rung 1 an early summon). Fail-before: ResetStep cleared standHoldLastWalk, so the late drop fell to StragglerWalkRefused.
+static void TestStandPullWalkCancelAfterStepAdvance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The pack is done and the step moves on with the walk still queued: the hold goes, its answer is yet to come.
+    NextStep(r, "pack cleared");
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.state == State::Running);
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
 // #1108: a tank that opens and stays within kHoldReturnYd (8 yd) of the stand is never walked: the hold "keeps" only a run hold a walk placed,
 // and within the return reach there is none to place, by design (the stand leash's own reach rules hold the party). Pin only: passes before and
 // after the comment on that line.
@@ -66916,6 +66939,7 @@ int main()
     TestStandPullTankWalkDroppedIsGivenBack();
     TestStandPullStaleWalkCancelAfterTheHoldEnds();
     TestStandPullReplacedWalkIsGivenBack();
+    TestStandPullWalkCancelAfterStepAdvance();
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
