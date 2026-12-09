@@ -191,6 +191,19 @@ namespace ai
         return hasManaPool && nukeCost && mana < nukeCost;
     }
 
+    // #1119: a filler the target reflects (or is immune to) wands too, as
+    // SpellReflectPolicy.h promises ("the rotation uses a wand, melee or
+    // another target"). The reflect veto answers SPELL_FAILED_IMMUNE, which
+    // the rotation reads as a refusal and falls through to the "<filler>
+    // unaffordable" -> shoot row; that row must start the wand for this
+    // refusal as well as for too little mana. Arcane/fire fall back to
+    // Frostbolt before the wand, so their wand is only owned while Frostbolt
+    // is refused the same way; frost's filler is Frostbolt already.
+    inline bool WandForUnusableNuke(bool manaShort, bool fillerImmune, bool frostboltImmune, bool fillerIsFrostbolt)
+    {
+        return manaShort || (fillerImmune && (fillerIsFrostbolt || frostboltImmune));
+    }
+
     // The raid row "has aggro -> shoot" (mage and warlock raid strategies)
     // and the wand stops that leave it alone ask the same question: a real
     // raid group, and the bot holds its target's aggro. The "raid" class

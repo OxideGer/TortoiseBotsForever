@@ -228,6 +228,15 @@ int main()
     CHECK(!NukeUnaffordable(true, 2900, 290)); // high mana: GCD/threat refusals stay unwanded
     CHECK(!NukeUnaffordable(false, 0, 290));
     CHECK(!NukeUnaffordable(true, 100, 0));
+    // #1119: a filler the target reflects (or is immune to) wands too, as
+    // SpellReflectPolicy.h promises: either the filler is Frostbolt itself,
+    // or Frostbolt is refused the same way (arcane/fire fall back to it,
+    // the shape of the mana rule above).
+    CHECK(WandForUnusableNuke(true, false, false, false));   // mana short
+    CHECK(WandForUnusableNuke(false, true, false, true));    // frost filler reflected
+    CHECK(!WandForUnusableNuke(false, true, false, false));  // fire filler reflected, Frostbolt castable
+    CHECK(WandForUnusableNuke(false, true, true, false));    // filler and Frostbolt refused
+    CHECK(!WandForUnusableNuke(false, false, false, true));  // nothing refused
     // The stop leaves that wand alone even when a cheaper probe is only
     // GCD-blocked (arcane/fire mage between Frostbolt's and its filler's
     // cost), so it does not ping-pong; a wanted heal still stops it.

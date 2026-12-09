@@ -278,7 +278,7 @@ Two casts fail because of where the target looks: a from-behind-only spell such 
 
 ### Spell reflection
 
-Not a setting: a bot does not cast a harmful magic spell into a unit that reflects it (a Mana Wraith's Reflection Field, or any aura that reflects spells back at the caster). The cast is refused at once, so the rotation uses a wand, melee or another target instead. Abilities and spells the core does not reflect are still cast into a reflecting unit.
+Not a setting: a bot does not cast a harmful magic spell into a unit that reflects it (a Mana Wraith's Reflection Field, or any aura that reflects spells back at the caster). The cast is refused at once, so the rotation uses a wand, melee or another target instead (a mage starts its wand when its filler and Frostbolt are both refused). Abilities and spells the core does not reflect are still cast into a reflecting unit.
 
 ## Pulls
 
