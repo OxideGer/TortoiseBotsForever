@@ -75,6 +75,10 @@ TortoiseBots::world::FreeGrindFacts FreeGrindFactsOf(Unit* unit, Player* bot)
         facts.civilian = info && (info->flags_extra & CREATURE_FLAG_EXTRA_CIVILIAN) != 0;
         facts.killLowersReputation = KillLowersReputation(creature->GetEntry());
         facts.tappedByAnotherPlayer = creature->hasLootRecipient() && !creature->isTappedBy(bot);
+        // The same deny list the destination gate reads (#1074): an entry on it is never a fight a free bot starts.
+        // Rank is deliberately not part of this fact: ShouldHuntRare below sends a free bot after a rare on purpose.
+        // Self-defence is a different path and still answers first.
+        facts.deniedPrey = ai::GrindPreyDenied(creature->GetEntry());
     }
     return facts;
 }
@@ -183,9 +187,12 @@ Unit* GrindTargetValue::FindOrderPrey()
             continue;
         // Same free-bot rule as any other pull: a kill that moves a standing
         // or a service NPC stays refused. A neutral creature is allowed.
-        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
-            !TortoiseBots::world::FreeBotMayStartFight(FreeGrindFactsOf(unit, bot)))
-            continue;
+        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
+        {
+            auto const facts = FreeGrindFactsOf(unit, bot);
+            if (!TortoiseBots::world::FreeBotMayStartFight(facts))
+                continue;
+        }
 
         float const dist = sServerFacade.GetDistance2d(bot, unit);
         if (best && dist >= bestDist)
@@ -413,6 +420,16 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
             continue;
         }
 
+        // The Forever deny list is not a free-bot rule (#1074): no bot STARTS a fight with these spawns on its own, whatever its
+        // master. A quest that needs the kill is the exception - the bot must be able to fight what it was sent for - and
+        // self-defence is the attackers loop above, an explicit attack order another action.
+        if (ai::GrindPreyDenied(unit->GetEntry()) &&
+            !AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+        {
+            logGrind(unit, "ignored (dangerous prey).");
+            continue;
+        }
+
         // W1 (review): a free bot starts only the fights the world allows it to start - an ordinary hostile or neutral NPC, not a
         // player, a player-controlled unit, a quest giver, vendor, trainer, flight master, innkeeper, guard or civilian, not a kill
         // that lowers a standing, not a friendly unit and not a mob another player tapped. Self-defence is the attackers loop above,
@@ -420,7 +437,10 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         // random bot, whose pick stays as it was (the compat pair answers false there).
         if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
         {
-            auto const facts = FreeGrindFactsOf(unit, bot);
+            auto facts = FreeGrindFactsOf(unit, bot);
+            // The quest exception above holds here too: a kill an active quest needs is fair prey for a free bot.
+            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+                facts.deniedPrey = false;
             if (!TortoiseBots::world::FreeBotMayStartFight(facts))
             {
                 logGrind(unit, "ignored (free bot: " + FreeGrindRefusalReason(facts) + ").");
@@ -762,11 +782,22 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         if (!AttackersValue::IsValid(unit, bot, nullptr, false, false))
             continue;
 
-        // W1 (review): the same rule as the normal pick - the fallback is another way to START a fight - and the same gate (ForeverCore
-        // only; the Turtle pick is unchanged).
-        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
-            !TortoiseBots::world::FreeBotMayStartFight(FreeGrindFactsOf(unit, bot)))
+        // The deny list is not a free-bot rule here either (#1074), and a quest kill stays fair prey: the wider fallback scan
+        // is still a fight the bot starts.
+        if (ai::GrindPreyDenied(unit->GetEntry()) &&
+            !AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
             continue;
+
+        // W1 (review): the same rule as the normal pick - the fallback is another way to START a fight - and the same gate (ForeverCore
+        // only; the Turtle pick is unchanged). A quest's own kill keeps its exception (#1074).
+        if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster())
+        {
+            auto facts = FreeGrindFactsOf(unit, bot);
+            if (facts.deniedPrey && AI_VALUE2(bool, "need for quest", std::to_string(unit->GetEntry())))
+                facts.deniedPrey = false;
+            if (!TortoiseBots::world::FreeBotMayStartFight(facts))
+                continue;
+        }
 
         // #24: a mob next to a real player, or one his open quests need while it is near him, is no fallback target either.
         if (tbhost::sharemobs::Judge(bot, unit) != TortoiseBots::world::MobVerdict::None)
