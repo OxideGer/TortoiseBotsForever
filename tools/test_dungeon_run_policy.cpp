@@ -44031,7 +44031,7 @@ static void TestHoldTankReachHoldsPastTheEdge()
     CHECK(ai::HoldTankReach(l, 14.0f, 0.0f, 0.0f, false) == StandPullReach::Free); // on the edge
     CHECK(ai::HoldTankReach(l, 14.1f, 0.0f, 0.0f, false) == StandPullReach::Hold); // past it
     // A party member or a friendly NPC on the crew: freed out to the crew bound only.
-    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Free);
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, true) == StandPullReach::Free); // on the tank itself: its own victim past the edge
     CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f, false) == StandPullReach::Hold);
     CHECK(ai::HoldTankReach(l, 20.0f, 0.0f, 0.0f, true) == StandPullReach::Hold);
     // No crew bound (a hold without kPlanFlagCrewGuard): a party member is no reason past the edge.

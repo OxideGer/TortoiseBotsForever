@@ -112,8 +112,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("PlayerbotAI::IsTank(bot, true)", held)
         self.assertIn("run::HoldLeashOfTank(bot, leash)", held)
         self.assertIn("ai::HoldTankReach(leash,", held)
-        # a party member is read through the victim's owner; a friendly NPC (a creature) counts too; the tank itself is no crew bound case.
-        self.assertIn("IsInSameRaidWith(victimOwner)", held)
+        # a party member is read through the victim's owner, the tank itself included (a unit on the tank after its taunt);
+        # a friendly NPC (a creature) counts too.
+        self.assertIn("victimOwner == bot || bot->IsInSameRaidWith(victimOwner)", held)
         self.assertIn("victim && !victimOwner && sServerFacade.IsFriendlyTo(bot, victim)", held)
         # only a chase of THIS target under way ends: a dodge, a follow or a run walk is left alone.
         self.assertIn("mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE", held)

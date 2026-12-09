@@ -252,9 +252,10 @@ namespace ai
     };
 
     // The tank's reach toward a hostile under a sweeping hold's leash: Free within the edge (the unit comes to the spot);
-    // Free for one on a party member or a friendly NPC of the event within the crew bound (the crew-guard hold's own reach,
-    // CrewGuardUnit); else Hold: no walk, and the caller ends a chase of THIS target under way. A fleeing unit is NOT freed
-    // here (unlike StandPullTankReach): a runner down the ramp is the wave's, the party kills it when it comes back.
+    // Free for one on a party member, the tank itself included, or a friendly NPC of the event within the crew bound (the
+    // crew-guard hold's own reach, CrewGuardUnit); else Hold: no walk, and the caller ends a chase of THIS target under way.
+    // A fleeing unit is NOT freed here (unlike StandPullTankReach): a runner down the ramp is the wave's, the party kills it
+    // when it comes back.
     inline StandPullReach HoldTankReach(HoldTankLeash const& l, float tx, float ty, float tz, bool victimIsPartyOrFriendlyNpc)
     {
         if (!l.on)

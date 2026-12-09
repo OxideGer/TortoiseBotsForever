@@ -58,8 +58,8 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
 // fu-holdleash: the tank's reach toward `target` under a sweeping hold's fight leash (DungeonRun::HoldTankLeashFor, ai::HoldTankReach).
 // zf-stairs-2010: the tank's chase followed a Sandfury down the ramp to the stairs' base, 50 yd off the hold spot, in between the run's
 // 4 s move orders (HoldLeashTick); zf-full2-1733: 29.7 yd off on wave 2, then the wipe. The tank stands and fights what comes to the
-// spot; a unit on another member (or a friendly NPC of the event) is freed out to the crew bound. True when held, and then a chase of
-// THIS target under way ends (taunt, ranged shot and target switch still run; nothing else is stopped).
+// spot; a unit on a crew member, the tank included (or a friendly NPC of the event) is freed out to the crew bound. True when
+// held, and then a chase of THIS target under way ends (taunt, ranged shot and target switch still run; nothing else is stopped).
 bool HoldTankHeld(Player* bot, Unit* target)
 {
     if (!PlayerbotAI::IsTank(bot, true))
@@ -69,7 +69,9 @@ bool HoldTankHeld(Player* bot, Unit* target)
         return false;
     Unit* const victim = target->GetVictim();
     Player* const victimOwner = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
-    bool const victimIsPartyOrFriendlyNpc = (victimOwner && victimOwner != bot && bot->IsInSameRaidWith(victimOwner)) ||
+    // A unit on the tank itself is on the crew side: after its taunt the victim is the tank, and that must not turn the reach
+    // to Hold on the very unit the crew is killing.
+    bool const victimIsPartyOrFriendlyNpc = (victimOwner && (victimOwner == bot || bot->IsInSameRaidWith(victimOwner))) ||
         (victim && !victimOwner && sServerFacade.IsFriendlyTo(bot, victim));
     if (ai::HoldTankReach(leash, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ(),
             victimIsPartyOrFriendlyNpc) == ai::StandPullReach::Free)
