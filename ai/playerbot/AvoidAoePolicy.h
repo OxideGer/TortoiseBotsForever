@@ -18,7 +18,9 @@
 // the rules stay testable in tools/test_avoid_aoe_policy.cpp.
 // No core includes.
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -393,7 +395,27 @@ namespace ai
         return nullptr;
     }
 
-    // The ring the bots keep out of: the core tests a mine's line-of-sight
+    // Whether the map lists any proximity mine at all: the chase hold's tank
+    // early return must not skip a map on which a mine can hold a tank's
+    // target (#1116).
+    inline bool ProximityMineMapListed(std::uint32_t mapId)
+    {
+        for (ProximityMine const& mine : kProximityMines)
+            if (mine.mapId == mapId)
+                return true;
+        return false;
+    }
+
+    // The ring a caller that knows no combat reaches keeps out of (#1116's
+    // keep-out row and its path guard): the trigger range plus the margin,
+    // never past the sensors' own reach.
+    inline float ProximityMineRingYd(ProximityMine const& mine)
+    {
+        float const ring = mine.triggerYd + kProximityMineMarginYd;
+        return ring < kMaxAoeAvoidRadiusYd ? ring : kMaxAoeAvoidRadiusYd;
+    }
+
+    // The reach-aware ring (#1133): the core tests a mine's line-of-sight
     // events with IsWithinDistInMap(unit, triggerYd), which adds the mine's and
     // the bot's combat reaches to the range, so the ring carries both plus the
     // margin. Centre to centre in 3D, the same measure as InsideAoeHazard.
@@ -545,6 +567,48 @@ namespace ai
         return false;
     }
 
+    // #1116: the path a pathfinding walk actually takes, not only the straight
+    // line from A to B (the navmesh bends a walk around geometry). Consecutive
+    // points under 0.1 yd apart collapse first: a stitched path repeats its
+    // start, and a repeated start would be a zero-length first leg ending
+    // inside the ring, refusing the way out. Every leg that ends at or before
+    // the first point outside the ring is that way out and is allowed; a leg
+    // after it counts as entering when it starts or ends inside the ring or
+    // crosses it, so re-entering is refused. Fewer than two points: no walk.
+    inline bool PathEntersAoeHazard(const AoeHazardCircle& hazard, std::vector<std::array<float, 3>> const& pts)
+    {
+        std::vector<std::array<float, 3>> clean;
+        clean.reserve(pts.size());
+        for (std::array<float, 3> const& p : pts)
+        {
+            if (!clean.empty())
+            {
+                std::array<float, 3> const& prev = clean.back();
+                float const dx = p[0] - prev[0], dy = p[1] - prev[1], dz = p[2] - prev[2];
+                if (dx * dx + dy * dy + dz * dz < 0.01f)
+                    continue;
+            }
+            clean.push_back(p);
+        }
+        if (clean.size() < 2)
+            return false;
+        std::size_t firstOutside = 0;
+        while (firstOutside < clean.size() &&
+            InsideAoeHazard(hazard, clean[firstOutside][0], clean[firstOutside][1], clean[firstOutside][2]))
+            ++firstOutside;
+        if (firstOutside == clean.size())
+            return true; // the walk never leaves the ring
+        for (std::size_t i = firstOutside + 1; i < clean.size(); ++i)
+        {
+            if (InsideAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2]) ||
+                InsideAoeHazard(hazard, clean[i][0], clean[i][1], clean[i][2]) ||
+                WalkEntersAoeHazard(hazard, clean[i - 1][0], clean[i - 1][1], clean[i - 1][2],
+                    clean[i][0], clean[i][1], clean[i][2]))
+                return true;
+        }
+        return false;
+    }
+
     // Whether a route walks into a circle it does not start in: a leg that ends
     // inside it, or that starts outside and passes within the radius. A leg
     // that starts inside is no entry (the route is already in it and may leave,
@@ -592,6 +656,13 @@ namespace ai
     {
         float const exitYd = MineEscapeRouteExitYd(ring, route);
         return exitYd >= 0.0f && exitYd <= ring.radius + 0.5f;
+    }
+
+    // The mine's ring as a damaging circle for a caller that knows no reaches
+    // (#1116's keep-out row and its path guard).
+    inline AoeHazardCircle ProximityMineCircle(ProximityMine const& mine, float mx, float my, float mz)
+    {
+        return AoeHazardCircle{ mx, my, mz, ProximityMineRingYd(mine) };
     }
 
     // The mine's ring as a damaging circle (centre to centre in 3D, InsideAoeHazard's
