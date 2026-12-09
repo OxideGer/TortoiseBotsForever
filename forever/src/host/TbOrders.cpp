@@ -564,14 +564,22 @@ bool MobsOnPartyMember(Player* bot, PlayerbotAI* ai)
 
 // #846: the run record that holds this bot: the run's leader itself or one of its bound members. A dance over the table (a
 // handful of records), read when a run hold is placed and when a fight lifts one.
+// #1130: a live run's record wins over an ended one the bot is still listed in
 run::RunRec* RunOf(Player* bot)
 {
     if (!bot)
         return nullptr;
+    run::RunRec* fallback = nullptr;
     for (run::RunRec* rec : run::All())
-        if (rec && (rec->leader == bot->GetGUID() || rec->bound.count(bot->GetGUID()) != 0))
+    {
+        if (!rec || (rec->leader != bot->GetGUID() && rec->bound.count(bot->GetGUID()) == 0))
+            continue;
+        if (!run::Ended(*rec))
             return rec;
-    return nullptr;
+        if (!fallback)
+            fallback = rec;
+    }
+    return fallback;
 }
 
 // #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine

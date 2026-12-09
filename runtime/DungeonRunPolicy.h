@@ -34754,6 +34754,14 @@ inline std::vector<Run::EventNote> TakeRunEvents(Run& r)
     return out;
 }
 
+// #1130: an order the run sends outside the sight pull's Go phase that equals its old move is an ordinary move now: its refusal
+// must reach the normal rules, so the late-refusal match is dropped.
+inline void ForgetLosMoveOnOrdinarySend(Run& r, const std::string& order)
+{
+    if (!order.empty() && order == r.losMoveOrder && r.losPhase != LosPullPhase::Go)
+        r.losMoveOrder.clear();
+}
+
 inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, const RestLines& lines = RestLines())
 {
     // The reason a `bring` order goes out belongs to that order only (the revive bring's; the glue names it): every tick
@@ -34878,7 +34886,11 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     // the event's own guard and follow, until it ends (EscortWaitTick). The plan has no step left to run. A paused
     // wait is a pause like any other and sends nothing (TickBody's own state gate below).
     if (r.escortWait && r.state == State::Running)
-        return EscortWaitTick(r, f, dt);
+    {
+        std::string const escortOrder = EscortWaitTick(r, f, dt);
+        ForgetLosMoveOnOrdinarySend(r, escortOrder);
+        return escortOrder;
+    }
     if (StopAtUntil(r))
         return std::string(); // a jump set r.step straight at the stop (AbandonDeferRetry): no order this tick
     std::string order;
@@ -34949,6 +34961,7 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
             r.joinerReported = true;
         }
     }
+    ForgetLosMoveOnOrdinarySend(r, order); // #1130: an ordinary order equal to the sight pull's old move is not its late refusal
     return order;
 }
 
