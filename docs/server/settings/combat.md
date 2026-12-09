@@ -291,6 +291,8 @@ Lets a tank open a commanded pull with a ranged weapon or spell.
 
 During a commanded pull (`.tb order ... pull`), the tank decides once, when the order arrives: with this on and the target in line of sight and inside the weapon's or pull spell's range, the tank shoots if the target is farther than `RangedPullMeleeApproach` or has no walking path. An order for a body pull always walks in, and a pullback always opens from range.
 
+A thrown weapon counts when the bot has the Thrown skill and the Throw spell; a bow, gun or crossbow also needs ammo.
+
 The bot needs the `pull` combat strategy, which a tank role gives it. With this off, only a pullback or an order that explicitly asks for a ranged opening shoots.
 
 </details>

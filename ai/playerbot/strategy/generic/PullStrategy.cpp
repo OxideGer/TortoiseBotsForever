@@ -114,6 +114,10 @@ std::string ShootSpellOf(ItemTemplate const* proto)
     }
     return "shoot";
 }
+
+// The classic Thrown skill line (ForeverCore's SkillType enum has no
+// SKILL_THROWN).
+constexpr uint32 kSkillThrown = 176;
 } // namespace
 
 PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
@@ -133,7 +137,7 @@ PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
             case ITEM_SUBCLASS_WEAPON_BOW: trained = ai->HasSkill(SKILL_BOWS); break;
             case ITEM_SUBCLASS_WEAPON_GUN: trained = ai->HasSkill(SKILL_GUNS); break;
             case ITEM_SUBCLASS_WEAPON_CROSSBOW: trained = ai->HasSkill(SKILL_CROSSBOWS); break;
-            case ITEM_SUBCLASS_WEAPON_THROWN: trained = false; break;
+            case ITEM_SUBCLASS_WEAPON_THROWN: trained = ai->HasSkill(static_cast<SkillType>(kSkillThrown)); break;
             case ITEM_SUBCLASS_WEAPON_WAND: trained = ai->HasSkill(SKILL_WANDS); break;
             default: break;
         }

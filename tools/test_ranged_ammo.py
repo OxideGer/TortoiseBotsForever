@@ -89,6 +89,15 @@ class RangedAmmo(unittest.TestCase):
         kit = (HOST / "TbFieldKit.cpp").read_text()
         self.assertIn("p11::EnsureHunterStarterAmmo(bot);", body(kit, "Summary Stock(Player* bot)\n{"))
 
+    def test_thrown_weapon_counts_as_trained_with_the_skill(self):
+        source = (ROOT / "ai/playerbot/strategy/generic/PullStrategy.cpp").read_text()
+        blocker = body(source, "PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const\n{")
+        self.assertIn("kSkillThrown = 176", source)
+        self.assertIn(
+            "case ITEM_SUBCLASS_WEAPON_THROWN: trained = ai->HasSkill(static_cast<SkillType>(kSkillThrown));",
+            blocker)
+        self.assertNotIn("ITEM_SUBCLASS_WEAPON_THROWN: trained = false", source)
+
 
 if __name__ == "__main__":
     unittest.main()
