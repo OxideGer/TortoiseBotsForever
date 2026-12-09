@@ -91,5 +91,18 @@ inline bool RunRestStocksRations(bool autoFoodOn, bool inRun, bool needMana, boo
     return autoFoodOn && inRun && (needMana || needHealth);
 }
 
+// Which ladder lines that rest stocks: only what the member is short of, so a full-health mage with one free bag slot gets
+// its water instead of food.
+struct RunRestRations
+{
+    bool food;
+    bool drink;
+};
+
+inline RunRestRations RunRestWants(bool needMana, bool needHealth)
+{
+    return RunRestRations{ needHealth, needMana };
+}
+
 } // namespace autofood
 } // namespace TortoiseBots

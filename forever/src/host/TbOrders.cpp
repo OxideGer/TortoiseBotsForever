@@ -1454,8 +1454,15 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
             return "fail:rest-dead";
         // maro-restcap-1209: a run member is stocked from the vendor ration ladder (food, and water for mana users) when it runs low,
         // so the run's rest drinks instead of regenerating (TortoiseBots.AutoFood; the pool, free and hire paths are unchanged).
-        if (autofood::RunRestStocksRations(autofood::Enabled(), RunOf(bot) != nullptr, needMana, needHealth))
-            autofood::StockRations(bot, true, "dungeon-run rest");
+        // Only while the run is live: an ended record stays in the table for `status` and `events`, and a manual rest after it is
+        // no run rest.
+        run::RunRec* const restRec = RunOf(bot);
+        bool const inActiveRun = restRec && !run::Ended(*restRec);
+        if (autofood::RunRestStocksRations(autofood::Enabled(), inActiveRun, needMana, needHealth))
+        {
+            autofood::RunRestRations const rations = autofood::RunRestWants(needMana, needHealth);
+            autofood::StockRations(bot, true, "dungeon-run rest", rations.food, rations.drink, false);
+        }
         ai::Value<bool>* restToFull = ai->GetAiObjectContext()->GetValue<bool>("rest to full");
         if (restToFull)
             restToFull->Set(true);
