@@ -788,6 +788,13 @@ bool PullEndAction::Execute(Event& event)
             // tick (mod-playerbots' pull end clears just the current target).
             // The held party releases either way: the fight is now, not after
             // a join window.
+            //
+            // The explicit order survives the wipe above and TankTargetValue
+            // reads it first, which would put the tank straight back on the
+            // dummy. Drop it only while it still names this pull: a newer
+            // order already replaced it.
+            if (pullTarget && AI_VALUE(ObjectGuid, "explicit attack target") == pullTarget->GetGUID())
+                context->GetValue<ObjectGuid>("explicit attack target")->Reset();
             const bool fighting = !bot->getAttackers().empty();
             if (fighting)
             {

@@ -78,6 +78,14 @@ class TrainingDummyWiringTest(unittest.TestCase):
                            execute.index("strategy->RequestPull(target)")]
         self.assertGreaterEqual(refusals.count('GetValue<ObjectGuid>("explicit attack target")->Set('), 2)
 
+    def test_pull_end_failure_drops_the_ordered_dummy(self):
+        execute = body(PULL, "bool PullEndAction::Execute(", "PositionMap& posMap")
+        handover = execute[execute.index("if (landed)"):execute.index("ReleaseHeldPartyNow")]
+        failed = handover[handover.index("else"):]
+        self.assertIn('"explicit attack target"', failed)
+        self.assertIn("pullTarget->GetGUID()", failed)
+        self.assertLess(failed.index('"explicit attack target"'), failed.index("const bool fighting"))
+
     def test_policy_lists_forever_entries(self):
         listed = body(POLICY, "kTrainingDummyEntries[] = {", "};")
         for entry in ("176443", "177469", "5652"):
