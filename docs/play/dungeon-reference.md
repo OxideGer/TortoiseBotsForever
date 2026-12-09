@@ -17,7 +17,8 @@ Companion bots follow you through a dungeon; they do not explore or clear it on 
 - Every route is a plan in the world database; the table below lists the plans the Forever install ships.
 - Creature entries are Forever world-database entries, not Turtle WoW entries.
 - Boss order is the order of the plan's boss steps. An optional or event boss the plan does not mark as a step is not listed.
-- The plan rows' own `comment` column records their state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The plan rows' own `comment` column records their export state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The run status column also carries the proof state. `Proven` means a full self-driven run finished every step and killed every listed boss the run does not waive (a waived boss is named in the row), at the level and date shown; such a plan can still carry a `draft` comment until it is exported again.
 - At load the module refuses a plan this world cannot run — a map, creature, object or item the world database does not have, or a unit row standing away from its creature's spawn — with one server-log line (`ai_dungeon_plan: plan '<name>' refused: ...`). The rest of the plans load normally.
 
 For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon & Raid Tactics Guide](dungeons-and-raids.md).
@@ -51,7 +52,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Dire Maul (West) | 429 | `dire_maul_west` | Tendris Warpwood (11489), Illyanna Ravenoak (11488), Magister Kalendris (11487), Immol'thar (11496), Prince Tortheldrin (11486) | Draft (not live-checked) |
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |
 | Scarlet Monastery (Cathedral) | 189 | `scarlet_cathedral` | High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold; the nave's packs that leg 0's route passes are pulled on the way in, one pack at a time | Draft (not live-checked) |
-| Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Draft (not live-checked) |
+| Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Proven: full run, level 48, 2026-12-09 (Gahz'rilla waived) |
 
 A plan also carries its own walk points, pull groups, doors, loot, object use and waits. The [dungeon run leader](dungeon-run-leader.md) explains which steps the run can perform.
 
