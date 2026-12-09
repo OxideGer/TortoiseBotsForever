@@ -92,6 +92,14 @@ bool WalkState(Player* bot, DeliveryWalkState& out);
 // walk itself changes no field, and a many-minute walk must still read live.
 bool TakeWalkRowWrite(uint32_t botGuidLow, uint32_t nowMs);
 
+// Per-bot order-pass watchdog, called for every alive bot before the order
+// tick: a delivery walk that outlived its whole-walk bound while the order
+// tick was gated out (the bot was moving) is ended here, the row is marked
+// to mail the stock from where the bot stands and the trip is dropped so the
+// bot stops. Returns true when it ended the walk. Never called for a dead or
+// combat bot (a fight is progress, not a stall).
+bool TickDeliveryWatch(Player* bot);
+
 // The leg ended (order stopped, delivered, cancelled, or another leg owns the
 // bot): drop the travel target and the per-bot trip state.
 void ClearTrip(Player* bot);

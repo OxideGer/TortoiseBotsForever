@@ -142,6 +142,44 @@ int main()
     CHECK(!OrderNeedsRecovery(false, 100.0f));
     CHECK(OrderNeedsRecovery(true, 100.0f));
 
+    // A recovering bot rests in place unless staying is itself the risk: the
+    // plan's zone is elsewhere, this ground killed it, or the sickness has to
+    // be waited out away from the corpse.
+    CHECK(!OrderRecoveryMayTravel(false, false, false));
+    CHECK(OrderRecoveryMayTravel(false, true, false));
+    CHECK(OrderRecoveryMayTravel(false, false, true));
+    CHECK(OrderRecoveryMayTravel(true, false, false));
+    CHECK(OrderRecoveryMayTravel(true, true, true));
+
+    // A drop or skin spot's first empty dwells are waited out: prey may be
+    // respawning or standing outside the scan. Once the zone has been worked
+    // for the dwell bound, the three-empty rule applies as for node spots.
+    CHECK(kDropSkinZoneDwellSeconds == 5 * 60);
+    CHECK(!SearchFailsMoveZoneGated(1, false, false, 0));
+    CHECK(!SearchFailsMoveZoneGated(2, false, false, 0));
+    CHECK(SearchFailsMoveZoneGated(3, false, false, 0));
+    CHECK(!SearchFailsMoveZoneGated(3, false, true, 0));
+    CHECK(!SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds - 1));
+    CHECK(SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds));
+    CHECK(SearchFailsMoveZoneGated(3, false, true, kDropSkinZoneDwellSeconds * 3));
+    // A zone that already paid keeps the bot whatever the dwell.
+    CHECK(!SearchFailsMoveZoneGated(9, true, true, kDropSkinZoneDwellSeconds * 3));
+
+    // A travel leg that stands still with its target still armed is stalled;
+    // small shuffles are not progress, and an unarmed trip never stalls.
+    CHECK(!FarmTravelStalled(false, 1000, 1000 + kFarmTravelStallMs));
+    CHECK(!FarmTravelStalled(true, 0, 1000 + kFarmTravelStallMs));
+    CHECK(!FarmTravelStalled(true, 1000, 1000 + kFarmTravelStallMs - 1));
+    CHECK(FarmTravelStalled(true, 1000, 1000 + kFarmTravelStallMs));
+    CHECK(kFarmTravelStallMoveYd == 5.0f);
+    CHECK(kFarmTravelStallMs == 2 * 60 * 1000);
+    CHECK(kFarmTravelStallsBeforeZoneMove == 3);
+    CHECK(!FarmTravelStallMovesZone(0));
+    CHECK(!FarmTravelStallMovesZone(1));
+    CHECK(!FarmTravelStallMovesZone(2));
+    CHECK(FarmTravelStallMovesZone(3));
+    CHECK(FarmTravelStallMovesZone(4));
+
     // Arrived auction visits without an auctioneer in reach move the leg
     // down at the configured limit: the search layer keeps offering the
     // next city, so the count lives on the leg, not the pick streak.

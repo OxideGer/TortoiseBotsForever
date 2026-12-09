@@ -69,9 +69,13 @@ class OrderDeathRestWiring(unittest.TestCase):
         self.assertLess(gate, body.index("tbhost::guild_order_farm::StepTravel("))
         # The walk runs in the planned zone too: standing on the corpse camp
         # let the same mobs kill the bot after every revive.
-        self.assertIn("if (row && row->farmZoneId)", body)
-        self.assertNotIn("BotFarmZoneId(bot) != row->farmZoneId", body)
-        self.assertLess(body.index("if (row && row->farmZoneId)"),
+        # The walk runs only when staying is the risk: the plan zone is
+        # elsewhere, the AI remembers this ground killing the bot, or the
+        # sickness must be waited out. A hurt bot in its own zone rests.
+        self.assertIn("OrderRecoveryMayTravel(resurrectionSickness, leavingFarmZone, escapingDeathSpot)", body)
+        self.assertIn("BotFarmZoneId(bot) != row->farmZoneId", body)
+        self.assertIn("ai->IsDeathSpotAvoided(bot->GetMapId(),", body)
+        self.assertLess(body.index("if (row && row->farmZoneId &&"),
                         body.index("tbhost::guild_order_farm::StepTravel("))
         self.assertIn('outReason = "recovering"', body)
         self.assertIn("tbhost::guild_order_farm::ClearTrip(bot);", body)

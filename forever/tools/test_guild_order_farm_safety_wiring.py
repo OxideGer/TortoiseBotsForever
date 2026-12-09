@@ -104,7 +104,8 @@ class FarmSpotWiring(unittest.TestCase):
         # finally reached.
         self.assertIn("ClearFarmRoadDeaths(botGuidLow, zoneId)", FARM)
         self.assertIn("bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)", ORDERS)
-        self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute)", FARM)
+        self.assertIn("OrderTravelWantsFlight(routeSafe, startsAboveLevel, approachReroute || zoneDeathFlight || stallFlight)",
+            FARM)
         self.assertIn("ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight)", FARM)
         self.assertIn("[W9] reroute-flight", FARM)
         # The row carries the reason while the order works; the arrival clears
@@ -155,8 +156,13 @@ class FarmSpotWiring(unittest.TestCase):
         level = FARM[FARM.index("if (!sTravelMgr.TryGetValidatedAreaLevel(zoneId, level) || level <= 0)"):]
         self.assertLess(level.index("TryGetValidatedAreaLevel(zoneId, level)"),
                         level.index("TryGetValidatedAreaLevel(uint32_t(point.GetAreaFlag()), level)"))
-        self.assertIn("int32_t const groundLevel = int32_t(accum.groundLevel > 0 ? accum.groundLevel : accum.level);", FARM)
-        self.assertIn("zone.safe = FarmZoneSafe(groundLevel, botLevel);", FARM)
+        # An unknown zone level is unsafe ground, not the source creature's
+        # level: the item's level says nothing about the walk in (Hyjal 616).
+        self.assertIn("FarmGroundVerdict const ground = FarmGroundSafety(int32_t(accum.groundLevel), botLevel);", FARM)
+        self.assertIn("zone.zoneLevel = ground.level;", FARM)
+        self.assertIn("zone.safe = ground.safe;", FARM)
+        self.assertIn("inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)",
+            (ROOT / "runtime/GuildOrderSourcesPolicy.h").read_text())
         self.assertIn("for (FarmZone const& zone : plan.zones)\n        if (zone.safe)", FARM)
         self.assertIn("plan.zones.resize(kept);", FARM)
 
@@ -252,7 +258,7 @@ class FarmSpotWiring(unittest.TestCase):
         setzone = ORDERS[ORDERS.index("void FarmStoreSetZone("):]
         setzone = setzone[:setzone.index("\n}\n")]
         self.assertIn("bool const zoneChanged = record.farmZoneId != zoneId;", setzone)
-        self.assertIn("if (zoneChanged)\n        record.farmZoneGathered = false;", setzone)
+        self.assertIn("if (zoneChanged)\n    {\n        record.deathsInZone = 0;\n        record.farmZoneGathered = false;\n    }", setzone)
         self.assertIn("void FarmStoreNoteZoneGathered(uint32_t botGuidLow, uint32_t zoneId)", ORDERS)
         self.assertIn("NoteFarmZoneGathered(botGuidLow, zoneId);", FARM)
         self.assertIn("bool const farmGained = farmOrder && inBagsAfter > inBagsBefore;", ORDERS)

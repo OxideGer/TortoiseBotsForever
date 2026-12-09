@@ -335,6 +335,25 @@ inline bool FarmZoneSafe(int32_t zoneLevel, uint32_t botLevel)
     return zoneLevel > 0 && uint32_t(zoneLevel) <= botLevel;
 }
 
+// The ground a farm zone is graded on: the zone's own level, never the source
+// creature's. A source-level fallback graded Mount Hyjal (616, no validated
+// zone level row) by its level-57 prey and sent level-60 bots into a level-70
+// zone whose 4.x graveyards do not release: Prayercrest died fourteen times
+// for one Runecloth. An unknown zone level is unsafe ground, not a guess.
+struct FarmGroundVerdict
+{
+    int32_t level = 0; // the zone level, 0 when unknown
+    bool safe = false;
+};
+
+inline FarmGroundVerdict FarmGroundSafety(int32_t zoneGroundLevel, uint32_t botLevel)
+{
+    FarmGroundVerdict out;
+    out.level = zoneGroundLevel > 0 ? zoneGroundLevel : 0;
+    out.safe = FarmZoneSafe(out.level, botLevel);
+    return out;
+}
+
 // A gather node with hostile creatures this close is guarded: a solo bot that
 // walks in pulls them all while it stands still for the cast.
 inline constexpr float kNodeGuardRadiusYd = 15.0f;

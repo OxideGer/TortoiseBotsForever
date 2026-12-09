@@ -1503,29 +1503,37 @@ private:
 
         // Back from the spirit healer (or hurt to half or less: the core's
         // corpse reclaim revives at exactly 50%) the bot rests and starts no
-        // fight (the AI's own gate), but it does not wait out the sickness
-        // where it died: the travel leg walks it to another plan zone, or to
-        // another spot of this zone (the picker refuses the death grounds), so
-        // the camp that killed it cannot kill it again on the next tick. The
-        // plan is read before the local gather, so an unsafe or absent plan
-        // still falls back to resting in place.
-        if (bot->IsAlive() && !bot->IsInCombat() &&
-            OrderNeedsRecovery(bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS),
-                bot->GetHealthPct()))
+        // fight (the AI's own gate). Travelling while it recovers is only
+        // right when staying is itself the risk: the plan's zone is somewhere
+        // else, the AI remembers this ground killing it, or the sickness has to
+        // be waited out away from the corpse. A hurt bot already in its farm
+        // zone rests in place: walking it back into the camp that just killed
+        // it was the death loop.
+        if (bot->IsAlive() && !bot->IsInCombat())
         {
-            std::optional<OrderRecord> const row = FindOrder(botGuidLow);
-            if (row && row->farmZoneId)
+            bool const resurrectionSickness = bot->HasAura(SPELL_ID_PASSIVE_RESURRECTION_SICKNESS);
+            if (OrderNeedsRecovery(resurrectionSickness, bot->GetHealthPct()))
             {
-                std::string travelReason;
-                if (tbhost::guild_order_farm::StepTravel(bot, botGuidLow, itemId, travelReason))
+                std::optional<OrderRecord> const row = FindOrder(botGuidLow);
+                PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+                bool const escapingDeathSpot = ai && ai->IsDeathSpotAvoided(bot->GetMapId(),
+                    bot->GetPositionX(), bot->GetPositionY(), uint32_t(GameTime::GetGameTimeMS()));
+                bool const leavingFarmZone = row && row->farmZoneId &&
+                    tbhost::guild_order_farm::BotFarmZoneId(bot) != row->farmZoneId;
+                if (row && row->farmZoneId &&
+                    OrderRecoveryMayTravel(resurrectionSickness, leavingFarmZone, escapingDeathSpot))
                 {
-                    outReason = "recovering";
-                    return false;
+                    std::string travelReason;
+                    if (tbhost::guild_order_farm::StepTravel(bot, botGuidLow, itemId, travelReason))
+                    {
+                        outReason = "recovering";
+                        return false;
+                    }
                 }
+                tbhost::guild_order_farm::ClearTrip(bot);
+                outReason = "recovering";
+                return false;
             }
-            tbhost::guild_order_farm::ClearTrip(bot);
-            outReason = "recovering";
-            return false;
         }
 
         // Junk fishing pools carry herbs too (Peacebloom): fish only when no
@@ -6554,11 +6562,15 @@ void FarmStoreSetZone(uint32_t botGuidLow, uint32_t zoneId, uint8_t chance, uint
     record.zoneIndex = zoneIndex;
     record.farmItemId = farmItemId;
     record.searchFailsInZone = 0;
-    // The clocks belong to the zone that just ended: a fresh zone starts
-    // with its own death and no-progress budgets.
-    record.deathsInZone = 0;
+    // The clocks belong to the zone that just ended, but only when it really
+    // ended: a route or spot change inside the same zone must not wipe the
+    // death count that caused it (the deliberately re-armed death move clears
+    // it explicitly). The worked clock restarts either way.
     if (zoneChanged)
+    {
+        record.deathsInZone = 0;
         record.farmZoneGathered = false;
+    }
     record.workedSinceNewItemSec = 0;
     PersistFarmRowLocked(s, record);
 }
@@ -6573,10 +6585,21 @@ void FarmStoreNoteZoneGathered(uint32_t botGuidLow, uint32_t zoneId)
     if (it == s.orders.end())
         return;
     OrderRecord& record = it->second;
-    if (record.state != OrderState::Working || record.farmZoneId != zoneId || record.farmZoneGathered)
+    if (record.state != OrderState::Working || record.farmZoneId != zoneId)
         return;
+    // Every gain restarts the zone's clocks and empty-search budgets, not
+    // only the first: the travel leg can see a bag rise the step's own
+    // before/after read missed (a loot between ticks), and without this the
+    // worked hour kept counting against progress the zone had just made.
+    bool const changed = !record.farmZoneGathered || record.workedSinceNewItemSec ||
+        record.workedNoGainSec || record.searchFailsInZone || record.searchZoneMoves;
     record.farmZoneGathered = true;
-    PersistFarmRowLocked(s, record);
+    record.workedSinceNewItemSec = 0;
+    record.workedNoGainSec = 0;
+    record.searchFailsInZone = 0;
+    record.searchZoneMoves = 0;
+    if (changed)
+        PersistFarmRowLocked(s, record);
 }
 
 void TouchOrderRow(uint32_t botGuidLow)
@@ -6594,7 +6617,7 @@ void TouchOrderRow(uint32_t botGuidLow)
     PersistFarmRowLocked(s, record);
 }
 
-void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
+void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec)
 {
     if (!botGuidLow || !zoneId)
         return;
@@ -6608,7 +6631,7 @@ void FarmStoreNoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
         return;
     bool const gathered = FarmZoneHasProgress(record.farmZoneGathered);
     ++record.searchFailsInZone;
-    if (SearchFailsMoveZone(record.searchFailsInZone, gathered))
+    if (SearchFailsMoveZoneGated(record.searchFailsInZone, gathered, dropOrSkin, zoneDwellSec))
     {
         // The zone id is cleared for the next pick; the leg remembers which
         // zone it left so the [W9] zone-move line can name it and the row can
@@ -6695,10 +6718,10 @@ void FarmStoreNoteDeath(uint32_t botGuidLow)
     float const y = bot->GetPositionY();
     if (delivering)
     {
-        // The delivery leg's deaths are all road deaths: three since the walk
-        // last changed force a flight, the next three hand the stock over from
-        // where the bot stands. The count lives apart from the farm row so a
-        // bags-full delivery does not inherit the farm zone's verdict.
+        // The delivery leg's deaths are all road deaths: the first since the
+        // walk last changed forces a flight, the next one hands the stock over
+        // from where the bot stands. The count lives apart from the farm row
+        // so a bags-full delivery does not inherit the farm zone's verdict.
         DeliveryDeathPlace& place = s.deliveryDeathPlaces[botGuidLow];
         // Every delivery death is off the planned farm zone, so it feeds one
         // approach verdict (the same rule as the farm road): a new spot does
@@ -6820,7 +6843,8 @@ bool FarmStoreClearRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
     return true;
 }
 
-DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y,
+    uint32_t* deaths)
 {
     if (!botGuidLow)
         return DeliveryDeathMove::None;
@@ -6833,6 +6857,8 @@ DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, fl
     DeliveryDeathMove const move = DeliveryDeathMoveFor(place.count, place.rerouted);
     if (move == DeliveryDeathMove::None)
         return move;
+    if (deaths)
+        *deaths = place.count;
     mapId = place.mapId;
     x = place.x;
     y = place.y;
@@ -6844,6 +6870,28 @@ DeliveryDeathMove DeliveryStoreTakeMove(uint32_t botGuidLow, uint32_t& mapId, fl
     else
         s.deliveryDeathPlaces.erase(it);
     return move;
+}
+
+bool DeliveryStoreNoteWalkOverdue(uint32_t botGuidLow)
+{
+    if (!botGuidLow)
+        return false;
+    StoreState& s = State();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    auto const it = s.orders.find(botGuidLow);
+    if (it == s.orders.end())
+        return false;
+    OrderRecord& record = it->second;
+    if (record.state != OrderState::Delivering)
+        return false;
+    // The walk owns the bot, so the order tick was gated out while it moved
+    // (TickBotMgr skips a moving non-working row) and StepTravel's own cap
+    // never ran. Mark the row for an instant hand-over and clear the tick
+    // throttle, or the next ungated tick waits its usual backoff first.
+    record.deliverNow = true;
+    s.tickThrottle.erase(botGuidLow);
+    PersistFarmRowLocked(s, record);
+    return true;
 }
 
 void ForgetDeliveryStoreWatch(uint32_t botGuidLow)
@@ -6891,9 +6939,9 @@ void NoteFarmZoneGathered(uint32_t botGuidLow, uint32_t zoneId)
     tbhost::guild_orders::FarmStoreNoteZoneGathered(botGuidLow, zoneId);
 }
 
-void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId)
+void NoteSearchFailed(uint32_t botGuidLow, uint32_t zoneId, bool dropOrSkin, uint32_t zoneDwellSec)
 {
-    tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId);
+    tbhost::guild_orders::FarmStoreNoteSearchFailed(botGuidLow, zoneId, dropOrSkin, zoneDwellSec);
 }
 
 void NoteSearchLanded(uint32_t botGuidLow)
@@ -6936,9 +6984,15 @@ bool ClearFarmRoadDeaths(uint32_t botGuidLow, uint32_t zoneId)
     return tbhost::guild_orders::FarmStoreClearRoadDeaths(botGuidLow, zoneId);
 }
 
-DeliveryDeathMove TakeDeliveryDeathMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y)
+DeliveryDeathMove TakeDeliveryDeathMove(uint32_t botGuidLow, uint32_t& mapId, float& x, float& y,
+    uint32_t* deaths)
 {
-    return tbhost::guild_orders::DeliveryStoreTakeMove(botGuidLow, mapId, x, y);
+    return tbhost::guild_orders::DeliveryStoreTakeMove(botGuidLow, mapId, x, y, deaths);
+}
+
+bool NoteDeliveryWalkOverdue(uint32_t botGuidLow)
+{
+    return tbhost::guild_orders::DeliveryStoreNoteWalkOverdue(botGuidLow);
 }
 
 void ForgetDeliveryDeathWatch(uint32_t botGuidLow)

@@ -56,6 +56,12 @@ static constexpr time_t AUTO_HAND_IN_PATH_CHECK = 60;         // seconds between
 static constexpr int32 AUTO_HAND_IN_EPISODE = 10 * MINUTE;    // no failed move for this long ends the episode
 static constexpr int32 AUTO_HAND_IN_PARK = 30 * MINUTE;       // the quest's hand-in travel park, set when it fires
 
+// The flight plan's node position is DBC data, not the NPC's spawn: a bot can
+// stand at the flight master and be tens of yards from the node position
+// (inside the tower, a different floor). Boarding is gated by the NPC
+// interaction check, so this only has to be wide enough to cover the mismatch.
+static constexpr float kFlightBoardNodeSlackYd = 40.0f;
+
 // No-displacement watchdog: a move that reports success while the bot stands
 // still (spline into geometry, collapsed shortcut) must fill the same failure
 // budget a refused move does. Same anchor + window as the "move to loot"
@@ -874,8 +880,14 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
         return false;
     }
 
-    // Board only inside interaction range with a usable flight master.
-    if (botLocation.distance(masterPos) > INTERACTION_DISTANCE)
+    // Board only with a usable flight master beside the bot. The plan's node
+    // position comes from the DBC and can sit well inside the tower or on a
+    // different height than the NPC the bot talks to, so the node distance is
+    // only a sanity gate: GetNPCIfCanInteractWith below still enforces the
+    // core's own interaction range, and Learn/Fly refuse an unreachable
+    // master. At 5 yd (INTERACTION_DISTANCE) a bot standing at the master in
+    // the tower never boarded at all (Doric: 80 minutes at one).
+    if (botLocation.distance(masterPos) > kFlightBoardNodeSlackYd)
         return false;
 
     std::list<ObjectGuid> npcs = AI_VALUE(std::list<ObjectGuid>, "nearest npcs");

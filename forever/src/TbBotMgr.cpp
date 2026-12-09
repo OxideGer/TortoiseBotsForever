@@ -19,6 +19,7 @@
 #include "host/TbHostCharterSign.h"
 #include "host/TbHostTransport.h"
 #include "host/TbHostGuildOrders.h"
+#include "host/TbHostGuildOrderDeliver.h"
 #include "host/TbHostGuildOrderDisenchant.h"
 #include "host/TbHostGuildOrderQueues.h"
 #include "host/TbHostGuildOrderEnchant.h"
@@ -2586,6 +2587,11 @@ void BotMgr::Update(uint32 diff)
             tbhost::social::Tick(me, bot.owned);
         if (me->IsAlive())
             tbhost::guild_orders::TickOrderWorkClock(me, sinceLastMs);
+        // Outside the moving/combat gate below: a delivery walk is movement, so
+        // the order tick that owns its cap never runs while the bot walks. The
+        // watch ends a walk that outlived the cap and hands the stock over.
+        if (me->IsAlive() && !me->IsInCombat())
+            tbhost::guild_order_deliver::TickDeliveryWatch(me);
         if (me->IsAlive() && !me->IsInCombat() && !me->GetCurrentSpell(CURRENT_GENERIC_SPELL) &&
             (!me->isMoving() || tbhost::guild_orders::IsOrderWorking(guid.GetCounter())))
             tbhost::guild_orders::TickBotOrder(me);
