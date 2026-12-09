@@ -247,6 +247,17 @@ int main()
         CHECK(!FightTetherOutside(t, At(FightTetherRole::Ranged, 90.0f)));
     }
 
+    // TestGuardedWalkRecheck: a walk under way is rechecked only while it is still the point move the leash or tether sent.
+    {
+        using Recheck = ai::GuardedWalkRecheck;
+        CHECK(PlanGuardedWalkRecheck(false, true, 0.0f, 9999) == Recheck::Forget);  // another move replaced the walk
+        CHECK(PlanGuardedWalkRecheck(true, false, 0.0f, 9999) == Recheck::Forget);  // the walk ended
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.6f, 9999) == Recheck::Forget);   // a re-pathed point is another walk
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.2f, 499) == Recheck::Wait);       // not the recheck interval yet
+        CHECK(PlanGuardedWalkRecheck(true, true, 0.2f, 500) == Recheck::Check);
+        CHECK(PlanGuardedWalkRecheck(true, true, kGuardedWalkDestYd, 500) == Recheck::Check); // the tolerance's edge is still the walk
+    }
+
     std::cout << "All fight tether tests passed.\n";
     return 0;
 }

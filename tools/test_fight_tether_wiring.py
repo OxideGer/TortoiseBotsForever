@@ -187,6 +187,27 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertLess(sup.index("++walked.noHeadway"), sup.index("if (hazardNear)"))
         self.assertLess(sup.index("if (hazardNear)"), sup.index("walked.holdOn = true;"))
 
+    def test_a_walk_under_way_is_rechecked_and_stopped_before_a_new_ring(self):
+        # #1116 f2 (follow-up of #1116): the send-time ring check is asked again while the walk runs, and a ring that appeared on
+        # it stops the walk. The table is per thread, keyed by the bot's guid, and bounded like the leash tables.
+        fn = body(ORDERS, "void RecheckGuardedPartyWalk(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("PlanGuardedWalkRecheck(", fn)
+        self.assertIn("mm.GetDestination(", fn)
+        self.assertIn("PartyWalkAllowed(ai, rec.x, rec.y, rec.z)", fn)
+        stop = fn.index("if (PartyWalkAllowed(ai, rec.x, rec.y, rec.z))")
+        self.assertIn("mm.Clear();", fn[stop:])
+        self.assertIn("mm.Clear(MOTION_SLOT_DEFAULT);", fn[stop:])
+        self.assertIn("mm.MoveIdle();", fn[stop:])
+        tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(tick.index("RecheckGuardedPartyWalk(bot, ai);"), tick.index("bool const leashWalked = SuperviseStandLeash(bot, ai);"))
+        leash = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(leash.index("MovePointCompat("), leash.index("RecordGuardedPartyWalk("))
+        tether = body(ORDERS, "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)")
+        self.assertLess(tether.index("MovePointCompat("), tether.index("RecordGuardedPartyWalk("))
+        self.assertIn("thread_local std::unordered_map<uint64, GuardedWalk>", ORDERS)
+        self.assertIn("TortoiseBots::guid::Key(bot->GetGUID())", ORDERS)
+        self.assertIn("if (walks.size() > 4096)", ORDERS)
+
     def test_policy_test_exists(self):
         self.assertTrue((ROOT / "tools/test_fight_tether_policy.cpp").exists())
 

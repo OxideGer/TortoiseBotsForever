@@ -36,6 +36,8 @@ namespace ai
     constexpr unsigned kFightTetherNoHeadwayWalks = 6;
     constexpr float kFightTetherHeadwayYd = 2.0f;             // a walk back that did not bring the member this much closer made no headway
     constexpr std::uint32_t kFightTetherWalkBackMs = 2000; // one walk back per member this often (the run's tick is 1 s)
+    constexpr float kGuardedWalkDestYd = 0.5f;            // the running point move is still the walk the leash or tether sent
+    constexpr std::uint32_t kGuardedWalkRecheckMs = 500;  // how often a walk under way is checked again
 
     enum class FightTetherRole : std::uint8_t { Melee, Ranged, Healer };
 
@@ -190,5 +192,17 @@ namespace ai
             return true;
         float const bound = FightTetherBoundYd(t, m);
         return FightTetherDist(ux, uy, uz, t.ax, t.ay, t.az) <= bound + std::max(0.0f, reachYd);
+    }
+
+    // The follow-up of the leash's and the tether's send-time walk check (#1116): a walk under way is checked again while it runs, so a
+    // mine an agent drops on the remaining route, or a re-path the core makes after a root or a speed change, does not walk the member
+    // into a ring. Forget: the walk ended or another move replaced it; Wait: not the recheck interval yet; Check: ask the walk gate now.
+    enum class GuardedWalkRecheck { Forget, Wait, Check };
+
+    inline GuardedWalkRecheck PlanGuardedWalkRecheck(bool pointMove, bool hasDest, float destOffYd, std::uint32_t sinceCheckMs)
+    {
+        if (!pointMove || !hasDest || destOffYd > kGuardedWalkDestYd)
+            return GuardedWalkRecheck::Forget;   // the walk ended or another move replaced it
+        return sinceCheckMs < kGuardedWalkRecheckMs ? GuardedWalkRecheck::Wait : GuardedWalkRecheck::Check;
     }
 }
