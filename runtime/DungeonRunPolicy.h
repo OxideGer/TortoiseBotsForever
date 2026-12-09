@@ -12083,6 +12083,17 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // positioning is dropped, never a pause: the tank is let go of the stand and the fight goes on.
     if (!r.standHoldSentWalk.empty() && order == r.standHoldSentWalk)
     {
+        // #1108: the host drops a queued walk before it ran (TbOrders.cpp Run: the hold changed between the queue and its turn), and the answer
+        // says so (`(fail:cancelled)`). That is not a refusal of the path: the walk is given back to the hold, which sends it again once its stall
+        // passes; it neither spends one of the six walks nor releases the hold.
+        if (r.standHoldStep == r.step && !r.standHoldReleased && answer.find("(fail:cancelled)") != std::string::npos)
+        {
+            r.standHoldSentWalk.clear();
+            if (r.standHoldWalkCount > 0)
+                --r.standHoldWalkCount;
+            r.note = "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again";
+            return;
+        }
         r.standHoldSentWalk.clear();
         if (r.standHoldStep != static_cast<std::size_t>(-1) && !r.standHoldReleased)
         {
@@ -15553,6 +15564,8 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!StandHoldPartyJoined(f))
         return;
     r.standHoldKeeps = true;
+    // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
+    // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
     if (away <= kHoldReturnYd)
         return;
     if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)

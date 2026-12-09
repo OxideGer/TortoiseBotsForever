@@ -868,6 +868,16 @@ bool LosPullMoveLive(Player* bot, Order const& o)
         DungeonRun::LosPullHoldIs(rec->run, rec->run.step, o.losSerial);
 }
 
+// Whether the run's stand-pull walk back may still run: the bot leads the run and its hold is the live one the order's token names
+// (StandHoldWalkLive). The walk the host runs later may find the hold released, cleared, on another step or superseded by a newer walk:
+// it runs nothing then, and the queue treats it as a benign drop (#1108: it must not cancel the tank's pending interrupt or an errand).
+bool StandHoldWalkLiveFor(Player* bot, Order const& o)
+{
+    run::RunRec* const holdRec = RunOf(bot);
+    return holdRec && holdRec->leader == bot->GetGUID() &&
+        DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken);
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
@@ -910,8 +920,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     {
         // #1016: the run's stand-pull tank walk back runs only while its hold is still the run's live one (released, cleared, a new step or a
         // newer walk of the hold since it was queued: dropped, so a delayed `come` never resets the tank after the run let go of the stand).
-        run::RunRec* const holdRec = RunOf(bot);
-        if (!holdRec || holdRec->leader != bot->GetGUID() || !DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken))
+        if (!StandHoldWalkLiveFor(bot, o))
             return "fail:cancelled";
     }
     if (o.verb == "come")
@@ -1798,18 +1807,22 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         // A sight-pull move that outlived its pull (the tank's come or a follower's follow) is a benign discard: it runs nothing, places no
         // hold, cancels no pending interrupt and no errand, and never expires into a failure the run would pause over.
         bool const staleSightMove = order.losSerial != 0 && !LosPullMoveLive(bot, order);
-        bool const expired = !staleSightMove && now - order.queuedAt > OrderMaxAgeMs;
+        // #1108: the same for a stand-pull walk back whose hold was released, cleared, moved on or superseded since it was queued: Run answers
+        // fail:cancelled without doing anything, so the drop must not cancel the tank's pending interrupt or an errand either.
+        bool const staleHoldWalk = !staleSightMove && order.verb == "come" && order.standHoldToken != 0 &&
+            !StandHoldWalkLiveFor(bot, order);
+        bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;
         // The pending interrupt this order drops (0 = none), by its own sequence: a newer interrupt that runs supersedes it, any other order
         // cancels it. Its ticket must end with that word; a sequence left `pending:interrupt` is called `lost` by the engine after 30 s, even
         // when it landed. An expired order runs nothing, so an expired interrupt replaces nothing and the pending attempt keeps its own poll.
-        uint32 const droppedInterrupt = staleSightMove ? 0
+        uint32 const droppedInterrupt = staleSightMove || staleHoldWalk ? 0
             : order.verb == "interrupt" ? (expired ? 0 : tactics::PendingInterruptSeq(bot))
                                         : tactics::CancelPendingInterrupt(bot);
-        if (!staleSightMove && order.verb != "gather" && order.verb != "craft")
+        if (!staleSightMove && !staleHoldWalk && order.verb != "gather" && order.verb != "craft")
             tbhost::prof::CancelOrderErrand(bot);
-        if (!staleSightMove && order.verb != "ride")
+        if (!staleSightMove && !staleHoldWalk && order.verb != "ride")
             tbhost::ride::CancelOrderErrand(bot);
-        std::string result = staleSightMove ? "ok" : expired ? "fail:expired" : Run(bot, ai, order);
+        std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" : Run(bot, ai, order);
         if (result == "ok" || result.compare(0, 7, "pending") == 0)
             NoteRanOrderPassive(rec->second, order);
         // TBF-B1 review finding 2: this order's own outcome is kept for the provider whatever the record's newest word is (a newer

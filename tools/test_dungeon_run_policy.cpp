@@ -45085,6 +45085,79 @@ static void TestStandPullTankWalkRefusedReleasesTheHold()
     CHECK(r.standHoldWalkCount == 1 && r.state == State::Running);
 }
 
+// #1108: the host drops a queued stand walk before it ran (the hold changed between the queue and its turn): TbOrders Run answers
+// `failed: the bot's engine could not carry the order out (fail:cancelled)`. That is not a refusal of the path: the walk is given back (it neither
+// spends one of the six nor releases the hold) and the hold sends it again once its stall passes.
+// Fail-before: the refusal branch set standHoldReleased and count 1.
+static void TestStandPullTankWalkDroppedIsGivenBack()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(!r.standHoldReleased && StandTankHoldKeeps(r) && r.standHoldWalkCount == 0);
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
+    CHECK(r.note == "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again");
+    // The hold walks the tank again once the stall passes: the same walk, and it is still the only one counted.
+    std::string again;
+    for (int i = 0; i < 8 && again.empty(); ++i)
+        again = Tick(r, fight);
+    CHECK(again == walk && r.standHoldWalkCount == 1);
+    // Every walk dropped once, then resent and run: the cap still ends at kStandHoldWalkMax (only walks that ran are counted).
+    Run cap = Start(&plan, 1);
+    CHECK(Tick(cap, calm) == "pullback 9");
+    std::uint32_t ran = 0;
+    bool dropped = false;
+    for (int i = 0; i < 80; ++i)
+    {
+        std::string const sent = Tick(cap, fight);
+        if (sent.compare(0, 5, "walk ") != 0)
+            continue;
+        if (!dropped)
+        {
+            OrderRefused(cap, sent, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+            CHECK(cap.standHoldWalkCount == ran && !cap.standHoldReleased);
+            dropped = true;
+        }
+        else
+        {
+            ++ran;
+            dropped = false;
+        }
+    }
+    CHECK(ran == kStandHoldWalkMax);
+    CHECK(cap.standHoldReleased && CountEvents(cap, "stand-pull-tank-hold-lifted") == 1);
+}
+
+// #1108: a tank that opens and stays within kHoldReturnYd (8 yd) of the stand is never walked: the hold "keeps" only a run hold a walk placed,
+// and within the return reach there is none to place, by design (the stand leash's own reach rules hold the party). Pin only: passes before and
+// after the comment on that line.
+static void TestStandPullTankWithinReturnYdIsNotWalked()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts near = EngagedStandFacts(calm, 5.0f);
+    near.standPullLeash = true;
+    for (int i = 0; i < 20; ++i)
+    {
+        std::string const order = Tick(r, near);
+        CHECK(order.compare(0, 5, "walk ") != 0);
+    }
+    CHECK(r.standHoldWalkCount == 0 && StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
+}
+
 // #1016 round 6 (adversarial review), MEDIUM: the host queues the walk and may run it later. The walk carries the hold's token
 // (StandHoldWalkToken): live while the hold is the run's, dropped once the hold is released, cleared or re-armed, or a newer walk of the hold
 // went out (one outstanding walk per hold). Fail-before: no token, a delayed walk reset the tank after the run let go of the stand.
@@ -66217,6 +66290,8 @@ int main()
     TestStandPullAwayRepullHonoursTheSightPause();
     TestStandPullTankWalkWaitsForTheJoinWindow();
     TestStandPullTankWalkRefusedReleasesTheHold();
+    TestStandPullTankWalkDroppedIsGivenBack();
+    TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();
     TestStandPullOnTheStandIsTheStandPoint();
