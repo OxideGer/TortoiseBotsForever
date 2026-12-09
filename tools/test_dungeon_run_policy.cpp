@@ -35681,6 +35681,136 @@ static void TestGuardChaseVetoEndsTheChase()
     }
 }
 
+// #1111 (follow-up to #1007): the in-combat pack veto ends a wait guard's chase too. The fight's flee branch withdrew
+// the order but kept Run::guardChaseGuid, so the WaitClear guard chase never read as over: no walk back, the wait held
+// to its timeout. The read-stopped case in combat is above; this is the pack case, on its own.
+static void TestGuardChaseInCombatPackVetoEndsTheChase()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    (void)walker;
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(45.0f);
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = true;                      // the fight's flee branch owns the chase
+    f.fleeReadGuid = 0x77;
+    std::string o;
+    for (int i = 0; i < 3 && o != "attack 119"; ++i)
+        o = Tick(r, f, 500);
+    CHECK(o == "attack 119" && r.guardChaseGuid == 0x77);
+    StandPackReach pack;                       // a live unpulled pack by the runner's way now
+    pack.guid = 904;
+    pack.entry = 12218;
+    pack.x = 52.0f;
+    pack.reachYd = 9.0f;
+    f.fleeReach = {pack};
+    std::string got;
+    for (int i = 0; i < 8 && got != "follow"; ++i)
+        got = Tick(r, f, 500);
+    CHECK(got == "follow");
+    CHECK(r.guardChaseGuid == 0 && r.guardChaseBack);   // BEFORE: the guid stayed, so the walk back was never owed
+    for (int i = 0; i < 6; ++i)
+        CHECK(Tick(r, f, 500) != "attack 119");          // fleeChaseGuid stays: this flight gets no second order
+}
+
+// A vetoed chase that stops frees the guard's flee-chase slot. The pack veto withdrew the order but kept
+// Run::fleeChaseGuid, and it also dropped Run::guardChaseGuid, so GuardChaseOver no longer clears it when the guard
+// stops running. The same guard that flees again on a clear route in the same fight then matches its own stale guid:
+// no order goes out and the branch returns empty before the crowd control and the focus picks.
+static void TestVetoedGuardThatStopsFleeingGetsAFreshOrderOnItsNextFlight()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 750;
+        plan.steps = {clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Larva = [](float x) {
+        UnitFact u = Unit(0x77, 13533, x);
+        u.x = x;
+        u.hostile = true;
+        u.attackable = true;
+        u.engaged = true;
+        u.hitsParty = true;
+        u.fleeing = true;
+        u.maxHealth = 100;
+        u.health = 5;
+        return u;
+    };
+    PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
+    walker.spawnId = 20054127;
+    walker.walksPath = true;
+    DungeonPlan plan = Plan();
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.waitClearSpawns = {walker};
+    UnitFact larva = Larva(45.0f);
+    f.units = {larva};
+    f.engagedRead = true;
+    f.engagedUnits = {larva};
+    f.anyInCombat = true;
+    f.fleeReadGuid = 0x77;
+    std::string o;
+    for (int i = 0; i < 3 && o != "attack 119"; ++i)
+        o = Tick(r, f, 500);
+    CHECK(o == "attack 119" && r.guardChaseGuid == 0x77);
+    StandPackReach pack;                       // a live unpulled pack by the guard's way: the order is withdrawn
+    pack.guid = 904;
+    pack.entry = 12218;
+    pack.x = 52.0f;
+    pack.reachYd = 9.0f;
+    f.fleeReach = {pack};
+    std::string got;
+    for (int i = 0; i < 8 && got != "follow"; ++i)
+        got = Tick(r, f, 500);
+    CHECK(got == "follow");
+    CHECK(r.guardChaseGuid == 0 && r.guardChaseBack && !r.fleeOrderOut && r.fleeChaseGuid == 0x77);
+    // It stops running for a tick (the read no longer lists it fleeing): that flight is over.
+    larva.fleeing = false;
+    larva.health = 100;
+    f.units = {larva};
+    f.engagedUnits = {larva};
+    Tick(r, f, 500);
+    // The same guard runs again at 5 % on a clear route in this fight: its next flight gets its own order.
+    larva.fleeing = true;
+    larva.health = 5;
+    f.units = {larva};
+    f.engagedUnits = {larva};
+    f.fleeReach.clear();
+    o.clear();
+    for (int i = 0; i < 3 && o != "attack 119"; ++i)
+        o = Tick(r, f, 500);
+    CHECK(o == "attack 119");
+}
+
 // #946 round 12 (d).
 static void TestGuardChaseKeepsTheWaitClock()
 {
@@ -65242,6 +65372,8 @@ int main()
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();
     TestGuardChaseHoldsTheWaitUntilItsTimeout();
     TestGuardChaseVetoEndsTheChase();
+    TestGuardChaseInCombatPackVetoEndsTheChase();
+    TestVetoedGuardThatStopsFleeingGetsAFreshOrderOnItsNextFlight();
     TestGuardChaseWalksBackToItsStart();
     TestGuardChaseStopsAtAPackBesideTheLine();
     TestGuardChaseReadsAlongTheWholeLine();
