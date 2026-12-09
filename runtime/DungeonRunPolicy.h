@@ -7179,9 +7179,10 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // killed the party, and the regroup's gather paused twice. Within one walk's reach the far bring never
                 // took it, so in a regroup the walk's own failure hands it to the far bring (FarBringTick: the `bring`
                 // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
-                // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party (no unread
-                // member slot either), not a raid's: this handoff is the party's (the far bring's older sources still serve a raid as before).
-                if (r.regroup && f.players.empty() && f.unreadMemberSlots == 0 && !f.raid.on && f.reviveRouteReturn)
+                // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
+                // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before); the
+                // dispatch gate holds it while a slot is unread.
+                if (r.regroup && f.players.empty() && !f.raid.on && f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
                 continue;

@@ -32300,31 +32300,30 @@ static void TestUnreadMemberSlotHoldsTheFarBring()
     CHECK(order == "bring Rdmag");
 }
 
-// #1113: the regroup's summon-walk failure hand-off (UpdateSummonWalks) is the regroup's only for a bot-only party: an unread
-// member slot queues no far bring either (the walk's failure is no proof the party is all bots).
-static void TestUnreadMemberSlotStopsTheRegroupHandoff()
+// #1113: the regroup's summon-walk failure hand-off (UpdateSummonWalks) keeps its far bring while a member slot is unread:
+// the bring's dispatch gate holds it, so the failed walk's record is not lost and the bring goes once the slot reads.
+static void TestUnreadMemberSlotKeepsTheRegroupHandoff()
 {
     DungeonPlan p;
     p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
-    auto handoff = [&](std::uint32_t unread)
-    {
-        Run h = Start(&p, 1);
-        h.regroup = true;
-        StartSummonWalk(h, "Cy", 138.0f);
-        Facts f = Party(0);
-        f.reviveRouteReturn = true;
-        f.unreadMemberSlots = unread;
-        f.members = {Mem("Cy", 138.0f)};
-        f.maxMemberYd = 138.0f;
-        for (std::uint32_t ms = 0; ms <= SummonWalkBudgetMs(138.0f, kStragglerSettleMs) + kTickMs; ms += kTickMs)
-            UpdateSummonWalks(h, f, kTickMs);
-        return h;
-    };
-    Run const unread = handoff(1);
-    CHECK(unread.summonWalks.empty());
-    CHECK(unread.farBringDue.empty()); // old code queued Cy here
-    Run const botOnly = handoff(0);
-    CHECK(botOnly.summonWalks.empty() && botOnly.farBringDue.count("Cy") == 1);
+    Run r = Start(&p, 1);
+    r.regroup = true;
+    StartSummonWalk(r, "Cy", 138.0f);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.unreadMemberSlots = 1;
+    f.members = {Mem("Cy", 138.0f)};
+    f.maxMemberYd = 138.0f;
+    for (std::uint32_t ms = 0; ms <= SummonWalkBudgetMs(138.0f, kStragglerSettleMs) + kTickMs; ms += kTickMs)
+        UpdateSummonWalks(r, f, kTickMs);
+    CHECK(r.summonWalks.empty());
+    CHECK(r.farBringDue.count("Cy") == 1); // the walk's failure is queued, not dropped, while the slot reads unread
+    std::string order = Tick(r, f);
+    CHECK(order.compare(0, 6, "bring ") != 0); // the dispatch gate holds it: no teleport yet
+    CHECK(r.farBringDue.count("Cy") == 1);
+    f.unreadMemberSlots = 0;
+    order = Tick(r, f);
+    CHECK(order == "bring Cy"); // once the slot reads, the held bring goes out
 }
 
 // #1113: the route return's own fallback teleport (a walk refused beyond ReactDistance) is the route's, but it lands in the
@@ -65591,7 +65590,7 @@ int main()
     TestHeldUnreachableBringDoesNotHoldTheRegroupForEver();
     TestUnreadMemberSlotHoldsTheUnreachableBring();
     TestUnreadMemberSlotHoldsTheFarBring();
-    TestUnreadMemberSlotStopsTheRegroupHandoff();
+    TestUnreadMemberSlotKeepsTheRegroupHandoff();
     TestUnreadMemberSlotPausesTheRouteReturnBring();
     TestStrayLeadOnAnotherFloorHoldsTheBring();
     TestStrayLeadWithAnOutlierHoldsTheBring();
