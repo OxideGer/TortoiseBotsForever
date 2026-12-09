@@ -606,10 +606,9 @@ public:
 bool ListingHoldsBot(ObjectGuid const& guid)
 {
     for (auto const& [key, listing] : S().listings)
-        if (listing.live)
-            for (ObjectGuid const& member : listing.members)
-                if (member == guid)
-                    return true;
+        for (ObjectGuid const& member : listing.members)
+            if (member == guid)
+                return true;
     return false;
 }
 

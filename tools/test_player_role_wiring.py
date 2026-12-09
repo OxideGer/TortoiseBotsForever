@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ORDERS = ROOT / "forever/src/host/TbOrders.cpp"
+GROUPFINDER = ROOT / "forever/src/host/TbHostGroupFinder.cpp"
 ORDER_API = ROOT / "forever/src/host/TbOrdersApi.h"
 PLAYER = ROOT / "forever/src/host/player/TbPlayerCmd.cpp"
 TALENTS = ROOT / "forever/src/host/TbTalents.cpp"
@@ -91,7 +92,8 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("FillHoldsBot", holds)
         self.assertIn("ListingHoldsBot", holds)
         self.assertIn("IsCrewMember", holds)
-        self.assertIn("rec->stopped", holds)
+        self.assertIn("LiveRunMember(", holds)
+        self.assertNotIn("rec->stopped", holds)
         # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated. A role-only write
         # carries no spec change, so it must invalidate them too (#5).
         self.assertIn("ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());", body)
@@ -150,6 +152,13 @@ class RoleWiring(unittest.TestCase):
         self.assertIn("report.respecced = reset;", self.talents)
         self.assertIn("TalentsReport Apply(Player* bot, bool reset)", self.talents)
         self.assertIn("autogear::RefitRecordedGearMode(bot);", self.talents)
+
+    def test_group_finder_listing_holds_a_group_a_player_took_over(self):
+        # A player join sets live=false but keeps the members until he leaves: the listing is no longer live, yet the group it
+        # became still holds the bot's role.
+        body = function_body(read(GROUPFINDER), r"bool ListingHoldsBot\(ObjectGuid const& guid\)\s*\{")
+        self.assertIn("listing.members", body)
+        self.assertNotIn("listing.live", body)
 
     def test_whisper_word_is_registered(self):
         context = read(ROOT / "forever/src/slice/SliceAiObjectContext.cpp")

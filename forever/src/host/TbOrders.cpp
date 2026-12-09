@@ -584,10 +584,8 @@ bool RoleHeldByFeature(Player* bot)
 {
     if (!bot)
         return false;
-    run::RunRec* rec = RunOf(bot);
-    bool const inRun = rec && !rec->stopped && rec->run.state != DungeonRun::State::Done;
     ObjectGuid const guid = bot->GetGUID();
-    return inRun || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
+    return run::LiveRunMember(guid) || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
         TortoiseBots::botlfg::IsCrewMember(guid);
 }
 

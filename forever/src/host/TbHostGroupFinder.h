@@ -16,8 +16,8 @@ namespace groupfinder
 // lfg::RegisterScripts (host/TbHostLfgFill.cpp); the engine-less build registers nothing (host/TbH3Off.cpp).
 void RegisterScripts();
 
-// True while a live bot-led listing holds this bot as one of its members: the listing owns its role, so a spec order on the bot is
-// refused until the listing ends (#1029 follow-up #5).
+// True while a bot-led listing, or the group a player took over from it, holds this bot as one of its members: the listing owns
+// its role, so a spec order on the bot is refused until the listing ends (#1029 follow-up #5).
 bool ListingHoldsBot(ObjectGuid const& guid);
 } // namespace groupfinder
 } // namespace TortoiseBots
