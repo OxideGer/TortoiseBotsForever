@@ -1804,8 +1804,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             if len(parts) < 2:
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             set_part, where_part = parts[0], " WHERE ".join(parts[1:])
-            plan_val = leg = leg_in = seq = kind = None
-            abs_guards = []
+            plan_val = leg = leg_in = seq = seq_in = kind = None
+            abs_guards, col_guards = [], []
             for clause in _split_outside(where_part, r"\s+AND\s+"):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
@@ -1815,13 +1815,19 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
                     seq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    seq_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
                     kind = mc.group(1)
                 elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
                     abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                elif (mc := re.fullmatch(r"`?(\w+)`?\s*=\s*('[^']*'|[-\d.]+)", clause, re.I)) and mc.group(1).lower() not in (
+                        'plan', 'leg', 'seq', 'kind'):
+                    col_guards.append((_canonical_col(mc.group(1), STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS,
+                                                      source, stmt), _parse_sql_literal(mc.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
-            if plan_val is None or seq is None or (leg is None and leg_in is None):
+            if plan_val is None or (seq is None and seq_in is None) or (leg is None and leg_in is None):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
             assigns = []
@@ -1835,6 +1841,9 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     assigns.append((col, 'set', lit))
                 elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), cols, source, stmt) == col:
                     assigns.append((col, 'bitor', int(mb.group(2))))
+                elif (mc := re.fullmatch(r"CONCAT\s*\(\s*`?(\w+)`?\s*,\s*('[^']*')\s*\)", rhs, re.I)) and \
+                        _canonical_col(mc.group(1), cols, source, stmt) == col:
+                    assigns.append((col, 'append', _parse_sql_literal(mc.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if any(col == 'plan' for col, _op, _val in assigns):
@@ -1846,16 +1855,28 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             def _apply_to(row):
                 if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
                     return False
+                for gc, gv in col_guards:
+                    if isinstance(gv, (int, float)):
+                        try:
+                            if float(row[gc]) != gv:
+                                return False
+                        except (TypeError, ValueError):
+                            return False
+                    elif row[gc] != gv:
+                        return False
                 for col, op, val in assigns:
                     if op == 'bitor':
                         row[col] = int(row[col]) | val
+                    elif op == 'append':
+                        row[col] = (row[col] or '') + val
                     else:
                         row[col] = val
                 return True
 
             leg_match = lambda rl: (leg is None or rl == leg) and (leg_in is None or rl in leg_in)
+            seq_match = lambda rq: (seq is None or rq == seq) and (seq_in is None or rq in seq_in)
             if tbl == 'ai_dungeon_step':
-                for key in [k for k in list(rows) if k[1] == seq and leg_match(k[0])]:
+                for key in [k for k in list(rows) if seq_match(k[1]) and leg_match(k[0])]:
                     row = rows[key]
                     if kind is not None and row['kind'] != kind:
                         continue
@@ -1869,7 +1890,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         rows[dest] = row
             else:
                 for u in list(units):
-                    if int(u['seq']) != seq or not leg_match(int(u['leg'])):
+                    if not seq_match(int(u['seq'])) or not leg_match(int(u['leg'])):
                         continue
                     before = (int(u['leg']), int(u['seq']), int(u['idx']))
                     if not _apply_to(u):
@@ -4904,6 +4925,9 @@ GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gno
 GN_PINS = os.path.join(ROOT, 'data', 'plans', 'gnomeregan-clearance-pins.tsv')
 GN_G7_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_07_tortoisebots_plan_gnomeregan_group7_side_packs.sql')
 GN_G7_SIDE_YD = 41.0            # the hunter backed off to 43 yd; 20030128 stands 40.0 yd from the stand
+GN_SIDE_PACKS_FALLBACK = os.path.join(ROOT, 'sql', 'world',
+                                      '2026_12_10_07_tortoisebots_plan_gnomeregan_side_packs_fallback.sql')
+GN_FALLBACK_NOTE = ' (plain pull when the stand cannot see it: gnome-full-1517)'
 GN_G7_BEFORE = {20030335: 23.9, 20033459: 24.8, 20033497: 36.1, 20030128: 40.0}   # the four hits the rule must find
 GN_SAME_FLOOR_REACH_YD = 22.0   # a pack wakes at ~20 yd and these Agents have a level over a level-32 party (gnome-1083: 18.5)
 GN_CROSS_FLOOR_REACH_YD = 17.5  # gnome-1083 and gnome-1099b: 18.0-20.8 yd across a 10-13 yd drop never joined
@@ -4916,8 +4940,9 @@ GN_FLOOR_FROM_SEQ = 49          # the round's own rows: seq 48's pack stands 9.0
 
 
 def gn_apply_fix(rows, units, text):
-    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs and its
-    INSERTs, applied like the db does. A model of the generic final_plan overlay (TBF #1098) until that lands."""
+    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs, its
+    INSERTs and its `seq IN (...) AND flags = <old>` UPDATE, applied like the db does. A model of the generic final_plan overlay
+    (TBF #1098) until that lands."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
     for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'gnomeregan' "
@@ -4927,6 +4952,14 @@ def gn_apply_fix(rows, units, text):
             rows = {k: v for k, v in rows.items() if not (k[0] == leg and k[1] >= seq)}
         else:
             units = [u for u in units if not (int(u['leg']) == leg and int(u['seq']) >= seq)]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `flags` = (\d+),\s*`comment` = CONCAT\(`comment`, '([^']*)'\)\s+"
+                         r"WHERE `plan` = 'gnomeregan' AND `leg` = (\d+) AND `seq` IN \(([\d, ]+)\) AND `flags` = (\d+);",
+                         text):
+        flags, suffix, leg, was = int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(5))
+        for seq in (int(s) for s in m.group(4).split(',')):
+            row = rows.get((leg, seq))
+            if row is not None and int(row['flags']) == was:
+                row['flags'], row['comment'] = str(flags), row['comment'] + suffix
     table = P.parse_sql(text)
     for s in table.get('ai_dungeon_step', (None, []))[1]:
         rows[(int(s['leg']), int(s['seq']))] = dict(s)
@@ -5241,7 +5274,8 @@ def test_gnomeregan_group7_side_packs_1133():
     at the `pull group 7;` row every spawn alive and not owned by it stands 41 yd or more from its stand (the hunter backed off to
     43 yd; 20030128 stands 40.0). Before the migration the rule finds exactly the four guid/distance hits of the live runs; after it
     the nearest spawn left is 6232 20030254 at 42.7 yd. Seq 29 and 31 are 16785408 stand pulls (8192 + the existing 16777216
-    StandPullNoWalk, so a fallback pauses and names the unit instead of plain-pulling); both are held from the seq 28 point (round 3:
+    StandPullNoWalk, so a fallback pauses and names the unit instead of plain-pulling; the later side-packs fallback migration turns
+    them into plain 8192 pulls, so this reads them before its file); both are held from the seq 28 point (round 3:
     a stand 5 yd toward the south pack stood 18.4 yd from lane 800301430, inside its aggro; seq 28's point is 23.7 yd), each owns its
     two spawns, and seq 32 walks back to that stand so a resume after a pause does not leave the party on the pack's point for the
     7849 walk. Every old leg 3 row from seq 29 on moves to seq + 4 unchanged; the plan grows by four rows; the migration is
@@ -5258,6 +5292,8 @@ def test_gnomeregan_group7_side_packs_1133():
         return problems + [f'{os.path.basename(GN_G7_FIX)} is missing']
     text = open(GN_G7_FIX, encoding='utf-8').read()
     after_rows, after_units = gn_final_plan()
+    # this migration's own output: every gnomeregan migration but the later side-packs fallback file
+    pre_fallback_rows, pre_fallback_units = gn_final_plan(skip=(os.path.basename(GN_SIDE_PACKS_FALLBACK),))
     q, stand, hits = gn_g7_side_hits(after_rows, after_units)
     if q is None or stand is None:
         return problems + ['the final plan has no `pull group 7;` row with a stand row before it']
@@ -5266,10 +5302,11 @@ def test_gnomeregan_group7_side_packs_1133():
     if hits:
         problems.append('the fix left %d spawn(s) inside %g yd of the group 7 stand' % (len(hits), GN_G7_SIDE_YD))
     # the two new rows: 16785408 (8192 + StandPullNoWalk) pulls, each owning its own two spawns; both are held from the seq 28 point
-    # (round 3: a stand 5 yd toward the south pack stood 18.4 yd from lane 800301430, inside its aggro range)
+    # (round 3: a stand 5 yd toward the south pack stood 18.4 yd from lane 800301430, inside its aggro range). The flag is read before
+    # the side-packs fallback file, which is a later migration of the same two rows
     g7_point = (-690.000, 526.000, -276.400)
     for seq in (29, 31):
-        row = after_rows.get((3, seq))
+        row = pre_fallback_rows.get((3, seq))
         if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_G7_FLAG:
             problems.append(f'leg 3 seq {seq} is not a {GN_G7_FLAG} stand pull')
         pre = after_rows.get((3, seq - 1))
@@ -5324,9 +5361,10 @@ def test_gnomeregan_group7_side_packs_1133():
         problems.append('leg 3 did not grow by four rows')
     if len(after_rows) != len(before_rows) + 4:
         problems.append('the plan did not grow by four steps')
-    # the migration: idempotent, leg 3 seq 29 and up only
-    again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
-    if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):
+    # the migration: idempotent, leg 3 seq 29 and up only. Its own output is read before the side-packs fallback file, which changes
+    # the two rows again (flags and comment), so applying this file to the final plan would not be a second run of it
+    again_rows, again_units = gn_apply_fix(pre_fallback_rows, pre_fallback_units, text)
+    if again_rows != pre_fallback_rows or sorted(map(str, again_units)) != sorted(map(str, pre_fallback_units)):
         problems.append('the migration is not idempotent: a second run writes other rows')
     legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('gnomeregan', (\d+),", text, re.M))
     if legs != {'3'}:
@@ -5350,6 +5388,44 @@ def test_gnomeregan_group7_side_packs_1133():
             if re.search(r'\bseq (28|29|30|31|32|33|34)\b', e):
                 problems.append('plan_clearance: ' + e)
         PC.print_warnings(warnings_out)
+    return problems
+
+
+def test_gnomeregan_side_packs_fallback():
+    """TBF #1517: the two group 7 side-pack rows fall back to plain pulls when the stand cannot see them. In the gnome-full-1517 run
+    (level 34) step 151 (east pack 6234 20030128 + 6212 20033497) and step 153 (south pack 6234 20030335 + 6212 20033459) paused with
+    `stand pull: ... cannot be shot from the stand ... out of the 28.5 yd shot or out of sight`, and the `stand-pull-no-los` event
+    named 6212 at 19.5 yd: both packs stand 9-19 yd below the seq 28 stand on the slope. The two resumes ran as plain pulls from the
+    pack's point and cleared them with no death, and seq 30 and 32 walked back to the stand, so the rows lose the StandPullNoWalk bit.
+    The migration is one UPDATE of leg 3 seq 29 and 31 (flags 16785408 -> 8192 and the note appended to the comment, guarded by the
+    old flag, so a second run writes nothing); every other step and unit row, and the 180-step count, stay the plan without the file."""
+    problems = []
+    if not os.path.exists(GN_SIDE_PACKS_FALLBACK):
+        return [f'{os.path.basename(GN_SIDE_PACKS_FALLBACK)} is missing']
+    text = open(GN_SIDE_PACKS_FALLBACK, encoding='utf-8').read()
+    before_rows, before_units = gn_final_plan(skip=(os.path.basename(GN_SIDE_PACKS_FALLBACK),))
+    after_rows, after_units = gn_final_plan()
+    for seq in (29, 31):
+        row = after_rows.get((3, seq))
+        if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG:
+            problems.append(f'leg 3 seq {seq} is not a {GN_STAND_FLAG} stand pull')
+        old = before_rows.get((3, seq))
+        if old is None or old['kind'] != 'pull' or int(old['flags']) != GN_G7_FLAG:
+            problems.append(f'leg 3 seq {seq} is not the {GN_G7_FLAG} stand pull this migration changes')
+        elif row is not None and row['comment'] != old['comment'] + GN_FALLBACK_NOTE:
+            problems.append(f'leg 3 seq {seq} comment is not the old one plus the fallback note: {row["comment"]!r}')
+    if len(after_rows) != 180:
+        problems.append(f'the plan has {len(after_rows)} steps, not 180')
+    changed = {(3, 29), (3, 31)}
+    for key in sorted(set(before_rows) | set(after_rows)):
+        if key not in changed and before_rows.get(key) != after_rows.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed')
+    if sorted(map(str, after_units)) != sorted(map(str, before_units)):
+        problems.append('the migration changed the unit rows')
+    # idempotent: its `flags = 16785408` guard matches nothing once the two rows are 8192
+    again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
+    if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
     return problems
 
 
@@ -5629,6 +5705,11 @@ def main():
     bad += bool(problems)
     problems = test_gnomeregan_group7_side_packs_1133()
     print('gnomeregan group 7 side packs:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_gnomeregan_side_packs_fallback()
+    print('gnomeregan side packs fallback:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
