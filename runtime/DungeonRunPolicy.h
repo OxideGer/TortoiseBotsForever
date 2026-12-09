@@ -3807,6 +3807,8 @@ struct Run
     // read in turn when a held point has no group to join (kRescueBackReads), the one whose read is pending, and the
     // point the next search starts below.
     std::uint32_t rescueScanMs = 0;
+    // The wait for the read of the party's spot a rescue joins (kRescueScanWaitMs); kRescueScanWaitMs once it read held.
+    std::uint32_t rescueJoinScanMs = 0;
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -4412,6 +4414,8 @@ struct Run
     float strandStandX = 0.0f, strandStandY = 0.0f, strandStandZ = 0.0f;
     std::size_t strandStep = static_cast<std::size_t>(-1);
     bool strandOn = false;
+    // The armed rescue is OffFloorRescue's: called off when the lead bot is back on its floor before the send.
+    bool strandOffFloor = false;
     std::uint32_t strandMs = 0;
     bool strandSummon = false;
     std::map<std::string, std::uint32_t> strandSummoned; // a summon out, not arrived yet: the time since it went
@@ -5882,6 +5886,7 @@ inline void ResetStep(Run& r)
     r.stepEscapes = 0;
     r.islandRefusals = 0;
     r.strandDue = false;
+    r.strandOffFloor = false;
     r.strandApproach = false; // a canceled pending rescue is no approach skip any more
     r.strandWipe = false;
     r.strandStand = false; // ... and with it a pull skip's own landing (TryPullSkip)
@@ -5899,6 +5904,7 @@ inline void ResetStep(Run& r)
     r.rescueHoldMs = 0;
     r.rescueScanWanted = false;
     r.rescueScanMs = 0;
+    r.rescueJoinScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -12859,6 +12865,15 @@ inline bool RequestRescueScan(Run& r, std::size_t idx)
     return true;
 }
 
+// Asks the glue for the live read of a spot that is no plan point (the party's spot a rescue joins).
+inline void RequestRescueScanAt(Run& r, float x, float y, float z)
+{
+    r.rescueScanWanted = true;
+    r.rescueScanX = x;
+    r.rescueScanY = y;
+    r.rescueScanZ = z;
+}
+
 inline void RescueDue(Run& r, const Facts& f, std::size_t target)
 {
     StrandCountsForStep(r);
@@ -12875,9 +12890,11 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     // alone onto a point they hold.
     RequestRescueScan(r, target);
     r.rescueScanMs = 0;
+    r.rescueJoinScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
+    r.strandOffFloor = false;
     r.rescueHoldMs = 0;
     r.strandX = f.leadX;
     r.strandY = f.leadY;
@@ -13122,6 +13139,7 @@ inline bool OffFloorRescue(Run& r, const Facts& f)
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kArriveYd)
         return false;
     RescueDue(r, f, target);
+    r.strandOffFloor = true;
     r.leadOffFloorMs = 0;
     r.note = "the lead bot is off the floor (" + Num(f.leadZ) + " vs floor " + Num(f.leadFloorZ) +
         "): it is teleported to the last reached point (step " + std::to_string(target + 1) + ") out of combat";
@@ -19669,6 +19687,34 @@ inline const std::vector<StandPackReach>* RescueLiveReach(const Facts& f, float 
     return &f.rescueReach;
 }
 
+// The read of the party's spot before a rescue joins the group: its own live-hostile read (the same the plan point
+// gets), never the member's word alone.
+enum class PartyJoinRead
+{
+    Clear,
+    Waiting,
+    Held
+};
+inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g, std::uint32_t dt)
+{
+    if (r.rescueJoinScanMs >= kRescueScanWaitMs || PointInLiquid(&f, g.x, g.y, g.z))
+        return PartyJoinRead::Held;
+    if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, g.x, g.y, g.z))
+    {
+        if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
+            return PartyJoinRead::Clear;
+        r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this rescue (no re-read ping-pong with the earlier points' reads)
+        return PartyJoinRead::Held;
+    }
+    r.rescueJoinScanMs += dt;
+    // The plan point's own read was answered (held): the spot's read replaces it now, so the point block must not ask
+    // for the point again (the glue reads one point a tick, and its answer for the party's spot would be lost).
+    r.rescueScanMs = kRescueScanWaitMs;
+    RequestRescueScanAt(r, g.x, g.y, g.z);
+    r.note = "the lead bot is stranded: reading the party's spot (" + g.nearest + ") for live hostiles before joining it";
+    return PartyJoinRead::Waiting;
+}
+
 // What holds a point for PointNearLivePack: a live unit of the glue's read or the plan's own pack, and the radius the
 // hold used. The wipe's return names it in its refusal note, so a live run says what each candidate was held by.
 struct PackHold
@@ -21416,6 +21462,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     }
     if (!r.strandDue)
         return false;
+    if (r.strandOffFloor && !r.strandOn && f.leadAlive && !f.leadOffFloor)
+    {
+        r.strandOffFloor = false;
+        r.strandDue = false;
+        r.rescueScanWanted = false;
+        r.walkBack = false;
+        r.leadOffFloorMs = 0;
+        r.note = "the lead bot is back on its floor: the off-floor rescue is called off";
+        EnterPhase(r, Phase::Begin);
+        return true;
+    }
     // An approved approach skip (its point passed the read and the guards) sends each other member's teleport, then the lead bot's,
     // one order a tick. A real player who joins stops it; a member who goes down is waited for (bounded); a fight anywhere in the
     // party holds the next teleport; and a party that changed since the approval stops it. The party is checked before every
@@ -21831,6 +21888,17 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         chosen = "the party (" + group.nearest + "'s spot, " + std::to_string(group.count) + " out of combat)";
     };
     if (groupFound)
+    {
+        PartyJoinRead const jr = ReadPartyJoin(r, f, group, dt);
+        if (jr == PartyJoinRead::Waiting)
+            return true;
+        if (jr == PartyJoinRead::Held)
+        {
+            groupFound = false;
+            partyOff = "the party's spot (" + group.nearest + ") is held by live hostiles";
+        }
+    }
+    if (groupFound)
         joinParty();
     else if (!destChosen && held)
     {
@@ -21887,7 +21955,18 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
                 return true;
             }
         }
+        bool joinBehind = false;
         if (groupBehindPoint)
+        {
+            PartyJoinRead const jr = ReadPartyJoin(r, f, group, dt);
+            if (jr == PartyJoinRead::Waiting)
+                return true;
+            if (jr == PartyJoinRead::Clear)
+                joinBehind = true;
+            else
+                partyOff = "the party's spot (" + group.nearest + ") is held by live hostiles";
+        }
+        if (joinBehind)
         {
             joinParty();
             r.rescueHoldMs = 0;
