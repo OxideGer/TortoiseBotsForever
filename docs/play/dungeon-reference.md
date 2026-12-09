@@ -17,7 +17,8 @@ Companion bots follow you through a dungeon; they do not explore or clear it on 
 - Every route is a plan in the world database; the table below lists the plans the Forever install ships.
 - Creature entries are Forever world-database entries, not Turtle WoW entries.
 - Boss order is the order of the plan's boss steps. An optional or event boss the plan does not mark as a step is not listed.
-- The plan rows' own `comment` column records their state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The plan rows' own `comment` column records their export state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The run status column also carries the proof state. `Proven` means a full self-driven run finished every step and killed every listed boss, at the level and date shown; such a plan can still carry a `draft` comment until it is exported again.
 - At load the module refuses a plan this world cannot run — a map, creature, object or item the world database does not have, or a unit row standing away from its creature's spawn — with one server-log line (`ai_dungeon_plan: plan '<name>' refused: ...`). The rest of the plans load normally.
 
 For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon & Raid Tactics Guide](dungeons-and-raids.md).
@@ -37,7 +38,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Lower Blackrock Spire | 229 | `lower_blackrock_spire` | Highlord Omokk (9196), Shadow Hunter Vosh'gajin (9236), War Master Voone (9237), Mother Smolderweb (10596), Quartermaster Zigris (9736), Halycon (10220), Overlord Wyrmthalak (9568) | Draft (not mapped, not live-checked) |
 | Maraudon (orange side) | 349 | `maraudon_orange` | Noxxion (13282), Razorlash (12258), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Maraudon (purple side) | 349 | `maraudon_purple` | Lord Vyletongue (12236), Celebras the Cursed (12225), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
-| Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Draft (not mapped, not live-checked) |
+| Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Proven: full run, level 40, 2026-12-09 |
 | Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Armory) | 189 | `scarlet_armory` | Herod (3975) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Graveyard) | 189 | `scarlet_graveyard` | Interrogator Vishas (3983), Bloodmage Thalnos (4543) | Draft (not mapped, not live-checked) |
