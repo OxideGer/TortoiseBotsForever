@@ -355,6 +355,26 @@ static constexpr float kRouteReplayReachZYd = 5.0f;
 // reaches without an absurd detour (a jump down, a gap). Sets `replayedOut`
 // and `replayedGoal` (index into `stored`) then. A refused grade falls back
 // to the stored points, like getPathStepFrom's own strict answer does.
+static bool DispatchPointAirborne(Player* bot, WorldPosition const& pos, float& surfaceOut)
+{
+    surfaceOut = INVALID_HEIGHT;
+    if (!bot || bot->IsFlying() || bot->GetTransport())
+        return false;
+    Map* const map = bot->GetMap();
+    if (!map)
+        return false;
+    float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(), pos.getX(), pos.getY(), pos.getZ());
+    surfaceOut = surface;
+    if (!ai::StoredLegHangsInTheAir(pos.getZ(), surface))
+        return false;
+    WorldPosition probe = pos;
+    bool const hasNavmeshFloor = probe.isMmapLoaded(bot->GetInstanceId()) &&
+        probe.ClosestCorrectPoint(2.0f, 3.0f, bot->GetInstanceId()) &&
+        std::fabs(probe.getZ() - pos.getZ()) <= 3.0f;
+    return ai::DispatchPointHangsInTheAir(bot->IsFlying(), bot->GetTransport() != nullptr,
+        pos.getZ(), surface, hasNavmeshFloor);
+}
+
 static bool ReplayStoredLeg(Player* bot, const WorldPosition& botPos, const std::vector<WorldPosition>& stored,
     std::size_t& replayedGoal, std::vector<WorldPosition>& replayedOut)
 {
@@ -1326,6 +1346,15 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         // point MoveTo2 probed was dry), so it takes the same magma verdict
         // as every spline waypoint before either launch below.
         WorldPosition movePosition = path.back();
+        float airSurface = INVALID_HEIGHT;
+        if (DispatchPointAirborne(bot, movePosition, airSurface))
+        {
+            TB_LOG_DETAIL("TortoiseBots: %s: move dispatch refuses a point in the air (%.1f %.1f %.1f, surface %.1f)",
+                bot->GetName().c_str(), movePosition.getX(), movePosition.getY(), movePosition.getZ(), airSurface);
+            dispatchMove.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
         float checkedX = movePosition.getX();
         float checkedY = movePosition.getY();
         float checkedZ = movePosition.getZ();
@@ -1378,6 +1407,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // today's stored points, rate-limited on its own stamp so the lead can
     // measure how often it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
+    bool usedStoredFallback = false;
     if (!exactRoute && !hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
@@ -1393,59 +1423,46 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             path = std::move(replayPath);
         }
         else
+            usedStoredFallback = true;
+    }
+
+    // Refuse or trim any waypoint hanging in the air across every multi-point
+    // branch (stored fallback, replayed prefix with stored tail, hazard
+    // rewrite, water transition, or fresh 2-point path). Keep the grounded
+    // prefix before the first airborne point; fail the move when none remains.
+    std::size_t airAt = path.size();
+    for (std::size_t i = 1; i < path.size(); ++i)
+    {
+        float surface = INVALID_HEIGHT;
+        if (DispatchPointAirborne(bot, path[i], surface))
         {
-            // #1152: a stored point far above any ground or water under it (a bad travel point, z 17478 over
-            // Northshire) would launch a straight line into the sky, and the bot hangs there until the stuck teleport.
-            // Check the end and the highest stored point. A map with no static surface under a point answers
-            // INVALID_HEIGHT (-100000): that is a missing sample, not a floor far below, so the leg is kept (a bot
-            // taxi-landed on Rut'theran's dock stood on one and was refused every tick). A real air point is not
-            // flown: walk the stored prefix before it, so the same leg is not refused again from the same spot. Only
-            // a floating point right ahead (no prefix to walk) fails the move, and the caller's retry budget drops
-            // the target instead of replaying the leg forever.
-            std::size_t airAt = path.size();
-            if (Map* const map = bot->GetMap())
-            {
-                std::size_t highest = path.size() - 1;
-                for (std::size_t i = 1; i < path.size(); ++i)
-                    if (path[i].getZ() > path[highest].getZ())
-                        highest = i;
-                for (std::size_t const i : { path.size() - 1, highest })
-                {
-                    if (i >= airAt)
-                        continue;
-                    float const surface = map->GetWaterOrGroundLevel(bot->GetPhaseShift(), path[i].getX(),
-                        path[i].getY(), path[i].getZ());
-                    if (ai::StoredLegHangsInTheAir(path[i].getZ(), surface))
-                    {
-                        TB_LOG_DETAIL("TortoiseBots: %s: route replay bypasses a stored point in the air (%.1f %.1f "
-                            "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[i].getX(),
-                            path[i].getY(), path[i].getZ(), surface, static_cast<uint32>(i),
-                            static_cast<uint32>(path.size()));
-                        airAt = i;
-                    }
-                }
-            }
-            if (airAt < path.size())
-            {
-                path.resize(airAt);
-                if (path.size() < 2)
-                {
-                    replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
-                    dispatchMove.setPath(TravelPath());
-                    return false;
-                }
-            }
-            else
-            {
-                time_t const now = time(nullptr);
-                if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
-                {
-                    replayLog.routeReplayLogAt = now;
-                    TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
-                        (bot->GetName().c_str()), static_cast<uint32>(path.size()),
-                        path.back().getX(), path.back().getY(), path.back().getZ());
-                }
-            }
+            TB_LOG_DETAIL("TortoiseBots: %s: move dispatch bypasses a point in the air (%.1f %.1f "
+                "%.1f, surface %.1f; walking %u of %u)", bot->GetName().c_str(), path[i].getX(),
+                path[i].getY(), path[i].getZ(), surface, static_cast<uint32>(i),
+                static_cast<uint32>(path.size()));
+            airAt = i;
+            break;
+        }
+    }
+    if (airAt < path.size())
+    {
+        path.resize(airAt);
+        if (path.size() < 2)
+        {
+            replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;
+            dispatchMove.setPath(TravelPath());
+            return false;
+        }
+    }
+    else if (usedStoredFallback)
+    {
+        time_t const now = time(nullptr);
+        if (now - replayLog.routeReplayLogAt >= kRouteReplayLogSeconds)
+        {
+            replayLog.routeReplayLogAt = now;
+            TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
+                (bot->GetName().c_str()), static_cast<uint32>(path.size()),
+                path.back().getX(), path.back().getY(), path.back().getZ());
         }
     }
 
@@ -1521,7 +1538,11 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         // floor. Keep the navmesh elevation on a big dry drop only: a big
         // drop into magma/slime (an unconfirmed polygon over a hole or an
         // open liquid pool) needs the confirmed-floor path below instead.
-        bool const stairRestore = ai::KeepStairNavmeshZ(magmaFloorLowered,
+        float stairSurface = INVALID_HEIGHT;
+        bool const stairAirborne = !bot->GetTransport() && !bot->IsFlying() &&
+            ai::StoredLegHangsInTheAir(navmeshZ, clampedZ) &&
+            DispatchPointAirborne(bot, WorldPosition(bot->GetMapId(), p.x, p.y, navmeshZ), stairSurface);
+        bool const stairRestore = !stairAirborne && ai::KeepStairNavmeshZ(magmaFloorLowered,
             navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet || navmeshWetWater);
         if (stairRestore)
             p.z = navmeshZ;
@@ -2447,7 +2468,9 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         // with another map id (live 2026-10-03: a level-2 Valley of Trials bot
         // landed on map 0 at its own x,y, in the Hinterlands) must never turn
         // into a cross-continent teleport.
+        float teleAirSurface = INVALID_HEIGHT;
         if (teleportPosition.GetMapId() == bot->GetMapId() &&
+            !DispatchPointAirborne(bot, teleportPosition, teleAirSurface) &&
             !ai->HasPlayerNearby(teleportPosition) && !ai->HasPlayerNearby(startPos))
         {
             time_t now = time(0);
