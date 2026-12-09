@@ -15,6 +15,9 @@
 #include "host/TbIgnore.h"   // I13: explicit orders take a listed mob off the commander's ignore list
 #include "host/TbHostDowntime.h"     // an accepted order ends a downtime errand window
 #include "host/TbHostRitualFill.h"   // #14: an explicit movement order ends a named-use hold
+#include "host/TbHostLfgFill.h"      // #1029: the fill's claims hold a bot's role (FillHoldsBot)
+#include "host/TbHostGroupFinder.h"  // #1029: a live bot-led listing holds its members' role (ListingHoldsBot)
+#include "host/TbHostBotLfg.h"       // #1029: the server-formed crews hold their members' role (IsCrewMember)
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "host/TbOnyxiaGround.h"
 #include "MiscPackets.h"
@@ -572,6 +575,20 @@ run::RunRec* RunOf(Player* bot)
         if (rec && (rec->leader == bot->GetGUID() || rec->bound.count(bot->GetGUID()) != 0))
             return rec;
     return nullptr;
+}
+
+// #1029 follow-up #5: whether a dungeon run, a group fill, the dungeon finder or a server-formed crew holds this bot's role right now.
+// The temporary-role check of ApplyRoleSpec read the stored roles only, so a run leader whose lasting role is already tank (active ==
+// lasting) passed it, and a `.tb spec <tank> <dps tree>` dropped Righteous Fury mid-run. The holders are asked directly instead.
+bool RoleHeldByFeature(Player* bot)
+{
+    if (!bot)
+        return false;
+    run::RunRec* rec = RunOf(bot);
+    bool const inRun = rec && !rec->stopped && rec->run.state != DungeonRun::State::Done;
+    ObjectGuid const guid = bot->GetGUID();
+    return inRun || TortoiseBots::lfg::FillHoldsBot(guid) || TortoiseBots::groupfinder::ListingHoldsBot(guid) ||
+        TortoiseBots::botlfg::IsCrewMember(guid);
 }
 
 // #945 r5: the stand-pull leash (StandPullLeashPolicy.h) walks a member that stands past its edge back inside it, every engine
@@ -2293,17 +2310,16 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     bool const engine = ai && ai->GetAiObjectContext();
 
     // A spec order rebuilds the kit, so on a bot whose role a run, the dungeon finder or a group fill holds for a while it would leave the
-    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role ends.
-    if (write.specTab >= 0 && !write.roleSet)
+    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role
+    // ends. The holders are asked directly: a run leader whose lasting role is already tank has active == lasting, which the stored-role
+    // check alone let through (#1029 follow-up #5).
+    if (TortoiseBots::slice::spec::SpecWriteRefused(write.roleSet, int(write.specTab),
+            PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid),
+            PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid), RoleHeldByFeature(bot)))
     {
-        uint8 const active = PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid);
-        uint8 const lasting = PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid);
-        if (active != 0 && active != lasting)
-        {
-            code = "temporary-role";
-            detail = bot->GetName() + " is on a temporary role a run, a group fill or the dungeon finder holds: try the spec again after that role ends";
-            return false;
-        }
+        code = "temporary-role";
+        detail = bot->GetName() + " is in a dungeon run, or a group fill or the dungeon finder holds its role: try the spec again after that ends";
+        return false;
     }
 
     // #1029: a role order and a spec order settle each other, so the last one wins. A `.tb spec` of the protection tree is a tank order
@@ -2371,7 +2387,7 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
         if (specChanged)
             autogear::RefitRecordedGearMode(bot);
     }
-    else if (hostBot && specChanged)
+    else if (hostBot && (specChanged || eff.roleSet))
         ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());
 
     // #927: a spec word re-spends the talents into its tree, after the forced tab above is saved (a spec change, or points

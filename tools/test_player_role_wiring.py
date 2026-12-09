@@ -84,8 +84,18 @@ class RoleWiring(unittest.TestCase):
         self.assertIn('code = "temporary-role";', body)
         self.assertLess(body.index('code = "temporary-role";'), body.index("SettleRoleSpecOrder("),
                         "a spec order is refused before it settles on a bot whose role a run or a fill holds")
-        # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated.
+        # #1029 follow-up #5: the guard asks the holders directly, so a run leader whose lasting role is already tank is refused too.
+        self.assertIn("SpecWriteRefused(", body)
+        self.assertIn("RoleHeldByFeature(bot)", body)
+        holds = function_body(self.orders, r"bool RoleHeldByFeature\(Player\* bot\)\s*\{")
+        self.assertIn("FillHoldsBot", holds)
+        self.assertIn("ListingHoldsBot", holds)
+        self.assertIn("IsCrewMember", holds)
+        self.assertIn("rec->stopped", holds)
+        # No engine: the stored values wait for the first tick, and the strategy snapshots are invalidated. A role-only write
+        # carries no spec change, so it must invalidate them too (#5).
         self.assertIn("ai::slice::aistore::InvalidateStrategySnapshots(guid.GetCounter());", body)
+        self.assertIn("else if (hostBot && (specChanged || eff.roleSet))", body)
         # The gear mode is refitted only when the tab really changed, so a bare role does not re-gear a hire.
         self.assertIn("bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;", body)
         self.assertIn("if (specChanged)\n            autogear::RefitRecordedGearMode(bot);", body)
