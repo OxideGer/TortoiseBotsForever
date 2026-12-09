@@ -45690,6 +45690,88 @@ static void TestStandPullTankWalkDroppedIsGivenBack()
     CHECK(cap.standHoldReleased && CountEvents(cap, "stand-pull-tank-hold-lifted") == 1);
 }
 
+// #1108 follow-up (review), LOW: a queued stand walk still out when the hold ends (the fight over: ClearStandTankHold) is dropped by the host
+// with `(fail:cancelled)`, and that answer arrives after the hold is gone. It is a walk of the stand's own, never another order's refusal
+// (the straggler note, and for a tank on straggler rung 1 an early summon): nothing changes.
+// Fail-before: the note was StragglerWalkRefused's walk-to-the-lead refusal.
+static void TestStandPullStaleWalkCancelAfterTheHoldEnds()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The fight is over: the hold goes, its sent walk is no longer the hold's.
+    Facts over = fight;
+    over.anyInCombat = false;
+    Tick(r, over);
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.standHoldSentWalk.empty());
+    // The dropped walk's answer arrives late.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
+// #1108 follow-up (review), MEDIUM: the hold sends a replacement walk once the stall passes (count 2) while the older one is still queued;
+// the host's LastOrder then answers the older one as Superseded and its own `fail:cancelled` never reaches the refund. The replaced walk is
+// settled by its own outcome instead: its late drop gives one walk back, the hold keeps, and a real refusal of the newest still releases it.
+// Fail-before: the cancel cleared standHoldSentWalk, so the no-path answer was not the hold's and nothing was released.
+static void TestStandPullReplacedWalkIsGivenBack()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The tank is not getting closer: the stall passes and the hold sends its replacement (the same walk, count 2).
+    std::string second;
+    for (int i = 0; i < 8 && second.empty(); ++i)
+        second = Tick(r, fight);
+    CHECK(second == walk && r.standHoldWalkCount == 2);
+    // The older walk's own drop arrives: the hold takes its walk back, nothing is released and the new walk still stands.
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.standHoldWalkCount == 1 && !r.standHoldReleased && StandTankHoldKeeps(r));
+    CHECK(r.standHoldSentWalk == walk && CountEvents(r, "stand-pull-tank-hold-lifted") == 0);
+    CHECK(r.note == "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again");
+    // A real refusal of the newest walk still lets the tank go.
+    OrderRefused(r, walk, "no-path: no path to the point");
+    CHECK(r.standHoldReleased && !StandTankHoldKeeps(r));
+    CHECK(CountEvents(r, "stand-pull-tank-hold-lifted") == 1);
+}
+
+// #1108: a step change ends the hold (ResetStep) with the walk it sent still queued, and the host's `fail:cancelled` arrives afterwards. The
+// walk is still the stand's own: it settles as such (nothing to do), never as another order's refusal (the straggler note, and for a tank on
+// straggler rung 1 an early summon). Fail-before: ResetStep cleared standHoldLastWalk, so the late drop fell to StragglerWalkRefused.
+static void TestStandPullWalkCancelAfterStepAdvance()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    std::string const walk = Tick(r, fight);
+    CHECK(walk == "walk Tanky -12250.0 -1497.5 132.8" && r.standHoldWalkCount == 1);
+    // The pack is done and the step moves on with the walk still queued: the hold goes, its answer is yet to come.
+    NextStep(r, "pack cleared");
+    CHECK(r.standHoldStep == static_cast<std::size_t>(-1) && r.state == State::Running);
+    OrderRefused(r, walk, "failed: the bot's engine could not carry the order out (fail:cancelled)");
+    CHECK(r.state == State::Running);
+    CHECK(r.note == "a walk of the tank back to its stand was dropped after its hold ended: nothing to do");
+}
+
 // #1108: a tank that opens and stays within kHoldReturnYd (8 yd) of the stand is never walked: the hold "keeps" only a run hold a walk placed,
 // and within the return reach there is none to place, by design (the stand leash's own reach rules hold the party). Pin only: passes before and
 // after the comment on that line.
@@ -66855,6 +66937,9 @@ int main()
     TestStandPullTankWalkWaitsForTheJoinWindow();
     TestStandPullTankWalkRefusedReleasesTheHold();
     TestStandPullTankWalkDroppedIsGivenBack();
+    TestStandPullStaleWalkCancelAfterTheHoldEnds();
+    TestStandPullReplacedWalkIsGivenBack();
+    TestStandPullWalkCancelAfterStepAdvance();
     TestStandPullTankWithinReturnYdIsNotWalked();
     TestStandPullTankWalkIsNotResentWhileTheTankMakesWay();
     TestStandPullNoLineOfSightChecksTheGatePicksToo();

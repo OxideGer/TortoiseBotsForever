@@ -3481,6 +3481,7 @@ struct Run
     std::string standHoldWalkOrder;
     std::string standHoldWalkWhy;
     std::string standHoldSentWalk; // the walk back the stand hold last sent: its refusal releases the hold (OrderRefused)
+    std::string standHoldLastWalk; // the last walk the stand hold sent, kept after the hold ends and across a step change (only a fresh run starts with none): a late (fail:cancelled) of it is settled here, never as another order's refusal
     // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
     // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
     std::uint32_t standHoldGen = 0;
@@ -12132,21 +12133,26 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             r.raidSwarmPendingMs = 0;
         }
     }
+    // #1108 follow-up: the stand hold's last walk of the tank, kept after the hold ends (standHoldLastWalk). The host drops a queued walk before it
+    // ran - the hold changed in between, or a newer walk of the hold replaced it (TbOrders.cpp `fail:cancelled`) - and that answer can arrive after
+    // the hold is gone. It is settled here, never as another order's refusal (StragglerWalkRefused, and its early summon), and a replaced walk's
+    // drop still gives the walk back to the hold that sent it.
+    if (!r.standHoldLastWalk.empty() && order == r.standHoldLastWalk && answer.find("(fail:cancelled)") != std::string::npos)
+    {
+        if (r.standHoldStep == r.step && !r.standHoldReleased && r.standHoldStep != static_cast<std::size_t>(-1))
+        {
+            if (r.standHoldWalkCount > 0)
+                --r.standHoldWalkCount;
+            r.note = "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again";
+        }
+        else
+            r.note = "a walk of the tank back to its stand was dropped after its hold ended: nothing to do";
+        return;
+    }
     // The stand hold's walk of the tank back to its stand (#1016) the host refused (no path from where the tank fights): the optional
     // positioning is dropped, never a pause: the tank is let go of the stand and the fight goes on.
     if (!r.standHoldSentWalk.empty() && order == r.standHoldSentWalk)
     {
-        // #1108: the host drops a queued walk before it ran (TbOrders.cpp Run: the hold changed between the queue and its turn), and the answer
-        // says so (`(fail:cancelled)`). That is not a refusal of the path: the walk is given back to the hold, which sends it again once its stall
-        // passes; it neither spends one of the six walks nor releases the hold.
-        if (r.standHoldStep == r.step && !r.standHoldReleased && answer.find("(fail:cancelled)") != std::string::npos)
-        {
-            r.standHoldSentWalk.clear();
-            if (r.standHoldWalkCount > 0)
-                --r.standHoldWalkCount;
-            r.note = "the walk of the tank back to its stand was dropped before it ran (the hold changed): it is sent again";
-            return;
-        }
         r.standHoldSentWalk.clear();
         if (r.standHoldStep != static_cast<std::size_t>(-1) && !r.standHoldReleased)
         {
@@ -15664,6 +15670,7 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
         return;
     order = walk;
     r.standHoldSentWalk = walk;
+    r.standHoldLastWalk = walk;
     ++r.standHoldWalkCount;
     r.standHoldWalked = true;
     r.standHoldWalkMs = r.runMs;
