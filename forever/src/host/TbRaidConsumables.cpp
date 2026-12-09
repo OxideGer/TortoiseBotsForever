@@ -385,8 +385,9 @@ bool LevellingFoodHeld(Player* bot)
             boostActive, logNow);
     }
     if (logNow)
-        sLog.outString("TortoiseBots: %s ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min",
-            bot->GetName().c_str());
+        LogAt("tortoisebots", LOG_LEVEL_WARN,
+            "TortoiseBots: {} ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min",
+            bot->GetName());
     return !allowed;
 }
 

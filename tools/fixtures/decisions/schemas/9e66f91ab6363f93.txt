@@ -1094,6 +1094,7 @@ struct Run
   wipeReturnOwed: bool
   wipeReturnStandRow: bool
   standWalkBlocked: bool
+  standRefused: bool
   wipeUpMs: std::uint32_t
   wipeClockResetDue: bool
   otherPartWaitOn: bool
@@ -1196,6 +1197,8 @@ struct Run
   directLosWalk: bool
   directLosAnswer: std::string
   directLosRetryStep: std::size_t
+  ritualRetryStep: std::size_t
+  ritualExclude: std::vector<std::string>
   goodLeadKnown: bool
   goodLeadX: float
   goodLeadY: float

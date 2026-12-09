@@ -20380,7 +20380,9 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // even when it lies before a placed run's start step (a run placed on the pull row: the stand is before it); with
     // none, no walk starts and the caller pauses with the return's refusal (StandReturnWalksBack).
     bool const standRefusedWalk = r.wipeReturnStandRow && StandPullRowStand(r) && last + 1 == r.step;
-    if (standRefusedWalk && (r.standRefused || StandPointRefused(f, r.plan->steps[last])))
+    // The index is checked before the lookup: `last` comes from the walk-back point search, and only an index inside the
+    // plan's rows is read (a safe lookup, never a read past the end).
+    if (standRefusedWalk && last < r.plan->steps.size() && (r.standRefused || StandPointRefused(f, r.plan->steps[last])))
     {
         // The stand's refusal sticks for the step (standRefused): a later re-arm must not take the read of an earlier
         // point for the stand's and walk the party into the pack. Only a fresh read of the stand clears it (WalkBack).
@@ -21845,8 +21847,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // The stand-row return's stand was read held: the refusal sticks for the step, so the walk back the rescue falls
     // back to never takes an earlier point's later read for the stand's and walks the party into the pack. Latched
     // here, where the stand's own read is judged, before the earlier points' reads replace it in the facts.
-    if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && r.strandIdx + 1 == r.step &&
-        StandPointRefused(f, r.plan->steps[r.strandIdx]))
+    if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && r.plan && r.strandIdx + 1 == r.step &&
+        r.strandIdx < r.plan->steps.size() && StandPointRefused(f, r.plan->steps[r.strandIdx]))
         r.standRefused = true;
     // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
@@ -22169,7 +22171,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
     // when the read is clear, the return's refusal (a pause) when it is still held.
-    if (r.standRefused && StandPullRowStand(r) && r.walkBackIdx + 1 == r.step)
+    if (r.standRefused && StandPullRowStand(r) && r.plan && r.walkBackIdx + 1 == r.step &&
+        r.walkBackIdx < r.plan->steps.size())
     {
         const PlanStep& stand = r.plan->steps[r.walkBackIdx];
         if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
