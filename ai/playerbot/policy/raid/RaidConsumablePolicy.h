@@ -420,13 +420,8 @@ inline bool FreeCastStateOk(Mode mode, bool mapAllowed, bool alive, bool inComba
 inline constexpr std::uint32_t kRefusedUseRetryMs = 30000;
 inline constexpr char const* kRefusedUseRetryKey = "raid consumable retry cd ";
 
-// Forever's Well Fed food auras (2026_11_05_05, made mutually exclusive by 2026_11_13_81): the stat buffs food leaves, three
-// of them the table's own rows. The +5% kill XP is a separate aura (kWellFedXpBoostAura) the core's script adds with them
-// while its own player condition holds; the open-world levelling food is due on that boost, never on a stat aura (#1074).
-inline constexpr std::uint32_t kWellFedXpAuras[] = {
-    1248406, 1248420, 1248421, 1248422, 1248688, 1249519, 1249520,
-    1249521, 1249523, 1249907, 1249926, 1249927, 1319310,
-};
+// The +5% kill XP aura (kWellFedXpBoostAura) the core's Well Fed script adds with every Well Fed food while its own player
+// condition holds. The open-world levelling food is due on that boost, never on a stat aura (#1074).
 inline constexpr std::uint32_t kWellFedXpBoostAura = 1243969;
 
 // The named retry cooldown of one refused use: ready on the first attempt, then held until the wait has passed. Pure, so

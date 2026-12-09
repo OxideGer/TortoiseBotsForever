@@ -347,8 +347,8 @@ bool OpenWorldLevellingFood(Player* bot, ai::raidcons::Category category)
         bot->GetLevel() < MaxLevelCompat();
 }
 
-// Any of Forever's Well Fed XP-boost auras on the bot, whichever food gave it (#1074): the open-world levelling food is not
-// due then, because the auras exclude each other and another one would only spend a ration to replace the same boost.
+// The Well Fed XP-boost aura (1243969), which the core adds with every Well Fed food, on the bot (#1074): the open-world
+// levelling food is not due then, because another Well Fed food would only spend a ration to replace the same boost.
 bool WellFedXpBoostActive(Player* bot)
 {
     return bot && bot->HasAura(ai::raidcons::kWellFedXpBoostAura);
