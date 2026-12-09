@@ -4594,6 +4594,101 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# bfd-full-1500: the way back from Lady Sarevess (step 100) to the Gelihast leg (step 101). The next plan row was 276 yd away, past
+# the entrance pool, so the run paused 'too-far' and the glue found no dry leg within 120 yd nearer to the goal; the migration adds
+# 7 move rows after the boss, four of them the plan's own entry-walk rows of leg 0 in reverse.
+BFD_WAY_BACK = os.path.join(ROOT, 'sql', 'world', '2026_12_10_02_tortoisebots_plan_blackfathom_deeps_sarevess_way_back.sql')
+BFD_WAY_BACK_MAX_HOP_YD = 100.0
+BFD_LADY_SAREVESS, BFD_OLD_SERRAKIS = 4831, 4830
+BFD_WAY_BACK_ROWS = [
+    (10, -329.390, 342.130, -52.700, 0),
+    (11, -337.300, 287.210, -52.570, 0),
+    (12, -324.740, 232.170, -55.780, BFD_SWIM_FLAG),
+    (13, -320.000, 192.000, -55.780, BFD_SWIM_FLAG),
+    (14, -350.400, 194.930, -55.780, BFD_SWIM_FLAG),
+    (15, -370.400, 180.000, -55.780, BFD_SWIM_FLAG),
+    (16, -373.330, 165.330, -55.240, 0),
+]
+# Rows 13..16 are the plan's own entry-walk rows of leg 0 (seq 31, 30, 29, 28 in that order).
+BFD_WAY_BACK_ENTRY_WALK = [(0, 31), (0, 30), (0, 29), (0, 28)]
+BFD_WAY_BACK_NEW_STEP = 318 + len(BFD_WAY_BACK_ROWS)
+
+
+def test_blackfathom_sarevess_way_back():
+    """bfd-full-1500: the plan walks back from Lady Sarevess to the Gelihast leg across the entrance pool.
+
+    The migration inserts 7 move rows as leg 1 seq 10..16 after the boss row (seq 9): no hop from the boss to leg 2 seq 0 is over
+    100 yd, rows 13..16 are the plan's own entry-walk rows of leg 0 reversed (point and flags), nothing else changes, the rows are
+    written again on a second run, the header carries the counts of the plan it makes and Old Serra'kis moves to step 325."""
+    problems = []
+    if not os.path.exists(BFD_WAY_BACK):
+        return [f'{os.path.basename(BFD_WAY_BACK)} is missing: step 101 is a 276 yd move with no plan row in between']
+    text = open(BFD_WAY_BACK, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    without_rows, without_units = final_plan('blackfathom_deeps', skip='sarevess_way_back')
+    # The plan without the migration ends leg 1 at the boss row: seq 10 and later is free.
+    if any(k[0] == 1 and k[1] >= 10 for k in without_rows):
+        problems.append('leg 1 already has a row at seq 10 or later without the migration')
+    # 1. The inserted rows: 7 moves, the table's points and flags, and leg 1 is contiguous 0..16.
+    leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
+    if leg1 != list(range(17)):
+        problems.append(f'leg 1 seqs are {leg1}, not 0..16')
+    for seq, x, y, z, flags in BFD_WAY_BACK_ROWS:
+        row = rows.get((1, seq))
+        if row is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != (x, y, z) or int(row['flags']) != flags:
+            problems.append(f'leg 1 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {(x, y, z)} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 1 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    # 2. Every other row is unchanged against the plan without the migration.
+    before = {k: v for k, v in without_rows.items() if not (k[0] == 1 and k[1] >= 10)}
+    after = {k: v for k, v in rows.items() if not (k[0] == 1 and k[1] >= 10)}
+    if before != after:
+        changed = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 1 seq 10..16 changed: {changed[:5]}')
+    if sorted(map(str, units)) != sorted(map(str, without_units)):
+        problems.append('the migration changed a unit row')
+    # 3. No 2D hop over 100 yd from the boss row to leg 2 seq 0, in plan order.
+    order = sorted(rows)
+    first, last = order.index((1, 9)), order.index((2, 0))
+    for i in range(first, last):
+        a, b = zf_xyz(rows[order[i]]), zf_xyz(rows[order[i + 1]])
+        hop = math.dist(a[:2], b[:2])
+        if hop > BFD_WAY_BACK_MAX_HOP_YD:
+            problems.append(f'{order[i]} -> {order[i + 1]} is a {hop:.1f} yd hop, over {BFD_WAY_BACK_MAX_HOP_YD:.0f}')
+    # 4. Rows 13..16 are leg 0's entry-walk rows (31, 30, 29, 28) reversed, point and flags.
+    for (seq, *_), key in zip(BFD_WAY_BACK_ROWS[3:], BFD_WAY_BACK_ENTRY_WALK):
+        got, want = rows.get((1, seq)), rows.get(key)
+        if got is None or want is None or zf_xyz(got) != zf_xyz(want) or int(got['flags']) != int(want['flags']):
+            problems.append(f'leg 1 seq {seq} is not leg {key[0]} seq {key[1]} ({zf_xyz(want) if want else None})')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_WAY_BACK))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # 6. The header counts equal the plan the migration makes: 7 legs, 380 steps, 148 pull groups, 205 unit rows, 7 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            len(BFD_WAY_BACK_ROWS))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want[1] != 380:
+        problems.append(f'the plan has {want[1]} steps, not 380')
+    # 7. Lady Sarevess is still leg 1's last boss row; Old Serra'kis moved to step 325.
+    leg1_bosses = sorted(k[1] for k, r in rows.items() if k[0] == 1 and r['kind'] == 'boss')
+    if leg1_bosses != [9] or int(rows[(1, 9)]['entry']) != BFD_LADY_SAREVESS:
+        problems.append(f'leg 1 boss rows are {leg1_bosses}, not the Lady Sarevess row at seq 9')
+    serrakis = [k for k, r in rows.items() if r['kind'] == 'boss' and int(r['entry']) == BFD_OLD_SERRAKIS]
+    if len(serrakis) != 1:
+        problems.append(f'{len(serrakis)} Old Serra\'kis boss rows')
+    elif order.index(serrakis[0]) != BFD_WAY_BACK_NEW_STEP:
+        problems.append(f'Old Serra\'kis is step {order.index(serrakis[0])}, not {BFD_WAY_BACK_NEW_STEP}')
+    return problems
+
+
 # TBF #1037: uldaman leg 7, the pull of group 4 (7290) beside Galgann's group.
 ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
 ULD_GALGANN = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_uldaman_galgann_stand.sql')
@@ -5403,6 +5498,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_serrakis_swim_route()
     print('blackfathom Old Serra\'kis swim route:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_sarevess_way_back()
+    print('blackfathom Sarevess way back:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
