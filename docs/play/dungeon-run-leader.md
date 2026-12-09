@@ -546,7 +546,7 @@ It finishes by flag `8` when the instance data reads `param` (with flag `32` rea
 | Event | Start | End |
 | :--- | :--- | :--- |
 | Keepers | Altar ritual | 4 keepers dead, then the door opens. |
-| Archaedas | Altar ritual | Waves fought, then the vault opens. |
+| Archaedas | Altar ritual | Custodians and Guardians die first; once the Vault Warders wake, Archaedas is burned, and his death despawns them and every statue. |
 | Keystone | Open with the Staff | The door opens. |
 | Seal | Wait step | The seal reads open. |
 | Temple Doors | Open | The doors read open. |
