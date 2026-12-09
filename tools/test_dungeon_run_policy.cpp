@@ -25109,12 +25109,38 @@ static void DirectLosEdge1164_4_LegBoundary()
 }
 
 // #1164: a lead bot already standing on the launch point (within its executor's stay range) is not walked back to it:
-// the leg's earlier point is tried at once, and with none the run pauses without sending the same order again.
+// the leg's earlier point is tried at once, and with none the run pauses without sending the same order again. The skip
+// asks the executor's own reach (StayPointReached, no margin): just past it the walk is sent and the retry goes out
+// from the point itself.
 static void DirectLosEdge1164_5_NoRetryFromTheSpotItStandsOn()
 {
     DungeonPlan plan;
     plan.steps = {LegRow(Step(PlanStepKind::Move, 10), 5), LegRow(Step(PlanStepKind::Move, 20), 5),
         LegRow(Step(PlanStepKind::MoveDirect, 30), 5), LegRow(Step(PlanStepKind::Move, 30), 5)};
+    // The plan the boundary is read on: the launch point (20) with no earlier point of its leg to fall back to.
+    DungeonPlan launch;
+    launch.steps = {LegRow(Step(PlanStepKind::Move, 20), 5), LegRow(Step(PlanStepKind::MoveDirect, 30), 5)};
+    {
+        // 4.25 yd short: past the executor's 4 yd stay range, so its `cmd move` would walk the lead bot and the walk
+        // back to the point is sent instead of the skip.
+        Run r = Start(&launch, 1);
+        Facts f = Party(15.75f);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight", &f);
+        CHECK(r.state == State::Running && r.walkBack && r.directLosWalk);
+        CHECK(r.walkBackIdx == 0);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.note.find("walking the lead bot back to the point of step 1") != std::string::npos);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+    }
+    {
+        // 3.9 yd short is inside the stay range: nothing to walk, and with no earlier point the refusal pauses.
+        Run r = Start(&launch, 1);
+        Facts f = Party(16.1f);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight", &f);
+        CHECK(r.state == State::Paused && !r.walkBack && !r.directLosWalk);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(Tick(r, f).empty());
+    }
     {
         Run r = Start(&plan, 2);
         Facts f = Party(20); // on the launch point

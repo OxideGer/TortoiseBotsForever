@@ -71,6 +71,7 @@
 #include "RemoteCommanderTasks.h"
 #include "RaidLayoutPolicy.h"
 #include "RezHoldPolicy.h"
+#include "StayArrivalPolicy.h" // StayPointReached: the executor's own stay range
 #include "../ai/playerbot/SwimPathPolicy.h" // kSwimSampleYd: the dry walk's water samples
 
 #include <algorithm>
@@ -11465,8 +11466,12 @@ inline std::size_t DirectLosLaunchPoint(const Run& r)
 }
 
 // Whether the lead bot stands where the walk to plan point `idx` ends (defined with the walk back's arrival below):
-// DirectLosWalkBack reads a launch point the lead bot already stands on.
+// the walk back's end and its stalled walk read it.
 inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx);
+
+// Whether the walk to plan point `idx` would move the lead bot at all (defined with DirectLosAtPoint below):
+// DirectLosWalkBack sends no walk the order cannot improve on.
+inline bool DirectLosStandsOnPoint(const Run& r, const Facts& f, std::size_t idx);
 
 // The current direct step's own order refused for no line of sight, with no
 // walk back on and a plain move point before it in its leg: the lead bot walks
@@ -11512,12 +11517,13 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     // one's points (PassWalkBackPoint would read a second point given up from one spot into an island).
     r.passSpotKnown = false;
     EnterPhase(r, Phase::Begin);
-    // The lead bot already stands on the launch point (inside its follow range, where its walk to the point would end
-    // anyway): there is no walk to send there, and the retry would go out from the very spot the order was refused at.
-    // The leg's earlier point is tried at once, and with none the run pauses without sending the order again. An exact
-    // launch point keeps its walk: only its own proof puts the lead bot on it (ExactWalkTo), so a lead bot standing a
-    // few yards off it is walked there as before.
-    if (facts && ExactLaunch(r.plan, r.step) != idx && DirectLosAtPoint(r, *facts, idx))
+    // The lead bot already stands on the launch point (within the walk's arrival radius, or within the executor's stay
+    // range, where its return-to-stay would not walk it): there is no walk to send there, and the retry would go out
+    // from the very spot the order was refused at. A bot past the stay range but short of the arrival radius is walked,
+    // since the order would still move it. The leg's earlier point is tried at once, and with none the run pauses
+    // without sending the order again. An exact launch point keeps its walk: only its own proof puts the lead bot on
+    // it (ExactWalkTo), so a lead bot standing a few yards off it is walked there as before.
+    if (facts && ExactLaunch(r.plan, r.step) != idx && DirectLosStandsOnPoint(r, *facts, idx))
     {
         if (!StartDirectLosFallback(r))
             DirectLosWalkBackPause(r);
@@ -21783,6 +21789,20 @@ inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx)
     // as far as the order can take it. Half a yard over the range keeps the arrival check off the executor's edge.
     float const arriveYd = std::max(kArriveYd, f.followYd + 0.5f);
     return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, goalZ) <= arriveYd;
+}
+
+// Whether the walk to plan point `idx` would move the lead bot at all: inside kArriveYd the walk is done, and inside
+// the executor's stay range its return-to-stay never walks it (StayPointReached, with no margin over that range), so
+// a bot standing there is as close to the point as the order can put it. A bot past the range is walked: the order
+// would move it.
+inline bool DirectLosStandsOnPoint(const Run& r, const Facts& f, std::size_t idx)
+{
+    if (!r.plan || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[idx];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, WalkGoalZ(f, p.x, p.y, p.z)) <= kArriveYd)
+        return true;
+    return StayPointReached(f.leadX - p.x, f.leadY - p.y, f.leadZ - p.z, f.followYd);
 }
 
 // The direct step's walk back arrived (DirectLosWalkBack): the one retry is armed for the next send.
