@@ -48,6 +48,18 @@ namespace ai
         return pointZ - surfaceZ > kStoredLegMaxAirYd;
     }
 
+    // Whether a dispatched walk point hangs in the air. Flying bots and
+    // transport passengers are exempt; a point confirmed by a walkable navmesh
+    // polygon at its own height (a WMO deck or bridge whose static surface
+    // lookup missed) is a real floor, not empty sky.
+    inline bool DispatchPointHangsInTheAir(bool botFlying, bool onTransport,
+        float pointZ, float surfaceZ, bool hasNavmeshFloor)
+    {
+        if (botFlying || onTransport || hasNavmeshFloor)
+            return false;
+        return StoredLegHangsInTheAir(pointZ, surfaceZ);
+    }
+
     // What the leg replay decided (RouteReplayDecide).
     enum class RouteReplayVerdict : std::uint8_t
     {

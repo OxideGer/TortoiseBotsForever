@@ -69,6 +69,15 @@ static void TestStoredLegAirVerdict()
     float const nan = std::numeric_limits<float>::quiet_NaN();
     CHECK(!StoredLegHangsInTheAir(26.2f, nan));
     CHECK(!StoredLegHangsInTheAir(nan, 26.2f));
+    // Unified dispatch air verdict: flying bots, transport passengers and
+    // points confirmed on a walkable navmesh floor are never refused; empty
+    // sky without a floor is.
+    CHECK(DispatchPointHangsInTheAir(false, false, 17478.0f, 59.5f, false));
+    CHECK(!DispatchPointHangsInTheAir(true, false, 17478.0f, 59.5f, false));
+    CHECK(!DispatchPointHangsInTheAir(false, true, 17478.0f, 59.5f, false));
+    CHECK(!DispatchPointHangsInTheAir(false, false, 17478.0f, 59.5f, true));
+    CHECK(!DispatchPointHangsInTheAir(false, false, 59.5f + 10.0f, 59.5f, false));
+    CHECK(!DispatchPointHangsInTheAir(false, false, 26.2f, -200000.0f, false));
 }
 
 static void TestUnreachableNeverWalks()

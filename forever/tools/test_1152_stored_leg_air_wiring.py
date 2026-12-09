@@ -25,28 +25,57 @@ TRAVEL_H = (ROOT / "ai/playerbot/strategy/actions/MoveToTravelTargetAction.h").r
 
 
 class StoredLegAirGuard(unittest.TestCase):
-    def test_the_fallback_skips_a_missing_surface(self):
-        start = MOVE.index("if (ReplayStoredLeg(bot, botPos, path, replayedGoal, replayPath))")
-        fallback = MOVE[start:MOVE.index("route replay kept the stored leg", start)]
-        self.assertIn("map->GetWaterOrGroundLevel(bot->GetPhaseShift()", fallback)
-        self.assertIn("ai::StoredLegHangsInTheAir(path[i].getZ(), surface)", fallback)
-        # The old guard refused whenever the surface was INVALID_HEIGHT, which
-        # is exactly the dock case: no static sample is no evidence of air.
-        self.assertNotIn("surface <= INVALID_HEIGHT", fallback)
+    def test_air_helper_skips_missing_surface_and_checks_navmesh_floor(self):
+        start = MOVE.index("static bool DispatchPointAirborne(")
+        helper = MOVE[start:MOVE.index("static bool ReplayStoredLeg(", start)]
+        self.assertIn("map->GetWaterOrGroundLevel(bot->GetPhaseShift()", helper)
+        self.assertIn("ai::StoredLegHangsInTheAir(pos.getZ(), surface)", helper)
+        self.assertIn("ai::DispatchPointHangsInTheAir(", helper)
+        # Missing static sample (INVALID_HEIGHT) is no evidence of air.
+        self.assertNotIn("surface <= INVALID_HEIGHT", helper)
 
-    def test_a_floating_point_is_bypassed_not_flown(self):
+    def test_single_point_branch_refuses_air_before_launch(self):
+        start = MOVE.index("if (singlePointMove)")
+        branch = MOVE[start:MOVE.index("bool const hazardRewrote =", start)]
+        air_idx = branch.index("DispatchPointAirborne(bot, movePosition,")
+        self.assertLess(air_idx, branch.index("mm.MovePoint("))
+        self.assertLess(air_idx, branch.index("WalkChecked("))
+        self.assertIn("dispatchMove.moveFailReason = MOVE_FAIL_INVALID_DEST;", branch)
+
+    def test_multi_point_guard_runs_after_replay_for_all_branches(self):
         start = MOVE.index("if (ReplayStoredLeg(bot, botPos, path, replayedGoal, replayPath))")
-        fallback = MOVE[start:MOVE.index("route replay kept the stored leg", start)]
-        self.assertIn("path.resize(airAt);", fallback)
-        self.assertIn("if (path.size() < 2)", fallback)
-        self.assertIn("replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;", fallback)
-        self.assertIn("return false;", fallback)
+        section = MOVE[start:MOVE.index("route replay kept the stored leg", start)]
+        self.assertIn("for (std::size_t i = 1; i < path.size(); ++i)", section)
+        self.assertIn("DispatchPointAirborne(bot, path[i], surface)", section)
+        self.assertIn("path.resize(airAt);", section)
+        self.assertIn("if (path.size() < 2)", section)
+        self.assertIn("replayLog.moveFailReason = MOVE_FAIL_INVALID_DEST;", section)
+        self.assertIn("return false;", section)
+
+    def test_stair_restore_never_restores_airborne_z(self):
+        start = MOVE.index("bool const stairAirborne =")
+        snippet = MOVE[start:start + 450]
+        self.assertIn("ai::StoredLegHangsInTheAir(navmeshZ, clampedZ)", snippet)
+        self.assertIn("DispatchPointAirborne(", snippet)
+        self.assertIn("!stairAirborne && ai::KeepStairNavmeshZ(", snippet)
+
+    def test_non_detailed_teleport_refuses_airborne_destination(self):
+        start = MOVE.index("WorldPosition teleportPosition = movePath.GetBack();")
+        snippet = MOVE[start:MOVE.index("bot->TeleportTo(teleportPosition.GetMapId()", start)]
+        self.assertIn("!DispatchPointAirborne(bot, teleportPosition,", snippet)
 
     def test_the_limit_and_verdict_are_policy(self):
         self.assertIn("constexpr float kStoredLegMaxAirYd = 15.0f;", POLICY)
         self.assertIn("inline bool StoredLegHangsInTheAir(float pointZ, float surfaceZ)", POLICY)
+        self.assertIn("inline bool DispatchPointHangsInTheAir(", POLICY)
         self.assertIn("if (surfaceZ <= -100000.0f)\n            return false;", POLICY)
         self.assertNotIn("static constexpr float kStoredLegMaxAirYd", MOVE)
+
+    def test_airborne_bot_bypasses_watched_rescue_block(self):
+        start = TRAVEL.index("bool MoveToTravelTargetAction::TryRescueStuckTravel(")
+        fn = TRAVEL[start:TRAVEL.index("bot->TeleportTo(landing.GetMapId()", start)]
+        self.assertIn("ai::StuckTravelRescueWatched(watched, botAirborne)", fn)
+        self.assertIn("ai::DispatchPointHangsInTheAir(", fn)
 
 
 class RepeatedMeshHopGuard(unittest.TestCase):
