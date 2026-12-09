@@ -1216,6 +1216,8 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         ai->SetMovementStrategy("follow");
         if (ai::Value<ObjectGuid>* value = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target"))
             value->Set(ObjectGuid());
+        // The free target is the bot's newest order: a placement's row and its stay go, exactly as on the chat shortcut.
+        place::NoteBotOrdered(bot, "free");
         return "ok";
     }
     if (o.verb == "co" || o.verb == "nc")
@@ -1931,7 +1933,7 @@ uint8 WantedRole(ObjectGuid bot)
     return role == Roles().end() ? uint8(0) : role->second;
 }
 
-bool ReleasePlaceStay(Player* bot, uint32 seq)
+bool ReleasePlaceStay(Player* bot, uint32 seq, float x, float y, float z, uint32 map)
 {
     if (!bot)
         return false;
@@ -1941,8 +1943,15 @@ bool ReleasePlaceStay(Player* bot, uint32 seq)
     PlayerbotAI* ai = AiOf(bot);
     if (!ai || !ai->GetAiObjectContext())
         return false;
-    ai->Reset();
-    ai->SetMovementStrategy("follow");
+    ai::PositionMap& positions = ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
+    ai::PositionEntry const& stay = positions["stay"];
+    if (!place::StayOwnedByRow(stay.valueSet, stay.mapId, stay.x, stay.y, stay.z, x, y, z, map))
+        return false;      // a newer stay elsewhere, or a point on another map: not this row's
+    // Clear the stay only: the bot keeps whatever movement mode it has now (a new master's follow, a death, a teleport). Reset/follow here
+    // used to clobber a newer order this row no longer owns.
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
+    ai->ChangeStrategy("-stay", BotState::BOT_STATE_COMBAT);
     return true;
 }
 
@@ -2283,12 +2292,37 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
     PlayerbotAI* ai = AiOf(bot);
     bool const engine = ai && ai->GetAiObjectContext();
 
+    // A spec order rebuilds the kit, so on a bot whose role a run, the dungeon finder or a group fill holds for a while it would leave the
+    // party's slot and the kit disagreeing (the order queue does not refuse `.tb spec` in a run). The order is refused until that role ends.
+    if (write.specTab >= 0 && !write.roleSet)
+    {
+        uint8 const active = PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid);
+        uint8 const lasting = PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid);
+        if (active != 0 && active != lasting)
+        {
+            code = "temporary-role";
+            detail = bot->GetName() + " is on a temporary role a run, a group fill or the dungeon finder holds: try the spec again after that role ends";
+            return false;
+        }
+    }
+
+    // #1029: a role order and a spec order settle each other, so the last one wins. A `.tb spec` of the protection tree is a tank order
+    // (the tab says the bot plays the tank kit), and an owner's dps or healer role order supersedes a stored protection tab the same write
+    // does not name; without that, whichever order came later was silently overridden by the other one.
+    TortoiseBots::slice::spec::RoleSpecOrder const settled = TortoiseBots::slice::spec::SettleRoleSpecOrder(
+        unsigned(bot->GetClass()),
+        TortoiseBots::slice::spec::RoleSpecOrder{ write.roleSet, write.role, write.lasting, int(write.specTab),
+            int(PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid)),
+            PlayerbotAIStorage::Instance().GetPlayerLastingRole(guid),
+            PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid) });
+    RoleSpecWrite const eff{ settled.roleSet, settled.role, static_cast<int8>(settled.specTab), settled.lasting };
+
     // Slice 10: a tank order is honoured only by a class this slice gives a tank kit. A real player has no bot kit, so the
     // rule is about the bot characters only.
-    if (write.roleSet && hostBot)
+    if (eff.roleSet && hostBot)
     {
         TortoiseBots::slice::hybrid::TankOrderStep const plan = TortoiseBots::slice::hybrid::PlanTankOrder(
-            unsigned(bot->GetClass()), write.role == RoleTank,
+            unsigned(bot->GetClass()), eff.role == RoleTank,
             PlayerbotAIStorage::Instance().GetPlayerForcedRole(guid) == RoleTank,
             ai && ai->GetForcedRole() == RoleTank);
         if (plan.refuse)
@@ -2310,30 +2344,30 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
         }
     }
 
-    if (write.roleSet)
+    if (eff.roleSet)
     {
-        PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, write.role);
-        if (write.lasting)
-            PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, write.role);
+        PlayerbotAIStorage::Instance().SetPlayerForcedRole(guid, eff.role);
+        if (eff.lasting)
+            PlayerbotAIStorage::Instance().SetPlayerLastingRole(guid, eff.role);
         if (hostBot)
         {
-            if (write.role)
-                Roles()[guid] = write.role;
+            if (eff.role)
+                Roles()[guid] = eff.role;
             else
                 Roles().erase(guid);
         }
     }
     int8 const oldSpecTab = PlayerbotAIStorage::Instance().GetPlayerForcedSpecTab(guid);
-    bool const specChanged = write.specTab >= -1 && write.specTab != oldSpecTab;
-    if (write.specTab >= -1)
-        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, write.specTab);
+    bool const specChanged = eff.specTab >= -1 && eff.specTab != oldSpecTab;
+    if (eff.specTab >= -1)
+        PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(guid, eff.specTab);
 
     if (engine)
     {
         engineNow = true;
         sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
         // A spec-only write rebuilds from the role the engine holds; a role write sets it first. The movement mode is kept.
-        ApplyKit(ai, write.roleSet ? write.role : ai->GetForcedRole(), write.roleSet);
+        ApplyKit(ai, eff.roleSet ? eff.role : ai->GetForcedRole(), eff.roleSet);
         if (specChanged)
             autogear::RefitRecordedGearMode(bot);
     }
@@ -2342,8 +2376,19 @@ bool ApplyRoleSpec(Player* bot, RoleSpecWrite const& write, bool& engineNow, std
 
     // #927: a spec word re-spends the talents into its tree, after the forced tab above is saved (a spec change, or points
     // spent outside the word's tree). A bare role (specTab -1) never respecs here.
-    if (write.specTab >= 0)
-        TortoiseBots::talents::RespecForSpec(bot, write.specTab, specChanged);
+    if (eff.specTab >= 0)
+        TortoiseBots::talents::RespecForSpec(bot, eff.specTab, specChanged);
+
+    // #1029: Righteous Fury (25780) belongs to the kit the engine plays, so the decision is taken on that kit after the writes (the engine
+    // builds it above). A role a run or a group fill holds for a while keeps a forced protection tree, a `.tb spec` write sets no role, and a
+    // cleared spec lets the role or the talents decide; the role or the written tab alone would strip the tank's aura or leave it on a
+    // damage kit. A real player's character has no bot kit, so its own aura is never touched. A bare release without an engine leaves the
+    // role automatic and the engine-off AI still holds the old one, so the kit is not known yet and the aura waits for the engine's tick.
+    bool const kitKnown = engine || eff.role != 0 || eff.specTab >= -1;
+    if (kitKnown && hostBot && bot->GetClass() == CLASS_PALADIN &&
+        TortoiseBots::slice::hybrid::PaladinKitDropsRighteousFury(unsigned(bot->GetClass()),
+            AiFactory::GetCombatKitSpecTab(bot, ai)))
+        bot->RemoveAurasDueToSpell(25780);
 
     code.clear();
     detail.clear();
@@ -2945,13 +2990,20 @@ bool HandleRole(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         }
         if (!ai)
         {
-            // No engine yet: the role is stored for the brain that is built later (BeforeEngineTick compares it with the AI's), and that is true now.
-            PlayerbotAIStorage::Instance().SetPlayerForcedRole(bot->GetGUID(), role);
-            PlayerbotAIStorage::Instance().SetPlayerLastingRole(bot->GetGUID(), role);
-            if (role)
-                Roles()[bot->GetGUID()] = role;
-            else
-                Roles().erase(bot->GetGUID());
+            // No engine yet: ApplyRoleSpec stores the role for the brain that is built later (BeforeEngineTick compares it with the AI's) and
+            // takes the same decisions the engine path takes, the Righteous Fury cleanup included (#1029).
+            RoleSpecWrite write;
+            write.roleSet = true;
+            write.role = role;
+            write.lasting = true;
+            bool engineNow = false;
+            std::string code, detail;
+            if (!ApplyRoleSpec(bot, write, engineNow, code, detail))
+            {
+                rec.S("status", "refused").S("code", code).T("msg", detail);
+                emit(rec);
+                continue;
+            }
             rec.S("status", "stored");
             emit(rec);
             continue;
@@ -3135,8 +3187,18 @@ bool HandleSpec(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         PlayerbotAI* ai = AiOf(bot);
         if (!ai)
         {
-            PlayerbotAIStorage::Instance().SetPlayerForcedSpecTab(bot->GetGUID(), int8(tab));
-            ai::slice::aistore::InvalidateStrategySnapshots(bot->GetGUID().GetCounter());
+            // No engine yet: ApplyRoleSpec settles this tab against the stored role and writes the role a protection tab names, so the
+            // brain built later plays the kit this order decided (a lasting dps role plus a protection tab becomes a tank order).
+            RoleSpecWrite write;
+            write.specTab = int8(tab);
+            bool engineNow = false;
+            std::string code, detail;
+            if (!ApplyRoleSpec(bot, write, engineNow, code, detail))
+            {
+                rec.S("status", "refused").S("code", code).T("msg", detail);
+                reply.Line(rec);
+                continue;
+            }
             rec.S("status", "stored");
             reply.Line(rec);
             continue;

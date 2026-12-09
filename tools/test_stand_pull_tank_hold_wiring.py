@@ -89,7 +89,9 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("asks.push_back(nearestLeft);", fn)
         # only the stand's sight is written for it: its patrol read and the tank's sight stay as the step read left them
         self.assertIn("if (!left)\n            u.losLead", fn)
-        self.assertIn("if (!left)\n            u.patrols", fn)
+        # #1028 put the patrol read and the lap it feeds in one guarded block: both stay as the step read left them.
+        self.assertIn("if (!left)\n        {\n            u.patrols = o.ownWaypoint || o.followsWaypointLeader;\n"
+                      "            u.cycleMs = o.cycleMs;", fn)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
 #include "host/TbH3.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbLootHelpers.h"
+#include "host/TbPetFactory.h"
 #include "host/TbTestKitItems.h"
 #include "host/cmd/TbGearupPure.h"
 #include "host/cmd/TbReplacePure.h"
@@ -674,6 +675,8 @@ bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         uint32 const level = requestedLevel ? requestedLevel : target->GetLevel();
         Tally tally;
         GearUpTarget(reply, target, role, level, replace, sender, tally);
+        // A bow, gun or crossbow from the set (or kept) needs ammo of its kind in the bags and selected.
+        p11::EnsureHunterStarterAmmo(target);
         total.equipped += tally.equipped;
         total.replaced += tally.replaced;
         total.destroyed += tally.destroyed;

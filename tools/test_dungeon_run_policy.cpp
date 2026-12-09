@@ -13607,6 +13607,769 @@ static void TestWipeReturnSaysWhyItRefused()
     CHECK(r.strandDue && r.strandWipe);
 }
 
+// Issue #1104 (live Maraudon orange step 285): after a wipe-level loss on a stand-pull PULL row with the lead bot off
+// the row's stand, the regroup owes the wipe's return: the party is teleported back to the stand (or walks there when
+// the return does not apply), and the re-pull goes out from the stand again with the hold and leash armed as on first
+// arrival.
+// The row: step 1 the stand (50), step 2 the stand-pull pull row (80). The lead bot ends the fight at 105: 55 yd from
+// the stand and 25 yd from the pull point, inside the old walk-back shortcut (toStep <= kApproachYd and <= toLast).
+static DungeonPlan StandRow1104Plan(std::uint32_t flags = ai::kPlanFlagStandPull)
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f),
+        PullStep(80.0f, {1}, flags)};
+    return plan;
+}
+
+// The fight over and three dead with the lead bot alive: the wipe-level loss that starts the regroup (the stand-row
+// return owed). The regroup has not ticked on the dead yet, so the caller's own first facts decide its revive.
+static void StandRow1104WipeArmed(Run& r, float leadX)
+{
+    Facts fight = Party(leadX);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(leadX);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1);
+}
+
+// The same, ticked on to the revive of a party no living member can raise (the plain regroup).
+static void StandRow1104Wipe(Run& r, float leadX)
+{
+    StandRow1104WipeArmed(r, leadX);
+    Facts dead = Party(leadX);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    CHECK(Tick(r, dead) == "revive party");
+}
+
+// The party up and gathered on the lead bot (the regroup's end reads it).
+static Facts StandRow1104Up(float leadX)
+{
+    Facts up = Party(leadX);
+    up.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : up.members)
+        m.x = leadX;
+    up.maxMemberYd = 2;
+    up.pointLiquid = [](float, float, float) { return false; };
+    up.pointFloorZ = [](float, float, float z) { return z; };
+    return up;
+}
+
+// The rescue orders to the landing (a read clear each tick; the members first, the lead bot last), then the glue's
+// teleport read back at the point. Returns the number of lead-bot teleports sent.
+static int StandRow1104Land(Run& r, Facts& up)
+{
+    std::vector<std::string> sent;
+    for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) && sent.size() < 5; ++i)
+    {
+        RescueReadClear(up, r);
+        std::string const o = Tick(r, up);
+        if (!o.empty())
+            sent.push_back(o);
+    }
+    CHECK(sent.size() == 5); // the four members, then the lead bot
+    CHECK(sent[0].compare(0, 11, "rescue Ann ") == 0);
+    bool leadSent = false;
+    for (std::string const& o : sent)
+        leadSent = leadSent || o.compare(0, 12, "rescue from ") == 0;
+    CHECK(leadSent);
+    up.leadX = r.plan->steps[r.strandIdx].x;
+    up.leadY = r.plan->steps[r.strandIdx].y;
+    up.leadZ = r.plan->steps[r.strandIdx].z;
+    for (std::uint32_t ms = 0; ms <= kStrandSettleMs && r.strandOn; ms += kTickMs)
+        Tick(r, up);
+    CHECK(!r.strandOn);
+    return leadSent ? 1 : 0;
+}
+
+// T1: the wipe return lands the party back at the stand with its own note (D6), the run continues from the stand's
+// step, and the re-pull goes out from the stand with the leash armed (D7). Fails before the fix: the near wipe of a
+// stand-pull row with the lead bot alive owed no return and the walk back's shortcut left the party at the tank's spot.
+static void TestStandPullWipeReturnsToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow); // the regroup owes the stand's return
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1);
+    CHECK(r.note == "the wipe on the stand pull of step 3: every bot is teleported to the last reached point (step 2) "
+        "and the pull goes out from the stand again");
+    CHECK(StandRow1104Land(r, up) == 1);
+    CHECK(r.step == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    // Back on the pull row, the party at the stand, its pack in shot: the pull goes out from the stand, leash armed.
+    Facts pull = Party(50.0f);
+    pull.pullStand = true;
+    pull.leadShotYd = 29.5f;
+    pull.seen = true;
+    UnitFact own;
+    own.guid = 9;
+    own.entry = 1;
+    own.distLead = 20.0f;
+    own.losLead = true;
+    own.hostile = true;
+    own.attackable = true;
+    pull.units = {own};
+    pull.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : pull.members)
+        m.x = 50.0f;
+    pull.maxMemberYd = 2;
+    CHECK(Tick(r, pull).empty()); // the stand's move row is done: the run is on the pull row
+    CHECK(r.step == 2);
+    CHECK(Tick(r, pull) == "pullback 9");
+    CHECK(r.standLeashOn);
+}
+
+// T2: the same wipe on a plain pull row (no stand flag) keeps today's way back: no return, and the walk back's own
+// shortcut leaves the party where it is. Pins that every other row is unchanged.
+static void TestPlainPullWipeKeepsTodaysWayBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan(0);
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue && !r.walkBack);
+    CHECK(r.note.find("the wipe on the stand pull") == std::string::npos); // no stand-row return, no walk it sends
+}
+
+// T3: a lead bot on the stand (within kHoldReturnYd) owes nothing: no return, no stand-row latch.
+static void TestStandPullWipeOnTheStandOwesNothing_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 55.0f); // 5 yd from the stand
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(55.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue);
+}
+
+// T4: a living real player in the party keeps the walk back (WipeReturnApplies is false): the party walks to the stand
+// instead (D4), the fallback of D2. Fails before the fix: the walk back's shortcut left it at the tank's spot.
+static void TestStandPullWipeWithAPlayerWalksToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    dead.players.push_back(visitor);
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.walkBackDue);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow); // the return does not apply to a player's party
+    CHECK(Tick(r, dead) == "revive party");
+    Facts up = StandRow1104Up(105.0f);
+    up.players.push_back(visitor);
+    CHECK(Tick(r, up).empty());
+    CHECK(!r.strandDue);
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the walk back's point is the stand, the shortcut skipped
+}
+
+// T5: a stand-row return refused by a reason no wait clears does not pause (D5): the run falls to the walk back to
+// the stand. Fails before the fix: the refusal paused "the party does not walk back into it".
+static void TestStandPullRefusedReturnWalksBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    r.strandStep = r.step; // WipeReturnWhy: the step was already teleported to (no wait clears it)
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.state == State::Running); // never the pause
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+}
+
+// T6: the bounds stand (D8): three wipe-level losses on the stand row with the return landing in between, and the third
+// pauses by the existing area rule. Never more than the two returns.
+static void TestStandPullWipeLoopStillPauses_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    int returns = 0;
+    for (int i = 0; i < 2; ++i)
+    {
+        StandRow1104Wipe(r, 105.0f);
+        CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+        Facts up = StandRow1104Up(105.0f);
+        CHECK(Tick(r, up).empty());
+        CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1);
+        returns += StandRow1104Land(r, up);
+        CHECK(r.step == 1);
+        Facts stand = Party(50.0f);
+        Tick(r, stand); // back on the pull row for the next wipe
+        CHECK(r.step == 2);
+    }
+    CHECK(returns == 2);
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    Tick(r, dead);
+    CHECK(r.state == State::Paused && r.note.find("wipe loop at ") == 0);
+    CHECK(!r.wipeReturnDue && !r.strandDue); // no third return
+}
+
+// T7: a stand-row near wipe with a living resurrector among the survivors: the regroup's resurrection hold runs first
+// (no `revive party` before it, the dead raise where they lie), and the stand return arms after that. Fails before the
+// fix: the stand-row return was the full wipe's there, so `revive party` went out on the first tick and released the
+// dead into corpse runs.
+static void TestStandPullWipeHoldsForThePartysResurrector_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts held = Party(105.0f);
+    held.dead = 3;
+    held.alive = 2;
+    held.deadNames = {"Ann", "Bo", "Cy"};
+    held.rezHold = true;
+    held.rezMembers = RezRoster(false, 500); // a living priest with its mana
+    for (std::size_t i = 2; i < held.rezMembers.size(); ++i)
+    {
+        held.rezMembers[i].dead = true;
+        held.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, held).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    for (int i = 0; i < 20; ++i)
+        CHECK(Tick(r, held).empty()); // the hold runs: no `revive party` inside its budget
+    CHECK(!r.reviveSent);
+    // The priest raised them: the party up and gathered, and the stand return arms then.
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow);
+    CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
+}
+
+// T7b: the same hold survives a pause and the resume's regroup. The pause keeps the debt (wipeReturnOwed) it names, so
+// the stand-row latch (wipeReturnStandRow) must stay with it: the resume's BeginRegroup clears both, and the regroup
+// then released the dead with `revive party` as a full wipe's while their bodies lay beside the pack. Fails before the
+// fix: the pause drops the row (checked at once), and the regroup after the resume sends `revive party`.
+static void TestStandPullPauseResumeKeepsTheResHold_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Pause(r, "test");
+    CHECK(r.wipeReturnOwed && r.wipeReturnStandRow); // the debt and the row it belongs to both stay
+    CHECK(Resume(r));
+    CHECK(r.wipeReturnOwed && r.wipeReturnStandRow);
+    Facts held = Party(105.0f);
+    held.dead = 3;
+    held.alive = 2;
+    held.deadNames = {"Ann", "Bo", "Cy"};
+    held.rezHold = true;
+    held.rezMembers = RezRoster(false, 500); // a living priest with its mana
+    for (std::size_t i = 2; i < held.rezMembers.size(); ++i)
+    {
+        held.rezMembers[i].dead = true;
+        held.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, held).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+    for (int i = 0; i < 20; ++i)
+        CHECK(Tick(r, held).empty()); // the hold runs: no `revive party` inside its budget
+    CHECK(!r.reviveSent);
+    // The priest raised them: the party up and gathered, and the stand return arms then.
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.wipeReturnStandRow);
+}
+
+// T8: a stand-row return whose armed rescue is refused before any bot moved (a member the host will not move) falls
+// back to the walk back to the stand, never pausing the bot-only party beside the pack; a party one sent teleport
+// already split still pauses with the reason. Fails before the fix: the arming cleared the stand-row latch and the
+// rescue's own stop paused. Round 4: a stand the return refused itself (wet, or held by live hostiles) is no walk's
+// target: the newest earlier point the return accepts is walked, and with none the run pauses with the refusal.
+static void TestStandPullArmedReturnRefusedWalksBack_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    // A pool over the landing (a patrol the plan does not know can stand there): the rescue's own landing check refuses.
+    auto wetLanding = [](float, float, float) { return true; };
+    // A. A wet stand: the rescue stops on its own landing check, before any member moved, and the stand the return
+    // refused is no walk back's target either (round 4). Every point is wet, so no earlier point the return accepts
+    // is left: the run pauses with the return's refusal instead of walking the party into the liquid.
+    Run wet = Start(&plan, 2);
+    wet.checkpoint = 1;
+    wet.routeKnown = true;
+    StandRow1104Wipe(wet, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(wet, up).empty());
+    CHECK(wet.strandDue && wet.strandWipe && wet.wipeReturnStandRow);
+    Facts flooded = up;
+    flooded.pointLiquid = wetLanding;
+    RescueReadClear(flooded, wet);
+    CHECK(Tick(wet, flooded).empty());
+    CHECK(wet.state == State::Paused); // never a walk into the stand
+    CHECK(!wet.strandDue && !wet.strandWipe && !wet.wipeReturnStandRow);
+    CHECK(!wet.walkBack);
+    CHECK(wet.note == "wipe return refused: the teleport to the point of step 2 is not taken: the point or a member's "
+        "landing is in liquid or off the lead bot's floor (the party does not walk back into it)");
+    // B. A member the rescue cannot move before its first teleport: the same walk back.
+    Run offMap = Start(&plan, 2);
+    offMap.checkpoint = 1;
+    offMap.routeKnown = true;
+    StandRow1104Wipe(offMap, 105.0f);
+    Facts up2 = StandRow1104Up(105.0f);
+    CHECK(Tick(offMap, up2).empty());
+    CHECK(offMap.strandDue && offMap.wipeReturnStandRow);
+    Facts otherMap = up2;
+    otherMap.members[0].yd = 1000.0f;
+    CHECK(Tick(offMap, otherMap).empty());
+    CHECK(offMap.state == State::Running);
+    CHECK(!offMap.strandDue && !offMap.wipeReturnStandRow);
+    CHECK(offMap.walkBack && offMap.walkBackIdx == 1);
+    // C. The first member's teleport refused by the host: nobody moved, the same walk back.
+    Run refused = Start(&plan, 2);
+    refused.checkpoint = 1;
+    refused.routeKnown = true;
+    StandRow1104Wipe(refused, 105.0f);
+    Facts up3 = StandRow1104Up(105.0f);
+    CHECK(Tick(refused, up3).empty());
+    std::string first;
+    for (int i = 0; i < 3 && first.empty(); ++i)
+    {
+        RescueReadClear(up3, refused);
+        first = Tick(refused, up3);
+    }
+    CHECK(first.find("rescue Ann from ") == 0);
+    OrderRefused(refused, first, "landing: Ann's landing is off its floor band or in liquid.", &up3);
+    CHECK(refused.state == State::Running);
+    CHECK(!refused.wipeReturnStandRow && !refused.strandDue);
+    CHECK(refused.walkBack && refused.walkBackIdx == 1);
+    CHECK(refused.note.find("the teleport of Ann was refused") != std::string::npos);
+    // D. A split party (every member's teleport sent, then the landing read fails): the pause stands.
+    Run split = Start(&plan, 2);
+    split.checkpoint = 1;
+    split.routeKnown = true;
+    StandRow1104Wipe(split, 105.0f);
+    Facts up4 = StandRow1104Up(105.0f);
+    CHECK(Tick(split, up4).empty());
+    CHECK(split.strandDue && split.wipeReturnStandRow);
+    for (int i = 0; i < 4; ++i)
+    {
+        RescueReadClear(up4, split);
+        CHECK(Tick(split, up4).find("rescue ") == 0);
+    }
+    CHECK(split.skipMembersSent == 4);
+    Facts failed = up4;
+    failed.members[0].yd = 1000.0f;
+    Tick(split, failed);
+    CHECK(split.state == State::Paused);
+    CHECK(split.note.find("wipe return refused: the teleport to the point of step 2 is not taken") == 0);
+}
+
+// T9: the survivors of a stand-row near wipe die before the regroup's first tick. The full wipe's latch takes the return
+// over (the regroup's own baseline was read on this tick, so it does not restart), and the party revived at the entrance
+// is never walked back toward the pack: a refused return pauses with the reason. Fails before the fix: the stand latch
+// survived the full wipe, so the refusal fell to the walk back.
+static void TestStandPullWipePromotedToFullWipe_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts all = Party(105.0f);
+    all.dead = 5;
+    all.alive = 0;
+    all.leadAlive = false;
+    all.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+    CHECK(Tick(r, all) == "revive party");
+    CHECK(!r.wipeReturnStandRow); // the full wipe's return
+    CHECK(r.regroup);             // the regroup goes on (its baseline was read on this tick)
+    // Up and gathered at the entrance, the return refused: the pause stands, no walk back to the stand.
+    Facts back = StandRow1104Up(0.0f);
+    r.strandStep = r.step;
+    CHECK(Tick(r, back).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(!r.walkBack);
+    CHECK(r.note.find("wipe return refused: the step was already teleported to") == 0);
+}
+
+// T10: a stand-row near wipe with one released ghost and two bodies beside the party, and nobody alive who can raise
+// them: the revive goes out at once, the bodies are not held for the ghost's own run back. Fails before the fix: the
+// stand row kept the full wipe's ghost wait, so the regroup waited up to five minutes for the ghost first.
+static void TestStandPullWipeGhostDoesNotHoldTheBodies_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghosts = Party(105.0f);
+    ghosts.dead = 3;
+    ghosts.alive = 2;
+    ghosts.deadNames = {"Ann", "Bo", "Cy"};
+    ghosts.ghosts = 1;
+    ghosts.ghostNames = {"Ann"};
+    CHECK(Tick(r, ghosts) == "revive party");
+    CHECK(r.note.find("still a ghost") == std::string::npos);
+    CHECK(r.note.find("running back as ghosts") == std::string::npos);
+}
+
+// T11: a patrol joins the party after the stand return armed. It is no graveyard fight (that exception is a full
+// wipe's), so the rescue never teleports the party out of it one bot at a time: it waits for the fight to end. Fails
+// before the fix: WipeGraveyardFight took the patrol fight for the entrance's and the first member's teleport went out.
+static void TestStandPullReturnNeverTeleportsOutOfAFight_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe);
+    Facts fight = up;
+    fight.anyInCombat = true;
+    fight.leadInCombat = true;
+    fight.engagedRead = true;
+    fight.engagedUnits = {Unit(77, 1, 10.0f)}; // a patrol, no unit of the step's own read
+    RescueReadClear(fight, r);
+    for (int i = 0; i < 5; ++i)
+        CHECK(Tick(r, fight).empty()); // no teleport out of the fight
+    CHECK(r.skipMembersSent == 0);
+    CHECK(r.strandDue && r.wipeReturnStandRow); // the return still waits
+}
+
+// T12: a fourth death restarts the stand row's regroup while the lead bot is still the party's resurrector. The carried
+// debt is the stand row's still, so the restart holds for the resurrection again instead of releasing the bodies as a
+// full wipe's return. Fails before the fix: the restart read the carried debt as a full wipe's and released them.
+static void TestStandPullWipeFourthDeathKeepsTheStandRow_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    // The regroup's first tick records three dead; the lead bot stands alive with its priest's resurrection.
+    Facts three = Party(105.0f);
+    three.dead = 3;
+    three.alive = 2;
+    three.deadNames = {"Ann", "Bo", "Cy"};
+    three.rezHold = true;
+    three.rezMembers = RezRoster(false, 500); // member 1: a living priest with its mana
+    for (std::size_t const i : {std::size_t(0), std::size_t(2), std::size_t(3)})
+    {
+        three.rezMembers[i].dead = true;
+        three.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, three).empty()); // the hold, no revive
+    CHECK(r.regroupDead == 3);
+    CHECK(!r.reviveSent);
+    // A fourth death on a quiet tick ends that regroup and starts it over: the same stand row's return is owed.
+    Facts four = three;
+    four.dead = 4;
+    four.alive = 1;
+    four.deadNames = {"Ann", "Bo", "Cy", "Di"};
+    four.rezMembers[4].dead = true;
+    four.rezMembers[4].corpseYd = 5.0f;
+    CHECK(Tick(r, four).empty());
+    CHECK(r.regroup && r.autoRegroups == 2);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow); // the stand row's debt, not the full wipe's
+    // ... and the restarted regroup holds for the resurrection again.
+    CHECK(Tick(r, four).empty());
+    CHECK(!r.reviveSent);
+    CHECK(r.note.find("a resurrection in the party first") != std::string::npos);
+}
+
+// T13: the bodies of a stand-row near wipe are raised and one ghost stays down: the bounded ghost recovery raises and
+// fetches it instead of the regroup's revive pause. Fails before the fix: the regroup sent `revive party` (the host
+// leaves a released bot alone) and paused after kRegroupReviveMs.
+static void TestStandPullStuckGhostIsFetched_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghost = Party(105.0f);
+    ghost.dead = 1;
+    ghost.alive = 4;
+    ghost.deadNames = {"Ann"};
+    ghost.ghosts = 1;
+    ghost.ghostNames = {"Ann"};
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty() && r.state == State::Running;
+        ms += kTickMs)
+        Tick(r, ghost, kTickMs);
+    CHECK(r.state == State::Running); // never the regroup's pause
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+    CHECK(r.note.find("still a ghost after") != std::string::npos);
+}
+
+// T14: a run placed on the pull row itself (the live host sets startStep to it): the stand-row return still goes to the
+// row's stand, not the pull point, and its walk back is the stand. Fails before the fix: WipeReturnReached and
+// StartWalkBack's start-step floor named the pull row, so the party returned to the pack, or no walk was scheduled.
+static void TestStandPullPlacedRunReturnsToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.startStep = 2; // the live host's placed start: on the pull row itself
+    r.routeKnown = false;
+    r.checkpoint = static_cast<std::size_t>(-1);
+    StandRow1104Wipe(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnStandRow);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1); // the stand's row, not the pull row
+    CHECK(r.note.find("the wipe on the stand pull of step 3") == 0);
+    CHECK(StandRow1104Land(r, up) == 1);
+    CHECK(r.step == 1);
+    // Refused before the arming: the walk back is the stand (the pull row would schedule none).
+    Run w = Start(&plan, 2);
+    w.startStep = 2;
+    w.routeKnown = false;
+    w.checkpoint = static_cast<std::size_t>(-1);
+    StandRow1104Wipe(w, 105.0f);
+    w.strandStep = w.step;
+    Facts up2 = StandRow1104Up(105.0f);
+    CHECK(Tick(w, up2).empty());
+    CHECK(w.state == State::Running);
+    CHECK(w.walkBack && w.walkBackIdx == 1);
+}
+
+// T15: a stand-row near wipe with one ghost and one corpse the revive did not release: past the regroup's revive budget
+// the ghost is handed to the bounded recovery instead of the pause. Fails before the fix: the mixed roster never
+// reached the ghost recovery, and the regroup paused at its revive budget with the ghost still down.
+static void TestStandPullMixedGhostAndCorpseIsRecovered_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"}; // Ann is released; Bo's corpse stays down
+    CHECK(Tick(r, mixed) == "revive party"); // no resurrector: the release goes out
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty() && r.state == State::Running;
+        ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.state == State::Running); // never the regroup's pause
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+}
+
+// T16: the ghost rescue is queued and the member reads absent for a tick (its worldport): the regroup does not pause
+// over the landing. Fails before the fix: with no ghost in the facts the recovery stopped and the regroup's revive
+// budget paused the run before the teleport landed.
+static void TestStandPullGhostRescueLandingDoesNotPause_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts ghost = Party(105.0f);
+    ghost.dead = 1;
+    ghost.alive = 4;
+    ghost.deadNames = {"Ann"};
+    ghost.ghosts = 1;
+    ghost.ghostNames = {"Ann"};
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs + 2000 && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, ghost, kTickMs);
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"}));
+    Facts landing = ghost;
+    landing.ghosts = 0;
+    landing.ghostNames.clear();
+    landing.absentNames = {"Ann"}; // out of the world while it ports
+    Tick(r, landing, kTickMs);
+    CHECK(r.state == State::Running); // never the revive pause over a landing teleport
+    CHECK(r.note.find("(revived, teleporting to the lead bot)") != std::string::npos);
+}
+
+// T17: a placed run on the pull row whose return does not apply (a real player, the walk-back rescue off): the party
+// still walks back to the row's stand. Fails before the fix: WalkBackPoint named the pull row and StartWalkBack
+// scheduled no walk, leaving the party beside the pack.
+static void TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    Run p = Start(&plan, 2);
+    p.startStep = 2;
+    p.routeKnown = false;
+    p.checkpoint = static_cast<std::size_t>(-1);
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(p, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    dead.players.push_back(visitor);
+    CHECK(Tick(p, dead).empty());
+    CHECK(p.regroup && !p.wipeReturnStandRow); // the return is not the party's
+    Facts up = StandRow1104Up(105.0f);
+    up.players.push_back(visitor);
+    CHECK(Tick(p, up).empty());
+    CHECK(!p.strandDue);
+    CHECK(p.walkBack && p.walkBackIdx == 1); // the row's stand
+    // The walk-back rescue off.
+    Run off = Start(&plan, 2);
+    off.startStep = 2;
+    off.routeKnown = false;
+    off.checkpoint = static_cast<std::size_t>(-1);
+    Facts fight2 = Party(105.0f);
+    fight2.anyInCombat = true;
+    Tick(off, fight2);
+    Facts dead2 = Party(105.0f);
+    dead2.dead = 3;
+    dead2.alive = 2;
+    dead2.deadNames = {"Ann", "Bo", "Cy"};
+    dead2.walkBackRescue = false; // the key off: the return does not apply to this party
+    CHECK(Tick(off, dead2).empty());
+    CHECK(off.regroup && !off.wipeReturnStandRow);
+    CHECK(Tick(off, dead2) == "revive party"); // no resurrector: the plain regroup
+    Facts up2 = StandRow1104Up(105.0f);
+    up2.walkBackRescue = false;
+    CHECK(Tick(off, up2).empty());
+    CHECK(off.walkBack && off.walkBackIdx == 1);
+}
+
+// T18: the ghosts' takeover is the corpse revive's own deadline, the resurrection hold's time included: at 250 s of
+// regroup with the hold's 120 s on the clock the regroup still owns the bodies, and the ghost is fetched at its bound
+// without the pause. Fails before the fix: the takeover ran at the bare 240 s of regroup time, the hold's time skipped.
+static void TestStandPullGhostRecoveryWaitsForTheCorpseDeadline_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"};
+    CHECK(Tick(r, mixed) == "revive party"); // the plain regroup's release
+    r.reviveBaseMs = 120000; // the hold gave up 120 s into the regroup
+    for (std::uint32_t ms = 0; ms <= 250000; ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.note.find("the return to the stand") == std::string::npos); // the corpses are still the regroup's
+    CHECK(r.ghostRescues.empty());
+    CHECK(r.state == State::Running);
+    for (std::uint32_t ms = 0; ms <= kWipeGhostRunBackMs && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    for (std::uint32_t ms = 0; ms <= 70000 && r.ghostRescues.empty(); ms += kTickMs)
+        Tick(r, mixed, kTickMs);
+    CHECK(r.ghostRescues == std::vector<std::string>({"Ann"})); // the recovery at the corpse deadline, not the pause
+    CHECK(r.state == State::Running);
+}
+
+// T19: past the deadline a release is not re-sent over a resurrection being cast: the ghost's own recovery goes on and
+// the body is left to the resurrector. Fails before the fix: the ghost branch re-sent `revive party` at its 60 s
+// re-send over the cast.
+static void TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    Facts mixed = Party(105.0f);
+    mixed.dead = 2;
+    mixed.alive = 3;
+    mixed.deadNames = {"Ann", "Bo"};
+    mixed.ghosts = 1;
+    mixed.ghostNames = {"Ann"};
+    CHECK(Tick(r, mixed) == "revive party");
+    for (std::uint32_t ms = 0; ms <= 294000; ms += kTickMs)
+        Tick(r, mixed, kTickMs); // past the takeover, short of the next 60 s release
+    mixed.rezInProgress = true; // a resurrector is casting on the body
+    bool released = false;
+    bool fetched = false;
+    for (std::uint32_t ms = 0; ms <= 8000 && !fetched; ms += kTickMs)
+    {
+        released = released || Tick(r, mixed, kTickMs) == "revive party";
+        fetched = r.note.find("still a ghost after 300 s") != std::string::npos;
+    }
+    CHECK(!released); // the 60 s re-send is held off, the cast is never cut
+    CHECK(fetched); // the ghost's own recovery goes on
+    CHECK(r.state == State::Running); // never the regroup's pause
+}
+
+// T20 (round 4): the stand the return refused because live hostiles hold it is no walk back's target: the party walks
+// to the newest point before it that the wipe return's own search accepts (a placed run's points before its start step
+// included), never into the pack. Fails before the fix: StartWalkBack's earlier-point search stopped at the placed
+// run's start step and fell back to the held stand itself.
+static void TestStandPullHeldStandWalksToTheEarlierPoint_1104()
+{
+    // The entrance row, a route row, the stand, and the stand-pull pull row.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    // The glue's read: a live hostile holds the stand, and a member on another map stops the rescue before it moved.
+    Facts held = up;
+    held.rescueRead = true;
+    held.rescueReadX = 50.0f;
+    held.rescueReadY = 0.0f;
+    held.rescueReadZ = 0.0f;
+    StandPackReach holder;
+    holder.x = 50.0f;
+    holder.reachYd = 20.0f;
+    held.rescueReach = {holder};
+    held.members[0].yd = 1000.0f;
+    CHECK(Tick(r, held).empty());
+    CHECK(r.state == State::Running); // never the pause: a safe earlier point exists
+    CHECK(!r.strandDue && !r.strandWipe && !r.wipeReturnStandRow);
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the route row before the stand, never the held stand
+    CHECK(r.note.find(": the party walks back to the stand") != std::string::npos);
+}
+
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
 // (its 60 s window from the party being up) instead of sending the party the old walk back; once the way is clear it
 // arms. The sweep's order (the rescue first) is the regroup end's own.
@@ -24534,6 +25297,443 @@ static void TestIslandLeavesDirectStepsAlone()
     CHECK(q.walkBackIdx == 1 && !q.islandSuspect);
 }
 
+
+// #1139: a direct step's own order refused for no line of sight walks the lead
+// bot back to the leg's last plain move point, never across another direct
+// step, once a step; a second refusal of that step (a resume included) and a
+// leg with no plain move point before it pause with today's text.
+static void TestDirectLosWalksBackOnce()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run r = Start(&plan, 2);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Running);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.directLosWalk);
+    CHECK(r.directLosWalkStep == 2 && r.directLosWalkPoint == 1);
+    CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1)); // armed only once the lead bot stands there
+    CHECK(r.note.find("the point of step 2") != std::string::npos);
+    // A resume of the same step does not give the walk back again: the same refusal pauses.
+    r.walkBack = false;
+    ResetStep(r);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("no-los") != std::string::npos);
+    // No plain move point in the step's leg before it: the pause, as today.
+    DungeonPlan other;
+    other.steps = {withLeg(Step(PlanStepKind::Move, 10), 4), withLeg(Step(PlanStepKind::Move, 20), 4),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    Run o = Start(&other, 2);
+    OrderRefused(o, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(o.state == State::Paused);
+    // Another direct step on the way back is a hole: never walked back across.
+    DungeonPlan hole;
+    hole.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::MoveDirect, 15), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+    Run h = Start(&hole, 2);
+    OrderRefused(h, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+    CHECK(h.state == State::Paused);
+    // A refusal that is not no-los is the pause as today, with no walk back.
+    Run n = Start(&plan, 2);
+    OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
+    CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
+    CHECK(n.directLosWalkStep == static_cast<std::size_t>(-1) && !n.directLosWalk);
+}
+
+// #1143 round 2: the walk back's single retry is armed only when the lead bot is confirmed on the point it walked
+// back to; a launch point whose path is refused (passed, the walk back ends elsewhere) spends no retry but tries the
+// leg's next earlier plain move point once; with no point reached, today's pause. Never a second retry a step.
+static void TestDirectLosRetryOnlyAfterArrival()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+
+    // The launch point walked to: the retry is armed on arrival only, then goes out once; a second no-los pauses.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        f = Party(20);
+        CHECK(Tick(r, f).empty()); // the point of step 2: reached, the retry armed
+        CHECK(r.directLosRetryStep == 2 && r.walkBack);
+        CHECK(Tick(r, f).empty()); // the walk back's end
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 2);
+    }
+    // The lead bot already stands on the launch point: the walk back arrives at once, one retry.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(20);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f).empty());
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // The launch point's path refused and passed: the leg's next earlier point is walked back to instead, once,
+    // and the retry goes out from there.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(Tick(r, f).empty()); // the end: not on the launch point, the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.note.find("earlier point of step 1") != std::string::npos);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty()); // arrived: the walk back ends and the retry is armed
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack); // no second walk back
+    }
+    // Both points of the walk back refused: the run pauses at once, with no walk toward the launch point again.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && r.walkBack);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        OrderRefused(r, "move 10.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.state == State::Paused && !r.walkBack && !r.directLosWalk);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.directLosRetryStep == 2);
+        CHECK(Tick(r, f).empty()); // paused: no order, and no move toward the launch point
+    }
+    // A wet launch point: its walk's surface goal lies above the plan z by more than the arrival radius, and the walk
+    // still counts as reached (WalkTo's own arrival), so the retry is armed there and goes out once.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        f = Party(20);
+        f.leadZ = 5.0f;
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 20.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f).empty()); // reached at the surface: the retry armed
+        CHECK(r.directLosRetryStep == 2 && r.walkBack);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // The executor's stay deadband: a `cmd move` puts the lead bot on stay and its return-to-stay walks it again
+    // only beyond the follow range (4 yd in a dungeon), so the walk can end 3.5 yd short of the launch point with
+    // nothing left to close. That is where the walk ends, not a stall: the retry is armed.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(16.5f); // 3.5 yd short of the launch point (20)
+        f.followYd = 4.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 16 && r.directLosRetryStep == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.directLosRetryStep == 2);
+        CHECK(Tick(r, f).empty()); // the walk back's end
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack && !r.directLosWalk);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct"); // the one retry
+    }
+    // A walk that only stalled short of the launch point arms nothing (its stalled arrival is not the point): the
+    // earlier point is walked back to once instead of the retry from short of it.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(15); // 5 yd short of the launch point (20)
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        for (int i = 0; i < 8 && r.directLosBackPoint == static_cast<std::size_t>(-1); ++i)
+            Tick(r, f);
+        CHECK(r.state == State::Running && r.walkBack);
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        f = Party(10);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.directLosRetryStep == 2 && !r.walkBack);
+        CHECK(Tick(r, f) == "move 30.0 0.0 0.0 direct");
+    }
+    // A move accepted, the lead bot never getting there: the walk's terminal failure walks back to the earlier point
+    // once, not the stuck pause (the rescue it would otherwise take is off here).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.walkBackRescue = false;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        // The walk to the launch point is spent: its tries ran out with the lead bot still 20 yd off.
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0);
+        CHECK(r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+        CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1));
+    }
+    // The walk to the launch point accepted, never arriving, with the default rescue on: the direct walk back owns the
+    // walk, so its earlier point is walked to instead of a stuck teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0); // walkBackRescue stays on
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.phase = Phase::Walk;
+        r.walkX = 20.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 20.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && !r.strandDue);
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step launched from an exact point: when that exact launch point cannot be walked to, the earlier point
+    // of the leg is no stand-in for its proof, so the run pauses with the refusal instead of walking to it.
+    {
+        PlanStep exact = Step(PlanStepKind::Move, 10);
+        exact.flags = ai::kPlanFlagExact;
+        CHECK(ai::NormalizePlanStep(exact) == ai::PlanStepRefusal::None);
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(exact, 5),
+            withLeg(Step(PlanStepKind::MoveDirect, 20), 5)};
+        Run r = Start(&deep, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 20.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0"); // the exact launch point
+        OrderRefused(r, "move 10.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point is no stand-in for the exact launch: the pause
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 20.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.directLosBackPoint == static_cast<std::size_t>(-1));
+    }
+    // A refused launch point where the stranded-lead rescue would teleport (the island escape found no spot): the
+    // direct walk back's earlier point is tried instead of the teleport.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        r.leadLastX = 0.0f;
+        r.leadLastY = 0.0f;
+        r.leadLastZ = 0.0f;
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // An approach hop toward the launch point that never arrives (its walk tries spent): the earlier point is tried
+    // instead of the generic pause (the hop is that point's walk).
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        CHECK(r.approachHops == 1);
+        r.phase = Phase::Walk;
+        r.walkX = 15.0f;
+        r.walkY = 0.0f;
+        r.walkZ = 0.0f;
+        r.walkGoalZ = 0.0f;
+        r.walkBestYd = 15.0f;
+        r.walkStillMs = kWalkRetryMs;
+        r.walkTries = kWalkTries;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.walkBack && r.directLosBackPoint == 0 && !r.strandDue);
+        f = Party(0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // An approach hop toward the launch point refused for a path: it is the launch point's walk, so the earlier point
+    // is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = 15.0f;
+        f.approachY = 0.0f;
+        f.approachZ = 0.0f;
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 15.0 0.0 0.0"); // the navmesh hop toward the launch point
+        OrderRefused(r, "move 15.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The launch point out of sight with no walkable way, from an island the hop could not leave: the direct walk
+    // back's earlier point is tried, never the island teleport that would replay the route.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        r.noSpotKnown = true;
+        r.noSpotX = 0.0f;
+        r.noSpotY = 0.0f;
+        r.noSpotZ = 0.0f;
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not the island teleport
+        CHECK(!r.strandDue && r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 1
+        CHECK(r.directLosBackPoint == 0 && r.walkBackIdx == 0 && !r.strandDue);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // A direct step's own order at the walk's goal height (a wet point's surface) refused for no line of sight: it is
+    // that step's order, so the walk back starts instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 30.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 30.0 0.0 5.0 direct"); // the surface goal above the step's plan z
+        OrderRefused(r, "move 30.0 0.0 5.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 1);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+    }
+    // A wet launch point whose walk goes out at its swim surface is refused: the refusal is that point's walk, so
+    // the earlier point is tried instead of the generic pause.
+    {
+        Run r = Start(&plan, 2);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        f.swim = true;
+        f.walkSwim = true;
+        f.walkSwimPointZ = 0.0f;
+        f.walkSwimX = 20.0f;
+        f.walkSwimY = 0.0f;
+        f.walkSwimZ = 5.0f;
+        CHECK(Tick(r, f) == "move 20.0 0.0 5.0"); // the surface goal, above the launch point's plan z
+        OrderRefused(r, "move 20.0 0.0 5.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the end: the earlier point of step 1
+        CHECK(r.walkBack && r.directLosBackPoint == 0 && r.state == State::Running);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The earlier point hidden behind no walkable way, with a replay floor before it: both points are spent and the
+    // run pauses there, never replaying from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 5), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && !r.walkBack);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(r.walkBackIdx == 1); // nothing replayed from the floor
+    }
+    // The launch point hidden behind no walkable way, with the replay floor before the leg: the designated earlier
+    // point of the leg is tried once, never a replay from the floor (which can lie in a prior leg).
+    {
+        DungeonPlan deep;
+        deep.steps = {withLeg(Step(PlanStepKind::Move, 5), 4), withLeg(Step(PlanStepKind::Move, 10), 5),
+            withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&deep, 3); // the floor is step 1, in the earlier leg
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.walkBackIdx == 2 && r.directLosWalkPoint == 2);
+        f.seen = false;
+        f.approachKnown = true;
+        f.approachX = f.leadX;
+        f.approachY = f.leadY;
+        f.approachZ = f.leadZ;
+        CHECK(Tick(r, f).empty()); // the launch point given up, not replayed from step 1
+        CHECK(r.walkBack && r.walkBackIdx == 3);
+        CHECK(r.note.find("replaying from the first point") == std::string::npos);
+        f = Party(0);
+        CHECK(Tick(r, f).empty()); // the earlier point of step 2
+        CHECK(r.directLosBackPoint == 1 && r.walkBackIdx == 1 && r.walkBack);
+        CHECK(Tick(r, f) == "move 10.0 0.0 0.0");
+    }
+    // The launch point refused and no earlier point of the leg: today's pause, the step's one walk back spent.
+    {
+        DungeonPlan legStart;
+        legStart.steps = {withLeg(Step(PlanStepKind::Move, 20), 5), withLeg(Step(PlanStepKind::MoveDirect, 30), 5)};
+        Run r = Start(&legStart, 1);
+        Facts f = Party(0);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.walkBack && r.directLosWalkPoint == 0);
+        CHECK(Tick(r, f) == "move 20.0 0.0 0.0");
+        OrderRefused(r, "move 20.0 0.0 0.0", "unreachable: no navmesh route reaches it");
+        CHECK(r.walkBackIdx == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "cmd move 30.0 0.0 0.0 direct refused: no-los: no line of sight");
+        CHECK(!r.walkBack && r.directLosRetryStep == 1);
+        // A resume of the step does not give the walk back again.
+        ResetStep(r);
+        OrderRefused(r, "move 30.0 0.0 0.0 direct", "no-los: no line of sight");
+        CHECK(r.state == State::Paused && !r.walkBack);
+    }
+}
 
 // Codex/Opus on 269503e0: one partial path toward one point does not prove an
 // island (an unreachable ledge, a closed door, a point off the mesh). From the
@@ -63754,6 +64954,27 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
+    TestStandPullWipeReturnsToTheStand_1104();
+    TestPlainPullWipeKeepsTodaysWayBack_1104();
+    TestStandPullWipeOnTheStandOwesNothing_1104();
+    TestStandPullWipeWithAPlayerWalksToTheStand_1104();
+    TestStandPullRefusedReturnWalksBack_1104();
+    TestStandPullWipeLoopStillPauses_1104();
+    TestStandPullWipeHoldsForThePartysResurrector_1104();
+    TestStandPullPauseResumeKeepsTheResHold_1104();
+    TestStandPullArmedReturnRefusedWalksBack_1104();
+    TestStandPullWipePromotedToFullWipe_1104();
+    TestStandPullWipeGhostDoesNotHoldTheBodies_1104();
+    TestStandPullReturnNeverTeleportsOutOfAFight_1104();
+    TestStandPullWipeFourthDeathKeepsTheStandRow_1104();
+    TestStandPullStuckGhostIsFetched_1104();
+    TestStandPullPlacedRunReturnsToTheStand_1104();
+    TestStandPullMixedGhostAndCorpseIsRecovered_1104();
+    TestStandPullGhostRescueLandingDoesNotPause_1104();
+    TestStandPullPlacedRunWithoutTheReturnWalksToTheStand_1104();
+    TestStandPullGhostRecoveryWaitsForTheCorpseDeadline_1104();
+    TestStandPullGhostRecoveryDoesNotReleaseOverACast_1104();
+    TestStandPullHeldStandWalksToTheEarlierPoint_1104();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
@@ -64185,6 +65406,8 @@ int main()
     TestEscapeWaitIsNotATry();
     TestEscapeSegmentCheck();
     TestIslandLeavesDirectStepsAlone();
+    TestDirectLosWalksBackOnce();
+    TestDirectLosRetryOnlyAfterArrival();
     TestSingleIslandReadingChangesNothing();
     TestSecondReadingConfirmsTheIsland();
     TestWalkBackNoSpotPassesThePoint();

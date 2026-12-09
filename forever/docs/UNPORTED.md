@@ -64,7 +64,7 @@ Text is not an unported service: the engine's reply lines come from `ai_playerbo
 | item use on a game object, openable items and a cast with no bot session | using an item on a game object, opening a bag item that holds loot (CMSG_OPEN_ITEM), an item whose only effect the core will not cast on use (a LEGACY item), and a use from a session that is not a bot. An owned item used from the bags (potions, healthstones, mana consumables, bandages, scrolls, elixirs, flasks, food buffs, weapon stones, poison on a weapon) casts through the core's own Player::CastItemUseSpell (slice 2, I2; the item families on ForeverCore) |
 | battleground release aura | the Waiting to Resurrect aura (spell 2584) a bot casts on itself when it releases inside a battleground (ReleaseSpiritAction); on ForeverCore the core puts it on a player itself when the spirit guide is chosen (Player::SetAreaSpiritHealer), and the host queues a dead bot at the nearest area spirit healer (BG1, forever/src/host/bg/TbBgQueue.cpp), so the helper stays a no-op and nothing is cast by the engine |
 
-## In the table but no longer called (5)
+## In the table but no longer called (4)
 
 These rows stay in `UnportedFeatures.h`, but no code reaches them on this core: a host seam replaced the legacy call,
 the feature was ported, or its code left the build. Each row's wording says what, if anything, is still missing;
@@ -73,7 +73,6 @@ delete the row when nothing is.
 | Feature | What it was / what remains |
 |---|---|
 | item display id | ItemPrototype::DisplayInfoID, used to find consumables that look the same; the mirror prototype has no display id |
-| transports: legacy boarding and follow | boat, zeppelin and tram rides through the host ride seam (tbhost::ride: board a stopped transport, ride it across the map and leave at the destination dock, real since W5) and the walker's lifts (MesaLiftPolicy.h). Still absent: the legacy move-on/move-off-transport path and following a unit across a transport (FollowOnTransport answers no) |
 | travel: remaining destinations and errands | TravelMgr and the travel graph, real since W4: nodes, links and costs load or generate on first boot, the chooser and walker use them, and the area levels, quest travel table and taxi-node zones load. Still absent from the destination set: auction-house, mailbox, boss and gathering-node destinations and the city, guild-meeting, mount-vendor and pet/trade-trainer errands (#302, #583) |
 | incoming: legacy taxi packet rows | the legacy incoming activate-taxi and learn/clear-node packet handlers; a bot flight starts through the core's own typed ActivateTaxi handler (host/TbHostTaxi.cpp), so the legacy handler rows are not registered and nothing else in taxi input is missing |
 | trace and observability services | WhyTraceService, RunTraceService and ObservabilityEmitter are switched off on ForeverCore, every hook a no-op (R6B); the combat monitor is ported (host/cmd/TbCmdCombat.cpp) |

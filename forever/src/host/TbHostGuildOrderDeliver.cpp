@@ -117,6 +117,13 @@ struct Trip
     // kDeliveryProgressYd closer restarts it, and only a walk that stops
     // closing the gap hands the stock over from where the bot stands.
     uint32_t armedAtMs = 0;
+    // Whole-walk clock: set when the first candidate is armed, never reset by
+    // a reroute or a point change, cleared only with the trip. The no-progress
+    // clock above restarts on progress, so a bot fighting around the same spot
+    // would otherwise walk for the order's whole clock.
+    uint32_t walkStartedAtMs = 0;
+    // Last heartbeat write to the order row while walking.
+    uint32_t lastRowWriteMs = 0;
     // Closest this walk has come to the current candidate (< 0: not measured).
     float bestDistanceYd = -1.0f;
     // Three road deaths changed this walk: the next target must be flown even
@@ -408,6 +415,7 @@ enum class SetTargetOutcome : uint8_t
     Placed = 0,
     RouteRefused = 1,
     Unavailable = 2,
+    HandOver = 3, // the rerouted walk has no flight plan: mail from here
 };
 
 SetTargetOutcome SetTarget(Player* bot, Trip& trip)
@@ -473,6 +481,18 @@ SetTargetOutcome SetTarget(Player* bot, Trip& trip)
     // crossing several hostile zones on foot. An unsafe or high walk forces
     // the plan where the landing still passes the planner's own gates.
     bool const planned = ai::DecideFlightPlanForTarget(ai, bot, target, wantsFlight);
+    // A rerouted walk whose flight plan cannot be made is the road that just
+    // killed the bot: walking it again is the death loop (Sylvaril:
+    // delivery-reroute-flight planned=0 twice). The stock goes by instant mail
+    // from wherever the bot stands; no mailbox walk is needed.
+    if (trip.rerouteFlight && !planned)
+    {
+        TC_LOG_INFO("tortoisebots",
+            "[W9] delivery-reroute-blocked bot={} id={} zone={} index={} planned=0: no flight out of the killing road; mailing from here",
+            bot->GetName(), trip.itemId, candidate.zoneId, trip.index);
+        DropTarget(bot, trip);
+        return SetTargetOutcome::HandOver;
+    }
     if (TortoiseBots::GuildOrders::OrderTravelRefused(routeSafe, planned))
     {
         TC_LOG_INFO("tortoisebots",
@@ -606,9 +626,9 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
 
     // A delivery walk that keeps dying on the road changes the way it travels
     // like the farm approach does: the death spot stays avoided, the next
-    // target is flown, and a second three-death verdict hands the stock over
-    // from here. The point already in reach is not rerouted: the bot can hand
-    // in there on the next tick.
+    // target is flown, and a second death verdict hands the stock over from
+    // here. The point already in reach is not rerouted: the bot can hand in
+    // there on the next tick.
     bool const atCurrentPoint = trip.index < trip.candidates.size() &&
         trip.candidates[trip.index].mapId == bot->GetMapId() &&
         ai::WorldPosition(trip.candidates[trip.index].mapId, trip.candidates[trip.index].x,
@@ -617,10 +637,12 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
     if (!atCurrentPoint)
     {
         uint32_t deathMapId = 0;
+        uint32_t deathCount = 0;
         float deathX = 0.0f;
         float deathY = 0.0f;
         TortoiseBots::GuildOrders::DeliveryDeathMove const deathMove =
-            TortoiseBots::GuildOrders::TakeDeliveryDeathMove(botGuidLow, deathMapId, deathX, deathY);
+            TortoiseBots::GuildOrders::TakeDeliveryDeathMove(botGuidLow, deathMapId, deathX, deathY,
+                &deathCount);
         if (deathMove == TortoiseBots::GuildOrders::DeliveryDeathMove::HandOver)
         {
             DropTarget(bot, trip);
@@ -631,7 +653,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             outReason = "cannot: deaths";
             TC_LOG_INFO("tortoisebots",
                 "[W9] delivery-death-giveup bot={} id={} deaths={}",
-                bot->GetName(), trip.itemId, TortoiseBots::GuildOrders::kDeliveryDeathRerouteDeaths);
+                bot->GetName(), trip.itemId, deathCount);
             return false;
         }
         if (deathMove == TortoiseBots::GuildOrders::DeliveryDeathMove::Reroute)
@@ -644,7 +666,7 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
             trip.rerouteFlight = true;
             TC_LOG_INFO("tortoisebots",
                 "[W9] delivery-reroute bot={} id={} deaths={} reason=deaths",
-                bot->GetName(), trip.itemId, TortoiseBots::GuildOrders::kDeliveryDeathRerouteDeaths);
+                bot->GetName(), trip.itemId, deathCount);
         }
     }
 
@@ -693,6 +715,26 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
         }
     }
 
+    // The whole walk is bounded even while every stretch keeps closing the
+    // gap: fights and revives at the same camp restart the no-progress clock
+    // forever. When the cap is spent the stock is mailed from where the bot
+    // stands; instant mail needs no mailbox.
+    if (trip.walkStartedAtMs)
+    {
+        uint32_t const walkedSec = (GameTime::GetGameTimeMS() - trip.walkStartedAtMs) / 1000;
+        if (TortoiseBots::GuildOrders::DeliveryWalkExpired(walkedSec))
+        {
+            TC_LOG_INFO("tortoisebots", "[W9] delivery-walk-timeout bot={} id={} secs={} index={}/{}",
+                bot->GetName(), trip.itemId, walkedSec, trip.index, trip.candidates.size());
+            DropTarget(bot, trip);
+            trip.destination.reset();
+            trip.armedAtMs = 0;
+            trip.bestDistanceYd = -1.0f;
+            outReason = "cannot: travel";
+            return false;
+        }
+    }
+
     // A point the bot already reached (but still could not hand in: the
     // spawn is gone, behind geometry, or across a zone line) is spent.
     if (trip.index < trip.candidates.size())
@@ -726,6 +768,8 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                                  : uint32(ai::TravelDestinationPurpose::Mail),
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z));
             trip.armedAtMs = GameTime::GetGameTimeMS();
+            if (!trip.walkStartedAtMs)
+                trip.walkStartedAtMs = trip.armedAtMs;
             trip.bestDistanceYd = std::sqrt(
                 ai::WorldPosition(candidate.mapId, candidate.x, candidate.y, candidate.z).sqDistance2d(botPos));
         }
@@ -771,6 +815,18 @@ bool StepTravel(Player* bot, uint32_t botGuidLow, uint64_t guildId, uint32_t ite
                 ++trip.index;
                 continue;
             }
+            if (placed == SetTargetOutcome::HandOver)
+            {
+                // The rerouted walk has no flight plan: do not walk the road
+                // that already killed the bot. Mail the stock from here.
+                DropTarget(bot, trip);
+                trip.destination.reset();
+                trip.armedAtMs = 0;
+                trip.bestDistanceYd = -1.0f;
+                trip.rerouteFlight = false;
+                outReason = "cannot: deaths";
+                return false;
+            }
             break;
         }
         if (step == TortoiseBots::GuildOrders::DeliveryTripAction::Keep)
@@ -806,8 +862,26 @@ bool WalkState(Player* bot, DeliveryWalkState& out)
     out.pointIndex = trip.index;
     out.pointCount = trip.candidates.size();
     out.noProgressSec = trip.armedAtMs ? (GameTime::GetGameTimeMS() - trip.armedAtMs) / 1000 : 0;
+    out.walkedSec = trip.walkStartedAtMs ? (GameTime::GetGameTimeMS() - trip.walkStartedAtMs) / 1000 : 0;
     ai::WorldPosition const point(candidate.mapId, candidate.x, candidate.y, candidate.z);
     out.distanceYd = std::sqrt(point.sqDistance2d(ai::WorldPosition(bot)));
+    return true;
+}
+
+bool TakeWalkRowWrite(uint32_t botGuidLow, uint32_t nowMs)
+{
+    if (!botGuidLow)
+        return false;
+    std::lock_guard<std::mutex> lock(TripMutex());
+    auto const it = Trips().find(botGuidLow);
+    if (it == Trips().end() || !it->second)
+        return false;
+    Trip& trip = *it->second;
+    if (!trip.destination || trip.index >= trip.candidates.size())
+        return false;
+    if (!TortoiseBots::GuildOrders::DeliveryRowWriteDue(trip.lastRowWriteMs, nowMs))
+        return false;
+    trip.lastRowWriteMs = nowMs;
     return true;
 }
 
@@ -839,6 +913,33 @@ void ForgetTrip(uint32_t botGuidLow)
     TortoiseBots::GuildOrders::ForgetDeliveryDeathWatch(botGuidLow);
     std::lock_guard<std::mutex> lock(TripMutex());
     Trips().erase(botGuidLow);
+}
+
+// The order tick is gated out while the bot moves (TickBotMgr only ticks a
+// moving bot whose row is Working), and a delivery walk is movement: the
+// walk's own whole-walk bound then never runs, and a bot that circles or
+// fights its way around one point stays Delivering forever (Doric's 80
+// minutes, Sylvaril's death loop). This watch runs on every alive bot outside
+// that gate and ends the walk at the same bound: the row is marked to mail the
+// stock from where the bot stands, and the trip is dropped so the bot stops
+// moving and the next ungated tick can hand it over.
+bool TickDeliveryWatch(Player* bot)
+{
+    if (!bot || !bot->IsAlive() || !bot->IsInWorld() || bot->IsInCombat())
+        return false;
+    DeliveryWalkState walk;
+    if (!WalkState(bot, walk) || !walk.walking)
+        return false;
+    if (!TortoiseBots::GuildOrders::DeliveryWalkExpired(walk.walkedSec))
+        return false;
+    uint32_t const botGuidLow = bot->GetGUID().GetCounter();
+    if (!TortoiseBots::GuildOrders::NoteDeliveryWalkOverdue(botGuidLow))
+        return false;
+    TC_LOG_INFO("tortoisebots",
+        "[W9] delivery-walk-cap bot={} id={} secs={} index={}/{}: the walk outlived its bound while moving; handing the stock over from here",
+        bot->GetName(), walk.itemId, walk.walkedSec, walk.pointIndex, walk.pointCount);
+    ClearTrip(bot);
+    return true;
 }
 
 } // namespace guild_order_deliver

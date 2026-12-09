@@ -446,14 +446,12 @@ public:
     // compound / fun) and an optional extra names file (read once).
     uint32 randomBotNameStyleWeights[3] = { 55, 20, 25 };
     std::string randomBotNamesFile;
-    // Whether random bots are allowed in custom isolated starting zones
-    // (Blackstone Island 5536, Thalassian Highlands 5225, Alah'Thalas 2040).
-    // Default false (blocked and normalized to mainland starting zones).
+    // Whether random bots are allowed in the isolated starting zones listed
+    // in AiPlayerbot.IsolatedStartZones (default empty: none).
     bool allowIsolatedCustomStartingZones = false;
-    static bool IsIsolatedCustomZone(uint32 zoneOrAreaId)
-    {
-        return zoneOrAreaId == 5536 || zoneOrAreaId == 5225 || zoneOrAreaId == 2040;
-    }
+    // Zone/area ids where a random bot must not start or be relocated to.
+    std::unordered_set<uint32> isolatedStartZones;
+    static bool IsIsolatedCustomZone(uint32 zoneOrAreaId);
     // Relocate a pool (or otherwise masterless) bot that keeps dying where its level cannot survive: after a
     // successful rez, if the validated level of the area it stands in exceeds its own by more than 5 (or it is in a
     // guarded hostile town, a town death loop, or an isolated start zone) with the deaths the rule needs and no
@@ -475,10 +473,6 @@ public:
     // Repop brings a random masterless bot back at the nearest graveyard instead of its
     // racial starting area, so evacuations stop draining bots into the starting zones.
     bool repopAtGraveyard = true;
-    // Turtle mount (quest 40302 "Torta's Egg" -> item 23720 -> spell 30174):
-    // minimum level at which random bots learn the Swift Riding Turtle.
-    // 0 disables. Default 18.
-    uint32 turtleMountAtLevel = 18;
     // Login/level-up mount grant: a free pool bot at 40 or above is set to
     // riding 75 and learns one of its race's normal mounts, and at 60 to riding
     // 150 and one of its epic mounts. Runs on login and on the level change;
@@ -780,9 +774,6 @@ public:
     // Universal raid survival knobs (issue #201): bomb carriers run
     // BombRunoutDistance clear, spread/split steps use HazardEvasionDistance.
     float bombRunoutDistance = 30.0f, hazardEvasionDistance = 12.0f;
-    // Custom Turtle raid tactics (issue #203): Emerald Sanctum / Lower
-    // Karazhan / Karazhan Crypt transition strategies.
-    bool enableCustomRaidTactics = true;
     bool summonAtInnkeepersEnabled;
     std::string combatStrategies, nonCombatStrategies, reactStrategies, deadStrategies;
     std::string randomBotCombatStrategies, randomBotNonCombatStrategies, randomBotReactStrategies, randomBotDeadStrategies;
@@ -1394,6 +1385,13 @@ public:
     bool IsExcludedZone(uint32 zoneOrAreaId) const
     {
         return ai::travel_zone::IsExcluded(zoneOrAreaId, excludedZoneIds);
+    }
+    // A custom zone the walk graph only bridges through (Riverglades): the
+    // route from one continent side to the other crosses it, but it is not
+    // planned farm ground.
+    bool IsWalkBridgeZone(uint32 zoneOrAreaId) const
+    {
+        return ai::travel_zone::IsExcluded(zoneOrAreaId, travelWalkBridgeZones);
     }
     bool IsTransportEntryAllowed(uint64 entry) const
     {

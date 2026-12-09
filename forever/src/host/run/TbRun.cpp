@@ -10,7 +10,9 @@
 #include "host/TbBackpackSlots.h"
 #include "host/TbCc.h"
 #include "host/TbCcPure.h"
+#include "host/TbGroupFinderPure.h"
 #include "host/TbH4.h"
+#include "host/TbHostLfgFill.h"
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunCombatPure.h"
@@ -3495,6 +3497,24 @@ StartOutcome StartPlayerLedRun(Player* commander, Player* tank, ai::DungeonPlan 
     GiveNeeded(*rec, tank, needs.give);
     if (!needs.warn.empty())
         out.warn = needs.warn;
+    // #1079: a player-led start never blocks on the carry-XP block, but a member more than 12 levels above the plan map's
+    // lowest five-player mobs gets no kill XP from them (Classic.DungeonCarryXpBlock, on by default). The outcome carries the
+    // warning so the console and the player command both print it; with the core's rule off there is nothing to warn about.
+    if (lfg::CarryXpBlockOn())
+        if (uint32 const floor = groupfinder::LowestDungeonFloor(plan->map))
+            if (groupfinder::Activity const* lowest = groupfinder::LowestDungeon(plan->map))
+                for (Group::MemberSlot const& slot : group->GetMemberSlots())
+                {
+                    Player* member = InWorld(slot.guid);
+                    uint32 const level = member ? uint32(member->GetLevel()) : 0;
+                    if (!member || lfgfill::CarryXpSpreadOk(level, floor))
+                        continue;
+                    if (!out.warn.empty())
+                        out.warn += "; ";
+                    out.warn += slot.name + " (level " + std::to_string(level) + ") is more than 12 levels above " +
+                        lowest->name + "'s lowest mobs (level " + std::to_string(floor) +
+                        "): with Classic.DungeonCarryXpBlock on, the party gets no kill XP from those mobs";
+                }
     rec->run.liveTactics = &ai::GetBossTactics();
     rec->instanceId = tank->GetInstanceId();
     rec->lastTickMs = nowMs;

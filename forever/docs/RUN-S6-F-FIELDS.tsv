@@ -285,6 +285,7 @@ routeReturnStallMs	1765	no	skipped	0	not read by an RFC run (rescue, fetch, retu
 routeReturnFightCeilingMs	1797	no	skipped	3	conf DungeonRunRouteReturnFightCeilingSec (default 120, TbRunFacts.cpp:262, TbRunFactsPure.h:121): RouteReturnTick (DungeonRunPolicy.h:21199-21222) stops and pauses a route-returning member once its own fight has lasted this long with the enemy losing no health; not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 routeReturnFarYd	1770	no	skipped	0	not read by an RFC run (rescue, fetch, return, rejoin, summon): the Facts() default stands
 moveReachYd	1807	A	config	2	AiPlayerbot.ReactDistance: one `walk`'s far limit, copied once per read
+followYd	2283	A	config	1	AiPlayerbot.RaidFollowDistance: the executor's stay deadband (a `cmd move` leaves the lead bot on stay and its return-to-stay walks it again only beyond this range), copied once per read (TbRunFacts.cpp, TbRunFactsPure.h); DirectLosAtPoint widens the direct step's walk-back arrival by it
 fleeReadGuid	1933	A	filled	1	the runner the live pack read answers for (the glue asks for it on the tick after the policy wants it)
 fleeReadGaveUp	1933	A	filled	1	the runner whose pack read gave up this tick (grids not loaded, or the list cap): the policy names it once per wait guard (#946)
 fleeReadGaveUpWhy	1933	A	filled	1	why that read gave up ("grids unloaded", "N hostiles"), for the guard-chase-skipped event (#946)

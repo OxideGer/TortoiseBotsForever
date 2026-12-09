@@ -11,6 +11,7 @@
 #include "playerbot/ServerFacade.h"
 #include "host/TbBehaviourStats.h"
 #include "host/TbHostGuildOrderFarm.h"
+#include "host/TbHostTaxi.h"
 #include "playerbot/LootObjectStack.h"
 #include "PathGenerator.h"
 #include "playerbot/TravelMgr.h"
@@ -29,6 +30,7 @@
 #include "runtime/GuildOrderStore.h"
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
+#include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include "DB2Stores.h"
@@ -55,6 +57,12 @@ static constexpr time_t AUTO_HAND_IN_AGE = 90;                // seconds since t
 static constexpr time_t AUTO_HAND_IN_PATH_CHECK = 60;         // seconds between navmesh probes for one taker
 static constexpr int32 AUTO_HAND_IN_EPISODE = 10 * MINUTE;    // no failed move for this long ends the episode
 static constexpr int32 AUTO_HAND_IN_PARK = 30 * MINUTE;       // the quest's hand-in travel park, set when it fires
+
+// The flight plan's node position is DBC data, not the NPC's spawn: a bot can
+// stand at the flight master and be tens of yards from the node position
+// (inside the tower, a different floor). Boarding is gated by the NPC
+// interaction check, so this only has to be wide enough to cover the mismatch.
+static constexpr float kFlightBoardNodeSlackYd = 40.0f;
 
 // No-displacement watchdog: a move that reports success while the bot stands
 // still (spline into geometry, collapsed shortcut) must fill the same failure
@@ -631,6 +639,30 @@ static void ClearFlightPlan(PlayerbotAI* ai)
     AiObjectContext* context = ai->GetAiObjectContext();
     SET_AI_VALUE2(int32, "manual int", "flight from node", (int32)0);
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)0);
+    SET_AI_VALUE2(int32, "manual int", "flight board fail node", (int32)0);
+}
+
+// One live log line per plan when the staged boarding does not happen: the
+// ticket gate and the walk can both stand still without saying why.
+static void NoteFlightBoardFail(PlayerbotAI* ai, Player* bot, uint32 fromNode,
+    WorldPosition const& botLocation, bool atMaster, char const* why)
+{
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (AI_VALUE2(int32, "manual int", "flight board fail node") == (int32)fromNode)
+        return;
+    SET_AI_VALUE2(int32, "manual int", "flight board fail node", (int32)fromNode);
+    TaxiNodesEntry const* node = sTaxiNodesStore.LookupEntry(fromNode);
+    float dist = -1.0f;
+    if (node && node->ContinentID == botLocation.GetMapId())
+    {
+        float const dx = node->Pos.X - botLocation.getX();
+        float const dy = node->Pos.Y - botLocation.getY();
+        float const dz = node->Pos.Z - botLocation.getZ();
+        dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    sLog.outString("[W9] flight-board-fail bot=%s node=%u dist=%d at_master=%d why=%s",
+        bot->GetName().c_str(), fromNode, int32(dist >= 0.0f ? std::lround(dist) : -1),
+        atMaster ? 1 : 0, why ? why : "");
 }
 
 // The evaluation behind DecideFlightPlanForTarget, without touching the
@@ -874,9 +906,18 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
         return false;
     }
 
-    // Board only inside interaction range with a usable flight master.
-    if (botLocation.distance(masterPos) > INTERACTION_DISTANCE)
+    // Board only with a usable flight master beside the bot. The plan's node
+    // position comes from the DBC and can sit well inside the tower or on a
+    // different height than the NPC the bot talks to, so the node distance is
+    // only a sanity gate: GetNPCIfCanInteractWith below still enforces the
+    // core's own interaction range, and Learn/Fly refuse an unreachable
+    // master. At 5 yd (INTERACTION_DISTANCE) a bot standing at the master in
+    // the tower never boarded at all (Doric: 80 minutes at one).
+    if (botLocation.distance(masterPos) > kFlightBoardNodeSlackYd)
+    {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, false, "node-far");
         return false;
+    }
 
     std::list<ObjectGuid> npcs = AI_VALUE(std::list<ObjectGuid>, "nearest npcs");
     Creature* flightMaster = nullptr;
@@ -887,7 +928,17 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
             break;
     }
     if (!flightMaster)
+    {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, false, "no-master");
         return false;
+    }
+    if (tbhost::taxi::NodeOfFlightMaster(bot, flightMaster) != fromNode)
+    {
+        // The plan was staged at a node this master does not serve (a shared
+        // hub's other-faction master): boarding would learn the wrong node.
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, true, "wrong-node");
+        return false;
+    }
 
     ai->RemoveShapeshift();
     ai->Unmount();
@@ -898,6 +949,7 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
     std::string failCode;
     if (!tbhost::taxi::Fly(bot, flightMaster, toNode, &failCode))
     {
+        NoteFlightBoardFail(ai, bot, fromNode, botLocation, true, failCode.c_str());
         ClearFlightPlan(ai);
         return false;
     }
@@ -933,9 +985,21 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
     if (!onMesh.ClosestCorrectPoint(2.0f, 3.0f, bot->GetInstanceId()))
     {
         WorldPosition hop = botPos;
-        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
+        if (!hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()))
+            return false;
+        // A dock, pier or other off-mesh footing answers the same corrected point every tick. Hopping there
+        // again teleports nowhere and clears the move budget, so the travel target never drops: refuse the
+        // repeat and let the failed moves accumulate (#1152, Rageie at Rut'theran).
+        time_t const now = time(nullptr);
+        if (ai::MeshHopRepeats(lastHopX, lastHopY, lastHopZ, lastHopAt, hop.getX(), hop.getY(), hop.getZ(), now))
+            return false;
+        if (!ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
             bot->TeleportTo(hop.GetMapId(), hop.getX(), hop.getY(), hop.getZ(), bot->GetOrientation()))
         {
+            lastHopX = hop.getX();
+            lastHopY = hop.getY();
+            lastHopZ = hop.getZ();
+            lastHopAt = now;
             sPlayerbotAIConfig.logEvent(ai, "TravelMeshHop", std::to_string((int32)botPos.distance(hop)), "");
             return true;
         }
@@ -1217,10 +1281,28 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         }
         else
         {
-            x = stageEntry->Pos.X;
-            y = stageEntry->Pos.Y;
-            z = stageEntry->Pos.Z;
-            mapId = stageEntry->ContinentID;
+            // The DBC node can sit a floor below the master the bot must talk
+            // to (Everlook: node z 701.6, plaza z 725). Walk to the loaded
+            // NPC when the grid has it; the DBC position is the fallback for
+            // a grid that has not loaded yet, retried next tick.
+            uint32_t stageMapId = stageEntry->ContinentID;
+            float stageX = stageEntry->Pos.X;
+            float stageY = stageEntry->Pos.Y;
+            float stageZ = stageEntry->Pos.Z;
+            if (tbhost::taxi::FlightMasterAtNode(bot, planFrom, stageMapId, stageX, stageY, stageZ))
+            {
+                x = stageX;
+                y = stageY;
+                z = stageZ;
+                mapId = stageMapId;
+            }
+            else
+            {
+                x = stageEntry->Pos.X;
+                y = stageEntry->Pos.Y;
+                z = stageEntry->Pos.Z;
+                mapId = stageEntry->ContinentID;
+            }
         }
         hasFlightPlan = ReadFlightPlan(ai, planFrom, planTo);
     }

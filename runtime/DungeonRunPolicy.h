@@ -2276,6 +2276,11 @@ struct Facts
     // floor first. A summon walk's fallback route passes a plan point beyond it instead of waiting out the stall clock on a
     // walk that never went out. 0: not read, no pass.
     float moveReachYd = 0.0f;
+    // AiPlayerbot.RaidFollowDistance (4.0 yd shipped): the executor's "follow" range inside a dungeon. A `cmd move`
+    // puts the lead bot on stay and "return to stay position" acts only beyond this range of the point, so a walk can
+    // end this far short of its point with nothing left to close. The direct step's walk back judges its arrival
+    // inside it (DirectLosAtPoint).
+    float followYd = 4.0f;
     // The pull's healer gate (HealerOutOfReach, kPullHealerMaxYd): the host reads each healer's MemberFact::healerSight this tick
     // (its sight line to the lead bot) and asks for the gate. Off (default): no gate, as before.
     bool healerPullGate = false;
@@ -4177,6 +4182,16 @@ struct Run
     // t=215 came before the last two deaths and the wipe event): a full wipe seen at any tick owes the return, and a
     // regroup already running ends with it, the party up again by then or not.
     bool wipeReturnOwed = false;
+    // #1104: the return is owed only by StandPullWipeOffStand (a wipe-level loss on a stand-pull PULL row with the lead
+    // bot off the row's stand): the party's own resurrector raises the dead where they lie first (never the full wipe's
+    // release), and a refusal falls to the walk back to the stand, never to the pause, since the party of a near wipe
+    // already stands beside the pack and never at the entrance. The latch lives until the return lands or its armed
+    // rescue gives up (StandReturnWalksBack).
+    bool wipeReturnStandRow = false;
+    // #1104 round 4: the stand a stand-row walk back owed was itself refused as a landing (live hostiles hold it, or it is
+    // in liquid) and no earlier point the wipe's return accepts is left. StartWalkBack starts no walk then, and its
+    // caller pauses with the return's own refusal: the party never walks into the pack (StandReturnWalksBack).
+    bool standWalkBlocked = false;
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
@@ -4325,6 +4340,18 @@ struct Run
     bool routeCheck = false;
     float routeSpotX = 0.0f, routeSpotY = 0.0f, routeSpotZ = 0.0f;
     std::uint32_t walkBackRefusals = 0; // passing refusals of that point
+    // The current direct step's one no-los walk back (DirectLosWalkBack): the step it was started for, its launch
+    // point (the leg's last plain move point before the step), the earlier point walked back to once when that one
+    // could not be reached (npos: none), and the refusal it walks back from. A resume keeps them: the step's one
+    // walk back is not given back (ResetStep leaves them; Start's fresh Run clears them).
+    std::size_t directLosWalkStep = static_cast<std::size_t>(-1);
+    std::size_t directLosWalkPoint = static_cast<std::size_t>(-1);
+    std::size_t directLosBackPoint = static_cast<std::size_t>(-1);
+    bool directLosWalk = false;  // the walk back under way is that direct step's (DirectLosWalkBackEnd reads its end)
+    std::string directLosAnswer; // the refusal it walks back from: the pause's text when no point can be reached
+    // The step whose direct step's one retry is armed: the lead bot stood on the walk back's point (or an earlier one
+    // once), so the next send is that retry. Once a step (a resume does not give it back); Start's fresh Run clears it.
+    std::size_t directLosRetryStep = static_cast<std::size_t>(-1);
     // The island escape (IslandEscape): the living lead bot's last spot a
     // navmesh path left (Facts::leadPathGood; run-wide) and whether this tick's
     // read was such a path, the straight hops off the island sent this step, the
@@ -5394,6 +5421,11 @@ inline void Pause(Run& r, const std::string& why)
     // pause never names a return that was not theirs.
     if (r.wipeReturnOwed || r.wipeReturnDue)
         NoteWipeReturnRefused(r, "the run paused with the party's wipe return still owed");
+    // A stand-row return still owed (wipeReturnOwed, named above) keeps its row: the resume's regroup holds for the
+    // party's resurrection first, exactly as the regroup the pause interrupted did. Clearing it released the dead as a
+    // full wipe's (#1104).
+    if (!r.wipeReturnOwed)
+        r.wipeReturnStandRow = false;
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.corpseScanWanted = false; // a paused run holds no read
@@ -8370,6 +8402,7 @@ inline void BeginRegroup(Run& r)
     r.regroupGatherCapMs = kRegroupGatherMs;
     r.leadDied = false; // the regroup revives and gathers whoever died
     r.wipeReturnDue = false; // set again by the full party's wipe (wipeReturnOwed); a wipe already seen keeps it owed
+    r.wipeReturnStandRow = false; // ... and by StandPullWipeOffStand (the stand's own return)
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
@@ -8567,6 +8600,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.deferredPulls.clear();
     r.wipeReturnOwed = false; // the run ends: no return is owed across a later start
     r.wipeReturnDue = false;
+    r.wipeReturnStandRow = false;
     r.hpWatch.clear(); // the held-unit watch dies with the run
     r.heldWaived.clear();
     r.heldSkipFight.clear();
@@ -8619,6 +8653,7 @@ inline void NextStep(Run& r, const std::string& note)
     // before StopAtUntil and the run's end; both flags, since the due's regroup is gone with the step too.
     r.wipeReturnOwed = false;
     r.wipeReturnDue = false;
+    r.wipeReturnStandRow = false;
     r.pendingMissing = 0;
     // #940: the loot fight-cut marker belongs to the step it was set in: a step done by any route drops it, so a later
     // return to that step (a wipe go-back) does not name a fight of the earlier visit in its note.
@@ -8733,7 +8768,7 @@ inline float SpeedRateNow(Run& r, const Facts& f, std::uint32_t dt)
     return r.speedNow;
 }
 
-// Karazhan Crypt shaft dive (2026-10-25): the test speed waits while a bot
+// Custom raid shaft dive (2026-10-25): the test speed waits while a bot
 // swims a spline. Changing the run/walk rate re-launches DispatchMovement's
 // stale PointMovementGenerator, whose Initialize drops the module's dive
 // spline; a bot in water always swims, so waiting costs nothing.
@@ -9527,7 +9562,11 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
         r.approachStand = 0;
         r.approachStandWanted = false;
     }
+    // A stand-row return still owed keeps its row across the resume's regroup (BeginRegroup clears both): the regroup
+    // the pause interrupted held for the party's resurrection first, and so does this one (#1104).
+    bool const standOwed = r.wipeReturnOwed && r.wipeReturnStandRow;
     BeginRegroup(r);
+    r.wipeReturnStandRow = standOwed;
     r.walkBackDue = true; // a party revived at the entrance walks back the plan's way
     r.note = "resumed: regrouping";
     return true;
@@ -10823,6 +10862,29 @@ inline bool EscapeWait(Run& r, const Facts& f, std::uint32_t dt)
     return true;
 }
 
+// The direct step's walk back is spent with no point reached (DirectLosWalkBack): the run pauses with the step's own
+// refusal now, the text a second refusal gives, instead of walking on toward a point already refused.
+inline void DirectLosWalkBackPause(Run& r)
+{
+    const PlanStep* s = Current(r);
+    std::string const order = s ? MoveOrder(s->x, s->y, s->z, true) : std::string();
+    std::string const answer = r.directLosAnswer;
+    r.directLosRetryStep = r.step;
+    r.directLosWalk = false;
+    r.directLosAnswer.clear();
+    r.walkBack = false;
+    Pause(r, "cmd " + order + " refused: " + answer);
+}
+
+// The earlier point the direct step's walk back tried in its launch point's place is being given up without arriving
+// on it (a refused walk, a resend bound): both points of the one walk back are spent, so the run pauses (the guard in
+// PassWalkBackPoint and NextWalkBackPoint) rather than walking on toward the launch point that was refused already.
+inline bool DirectLosFallbackGivenUp(const Run& r)
+{
+    return r.directLosWalk && r.directLosBackPoint != static_cast<std::size_t>(-1) &&
+        r.walkBackIdx == r.directLosBackPoint;
+}
+
 // A walk-back point given up ("on to the next"), the lead bot at (x,y,z). The
 // second one in a row given up from one spot (moved less than kArriveYd), with
 // no path read there that got anywhere, is not passed: the lead bot is taken to
@@ -10831,6 +10893,11 @@ inline bool EscapeWait(Run& r, const Facts& f, std::uint32_t dt)
 // hole; no path is read for it). r3-19z20 passed 23 points in 13 minutes from one spot.
 inline void PassWalkBackPoint(Run& r, float x, float y, float z, const std::string& why, bool direct = false)
 {
+    if (DirectLosFallbackGivenUp(r))
+    {
+        DirectLosWalkBackPause(r);
+        return;
+    }
     if (direct)
         r.islandSuspect = false; // a direct step's point says nothing about an island
     // Where a walk back's hop found no spot the points are passed as before
@@ -11369,6 +11436,135 @@ inline bool SwimFarWalkRefused(Run& r, const std::string& order, const std::stri
     return true;
 }
 
+// #1104: a stand-row return's armed rescue that stopped before any bot moved (defined with WholePartyStops).
+inline bool StandReturnWalksBack(Run& r, const Facts& f, const std::string& why, bool moved);
+// The last plain `move` point before index `from` in leg `leg` (a run move point): where a direct step refused for no
+// line of sight walks the lead bot back to, from where the plan's row was meant to be taken. The scan starts at the
+// row before `from` and ends at a direct step (a navmesh hole: never walked back across another) and at the leg's own
+// boundary (never walked back into an earlier leg). -1: none.
+inline std::size_t LegMovePointBefore(const Run& r, std::size_t from, std::uint8_t leg)
+{
+    if (!r.plan || from == 0 || from > r.plan->steps.size() || r.startStep >= from)
+        return static_cast<std::size_t>(-1);
+    for (std::size_t i = from; i-- > r.startStep;)
+    {
+        const PlanStep& p = r.plan->steps[i];
+        if (p.leg != leg || p.kind == PlanStepKind::MoveDirect)
+            return static_cast<std::size_t>(-1);
+        if (p.kind == PlanStepKind::Move && IsRunMovePoint(r, i))
+            return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// The last plain `move` point before the current step in its own leg: where a
+// direct step refused for no line of sight walks the lead bot back to. -1: none.
+inline std::size_t DirectLosLaunchPoint(const Run& r)
+{
+    if (!r.plan || r.step >= r.plan->steps.size())
+        return static_cast<std::size_t>(-1);
+    return LegMovePointBefore(r, r.step, r.plan->steps[r.step].leg);
+}
+
+// The current direct step's own order refused for no line of sight, with no
+// walk back on and a plain move point before it in its leg: the lead bot walks
+// back there (the way the row was meant to be taken), and the retry is armed
+// only once it stands on that point (DirectLosWalkBackEnd): a walk back whose
+// point is refused and passed spends no retry, it tries the next earlier point
+// of the leg once, else the generic pause as before. Once a step (Run::
+// directLosWalkStep: a resume keeps it): a second refusal, a walk back already
+// on or no such point is the generic pause as before. True when the walk back
+// was started.
+inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::string& answer)
+{
+    const PlanStep* s = Current(r);
+    if (!r.plan || r.state != State::Running || r.walkBack || !s || s->kind != PlanStepKind::MoveDirect)
+        return false;
+    // The step's own direct order, or the one WalkTo sent at the walk's goal height (a wet point's swim surface lies
+    // above its plan z).
+    bool const sent = order == MoveOrder(s->x, s->y, s->z, true) ||
+        (r.walkX == s->x && r.walkY == s->y && r.walkZ == s->z &&
+            order == MoveOrder(s->x, s->y, r.walkGoalZ, true));
+    if (!sent || answer.compare(0, 6, "no-los") != 0 ||
+        r.directLosRetryStep == r.step || r.directLosWalkStep == r.step)
+        return false;
+    std::size_t const idx = DirectLosLaunchPoint(r);
+    if (idx == static_cast<std::size_t>(-1))
+        return false;
+    r.directLosWalkStep = r.step;
+    r.directLosWalkPoint = idx;
+    r.directLosBackPoint = static_cast<std::size_t>(-1);
+    r.directLosWalk = true;
+    r.directLosAnswer = answer;
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = idx;
+    r.walkBackDirect = false;
+    // A replay that cannot begin never restarts from the floor for this walk back: the floor can lie before the leg
+    // (or before the launch point), and its points are not the ones this walk back is allowed to try.
+    r.walkBackRestarted = true;
+    r.walkBackRefusals = 0;
+    r.approachHops = 0;
+    r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
+    EnterPhase(r, Phase::Begin);
+    r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + answer + "): walking the lead bot back to the point of step " +
+        std::to_string(idx + 1) + ", then the direct step once more";
+    return true;
+}
+
+// The earlier plain move point of the leg tried once in the launch point's place (DirectLosWalkBackEnd, and the
+// walk's own terminal failure: DirectLosWalkBackStuck): the walk back goes on there. False: none.
+inline bool StartDirectLosFallback(Run& r)
+{
+    // A direct step launched from an exact point is only sent once its exact launch is proved (MoveStep): the earlier
+    // point of the leg cannot stand in for that proof, so the run pauses with the refusal instead of walking to it.
+    if (ExactLaunch(r.plan, r.step) == r.directLosWalkPoint)
+        return false;
+    std::size_t const back = LegMovePointBefore(r, r.directLosWalkPoint, r.plan->steps[r.step].leg);
+    if (back == static_cast<std::size_t>(-1))
+        return false;
+    r.directLosBackPoint = back;
+    r.walkBackIdx = r.walkBackStart = back;
+    r.walkBackDirect = false;
+    r.walkBackRestarted = true; // same: this walk back tries its two points, never a replay from the floor
+    r.walkBackRefusals = 0;
+    r.approachHops = 0;
+    r.gatherWaived = false;
+    r.gatherRefusals = 0;
+    r.islandSuspect = false;
+    r.directLosWalk = true;
+    EnterPhase(r, Phase::Begin);
+    r.note = "direct step " + std::to_string(r.step + 1) + " refused (" + r.directLosAnswer +
+        "): the point of step " + std::to_string(r.directLosWalkPoint + 1) +
+        " could not be reached; walking the lead bot back to the earlier point of step " +
+        std::to_string(back + 1) + " instead";
+    return true;
+}
+
+// The walk to one of the direct step's walk back points is spent (the move was accepted, the lead bot never got
+// there: WalkTo's own terminal failure): the earlier point of the leg is walked back to once instead of the stuck
+// pause, or, with both points spent, the run pauses with the step's refusal. True: the walk is taken over.
+inline bool DirectLosWalkBackStuck(Run& r, float x, float y, float z)
+{
+    if (!r.directLosWalk || !r.plan || r.step >= r.plan->steps.size())
+        return false;
+    auto atPoint = [&](std::size_t idx)
+    {
+        return idx < r.plan->steps.size() && r.plan->steps[idx].x == x && r.plan->steps[idx].y == y &&
+            r.plan->steps[idx].z == z;
+    };
+    bool const atLaunch = atPoint(r.directLosWalkPoint);
+    bool const atBack = atPoint(r.directLosBackPoint);
+    // A navmesh hop toward the walk-back point is that point's walk too (its own walk target is the hop's end).
+    bool const atHop = !atLaunch && !atBack && r.walkBack && r.walkBackIdx < r.step &&
+        r.phase == Phase::Walk && r.approachHops > 0;
+    if (!atLaunch && !atBack && !atHop)
+        return false;
+    if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
+        return true;
+    DirectLosWalkBackPause(r);
+    return true;
+}
+
 inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)
 {
     // The walk out of a damaging liquid (LiquidExitTick) the host refused: it rests before the next try, and the sends it spent stay
@@ -11515,7 +11711,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     }
     // The test speed leash's hold on the lead bot's own spot (SpeedLeashTick) refused: cmd move refuses before it
     // touches the lead bot, so its walk is still under way. The walk goes on, the leash spent for the step; never a
-    // pause (Karazhan Crypt kcleg6-t1028 step 293: the lead bot swam under the shaft's ramp lip, the floor snap lifted
+    // pause (custom raid kcleg6-t1028 step 293: the lead bot swam under the shaft's ramp lip, the floor snap lifted
     // its spot onto the ramp above and the path from the water to it was refused unreachable).
     if (r.speedLeash && !r.speedLeashOrder.empty() && order == r.speedLeashOrder)
     {
@@ -11543,6 +11739,11 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             std::string const name = order.substr(7, order.find(' ', 7) - 7);
             bool const first = r.skipMembersSent <= 1;
             bool const wipe = WipeSkip(r); // a wipe return was never counted (WipeReturnRescue): nothing to give back
+            // #1104: the first member's refused teleport moved nobody: a stand-row return falls back to walking to the
+            // stand, as a landing refused before the arming does.
+            if (first && facts && StandReturnWalksBack(r, *facts, "the teleport of " + name + " was refused (" + answer + ")",
+                    false))
+                return;
             if (first && !wipe && r.approachSkips > 0)
                 --r.approachSkips;
             r.skipMemberOrder.clear();
@@ -11971,10 +12172,23 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (SwimFarWalkRefused(r, order, answer, facts))
         return;
 
+    // The step's own direct order refused for no line of sight: walk the lead bot back to its leg's last plain
+    // move point, once, then the direct step goes out again (DirectLosWalkBack).
+    if (DirectLosWalkBack(r, order, answer))
+        return;
+
     if (r.walkBack && r.plan && r.walkBackIdx < r.step)
     {
         const PlanStep& p = r.plan->steps[r.walkBackIdx];
-        if (order == MoveOrder(p.x, p.y, p.z, p.kind == PlanStepKind::MoveDirect))
+        // The point's own move, or the one WalkTo sent at the walk's goal height (a wet point's swim surface lies
+        // above its plan z): both are that point's walk.
+        bool const pointOrder = order == MoveOrder(p.x, p.y, p.z, p.kind == PlanStepKind::MoveDirect) ||
+            (r.walkX == p.x && r.walkY == p.y && r.walkZ == p.z &&
+                order == MoveOrder(p.x, p.y, r.walkGoalZ, p.kind == PlanStepKind::MoveDirect)) ||
+            // A navmesh hop toward the point (its end is the walk's own target) is that point's walk too.
+            (r.directLosWalk && r.phase == Phase::Walk &&
+                order == MoveOrder(r.walkX, r.walkY, r.walkGoalZ, false));
+        if (pointOrder)
         {
             std::string const point = "walk back: the point of step " + std::to_string(r.walkBackIdx + 1);
             if (IsPathRefusal(answer) && DirectStillToCross(r, r.walkBackIdx))
@@ -11990,6 +12204,15 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 PauseRestoreHoleReplay(r, "the point of step " + std::to_string(r.walkBackIdx + 1) + " was refused (" +
                     answer + ")"))
                 return;
+            if (IsPathRefusal(answer) && r.directLosWalk)
+            {
+                // The direct step's walk back owns its two points: a refused launch point goes on to the earlier
+                // point, a refused earlier point pauses with the refusal. Never the stranded-lead teleport, which
+                // would replay the route.
+                PassWalkBackPoint(r, r.leadLastX, r.leadLastY, r.leadLastZ, point + " refused (" + answer + ")",
+                    p.kind == PlanStepKind::MoveDirect);
+                return;
+            }
             if (IsPathRefusal(answer) && StrandedLead(r, answer))
             {
                 // No hop off and no way back: the teleport, the next walk-back tick out of combat.
@@ -12646,6 +12869,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.strandX = f.leadX;
     r.strandY = f.leadY;
     r.strandZ = f.leadZ;
+    r.directLosWalk = false; // not the direct step's walk back: its end is read as any other's
     r.walkBack = true;
     r.walkBackIdx = r.walkBackStart = target; // the walk back goes on from the point it is teleported to
     r.walkBackDirect = false;
@@ -13156,6 +13380,10 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             return false;
         if (r.walkTries >= kWalkTries)
         {
+            // A direct step's walk back owns its walk: its two points, then the pause, before any rescue that would
+            // teleport the lead bot back along the route and replay the stretch it was walking.
+            if (DirectLosWalkBackStuck(r, x, y, z))
+                return false;
             if (WalkBackStuckRescue(r, f, dist, x, y, goalZ))
                 return false;
             if (ApproachWalkStuck(r, f, dist, x, y, z))
@@ -14674,6 +14902,46 @@ inline const PlanStep* StandPullRowStand(const Run& r)
 {
     const PlanStep* const s = Current(r);
     return s && s->kind == PlanStepKind::Pull ? StandPullStand(r, *s) : nullptr;
+}
+
+inline bool StandPullPullRow(const Run& r); // defined below (the stand-pull gate's row)
+
+// #1104 (live Maraudon orange step 285): a wipe-level loss on a stand-pull PULL row with the lead bot (or, dead, the spot it fell at) more
+// than kHoldReturnYd off the row's stand. The regroup owes the wipe's return then, so the party is put back at the stand and the re-pull
+// goes out from it (hold and leash armed as on first arrival), never from where the tank ended the fight.
+inline bool StandPullWipeOffStand(const Run& r, const Facts& f, bool deathSpotKnown)
+{
+    const PlanStep* const st = StandPullPullRow(r) ? StandPullRowStand(r) : nullptr;
+    if (!st)
+        return false;
+    if (f.leadAlive)
+        return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
+    return deathSpotKnown && ai::PlanDistance(r.leadDeathX, r.leadDeathY, r.leadDeathZ, st->x, st->y, st->z) > kHoldReturnYd;
+}
+
+// #1104: the point a stand-row return goes back to: the row's own stand (the move row right before the pull row). A run
+// placed on the pull row itself (the live host sets startStep to it) never walked that row, so LastReachedBefore and
+// WalkBackPoint's start-step floor name the pull row (the pack's point, where the tank ended the fight) instead. The
+// stand is the target when the party walked it (the checkpoint) or the run was placed on the pull row; every other
+// return, and a stand-row wipe on the way to a stand it has not reached, keeps `fallback`.
+inline std::size_t StandRowReturnPoint(const Run& r, std::size_t fallback)
+{
+    if (!r.wipeReturnStandRow || r.step == 0 || !StandPullRowStand(r))
+        return fallback;
+    std::size_t const stand = r.step - 1;
+    bool const walked = r.routeKnown && r.checkpoint != static_cast<std::size_t>(-1) && r.checkpoint >= stand;
+    return (walked || r.startStep == r.step) ? stand : fallback;
+}
+
+// #1104: the point a walk back takes on a stand-pull PULL row: the row's own stand, also when the run was placed on the
+// pull row itself (WalkBackPoint's start-step floor names the pull row then, and StartWalkBack would schedule no walk at
+// all). A party the return does not apply to (a real player, the walk-back rescue off) takes the same stand: it is the
+// row's own way back, not the pack's point. Every other row, and a run placed before the stand, keeps `fallback`.
+inline std::size_t StandRowWalkBackPoint(const Run& r, std::size_t fallback)
+{
+    if (r.step == 0 || (r.startStep != r.step && !r.wipeReturnStandRow) || !StandPullRowStand(r))
+        return fallback;
+    return r.step - 1;
 }
 
 // A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
@@ -18996,6 +19264,7 @@ inline bool ReplayWalkBack(Run& r, const Facts& f)
     if (idx == static_cast<std::size_t>(-1))
         return false;
     r.walkBackIdx = idx;
+    r.directLosWalk = false;
     r.walkBack = true;
     r.walkBackStart = r.walkBackIdx;
     EnterPhase(r, Phase::Begin);
@@ -19030,6 +19299,7 @@ inline bool PauseRestoreHoleReplay(Run& r, const std::string& why)
     r.walkBackRestarted = true;
     if (before < hole)
         NoteCheckpoint(r, before);
+    r.directLosWalk = false;
     r.walkBack = true;
     r.walkBackIdx = r.walkBackStart = before;
     r.walkBackDirect = before < hole; // a navmesh point first; the direct step is replayed as such
@@ -19779,6 +20049,11 @@ inline bool IslandWalkBackRescue(Run& r, const Facts& f, const std::string& why)
 
 inline bool HoleReplayRescue(Run& r, const Facts& f, std::size_t hole); // defined below (StartWalkBack's hole branch calls it)
 
+// #1104 round 4 (StartWalkBack's stand-row branch calls them, defined with the wipe's return search): whether the
+// return's own stand was refused as a landing, and the newest point before it that return accepts.
+inline bool StandPointRefused(const Facts& f, const PlanStep& stand);
+inline std::size_t StandWalkBackEarlierPoint(const Run& r, const Facts& f, std::size_t stand);
+
 // The point a replayed walk back goes on to after reaching point `i`: the latest plain move point k > i, before the
 // current step, within kRouteLinkYd on the ground and kRouteLinkDzYd up or down of point i, with no direct step, exact
 // point (or its launch) or uncleared pack between them; i + 1's turn (i itself) when there is none.
@@ -19854,6 +20129,7 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
 {
     if (!deferRetryAbandoned)
         AbandonDeferRetry(r); // no walk back for a retry, ever: given up, the walk back goes to the step it left
+    r.standWalkBlocked = false;
     r.walkBackDue = false;
     r.walkBack = false;
     r.walkBackDirect = false;
@@ -19862,7 +20138,9 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     const PlanStep* cur = Current(r);
     if (!cur)
         return;
-    std::size_t const last = WalkBackPoint(r); // (WalkBackPoint: also the noPathSkips case)
+    // #1104: a stand-row return walks back to its stand even when the run was placed on the pull row (WalkBackPoint's
+    // start-step floor names the pull row then, and its `last == r.step` below would schedule no walk at all).
+    std::size_t last = StandRowWalkBackPoint(r, WalkBackPoint(r)); // (WalkBackPoint: also the noPathSkips case)
     // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
     if (PlacedRunRescue(r, f))
         return;
@@ -19915,6 +20193,7 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     {
         if (HoleReplayRescue(r, f, hole))
             return;
+        r.directLosWalk = false;
         r.walkBack = true;
         r.walkBackIdx = LastPointBeforeDirect(r, hole);
         r.walkBackDirect = r.walkBackIdx < hole; // a navmesh point first; a direct step is replayed as such
@@ -19932,8 +20211,29 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
         NoteCheckpoint(r, last);
         return; // on the last point already
     }
+    // #1104 round 4: a stand-row walk back whose stand the return refused as a landing (live hostiles hold it, or it is
+    // in liquid) must not walk into it. The newest point before it that the return's own search accepts is the target,
+    // even when it lies before a placed run's start step (a run placed on the pull row: the stand is before it); with
+    // none, no walk starts and the caller pauses with the return's refusal (StandReturnWalksBack).
+    bool const standRefusedWalk = r.wipeReturnStandRow && StandPullRowStand(r) && last + 1 == r.step;
+    if (standRefusedWalk && StandPointRefused(f, r.plan->steps[last]))
+    {
+        std::size_t const earlier = StandWalkBackEarlierPoint(r, f, last);
+        if (earlier == static_cast<std::size_t>(-1))
+        {
+            r.standWalkBlocked = true;
+            return;
+        }
+        last = earlier;
+    }
     std::size_t const cleared = LastClearedFight(r, f.team, last);
-    if (cleared != static_cast<std::size_t>(-1))
+    // #1104: on a stand-pull PULL row whose walk-back point IS its stand, both shortcuts below are skipped: the walk
+    // goes on to the stand (StraightWalkBackTarget), so the re-pull goes out from it even when the tank stands within
+    // kApproachYd of the pull point it ended the fight at (live Maraudon orange step 285: tank 46 yd from the stand,
+    // 30 yd short of the pull point). Every other row keeps both. A stand the return refused is the same: its own
+    // fallback point is walked, no shortcut takes the place of that walk.
+    bool const standRowWalkBack = StandPullPullRow(r) && (standRefusedWalk || last + 1 == r.step);
+    if (!standRowWalkBack && cleared != static_cast<std::size_t>(-1))
     {
         const PlanStep& c = r.plan->steps[cleared];
         float const toCleared = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, c.x, c.y, c.z);
@@ -19945,11 +20245,12 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
         }
     }
     float const toStep = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, cur->x, cur->y, cur->z);
-    if (toStep <= kApproachYd && toStep <= toLast)
+    if (!standRowWalkBack && toStep <= kApproachYd && toStep <= toLast)
         return; // back near the step already
     // The straight target clear of every live pack (StraightWalkBackTarget): the last point when it is, else the
     // latest point before it that is; the plan's points from there on are replayed.
     std::size_t const target = StraightWalkBackTarget(r, f.team, last, &f);
+    r.directLosWalk = false;
     r.walkBack = true;
     r.walkBackDirect = true;
     r.walkBackIdx = target;
@@ -20000,9 +20301,11 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
     std::string listed;
     for (std::string const& name : names)
         listed += (listed.empty() ? "" : ", ") + name;
+    // #1104: the return's own name (a stand row's near wipe is no full wipe's).
+    std::string const label = r.wipeReturnStandRow ? "the return to the stand" : "the full wipe's return";
     if (f.ghosts > 0 && r.regroupMs < kWipeGhostRunBackMs)
     {
-        r.note = "the full wipe's return: waiting for " + listed + " (running back as ghosts)";
+        r.note = label + ": waiting for " + listed + " (running back as ghosts)";
         return true;
     }
     // Past the run back (or a raise still landing): the run raises what is down where it stands and teleports it
@@ -20020,7 +20323,7 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
         std::uint32_t& tries = r.ghostRescueTries[name];
         if (tries >= kStrandTries)
         {
-            Pause(r, "the full wipe's return: " + name + " was still down " + std::to_string(kWipeGhostRunBackMs / 1000) +
+            Pause(r, label + ": " + name + " was still down " + std::to_string(kWipeGhostRunBackMs / 1000) +
                 " s after the wipe and " + std::to_string(kStrandTries) + " revive+teleports did not bring it back (cmd revive " +
                 name + ", then .bot run resume)");
             return true;
@@ -20032,9 +20335,9 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
     }
     if (waiting)
         r.note = f.ghosts > 0
-            ? "the full wipe's return: " + listed + " still a ghost after " + std::to_string(kWipeGhostRunBackMs / 1000) +
+            ? label + ": " + listed + " still a ghost after " + std::to_string(kWipeGhostRunBackMs / 1000) +
                 " s: revived where it stands and teleported to the lead bot"
-            : "the full wipe's return: waiting for " + listed + " (revived, teleporting to the lead bot)";
+            : label + ": waiting for " + listed + " (revived, teleporting to the lead bot)";
     return waiting;
 }
 
@@ -20049,6 +20352,7 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // point. Never a summon: the host refuses every summon (D3). Not counted against kMaxApproachSkips (Run::strandWipe).
 // A point or landing that fails its checks before anybody moved gives the rescue up and the party walks back as before
 // (WholePartyStops); after a member moved the step pauses with the reason, as a refused member order does (OrderRefused).
+// A stand-row return (Run::wipeReturnStandRow) stops before anybody moved: it walks back to its stand instead of pausing.
 // Bots only: a real player in the party keeps the walk back. It reuses the stranded lead bot's bounds (RescueAllowed:
 // AiPlayerbot.DungeonRunWalkBackRescue, once a step). A fight the revived party walked into at the entrance is no
 // refusal (WipeGraveyardFight): the rescue may leave it behind, the host included, since the party stands where it was
@@ -20124,6 +20428,11 @@ inline bool WipeGraveyardFight(const Run& r, const Facts& f)
 {
     if (!WipeReturnInFlight(r) || !f.players.empty() || f.dead != 0 || r.wipeFightBeforeUp || !r.wipeFightAfterUp)
         return false;
+    // #1104: the entrance fight is a full wipe's (the party revived at the graveyard walks into its pack). A stand-row
+    // near wipe's party stands beside the pack that killed it: a fight it is in is the run's own, and no teleport of the
+    // return may leave it behind (the return waits for the fight to end instead).
+    if (r.wipeReturnStandRow)
+        return false;
     if ((!f.anyInCombat && !f.leadInCombat) || !f.engagedRead || f.engagedUnits.empty())
         return false;
     for (const UnitFact& u : f.engagedUnits)
@@ -20148,7 +20457,7 @@ inline std::size_t WipeReturnReached(const Run& r)
     std::size_t last = LastReachedBefore(r, r.step);
     if (r.startStep > 0 && r.startStep <= r.step && (last == static_cast<std::size_t>(-1) || last < r.startStep))
         last = r.startStep;
-    return last;
+    return StandRowReturnPoint(r, last); // #1104: a stand-row return's own stand, a placed run's included
 }
 
 // The point the run entered the wipe's leg at: its first run move point, else the last move point before the leg (a
@@ -20321,6 +20630,36 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
     return static_cast<std::size_t>(-1);
 }
 
+// #1104 round 4: whether the stand-row return's own stand was refused as a landing, in the two ways its walk back must
+// never walk into: live hostiles hold it (the glue's read of that point, the same LiveHostileNearPoint its landing guard
+// uses) or it lies in liquid. A stand nobody read is not refused: only what the return saw is carried over.
+inline bool StandPointRefused(const Facts& f, const PlanStep& stand)
+{
+    if (PointInLiquid(&f, stand.x, stand.y, stand.z))
+        return true;
+    const std::vector<StandPackReach>* const read = RescueLiveReach(f, stand.x, stand.y, stand.z);
+    return read && LiveHostileNearPoint(*read, stand.x, stand.y, stand.z);
+}
+
+// #1104 round 4: the newest point before a stand the return refused, taken by the wipe's own back-search
+// (WipeReturnBackPoint: a plain dry move point of the wipe's leg or an earlier one, a placed run's points before its
+// start step included) that is clear of every live pack by the return's own live-only rule, its own pack within its
+// radius only (PointNearLivePack), never a direct step. npos: none, and no walk goes (the party is not walked into the
+// pack and the caller pauses with the return's refusal).
+inline std::size_t StandWalkBackEarlierPoint(const Run& r, const Facts& f, std::size_t stand)
+{
+    if (!r.plan)
+        return static_cast<std::size_t>(-1);
+    const PlanStep* const ownPack = WipeOwnPack(r);
+    for (std::size_t from = stand; (from = WipeReturnBackPoint(r, f, from)) != static_cast<std::size_t>(-1);)
+    {
+        const PlanStep& p = r.plan->steps[from];
+        if (!PointNearLivePack(r, f.team, p.x, p.y, p.z, &f, nullptr, ownPack, true))
+            return from;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
 // The nearest holder of a full wipe's return, named in the pause: the live unit of the last rescue read that holds
 // the point it was made for (entry, guid, distance, and the plan pack it stands in by position), else the plan pack
 // whose footprint holds that point, else the nearest pack on the last reached point's storey, else the live hostiles.
@@ -20397,7 +20736,8 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
         if (i != static_cast<std::size_t>(-1) && std::find(out.begin(), out.end(), i) == out.end())
             out.push_back(i);
     };
-    for (std::size_t j = last + 1; j-- > r.startStep;)
+    // #1104: the floor is the stand for a placed stand-row return (its stand lies before the placed start step).
+    for (std::size_t j = last + 1; j-- > std::min(r.startStep, last);)
     {
         const PlanStep& p = r.plan->steps[j];
         if (p.kind != PlanStepKind::Move || PointInLiquid(&f, p.x, p.y, p.z))
@@ -20538,6 +20878,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.deathRoundHold = r.deathRoundAreaOn && target < r.deathRoundMinStep;
     r.wipeReturnDue = false;
     r.wipeReturnOwed = false;
+    r.wipeReturnStandRow = false;
     r.wipeReturnRefused.clear();
     r.autoRegroups = 0; // the run is at another step now: its regroups start over, as the next step's do
     r.fightWalkerMs = 0;
@@ -20557,7 +20898,9 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
         *waits = check.waits;
     if (check.landed)
     {
-        WipeReturnLanded(r, check.target, "the full wipe's return: the party already stands at the point of step " +
+        WipeReturnLanded(r, check.target,
+            std::string(r.wipeReturnStandRow ? "the return to the stand: the party already stands at the point of step "
+                                             : "the full wipe's return: the party already stands at the point of step ") +
             std::to_string(check.target + 1) + " and the run goes on from there");
         return true;
     }
@@ -20581,8 +20924,15 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
     r.walkBackRestarted = false;
     r.wipeReturnRefused.clear();
-    r.note = "the party is back at the entrance after the full wipe: every bot is teleported to the last reached point "
-        "(step " + std::to_string(target + 1) + ")";
+    // #1104: the wipe was a stand pull's and the return is owed only by StandPullWipeOffStand: the note says what
+    // the party goes back to and that the pull goes out from the stand again.
+    if (r.wipeReturnStandRow)
+        r.note = "the wipe on the stand pull of step " + std::to_string(r.step + 1) +
+            ": every bot is teleported to the last reached point (step " + std::to_string(target + 1) +
+            ") and the pull goes out from the stand again";
+    else
+        r.note = "the party is back at the entrance after the full wipe: every bot is teleported to the last reached point "
+            "(step " + std::to_string(target + 1) + ")";
     return true;
 }
 
@@ -20623,6 +20973,11 @@ inline bool HoleReplayRescue(Run& r, const Facts& f, std::size_t hole)
 // On to the next walk-back point, with fresh tries, hops and gather waiver.
 inline void NextWalkBackPoint(Run& r)
 {
+    if (DirectLosFallbackGivenUp(r))
+    {
+        DirectLosWalkBackPause(r);
+        return;
+    }
     r.islandSuspect = false;
     ++r.walkBackIdx;
     r.walkBackRefusals = 0;
@@ -20686,9 +21041,47 @@ inline bool FallenFirst(Run& r, const Facts& f)
 // The whole-party rescue stops before it can go on (a point or landing that fails its checks, a player who joined, a point held by
 // live hostiles): an approach skip pauses the step with `why`; a wipe return that has moved nobody gives the rescue up and the party
 // walks back from where it stands, as it did before the return existed (StartWalkBack). After a member moved it pauses too: the
-// party is split and a walk back from the entrance would be wrong.
+// party is split and a walk back from the entrance would be wrong. A stand-row return is no full wipe's: it falls back to the walk
+// back to the stand whenever nobody moved (StandReturnWalksBack), whatever stopped it.
+// #1104: a stand-row return whose armed rescue stops before any bot was moved (the point or a landing refused, a member
+// the host will not teleport) gives up to the walk back to the stand, as the same refusal before the rescue armed does:
+// the party of a near wipe stands beside the pack, never at the entrance. A party one sent teleport already split keeps
+// the pause (WholePartyStops). False: the caller pauses as before (every other return and skip).
+inline bool StandReturnWalksBack(Run& r, const Facts& f, const std::string& why, bool moved)
+{
+    if (!r.wipeReturnStandRow || moved)
+        return false;
+    r.strandDue = false;
+    r.strandApproach = false;
+    r.strandWipe = false;
+    r.strandStand = false;
+    r.skipApproved = false;
+    r.skipMemberOrder.clear();
+    r.rescueScanWanted = false;
+    r.rescueHoldMs = 0;
+    r.wipeReturnDue = false;
+    r.wipeReturnOwed = false;
+    r.note = "wipe return: " + why + ": the party walks back to the stand";
+    StartWalkBack(r, f); // the latch names the stand; its own note (the way back) stands over this one when it has any
+    if (r.standWalkBlocked)
+    {
+        // #1104 round 4: the stand itself was refused (live hostiles hold it, or it is in liquid) and no point before
+        // it that the return accepts is left: the party is never walked into the pack, and the return's own refusal
+        // pauses the run (the text of the pause the refusal took before the stand-row fallback existed).
+        Pause(r, "wipe return refused: " + (why.empty() ? r.wipeReturnRefused : why) +
+            " (the party does not walk back into it)");
+        return true;
+    }
+    r.wipeReturnStandRow = false;
+    return true;
+}
+
 inline void WholePartyStops(Run& r, const Facts& f, const std::string& why)
 {
+    // #1104: a stand-row return before any bot was moved walks back to the stand, never pausing the bot-only party
+    // beside the pack; a party already split pauses with the reason.
+    if (StandReturnWalksBack(r, f, why, r.skipMembersSent != 0))
+        return;
     // Only with a real player in the party (the return is not his): a bot-only party pauses, never the old walk back.
     bool const wipeReturn = WipeSkip(r);
     bool const fallBack = wipeReturn && r.skipMembersSent == 0 && !f.players.empty();
@@ -20830,7 +21223,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         {
             // The party stands on the point the return chose: the run goes on from that step's plan position, and a
             // pull or boss between it and the wipe's step runs as a step after the rest (never the walk back's moves).
-            WipeReturnLanded(r, r.strandIdx, "the full wipe's return: the party landed at the point of step " +
+            WipeReturnLanded(r, r.strandIdx,
+                std::string(r.wipeReturnStandRow ? "the return to the stand: the party landed at the point of step "
+                                                 : "the full wipe's return: the party landed at the point of step ") +
                 std::to_string(r.strandIdx + 1) + " and the run goes on from there");
             r.strandStep = r.step;
         }
@@ -21400,7 +21795,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // A full wipe's return lands on the points the party reached, the last first: the pack that wiped the party
         // stands on most of them, so each held point asks for the next earlier one's live read (kLiveHostileMarginYd
         // clear of every hostile's reach), up to kWipeReturnBackReads points. None clear: the run pauses, naming the
-        // pack that holds them.
+        // pack that holds them (a stand-row return before any bot moved walks back to the stand instead, #1104).
         if (WipeSkip(r))
         {
             if (r.rescueBackReads < kWipeReturnBackReads)
@@ -21422,6 +21817,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             }
             std::string const why = "every recent point is held by hostiles (" + WipeReturnHeldBy(r, f, f.team) + ")";
             NoteWipeReturnRefused(r, why);
+            // #1104: a stand-row return before any bot was moved walks back to the stand, never pausing beside the pack.
+            if (StandReturnWalksBack(r, f, why, r.skipMembersSent != 0))
+                return true;
             r.strandDue = false; // the return is over: a resume must not find it armed (and walk back past it)
             r.strandApproach = false;
             r.strandWipe = false;
@@ -21507,6 +21905,54 @@ inline std::string WalkBackNote(const std::string& note)
     return note.compare(0, prefix.size(), prefix) == 0 ? note : prefix + note;
 }
 
+// Whether the lead bot stands where the walk ends for plan point `idx`: the arrival radius widened by the executor's
+// stay deadband (Facts::followYd, a point the bot cannot be walked nearer than that), at the same goal height WalkTo
+// uses (a wet point's swim surface, when this tick's read named the point), so a point whose surface lies above its
+// plan z still counts as reached.
+inline bool DirectLosAtPoint(const Run& r, const Facts& f, std::size_t idx)
+{
+    if (!r.plan || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& p = r.plan->steps[idx];
+    float const goalZ = WalkGoalZ(f, p.x, p.y, p.z);
+    // The walk ends inside kArriveYd, but the executor's return-to-stay leaves the lead bot anywhere inside the
+    // follow range (a `cmd move` only re-walks a bot beyond it): a bot that stands still that far short has walked
+    // as far as the order can take it. Half a yard over the range keeps the arrival check off the executor's edge.
+    float const arriveYd = std::max(kArriveYd, f.followYd + 0.5f);
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, goalZ) <= arriveYd;
+}
+
+// The direct step's walk back arrived (DirectLosWalkBack): the one retry is armed for the next send.
+inline void ArmDirectLosRetry(Run& r)
+{
+    r.directLosRetryStep = r.step;
+    r.directLosWalk = false;
+    r.directLosAnswer.clear();
+}
+
+// The direct step's walk back is over with its point reached: the next send is the one retry.
+inline void EndDirectLosWalkBack(Run& r)
+{
+    r.walkBack = false;
+    r.pausedByPlayer = false;
+    r.stepIdleMs = 0;
+    r.note = "walked back to step " + std::to_string(r.step + 1) + ": the direct step once more";
+    EnterPhase(r, Phase::Begin);
+}
+
+// The end of the direct step's walk back without its point reached (DirectLosWalkBack): a walk back whose point was
+// refused, passed or only stalled short of it spends no retry. It tries the next earlier plain move point of the same
+// leg once; with none, or that one refused too (DirectLosFallbackGivenUp), the run pauses with the refusal's text
+// (the pause a second refusal gives), without the walk back being sent again. True (the tick is spent).
+inline bool DirectLosWalkBackEnd(Run& r)
+{
+    r.directLosWalk = false;
+    if (r.directLosBackPoint == static_cast<std::size_t>(-1) && StartDirectLosFallback(r))
+        return true;
+    DirectLosWalkBackPause(r);
+    return true;
+}
+
 inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!r.walkBack)
@@ -21534,6 +21980,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         ++r.walkBackIdx;
     if (r.walkBackIdx >= r.step)
     {
+        if (r.directLosWalk && r.plan && r.step < r.plan->steps.size())
+            return DirectLosWalkBackEnd(r);
         r.walkBack = false;
         r.pausedByPlayer = false; // the resume's walk back is over: a later walk back is a wipe's, not the pause's
         r.stepIdleMs = 0;
@@ -21635,8 +22083,22 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             return true;
         if (noWay || r.approachHops >= cap)
         {
+            // The direct step's walk back gave up its earlier point with no way to it: both of its points are spent,
+            // so it pauses now, never a replay from an earlier point (which can lie in a prior leg).
+            if (DirectLosFallbackGivenUp(r))
+            {
+                DirectLosWalkBackPause(r);
+                return true;
+            }
             std::string const why = noWay ? "no walkable path toward " + what
                                                      : std::to_string(cap) + " hops did not reach " + what;
+            // The direct step's walk back owns its points here too: a launch point with no way goes on to the earlier
+            // point, and an earlier point with no way pauses, before any island teleport that would replay the route.
+            if (r.directLosWalk)
+            {
+                PassWalkBackPoint(r, f.leadX, f.leadY, f.leadZ, "walk back: " + why, p.kind == PlanStepKind::MoveDirect);
+                return true;
+            }
             if (PauseRestoreHoleReplay(r, why))
                 return true;
             if (r.walkBackDirect)
@@ -21694,6 +22156,20 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         if (ExactWalkTo(r, f, r.walkBackIdx, dt, order))
         {
             NoteCheckpoint(r, r.walkBackIdx);
+            bool const directLosPoint = r.directLosWalk &&
+                (r.walkBackIdx == r.directLosWalkPoint || r.walkBackIdx == r.directLosBackPoint);
+            if (directLosPoint)
+            {
+                // The direct step's walk back reached its point: its one retry, and at the earlier point the walk
+                // back ends here (the launch point is not walked again).
+                bool const back = r.walkBackIdx == r.directLosBackPoint;
+                ArmDirectLosRetry(r);
+                if (back)
+                {
+                    EndDirectLosWalkBack(r);
+                    return true;
+                }
+            }
             NextWalkBackPoint(r);
             if (reachedStraightTarget)
                 r.walkBackDirect = false;
@@ -21758,6 +22234,23 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         // on (the hole's direct steps, then the rest), each one a hop of its
         // own, not a straight walk with the straight walk's cap.
         NoteReached(r, f, r.walkBackIdx);
+        // The direct step's walk back reached the launch point (within the arrival radius widened by the executor's
+        // stay deadband, at the walk's own goal height): its one retry. A walk that only stalled short of it arms
+        // nothing, and the walk back falls back below. At the earlier point the walk back ends here either way (the
+        // launch point is not walked again).
+        if (r.directLosWalk && r.walkBackIdx == r.directLosWalkPoint && DirectLosAtPoint(r, f, r.walkBackIdx))
+            ArmDirectLosRetry(r);
+        if (r.directLosWalk && r.walkBackIdx == r.directLosBackPoint)
+        {
+            if (DirectLosAtPoint(r, f, r.walkBackIdx))
+            {
+                ArmDirectLosRetry(r);
+                EndDirectLosWalkBack(r);
+            }
+            else
+                DirectLosWalkBackPause(r); // both points of the one walk back spent
+            return true;
+        }
         // A stretch of the route that comes back by this point is left out (RouteShortcut): its points are the
         // next ones after it.
         // The glue reads the lead bot's path to that point first (Run::shortcutWanted): no shortcut through a thin
@@ -34467,9 +34960,16 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     {
         r.wipeReturnOwed = false;
         r.wipeReturnDue = false;
+        r.wipeReturnStandRow = false;
     }
     else if (r.state != State::Done && (PartyAllDead(raw) || WipePartyCollapsed(raw)))
+    {
         r.wipeReturnOwed = true;
+        // #1104: a full wipe's return is never the stand-row near wipe's. The survivors can die after its regroup
+        // started (and the regroup's own baseline then does not restart it), so the latch takes the return over here:
+        // its refusal pauses instead of walking a party revived at the entrance back toward the pack that wiped it.
+        r.wipeReturnStandRow = false;
+    }
     if (r.state != State::Done)
     {
         CountFullWipe(r, raw);
@@ -35813,6 +36313,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // undecided until a wipe-loop pause (live Shadowfang Keep, #828). The return's own revive brings every member up
     // at the entrance, and the return (or its named refusal) follows.
     bool const wipeReturnOwns = r.regroup && WipeReturnDecided(r) && WipeReturnApplies(f) && !LeadInOtherPart(r, f);
+    // #1104: a stand-row return is no full wipe's: the party went down beside the pack and a living resurrector raises
+    // the dead where they lie (the hold below) before any `revive party` sends them on a corpse run. Only the hold's own
+    // verdict releases them; the return stays owed and arms after it.
+    bool const wipeReturnReleases = wipeReturnOwns && !r.wipeReturnStandRow;
     if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
@@ -35828,10 +36332,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (f.dead > 0 || !f.leadAlive)
             {
                 r.wipeUpMs = 0;
-                if (WipeGhostReturn(r, f))
+                // #1104: a stand-row near wipe raises the bodies lying beside the party first (the hold below); once
+                // ghosts are all that is left down, the full wipe's bounded ghost recovery takes them over, so a corpse
+                // path that does not come back never ends in the regroup's revive pause.
+                // A rescue already sent (a worldport reads the member absent for a tick) stays with the recovery too:
+                // the regroup's revive pause must not fire over a teleport that is landing.
+                // The takeover is the corpse revive's own deadline (kRegroupReviveMs from the resurrection hold giving
+                // up, the pause's own reading): a hold still inside its budget keeps the bodies, and no release goes out
+                // over a resurrection being cast.
+                bool const ghostOnly = !wipeReturnReleases &&
+                    (!r.ghostRescueTries.empty() ||
+                        (f.ghosts > 0 && (f.ghosts == f.dead ||
+                            r.regroupMs > kRegroupReviveMs + r.reviveBaseMs)));
+                if ((wipeReturnReleases || ghostOnly) && WipeGhostReturn(r, f))
                 {
                     // A member lying as a body still releases (the group revive); a ghost is left to its own run back.
-                    if (f.dead > f.ghosts && (!r.reviveSent || r.regroupMs % 60000 < dt))
+                    if (f.dead > f.ghosts && !f.rezInProgress && (!r.reviveSent || r.regroupMs % 60000 < dt))
                     {
                         r.reviveSent = true;
                         order = "revive party";
@@ -35942,7 +36458,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // A living priest, paladin or shaman raises the dead where they
             // lie: `revive party` (a release and a corpse run) waits for it.
             // A nudge the module answered as unwalkable (OrderRefused) ends the wait: the revive goes out now.
-            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnOwns)
+            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnReleases)
             {
                 // The rez hold decides (RezHoldPolicy.h): hold for a resurrection,
                 // wait for the resurrector's mana, or fall through to the revive.
@@ -36024,7 +36540,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
             }
             else if (f.rezzer && !r.reviveSent && !r.rezBodyUnreachable && r.regroupMs < kPartyRezWaitMs &&
-                !wipeReturnOwns)
+                !wipeReturnReleases)
             {
                 r.note = "regroup: " + WaitNote(r, f) + ", a resurrection in the party first";
                 SummonRevived(r, f, order);
@@ -36112,6 +36628,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.gatherRefusals = 0;
         r.waitFor.clear(); // everyone alive and gathered: the fallen are back
         bool const wipeReturn = WipeReturnDecided(r); // a full party's wipe: the return is the rescue (below)
+        // #1104: a stand-row return (StandPullWipeOffStand) that is refused falls to the walk back to the stand, never
+        // to the pause: the party of a near wipe already stands beside the pack.
+        bool const standRowReturn = wipeReturn && r.wipeReturnStandRow;
         r.leadDied = false;
         r.holdDue = false;
         r.note = "regrouped";
@@ -36141,14 +36660,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
+            // #1104: the stand-row latch stays until the landing is confirmed (WipeReturnLanded) or the armed rescue
+            // gives up to the walk back (StandReturnWalksBack): a landing refused after the arming must not pause.
             return order; // the rest gate, then the teleports (WalkBack's StrandedTeleportTick)
         }
         if (r.walkBackDue && wipeReturn && wipeReturnWaits && r.wipeUpMs < kWipeReturnStartMs)
         {
             r.wipeReturnDue = true; // the next tick reads it again (the window keeps running)
             r.regroup = true;
-            r.note = "the full wipe's return waits: " + r.wipeReturnRefused + " (it is tried again until " +
-                std::to_string(kWipeReturnStartMs / 1000) + " s of the party being up)";
+            r.note = std::string(r.wipeReturnStandRow ? "the return to the stand waits: " : "the full wipe's return waits: ") +
+                r.wipeReturnRefused + " (it is tried again until " + std::to_string(kWipeReturnStartMs / 1000) +
+                " s of the party being up)";
             return order;
         }
         // The window of a return a wait could clear is over and it still cannot go, or no wait could clear it: the run
@@ -36159,10 +36681,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // has no point to walk to) keep the walk back.
         bool const returnApplies = WipeReturnApplies(f) &&
             WipeReturnReached(r) != static_cast<std::size_t>(-1);
-        if (r.walkBackDue && wipeReturn && (wipeReturnWaits || (returnApplies && !r.strandDue && !r.strandOn)))
+        if (r.walkBackDue && wipeReturn && !standRowReturn &&
+            (wipeReturnWaits || (returnApplies && !r.strandDue && !r.strandOn)))
         {
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
+            r.wipeReturnStandRow = false;
             Pause(r, "wipe return refused: " + r.wipeReturnRefused + " (the party does not walk back into it)");
             return order;
         }
@@ -36172,14 +36696,27 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const wipeReturnDropped = wipeReturn && !r.walkBackDue;
         if (r.walkBackDue)
         {
-            StartWalkBack(r, f, abandoned);
-            if (r.walkBack)
-                return order; // the next tick reads the facts for the first point
+            // #1104: a refused stand-row return is given up to the walk back, never paused: nothing stays owed while
+            // the party walks to the stand (the refusal is already a run event). The latch names the stand for the
+            // walk and goes with it. Round 4: a stand the return refused is no walk's target either; the fallback
+            // point before it is walked, or its refusal pauses (StandReturnWalksBack).
+            if (standRowReturn && StandReturnWalksBack(r, f, r.wipeReturnRefused, false))
+            {
+                if (r.walkBack || r.state == State::Paused)
+                    return order; // the next tick reads the facts for the first point
+            }
+            else
+            {
+                StartWalkBack(r, f, abandoned);
+                if (r.walkBack || r.state == State::Paused)
+                    return order; // the next tick reads the facts for the first point
+            }
         }
         if (wipeReturnDropped)
             NoteWipeReturnRefused(r, "the regroup ended without a walk back to return over");
         r.wipeReturnDue = false; // the return is settled: armed, paused with its reason, or given up to the walk back
         r.wipeReturnOwed = false;
+        r.wipeReturnStandRow = false;
         // The pause's walk back is settled here even when none was needed (an in-place resume): a later
         // wipe's walk back must not read the pause's restore or its hole replay.
         if (!r.walkBack)
@@ -36208,13 +36745,22 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // regroup goes back to its start step (RearmEventOnWipe).
         std::size_t const rearmed = RearmEventOnWipe(r, f) ? r.step : static_cast<std::size_t>(-1);
         bool const deathSpotKnown = r.leadDied; // BeginRegroup clears it
+        // #1104: a fourth death ends the stand row's regroup and starts it over below: the debt it owed is the stand
+        // row's still, so the restart never turns it into the full wipe's release.
+        bool const standOwed = r.wipeReturnStandRow;
         ResetStep(r);
         RearmRescueAfterDeath(r);
         BeginRegroup(r);
         r.walkBackDue = true;
         // Every member dead is the walk back by the rescue teleport (WipeReturnRescue); a wipe seen earlier owes it
-        // too, the party up again by the time the regroup starts.
-        r.wipeReturnDue = WipeReturnApplies(f) && (allDead || r.wipeReturnOwed || NearWipeLeadLost(f));
+        // too, the party up again by the time the regroup starts. #1104: a wipe-level loss on a stand-pull PULL row
+        // with the lead bot off the row's stand owes it too (StandPullWipeOffStand), so the re-pull goes out from the
+        // stand, never from where the tank ended the fight.
+        bool const standRowReturn = rearmed == static_cast<std::size_t>(-1) &&
+            (standOwed || StandPullWipeOffStand(r, f, deathSpotKnown));
+        bool const fullWipeReturn = allDead || NearWipeLeadLost(f) || (r.wipeReturnOwed && !standOwed);
+        r.wipeReturnDue = WipeReturnApplies(f) && (fullWipeReturn || standRowReturn);
+        r.wipeReturnStandRow = r.wipeReturnDue && !fullWipeReturn; // #1104: owed only by the stand rule
         if (r.wipeReturnDue)
             r.wipeReturnOwed = true; // #968 r4: the near-wipe's return is owed like the latch's (the regroup's revive)
         // The lead bot among the dead: as WaitForFallen, the living party holds

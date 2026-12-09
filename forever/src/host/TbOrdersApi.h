@@ -122,7 +122,11 @@ bool SetBotRole(Player* bot, uint8 role, std::string& code, std::string& detail)
 // keeps the stored values for its first engine tick. A real player's character only stores the values (there is no bot kit to rebuild).
 // `lasting` marks the bot's own role (a `.bot role` or `.tb role` order) and writes it to the lasting role as well
 // (PlayerbotAIStorage::SetPlayerLastingRole), the one the talent build reads; a role a run, the dungeon finder or a group fill sets
-// for a while (SetBotRole, RestoreBotRole) leaves it false. Empty code = done, else the refusal code and detail. World thread only.
+// for a while (SetBotRole, RestoreBotRole) leaves it false. A role order and a protection-tab
+// spec order settle each other, so the one written last wins (slice::spec::SettleRoleSpecOrder): a `.tb spec` of the protection tree is a
+// tank order, the bot's own dps or healer role order drops a stored protection tab the same write does not name, and a spec order onto
+// another tree writes that tree's role. Empty code = done, else the refusal code and detail.
+// World thread only.
 struct RoleSpecWrite
 {
     bool roleSet = false;
@@ -151,8 +155,9 @@ uint32 CancelPlaceWalkBackOrders(ObjectGuid bot);
 uint32 LastCommandSeq(ObjectGuid bot);
 
 // Issue #15: clears the stay a `place`/`fall back` `come` order wrote, but only while that order (by `seq`) is still the bot's last one and it was a
-// `come`: a bot whose commander changed is left to its new master, never given an order by the old one. Safe with no engine.
-bool ReleasePlaceStay(Player* bot, uint32 seq);
+// `come`, and only while the stay on the bot is still the row's own point on its own map (`x,y,z,map`): a bot whose commander changed is left to its
+// new master, a newer stay is left alone, and no order is ever queued. Safe with no engine.
+bool ReleasePlaceStay(Player* bot, uint32 seq, float x, float y, float z, uint32 map);
 
 // Issue #15: a fall back's `come` holds the bot passive so it stops fighting on the way. Releases that passivity (and the combat-state stay) once
 // the bot reaches its fall-back spot, but only while the fall-back order (by `seq`) is still its last one. Safe with no engine.
