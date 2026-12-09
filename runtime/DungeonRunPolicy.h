@@ -3811,6 +3811,9 @@ struct Run
     std::uint32_t resumeGateClearReads = 0;                           // consecutive clear reads of the point (kResumeGateClearReads)
     bool resumeGateStandOn = false;                                   // the party stood on the move's point: that move walked nowhere
     std::size_t resumeGateIdx = static_cast<std::size_t>(-1);         // the step whose point the gate is judging (its reads start over for another)
+    // #1013: the landing the gate already read before its exact launch. The landing is read first, then the launch; once the launch is
+    // proved the landing is read again (fresh). npos: the landing has not been read before its launch in this gated move.
+    std::size_t resumeGateLandingOk = static_cast<std::size_t>(-1);
     std::uint32_t resumeGateTotalMs = 0;                              // the gate's whole time on this point (kResumeGateCapMs): flicker and long waits end in a pause
     std::uint64_t resumeGateClearAtMs = 0;                            // r.runMs at the read that cleared the point (kResumeGateRereadMs: a fight or rest in between ages it)
     bool resumeGateRereadAsked = false;                               // a re-read of a cleared point was asked and has not come
@@ -8710,6 +8713,7 @@ inline void NextStep(Run& r, const std::string& note)
     // The gate is for the first move that walks: a move the party already stood on (a wipe return's landing) hands it to the next move row;
     // any other step done, or a run that goes on to a pull, a boss or a hold, has used it up.
     r.ResumeGateClear();
+    r.resumeGateLandingOk = static_cast<std::size_t>(-1);
     if (r.resumeGateOn && !(r.resumeGateStandOn && r.plan && r.step < r.plan->steps.size() &&
         (r.plan->steps[r.step].kind == PlanStepKind::Move || r.plan->steps[r.step].kind == PlanStepKind::MoveDirect)))
         r.resumeGateOn = false;
@@ -9625,6 +9629,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     r.ResumeGateClear();
     r.resumeGateStandOn = false;
     r.resumeGateIdx = static_cast<std::size_t>(-1);
+    r.resumeGateLandingOk = static_cast<std::size_t>(-1);
     r.note = "resumed: regrouping";
     return true;
 }
@@ -20960,6 +20965,7 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.ResumeGateClear();
     r.resumeGateStandOn = false;
     r.resumeGateIdx = static_cast<std::size_t>(-1);
+    r.resumeGateLandingOk = static_cast<std::size_t>(-1);
     ForgetMoveRefusals(r); // the run went back: the party comes forward from elsewhere
     ForgetRewoundRoute(r);
     r.note = note;
@@ -22091,9 +22097,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         return true;
     }
     const PlanStep& p = r.plan->steps[r.walkBackIdx];
-    // #1013: the resume's route replay does not walk into a live pack either: its first point is read before the first move goes out. A
-    // direct row still to be launched from an exact waypoint reads that waypoint first, as the forward move does.
+    // #1013: the resume's route replay does not walk into a live pack either: its point is read before the walk to it goes out. A direct
+    // row still to be launched from an exact waypoint reads its landing first, then that waypoint, as the forward move does.
     std::size_t gateIdx = r.walkBackIdx;
+    bool launchPending = false;
     if (p.kind == PlanStepKind::MoveDirect)
     {
         std::size_t const launch = ExactLaunch(r.plan, r.walkBackIdx);
@@ -22104,8 +22111,17 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             const PlanStep& l = r.plan->steps[launch];
             if (r.exactProved != launch ||
                 ai::PlanDistance(f.leadX, f.leadY, f.leadZ, l.x, l.y, l.z) > kExactArriveYd)
+            {
                 gateIdx = launch;
+                launchPending = true;
+            }
         }
+    }
+    if (launchPending && r.resumeGateLandingOk != r.walkBackIdx)
+    {
+        if (ResumeLiveGateTick(r, f, p, r.walkBackIdx, dt))
+            return true;
+        r.resumeGateLandingOk = r.walkBackIdx;
     }
     if (ResumeLiveGateTick(r, f, r.plan->steps[gateIdx], gateIdx, dt))
         return true;
@@ -25373,14 +25389,18 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
 // point is judged on the glue's live read of exactly that point (RescueLiveReach, requested here), by the rule the wipe's return uses
 // (PointNearLivePack with wipeLiveOnly: a live unit within its own aggro reach plus kLiveHostileMarginYd, an outline holds nothing on a read
 // point). A pack the plan's own next pulls cover (OwnNextPullsHoldPoint) is no refusal: the pull takes it from there. A held point pauses
-// the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step). A point
-// that stays unread past kRescueScanWaitMs pauses once, the next resume of that step walks.
+// the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step).
+// RULE: before the first move after a resume, the gate reads the step's own plan points, the landing first and then the exact launch; each
+// read point must be clear. An unread point passes only that point (after one pause) and never turns the gate off. The arrival shortcut uses
+// the exact radius (kExactArriveYd) on an exact point. The path between points (hops, detour, island escape, backoff) is out of scope and
+// walks as on the old walk.
 // `s` / `idx`: the point and the plan step it is. The two places that send the first move after a resume call it: the route replay
 // (WalkBack, to every replay point in turn: the gate stays armed through the replay) and the step's own move (MoveStep). A direct row still
-// to be launched from an exact waypoint is gated at that waypoint first (the walk to it goes unread otherwise), then at its own point once
-// the launch is proved. The gate stays armed until the walk to the step's own point starts (Phase::Walk), and a point that has cleared is
-// read again every kResumeGateRereadMs while the walk waits (a gather, a direct join): a move goes out on a read no older than that. A
-// point whose re-read fails clears its streak. The gate's whole time on a point is capped (kResumeGateCapMs). True: the move holds this tick.
+// to be launched from an exact waypoint is gated at its landing first, then at that waypoint (the walk to it goes unread otherwise), then at
+// its landing again once the launch is proved. The gate stays armed until the walk to the step's own point starts (Phase::Walk), and a point
+// that has cleared is read again every kResumeGateRereadMs while the walk waits (a gather, a direct join): a move goes out on a read no
+// older than that. A point whose re-read fails clears its streak. The gate's whole time on a point is capped (kResumeGateCapMs). True: the
+// move holds this tick.
 inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::size_t idx, std::uint32_t dt)
 {
     if (!r.resumeGateOn)
@@ -25409,8 +25429,10 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         }
         return false;
     }
-    // The party already stands on the point: this move walks nowhere; the gate waits for the first move that does.
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= kArriveYd)
+    // The party already stands on the point: this move walks nowhere; the gate waits for the first move that does. An exact point is
+    // reached only within kExactArriveYd, so a lead bot 2 yd off it is still walking there and its pack is read.
+    float const arrive = IsExactPoint(r.plan, idx) ? kExactArriveYd : kArriveYd;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= arrive)
     {
         r.resumeGateStandOn = true;
         return false;
@@ -25459,12 +25481,11 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         }
         if (r.resumeGateUnreadStep == idx)
         {
-            // It paused once for this point; the resume that came after it walks. A replay stays armed for its next point:
-            // an unread point ends no other point's read.
+            // It paused once for this point; the resume that came after it passes this point alone. The gate stays armed for the step's
+            // other point (the launch after an unread landing, the landing after an unread launch). A replay stays armed for its next point.
             r.ResumeGateClear();
+            r.resumeGateMs = kRescueScanWaitMs; // the wait was spent: the pass is immediate, not a second reading of the same point
             r.rescueScanWanted = false;
-            if (!r.walkBack)
-                r.resumeGateOn = false;
             return false;
         }
         r.resumeGateOn = false;
@@ -25548,8 +25569,10 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             return;
     }
     // #1013: the first move after a resume or a wipe return reads its point for a live pack before any walk. A direct row still to be
-    // launched from an exact waypoint reads that waypoint first: the walk to it goes unread otherwise (the landing is read once it is proved).
+    // launched from an exact waypoint reads its landing first (the point the launch leads to), then that waypoint: the walk to it goes
+    // unread otherwise (the landing is read once more once the launch is proved).
     std::size_t gateIdx = r.step;
+    bool launchPending = false;
     if (s.kind == PlanStepKind::MoveDirect)
     {
         std::size_t const launch = ExactLaunch(r.plan, r.step);
@@ -25560,8 +25583,17 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
             const PlanStep& l = r.plan->steps[launch];
             if (r.exactProved != launch ||
                 ai::PlanDistance(f.leadX, f.leadY, f.leadZ, l.x, l.y, l.z) > kExactArriveYd)
+            {
                 gateIdx = launch;
+                launchPending = true;
+            }
         }
+    }
+    if (launchPending && r.resumeGateLandingOk != r.step)
+    {
+        if (ResumeLiveGateTick(r, f, s, r.step, dt))
+            return;
+        r.resumeGateLandingOk = r.step;
     }
     if (ResumeLiveGateTick(r, f, r.plan->steps[gateIdx], gateIdx, dt))
         return;

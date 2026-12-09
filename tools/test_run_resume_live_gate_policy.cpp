@@ -911,9 +911,9 @@ static void ReadHeldAtAskedPoint(Run& r, Facts& f)
     f.rescueReach = {pack};
 }
 
-// #1013: a direct move is launched from an exact waypoint the party still has to walk to: the resume gate reads that waypoint before the
-// walk, since the landing's own check says nothing about the pack on the way to it.
-static void TestTheLaunchPointIsReadBeforeTheDirectMove()
+// #1013: a direct move is launched from an exact waypoint the party still has to walk to: the resume gate reads the step's own points in
+// the order the party walks them, the landing first and then the launch. A pack on the launch pauses before the walk to it goes out.
+static void TestTheLaunchPointIsReadAfterTheLanding()
 {
     DungeonPlan plan;
     plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
@@ -922,8 +922,13 @@ static void TestTheLaunchPointIsReadBeforeTheDirectMove()
     CHECK(ResumeInPlace(r));
     Facts f = Far();
     CHECK(AsksForRead(r, f));
-    CHECK(r.rescueScanX == plan.steps[0].x); // the launch, not the row's landing
-    ReadFor(f, plan.steps[0], {5.0f});       // a pack on the launch, the landing clear
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing first
+    ReadFor(f, plan.steps[1], {});            // the landing clears
+    Tick(r, f);                               // one clear read: a second is asked
+    Tick(r, f);                               // cleared: the launch is read
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[0].x);  // then the launch
+    ReadFor(f, plan.steps[0], {5.0f});        // a pack on the launch, the landing clear
     std::string orders;
     for (int i = 0; i < 20 && r.state == State::Running; ++i)
         orders += Tick(r, f);
@@ -933,8 +938,8 @@ static void TestTheLaunchPointIsReadBeforeTheDirectMove()
     CHECK(r.note.find("step 1") != std::string::npos); // the launch row is named
 }
 
-// The same on the route replay: its direct row reads the exact waypoint it is launched from before walking to it.
-static void TestTheReplayReadsTheLaunchBeforeTheDirectPoint()
+// The same on the route replay: its direct row reads its landing first, then the exact waypoint it is launched from.
+static void TestTheReplayReadsTheLandingThenTheLaunch()
 {
     DungeonPlan plan;
     plan.steps = {MoveAt(10.0f), ExactAt(100.0f), DirectAt(200.0f), MoveAt(260.0f), PullAt(320.0f, 10419)};
@@ -949,7 +954,12 @@ static void TestTheReplayReadsTheLaunchBeforeTheDirectPoint()
     r.walkBackIdx = 2; // the replay has reached the direct row, its launch still unproved
     r.rescueScanWanted = false;
     CHECK(AsksForRead(r, f));
-    CHECK(r.rescueScanX == plan.steps[1].x); // the launch, not the direct row's landing
+    CHECK(r.rescueScanX == plan.steps[2].x); // the direct row's landing first
+    ReadFor(f, plan.steps[2], {});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[1].x); // then its launch
     ReadFor(f, plan.steps[1], {5.0f});
     std::string orders;
     for (int i = 0; i < 20 && r.state == State::Running; ++i)
@@ -989,6 +999,198 @@ static void TestTheLandingIsReadOnceTheLaunchIsProved()
     CHECK(ticks >= 5); // the ordinary recheck, not the first held read
     CHECK(r.note.find("live pack") != std::string::npos);
     CHECK(r.note.find("step 2") != std::string::npos);
+}
+
+// Round 5 (#1021) a: the landing is read before the launch. A pack on the landing pauses the run naming that row, and the launch is never
+// read or walked to.
+static void TestAHeldLandingPausesBeforeTheLaunchIsRead()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    CHECK(AsksForRead(r, f));
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing first
+    ReadFor(f, plan.steps[1], {5.0f});       // the launch would clear; the landing does not
+    std::string orders;
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos); // the landing row is named
+}
+
+// Round 5 (#1021) b: the same on the route replay. Its direct row reads its landing before its launch, and a held landing pauses there.
+static void TestTheReplayReadsTheLandingFirstAndPausesOnIt()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), ExactAt(100.0f), DirectAt(200.0f), MoveAt(260.0f), PullAt(320.0f, 10419)};
+    Run r = Start(&plan, 4);
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    r.state = State::Paused;
+    CHECK(Resume(r));
+    Facts f = Far();
+    Tick(r, f); // the walk back arms
+    CHECK(r.walkBack);
+    r.walkBackIdx = 2; // the replay reached the direct row, its launch still unproved
+    r.rescueScanWanted = false;
+    CHECK(AsksForRead(r, f));
+    CHECK(r.rescueScanX == plan.steps[2].x); // the direct row's landing first
+    ReadFor(f, plan.steps[2], {5.0f});
+    std::string orders;
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 3") != std::string::npos); // the direct row is named
+}
+
+// Round 5 (#1021) c: an unread launch pauses once and passes that point alone on the resume; the gate stays on, so the landing is read
+// (and holds) next, and no order goes out.
+static void TestAnUnreadLaunchPassesThenTheLandingPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far(); // the launch's read never answers
+    CHECK(AsksForRead(r, f));
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing first
+    ReadFor(f, plan.steps[1], {});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[0].x); // then the launch, which stays unread
+    for (int i = 0; i < 60 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("could not be read") != std::string::npos);
+    CHECK(r.note.find("step 1") != std::string::npos); // the launch row
+    CHECK(ResumeInPlace(r));
+    ReadFor(f, plan.steps[1], {5.0f}); // the landing is read again on the resume, and it holds
+    std::string orders;
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos); // the landing, not the passed launch
+}
+
+// Round 5 (#1021) d: an unread landing pauses once and passes that point alone on the resume; the gate stays on for the launch, and a pack
+// on the launch pauses there.
+static void TestAnUnreadLandingPassesThenTheLaunchPauses()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far(); // no read ever answers
+    for (int i = 0; i < 60 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("could not be read") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos); // the landing
+    CHECK(ResumeInPlace(r));
+    // The passed landing is asked once more (the resume re-arms the read wait) and then passes without an answer; the launch is read.
+    for (int i = 0; i < 8 && r.state == State::Running && r.rescueScanX != plan.steps[0].x; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(r.rescueScanX == plan.steps[0].x); // the landing passed, the launch is read
+    ReadFor(f, plan.steps[0], {5.0f});
+    std::string orders;
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 1") != std::string::npos); // the launch
+}
+
+// Round 5 (#1021) e: the arrival shortcut is exact on an exact point (1.5 yd). A lead bot 2 yd off a held exact launch is still walking onto
+// it, so the launch's pack is read and pauses the run before any walk goes out.
+static void TestTwoYardsFromTheExactLaunchIsStillRead()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    f.seen = true;
+    f.leadX = 8.0f; // 2 yd off the launch (10): within kArriveYd, outside kExactArriveYd
+    CHECK(AsksForRead(r, f));
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing first
+    ReadFor(f, plan.steps[1], {});
+    Tick(r, f);
+    Tick(r, f);
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[0].x); // the launch is read, not taken as reached
+    ReadFor(f, plan.steps[0], {5.0f});
+    std::string orders;
+    for (int i = 0; i < 20 && r.state == State::Running; ++i)
+        orders += Tick(r, f);
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 1") != std::string::npos);
+}
+
+// Round 5 (#1021) f: the whole order for a direct row: the landing clears, the launch clears, the walk to the launch goes out; once the
+// launch is proved the landing is read again (fresh), and only then does the direct order go out.
+static void TestTheLandingIsReadAgainAfterTheLaunchProof()
+{
+    DungeonPlan plan;
+    plan.steps = {ExactAt(10.0f), DirectAt(50.0f), PullAt(80.0f, 10419)};
+    Run r = Start(&plan, 1);
+    r.state = State::Paused;
+    CHECK(ResumeInPlace(r));
+    Facts f = Far();
+    f.seen = true;
+    f.directJoinRead = true;
+    ReadFor(f, plan.steps[1], {});
+    std::string order;
+    auto step = [&]()
+    {
+        order.clear();
+        MoveStep(r, f, plan.steps[r.step], kTickMs, order);
+    };
+    step();
+    CHECK(order.empty());
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing is the first read
+    step(); // the landing cleared
+    CHECK(order.empty());
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[0].x); // then the launch
+    ReadFor(f, plan.steps[0], {});
+    step();
+    CHECK(order.empty());
+    step(); // the launch cleared: the walk to it goes out
+    CHECK(order == MoveOrder(plan.steps[0].x, plan.steps[0].y, plan.steps[0].z, false));
+    CHECK(r.phase == Phase::Walk && r.walkX == plan.steps[0].x);
+    // Proved: the lead stands on the launch. The landing is read again, fresh, before the direct order.
+    r.exactProved = 0;
+    f.leadX = plan.steps[0].x;
+    f.leadY = plan.steps[0].y;
+    f.leadZ = plan.steps[0].z;
+    r.rescueScanWanted = false;
+    step();
+    CHECK(order.empty());
+    CHECK(r.rescueScanWanted);
+    CHECK(r.rescueScanX == plan.steps[1].x); // the landing again, not a stale clearance
+    ReadFor(f, plan.steps[1], {});
+    step();
+    CHECK(order.empty());
+    step();
+    CHECK(order == MoveOrder(plan.steps[1].x, plan.steps[1].y, plan.steps[1].z, true));
 }
 
 // #1021: a plan row of the other team is no target of the gate's own-next exemption: the pack it owns holds the point, and the move pauses.
@@ -1105,9 +1307,15 @@ int main()
     TestAFailedRereadTakesTheClearanceAway();
     TestEveryReplayPointIsReadBeforeItsWalk();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
-    TestTheLaunchPointIsReadBeforeTheDirectMove();
-    TestTheReplayReadsTheLaunchBeforeTheDirectPoint();
+    TestTheLaunchPointIsReadAfterTheLanding();
+    TestTheReplayReadsTheLandingThenTheLaunch();
     TestTheLandingIsReadOnceTheLaunchIsProved();
+    TestAHeldLandingPausesBeforeTheLaunchIsRead();
+    TestTheReplayReadsTheLandingFirstAndPausesOnIt();
+    TestAnUnreadLaunchPassesThenTheLandingPauses();
+    TestAnUnreadLandingPassesThenTheLaunchPauses();
+    TestTwoYardsFromTheExactLaunchIsStillRead();
+    TestTheLandingIsReadAgainAfterTheLaunchProof();
     TestTheOtherTeamsTargetIsNoRefusal();
     TestTheRegroupRefusalResumePausesAfterTheRecheck();
     TestAnUnreadReplayPointKeepsTheGateForTheNextOne();
