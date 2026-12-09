@@ -772,10 +772,10 @@ static void TestTheReadAroundThePointSeesPacksFarFromTheLead()
     CHECK(!PointNearLivePack(r, f.team, 300.0f, 0.0f, 0.0f, &f, nullptr, nullptr, true));
 }
 
-// #1013 after #1177: the wipe return's live hold and the resume gate never pause twice for the same point. The hold paused
-// for the pack and recorded its rows (NoteWipeReturnHeldPoints); the resume that follows skips the gate at the first of them
-// (the hold wins), while a row the return did not judge is still gated.
-static void TestTheWipeReturnHoldWinsTheSamePointOnce()
+// #1013 after #1177: a row the wipe return's live hold refused is no free walk on the resume. A held read of that point pauses
+// at once, naming the pack the return named (no second kResumeGateRecheckMs re-read), and spends the row; a row the return did
+// not judge is gated as any other point.
+static void TestTheWipeReturnHoldPausesTheSamePointAgain()
 {
     {
         DungeonPlan plan;
@@ -784,15 +784,13 @@ static void TestTheWipeReturnHoldWinsTheSamePointOnce()
         r.wipeReturnHeldSteps = {1}; // the wipe return paused for the point of step 1 before this resume
         Facts f = Far();
         ReadFor(f, plan.steps[1], {10.4f}); // the pack the return named still holds it
-        bool stopped = false;
-        for (int i = 0; i < 12 && !stopped; ++i)
-            stopped = !ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
-        CHECK(stopped); // the gate lets the first move walk instead of pausing the shared point again
-        CHECK(r.state == State::Running);
-        CHECK(!r.resumeGateOn && !r.rescueScanWanted);
-        CHECK(r.wipeReturnHeldSteps.empty());
-        CHECK(r.note.find("wipe return already paused") != std::string::npos);
+        CHECK(ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs)); // the very first held read pauses: no re-read
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("the wipe return refused still holds it") != std::string::npos);
         CHECK(r.note.find("step 2") != std::string::npos);
+        CHECK(r.note.find("held by") != std::string::npos && r.note.find("pull it, .tb run skip") != std::string::npos);
+        CHECK(!r.resumeGateOn && !r.rescueScanWanted);
+        CHECK(r.wipeReturnHeldSteps.empty()); // the row is spent
     }
     {
         DungeonPlan plan;
@@ -812,12 +810,30 @@ static void TestTheWipeReturnHoldWinsTheSamePointOnce()
     }
 }
 
-// #1013 after #1177: the wipe return that pauses for a held point records the rows its own search refused, so the resume
-// gate honors exactly those rows.
-static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
+// A recorded row whose point cannot be read follows the normal unread rule: one pause, then the next resume walks; no held read
+// came, so the row is not spent.
+static void TestARecordedWipeReturnRowWithNoReadWalksOnTheSecondResume()
 {
     DungeonPlan plan;
-    plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1)};
+    Run r = PausedAtMove(plan);
+    CHECK(ResumeInPlace(r));
+    r.wipeReturnHeldSteps = {1};
+    Facts f = Far(); // no read ever answers
+    for (int i = 0; i < 10 && r.state == State::Running; ++i)
+        ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+    CHECK(r.state == State::Paused && r.note.find("could not be read") != std::string::npos);
+    CHECK(ResumeInPlace(r));
+    bool walked = false;
+    for (int i = 0; i < 10 && !walked && r.state == State::Running; ++i)
+        walked = !ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+    CHECK(walked && r.state == State::Running);
+    CHECK(!r.resumeGateOn);
+    CHECK(!r.wipeReturnHeldSteps.empty());
+}
+
+// A full wipe on step 5 (the pull row) and the revive: `up` is the facts of the party up and gathered beside the lead bot.
+static Run WipedParty(DungeonPlan& plan, Facts& up)
+{
     Run r = Start(&plan, 5);
     Facts dead = Far();
     dead.alive = 0;
@@ -830,7 +846,7 @@ static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
     CHECK(Tick(r, dead) == "revive party");
     for (int i = 0; i < 10; ++i)
         Tick(r, dead);
-    Facts up = Far();
+    up = Far();
     up.leadX = 0.0f;
     up.leadY = 500.0f;
     up.seen = false;
@@ -847,36 +863,120 @@ static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
     up.maxMemberYd = 5;
     up.pointLiquid = [](float, float, float) { return false; };
     up.pointFloorZ = [](float, float, float z) { return z; };
+    return r;
+}
+
+// Answers the gate's scan of the point it asked for this tick with one pack standing on it.
+static void ReadHeldAtAskedPoint(Run& r, Facts& f)
+{
+    float const at = r.rescueScanX;
+    f.rescueRead = true;
+    f.rescueReadX = at;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    StandPackReach pack;
+    pack.x = at;
+    pack.y = 0.0f;
+    pack.z = 0.0f;
+    pack.reachYd = 20.0f;
+    f.rescueReach = {pack};
+}
+
+// #1013 after #1177: the wipe return that pauses for a held point records the rows its own search refused. The resume after
+// that pause replays the way back toward the same held point, and the recorded row pauses it at once, naming the pack: no
+// move goes out into it.
+static void TestTheWipeReturnHoldRecordsTheRowsItRefused()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1)};
+    Facts up;
+    Run r = WipedParty(plan, up);
     CHECK(Tick(r, up).empty());
     CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
     for (int i = 0; i < 10 && r.state == State::Running; ++i)
     {
-        float const at = r.rescueScanX;
-        up.rescueRead = true;
-        up.rescueReadX = at;
-        up.rescueReadY = 0.0f;
-        up.rescueReadZ = 0.0f;
-        StandPackReach pack;
-        pack.x = at;
-        pack.y = 0.0f;
-        pack.z = 0.0f;
-        pack.reachYd = 20.0f;
-        up.rescueReach = {pack};
+        ReadHeldAtAskedPoint(r, up);
         Tick(r, up);
     }
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("every recent point is held by hostiles") != std::string::npos);
     CHECK(std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), 4) != r.wipeReturnHeldSteps.end());
-    // The resume after that pause finds the same row held: the gate skips it, the hold wins.
-    r.resumeGateOn = true;
-    r.resumeGateIdx = static_cast<std::size_t>(-1);
-    ReadFor(up, plan.steps[4], {10.4f});
-    bool stopped = false;
-    for (int i = 0; i < 12 && !stopped; ++i)
-        stopped = !ResumeLiveGateTick(r, up, plan.steps[4], 4, kTickMs);
-    CHECK(stopped && r.state == State::Paused); // no second pause: the gate left the state as it found it
-    CHECK(r.note.find("wipe return already paused") != std::string::npos);
+    CHECK(Resume(r)); // the gate is the resume's, never armed by hand on a paused run
+    std::string orders;
+    for (int i = 0; i < 10 && r.state == State::Running; ++i)
+    {
+        ReadHeldAtAskedPoint(r, up);
+        orders += Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty()); // no move went out into the pack
+    CHECK(r.note.find("the wipe return refused still holds it") != std::string::npos);
     CHECK(r.note.find("step 5") != std::string::npos);
+}
+
+// The regroup's own refusal (the return's window ran out) records the rows too, so its resume pauses at once at the same held
+// point as well: one pause and no move order.
+static void TestTheRegroupRefusalRecordsTheHeldRowsToo()
+{
+    DungeonPlan plan;
+    // A live pack on every point the return may use (each candidate mirrored by a pull past the current step): its search
+    // finds no clear point, so the return is refused before it arms.
+    plan.steps = {MoveAt(0.0f), MoveAt(20.0f), MoveAt(40.0f), MoveAt(60.0f), MoveAt(80.0f), PullAt(100.0f, 1),
+        PullAt(0.0f, 2), PullAt(20.0f, 3), PullAt(40.0f, 4), PullAt(60.0f, 5), PullAt(80.0f, 6)};
+    Facts up;
+    Run r = WipedParty(plan, up);
+    std::string orders;
+    for (int i = 0; i < 90 && r.state == State::Running; ++i)
+    {
+        if (r.rescueScanWanted)
+            ReadHeldAtAskedPoint(r, up);
+        orders += Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("wipe return refused:") != std::string::npos &&
+        r.note.find("the party does not walk back into it") != std::string::npos);
+    CHECK(!r.wipeReturnHeldSteps.empty());
+    CHECK(std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), 4) != r.wipeReturnHeldSteps.end());
+    CHECK(Resume(r));
+    orders.clear();
+    for (int i = 0; i < 10 && r.state == State::Running; ++i)
+    {
+        ReadHeldAtAskedPoint(r, up);
+        orders += Tick(r, up);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(orders.empty());
+    CHECK(r.note.find("the wipe return refused still holds it") != std::string::npos);
+    CHECK(r.note.find("step 5") != std::string::npos);
+}
+
+// The unread rule does not spend the replay's gate: a replay point whose read never comes pauses once and then walks, and the
+// next replay point is still read (a pack on it pauses the run), so the second resume's walk opens no later point.
+static void TestAnUnreadReplayPointKeepsTheGateForTheNextOne()
+{
+    DungeonPlan plan;
+    plan.steps = {MoveAt(10.0f), MoveAt(100.0f), MoveAt(200.0f), PullAt(320.0f, 10419)};
+    Run r = Start(&plan, 3);
+    r.state = State::Paused;
+    CHECK(Resume(r));
+    r.walkBack = true;
+    Facts f = Far(); // the first replay point's read never comes
+    for (int i = 0; i < 10 && r.state == State::Running; ++i)
+        ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs);
+    CHECK(r.state == State::Paused && r.note.find("could not be read") != std::string::npos);
+    CHECK(Resume(r));
+    r.walkBack = true;
+    bool walked = false;
+    for (int i = 0; i < 10 && !walked && r.state == State::Running; ++i)
+        walked = !ResumeLiveGateTick(r, f, plan.steps[0], 0, kTickMs);
+    CHECK(walked && r.state == State::Running);
+    CHECK(r.resumeGateOn); // the replay is not over: its next point is gated
+    ReadFor(f, plan.steps[1], {5.0f});
+    for (int i = 0; i < 12 && r.state == State::Running; ++i)
+        ResumeLiveGateTick(r, f, plan.steps[1], 1, kTickMs);
+    CHECK(r.state == State::Paused && r.note.find("live pack") != std::string::npos);
+    CHECK(r.note.find("step 2") != std::string::npos);
 }
 
 int main()
@@ -905,8 +1005,11 @@ int main()
     TestAFailedRereadTakesTheClearanceAway();
     TestEveryReplayPointIsReadBeforeItsWalk();
     TestTheReadAroundThePointSeesPacksFarFromTheLead();
-    TestTheWipeReturnHoldWinsTheSamePointOnce();
+    TestTheWipeReturnHoldPausesTheSamePointAgain();
+    TestARecordedWipeReturnRowWithNoReadWalksOnTheSecondResume();
     TestTheWipeReturnHoldRecordsTheRowsItRefused();
+    TestTheRegroupRefusalRecordsTheHeldRowsToo();
+    TestAnUnreadReplayPointKeepsTheGateForTheNextOne();
     std::cout << "resume live gate (#1013): ok\n";
     return 0;
 }

@@ -4243,8 +4243,9 @@ struct Run
     // #968 r4: the next held candidate whose live read the wipe's return asks for (WipeReturnWhy), one a tick in turn.
     std::uint32_t wipeReturnReadTurn = 0;
     // #1013 after #1177: the move rows whose points the wipe return's live hold refused as held when the run paused for it
-    // (NoteWipeReturnHeldPoints, from WipeReturnCandidates). The resume gate skips its pause at the first of them: the
-    // wipe-return hold already paused for that pack, and the same walk must not be paused twice for the same point.
+    // (NoteWipeReturnHeldPoints, from WipeReturnCandidates). The resume gate pauses at once on the first held read of one of
+    // them, naming the pack the return named, instead of re-reading the point for kResumeGateRecheckMs first: the hold's
+    // pause was already the first one for that point, and the pack still standing there is no patrol.
     std::vector<std::size_t> wipeReturnHeldSteps;
     // The fight the revived party walks into at the entrance (WipeGraveyardFight): seen with every member up, or, when
     // a fight outlived the party, while a member was still down (that one is not a post-revive fight).
@@ -20827,8 +20828,9 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
 }
 
 // #1013 after #1177: the move rows the wipe return's live hold refused as held before the run paused for it. The resume that
-// follows must not pause the first move again for the same pack: with these rows recorded, ResumeLiveGateTick lets that move
-// walk (the wipe-return hold wins), while a point the return did not judge is still gated.
+// follows pauses at once for the first of them whose point a held read returns (ResumeLiveGateTick): the pack still stands
+// there and the hold's own pause already named it, so no re-read waits for a patrol that is not there; a point the return did
+// not judge is gated as before.
 inline void NoteWipeReturnHeldPoints(Run& r, const Facts& f)
 {
     r.wipeReturnHeldSteps.clear();
@@ -21837,7 +21839,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         WholePartyStops(r, f, "the teleport to the point of step " + std::to_string(r.strandIdx + 1) +
             " is not taken: the point is held, in liquid or off its floor, or a player is in the party");
         if (r.state == State::Paused && held)
-            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows skips the gate at these rows (the hold already paused for the pack)
+            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
         return true;
     }
     // The group of members out of combat is the party join (the walk-22 rule); with none the held point steps back to
@@ -21929,7 +21931,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             r.rescueScanWanted = false;
             r.rescueHoldMs = 0;
             r.walkBack = false;
-            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows skips the gate at these rows (the hold already paused for the pack)
+            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
             Pause(r, "wipe return refused: " + why);
             return true;
         }
@@ -25380,7 +25382,9 @@ inline bool EscortClearAheadTick(Run& r, const Facts& f)
 // (PointNearLivePack with wipeLiveOnly: a live unit within its own aggro reach plus kLiveHostileMarginYd, an outline holds nothing on a read
 // point). A pack the plan's own next pulls cover (OwnNextPullsHoldPoint) is no refusal: the pull takes it from there. A held point pauses
 // the run naming the pack and the point; a resume that finds it held again pauses again (the operator pulls it or skips the step). A point
-// that stays unread past kRescueScanWaitMs pauses once, the next resume of that step walks.
+// that stays unread past kRescueScanWaitMs pauses once, the next resume of that step walks. A row the wipe return's own live hold refused
+// (wipeReturnHeldSteps, NoteWipeReturnHeldPoints) is no exception: a held read of its point pauses at once, naming the pack, and the row is
+// spent (a later resume reads the point like any other); a clear read walks as any other point's.
 // `s` / `idx`: the point and the plan step it is. The two places that send the first move after a resume call it: the route replay
 // (WalkBack, to every replay point in turn: the gate stays armed through the replay) and the step's own move (MoveStep). The gate stays armed
 // until the walk to the step's own point starts (Phase::Walk), and a point that has cleared is read again every kResumeGateRereadMs while the
@@ -25421,25 +25425,10 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     }
     std::string const point = Num(s.x) + " " + Num(s.y) + " " + Num(s.z);
     std::string const which = "step " + std::to_string(idx + 1);
-    // #1013 after #1177: the wipe return's live hold already paused for this row's pack before the operator resumed; it wins,
-    // and this first move walks instead of the gate pausing for the same point a second time (NoteWipeReturnHeldPoints).
-    auto wipeReturnHoldWins = [&]()
-    {
-        if (std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), idx) == r.wipeReturnHeldSteps.end())
-            return false;
-        r.wipeReturnHeldSteps.clear();
-        r.resumeGateOn = false;
-        r.ResumeGateClear();
-        r.rescueScanWanted = false;
-        r.note = "resumed: the wipe return already paused for the pack at " + point + " (" + which + "): the walk goes on";
-        return true;
-    };
     if (r.resumeGateClearReads < kResumeGateClearReads)
         r.resumeGateTotalMs += dt;
     if (r.resumeGateTotalMs > kResumeGateCapMs)
     {
-        if (wipeReturnHoldWins())
-            return false;
         std::string const heldBy = r.resumeGateHeldBy;
         r.resumeGateOn = false;
         r.ResumeGateClear();
@@ -25476,13 +25465,19 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
             r.note = "resumed: reading the point of " + which + " for a live pack before the walk";
             return true;
         }
+        if (r.resumeGateUnreadStep == idx)
+        {
+            // It paused once for this point; the resume that came after it walks. A replay stays armed for its next point:
+            // an unread point ends no other point's read.
+            r.ResumeGateClear();
+            r.rescueScanWanted = false;
+            if (!r.walkBack)
+                r.resumeGateOn = false;
+            return false;
+        }
         r.resumeGateOn = false;
         r.ResumeGateClear();
         r.rescueScanWanted = false;
-        if (wipeReturnHoldWins())
-            return false;
-        if (r.resumeGateUnreadStep == idx)
-            return false; // it paused once for this point; the resume that came after it walks
         r.resumeGateUnreadStep = idx;
         Pause(r, "resume would walk to " + point + " (" + which +
             ") and its live hostiles could not be read: resume again to walk it, or .tb run skip leaves the step out");
@@ -25512,6 +25507,20 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
     }
     r.resumeGateClearReads = 0; // held: the clear count starts over
     r.resumeGateHeldBy = WipeReturnHeldBy(r, f, f.team);
+    // The wipe return's own hold already paused for this row's pack before the operator resumed; the pack still holds the
+    // point, so the move must not walk into it. No re-read: the hold's pause was the first one, and this is the same point.
+    if (std::find(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), idx) != r.wipeReturnHeldSteps.end())
+    {
+        r.wipeReturnHeldSteps.erase(std::remove(r.wipeReturnHeldSteps.begin(), r.wipeReturnHeldSteps.end(), idx),
+            r.wipeReturnHeldSteps.end()); // the row is spent: a later resume reads the point like any other
+        std::string const heldBy = r.resumeGateHeldBy;
+        r.resumeGateOn = false;
+        r.ResumeGateClear();
+        r.rescueScanWanted = false;
+        Pause(r, "the pack at " + point + " (" + which + ", held by " + heldBy +
+            ") the wipe return refused still holds it: pull it, .tb run skip, or .tb run stop");
+        return true;
+    }
     // Held: read again for kResumeGateRecheckMs before the pause (a patrol that crosses the point at this tick moves on; a camp does not).
     if (r.resumeGateHeldMs < kResumeGateRecheckMs)
     {
@@ -25521,8 +25530,6 @@ inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::s
         return true;
     }
     std::string const heldBy = r.resumeGateHeldBy;
-    if (wipeReturnHoldWins())
-        return false;
     r.resumeGateOn = false;
     r.ResumeGateClear();
     r.rescueScanWanted = false;
@@ -36957,6 +36964,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.wipeReturnDue = false;
             r.wipeReturnOwed = false;
             r.wipeReturnStandRow = false;
+            NoteWipeReturnHeldPoints(r, f); // #1013: the resume that follows pauses at once at these rows (the pack still holds them)
             Pause(r, "wipe return refused: " + r.wipeReturnRefused + " (the party does not walk back into it)");
             return order;
         }
