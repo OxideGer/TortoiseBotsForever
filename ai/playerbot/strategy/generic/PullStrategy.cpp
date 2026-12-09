@@ -129,6 +129,12 @@ PullRangedBlocker PullStrategy::GetRangedBlocker(float distance) const
     ItemTemplate const* proto = rangedWeapon->GetTemplate();
     if (proto)
     {
+        // A broken weapon still equips and passes the skill and ammo checks,
+        // but every shot fails, so the pull would stand still until its
+        // timeout. Treat it like no weapon and walk in.
+        if (rangedWeapon->IsBroken())
+            return PullRangedBlocker::NoWeapon;
+
         // Untrained weapon skill: the shoot cast would fail CanCastSpell
         // forever, so body-pull instead of aborting the request.
         bool trained = true;
