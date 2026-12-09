@@ -1103,6 +1103,13 @@ constexpr float kFleeFinishLeashYd = 30.0f;
 // bounded by the wait's own spot instead (this far from it), never goes toward a live unpulled pack (the flee read, as every
 // chase) nor into a damaging liquid, is one order per flight, and the party walks back to the spot when it is over.
 constexpr float kGuardChaseMaxYd = 60.0f;
+// #1043 f3 (Maraudon orange): a wait_clear that holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0)
+// pulls it instead of sitting to its timeout. A walker that comes back within kWaitWalkerPullYd of the lead bot, in its
+// sight, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its spot, is pulled with
+// the hop pull from where the party waits (WaitWalkerToPull). At most kWaitWalkerPulls pulls a wait row; then it only waits.
+constexpr float kWaitWalkerPullYd = 30.0f;
+constexpr float kWaitWalkerPackYd = 15.0f;
+constexpr std::uint32_t kWaitWalkerPulls = 3;
 // #946 (Maraudon run 13): a pull row finishes only its own pack's runners, but the Spewed Larva 13533 joined five pull fights
 // of the first leg as a runner at 2-14 % and was never killed. A joiner (an engaged unit of no row of this step) running at this
 // health or under is finished as well, on the same terms as the row's own (the leash, the pack read, the liquid veto).
@@ -2041,13 +2048,23 @@ struct PackSpawnFact
     // #946: a spawn that walks its own waypoint path (the spawn's creature_addon PathId). A walker that is the pull
     // row's own pack unit (role "pack") holds the wait until it dies, or the wait's timeout pauses the run
     // (WaitClearSpawnHolds); a walker found only by the radius scan (role "") holds nothing: its walk takes it out of the
-    // row. Either way the wait may finish it when it runs (GuardFleeFinishable).
+    // row. Either way the wait may finish it when it runs (GuardFleeFinishable). A walker that comes back in sight and
+    // reach with no pack beside it is pulled from where the party waits (WaitWalkerToPull).
     bool walksPath = false;
     // #1043: the map could not read this spawn at all (its creature in no loaded grid and no respawn pending), so it
     // is no corpse and no cleared spawn. A wait_clear lists an unread spawn only for the pull row's own waypoint walker
     // (the glue pushes one only when role is "pack"): out on its path it is anywhere, so it holds like a read walker
     // instead of clearing the row. Unread, its guid and flags say nothing (0, false).
     bool unread = false;
+    // #1043 f3: where a read walker stands now, whether the lead bot sees it, and how many other living hostiles stand within
+    // kWaitWalkerPackYd of it (the glue reads them only for an alive role "pack" walker: posRead false otherwise).
+    bool posRead = false;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    bool inSight = false;
+    std::uint32_t othersNear = 0;
+    bool engaged = false;   // in combat with a party member or pet
+    bool fleeing = false;
+    bool evading = false;
 };
 
 // The evidence a held event unit's wait or pause asks the glue for (Run::heldProbeDue; #959: Mograine at 1 hp and no
@@ -3336,6 +3353,9 @@ struct Run
     bool guardWaitSaved = false;
     std::uint32_t guardWaitMs = 0;
     std::uint64_t guardWaitAtMs = 0;
+    // #1043 f3: the hop pulls this wait row sent at its returning walker (WaitWalkerToPull): at most kWaitWalkerPulls,
+    // then the wait only waits (its timeout pause stays).
+    std::uint32_t waitWalkerPulls = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -5695,6 +5715,7 @@ inline void ResetStep(Run& r)
     r.guardWaitSaved = false;
     r.guardWaitMs = 0;
     r.guardWaitAtMs = 0;
+    r.waitWalkerPulls = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -12621,7 +12642,8 @@ inline bool WaitClearSpotIsSpawnBound(const PlanStep& s, const HostileSpot& h)
 // the wait until it dies, or the wait's timeout pauses the run (the Maraudon larva 13533 was out on its 617 yd lap when
 // the wait, 1 s after arrival, saw nothing near the spot); a walker found only by the radius scan (role "") holds
 // nothing, and a pull row's patrol-role spawn never guards a wait. A spawn the map could not read at all holds while it
-// is that walker: an unread walker is not a cleared one.
+// is that walker: an unread walker is not a cleared one. A walker that comes back in sight and reach with no pack beside
+// it is pulled from where the party waits (WaitWalkerToPull).
 inline bool WaitClearSpawnHolds(const Run& r, const PackSpawnFact& s)
 {
     // A spawn the map could not read (#1043) holds while it is the pull row's own walker: not read is not cleared.
@@ -19766,6 +19788,43 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
         return true;
     }
     return false;
+}
+
+// #1043 f3 (Maraudon orange): the wait_clear hold's own returning walker to pull now. Since #1043 such a walker (the pull
+// row's own pack unit on its waypoint path) holds the wait, but the #946 chase only finishes a FLEEING guard at low health:
+// a healthy walker that comes back past the party without aggroing is let go and the wait sits to its timeout (600-750 s)
+// and pauses "kill it". So while the wait holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0), the
+// first tick the walker is read alive, hostile, attackable, not evading, not fleeing and not engaged, in the lead bot's
+// sight, within kWaitWalkerPullYd of it and within kWaitGuardZYd of its height, with no other living hostile within
+// kWaitWalkerPackYd of it (the glue's count) and no live plan pack's footprint over its spot (plan packs only, no live
+// read), and the hop pull's own rules let it (not passed, unreachable or neverCame), it is pulled with the hop pull from
+// where the party waits: PullUnit(..., hop = true), a ranged pullback from the stand. Null: none.
+inline const PackSpawnFact* WaitWalkerToPull(const Run& r, const Facts& f, const PlanStep& s)
+{
+    for (const PackSpawnFact& w : f.waitClearSpawns)
+        if (WaitClearSpawnHolds(r, w) && w.walksPath && !w.unread && w.posRead && w.alive && w.hostile && w.attackable &&
+            !w.evading && !w.fleeing && !w.engaged && w.inSight && w.othersNear == 0 &&
+            ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z) <= kWaitWalkerPullYd &&
+            std::fabs(w.z - f.leadZ) <= kWaitGuardZYd && !PointNearLivePack(r, f.team, w.x, w.y, w.z) &&
+            !r.passed.count(w.guid) && !r.unreachable.count(w.guid) && !r.neverCame.count(w.guid))
+            return &w;
+    return nullptr;
+}
+
+// The unit fact of a wait_clear walker for its hop pull (WaitWalkerToPull): its own read, the lead bot's distance and the
+// two flags PickPull reads. Everything else stays default (the pull judges nothing else on such a unit).
+inline UnitFact WaitWalkerUnit(const Facts& f, const PackSpawnFact& w)
+{
+    UnitFact u;
+    u.guid = w.guid;
+    u.entry = w.entry;
+    u.x = w.x;
+    u.y = w.y;
+    u.z = w.z;
+    u.distLead = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z);
+    u.hostile = w.hostile;
+    u.attackable = w.attackable;
+    return u;
 }
 
 // The steps the glue's straight-path check counts as not cleared besides those from LiveFrom on: notCleared, and
@@ -38346,6 +38405,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
             }
+            if (r.phase == Phase::AwaitPull)
+            {
+                AwaitPull(r);
+                if (r.phase == Phase::AwaitPull)
+                    break;
+            }
             // #946 (review): a guard chase still out holds the wait (the guard may run outside its radius and count nowhere):
             // the wait neither counts nor ends while it lasts, up to the wait's own timeout, which withdraws it and walks back.
             if (r.guardChaseGuid && !r.guardChaseBack && !f.anyInCombat)
@@ -38408,6 +38473,30 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.guardWaitSaved = false;
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
+            // #1043 f3: a wait that holds only on a returning walker (nothing else near the spot) pulls it from here with
+            // the hop pull once it is in sight and reach with no pack beside it, at most kWaitWalkerPulls a row. The wait's
+            // clock is kept across the pull and its fight (guardWaitSaved, as the guard chase's walk back), so the timeout
+            // still comes.
+            if (nearCount == 0 && spawnLeft > 0 && r.waitWalkerPulls < kWaitWalkerPulls && !f.anyInCombat)
+                if (const PackSpawnFact* const w = WaitWalkerToPull(r, f, *s))
+                {
+                    if (!r.guardWaitSaved)
+                    {
+                        r.guardWaitSaved = true;
+                        r.guardWaitMs = r.phase == Phase::Wait ? r.phaseMs : 0;
+                        r.guardWaitAtMs = r.runMs;
+                    }
+                    ++r.waitWalkerPulls;
+                    UnitFact const u = WaitWalkerUnit(f, *w);
+                    PullUnit(r, f, u, order, nullptr, false, dt, true);
+                    // A pull that went out (AwaitPull) reads its own "pulling <entry>"; a hold of PullUnit's (gather, sap
+                    // wait) keeps its note.
+                    if (r.state == State::Running && r.phase == Phase::AwaitPull)
+                        r.note = "wait: its walker " + std::to_string(w->entry) + " spawn " + std::to_string(w->spawnId) +
+                            " came back within " + Num(u.distLead) + " yd in sight with no pack beside it: pulled from here (" +
+                            std::to_string(r.waitWalkerPulls) + " of " + std::to_string(kWaitWalkerPulls) + ")";
+                    break;
+                }
             if (nearCount == 0 && spawnLeft == 0)
                 NextStep(r, "no hostile left near the spot");
             else if (r.phaseMs >= s->timeoutS * 1000)
