@@ -576,6 +576,29 @@ static void TestSpentFallBlocksMove()
     CHECK(!kb::SpentFallBlocksMove(false, false, true, true));  // nothing to retire, nothing pending
 }
 
+// A spent fall cut short is let go only on ground of the bot's own (the collision floor right under its x/y) or in water: a navmesh
+// polygon beside it is a ledge's lip, and a stranded bot costs a probe at most once a second.
+static void TestSpentFallRelease()
+{
+    CHECK(kb::SpentFallReleased(0, false, false));      // the spline ran out: it took the bot where it was going
+    CHECK(kb::SpentFallReleased(-300, false, false));
+    CHECK(kb::SpentFallReleased(400, true, false));     // the ground is under the feet
+    CHECK(kb::SpentFallReleased(400, false, true));     // swimming
+    CHECK(!kb::SpentFallReleased(400, false, false));   // cut short in the air: the falling guard stays
+
+    CHECK(kb::GroundUnderFeet(true, 10.0f, 10.0f));     // the floor at the feet
+    CHECK(kb::GroundUnderFeet(true, 8.1f, 10.0f));      // 1.9 yd under them
+    CHECK(kb::GroundUnderFeet(true, 10.3f, 10.0f));     // a step's lip at the feet
+    CHECK(!kb::GroundUnderFeet(true, 7.9f, 10.0f));     // 2.1 yd under: a ledge's edge, not ground under the bot
+    CHECK(!kb::GroundUnderFeet(false, 0.0f, 10.0f));    // nothing under the bot's own x/y
+
+    CHECK(kb::ReleaseProbeDue(1500, 0));                 // never probed
+    CHECK(!kb::ReleaseProbeDue(1800, 1500));             // the same second
+    CHECK(kb::ReleaseProbeDue(2500, 1500));              // a second later
+    CHECK(kb::ReleaseProbeDue(1280, 0xFFFFFF00u));       // across the uint32 wrap: 1.5 s elapsed
+    CHECK(!kb::ReleaseProbeDue(128, 0xFFFFFF00u));       // across the wrap: 0.4 s elapsed
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -611,6 +634,7 @@ int main()
     TestRethrowCarriesApex();
     TestProbeOnlyFloorAtZero();
     TestSpentFallBlocksMove();
+    TestSpentFallRelease();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

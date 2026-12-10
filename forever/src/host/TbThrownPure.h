@@ -346,6 +346,33 @@ inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool ground
     return splineDone && splineFalling && !groundPending && !snapPending;
 }
 
+// A spent fall cut short is let go only where the ground is directly under the bot's own x/y: the collision floor within this depth
+// below its feet (the grounding's own map height read), or liquid. A navmesh polygon that only lies beside it (a ledge's lip, the
+// mesh's edge) is footing for a landing decision, not proof that the bot's own x/y is over ground: a teleport just past a ledge would
+// otherwise lose the falling guard and walk off.
+constexpr float kReleaseGroundYd = 2.0f;
+
+inline bool GroundUnderFeet(bool collisionFound, float collisionZ, float feetZ)
+{
+    return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;
+}
+
+// The bot may let go of a spent fall: the spline ran out (it took the bot where it was going), the ground is right under it, or it
+// is swimming. Anything else keeps the block and is re-checked later.
+inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater)
+{
+    return remainingMs <= 0 || groundUnder || inWater;
+}
+
+// A stranded bot (a spent fall with no ground of its own) is probed again at most this often (ms), never on every visit: the watcher
+// runs per bot per tick, and a bot left in the air would otherwise cost terrain reads forever. 0 is "never probed".
+constexpr uint32_t kReleaseProbeMs = 1000;
+
+inline bool ReleaseProbeDue(uint32_t nowMs, uint32_t lastMs)
+{
+    return lastMs == 0 || int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs);
+}
+
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
 // bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
 // dropped instead of being taken for the fall's landing.

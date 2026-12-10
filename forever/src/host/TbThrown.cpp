@@ -61,6 +61,8 @@ struct Record
     float groundY = 0.0f;
     uint32 groundMapId = 0;
     int32 groundInstanceId = 0;
+    // A spent fall that was not let go (a bot cut short above a ledge) is probed again at most once a second, never on every visit.
+    uint32 releaseProbeMs = 0;
 };
 
 // How long a queued fall may take to start flying before the bot is put on the floor instead (ms): a few world ticks.
@@ -132,6 +134,15 @@ bool SupportedUnder(Player* bot, float z)
     float const underZ = bot->GetMapHeight(x, y, z, true, kb::kSupportDepthYd);
     bool const polyNear = engine::NavPolyAround(bot, nearZ, kb::kSupportRangeYd, 0.5f * kb::kSupportDepthYd + 0.5f, polyZ, polyDxy);
     return kb::IsSupported(polyNear, polyDxy, polyZ, underZ > INVALID_HEIGHT, underZ, z);
+}
+
+// The collision floor directly under the bot's own x/y within the release depth (the same map height read the grounding uses). A
+// navmesh polygon that only lies beside the bot is a ledge's lip, never the ground it stands over.
+bool GroundBelowFeet(Player* bot)
+{
+    float const z = bot->GetPositionZ();
+    float const underZ = bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), z, true, kb::kReleaseGroundYd);
+    return kb::GroundUnderFeet(underZ > INVALID_HEIGHT, underZ, z);
 }
 
 // The floors below the landing point: the map's height lookup (static terrain, WMO and objects, searching down from the feet) and
@@ -465,9 +476,18 @@ void Update(Player* bot, engine::Brain* brain)
         kb::SpentFallBlocksMove(bot->movespline->Finalized(), bot->movespline->isFalling(), record.groundPending, record.snapPending))
     {
         // A spline that ran out took the bot where it was going. One cut short (a teleport's DisableSpline, a stop, the snap) is only
-        // retired where the bot has footing or is swimming, so a fall interrupted above the floor is never turned into free movement.
-        bool const landed = bot->movespline->timeRemaining() <= 0 || SupportedUnder(bot, bot->GetPositionZ()) || InWaterAt(bot);
-        if (landed)
+        // retired where the collision floor is right under the bot's own x/y or it is swimming, so a fall interrupted above a ledge is
+        // never turned into free movement. A bot left stranded is probed once a second, not on every visit.
+        int32 const remaining = bot->movespline->timeRemaining();
+        bool ground = false;
+        bool water = false;
+        if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))
+        {
+            record.releaseProbeMs = sample.nowMs;
+            ground = GroundBelowFeet(bot);
+            water = !ground && InWaterAt(bot);
+        }
+        if (kb::SpentFallReleased(remaining, ground, water))
         {
             // Never Unit::StopMoving(true) here: its forced stop first re-reads a started spline's position (UpdateSplinePosition), and a
             // spline interrupted by a teleport or the snap (Done, not run out) would put the bot back where it was. MoveSplineInit::Stop

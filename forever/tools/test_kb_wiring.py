@@ -223,11 +223,31 @@ def check_ground(pure, thrown, brain, brain_h):
 
 
 def check_spent_fall(pure, thrown):
-    """A finished fall spline still reads Falling and blocks every move: the watcher retires it with the core's forced stop."""
+    """A finished fall spline still reads Falling and blocks every move: the watcher retires it with the core's forced stop, but
+    only on ground of the bot's own (a collision floor right under it) or in water, and a stranded bot is probed once a second."""
     if "inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool groundPending, bool snapPending)" not in pure:
         raise AssertionError("TbThrownPure.h misses the spent-fall decision")
     if "return splineDone && splineFalling && !groundPending && !snapPending;" not in pure:
         raise AssertionError("a spent fall is retired while the grounding fall or the snap is still pending")
+    if "constexpr float kReleaseGroundYd = 2.0f;" not in pure:
+        raise AssertionError("the release ground is not 2 yd under the feet")
+    if "inline bool GroundUnderFeet(bool collisionFound, float collisionZ, float feetZ)" not in pure:
+        raise AssertionError("TbThrownPure.h misses the ground-under-the-feet decision")
+    if "return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;" not in pure:
+        raise AssertionError("a deep floor, or no floor at the bot's x/y, counts as ground under it")
+    if "inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater)" not in pure:
+        raise AssertionError("TbThrownPure.h misses the spent-fall release decision")
+    if "return remainingMs <= 0 || groundUnder || inWater;" not in pure:
+        raise AssertionError("a cut-short fall is released without ground under it or water")
+    if ("inline bool ReleaseProbeDue(uint32_t nowMs, uint32_t lastMs)" not in pure or
+            "int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs)" not in pure):
+        raise AssertionError("a stranded bot is probed without the wrap-safe once-a-second throttle")
+    helper = thrown[thrown.index("bool GroundBelowFeet(Player* bot)"):]
+    helper = helper[:helper.index("\n}\n")]
+    if "bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), z, true, kb::kReleaseGroundYd)" not in helper:
+        raise AssertionError("the release ground is not the map height at the bot's own x/y")
+    if "kb::GroundUnderFeet(underZ > INVALID_HEIGHT, underZ, z)" not in helper:
+        raise AssertionError("the release ground is not the collision floor under the feet")
     update = thrown[thrown.index("void Update(Player* bot"):]
     call = ("kb::SpentFallBlocksMove(bot->movespline->Finalized(), bot->movespline->isFalling(), record.groundPending, "
             "record.snapPending)")
@@ -239,18 +259,41 @@ def check_spent_fall(pure, thrown):
     if "bot->StopMoving(true);" in retired:
         raise AssertionError("the spent fall stop replays an interrupted spline's position (UpdateSplinePosition)")
     block = update[update.index("if (bot->movespline && bot->IsAlive() && !bot->IsBeingTeleported() &&"):]
-    block = block[:block.index("\n        }\n") + len("\n        }\n")]
-    code = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
-    code = re.sub(r"//[^\n]*", "", code)
-    evidence = "bool const landed = bot->movespline->timeRemaining() <= 0 || SupportedUnder(bot, bot->GetPositionZ()) || InWaterAt(bot);"
-    if evidence not in code:
-        raise AssertionError("the spent fall is retired without landing evidence (an interrupted fall mid-air)")
+    block = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
+    block = re.sub(r"//[^\n]*", "", block)
+    open_at = block.index("{")
+    depth = 0
+    close_at = -1
+    for index in range(open_at, len(block)):
+        if block[index] == "{":
+            depth += 1
+        elif block[index] == "}":
+            depth -= 1
+            if depth == 0:
+                close_at = index
+                break
+    if close_at < 0:
+        raise AssertionError("the spent-fall block is not closed")
+    code = block[:close_at + 1]
+    if "SupportedUnder(bot" in code:
+        raise AssertionError("a navmesh polygon beside the bot releases the spent fall (a ledge's lip)")
+    if "int32 const remaining = bot->movespline->timeRemaining();" not in code:
+        raise AssertionError("the spent fall is retired without its spline's remaining time")
+    if "ground = GroundBelowFeet(bot);" not in code or "water = !ground && InWaterAt(bot);" not in code:
+        raise AssertionError("the spent fall is released without the ground right under the bot or the liquid at its feet")
+    if "if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))" not in code:
+        raise AssertionError("a stranded bot is probed on every visit (no once-a-second check)")
+    if "record.releaseProbeMs = sample.nowMs;" not in code:
+        raise AssertionError("the release probe is not timestamped")
+    if "kb::SpentFallReleased(remaining, ground, water)" not in code:
+        raise AssertionError("the spent-fall release ignores the remaining time, the ground or the water")
     stop = "Movement::MoveSplineInit init(bot);\n            init.Stop(true);"
     if stop not in code:
         raise AssertionError("the spent fall spline is not retired with the core's forced stop (executable lines)")
-    if "if (landed)" not in code:
-        raise AssertionError("the forced stop is not inside the positive landing branch")
-    guard_at = code.index("if (landed)")
+    release = "if (kb::SpentFallReleased(remaining, ground, water))"
+    if release not in code:
+        raise AssertionError("the forced stop is not inside the positive release branch")
+    guard_at = code.index(release)
     open_at = code.index("{", guard_at)
     depth = 0
     close_at = -1
@@ -263,7 +306,7 @@ def check_spent_fall(pure, thrown):
                 close_at = index
                 break
     if close_at < 0 or not open_at < code.index(stop) < close_at:
-        raise AssertionError("the forced stop is not inside the positive landing branch")
+        raise AssertionError("the forced stop is not inside the positive release branch")
     if "record.snapPending))\n" not in code:
         raise AssertionError("the retirement condition is not exactly the spent-fall predicate")
     if any(line.strip().startswith("return") for line in code.splitlines()):
@@ -491,14 +534,29 @@ def mutation_proofs():
             PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);",
                                  "            if (false)\n            Movement::MoveSplineInit init(bot);"))),
         ("spent fall guard inverted", lambda: check_spent_fall(
-            PURE, THROWN.replace("if (landed)", "if (!landed)"))),
+            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water))",
+                                 "if (!kb::SpentFallReleased(remaining, ground, water))"))),
         ("spent fall guard disabled", lambda: check_spent_fall(
-            PURE, THROWN.replace("if (landed)", "if (landed && false)"))),
+            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water))",
+                                 "if (kb::SpentFallReleased(remaining, ground, water) && false)"))),
         ("spent fall stop outside the guard", lambda: check_spent_fall(
-            PURE, THROWN.replace("        if (landed)\n        {\n", "        if (landed)\n        {\n        }\n        {\n"))),
-        ("spent fall without landing evidence", lambda: check_spent_fall(
-            PURE, THROWN.replace(
-                "bot->movespline->timeRemaining() <= 0 || SupportedUnder(bot, bot->GetPositionZ()) || InWaterAt(bot)", "true"))),
+            PURE, THROWN.replace("        if (kb::SpentFallReleased(remaining, ground, water))\n        {\n",
+                                 "        if (kb::SpentFallReleased(remaining, ground, water))\n        {\n        }\n        {\n"))),
+        ("spent fall released regardless of the remaining time", lambda: check_spent_fall(
+            PURE, THROWN.replace("int32 const remaining = bot->movespline->timeRemaining();", "int32 const remaining = 0;"))),
+        ("spent fall released on a nearby polygon", lambda: check_spent_fall(
+            PURE, THROWN.replace("ground = GroundBelowFeet(bot);", "ground = SupportedUnder(bot, bot->GetPositionZ());"))),
+        ("spent fall probe on every visit", lambda: check_spent_fall(
+            PURE, THROWN.replace("if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))", "if (remaining > 0)"))),
+        ("spent fall probe not timestamped", lambda: check_spent_fall(
+            PURE, THROWN.replace("            record.releaseProbeMs = sample.nowMs;\n", ""))),
+        ("spent fall release depth", lambda: check_spent_fall(
+            PURE.replace("constexpr float kReleaseGroundYd = 2.0f;", "constexpr float kReleaseGroundYd = 50.0f;"), THROWN)),
+        ("spent fall released without ground", lambda: check_spent_fall(
+            PURE.replace("return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;",
+                         "return true;"), THROWN)),
+        ("spent fall probe not wrap safe", lambda: check_spent_fall(
+            PURE.replace("int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs)", "nowMs >= lastMs + kReleaseProbeMs"), THROWN)),
         ("spent fall outer guard disabled", lambda: check_spent_fall(
             PURE, THROWN.replace("record.snapPending))", "record.snapPending) && false)"))),
         ("spent fall unreachable stop", lambda: check_spent_fall(
@@ -538,7 +596,8 @@ class KbWiring(unittest.TestCase):
         check_spent_fall(PURE, THROWN)
         for name in ("TestDireMaulHangIsGrounded", "TestGuardsRefuseBeforeAnyTerrainRead", "TestHazardAtTheFloorRefuses",
                      "TestKnockbackThenFallLandsOnce", "TestFasterThanAFall", "TestWaterOverAnUnmeshedBed",
-                     "TestRethrowCarriesApex", "TestProbeOnlyFloorAtZero", "TestSpentFallBlocksMove"):
+                     "TestRethrowCarriesApex", "TestProbeOnlyFloorAtZero", "TestSpentFallBlocksMove",
+                     "TestSpentFallRelease"):
             self.assertIn(name, PURE_TEST)
 
     def test_engine(self):
