@@ -14,8 +14,8 @@ relates_to:
 # Zul'Farrak Guide
 
 Zul'Farrak is a five-man instance on map 209. The `zulfarrak` plan is proven end to end: a full self-driven run
-finished all 287 steps, cleared 88 pulls and killed seven bosses, with 0 deaths, 0 wipes, 1 pause and 1 help, in
-4850 seconds (about 81 minutes). Gahz'rilla, the optional mallet summon, was not fought: this world has no Mallet of
+finished all 287 steps, with 0 wipes, 0 helps and 0 pauses; one lead death at step 81 was revived by the priest.
+Gahz'rilla, the optional mallet summon, was not fought: this world has no Mallet of
 Zul'Farrak, so the plan walks his altar and moves on.
 
 - **Recommended level:** 48 (44-50 range). The proof ran a level-48 party.
@@ -66,7 +66,7 @@ Eight boss steps ship; seven were killed. The per-boss rows are the interrupts a
 | Hydromancer Velratha (7795) | pool | Fought with class AI. The healer and ranged take the two stand seats of its boss-tactics rows. | Her spells; no tactic row names her, so a kick is only what a class AI casts. |
 | Gahz'rilla (7273) | altar | Not fought. The Mallet of Zul'Farrak (item 9240) is not in this world's item data, so no bot or player can ring the gong; the run clears the altar's packs and walks on. | Nothing: the boss is waived, not killed. |
 | Witch Doctor Zum'rah (7271) | grave field | The run opens all 31 Shallow Graves (128403); each releases its zombies, and the next pull fights them. Then Zum'rah is pulled as a boss step. | The zombies the graves release; no Zul'Farrak row names him, so his adds are class-AI targets. |
-| Sandfury Executioner (7274) | stairs top | A boss step. He drops the Executioner's Key (8444), and the plan's next step opens door 141073 with it. | The key loot: the proof's one pause was here (see the limits). |
+| Sandfury Executioner (7274) | stairs top | A boss step. He drops the Executioner's Key (8444), and the plan's next step opens door 141073 with it. | The key loot: the earlier `dev` run's one pause was here (see the limits). |
 | Pyramid event (legs 12-14) | stairs | After the door, the party stands with Bly's crew at the ramp head and fights waves 1 and 2 there (40 of 40 trolls in all); the third wave meets it at the stairs' foot with Sezz'ziz and Nekrum. | Weegli must live (see below); do not run down the ramp into the wave stream. |
 | Shadowpriest Sezz'ziz (7275) | stairs' foot | Pulled with Nekrum Gutchewer (7796). Bots can interrupt Renew (8362) and Psychic Scream (13704). | Nekrum and the wave-3 trolls; the plan's wait is done only when every one of them is dead. |
 | Weegli Blastfuse (7607) | stairs' foot | After the event the plan talks to Weegli; he walks over and blows the End Door (146084). The row retries his gossip for 90 seconds while he walks. | Weegli's life: a Weegli killed in the waves pauses the run, and he respawns in about 5 hours. |
@@ -92,13 +92,13 @@ The event is the one part a player must not improvise:
 - **The tactic rows name three bosses.** Antu'sul carries two interrupts and a kill-first, Sezz'ziz two
   interrupts, Ukorz a stay-behind; Gahz'rilla's two interrupt rows never fire because he is not summoned. Theka and
   Velratha have stand seats. Zum'rah, the Executioner and the crew are class-AI fights.
-- **Automatic crowd control was off in the proof** (`AiPlayerbot.DungeonRunAutoCc = 0`). The run placed no automatic
+- **Automatic crowd control was off in both proof runs** (`AiPlayerbot.DungeonRunAutoCc = 0`). The run placed no automatic
   mark.
 - **The stand-before-pull search is not in this build.** `AiPlayerbot.DungeonRunStandPullPreCc` is forced off, so its
   proof value (`0`) changes nothing.
 - **A stalled walk is named, not hidden.** With `AiPlayerbot.DungeonRunStallGuards = 1` the run names a walk that is
   re-sent without motion and pauses a partial route as `stall:partial`.
-- **The one pause was the Executioner's Key.** The loot check reported the key was not in that bot's loot (another
+- **The earlier `dev` run's one pause was the Executioner's Key.** The loot check reported the key was not in that bot's loot (another
   member's turn or already taken). `.tb run resume <leader>` moved the run on and the door opened with the key the
   group held; a party with no key cannot open the door.
 - **The grave loot is quest-only.** Each grave is opened and its zombies come; a bot with no quest for the grave
@@ -106,7 +106,14 @@ The event is the one part a player must not improvise:
 - **A boss that is out of reach is waived, not killed.** `.tb run status <leader>` names a waived boss; do not read
   the end note as a kill.
 - **If the run pauses,** read `.tb run status <leader>` for the step, fix the situation, or move past the step with
-  `.tb run skip <leader>`. A pause is not a wipe: the proof had none.
+  `.tb run skip <leader>`. A pause is not a wipe: neither full run had a wipe.
+
+## The proof runs
+
+| Run | Party | Result |
+| :--- | :--- | :--- |
+| Full run, 2026-12-10 | level 48 | Plan done end to end: 287 of 287 steps, 0 wipes, 0 helps, 0 pauses, no ASSERT; one lead death at step 81, revived by the priest. |
+| Earlier full run, 2026-12-09 | level 48 | 287 of 287 steps: 0 wipes, 0 deaths, 1 pause and 1 help (the Executioner's Key loot check), 4850 seconds (about 81 minutes). |
 
 ## The keys the proof used
 
