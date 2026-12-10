@@ -350,19 +350,27 @@ static void PrekillStopsAtTheStartStep()
 }
 
 // `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
-// run in another instance of the map is no conflict (two parties on one box), and a run whose leader is out of the world
-// cannot say where it is, so it blocks.
+// run in another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start
+// even after its leader steps out (a paused run resumes there), and the instance its leader stands in now. A run whose
+// leader is out of the world cannot say where it stands, so it blocks.
 static void PrekillBlocksOnlyARunInTheSameInstance()
 {
-    // another instance of the same map, and another map whose instance id matches: no block
-    CHECK(!PrekillBlockedByRun(false, true, 33, 2, 33, 1));
-    CHECK(!PrekillBlockedByRun(false, true, 33, 1, 36, 1));
-    // the same map and the same instance block
-    CHECK(PrekillBlockedByRun(false, true, 33, 1, 33, 1));
-    // a run whose leader is out of the world blocks: its map and instance cannot be read; an ended run never does
-    CHECK(PrekillBlockedByRun(false, false, 0, 0, 33, 1));
-    CHECK(!PrekillBlockedByRun(true, false, 0, 0, 33, 1));
-    CHECK(!PrekillBlockedByRun(true, true, 33, 1, 33, 1));
+    // a run bound to another instance, its leader standing nowhere near: no block (prekill in instance 1 of map 33)
+    CHECK(!PrekillBlockedByRun(false, true, 2, 0, 0, 33, 1));
+    // a run bound elsewhere whose leader stands in another map whose instance id matches: no block either
+    CHECK(!PrekillBlockedByRun(false, true, 2, 36, 1, 33, 1));
+    // the run is bound to this instance, its leader out of the dungeon (in the world, on another map): the paused run
+    // still owns it
+    CHECK(PrekillBlockedByRun(false, true, 1, 0, 0, 33, 1));
+    CHECK(PrekillBlockedByRun(false, true, 1, 33, 1, 33, 1));
+    // the run is bound elsewhere but its leader stands in this instance now
+    CHECK(PrekillBlockedByRun(false, true, 2, 33, 1, 33, 1));
+    // a run with no bound instance blocks only through its leader's position
+    CHECK(!PrekillBlockedByRun(false, true, 0, 0, 0, 33, 1));
+    // a run whose leader is out of the world blocks: its position cannot be read; an ended run never does
+    CHECK(PrekillBlockedByRun(false, false, 2, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, false, 1, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, true, 1, 33, 1, 33, 1));
 }
 
 static void MakePlans(ai::DungeonPlanTable& plans)

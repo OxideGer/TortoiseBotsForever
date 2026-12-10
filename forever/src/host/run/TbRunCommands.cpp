@@ -417,14 +417,16 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // are never touched, whatever the raw `before <N>` word says.
         std::size_t const beforeStep = check.fromStep;
         // A prekill changes its own instance (the packs, bosses and doors of the instance it stands in), so a run in
-        // another instance of the map is no conflict (two parties on one box) and only a run whose leader stands in this
-        // instance blocks it. A run whose leader is out of the world cannot say where it is: it blocks.
+        // another instance is no conflict (two parties on one box). A run owns the instance it was bound to at its start,
+        // whether or not its leader still stands there (a paused run whose leader stepped out resumes there), and the one
+        // its leader stands in now; a run whose leader is out of the world cannot say where it stands: it blocks.
         for (RunRec const* rec : All())
         {
             Player const* const other = ObjectAccessor::FindPlayer(rec->leader);
             bool const otherInWorld = other && other->IsInWorld();
-            if (!PrekillBlockedByRun(Ended(*rec), otherInWorld, otherInWorld ? other->GetMapId() : 0,
-                    otherInWorld ? other->GetInstanceId() : 0, leader->GetMapId(), leader->GetInstanceId()))
+            if (!PrekillBlockedByRun(Ended(*rec), otherInWorld, rec->instanceId,
+                    otherInWorld ? other->GetMapId() : 0, otherInWorld ? other->GetInstanceId() : 0,
+                    leader->GetMapId(), leader->GetInstanceId()))
                 continue;
             return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active in this instance");
         }

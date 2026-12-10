@@ -3,8 +3,9 @@
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
 the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
-refused before anything is read, (3) it refuses while a dungeon run is active in the same instance (same map and
-instance id; a run whose leader is out of the world blocks), before the map or the plan check is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
+refused before anything is read, (3) it refuses while a dungeon run is active in the same instance (the instance the run
+was bound to at its start, so a paused run whose leader stepped out still counts, or the instance its leader stands in;
+a run whose leader is out of the world blocks), before the map or the plan check is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
 alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step (the step the
 start's own preflight resolves to, so a scripted event's move-back is followed), minus every spawn a row at or after
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
@@ -57,7 +58,7 @@ class RunPrekillWiring(unittest.TestCase):
         # The rule is the whole run table, not one leader: only a run whose leader stands in this instance (same map and
         # same instance id) blocks, so two parties on one box can each prekill their own instance.
         self.assertIn("for (RunRec const* rec : All())", body)
-        self.assertIn("PrekillBlockedByRun(Ended(*rec), otherInWorld,", body)
+        self.assertIn("PrekillBlockedByRun(Ended(*rec), otherInWorld, rec->instanceId,", body)
         self.assertIn("other->GetMapId()", body)
         self.assertIn("other->GetInstanceId()", body)
         self.assertIn("leader->GetMapId(), leader->GetInstanceId()", body)
@@ -68,9 +69,12 @@ class RunPrekillWiring(unittest.TestCase):
         match = text("forever/src/host/run/TbPlanMatch.h")
         start = match.index("inline bool PrekillBlockedByRun(")
         fn = match[start:match.index("\n}\n", start)]
-        # A run whose leader is out of the world cannot say where it is, so it blocks; an ended run never does.
+        # A run whose leader is out of the world cannot say where it stands, so it blocks; an ended run never does. A run
+        # also owns the instance it was bound to at its start, so a paused run whose leader stepped out still blocks.
         self.assertIn("if (ended)", fn)
-        self.assertIn("return !leaderInWorld || (runMap == map && runInstance == instance);", fn)
+        self.assertIn("if (!leaderInWorld)", fn)
+        self.assertIn("if (boundInstance && boundInstance == instance)", fn)
+        self.assertIn("return leaderMap == map && leaderInstance == instance;", fn)
 
     def test_the_cutoff_is_the_resolved_start_step(self):
         body = prekill_body()
