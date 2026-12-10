@@ -1640,7 +1640,7 @@ bool HandleVersion(Player* player)
 {
     Say(player, "TortoiseBots: version: forever-port (core " + std::string(GitRevision::GetFullVersion()) + ")");
     Say(player, "TBM:VERSION|forever-port");
-    Say(player, "TortoiseBots: version: by Sagiroth - https://github.com/Sagiroth/TortoiseBots (AGPL-3.0 or GPL-2.0+, source available)");
+    Say(player, "TortoiseBots: version: by Sagiroth - https://gitlab.com/tortoisebots/TortoiseBots (AGPL-3.0 or GPL-2.0+, source available)");
     return true;
 }
 

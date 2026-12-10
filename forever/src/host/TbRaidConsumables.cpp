@@ -385,8 +385,9 @@ bool LevellingFoodHeld(Player* bot)
             boostActive, logNow);
     }
     if (logNow)
-        sLog.outString("TortoiseBots: %s ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min",
-            bot->GetName().c_str());
+        LogAt("tortoisebots", LOG_LEVEL_WARN,
+            "TortoiseBots: {} ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min",
+            bot->GetName());
     return !allowed;
 }
 
@@ -483,10 +484,11 @@ ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)
         return use;
     if (!CategoryMapAllows(bot, category))
         return use;
-    // The XP boost is already on, the core would not give it now, or the levelling food is held after a meal that brought
-    // no boost: spend no ration on another (#1074, and its follow-up), open world only.
+    // The levelling food is held after a meal that brought no boost, the core would not give the boost now, or the XP boost
+    // is already on: spend no ration on another (#1074, and its follow-up), open world only. The watch runs first, so a boost
+    // that arrives after a meal clears the watch instead of being short-circuited past it.
     if (category == Category::Food && OpenWorldLevellingFood(bot, category) &&
-        (!WellFedXpGranted(bot) || WellFedXpBoostActive(bot) || LevellingFoodHeld(bot)))
+        (LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
         return use;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -570,9 +572,10 @@ bool ApplyFree(Player* bot, ai::raidcons::Category category)
     if (!ai::raidcons::FreeCastStateOk(ModeFor(bot), CategoryMapAllows(bot, category), bot->IsAlive(), bot->IsInCombat()))
         return false;
     // The outdoor levelling food answers on the core's XP boost, never on a stat Well Fed the bot already carries (#1074);
-    // while a meal that brought no boost holds it back, the free cast waits too (#1074 follow-up).
+    // while a meal that brought no boost holds it back, the free cast waits too (#1074 follow-up). The watch runs first so
+    // the boost that arrives after a meal clears it.
     bool const openWorldFood = category == Category::Food && OpenWorldLevellingFood(bot, category);
-    if (openWorldFood && (!WellFedXpGranted(bot) || WellFedXpBoostActive(bot) || LevellingFoodHeld(bot)))
+    if (openWorldFood && (LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot)))
         return false;
     Role role = Role::Count;
     if (!RoleOf(bot, role))
@@ -669,8 +672,8 @@ std::vector<std::string> MissingCategories(Player* bot)
     Map* const map = bot->GetMap();
     if (map && map->IsWorldMap())
     {
-        if (!OpenWorldLevellingFood(bot, Category::Food) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot) ||
-            LevellingFoodHeld(bot))
+        if (!OpenWorldLevellingFood(bot, Category::Food) || LevellingFoodHeld(bot) || !WellFedXpGranted(bot) ||
+            WellFedXpBoostActive(bot))
             return missing;
         bool foodAvailable = false;
         for (Row const& row : rows)

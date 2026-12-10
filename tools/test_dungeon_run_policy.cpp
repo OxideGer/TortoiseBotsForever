@@ -7,6 +7,7 @@
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
 #include "../forever/src/host/run/TbRunHoldPure.h"
+#include "../forever/src/host/run/TbPlanMatch.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -45166,6 +45167,32 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
 }
 
+// fu-holdleash: a sweeping hold's own leash on the tank's reach (HoldTankReach): the spot at the origin, the fight edge 14 yd
+// (radius 8 + kHoldLeashOverYd 6), the crew bound 18 yd (radius 8 + kCrewSweepOverYd 10). zf-stairs-2010: the tank's chase
+// followed a Sandfury down the ramp, 50 yd off the spot, while HoldLeashTick's 4 s move order could not keep up.
+static void TestHoldTankReachHoldsPastTheEdge()
+{
+    using ai::StandPullReach;
+    ai::HoldTankLeash l;
+    l.on = true;
+    l.edgeYd = 14.0f;
+    l.crewYd = 18.0f;
+    CHECK(ai::HoldTankReach(l, 10.0f, 0.0f, 0.0f) == StandPullReach::Free); // inside the edge
+    CHECK(ai::HoldTankReach(l, 14.0f, 0.0f, 0.0f) == StandPullReach::Free); // on the edge
+    // The crew bound: any target inside it is free, an idle unit the sweep picks as well as a taunted one (holding them would
+    // stall the sweep).
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f) == StandPullReach::Free); // idle unit at 16 yd
+    CHECK(ai::HoldTankReach(l, 19.0f, 0.0f, 0.0f) == StandPullReach::Hold);
+    CHECK(ai::HoldTankReach(l, 20.0f, 0.0f, 0.0f) == StandPullReach::Hold);
+    // No crew bound (a hold without kPlanFlagCrewGuard): the edge is the whole reach.
+    l.crewYd = 0.0f;
+    CHECK(ai::HoldTankReach(l, 14.1f, 0.0f, 0.0f) == StandPullReach::Hold); // past the edge
+    CHECK(ai::HoldTankReach(l, 16.0f, 0.0f, 0.0f) == StandPullReach::Hold);
+    // Off: free at any distance.
+    l.on = false;
+    CHECK(ai::HoldTankReach(l, 200.0f, 0.0f, 0.0f) == StandPullReach::Free);
+}
+
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
 // within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
 // logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
@@ -65809,6 +65836,91 @@ static void TestOtherPartWaitSummonsTheLivingToTheLead()
     CHECK(std::count(orders.begin(), orders.end(), "summon Stabby") == 1);
 }
 
+// `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
+// before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
+// command kills through the one-to-one plan check.
+static void TestPrekillSelection()
+{
+    DungeonPlan plan;
+    plan.name = "prekill_plan";
+    plan.map = 389;
+    auto addStep = [&plan](PlanStepKind kind, std::uint8_t leg, std::uint16_t seq)
+    {
+        PlanStep s;
+        s.kind = kind;
+        s.leg = leg;
+        s.seq = seq;
+        ai::NormalizePlanStep(s);
+        plan.steps.push_back(s);
+    };
+    addStep(PlanStepKind::Pull, 0, 0);   // step 0
+    addStep(PlanStepKind::Move, 0, 1);   // step 1: never collected
+    addStep(PlanStepKind::Boss, 0, 2);   // step 2
+    addStep(PlanStepKind::Pull, 1, 0);   // step 3 (a stand pull is a Pull row)
+    addStep(PlanStepKind::Boss, 1, 1);   // step 4: at or after a start at 4, never touched
+
+    auto makeUnit = [](std::uint8_t leg, std::uint16_t seq, std::uint8_t idx, std::uint32_t entry, float x)
+    {
+        TortoiseBots::run::StepUnit u;
+        u.leg = leg;
+        u.seq = seq;
+        u.idx = idx;
+        u.entry = entry;
+        u.x = x;
+        u.y = 0.0f;
+        u.z = 0.0f;
+        u.role = "pack";
+        return u;
+    };
+    std::vector<TortoiseBots::run::StepUnit> const units = {
+        makeUnit(0, 0, 0, 100, 0.0f), makeUnit(0, 0, 1, 100, 2.0f),
+        makeUnit(0, 1, 0, 900, 4.0f),   // the move row's own row
+        makeUnit(0, 2, 0, 200, 6.0f), makeUnit(0, 2, 1, 200, 8.0f),
+        makeUnit(1, 0, 0, 300, 10.0f),
+        makeUnit(1, 1, 0, 400, 12.0f),
+    };
+
+    // One spawn per row, in row order, each at the row's position (the check binds one-to-one).
+    std::map<std::uint32_t, std::vector<TortoiseBots::run::SpawnRef>> spawns;
+    std::uint32_t nextSpawn = 1;
+    for (TortoiseBots::run::StepUnit const& u : units)
+    {
+        TortoiseBots::run::SpawnRef ref;
+        ref.spawnId = nextSpawn++;
+        ref.x = u.x;
+        ref.y = u.y;
+        ref.z = u.z;
+        spawns[u.entry].push_back(ref);
+    }
+    auto spawnsOf = [&spawns](std::uint32_t entry) -> std::vector<TortoiseBots::run::SpawnRef> const*
+    {
+        auto const it = spawns.find(entry);
+        return it == spawns.end() ? nullptr : &it->second;
+    };
+    auto selectedSpawns = [&](std::size_t beforeStep)
+    {
+        std::vector<TortoiseBots::run::StepUnit> const rows = TortoiseBots::run::PrekillUnitRows(plan, units, beforeStep);
+        TortoiseBots::run::PlanCheck const check = TortoiseBots::run::MatchPlanUnits(rows, spawnsOf);
+        std::set<std::uint32_t> ids;
+        for (TortoiseBots::run::UnitCheck const& u : check.units)
+            if (u.result == TortoiseBots::run::UnitResult::Matched)
+                ids.insert(u.spawnId);
+        return ids;
+    };
+
+    // Before the first step nothing is collected; a start at 1 takes only step 0's pull.
+    CHECK(TortoiseBots::run::PrekillUnitRows(plan, units, 0).empty());
+    CHECK((selectedSpawns(1) == std::set<std::uint32_t>{1, 2}));
+    // A start at 2 has the pull of step 0 and the move of step 1 before it: the move's row is no unit of a pull or boss.
+    CHECK(TortoiseBots::run::PrekillUnitRows(plan, units, 2).size() == 2);
+    // At 3 the boss rows are included, in run order.
+    CHECK((selectedSpawns(3) == std::set<std::uint32_t>{1, 2, 4, 5}));
+    // At 4 the next leg's pull comes in; the boss at step 4 (the start's own step) stays untouched.
+    CHECK((selectedSpawns(4) == std::set<std::uint32_t>{1, 2, 4, 5, 6}));
+    // A start past the last step collects every pull and boss row of the plan, and nothing of the move row.
+    CHECK((selectedSpawns(5) == std::set<std::uint32_t>{1, 2, 4, 5, 6, 7}));
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -66985,6 +67097,7 @@ int main()
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
+    TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();
@@ -67368,6 +67481,7 @@ int main()
     TestRouteReturnArrivalRadiusFollowsTheRouteKind();
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
+    TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
 }

@@ -545,6 +545,16 @@ int main()
         CHECK(rc::LevellingFoodAllowed(w, 805000, true, logNow) && !logNow);
         CHECK_EQ(w.mealMs, 0u);
         CHECK_EQ(w.holdStartMs, 0u);
+        // The sequence the host sees on a core whose boost works: the meal, the boost arriving (that call clears the
+        // stamp), then the boost expiring well past the 30 s wait. The food is due and nothing was logged or held, so the
+        // host gates must run this watch before they ask about the boost.
+        rc::LevellingFoodWatch served;
+        bool servedLog = false;
+        rc::NoteLevellingMeal(served, 1000);
+        CHECK(rc::LevellingFoodAllowed(served, 5000, true, servedLog) && !servedLog);
+        CHECK(rc::LevellingFoodAllowed(served, 60000, false, servedLog) && !servedLog);
+        CHECK_EQ(served.mealMs, 0u);
+        CHECK_EQ(served.holdStartMs, 0u);
         // 0 is never a valid stamp (it means "none"): the host maps it to 1.
         rc::LevellingFoodWatch zero;
         rc::NoteLevellingMeal(zero, 0);

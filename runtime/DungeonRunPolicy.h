@@ -2568,6 +2568,7 @@ struct Facts
     bool keyNpcAlive = false;
     std::uint64_t keyNpcGuid = 0;       // the living one's handle (a unit whose victim it is: UnitFact::victimKey)
     bool keyNpcCorpse = false;          // a dead one of the creature seen alive (Run::keyNpcGuid) was read: proof of his death
+    bool keyNpcInCombat = false;        // the living key NPC is in combat (Unit::IsInCombat): a rest waits while he fights (KeyNpcRestHolds)
     std::string keyNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
@@ -20467,7 +20468,9 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // even when it lies before a placed run's start step (a run placed on the pull row: the stand is before it); with
     // none, no walk starts and the caller pauses with the return's refusal (StandReturnWalksBack).
     bool const standRefusedWalk = r.wipeReturnStandRow && StandPullRowStand(r) && last + 1 == r.step;
-    if (standRefusedWalk && (r.standRefused || StandPointRefused(f, r.plan->steps[last])))
+    // The index is checked before the lookup: `last` comes from the walk-back point search, and only an index inside the
+    // plan's rows is read (a safe lookup, never a read past the end).
+    if (standRefusedWalk && last < r.plan->steps.size() && (r.standRefused || StandPointRefused(f, r.plan->steps[last])))
     {
         // The stand's refusal sticks for the step (standRefused): a later re-arm must not take the read of an earlier
         // point for the stand's and walk the party into the pack. Only a fresh read of the stand clears it (WalkBack).
@@ -21945,9 +21948,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // into the pack. Latched here, where the stand's own read is judged, before the earlier points' reads replace it in
     // the facts. An unanswered read is no clear one either: the walk back reads the stand first (a clear read lifts the
     // refusal there).
-    const PlanStep& standStep = r.plan->steps[r.strandIdx];
-    if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && r.strandIdx + 1 == r.step &&
-        (StandPointRefused(f, standStep) || RescueLiveReach(f, standStep.x, standStep.y, standStep.z) == nullptr))
+    // Only an index inside the plan's rows is read (a safe lookup, never a read past the end).
+    const PlanStep* const standStep =
+        r.plan && r.strandIdx < r.plan->steps.size() ? &r.plan->steps[r.strandIdx] : nullptr;
+    if (!destChosen && held && r.wipeReturnStandRow && StandPullRowStand(r) && standStep && r.strandIdx + 1 == r.step &&
+        (StandPointRefused(f, *standStep) || RescueLiveReach(f, standStep->x, standStep->y, standStep->z) == nullptr))
         r.standRefused = true;
     // A move point held only by the pulls the plan takes next in the same leg is no dead end: those packs are pulled later
     // and cannot be reached without reaching this point. The teleport stays refused (never onto held ground), but the step
@@ -22270,7 +22275,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
     // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
-    if (r.standRefused && StandPullRowStand(r) && r.walkBackIdx + 1 == r.step)
+    if (r.standRefused && StandPullRowStand(r) && r.plan && r.walkBackIdx + 1 == r.step &&
+        r.walkBackIdx < r.plan->steps.size())
     {
         const PlanStep& stand = r.plan->steps[r.walkBackIdx];
         if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
@@ -27028,12 +27034,20 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
                 r.ritualExclude.end());
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
+            // RitualBots fills its party back up from the excluded bots when the living party has no spare bot (a party
+            // of exactly `want` bots): a name the retry order takes again is not left out, and the note must not claim it
+            // is (the note is read as the retry's own order, not as the timeout's list).
+            std::vector<std::string> const retry = RitualBots(f, want, r.ritualExclude);
             std::string names;
             for (const std::string& name : r.ritualExclude)
+            {
+                if (std::find(retry.begin(), retry.end(), name) != retry.end())
+                    continue;
                 names += (names.empty() ? "" : ", ") + name;
+            }
             r.note = what + ": gathering timed out" +
-                (detail.empty() ? std::string() : " (not at the altar: " + detail + ")") + "; retrying once" +
-                (names.empty() ? std::string() : " without " + names);
+                (detail.empty() ? std::string() : " (not at the altar: " + detail + ")") +
+                (names.empty() ? "; retrying once with the same bots" : "; retrying once without " + names);
             return;
         }
         Pause(r, SpentRitual(r, "ritual ", f.taskText) ? SpentRitualNote(what) : what + " failed: " + f.taskText);
@@ -27661,6 +27675,15 @@ inline bool EscortRestHolds(const Run& r, const Facts& f)
         return true;
     return r.escortNpcStandMs < kEscortNpcStillMs;
 }
+
+// A crew-guard event's key NPC fighting (Weegli at the stairs' foot, zf-stairs2-0040): no rest while he fights; the rest is owed
+// again once he is out of combat, and the plan's next rows take the party to him.
+inline bool KeyNpcRestHolds(const Run& r, const Facts& f)
+{
+    return CrewKeyEntry(r) != 0 && f.keyNpcRead && f.keyNpcAlive && f.keyNpcInCombat;
+}
+
+inline bool EventRestHolds(const Run& r, const Facts& f) { return EscortRestHolds(r, f) || KeyNpcRestHolds(r, f); }
 
 // A wipe regroup inside a hold whose encounter has reset: the encounter is not
 // done, so waiting on the spot would wait for an event nobody restarted
@@ -29698,6 +29721,27 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
     order = MoveOrder(s.x, s.y, s.z, false);
     r.note = "event: the tank back to the hold spot (" + Num(away) + " yd off in the fight)";
     return true;
+}
+
+// The same sweeping hold's fight leash, read by the tank's own reach (ai::HoldTankLeash, HoldTankReach): the spot, the fight edge
+// (radius + kHoldLeashOverYd) and the crew bound (radius + kCrewSweepOverYd). HoldLeashTick only sends its move order every
+// kHoldLeashRepeatMs; in between, the tank's chase followed a unit down the ramp in zf-stairs-2010 (50 yd off the spot) and
+// zf-full2-1733 (29.7 yd on wave 2), so the reach holds a chase of a unit past the edge and ends it.
+inline ai::HoldTankLeash HoldTankLeashFor(const Run& r)
+{
+    ai::HoldTankLeash l;
+    const PlanStep* const s = Current(r);
+    if (!s || r.state != State::Running || !HoldSweeps(*s) || !r.holdArrived || !r.eventOn || r.holdSweepFightMs > 0 ||
+        (s->flags & ai::kPlanFlagEscortNpc) != 0) // an escort hold follows its NPC
+        return l;
+    l.on = true;
+    l.x = s->x;
+    l.y = s->y;
+    l.z = s->z;
+    l.edgeYd = s->radius + kHoldLeashOverYd;
+    if ((s->flags & ai::kPlanFlagCrewGuard) != 0)
+        l.crewYd = s->radius + kCrewSweepOverYd;
+    return l;
 }
 
 // The tank on "stay" on the hold spot does not fight at all: an attack
@@ -38672,8 +38716,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
-        // The escort walks on: the rest is cut short and owed again at his next stand.
-        bool const escortHolds = EscortRestHolds(r, f);
+        // The event's NPC walks on or its key NPC fights: the rest is cut short and owed again (his next stand, the fight's end).
+        bool const eventHolds = EventRestHolds(r, f);
         // The pull's healer mana gate rests only until its line, not to the full rest lines: the next pull needs that much.
         // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
         bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
@@ -38691,7 +38735,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             EnterPhase(r, Phase::Begin);
             r.note = "rest skipped: the party is in combat with units it cannot attack only";
         }
-        else if (escortHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
+        else if (eventHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             if (rested)
@@ -38702,7 +38746,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            bool const capShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
+            bool const capShort = fullRestRow && capHit && !eventHolds && !Rested(f, lines);
             r.fullRestCapShort = capShort;
             r.restForEating = false;
             r.restForPullMana = false;
@@ -38711,7 +38755,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (Rested(f, lines) || (capHit && !capShort))
                 r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
-            if (escortHolds)
+            if (eventHolds)
                 r.restDue = true;
             EnterPhase(r, Phase::Begin);
         }
@@ -38757,7 +38801,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.phase == Phase::Begin && !wipeReturnComing &&
         (s->kind == PlanStepKind::Move || s->kind == PlanStepKind::MoveDirect) && f.seen &&
         !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < kWalkFloorHealthPct &&
-        r.floorRestStep != r.step && !EscortRestHolds(r, f))
+        r.floorRestStep != r.step && !EventRestHolds(r, f))
     {
         r.floorRestStep = r.step;
         r.restDue = false;
@@ -38803,13 +38847,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.note = "rest skipped: the party is in combat with units it cannot attack only, the rest waits for the flags";
             return order;
         }
-        // The escort walks on: the rest waits for his next stand (restDue stays owed), and a plan rest row is not
-        // finished on the move.
-        if (EscortRestHolds(r, f))
+        // The event's NPC walks on or its key NPC fights: the rest waits for his next stand or for the fight to end (restDue
+        // stays owed), and a plan rest row is not finished on the move.
+        if (EventRestHolds(r, f))
         {
             if (forced)
             {
-                r.note = "resting: waiting for the escort to stand still";
+                r.note = EscortRestHolds(r, f)
+                    ? "resting: waiting for the escort to stand still"
+                    : "resting: waiting for " +
+                        (f.keyNpcName.empty() ? std::to_string(CrewKeyEntry(r)) : f.keyNpcName) + " to leave his fight";
                 return order;
             }
         }
