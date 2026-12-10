@@ -215,7 +215,7 @@ namespace ai
                 return false;
             static const char* const curses[] = {
                 "curse of agony", "curse of doom", "curse of recklessness",
-                "curse of shadow", "curse of the elements", "curse of weakness",
+                "curse of the elements", "curse of weakness",
                 "curse of tongues", "curse of exhaustion"
             };
             for (const char* curse : curses)
@@ -342,18 +342,6 @@ namespace ai
     {
     public:
         CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of tongues") {}
-    };
-
-    class CastCurseOfShadowAction : public CastCurseSlotAction
-    {
-    public:
-        CastCurseOfShadowAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of shadow") {}
-    };
-
-    class CastCurseOfShadowOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
-    {
-    public:
-        CastCurseOfShadowOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of shadow") {}
     };
 
     class CastDemonicSacrificeAction : public CastBuffSpellAction

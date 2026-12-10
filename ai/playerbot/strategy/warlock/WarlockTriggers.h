@@ -67,21 +67,14 @@ namespace ai
 
     // Raid curse assignment: the core keeps one curse per warlock per target
     // (live H9: Shadow and Elements from two warlocks sat side by side), so
-    // the Recklessness/Shadow raid rows fire while that curse is missing and
-    // this warlock has no curse of its own on the target. Different
-    // warlocks then cover different curses; the curse-name claim in
-    // CastCurseSlotAction keeps two of them from picking the same one.
+    // the Recklessness raid row fires while that curse is missing and this
+    // warlock has no curse of its own on the target. Different warlocks then
+    // cover different curses; the curse-name claim in CastCurseSlotAction
+    // keeps two of them from picking the same one.
     class CurseOfRecklessnessRaidTrigger : public DebuffTrigger
     {
     public:
         CurseOfRecklessnessRaidTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of recklessness") {}
-        bool IsActive() override;
-    };
-
-    class CurseOfShadowRaidTrigger : public DebuffTrigger
-    {
-    public:
-        CurseOfShadowRaidTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of shadow") {}
         bool IsActive() override;
     };
 
@@ -211,19 +204,6 @@ namespace ai
     {
     public:
         CurseOfTonguesOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of tongues") {}
-    };
-
-    class CurseOfShadowTrigger : public DebuffTrigger
-    {
-    public:
-        CurseOfShadowTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of shadow") {}
-        bool IsActive() override;
-    };
-
-    class CurseOfShadowOnAttackerTrigger : public DebuffOnAttackerTrigger
-    {
-    public:
-        CurseOfShadowOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of shadow") {}
     };
 
     class SiphonLifeOnAttackerTrigger : public DebuffOnAttackerTrigger

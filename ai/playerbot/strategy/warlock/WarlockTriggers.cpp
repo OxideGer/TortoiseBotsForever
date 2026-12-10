@@ -150,9 +150,14 @@ std::string OrderedCurseFor(PlayerbotAI* ai)
         ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice curse")->Get();
     if (stored.empty() || stored == "auto")
         return std::string();
-    std::string const want = stored == "elements" ? "curse of the elements" : "curse of " + stored;
+    // Forever merged Curse of Shadow into Curse of the Elements (magic
+    // resistances down, magic damage taken up): the old "shadow" order keeps
+    // working and casts that one curse. Agony and Doom keep their Classic
+    // names, which TbSpellHelpers::SpellName resolves to Bane of Agony/Doom.
+    std::string const want = (stored == "elements" || stored == "shadow")
+        ? "curse of the elements" : "curse of " + stored;
     static const char* const known[] = {
-        "curse of agony", "curse of the elements", "curse of shadow", "curse of recklessness",
+        "curse of agony", "curse of the elements", "curse of recklessness",
         "curse of weakness", "curse of tongues", "curse of doom", "curse of exhaustion"
     };
     for (const char* curse : known)
@@ -350,13 +355,6 @@ bool CurseOfTonguesTrigger::IsActive()
     return DebuffTrigger::IsActive();
 }
 
-bool CurseOfShadowTrigger::IsActive()
-{
-    if (!ChoiceCurseRowActive(ai, "curse of shadow", "curse shadow"))
-        return false;
-    return DebuffTrigger::IsActive();
-}
-
 bool CurseOfExhaustionSnareTrigger::IsActive()
 {
     // The manual "curse exhaustion" row fires as today; the saved order
@@ -373,11 +371,9 @@ bool NoCurseTrigger::IsActive()
 	if (!ai->HasSpell("curse of agony") &&
 		!ai->HasSpell("curse of doom") &&
 		!ai->HasSpell("curse of recklessness") &&
-		!ai->HasSpell("curse of shadow") &&
 		!ai->HasSpell("curse of the elements") &&
 		!ai->HasSpell("curse of weakness") &&
-		!ai->HasSpell("curse of tongues") &&
-		!ai->HasSpell("curse of exhaustion"))
+		!ai->HasSpell("curse of tongues"))
 		return false;
 
 	Unit* target = GetTarget();
@@ -392,7 +388,6 @@ bool NoCurseTrigger::IsActive()
 		return !ai->HasAura("curse of agony", target, false, true) &&
 			   !ai->HasAura("curse of doom", target, false, true) &&
 			   !ai->HasAura("curse of recklessness", target, false, true) &&
-			   !ai->HasAura("curse of shadow", target, false, true) &&
 			   !ai->HasAura("curse of the elements", target, false, true) &&
 			   !ai->HasAura("curse of weakness", target, false, true) &&
 			   !ai->HasAura("curse of tongues", target, false, true) &&
@@ -410,7 +405,7 @@ namespace
 bool HasMyCurse(PlayerbotAI* ai, Unit* target)
 {
     static const char* const curses[] = {
-        "curse of agony", "curse of doom", "curse of recklessness", "curse of shadow",
+        "curse of agony", "curse of doom", "curse of recklessness",
         "curse of the elements", "curse of weakness", "curse of tongues", "curse of exhaustion"
     };
     if (!target)
@@ -445,16 +440,6 @@ bool CurseOfRecklessnessRaidTrigger::IsActive()
     return DebuffTrigger::IsActive() && !HasMyCurse(ai, GetTarget());
 }
 
-bool CurseOfShadowRaidTrigger::IsActive()
-{
-    if (!OrderedCurseFor(ai).empty())
-        return false;
-    // Raid utility: worth the curse slot at any target health.
-    if (!WarlockDotTargetAllowed(ai, GetTarget(), false, true))
-        return false;
-    return DebuffTrigger::IsActive() && !HasMyCurse(ai, GetTarget());
-}
-
 bool NoCurseOnAttackerTrigger::IsActive()
 {
 	// The spread stays on Agony unless Agony itself is the order.
@@ -463,11 +448,9 @@ bool NoCurseOnAttackerTrigger::IsActive()
 	if (!ai->HasSpell("curse of agony") &&
 		!ai->HasSpell("curse of doom") &&
 		!ai->HasSpell("curse of recklessness") &&
-		!ai->HasSpell("curse of shadow") &&
 		!ai->HasSpell("curse of the elements") &&
 		!ai->HasSpell("curse of weakness") &&
-		!ai->HasSpell("curse of tongues") &&
-		!ai->HasSpell("curse of exhaustion"))
+		!ai->HasSpell("curse of tongues"))
 		return false;
 
     // The Agony spread is a spread row too: a raid keeps at most two extra
