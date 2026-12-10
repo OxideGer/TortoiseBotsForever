@@ -44221,6 +44221,63 @@ static void TestStandChaseVetoThresholds()
     CHECK(!ai::StandChaseVetoed(v, 100.0f, 0.0f, 0.0f));
 }
 
+// gnome-full-1517 r2: the veto never applies to the active row's own units. The facts read resolves the row's own creatures
+// (Run::standChaseOwnSpawns, fx::StandPullOwnSpawnIds) and the policy exempts them by spawn id: the tank must reach its own
+// pack, whatever the distance. Maraudon Orange row 21 owns the dryad pair; their spawns are 59 yd from its stand and 21 yd
+// from the later larva row's point, i.e. inside the veto's ring (the shipped row data).
+static void TestStandChaseVetoOwnUnits()
+{
+    DungeonPlan plan;
+    PlanStep s0 = Step(PlanStepKind::Move, 895.500f, -277.300f, -45.730f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(905.405f, {11793}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.y = -335.444f;
+    s1.z = -49.669f;
+    s1.radius = 5.0f;
+    PlanStep s2 = PullStep(918.644f, {13533});
+    s2.leg = 0;
+    s2.y = -355.717f;
+    s2.z = -50.476f;
+    s2.radius = 5.0f;
+    plan.steps = {s0, s1, s2};
+    Run r = Start(&plan, 1);
+    r.standLeashStep = r.step;
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on && v.n == 1); // the larva row's point
+    // Both dryads at their authored spawns, past the stand's 40 yd edge and within 50 yd of the larva row's point.
+    CHECK(ai::StandChaseVetoed(v, 906.332f, -335.134f, -49.578f));
+    CHECK(ai::StandChaseVetoed(v, 904.478f, -335.754f, -49.760f));
+    // (a) The row's own units (the read resolved their spawns): never vetoed, a 45 yd reach off a later point included.
+    r.standChaseOwnStep = r.step;
+    r.standChaseOwnSpawns = {7001u, 7002u};
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 906.332f, -335.134f, -49.578f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7002, 904.478f, -335.754f, -49.760f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 908.0f, -340.0f, -49.6f));
+    // The larva of the later row at its own point is not the row's: still vetoed. A unit with no spawn id read (a pet) too.
+    CHECK(StandChaseVetoedUnit(v, r, 7003, 918.644f, -355.717f, -50.476f));
+    CHECK(StandChaseVetoedUnit(v, r, 0, 918.644f, -355.717f, -50.476f));
+    // The own set belongs to its step: a set read for another step exempts nothing.
+    Run advanced = r;
+    advanced.step = 2;
+    CHECK(StandChaseVetoedUnit(v, advanced, 7001, 918.644f, -355.717f, -50.476f));
+    // (b) Gnomeregan row [3]: its own pack's spawn ids never cover group 13's Agents at their real coordinates.
+    DungeonPlan gnome = GnomeRampPlan();
+    Run g = Start(&gnome, 3);
+    g.standLeashStep = g.step;
+    g.standChaseOwnStep = g.step;
+    g.standChaseOwnSpawns = {8801u, 8802u};
+    ai::StandChaseVeto const gv = StandChaseVetoFor(g);
+    CHECK(StandChaseVetoOwnUnit(g, 8801));
+    CHECK(!StandChaseVetoOwnUnit(g, 9001));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, -731.227f, 710.280f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 0, -733.927f, 709.049f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, -735.093f, 713.300f, -317.977f));
+    // ... and the row's own unit 42 yd out near group 13's point is reached to.
+    CHECK(ai::StandChaseVetoed(gv, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 8802, -740.2f, 694.0f, -316.8f));
+}
+
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
 // within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
 // logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
@@ -65832,6 +65889,7 @@ int main()
     TestStandChaseVetoOutlivesTheLeash();
     TestStandChaseVetoOffCases();
     TestStandChaseVetoThresholds();
+    TestStandChaseVetoOwnUnits();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();

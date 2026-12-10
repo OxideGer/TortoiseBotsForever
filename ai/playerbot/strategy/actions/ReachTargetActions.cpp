@@ -55,16 +55,15 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     return true;
 }
 
-// gnome-full-1517: the stand chase veto (ai::StandChaseVetoed). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
+// gnome-full-1517: the stand chase veto (DungeonRun::StandChaseVetoedUnit). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
 // pull/boss rows is no reach, whatever the leash says: in the Gnomeregan step-170 wipe the leash was already gone when it chased the
-// next packs. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing else is stopped, no move is issued), and
+// next packs. The row's own creatures are never vetoed, whatever their distance (the host read resolves their spawns): the tank must
+// reach its own pack. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing else is stopped, no move is issued), and
 // writes one log line per bot per 5 s.
 bool StandChaseVetoHeld(Player* bot, Unit* target)
 {
     ai::StandChaseVeto veto;
-    if (!TortoiseBots::run::StandChaseVetoOfMember(bot, veto) || !veto.on)
-        return false;
-    if (!ai::StandChaseVetoed(veto, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+    if (!TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto) || !veto.on)
         return false;
     MotionMaster& mm = *bot->GetMotionMaster();
     if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)

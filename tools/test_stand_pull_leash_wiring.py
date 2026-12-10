@@ -138,7 +138,23 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("rec->leader != guid", fn)
         self.assertIn("DungeonRun::StandChaseVetoFor(rec->run)", fn)
         self.assertIn("out = ai::StandChaseVeto();", fn)
-        self.assertIn("bool StandChaseVetoOfMember(Player* member, ai::StandChaseVeto& out);", PLAN_H)
+        self.assertIn("bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out);", PLAN_H)
+
+    def test_the_veto_never_holds_a_reach_toward_the_rows_own_units(self):
+        # #1517 r2: the row's own spawns are the pack read's (StandPullOwnSpawnIds -> Facts -> Run), and the target is judged
+        # with them: the tank must reach its own pack, the veto keeps the next packs only.
+        fn = body(RUN, "bool StandChaseVetoOfMember(")
+        self.assertIn("target->ToCreature()->GetSpawnId()", fn)
+        self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId,", fn)
+        self.assertIn("DungeonRun::KeepChaseOwnSpawns(rec.run, f);", FACTS)
+        store = body(RUN_POLICY, "inline void KeepChaseOwnSpawns(", "\n}\n")
+        self.assertIn("r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);", store)
+        self.assertIn("r.standChaseOwnStep = r.step;", store)
+        own = body(RUN_POLICY, "inline bool StandChaseVetoOwnUnit(", "\n}\n")
+        self.assertIn("r.standChaseOwnStep != r.step", own)
+        self.assertIn("r.standChaseOwnSpawns.end(), spawnId", own)
+        verdict = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
+        self.assertIn("TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto)", verdict)
 
     def test_sight_helper_uses_the_compat_line_of_sight(self):
         fn = body(REACH, "bool StandPullPointSees(", "\n}\n")

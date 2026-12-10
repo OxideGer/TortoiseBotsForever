@@ -360,13 +360,16 @@ public:
         return !out.empty();
     }
     // A stand-pull pull row's own spawns, the way CoreStepWorld::StandPullOwn fills them: each pack spawn's formation, alive
-    // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed.
-    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out) override
+    // while any member of it is (CreatureGroup::HasAliveMembers); a spawn whose body is gone is not listed. The spawn ids are
+    // its pack spawns' (the row's own creatures).
+    bool StandPullOwn(ai::PlanStep const&, std::vector<fx::StandPullOwnObs>& out,
+        std::vector<std::uint32_t>& spawnIds) override
     {
         for (Mob const& m : mobs)
         {
             if (!m.packSpawn || !m.spawnLoaded)
                 continue;
+            spawnIds.push_back(std::uint32_t(m.handle));
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
             for (Mob const& other : mobs)
@@ -1906,6 +1909,12 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         bool const read = f.standPullOwnRead == std::vector<std::uint64_t>{0x3e} &&
             f.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} && f.units.size() == 2 &&
             f.units[0].formation == 0x3e && f.units[1].formation == 0x50;
+        // The row's own creatures by spawn id reach the run (the chase veto's exemption): the pack spawns' (9, 68), never the
+        // walk-through patrol's (77, its spawn is elsewhere).
+        bool const ownSpawnIds = f.standPullOwnSpawns == std::vector<std::uint32_t>{9, 68};
+        DungeonRun::KeepChaseOwnSpawns(r, f);
+        bool const ownKept = r.standChaseOwnStep == r.step && r.standChaseOwnSpawns == std::vector<std::uint32_t>{9, 68} &&
+            DungeonRun::StandChaseVetoOwnUnit(r, 68) && !DungeonRun::StandChaseVetoOwnUnit(r, 77);
         DungeonRun::ScopeStandPullFacts(r, f);
         bool const scoped = f.units.size() == 1 && f.units.front().guid == 9;
         Facts plainRead;
@@ -1913,12 +1922,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         sw.Prepare(before);
         sw.mobs = {rider, bat, through};
         fx::ReadStepFacts(plainRead, before, lead, probe, sw);
-        bool const plainNone = plainRead.standPullOwnRead.empty() && plainRead.standPullOwnAlive.empty();
-        if (!read || !scoped || !plainNone)
+        bool const plainNone = plainRead.standPullOwnRead.empty() && plainRead.standPullOwnAlive.empty() &&
+            plainRead.standPullOwnSpawns.empty();
+        if (!read || !ownSpawnIds || !ownKept || !scoped || !plainNone)
             failures.push_back("#942 r7: a stand-pull row must read its formations (own read/alive, units' formation) and scope "
                                "out another formation; a plain row reads none; got read " + std::to_string(f.standPullOwnRead.size()) +
                                " alive " + std::to_string(f.standPullOwnAlive.size()) + " units " + std::to_string(f.units.size()) +
-                               " scoped " + std::to_string(scoped) + " plain " + std::to_string(plainNone));
+                               " scoped " + std::to_string(scoped) + " plain " + std::to_string(plainNone) + " own " +
+                               std::to_string(ownSpawnIds) + " kept " + std::to_string(ownKept));
         // (b) The group away: nothing listed, the own formation alive: the row holds at the stand.
         Run held = Start(&pullPlan, 1);
         Facts away = pullFacts(22.0f, false);

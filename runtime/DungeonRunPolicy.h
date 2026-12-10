@@ -2164,6 +2164,10 @@ struct Facts
     // row. A spawn the map does not know (unloaded, no respawn pending) is left out (unread, never dead); one whose
     // body is gone with a respawn pending is listed dead.
     std::vector<PackSpawnFact> stepPackSpawns;
+    // A stand-pull pull row's own creatures by spawn id (fx::StandPullOwnSpawnIds): the row's unit rows matched on the map and
+    // the spawns of its entries in its radius no later step owns. Run::standChaseOwnSpawns keeps them for the step
+    // (ScopeStandPullFacts), where the chase veto of the map threads reads them.
+    std::vector<std::uint32_t> standPullOwnSpawns;
     float leadX = 0.0f, leadY = 0.0f, leadZ = 0.0f;
     // The lead bot stands off the floor (LeadOffFloor): the glue reads it with the teleport landing's feet probe. A
     // summon or a teleport return drops a member at the lead bot's own position, so none goes there while it is set.
@@ -3477,6 +3481,10 @@ struct Run
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
     std::size_t standPullOwnStep = static_cast<std::size_t>(-1);
+    // ... and its own creatures by spawn id (Facts::standPullOwnSpawns, the read's rule), read by the map threads' chase veto
+    // (DungeonRun::StandChaseVetoedUnit): the tank never holds a reach toward one of them. Kept for standChaseOwnStep.
+    std::vector<std::uint32_t> standChaseOwnSpawns;
+    std::size_t standChaseOwnStep = static_cast<std::size_t>(-1);
     // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation while the
     // read's nearest Left unit is another formation's (bounded as the gate's own wait: two loops, 180 s, with straggler
     // pull off and no plan boss, else 600 s; then the row's clear rules as before, no new pause), and what decided the
@@ -15601,6 +15609,25 @@ inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
     return v;
 }
 
+// gnome-full-1517 r2: whether the target is one of the current row's own creatures, by spawn id. Run::standChaseOwnSpawns
+// holds them for the step (ScopeStandPullFacts): the row's unit rows matched on the map, and the spawns of the entries it
+// names in its radius that no later step owns (fx::StandPullOwnSpawnIds, the pack read's own rule). The veto bounds the
+// tank's reach toward the NEXT packs; its own pack is never its business, wherever a member stands: Maraudon Orange row 21
+// owns both dryads, whose spawns lie 59 yd from the stand and 21 yd from the later larva row's point, i.e. inside the veto.
+inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId)
+{
+    if (!spawnId || r.standChaseOwnStep != r.step)
+        return false;
+    return std::find(r.standChaseOwnSpawns.begin(), r.standChaseOwnSpawns.end(), spawnId) != r.standChaseOwnSpawns.end();
+}
+
+// The chase veto for one unit: past the stand's edge and near a later row's point (StandChaseVetoed), and not the row's own
+// (StandChaseVetoOwnUnit). A target with no spawn id read (a pet) is judged by its position alone.
+inline bool StandChaseVetoedUnit(const ai::StandChaseVeto& v, const Run& r, std::uint32_t spawnId, float tx, float ty, float tz)
+{
+    return !StandChaseVetoOwnUnit(r, spawnId) && StandChaseVetoed(v, tx, ty, tz);
+}
+
 // The plan's own stand for a pull or boss row: the move row right before it in the same leg (the approach row the
 // plan walks the party to), whether or not the row carries kPlanFlagStandPull. AiPlayerbot.DungeonRunStandDiscipline
 // uses it as the only stand a pull row may fire from. Null: no authored approach.
@@ -23273,6 +23300,19 @@ inline void MarkStandPullSpent(Run& r)
 inline std::string StandPullCannotShootLine(const std::string& unit, const std::string& why)
 {
     return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume pulls it as a plain pull";
+}
+
+// The current row's own creatures by spawn id, for the chase veto of the map threads (DungeonRun::StandChaseVetoOwnUnit):
+// the facts read fills Facts::standPullOwnSpawns for the run's current pull or boss row only, so the set is exactly what this
+// tick resolved. A step change clears it (the staleness guard is Run::standChaseOwnStep).
+inline void KeepChaseOwnSpawns(Run& r, Facts& f)
+{
+    if (r.standChaseOwnStep != r.step)
+    {
+        r.standChaseOwnSpawns.clear();
+        r.standChaseOwnStep = r.step;
+    }
+    r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);
 }
 
 // A stand-pull pull row's pack is its formations: those with a unit whose DB spawn lies in the row's radius

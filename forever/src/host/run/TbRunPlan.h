@@ -54,11 +54,11 @@ bool UnitIsFleeing(Unit* unit);
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
 // gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank): the row's stand and the next pull/boss rows of its leg
-// (DungeonRun::StandChaseVetoFor), the outer bound on the tank's reach for the whole step (StandChaseVetoed). False: no running run,
-// the player is not its lead bot (the veto is the tank's own), the row's pullback did not go out from the stand this step, or
-// AiPlayerbot.DungeonRunStandPullLeash is 0 (no new key). Read by the tank's own reach (ReachTargetActions.cpp StandChaseVetoHeld).
-// Same lock-free read as above.
-bool StandChaseVetoOfMember(Player* member, ai::StandChaseVeto& out);
+// (DungeonRun::StandChaseVetoFor), the outer bound on the tank's reach for the whole step (StandChaseVetoedUnit), for one target. False: no
+// running run, the player is not its lead bot (the veto is the tank's own), the row's pullback did not go out from the stand this step,
+// the target is one of the row's own creatures (StandChaseVetoOwnUnit), or AiPlayerbot.DungeonRunStandPullLeash is 0 (no new key). Read by the
+// tank's own reach (ReachTargetActions.cpp StandChaseVetoHeld). Same lock-free read as above.
+bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out);
 
 // #1049: the fight tether of the bot-only dungeon run this player is a (non-tank) member of (AiPlayerbot.DungeonRunFightTetherYd, FightTetherPolicy.h):
 // the anchor (the tank, or the stand during a stand pull) and the tank's spot, read live. False: no running bot-only run, the player is its tank, the

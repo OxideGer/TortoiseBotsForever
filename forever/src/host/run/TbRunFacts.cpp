@@ -1884,8 +1884,10 @@ public:
     // matched spawns; of an entry its unit rows name, those alone; of another entry it names, the indexed spawns whose
     // spawn point lies within its radius + kSpawnOwnTolYd that no later step owns), each resolved by spawn id on the map:
     // the formation its creature walks in and whether a member of it is alive (CreatureGroup::HasAliveMembers; a
-    // creature in no group: itself). Map lookups only, no database query.
-    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out) override
+    // creature in no group: itself). Map lookups only, no database query. `spawnIds` gets the picked ids whole, whether or
+    // not the map holds a body of one (the chase veto's exemption is about the spawn, not the body).
+    bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
+        std::vector<std::uint32_t>& spawnIds) override
     {
         if (!_c.map)
             return false;
@@ -1906,8 +1908,7 @@ public:
             near.push_back(s);
         }
         DungeonRun::Run const& run = _c.rec->run;
-        std::vector<std::uint32_t> const spawnIds =
-            fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        spawnIds = fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
         for (std::uint32_t spawnId : spawnIds)
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
             {
@@ -2682,6 +2683,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     if (f.leadAlive)
         f.doors = InstanceDoors(rec.run.plan->map);
     ReadStep(c, f);
+    // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns): the read resolved
+    // them for the run's current pull or boss row.
+    DungeonRun::KeepChaseOwnSpawns(rec.run, f);
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts, the Turtle glue's call right
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
