@@ -148,22 +148,12 @@ std::string OrderedCurseFor(PlayerbotAI* ai)
 {
     std::string const stored =
         ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice curse")->Get();
-    if (stored.empty() || stored == "auto")
+    // The one word-to-spell resolver the command and the addon validate with,
+    // so a saved "shadow" casts the same merged Forever curse a new order does.
+    std::string const want = ChoiceSpell(CHOICE_CURSE, stored);
+    if (want.empty())
         return std::string();
-    // Forever merged Curse of Shadow into Curse of the Elements (magic
-    // resistances down, magic damage taken up): the old "shadow" order keeps
-    // working and casts that one curse. Agony and Doom keep their Classic
-    // names, which TbSpellHelpers::SpellName resolves to Bane of Agony/Doom.
-    std::string const want = (stored == "elements" || stored == "shadow")
-        ? "curse of the elements" : "curse of " + stored;
-    static const char* const known[] = {
-        "curse of agony", "curse of the elements", "curse of recklessness",
-        "curse of weakness", "curse of tongues", "curse of doom", "curse of exhaustion"
-    };
-    for (const char* curse : known)
-        if (want == curse)
-            return ai->HasSpell(want) ? want : std::string();
-    return std::string();
+    return ai->HasSpell(want) ? want : std::string();
 }
 
 // A curse row fires when nothing is ordered (today's behaviour), when it
