@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Unit test for plan_clearance.clearance_errors on a tiny synthetic plan whose answers are known (no map data needed)."""
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -676,6 +678,23 @@ class Tbf1061(unittest.TestCase):
                 T.ROOT = saved
         self.assertEqual(rows[(0, 1)]['x'], 99.0)   # the base file's own UPDATE is replayed, not only its INSERTs
 
+    def test_overlay_deletes_a_seq_range_with_between(self):
+        import test_plan_rows_forever as T
+        row0 = dict(plan='p', leg=0, kind='move', entry=0, x=0.0, y=0.0, z=0.0, radius=0, item=0, param=0,
+                    flags=0, timeout_s=0, entries='', comment='')
+        rows = {(0, s): dict(row0, seq=s) for s in (27, 28, 30, 42, 43)}
+        units = [dict(plan='p', leg=0, seq=s, idx=0, entry=1, x=0.0, y=0.0, z=0.0, role='pack', comment='')
+                 for s in (27, 28, 30, 42, 43)]
+        text = ("DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'p' AND `leg` = 0 AND `seq` BETWEEN 28 AND 42;\n"
+                "DELETE FROM `ai_dungeon_step` WHERE `plan` = 'p' AND `leg` = 0 AND `seq` BETWEEN 28 AND 42;\n")
+        got, kept = T.apply_migration(rows, units, text, 'p')
+        self.assertEqual(sorted(k[1] for k in got), [27, 43])   # both ends included, the rows outside the range stay
+        self.assertEqual(sorted(u['seq'] for u in kept), [27, 43])
+        # BETWEEN is two words the clause splitter also takes for a separator; a plan another name keeps its rows
+        other = T.apply_migration(rows, units, text, 'q')
+        self.assertEqual(len(other[0]), 5)
+        self.assertEqual(len(other[1]), 5)
+
     def test_overlay_reverts_a_rolled_back_transaction(self):
         import test_plan_rows_forever as T
         row0 = dict(plan='p', leg=0, seq=1, kind='pull', entry=110, x=1.0, y=2.0, z=3.0, radius=20.0, item=0, param=0,
@@ -694,6 +713,34 @@ class Tbf1061(unittest.TestCase):
         self.assertEqual(committed[(0, 1)]['flags'], 8192)   # committed writes are kept
         with self.assertRaises(ValueError):   # savepoints are not modelled: fail closed instead of keeping the writes
             T.apply_migration(rows, units, text.replace('ROLLBACK', 'ROLLBACK TO SAVEPOINT s'), 'p')
+
+    def test_overlay_rejects_an_unterminated_transaction(self):
+        import test_plan_rows_forever as T
+        # a file that ends inside the transaction loads nothing on the server (the client discards it): keeping the writes
+        # would validate rows the server never holds, so the overlay refuses like it does for a savepoint rollback
+        row0 = dict(plan='p', leg=0, seq=1, kind='pull', entry=110, x=1.0, y=2.0, z=3.0, radius=20.0, item=0, param=0,
+                    flags=0, timeout_s=0, entries='', comment='')
+        rows = {(0, 1): dict(row0)}
+        update = "UPDATE `ai_dungeon_step` SET `flags` = 8192 WHERE `plan` = 'p' AND `leg` = 0 AND `seq` = 1;\n"
+        for text in ("START TRANSACTION;\n" + update, "BEGIN;\n" + update):
+            with self.assertRaisesRegex(ValueError, 'unterminated transaction'):
+                T.apply_migration(rows, [], text, 'p')
+        with self.assertRaisesRegex(ValueError, 'unterminated transaction'):
+            T.apply_migration({}, [], "BEGIN;\nINSERT INTO `ai_dungeon_step` (`plan`, `leg`, `seq`, `kind`, `x`, `y`, "
+                                      "`z`) VALUES ('p', 0, 1, 'move', 1.0, 2.0, 0.0);\n", 'p')
+        # a trailing COMMIT (or ROLLBACK) still ends the transaction normally
+        got, _ = T.apply_migration(rows, [], "START TRANSACTION;\n" + update + "COMMIT;\n", 'p')
+        self.assertEqual(got[(0, 1)]['flags'], 8192)
+
+    def test_main_help_prints_usage_and_exits_zero(self):
+        for flag in ('--help', '-h'):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(PC.main([flag]), 0)
+            self.assertIn('usage: plan_clearance.py', out.getvalue())
+        # the usage names the real options, so a help reader is not told about a flag main() does not read
+        self.assertIn('--pins', PC.USAGE)
+        self.assertIn('--scope', PC.USAGE)
 
     def test_overlay_resolves_column_names_case_insensitively(self):
         import test_plan_rows_forever as T

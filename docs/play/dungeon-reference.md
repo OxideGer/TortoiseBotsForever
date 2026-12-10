@@ -39,7 +39,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Maraudon (orange side) | 349 | `maraudon_orange` | Noxxion (13282), Razorlash (12258), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Maraudon (purple side) | 349 | `maraudon_purple` | Lord Vyletongue (12236), Celebras the Cursed (12225), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Proven: full run, level 40, 2026-12-09 |
-| Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Draft (not mapped, not live-checked) |
+| Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Proven: full run, level 30, 2026-12-10 |
 | Scarlet Monastery (Armory) | 189 | `scarlet_armory` | Herod (3975) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Graveyard) | 189 | `scarlet_graveyard` | Interrogator Vishas (3983), Bloodmage Thalnos (4543) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Library) | 189 | `scarlet_library` | Houndmaster Loksey (3974), Arcanist Doan (6487) | Draft (not mapped, not live-checked) |
@@ -47,7 +47,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | The Stockade | 34 | `stormwind_stockade` | Targorr the Dread (1696), Dextren Ward (1663), Kam Deepfury (1666), Hamhock (1717), Bazil Thredd (1716) | Draft (not mapped, not live-checked) |
 | Stratholme (live side) | 329 | `stratholme_live` | Archivist Galford (10811), Balnazzar (10813), Cannon Master Willey (10997) | Draft (not mapped, not live-checked) |
 | Shadowfang Keep | 33 | `shadowfang_keep` | Rethilgore (3914), Razorclaw the Butcher (3886), Baron Silverlaine (3887), Commander Springvale (4278), Odo the Blindwatcher (4279), Fenrus the Devourer (4274), Wolf Master Nandos (3927), Archmage Arugal (4275) | Live-checked |
-| Uldaman | 70 | `uldaman` | Baelog (6906), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold) | Draft (not live-checked) |
+| Uldaman | 70 | `uldaman` | Baelog (6906), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold) | Proven: full run, level 44, 2026-12-10 |
 | Sunken Temple | 109 | `sunken_temple` | Jammal'an the Prophet (5710), Weaver (5720), Dreamscythe (5721), Morphaz (5719), Shade of Eranikus (5709); Atal'alarion (8580) is a statue event hold | Draft (not live-checked) |
 | Dire Maul (West) | 429 | `dire_maul_west` | Tendris Warpwood (11489), Illyanna Ravenoak (11488), Magister Kalendris (11487), Immol'thar (11496), Prince Tortheldrin (11486) | Draft (not live-checked) |
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |

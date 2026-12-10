@@ -150,7 +150,7 @@ class SummonAuthorityRule(unittest.TestCase):
 
 
 class SummonPartyWiring(unittest.TestCase):
-    TELEPORT = r"TeleportResult TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec,[^)]*bool joinDestParty\)\s*\{"
+    TELEPORT = r"TeleportResult TeleportBotNextTo\(Player\* source, Player\* dest, bool revive, Rec& rec,[^)]*bool joinDestParty, bool markPractice\)\s*\{"
     SUMMON = r"bool HandleSummon\(Player\* player, Caller const& caller, OwnerScope const& scope, std::string_view tail\)\s*\{"
 
     def test_handler_asks_the_rule_first_and_moves_no_party(self):
