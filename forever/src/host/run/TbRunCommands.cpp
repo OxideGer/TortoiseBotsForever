@@ -15,27 +15,20 @@
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunPlayerLedPure.h"
-#include "host/run/TbRunPrekillPure.h"
 #include "host/run/TbRunStands.h"
 #include "runtime/DecisionCapture.h"
 
-#include "TbBotMgr.h"
-
 #include "GameTime.h"
 #include "Creature.h"
-#include "CreatureGroups.h"
 #include "Group.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
-#include "ThreatManager.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
-#include <set>
-#include <unordered_set>
 #include <vector>
 
 namespace TortoiseBots
@@ -54,30 +47,6 @@ RunRec* RunByName(std::string const& typed)
         if (Lower(rec->leaderName) == wanted)
             return rec;
     return nullptr;
-}
-
-// A creature a prekill leaves alone: a player outside the leader's party is fighting it, or has tapped it (the tap list is
-// who may loot it). A host bot of the leader's party is the party the test setup kills for, so it does not count.
-bool ClaimedByOutsidePlayer(Creature* creature, Player* leader)
-{
-    Group* const group = leader->GetGroup();
-    auto const claimedByPlayer = [group](ObjectGuid guid, bool isHostBot)
-    {
-        return prekill::ClaimantIsPlayer(isHostBot, group && group->IsMember(guid));
-    };
-    for (ObjectGuid const& tapper : creature->GetTapList())
-        if (claimedByPlayer(tapper, BotMgr::Instance().IsBot(tapper)))
-            return true;
-    for (ThreatReference const* reference : creature->GetThreatManager().GetUnsortedThreatList())
-    {
-        Unit* const victim = reference->GetVictim();
-        if (!victim)
-            continue;
-        Player* const fighter = victim->GetCharmerOrOwnerPlayerOrPlayerItself();
-        if (fighter && claimedByPlayer(fighter->GetGUID(), BotMgr::Instance().IsBot(fighter->GetGUID())))
-            return true;
-    }
-    return false;
 }
 
 // The one-record reply of a command that changes a run: the run record as it stands after the change, then the end line.
@@ -406,21 +375,11 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         ai::DungeonPlan const* const plan = check.plan;
         if (!plan || prekillBefore >= plan->steps.size())
             return Fail(handler, args, "run", "no-step", args.w[4] + " is not a step of " + args.w[2] + " (.tb plan " + args.w[2] + " info)");
-        // A run is going in this instance: its own tick reads those packs, and a kill under it is a change the run did not
-        // make. The typed name is not the test (another leader's run here owns the same packs): any run whose leader
-        // stands in the leader's instance refuses.
-        std::vector<prekill::RunSpot> runningHere;
+        // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
+        // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
         for (RunRec const* rec : All())
-        {
-            if (Ended(*rec))
-                continue;
-            Player* const at = ObjectAccessor::FindPlayer(rec->leader);
-            if (!at || !at->IsInWorld())
-                continue;
-            runningHere.push_back(prekill::RunSpot{ rec->leaderName, at->GetMapId(), at->GetInstanceId() });
-        }
-        if (std::string const* other = prekill::ActiveRunInInstance(runningHere, leader->GetMapId(), leader->GetInstanceId()))
-            return Fail(handler, args, "run", "already-running", *other + " has a run in this instance (.tb run status " + *other + ")");
+            if (!Ended(*rec))
+                return Fail(handler, args, "run", "already-running", "prekill: refused, a run is active");
         if (!LastStepUnitLoad().read)
             return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");
         std::vector<StepUnit> const units = UnitsOfPlan(plan->name);
@@ -432,78 +391,15 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (!map)
             return Fail(handler, args, "run", "wrong-map", leaderName + " is not in the world");
         std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, map, false);
-        auto const unitOf = [&held](StepUnit const& row) -> UnitCheck const*
+        // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
+        // the start step, minus a spawn a later row also binds. Nothing is inferred from the pack data: a member without
+        // a row of its own stays alive.
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, prekillBefore);
+        uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size());
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        for (PrekillTarget const& target : selection.targets)
         {
-            for (UnitCheck const& u : held->units)
-                if (u.leg == row.leg && u.seq == row.seq && u.idx == row.idx)
-                    return &u;
-            return nullptr;
-        };
-        // The spawns a row at or after N owns: a collected unit's formation leads into one (a pack member that has its own
-        // row in a later step), and killing it would take a pack the run still meets.
-        std::set<uint32> const protectedSpawns = PrekillProtectedSpawns(*plan, units, *held, prekillBefore);
-        // The rows the command collects: pull (a stand pull included) and boss rows before the start step. A row
-        // whose spawn the check could not bind exactly is never guessed at: it counts as not loaded.
-        std::vector<StepUnit> const selected = PrekillUnitRows(*plan, units, prekillBefore);
-        std::vector<std::pair<uint32, uint32>> targets;   // spawn id, entry
-        std::unordered_set<uint32> seen;
-        std::set<uint32> keptForRun;              // spawns a later row owns (never killed, never a formation to follow)
-        uint32 notLoaded = 0;
-        for (StepUnit const& row : selected)
-        {
-            UnitCheck const* const unit = unitOf(row);
-            if (!unit || unit->result != UnitResult::Matched || !unit->spawnId)
-            {
-                ++notLoaded;
-                continue;
-            }
-            if (seen.count(unit->spawnId))
-                continue;
-            if (protectedSpawns.count(unit->spawnId))
-            {
-                keptForRun.insert(unit->spawnId);
-                continue;
-            }
-            seen.insert(unit->spawnId);
-            targets.push_back({ unit->spawnId, unit->entry });
-        }
-        // A pack is a formation: a creature of a collected entry whose formation leader was killed by this command goes
-        // with it, whatever its own row said (one creature, one spawn, one row: the exporter can share a spawn between
-        // rows, but a member that follows its leader in the group data has a row of its own only sometimes).
-        std::set<uint32> const entries = [&selected]
-        {
-            std::set<uint32> out;
-            for (StepUnit const& row : selected)
-                out.insert(row.entry);
-            return out;
-        }();
-        bool grew = true;
-        while (grew)
-        {
-            grew = false;
-            for (uint32 const entry : entries)
-                for (SpawnRef const& spawn : SpawnsOfEntryOnMap(map, entry))
-                {
-                    if (!spawn.spawnId || seen.count(spawn.spawnId))
-                        continue;
-                    if (protectedSpawns.count(spawn.spawnId))
-                    {
-                        keptForRun.insert(spawn.spawnId);
-                        continue;
-                    }
-                    Creature* const creature = map->GetCreatureBySpawnId(spawn.spawnId);
-                    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
-                    if (!group || !seen.count(uint32(group->GetLeaderSpawnId())))
-                        continue;
-                    seen.insert(spawn.spawnId);
-                    targets.push_back({ spawn.spawnId, entry });
-                    grew = true;
-                }
-        }
-        uint32 killed = 0, alreadyDead = 0, skippedPlayer = 0;
-        for (auto const& target : targets)
-        {
-            uint32 const spawnId = target.first;
+            uint32 const spawnId = target.spawnId;
             Creature* const creature = map->GetCreatureBySpawnId(spawnId);
             if (creature)
             {
@@ -512,10 +408,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;
                     continue;
                 }
-                // A player's fight or a player's tap is not the test setup's to take: the creature is left as it stands.
-                if (ClaimedByOutsidePlayer(creature, leader))
+                // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands.
+                if (creature->IsInCombat())
                 {
-                    ++skippedPlayer;
+                    ++skippedCombat;
                     continue;
                 }
                 // As `.die`: the victim is its own killer, so no tapper is paid (no loot, XP, reputation or honor) and
@@ -532,10 +428,9 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             else
                 ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
         }
-        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (not loaded %u, already dead %u, kept for the run %u, skipped (player) %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (not loaded %u, already dead %u, kept for the run %u, skipped (in combat) %u)",
             plan->name.c_str(), prekillBefore, killed,
-            killed + alreadyDead + notLoaded + uint32(keptForRun.size()) + skippedPlayer, notLoaded, alreadyDead,
-            uint32(keptForRun.size()), skippedPlayer);
+            killed + alreadyDead + notLoaded + keptForRun + skippedCombat, notLoaded, alreadyDead, keptForRun, skippedCombat);
         return true;
     }
 

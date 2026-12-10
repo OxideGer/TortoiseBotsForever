@@ -2,7 +2,6 @@
 // forever/src/host/TbSqlNamesPure.h (the names the schema guard validates).
 //   g++ -std=c++17 -Wall -Wextra tools/test_forever_plan_match.cpp -o /tmp/test_forever_plan_match && /tmp/test_forever_plan_match
 #include "../forever/src/host/run/TbPlanMatch.h"
-#include "../forever/src/host/run/TbRunPrekillPure.h"
 #include "../forever/src/host/TbSqlNamesPure.h"
 
 #include <cstdlib>
@@ -177,56 +176,38 @@ static ai::DungeonPlan PrekillLayout()
     return plan;
 }
 
-static void PrekillLeavesLaterRowsAlone()
+static void PrekillSelectsOnlyTheListedEarlierRows()
 {
     ai::DungeonPlan const plan = PrekillLayout();
-    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 3, 0, 22, 0, 0, 0, "pack"),
-        Row(1, 4, 0, 33, 0, 0, 0, "boss") };
-    Spawns const spawns{ { 11, { { 10, 0, 0, 0 } } }, { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
+        Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
+    Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
     PlanCheck const check = MatchPlanUnits(rows, Lookup(spawns));
-    std::vector<StepUnit> const selected = PrekillUnitRows(plan, rows, 2);
-    CHECK(selected.size() == 1 && selected[0].entry == 11);
-    // a start at step 2 leaves steps 3 and 4 to the run: their spawns are never a prekill's, the collected one is not protected
-    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, rows, check, 2);
-    CHECK(later.size() == 2 && later.count(20) == 1 && later.count(30) == 1 && later.count(10) == 0);
-    CHECK(PrekillProtectedSpawns(plan, rows, check, 0).size() == 3);   // a start at step 0 owns the whole plan
-    CHECK(PrekillProtectedSpawns(plan, rows, check, plan.steps.size()).empty());
-    // a pack member with its own row in a later step: the formation of the collected row leads into it, and its own row
-    // protects it (the row at or after N)
-    std::vector<StepUnit> const pack{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
-        Row(1, 3, 0, 11, 0, 40, 0, "pack") };
-    Spawns const three{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 }, { 13, 0, 40, 0 } } } };
-    PlanCheck const packCheck = MatchPlanUnits(pack, Lookup(three));
-    CHECK(packCheck.units[2].result == UnitResult::Matched && packCheck.units[2].spawnId == 13);
-    std::set<std::uint32_t> const packLater = PrekillProtectedSpawns(plan, pack, packCheck, 2);
-    CHECK(packLater.size() == 1 && packLater.count(13) == 1);
-    // a row the check could not bind exactly protects nothing: the same exact rule the selection uses
+    // a start at step 2 kills the two rows of step (1,1) and nothing of the pull at (1,3) or the boss at (1,4)
+    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, 2);
+    CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
+    CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty());
+    // a start at step 0 kills nothing; past the last step every pull and boss row is killed
+    CHECK(SelectPrekillTargets(plan, rows, check, 0).targets.empty());
+    CHECK(SelectPrekillTargets(plan, rows, check, plan.steps.size()).targets.size() == 4);
+    // a spawn a row at or after N binds is kept, not killed (the row before N shares it with the later row)
+    PlanCheck shared;
+    shared.units.resize(2);
+    shared.units[0].leg = 1; shared.units[0].seq = 1; shared.units[0].idx = 0; shared.units[0].entry = 11;
+    shared.units[0].result = UnitResult::Matched; shared.units[0].spawnId = 10;
+    shared.units[1].leg = 1; shared.units[1].seq = 3; shared.units[1].idx = 0; shared.units[1].entry = 11;
+    shared.units[1].result = UnitResult::Matched; shared.units[1].spawnId = 10;
+    std::vector<StepUnit> const bothRows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 3, 0, 11, 0, 0, 0, "pack") };
+    PrekillSelection const sharedSel = SelectPrekillTargets(plan, bothRows, shared, 2);
+    CHECK(sharedSel.targets.empty() && sharedSel.kept.size() == 1 && sharedSel.kept.count(10) == 1);
+    // a row the check could not bind exactly is counted, never guessed at, and protects nothing
     std::vector<StepUnit> const far{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 4, 0, 44, 500, 0, 0, "boss") };
     Spawns const farSpawns{ { 11, { { 10, 0, 0, 0 } } }, { 44, { { 40, 0, 0, 0 } } } };
     PlanCheck const farCheck = MatchPlanUnits(far, Lookup(farSpawns));
     CHECK(farCheck.units[1].result == UnitResult::Near || farCheck.units[1].result == UnitResult::Missing);
     CHECK(PrekillProtectedSpawns(plan, far, farCheck, 2).empty());
-}
-
-static void PrekillRefusesAnotherRunsInstance()
-{
-    std::vector<prekill::RunSpot> const runs{ { "one", 33, 7 }, { "two", 33, 8 }, { "three", 44, 1 } };
-    std::string const* here = prekill::ActiveRunInInstance(runs, 33, 8);
-    CHECK(here && *here == "two");
-    CHECK(prekill::ActiveRunInInstance(runs, 33, 9) == nullptr);    // the same map, another copy of the instance
-    CHECK(prekill::ActiveRunInInstance(runs, 44, 2) == nullptr);
-    CHECK(prekill::ActiveRunInInstance(runs, 33, 7) && *prekill::ActiveRunInInstance(runs, 33, 7) == "one");
-    CHECK(prekill::ActiveRunInInstance({}, 33, 7) == nullptr);
-    // a map outside an instance: every run there stands in instance 0
-    CHECK(prekill::ActiveRunInInstance({ { "open", 0, 0 } }, 0, 0) && *prekill::ActiveRunInInstance({ { "open", 0, 0 } }, 0, 0) == "open");
-}
-
-static void PrekillPlayerClaimRule()
-{
-    CHECK(prekill::ClaimantIsPlayer(false, false));    // a real player
-    CHECK(prekill::ClaimantIsPlayer(false, true));     // a real player in the party: his fight and his tap are still his
-    CHECK(prekill::ClaimantIsPlayer(true, false));     // a host bot outside the leader's party counts as a player
-    CHECK(!prekill::ClaimantIsPlayer(true, true));     // a host bot of the leader's party is the party the setup kills for
+    PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, 4);
+    CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
 }
 
 static void MakePlans(ai::DungeonPlanTable& plans)
@@ -300,9 +281,7 @@ int main()
     OptionalAndTally();
     MatchedSpawnsOfAStep();
     CacheHoldsAcrossReloadAndEviction();
-    PrekillLeavesLaterRowsAlone();
-    PrekillRefusesAnotherRunsInstance();
-    PrekillPlayerClaimRule();
+    PrekillSelectsOnlyTheListedEarlierRows();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
