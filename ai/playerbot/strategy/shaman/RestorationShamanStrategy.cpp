@@ -381,17 +381,13 @@ void RestorationShamanTotemsStrategy::InitCombatTriggers(std::list<TriggerNode*>
         NextAction::array(0, new NextAction("grounding totem", ACTION_HIGH + 2), NULL)));
 
     // Air/water by subgroup (the "air totem"/"water totem" triggers pick by
-    // census: melee -> windfury, casters -> tranquil/grace air; mana users
-    // -> mana spring). Both rows queued: the wrong one goes USELESS on its
+    // census: melee -> windfury, casters -> grace of air; mana users ->
+    // mana spring). Both rows queued: the wrong one goes USELESS on its
     // trigger and the engine falls through to the right one. Reactive rows
     // below keep their slots' priority.
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH + 1), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",
@@ -453,10 +449,6 @@ void RestorationShamanTotemsStrategy::InitNonCombatTriggers(std::list<TriggerNod
     triggers.push_back(new TriggerNode(
         "air totem",
         NextAction::array(0, new NextAction("windfury totem", ACTION_HIGH), NULL)));
-
-    triggers.push_back(new TriggerNode(
-        "air totem",
-        NextAction::array(0, new NextAction("tranquil air totem", ACTION_HIGH - 1), NULL)));
 
     triggers.push_back(new TriggerNode(
         "air totem",

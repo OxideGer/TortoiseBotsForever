@@ -393,15 +393,14 @@ namespace ai
                 // `.bot totem` order wins: explicit totem (or none) for the
                 // air slot decides; auto/unset falls to the census pick.
                 // An ordered totem still replaces the whole slot: a live
-                // Tranquil/Grace quiets an ordered Windfury the same way
-                // (live raid 2026-10-14: ordered windfury re-fired 12x in
-                // 8 min while thrown-off tranquil/grace came and went).
+                // Grace quiets an ordered Windfury the same way (live raid
+                // 2026-10-14: ordered windfury re-fired 12x in 8 min while
+                // thrown-off grace came and went).
                 std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(3));
                 std::string ordered = OrderedTotemForSlot(stored);
                 if (!ordered.empty())
                 {
-                    if (AI_VALUE2(bool, "has totem", "tranquil air totem") ||
-                        AI_VALUE2(bool, "has totem", "grace of air totem") ||
+                    if (AI_VALUE2(bool, "has totem", "grace of air totem") ||
                         AI_VALUE2(bool, "has totem", "windwall totem") ||
                         AI_VALUE2(bool, "has totem", "sentry totem") ||
                         AI_VALUE2(bool, "has totem", "nature resistance totem") ||
@@ -413,23 +412,22 @@ namespace ai
                     return false;
                 // No manual air order: pick by subgroup (totems only reach
                 // our own party). Melee -> windfury; casters/healers ->
-                // tranquil air (Turtle 25908) or grace of air. The trigger
-                // stays shared "air totem" across the three strategy rows;
-                // each action checks its own aura, so the wrong row goes
-                // USELESS and the engine falls through to the right one.
-                // Slot-quiet on EVERY air totem, not just the wanted one:
-                // one air totem replaces another, so a live Tranquil/Grace
-                // must stop the Windfury row too (live raid 2026-10-14: the
+                // grace of air. Tranquil air totem is not learnable on
+                // Forever, so the policy's tranquil slot is fed false. The
+                // trigger stays shared "air totem" across the air strategy
+                // rows; each action checks its own aura, so the wrong row
+                // goes USELESS and the engine falls through to the right
+                // one. Slot-quiet on EVERY air totem, not just the wanted
+                // one: one air totem replaces another, so a live Grace must
+                // stop the Windfury row too (live raid 2026-10-14: the
                 // own-spell check re-fired Windfury 19x in 30 s while the
                 // other air totems came and went). Reactive grounding keeps
                 // its carve-out below so the swap still lands mid fight.
                 std::string want = BestAirTotemForSubgroup(ReadTotemSubgroup(ai, bot),
-                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"),
-                    ai->HasSpell("tranquil air totem"));
+                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"), false);
                 if (want.empty())
                     return false;
                 if (AI_VALUE2(bool, "has totem", "windfury totem") ||
-                    AI_VALUE2(bool, "has totem", "tranquil air totem") ||
                     AI_VALUE2(bool, "has totem", "grace of air totem") ||
                     AI_VALUE2(bool, "has totem", "windwall totem") ||
                     AI_VALUE2(bool, "has totem", "sentry totem") ||
@@ -1004,12 +1002,6 @@ namespace ai
         }
     };
 
-
-    class BloodlustTrigger : public BoostTrigger
-    {
-    public:
-        BloodlustTrigger(PlayerbotAI* ai) : BoostTrigger(ai, "bloodlust") {}
-    };
 
     CAN_CAST_TRIGGER(ChainLightningTrigger, "chain lightning");
 

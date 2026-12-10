@@ -464,15 +464,6 @@ namespace ai
         CastGraceOfAirTotemAction(PlayerbotAI* ai) : CastTotemAction(ai, "grace of air totem") {}
     };
 
-    // Turtle custom (25908): threat-reduction air totem, preferred for
-    // caster subgroups when trained. No strategy gate: the air trigger's
-    // subgroup census picks it, the slot check quiets it once down.
-    class CastTranquilAirTotemAction : public CastTotemAction
-    {
-    public:
-        CastTranquilAirTotemAction(PlayerbotAI* ai) : CastTotemAction(ai, "tranquil air totem") {}
-    };
-
     class CastSearingTotemAction : public CastTotemAction
     {
     public:
@@ -628,12 +619,6 @@ namespace ai
         // reduced); healing unaffected. Pair with Healing Wave via the
         // active-aura consumer trigger.
         CastAncestralSwiftnessAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "ancestral swiftness") {}
-    };
-
-    class CastBloodlustAction : public CastBuffSpellAction
-    {
-    public:
-        CastBloodlustAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "bloodlust") {}
     };
 
     class CastWaterBreathingAction : public CastBuffSpellAction
