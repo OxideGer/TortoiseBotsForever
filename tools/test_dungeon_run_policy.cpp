@@ -34653,8 +34653,8 @@ static void TestWaitClearHoldsItsPullRowWalker()
         CHECK(Has(r.note, "no hostile left near the spot"));
     }
     // (e) The map cannot read it at all (out on its path in a grid the map has unloaded: no creature, no respawn
-    // pending, the empty radius scan): unread is not cleared. The wait holds and the timeout pauses naming it as not
-    // read (BEFORE: it held nothing and the row advanced).
+    // pending, the empty radius scan): unread is not cleared. The wait holds, and at its timeout the step goes on
+    // naming it as not read (BEFORE: it held nothing and the row advanced; then it paused on it, #2307).
     {
         PackSpawnFact unread;                        // what the glue pushes: spawn and entry, no guid, no flags
         unread.spawnId = 20054127;
@@ -34674,9 +34674,11 @@ static void TestWaitClearHoldsItsPullRowWalker()
         }
         CHECK(Has(r.note, "13533 spawn 20054127 (walks its waypoint path, not read)"));
         Tick(r, f, 600 * 1000);
-        CHECK(r.step == 1 && r.state == State::Paused);
-        CHECK(r.note == "waited 600 s; 13533 spawn 20054127 (walks its waypoint path, not read) still alive: kill it, then "
-                         ".bot run resume, or .bot run skip");
+        // maro-full3-2307: with the unread walker as the only guard left the step goes on at its timeout (BEFORE: it
+        // paused here, and every resume was one more 600 s lap).
+        CHECK(r.step == 2 && r.state == State::Running);
+        CHECK(r.note == "waited 600 s; 13533 spawn 20054127 (walks its waypoint path, not read): not read for the wait "
+                         "(out of every loaded grid), the step goes on");
     }
     // (f) An unread walker only the radius scan found (role ""): no hold, the wait advances.
     {
@@ -34694,6 +34696,141 @@ static void TestWaitClearHoldsItsPullRowWalker()
         Tick(r, f);
         CHECK(r.step == 2 && r.state == State::Running);
         CHECK(Has(r.note, "no hostile left near the spot"));
+    }
+}
+
+// maro-full3-2307 (step 304): the wait_clear after group 14's patrol paused three times, 300 s each, on the unread walker
+// 12223 that had fled out of every loaded grid -- a unit the party can never finish from the wait. A wait whose only
+// guard left is an unread pack walker, with nothing near the spot, goes on at its own timeout; any read guard alive or
+// a hostile near the spot still pauses as before, and before the timeout nothing changes. The cleared
+// "no hostile left" and "pack cleared" notes name why a pack walker did not hold it.
+static void TestWaitClearUnreadOnlyGoesOnAtItsTimeout()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {12223};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 300;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Unread = []() {
+        PackSpawnFact u;                             // what the glue pushes: spawn and entry, no guid, no flags
+        u.spawnId = 20054652;
+        u.entry = 12223;
+        u.role = "pack";
+        u.walksPath = true;
+        u.unread = true;
+        return u;
+    };
+    auto ReadWalker = [](std::uint32_t entry, std::uint32_t spawnId) {
+        PackSpawnFact w = Spawn(0x77, entry);
+        w.spawnId = spawnId;
+        w.walksPath = true;
+        return w;
+    };
+    // (a) The unread walker is the only guard and nothing is near: 299 s in the wait still holds; at 300 s the step
+    // goes on (BEFORE: a pause, and every resume one more 300 s lap).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {Unread()};
+        Tick(r, f);                                  // the wait's clock starts
+        Tick(r, f, 299 * 1000);
+        CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
+        CHECK(Has(r.note, "waiting for the spot to clear"));
+        Tick(r, f, 1000);
+        CHECK(r.step == 2 && r.state == State::Running);
+        CHECK(r.note == "waited 300 s; 12223 spawn 20054652 (walks its waypoint path, not read): not read for the wait "
+                         "(out of every loaded grid), the step goes on");
+    }
+    // (b) A READ pack walker holds beside it: the timeout pauses with today's text (the walker text names both).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {Unread(), ReadWalker(12237, 20054653)};
+        Tick(r, f);
+        Tick(r, f, 300 * 1000);
+        CHECK(r.step == 1 && r.state == State::Paused);
+        CHECK(r.note == "waited 300 s; 12223 spawn 20054652 (walks its waypoint path, not read), 12237 spawn 20054653 "
+                         "(walks its waypoint path) still alive: kill it, then .bot run resume, or .bot run skip");
+    }
+    // (b2) A spawn-bound hostile at the spot holds on its own, out of combat: the same pause.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {Unread()};
+        HostileSpot bound{0.0f, 0.0f, 0.0f};
+        bound.entry = 12223;
+        bound.hasSpawn = true;
+        bound.spawnX = 0.0f;
+        bound.spawnY = 0.0f;
+        bound.spawnZ = 0.0f;
+        f.clearUnits = {bound};
+        Tick(r, f);
+        Tick(r, f, 300 * 1000);
+        CHECK(r.step == 1 && r.state == State::Paused);
+        CHECK(r.note.find("not read for the wait") == std::string::npos);
+    }
+    // (c) The unread walker plus a hostile near the spot engaged with the party: it fights the party, so the wait pauses
+    // as today, whatever the walker's read.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {Unread()};
+        HostileSpot engaged{-3.0f, 0.0f, 0.0f};
+        engaged.entry = 12237;
+        engaged.engaged = true;
+        f.clearUnits = {engaged};
+        Tick(r, f);
+        Tick(r, f, 300 * 1000);
+        CHECK(r.step == 1 && r.state == State::Paused);
+        CHECK(r.note.find("not read for the wait") == std::string::npos);
+    }
+    // (d) The cleared note names why a read pack walker did not hold: dead, then left for the step by the re-pulls.
+    {
+        for (int kind = 0; kind < 2; ++kind)
+        {
+            DungeonPlan plan = Plan();
+            Run r = Start(&plan);
+            r.step = 1;
+            Facts f = Party(0);
+            PackSpawnFact walker = ReadWalker(13533, 20054127);
+            if (kind == 0)
+                walker.alive = false;
+            else
+                r.residueOutOfReach[walker.guid] = "13533";
+            f.waitClearSpawns = {walker};
+            Tick(r, f);
+            CHECK(r.step == 2 && r.state == State::Running);
+            CHECK(r.note == std::string("no hostile left near the spot; 13533 spawn 20054127 did not hold: ") +
+                                 (kind == 0 ? "dead" : "left by the re-pulls"));
+        }
+    }
+    // (e) The pull row's own end names it too ("pack cleared"): a walker the row went on without.
+    {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        plan.steps = {pull, Step(PlanStepKind::Move, 90.0f)};
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        PackSpawnFact dead = ReadWalker(13533, 20054127);
+        dead.alive = false;
+        f.stepPackSpawns = {dead};
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "pack cleared; 13533 spawn 20054127 did not hold: dead");
     }
 }
 
@@ -64721,6 +64858,7 @@ int main()
     TestStaleCombatTickDoesNotClearAHeldPackRow();
     TestWaitClearHoldsOnItsGuardSpawnsById();
     TestWaitClearHoldsItsPullRowWalker();
+    TestWaitClearUnreadOnlyGoesOnAtItsTimeout();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();

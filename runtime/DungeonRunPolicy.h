@@ -12671,6 +12671,47 @@ inline std::string WaitClearGuardList(const Run& r, const PlanStep& s, const Fac
     return list;
 }
 
+// Why a pack walker did not hold the wait (WaitClearSpawnHolds): "" when it held. The first reason the evidence shows,
+// in the order the witness reads it, for the cleared note that names a walker the row went on without (maro-full3-2307:
+// the larva 13533 joined the next fights and the note said nothing about why it counted as not holding).
+inline std::string WaitSpawnDropWhy(const Run& r, const PackSpawnFact& s)
+{
+    if (WaitClearSpawnHolds(r, s))
+        return "";
+    if (s.role == "patrol")
+        return "patrol role";
+    if (!s.alive)
+        return "dead";
+    if (!s.guid)
+        return "no guid";
+    if (!s.hostile)
+        return "not hostile";
+    if (!s.attackable)
+        return "not attackable";
+    if (r.unreachable.count(s.guid))
+        return "unreachable";
+    if (r.residueOutOfReach.count(s.guid))
+        return "left by the re-pulls";
+    return "";
+}
+
+// The cleared note's drop list: every pack walker (role "pack", walksPath) of the row that did not hold it, with the
+// why. Notes only: nothing in the decision reads it.
+inline std::string WaitSpawnDropNotes(const Run& r, const std::vector<PackSpawnFact>& facts)
+{
+    std::string note;
+    for (const PackSpawnFact& w : facts)
+    {
+        if (w.role != "pack" || !w.walksPath)
+            continue;
+        std::string const why = WaitSpawnDropWhy(r, w);
+        if (why.empty())
+            continue;
+        note += "; " + std::to_string(w.entry) + " spawn " + std::to_string(w.spawnId) + " did not hold: " + why;
+    }
+    return note;
+}
+
 // Whether every remaining hostile in the radius is one the party has not fought:
 // none of them fights a party member. At the timeout such bystanders (a patrol
 // that walked in on the step's own floor, Deadmines step 126; a mob left on
@@ -25047,7 +25088,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         std::string const nearestNote = NearestLeftNote(r, f, s);
         std::string const spawnNote = SpawnHoldExpiredNote(r, f);
         std::string const recordNote = FightRecordNote(r, f);
-        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote);
+        NextStep(r, "pack cleared" + timedOut + passedNote + nearestNote + spawnNote + recordNote +
+            WaitSpawnDropNotes(r, f.stepPackSpawns));
         r.fightForwardDue = fought; // FightForwardTick
     }
     else if (end == FightEnd::BossDown)
@@ -38409,24 +38451,41 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             if (nearCount == 0 && spawnLeft == 0)
-                NextStep(r, "no hostile left near the spot");
+                NextStep(r, "no hostile left near the spot" + WaitSpawnDropNotes(r, f.waitClearSpawns));
             else if (r.phaseMs >= s->timeoutS * 1000)
             {
                 if (spawnLeft)
                 {
-                    // The spawn this row guards is still alive: never advance to the next stand on it (the old
-                    // boundary dropped an unengaged survivor as a bystander and the next pull met it). A walker that is
-                    // the pull row's own pack unit holds wherever its path has taken it: the text names it as on its
-                    // path, not at its spawn.
-                    bool walkerHolds = false;
+                    // maro-full3-2307 (step 304, three 300 s laps): a walker the map cannot read fled out of every loaded
+                    // grid, so the party can never finish it from the wait. When it is the only guard left (nothing near
+                    // the spot, no read guard alive) the step goes on at its timeout. Before the timeout it still holds
+                    // (the larva's 600 s), and any read guard alive or a hostile near the spot pauses as before.
+                    bool readGuard = nearCount != 0;
+                    for (const HostileSpot& h : f.clearUnits)
+                        if (WaitClearSpotIsSpawnBound(*s, h))
+                            readGuard = true;
                     for (const PackSpawnFact& w : f.waitClearSpawns)
-                        if (w.walksPath && WaitClearSpawnHolds(r, w))
-                            walkerHolds = true;
-                    std::string const entries = WaitClearGuardList(r, *s, f);
-                    std::string const named = entries.empty() ? std::string("a hostile") : entries;
-                    Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + named +
-                        (walkerHolds ? " still alive: kill it, then .bot run resume, or .bot run skip"
-                                     : " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip"));
+                        if (WaitClearSpawnHolds(r, w) && !w.unread)
+                            readGuard = true;
+                    if (!readGuard)
+                        NextStep(r, "waited " + std::to_string(s->timeoutS) + " s; " + WaitClearGuardList(r, *s, f) +
+                            ": not read for the wait (out of every loaded grid), the step goes on");
+                    else
+                    {
+                        // The spawn this row guards is still alive: never advance to the next stand on it (the old
+                        // boundary dropped an unengaged survivor as a bystander and the next pull met it). A walker that
+                        // is the pull row's own pack unit holds wherever its path has taken it: the text names it as on
+                        // its path, not at its spawn.
+                        bool walkerHolds = false;
+                        for (const PackSpawnFact& w : f.waitClearSpawns)
+                            if (w.walksPath && WaitClearSpawnHolds(r, w))
+                                walkerHolds = true;
+                        std::string const entries = WaitClearGuardList(r, *s, f);
+                        std::string const named = entries.empty() ? std::string("a hostile") : entries;
+                        Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + named +
+                            (walkerHolds ? " still alive: kill it, then .bot run resume, or .bot run skip"
+                                         : " still alive at the spawn this wait guards: clear it, then .bot run resume, or .bot run skip"));
+                    }
                 }
                 // The wait ran out: hostiles left that do not fight the party (a
                 // bystander on any floor, a patrol that walked in) finish the step
