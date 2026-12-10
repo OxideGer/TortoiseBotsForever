@@ -3471,6 +3471,8 @@ DME_LIVE_FIX = '2026_12_06_00_tortoisebots_plan_dire_maul_east_live_fix.sql'
 DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
 DME_LIVE_GROUPS_FIX = '2026_12_08_01_tortoisebots_plan_dire_maul_east_live_groups.sql'
 DME_STAND_FIX = '2026_12_10_03_tortoisebots_plan_dire_maul_east_stand_54.sql'
+DME_LASHER_IRONBARK_FIX = '2026_12_10_37_tortoisebots_plan_dire_maul_east_lasher_ironbark.sql'
+DME_DOOR_POINT = (131.286, -278.89)       # object 176907, the door the leg 3 wait_object reads
 # The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
 DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
 
@@ -4412,6 +4414,168 @@ def test_dire_maul_east_live_groups():
     unfixed = _dme_stand_54_errors(*final_plan('dire_maul_east', skip=DME_STAND_FIX), spawns)
     if sum('no upper-floor spawn' in e for e in unfixed) != 2:
         errors.append('the stand rule does not flag both -60 -380 stands on the plan without its fix: it cannot catch this issue')
+    return errors
+
+
+def test_dire_maul_east_lasher_ironbark():
+    """dme-full2-2301 (the 2026-12-09 level-58 run): the phase lasher 13196 as a stand pull and the Ironbark gossip where
+    the party can walk to it.
+
+    The run wiped three times at step 3: the phase lasher was a plain pull whose walk line passes 6 yd from the tangler
+    loop 803009440 and ~13 yd from the stomper loop 803009470, so both loops joined. It is a stand pull (flag 8192,
+    clearance 60 as the stomper's seq 8) from the seq 2 stand -176 -337 now, 28.7 yd from the tangler loop and 27.6 yd
+    from the stomper loop. The gossip Redeemed Ironbark 14241 was leg 3 seq 0, 200 yd and 74 yd of height from
+    Lethtendris' room ("no walkable path"), though the party stands 43.9 yd from it at leg 1 seq 45 (pull group 9, the
+    same floor) after Zevrim dies: it is leg 1 seq 46 now and the later leg 1 rows shift by one. The door 176907 wait
+    moves from the top of leg 3 to after the move 106.667 -277.333, 24.7 yd from the door. Every other row is unchanged."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_LASHER_IRONBARK_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_LASHER_IRONBARK_FIX} is missing']
+    errors = []
+    final_steps, final_units = final_plan('dire_maul_east')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip='lasher_ironbark')
+    spawns, paths_429 = P.read_spawns(429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    by_step = {}
+    for u in final_units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+
+    # 1. the phase lasher is a stand pull from the opening stand, and that stand keeps every live lane 22+ yd off.
+    lasher = final_steps.get((0, 3))
+    if lasher is None or lasher['kind'] != 'pull' or int(lasher['flags']) & 8192 == 0:
+        errors.append('leg 0 seq 3 is not a stand pull (flag 8192)')
+    elif int(lasher['param']) != 60:
+        errors.append(f"leg 0 seq 3 has clearance param {lasher['param']}, not 60")
+    stand = final_steps.get((0, 2))
+    if (stand is None or stand['kind'] != 'move'
+            or math.hypot(float(stand['x']) + 176.0, float(stand['y']) + 337.0) > 0.01):
+        errors.append('the move row right before leg 0 seq 3 is not the -176 -337 stand')
+    errors += [e for e in dme_stand_pull_distances(final_steps, by_step, final_units, spawns, paths_429) if '(0, 3)' in e]
+
+    # 2. the gossip is leg 1 seq 46, right after pull group 9 (all 13022 on the z -57 floor), after Zevrim.
+    gossips = [(k, s) for k, s in final_steps.items() if s['kind'] == 'gossip']
+    if len(gossips) != 1:
+        errors.append(f'the plan has {len(gossips)} gossip rows, not one')
+    else:
+        key, row = gossips[0]
+        if key != (1, 46) or int(row['entry']) != 14241:
+            errors.append(f'the gossip 14241 is leg {key[0]} seq {key[1]}, not leg 1 seq 46')
+        group9 = final_steps.get((1, 45))
+        own = by_step.get((1, 45), [])
+        if group9 is None or group9['kind'] != 'pull' or not own:
+            errors.append('leg 1 seq 45 is not the pull group 9 row the gossip follows')
+        elif (sorted({int(u['entry']) for u in own}) != [13022]
+              or any(abs(float(u['z']) + 57.0) > 1.5 for u in own)):
+            errors.append('the row before the gossip does not pull pull group 9 (all 13022 on the z -57 floor)')
+        else:
+            flat = math.dist(pos(row)[:2], pos(group9)[:2])
+            dz = abs(pos(row)[2] - pos(group9)[2])
+            if flat > 50.0 or dz > 5.0:
+                errors.append(f'the gossip is {flat:.1f} yd and {dz:.1f} yd in height from pull group 9 (want <= 50 / 5)')
+        zevrim = [k for k, s in final_steps.items() if s['kind'] == 'boss' and int(s['entry']) == 11490]
+        if len(zevrim) != 1 or not zevrim[0] < key:
+            errors.append('the gossip does not run after the Zevrim 11490 boss row')
+
+    # 3. the door wait is in leg 3, after a move within 40 yd of the door and before the first row within 10 yd of it.
+    waits = [(k, s) for k, s in final_steps.items() if s['kind'] == 'wait_object' and int(s['entry']) == 176907]
+    if len(waits) != 1:
+        errors.append(f'the plan has {len(waits)} door 176907 waits, not one')
+    else:
+        key, _row = waits[0]
+        if key[0] != 3:
+            errors.append(f'the door 176907 wait is in leg {key[0]}, not leg 3')
+        before = final_steps.get((key[0], key[1] - 1))
+        if before is None or before['kind'] != 'move' or math.dist(pos(before)[:2], DME_DOOR_POINT) > 40.0:
+            errors.append('the move right before the door wait is not within 40 yd of 131.286 -278.89')
+        near = sorted(k[1] for k, s in final_steps.items()
+                      if k[0] == key[0] and k != key and math.dist(pos(s)[:2], DME_DOOR_POINT) <= 10.0)
+        if not near or near[0] < key[1]:
+            errors.append(f'the door wait is not before the first row within 10 yd of the door ({near[:1]})')
+        alzzin = [k for k, s in final_steps.items() if s['kind'] == 'boss' and int(s['entry']) == 11492]
+        if len(alzzin) != 1 or not key < alzzin[0]:
+            errors.append('the door wait does not run before the Alzzin 11492 boss row')
+
+    # 4. every other step and unit row is the plan before this migration, seq renumbered 0..n-1 in order.
+    def strip(row):
+        return {c: str(row[c]) for c in row if c != 'seq'}
+
+    cur_by_leg, final_by_leg = {}, {}
+    for key, s in sorted(cur_steps.items()):
+        cur_by_leg.setdefault(key[0], []).append(s)
+    for key, s in sorted(final_steps.items()):
+        final_by_leg.setdefault(key[0], []).append(s)
+    gossip_cur = dict(cur_steps[(3, 0)])
+    gossip_cur['leg'] = 1
+    wait_cur = cur_steps[(3, 1)]
+    expected = {
+        1: [strip(s) for s in cur_by_leg[1][:46]] + [strip(gossip_cur)] + [strip(s) for s in cur_by_leg[1][46:]],
+        3: ([strip(s) for s in cur_by_leg[3][2:47]] + [strip(wait_cur)]
+            + [strip(s) for s in cur_by_leg[3][47:]]),
+    }
+    for leg, want in expected.items():
+        got = [strip(s) for s in final_by_leg[leg]]
+        if len(got) != len(want):
+            errors.append(f'leg {leg} has {len(got)} rows, not {len(want)}')
+        elif got != want:
+            i = next(i for i, (a, b) in enumerate(zip(got, want)) if a != b)
+            errors.append(f'leg {leg} seq {i} is not the row the plan held before this migration: {got[i]} vs {want[i]}')
+    for leg in (0, 2):
+        for i, (got, was) in enumerate(zip([strip(s) for s in final_by_leg[leg]], [strip(s) for s in cur_by_leg[leg]])):
+            if got == was or (leg == 0 and i == 3):
+                continue
+            errors.append(f'leg {leg} seq {i} changed, and only leg 0 seq 3, leg 1 and leg 3 may')
+            break
+    # leg 0 seq 3 changes flags, param and comment only (the stand pull); its unit row stays on the spawn.
+    cur_lasher, final_lasher = cur_steps[(0, 3)], final_steps.get((0, 3))
+    if final_lasher is not None:
+        changed = {c for c in cur_lasher if str(final_lasher.get(c)) != str(cur_lasher[c])}
+        if changed - {'flags', 'param', 'comment'}:
+            errors.append(f'leg 0 seq 3 changes {sorted(changed)}, not only its flags, param and comment')
+        if [strip(u) for u in by_step.get((0, 3), [])] != \
+                [strip(u) for u in cur_units if (int(u['leg']), int(u['seq'])) == (0, 3)]:
+            errors.append('the unit row of leg 0 seq 3 is not the one the plan held before this migration')
+
+    def renumber(leg, seq):
+        if leg == 1:
+            return (1, seq if seq <= 45 else seq + 1)
+        return (3, seq - 2 if seq <= 46 else seq - 1)
+
+    want_units = {}
+    for u in cur_units:
+        leg, seq = int(u['leg']), int(u['seq'])
+        if leg == 3 and seq < 2:
+            errors.append(f'the plan before this migration has a unit row at leg 3 seq {seq}: the gossip and the wait own none')
+            continue
+        new = renumber(leg, seq) if leg in (1, 3) else (leg, seq)
+        row = {c: str(u[c]) for c in u}
+        row['leg'], row['seq'] = str(new[0]), str(new[1])
+        want_units[(new[0], new[1], int(u['idx']))] = row
+    got_units = {(int(u['leg']), int(u['seq']), int(u['idx'])): {c: str(u[c]) for c in u} for u in final_units}
+    if got_units != want_units:
+        missing = sorted(set(want_units) - set(got_units))
+        extra = sorted(set(got_units) - set(want_units))
+        changed = sorted(k for k in set(want_units) & set(got_units) if want_units[k] != got_units[k])
+        errors.append(f'the unit rows are not the plan before this migration: {len(missing)} missing, {len(extra)} extra, '
+                      f'{len(changed)} changed, first {(missing + extra + changed)[:5]}')
+
+    # 5. the header line states the final plan's counts.
+    legs = len({k[0] for k in final_steps})
+    want_counts = (legs, len(final_steps), sum(1 for s in final_steps.values() if s['kind'] == 'pull'), len(final_units))
+    counts = header_counts(path, 'dire_maul_east')
+    if counts != want_counts:
+        errors.append(f'the header counts {counts} are not the final plan\'s {want_counts}')
+
+    # 6. a second run writes the same rows.
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(cur_steps, list(cur_units), text, 'dire_maul_east')
+    again_steps, again_units = apply_migration(rows, list(units), text, 'dire_maul_east')
+    if again_steps != rows or [dict(u) for u in again_units] != [dict(u) for u in units]:
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps:
+        errors.append('applied to the plan before it, the migration does not give the final plan')
     return errors
 
 
@@ -5766,6 +5930,11 @@ def main():
     bad += bool(deleted_problems)
     problems = test_dire_maul_east_live_groups()
     print('dire_maul_east live groups:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_lasher_ironbark()
+    print('dire_maul_east lasher ironbark:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
