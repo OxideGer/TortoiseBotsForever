@@ -358,11 +358,17 @@ def check_levelling_food_holds_without_the_boost(src):
     # One line per bot, never one per trigger; it names the missing boost and the hold it starts.
     assert "ate levelling food but no Well Fed XP boost came within 30 s: the levelling food waits 10 min" in held
 
-    # The three open-world gates hold the food while the watch says so.
+    # The three open-world gates hold the food while the watch says so, and ask the watch before the boost: a gate that
+    # short-circuits on the boost first never lets the watch see it, so the meal stamp survives and, once the boost
+    # expires, the bot logs "no boost came" and holds the food for ten minutes on a core where it works.
     for fn in ("ai::raidcons::BagUse BagUseFor(Player* bot, ai::raidcons::Category category)",
                "bool ApplyFree(Player* bot, ai::raidcons::Category category)",
                "std::vector<std::string> MissingCategories(Player* bot)"):
-        assert "LevellingFoodHeld(bot)" in func(host, fn), fn
+        body = func(host, fn)
+        assert "LevellingFoodHeld(bot)" in body, fn
+        watch = body.index("LevellingFoodHeld(bot)")
+        assert watch < body.index("WellFedXpGranted(bot)"), fn
+        assert watch < body.index("WellFedXpBoostActive(bot)"), fn
 
     # A meal is recorded only on the open-world path and only after the cast went through.
     execute = func(code_only(src[ACTION_CPP]), "bool RaidConsumableAction::Execute(Event& event)")
@@ -494,6 +500,9 @@ MUTATIONS = (
     ("no-levelling-meal-note", "levelling-hold", ACTION_CPP,
      "TortoiseBots::raidcons::NoteLevellingMeal(bot);",
      ""),
+    ("food-hold-after-boost-check", "levelling-hold", HOST,
+     "(LevellingFoodHeld(bot) || !WellFedXpGranted(bot) || WellFedXpBoostActive(bot))",
+     "(!WellFedXpGranted(bot) || WellFedXpBoostActive(bot) || LevellingFoodHeld(bot))"),
 )
 
 
