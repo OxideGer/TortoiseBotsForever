@@ -267,6 +267,54 @@ static void PrekillKeepsAnEncounterWhole()
     CHECK(trashSel.targets.size() == 1 && trashSel.targets[0].spawnId == 10 && trashSel.targets[0].encounter == 0);
 }
 
+// On a raid map every creature that is a boss is left alive and counted as `raid boss`: a raid's linked bosses sit in
+// different rows (the Twin Emperors), so a row of one cannot keep the other and the plan's boss row (its own entry or one
+// of its entries) decides. The trash before the start is still killed, and a 5-man keeps the per-encounter rule unchanged.
+static void PrekillLeavesRaidBossesAlive()
+{
+    ai::DungeonPlan plan;
+    plan.name = "prekill-raid";
+    plan.map = 33;
+    auto addStep = [&plan](int leg, int seq, ai::PlanStepKind kind, unsigned entry, std::initializer_list<unsigned> entries)
+    {
+        ai::PlanStep step;
+        step.leg = std::uint8_t(leg);
+        step.seq = std::uint16_t(seq);
+        step.kind = kind;
+        step.entry = entry;
+        for (unsigned e : entries)
+            step.entries.push_back(e);
+        plan.steps.push_back(step);
+    };
+    addStep(1, 1, ai::PlanStepKind::Pull, 0, {});
+    addStep(1, 2, ai::PlanStepKind::Boss, 50, { 51 });
+    addStep(1, 3, ai::PlanStepKind::Pull, 0, {});
+    Spawns const spawns{ { 11, { { 10, 0, 0, 0 } } }, { 50, { { 500, 0, 0, 0 } } }, { 51, { { 510, 0, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    // the trash, the boss of its own row, and the other twin in a row of its own (it is named by the boss row's entries)
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 2, 0, 50, 0, 0, 0, "boss"),
+        Row(1, 3, 0, 51, 0, 0, 0, "boss") };
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
+    EncounterLookup const encounterOf = [&plan](std::uint32_t, std::uint32_t entry) { return PrekillPlanRowEncounterKey(plan, entry); };
+    // the raid's lookup, as the command builds it: the plan's boss row names 50 and, through its entries, 51
+    BossLookup const bossOf = [&plan](std::uint32_t, std::uint32_t entry) { return PrekillPlanRowEncounterKey(plan, entry) != 0; };
+    // a start at the twin's row: the boss row before it is not killed either, and its trash is
+    PrekillSelection const raidSel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 3, bossOf);
+    CHECK(raidSel.targets.size() == 1 && raidSel.targets[0].spawnId == 10 && raidSel.targets[0].encounter == 0);
+    CHECK(raidSel.raidBoss == 2 && raidSel.encounterLater == 0 && raidSel.notLoaded == 0 && raidSel.kept.empty());
+    // the same rows with no boss lookup (a 5-man): the boss row is an encounter target of its step, killed whole
+    PrekillSelection const dungeonSel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 3);
+    CHECK(dungeonSel.targets.size() == 3 && dungeonSel.targets[1].spawnId == 500 && dungeonSel.targets[1].encounter == 2);
+    CHECK(dungeonSel.targets[2].spawnId == 510 && dungeonSel.targets[2].encounter == 2 && dungeonSel.raidBoss == 0);
+    // a start right after the boss row: the raid leaves it alive as `raid boss`, and the 5-man keeps it as the encounter a
+    // later row (the twin's pull row) names, so in neither is it killed and the trash is
+    PrekillSelection const raidBossRowSel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2, bossOf);
+    CHECK(raidBossRowSel.targets.size() == 1 && raidBossRowSel.targets[0].spawnId == 10 && raidBossRowSel.raidBoss == 1);
+    PrekillSelection const dungeonBossRowSel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
+    CHECK(dungeonBossRowSel.targets.size() == 1 && dungeonBossRowSel.targets[0].spawnId == 10);
+    CHECK(dungeonBossRowSel.encounterLater == 1 && dungeonBossRowSel.raidBoss == 0);
+}
+
 static void MakePlans(ai::DungeonPlanTable& plans)
 {
     CHECK(plans.AddPlan("rfc", 389));
@@ -340,6 +388,7 @@ int main()
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
     PrekillKeepsAnEncounterWhole();
+    PrekillLeavesRaidBossesAlive();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";

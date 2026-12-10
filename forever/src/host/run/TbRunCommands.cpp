@@ -450,17 +450,34 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     return key;
             return 0;
         };
+        // A raid is a map of bosses the run cannot get back, and its linked bosses sit in different rows (the Twin
+        // Emperors), so a row of one cannot protect the other: on a raid map every creature that is a boss is left alive
+        // (a plan boss row or one of its entries, a rank boss, the dungeon-boss flag) and only the other trash before the
+        // start is killed. A 5-man keeps the per-encounter rule: its bosses are the plan's own steps, which the rows name.
+        bool const raid = map->IsRaid();
+        BossLookup bossOf;
+        if (raid)
+            bossOf = [plan, map](uint32 spawnId, uint32 entry) -> bool
+            {
+                if (PrekillPlanRowEncounterKey(*plan, entry) || ai::GetDungeonPlans().IsBossEntry(plan->map, entry))
+                    return true;
+                Creature const* const creature = spawnId ? map->GetCreatureBySpawnId(spawnId) : nullptr;
+                return creature && (creature->IsDungeonBoss() || creature->isWorldBoss());
+            };
         // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
         // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
         // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
         // without a row of its own stays alive.
-        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore);
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore, bossOf);
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
+        uint32 raidBoss = selection.raidBoss;
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
         std::set<std::uint64_t> handled;
         for (PrekillTarget const& target : selection.targets)
         {
-            if (target.encounter && !handled.insert(target.encounter).second)
+            // A raid kills each row's own creature: one encounter key covers no expansion there, so no row is dropped as
+            // "already handled".
+            if (!raid && target.encounter && !handled.insert(target.encounter).second)
                 continue;   // the encounter's creatures went with the first row of it
             uint32 const spawnId = target.spawnId;
             Creature* const creature = map->GetCreatureBySpawnId(spawnId);
@@ -477,13 +494,22 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 ++alreadyDead;
                 continue;
             }
+            // A boss the row's entry did not name as one (no boss row, no dungeon-boss flag) is still a boss once it is
+            // loaded: a raid leaves it alive.
+            if (raid && bossOf(spawnId, target.entry))
+            {
+                ++raidBoss;
+                continue;
+            }
             // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands.
             if (creature->IsInCombat())
             {
                 ++skippedCombat;
                 continue;
             }
-            if (!target.encounter)
+            // A raid kills the row's own creature alone: expanding a row to its encounter could take a boss (the linked
+            // twins), and the trash those rows name is what the start would walk into.
+            if (!target.encounter || raid)
             {
                 // As `.die`: the victim is its own killer, so no tapper is paid (no loot, XP, reputation or honor) and
                 // the death scripts still run. Durability is the core's player-only concern.
@@ -522,10 +548,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): not loaded for the run either
             }
         }
-        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (skipped: in combat %u, encounter later %u, not loaded %u, already dead %u, kept for the run %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), prekillBefore, killed,
-            killed + skippedCombat + encounterLater + notLoaded + alreadyDead + keptForRun,
-            skippedCombat, encounterLater, notLoaded, alreadyDead, keptForRun);
+            killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
+            skippedCombat, encounterLater, raidBoss, notLoaded, alreadyDead, keptForRun);
         return true;
     }
 

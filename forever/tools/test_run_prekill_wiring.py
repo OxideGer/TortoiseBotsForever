@@ -11,8 +11,9 @@ and nothing is expanded from the pack data, (6) a boss encounter goes whole or n
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
 later row of it skips every creature of it (`encounter later`), (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
-XP, reputation or honor), and (9) both manuals carry the entry, marked test setup and administrator only. The pure
-selection runs here too, from tools/test_forever_plan_match.cpp.
+XP, reputation or honor), (9) on a raid map no boss is killed (`raid boss`), because its linked bosses sit in
+different rows, while a 5-man keeps the per-encounter rule, and (10) both manuals carry the entry, marked test setup
+and administrator only. The pure selection runs here too, from tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -62,7 +63,7 @@ class RunPrekillWiring(unittest.TestCase):
 
     def test_the_selection_kills_only_the_listed_earlier_rows(self):
         body = prekill_body()
-        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore)", body)
+        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore, bossOf)", body)
         self.assertIn("selection.targets", body)
         # No formation or pack-data walk: a member without a unit row stays alive (the start point's hot start is checked).
         for gone in ("GetFormation()", "GetLeaderSpawnId()", "while (grew)"):
@@ -79,6 +80,9 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("later.count(unit->spawnId)", fn)
         self.assertIn("out.kept.insert(unit->spawnId)", fn)
         self.assertIn("out.targets.push_back(", fn)
+        # A raid boss is skipped before the encounter rule, counted as `raid boss`: the lookup is empty on a 5-man.
+        self.assertIn("if (bossOf && bossOf(unit->spawnId, unit->entry))", fn)
+        self.assertIn("++out.raidBoss;", fn)
         # A whole encounter a later row lists is skipped before a target is made.
         self.assertIn("if (encounter && laterEncounters.count(encounter))", fn)
         self.assertIn("++out.encounterLater;", fn)
@@ -141,20 +145,31 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, not loaded %u, already dead %u", body)
-        self.assertIn("skippedCombat + encounterLater + notLoaded + alreadyDead + keptForRun", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
 
-    def test_raid_maps_are_accepted(self):
+    def test_raid_maps_leave_their_bosses_alive(self):
         body = prekill_body()
-        # A raid is a dungeon for this test setup (owner 12-10): only a map, an instance and the unit rows matter.
-        self.assertNotIn("IsRaid()", body)
-        self.assertNotIn("raid-map", body)
+        # A raid is accepted like a dungeon (only a map, an instance and the unit rows matter), but no boss dies there:
+        # a raid's linked bosses sit in different rows, so the creature itself decides, never the rows' encounters.
+        self.assertIn("bool const raid = map->IsRaid();", body)
+        self.assertIn("IsBossEntry(plan->map, entry)", body)
+        self.assertIn("creature->IsDungeonBoss() || creature->isWorldBoss()", body)
+        self.assertIn("++raidBoss;", body)
+        self.assertIn("raid boss %u", body)
+        self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
+        # The kill loop leaves a boss the selection could not read (not loaded then) alone, and expands no row to an
+        # encounter on a raid: that expansion could take a boss.
+        self.assertIn("if (raid && bossOf(spawnId, target.entry))", body)
+        self.assertIn("if (!target.encounter || raid)", body)
         # The preflight is the start's own; it has no party-type rule, so a raid leader passes.
         self.assertIn("PreflightStart(handler, leader, leaderName, args.w[2], DungeonRun::StartFrom::Step,", body)
         commander = text("docs/play/commands/commander.md")
         self.assertIn("dungeons and raids", commander)
+        self.assertIn("in raids earlier bosses are left alive", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("dungeons and raids", run_leader)
+        self.assertIn("in raids earlier bosses are left alive", run_leader)
 
     def test_the_pure_selection_runs(self):
         # The selection is pure, so tools/test_forever_plan_match.cpp runs it: a wiring pin that only reads text cannot

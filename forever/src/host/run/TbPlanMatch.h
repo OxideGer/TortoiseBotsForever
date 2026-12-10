@@ -445,6 +445,11 @@ inline std::set<std::uint64_t> PrekillLaterEncounterKeys(ai::DungeonPlan const& 
     return out;
 }
 
+// Whether a creature is a boss the prekill leaves alive on a raid map (rank boss, the dungeon-boss flag, or an entry a boss
+// row names). Empty on a 5-man map: there the per-encounter rule keeps a boss whole, and a raid's linked bosses sit in
+// different rows, so only a rule over the creature itself protects them all.
+using BossLookup = std::function<bool(std::uint32_t spawnId, std::uint32_t entry)>;
+
 // What a prekill kills and what it leaves: exactly the spawns the unit rows of the pull and boss steps before the start
 // step bind, minus a spawn that a row at or after the start step also lists and minus every creature of an encounter such
 // a row lists. Nothing is inferred from the pack data (a formation member without a row of its own stays alive), and a row
@@ -455,10 +460,12 @@ struct PrekillSelection
     std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also lists: the run still meets it
     std::uint32_t notLoaded = 0;      // rows before N whose spawn the check could not bind exactly
     std::uint32_t encounterLater = 0; // rows before N of an encounter a row at or after N lists: linked deaths would reach it
+    std::uint32_t raidBoss = 0;       // rows before N of a raid boss: left alive for the run (or the operator's own kill)
 };
 
 inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
-    PlanCheck const& check, SpawnLookup const& spawnsOf, EncounterLookup const& encounterOf, std::size_t beforeStep)
+    PlanCheck const& check, SpawnLookup const& spawnsOf, EncounterLookup const& encounterOf, std::size_t beforeStep,
+    BossLookup const& bossOf = {})
 {
     PrekillSelection out;
     std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
@@ -480,6 +487,13 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
         }
         if (!seen.insert(unit->spawnId).second)
             continue;
+        // A raid boss is never killed before the start: a raid's rows do not reliably name a linked pair (the Twin
+        // Emperors), so the creature itself decides, and the kill loop kills the row's own trash alone.
+        if (bossOf && bossOf(unit->spawnId, unit->entry))
+        {
+            ++out.raidBoss;
+            continue;
+        }
         std::uint64_t const encounter = encounterOf ? encounterOf(unit->spawnId, unit->entry) : 0;
         if (encounter && laterEncounters.count(encounter))
         {
