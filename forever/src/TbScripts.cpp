@@ -1343,7 +1343,7 @@ public:
         TortoiseBots::pool::Reset::PurgeReport const report = confirm
             ? TortoiseBots::pool::Reset::StartPurge()
             : TortoiseBots::pool::Reset::PreviewPurge();
-        for (std::string const& line : report.lines)
+        for (std::string const& line : TortoiseBots::world::CappedPoolPurgeLines(report.lines))
             handler->PSendSysMessage("TortoiseBots: %s", line.c_str());
         if (!report.poolOn || !report.clear)
         {

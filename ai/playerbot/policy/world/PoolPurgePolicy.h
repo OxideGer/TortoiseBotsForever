@@ -18,6 +18,7 @@
 // PoolResetSafetyPolicy.h; this file never duplicates them.
 
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -58,6 +59,7 @@ struct PoolPurgeFacts
 {
     bool poolEnabled = false;         // TortoiseBots.Pool.Enable and the pool tables
     bool resetRunning = false;        // a startup reset is planning/deleting/verifying/rebuilding, or failed and paused the pool
+    bool createRunning = false;       // a `.tb pool create` job is still filling the pool
     bool registryAnswered = false;    // tb_pool_character answered which rows are ready
     bool accountsAnswered = false;    // the auth account rows answered, and every target account still proves the pool's
     bool charactersAnswered = false;  // the characters table answered which characters the pool's accounts hold
@@ -89,6 +91,8 @@ inline PoolPurgeVerdict DecidePoolPurge(PoolPurgeFacts const& facts, char const*
         why = "the pool is off (TortoiseBots.Pool.Enable = 0, or its tables are missing)";
     else if (facts.resetRunning)
         why = "a pool reset is in progress or failed; restart the server before purging";
+    else if (facts.createRunning)
+        why = "a pool creation is running; wait for it to finish before purging";
     else if (!facts.registryAnswered)
         why = "the pool registry did not answer";
     else if (!facts.accountsAnswered)
@@ -142,6 +146,17 @@ inline PoolPauseLatch PoolPauseLatchFromRead(bool columnMissing, bool readAnswer
 inline bool PoolPurgeBlocksStart(PoolPauseLatch latch)
 {
     return latch != PoolPauseLatch::Clear;
+}
+
+// A reply that lists one line per target is capped: a broken read on a big pool would otherwise send hundreds of chat
+// lines to the GM. The first `limit` lines stay, then one line counts the rest.
+inline std::vector<std::string> CappedPoolPurgeLines(std::vector<std::string> const& lines, std::size_t limit = 20)
+{
+    if (lines.size() <= limit)
+        return lines;
+    std::vector<std::string> capped(lines.begin(), lines.begin() + limit);
+    capped.push_back("... and " + std::to_string(lines.size() - limit) + " more line(s)");
+    return capped;
 }
 
 } // namespace world

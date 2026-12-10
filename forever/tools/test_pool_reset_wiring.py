@@ -212,15 +212,36 @@ class PurgeWiring(unittest.TestCase):
 
     def test_the_policy_holds_the_decisions(self):
         for name in ("ParsePoolPurgeCommand", "DecidePoolPurge", "PoolPurgeFacts", "PoolPurgeVerdict",
-                     "PoolPauseLatchFromRead", "PoolPurgeBlocksStart"):
+                     "PoolPauseLatchFromRead", "PoolPurgeBlocksStart", "CappedPoolPurgeLines"):
             self.assertIn(name, PURGE_POLICY)
         # Each blocking class is in the pure policy and has a standalone case.
-        for fact in ("registryAnswered", "accountsAnswered", "charactersAnswered", "auctionsAnswered",
+        for fact in ("resetRunning", "createRunning",
+                     "registryAnswered", "accountsAnswered", "charactersAnswered", "auctionsAnswered",
                      "debtsAnswered", "guildsAnswered", "pauseWritable", "unprovenOwnership", "humanSession",
                      "claimed", "auctions", "guildDebts", "guildOutsider"):
             self.assertIn(fact, PURGE_POLICY)
             self.assertIn(fact, PURGE_TEST)
         self.assertIn("PoolPauseLatch::Unreadable", PURGE_TEST)
+
+    def test_a_running_creation_blocks_the_preview_and_the_confirm(self):
+        # Both words run BuildPurgePlan: a `.tb pool create` job still filling the pool refuses them, like prune does.
+        build = func(RESET, "bool BuildPurgePlan(")
+        self.assertIn("if (Creating())", build)
+        self.assertIn("facts.createRunning = true;", build)
+
+    def test_the_pause_latch_is_the_policys(self):
+        # The host maps the read through PoolPurgePolicy.h, so the tested latch rules are the running ones.
+        read = func(RESET, "world::PoolPauseLatch ReadPauseLatch(")
+        self.assertIn("PoolPauseLatchFromRead(", read)
+        paused = func(RESET, "bool PurgePaused(")
+        self.assertIn("PoolPurgeBlocksStart(", paused)
+        self.assertNotIn("PauseLatchState", RESET)
+
+    def test_the_chat_reply_is_capped(self):
+        # A broken read on a big pool would otherwise send one chat line per target.
+        purge = func(SCRIPTS, "bool HandlePoolPurge(")
+        self.assertIn("CappedPoolPurgeLines(report.lines)", purge)
+        self.assertNotIn("line : report.lines", purge)
 
     def test_the_purge_reuses_the_resets_facts_and_deletion(self):
         # The purge is the reset's phase machine in its own mode: the same target facts, the same DeleteOne, no rebuild.

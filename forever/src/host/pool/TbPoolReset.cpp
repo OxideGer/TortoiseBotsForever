@@ -248,26 +248,18 @@ bool ApplyGeneration(PoolResetSetting const& setting)
 // The persisted purge pause: one column of the state table's row. It is written before a purge's first deletion and read at
 // every start by the reset, the refill and the scheduler, so a pool retired on Monday is still retired after the restart. The
 // cached answer is refreshed only by this file's own writes: a manual SQL change is seen at the next server start.
-enum class PauseLatchState
-{
-    Missing,  // no pause column: no purge could have stored a pause here, so the pool is not paused
-    Clear,
-    Paused,
-    Failed,   // the database did not answer: callers fail closed
-};
-
 bool s_pauseKnown = false;
 bool s_pausePaused = false;
 
-PauseLatchState ReadPauseLatch()
+world::PoolPauseLatch ReadPauseLatch()
 {
     if (!TbCharStore::HasColumns(kStateTable, { "pool_name", "pool_paused" }))
-        return PauseLatchState::Missing;
+        return world::PoolPauseLatchFromRead(true, false, false);
     QueryResult result = TbCharStore::Query(Trinity::StringFormat(
         "SELECT COUNT(*) FROM `{}` WHERE `pool_name` = {} AND `pool_paused` = 1", kStateTable, SqlText(kPoolName)));
     if (!result)
-        return PauseLatchState::Failed;
-    return result->Fetch()[0].GetUInt64() ? PauseLatchState::Paused : PauseLatchState::Clear;
+        return world::PoolPauseLatchFromRead(false, false, false);
+    return world::PoolPauseLatchFromRead(false, true, result->Fetch()[0].GetUInt64() != 0);
 }
 
 bool WritePauseLatch(bool paused, std::string& why)
@@ -282,8 +274,8 @@ bool WritePauseLatch(bool paused, std::string& why)
         "INSERT INTO `{}` (`pool_name`, `applied_generation`, `completed_at`, `pool_paused`) VALUES ({}, '', NULL, {}) "
         "ON DUPLICATE KEY UPDATE `pool_paused` = {}",
         kStateTable, SqlText(kPoolName), paused ? 1 : 0, paused ? 1 : 0));
-    PauseLatchState const now = ReadPauseLatch();
-    if (now != (paused ? PauseLatchState::Paused : PauseLatchState::Clear))
+    world::PoolPauseLatch const now = ReadPauseLatch();
+    if (now != (paused ? world::PoolPauseLatch::Paused : world::PoolPauseLatch::Clear))
     {
         s_pauseKnown = false;
         why = "the pause row could not be written";
@@ -759,6 +751,17 @@ bool BuildPurgePlan(PurgePlan& plan, bool confirm, PurgeReport& report)
     {
         facts.resetRunning = true;
         report.lines.push_back("a pool reset is in progress or failed: nothing is purged until the pool is clean (restart the server)");
+        world::DecidePoolPurge(facts);
+        return false;
+    }
+
+    // A `.tb pool create` job still holds its claim rows and its remaining count. A purge would park it on the pause
+    // guards and `.tb pool start` would let it resume, refilling the pool the admin just retired; prune refuses the
+    // same state for the same reason.
+    if (Creating())
+    {
+        facts.createRunning = true;
+        report.lines.push_back("a pool creation is running: wait for it to finish before purging");
         world::DecidePoolPurge(facts);
         return false;
     }
@@ -1505,20 +1508,10 @@ bool PurgePaused()
 {
     if (!s_pauseKnown)
     {
-        switch (ReadPauseLatch())
-        {
-            case PauseLatchState::Paused:
-                s_pausePaused = true;
-                break;
-            case PauseLatchState::Failed:
-                TC_LOG_ERROR("tortoisebots", "TortoiseBots: the pool pause could not be read: the pool stays paused until `.tb pool start` or a restart");
-                s_pausePaused = true;   // fail closed: never start a retired pool on a read that did not answer
-                break;
-            case PauseLatchState::Missing:
-            case PauseLatchState::Clear:
-                s_pausePaused = false;
-                break;
-        }
+        world::PoolPauseLatch const latch = ReadPauseLatch();
+        if (latch == world::PoolPauseLatch::Unreadable)
+            TC_LOG_ERROR("tortoisebots", "TortoiseBots: the pool pause could not be read: the pool stays paused until `.tb pool start` or a restart");
+        s_pausePaused = world::PoolPurgeBlocksStart(latch);   // a missing column or a clear row starts; an unreadable one fails closed
         s_pauseKnown = true;
     }
     return s_pausePaused;

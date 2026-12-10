@@ -50,6 +50,10 @@ char const* const kStampTwo = "FEDCBA9876543210";
 
 void Reset()
 {
+    // A completed reset starts its rebuild as a creation job that fills the pool on world ticks; the next case starts
+    // from a clean module, so finish that job against the database it was started on before replacing it.
+    for (int i = 0; i < 400 && pool::Creating(); ++i)
+        pool::CreateUpdate(1000000);
     CharacterDatabase = FakePoolDatabase();
     fakeAccounts.clear();
     fakeNextAccountId = 1;
@@ -660,6 +664,34 @@ void TestPurgeRefusesWhileAResetIsRunning()
     CHECK(fakeDeletes.size() == deletesBefore);
 }
 
+// A `.tb pool create` job would resume after `.tb pool start` and refill the pool the purge retired, so both words
+// refuse while it runs (prune refuses the same state).
+void TestPurgeRefusesWhileACreationRuns()
+{
+    Reset();
+    SeedTwoPoolCharacters();
+    RefillNames(8);
+    pool::CreateStart const start = pool::StartCreate(2);
+    CHECK(start.started);
+    CHECK(pool::Creating());
+    std::size_t const deletesBefore = fakeDeletes.size();
+
+    pool::Reset::PurgeReport const preview = pool::Reset::PreviewPurge();
+    CHECK(preview.poolOn);
+    CHECK(!preview.clear);
+    bool named = false;
+    for (std::string const& line : preview.lines)
+        if (line.find("creation is running") != std::string::npos)
+            named = true;
+    CHECK(named);                                 // the reply says why, not just that the purge is refused
+    CHECK(fakeDeletes.empty());
+
+    pool::Reset::PurgeReport const confirm = pool::Reset::StartPurge();
+    CHECK(!confirm.clear && !confirm.started);
+    CHECK(!PauseStored());                        // a refused confirm stores no pause and deletes nothing
+    CHECK(fakeDeletes.size() == deletesBefore);
+}
+
 int main()
 {
     TestStartupRefillResumesAShortPool();
@@ -684,6 +716,7 @@ int main()
     TestPurgeRefusesWithoutThePauseColumn();
     TestPurgeConfirmDeletesThePoolAndStaysPaused();
     TestPurgeRefusesWhileAResetIsRunning();
+    TestPurgeRefusesWhileACreationRuns();
     TestAnEmptyPoolStillRecordsTheGeneration();
     TestAReconciledLineageClaimRecordsItsLineageRow();
     TestAnOldCharacterTableGetsTheClaimColumns();

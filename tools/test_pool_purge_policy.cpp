@@ -81,6 +81,7 @@ void TestEachBlocker()
     Case const cases[] = {
         { "pool off", [](PoolPurgeFacts& f) { f.poolEnabled = false; } },
         { "reset running", [](PoolPurgeFacts& f) { f.resetRunning = true; } },
+        { "creation running", [](PoolPurgeFacts& f) { f.createRunning = true; } },
         { "registry unanswered", [](PoolPurgeFacts& f) { f.registryAnswered = false; } },
         { "accounts unanswered", [](PoolPurgeFacts& f) { f.accountsAnswered = false; } },
         { "characters unanswered", [](PoolPurgeFacts& f) { f.charactersAnswered = false; } },
@@ -152,6 +153,32 @@ void TestPauseLatch()
     CHECK(!PoolPurgeBlocksStart(PoolPauseLatch::Clear));
 }
 
+void TestCappedLines()
+{
+    // A reply under the cap is unchanged, including one exactly at it.
+    std::vector<std::string> few;
+    for (int i = 0; i < 20; ++i)
+        few.push_back("line " + std::to_string(i));
+    std::vector<std::string> const same = CappedPoolPurgeLines(few);
+    CHECK(same.size() == 20);
+    CHECK(same.back() == "line 19");
+
+    // A broken read on a big pool is cut to the first 20 lines plus one count: a thousand failures cannot flood the chat.
+    std::vector<std::string> many;
+    for (int i = 0; i < 1000; ++i)
+        many.push_back("target " + std::to_string(i) + " could not be read");
+    std::vector<std::string> const capped = CappedPoolPurgeLines(many);
+    CHECK(capped.size() == 21);
+    CHECK(capped.front() == "target 0 could not be read");
+    CHECK(capped[19] == "target 19 could not be read");
+    CHECK(capped.back() == "... and 980 more line(s)");
+
+    // One past the cap is still one count, never a dropped line without a word about it.
+    std::vector<std::string> const just = CappedPoolPurgeLines(std::vector<std::string>(21, "x"));
+    CHECK(just.size() == 21);
+    CHECK(just.back() == "... and 1 more line(s)");
+}
+
 } // namespace
 
 int main()
@@ -161,6 +188,7 @@ int main()
     TestEachBlocker();
     TestOrderAndOneBlockStopsEverything();
     TestPauseLatch();
+    TestCappedLines();
     std::printf("OK: %d checks\n", checks);
     return 0;
 }

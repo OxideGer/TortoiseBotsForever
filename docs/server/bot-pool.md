@@ -213,6 +213,7 @@ The pool is paused before the first deletion and stays paused across restarts un
 Both the preview and the confirm block on anything that cannot be verified, or that belongs to somebody else, and then delete nothing:
 
 - a database read that did not answer (the registry, the accounts, the characters table, auctions, guild gold or guild membership);
+- a `.tb pool create` job that is still running: it would resume after `.tb pool start` and refill the pool, so let it finish first;
 - a pool character that is a guild bot (`tortoise_bots_claimed`): release the claim first;
 - an auction listing a pool character owns;
 - guild gold a pool character still holds or owes;
