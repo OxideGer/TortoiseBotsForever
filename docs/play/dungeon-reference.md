@@ -17,7 +17,8 @@ Companion bots follow you through a dungeon; they do not explore or clear it on 
 - Every route is a plan in the world database; the table below lists the plans the Forever install ships.
 - Creature entries are Forever world-database entries, not Turtle WoW entries.
 - Boss order is the order of the plan's boss steps. An optional or event boss the plan does not mark as a step is not listed.
-- The plan rows' own `comment` column records their state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The plan rows' own `comment` column records their export state: `shadowfang_keep` is marked `live-checked`, `ragefire_chasm` and `wailing_caverns` are `mapped (not live-checked)`, and the rest are `draft`. Treat a draft plan as likely to get stuck.
+- The run status column also carries the proof state. `Proven` means a full self-driven run finished every step and killed every listed boss the run does not waive (a waived boss is named in the row), at the level and date shown; such a plan can still carry a `draft` comment until it is exported again.
 - At load the module refuses a plan this world cannot run — a map, creature, object or item the world database does not have, or a unit row standing away from its creature's spawn — with one server-log line (`ai_dungeon_plan: plan '<name>' refused: ...`). The rest of the plans load normally.
 
 For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon & Raid Tactics Guide](dungeons-and-raids.md).
@@ -46,7 +47,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | The Stockade | 34 | `stormwind_stockade` | Targorr the Dread (1696), Dextren Ward (1663), Kam Deepfury (1666), Hamhock (1717), Bazil Thredd (1716) | Draft (not mapped, not live-checked) |
 | Stratholme (live side) | 329 | `stratholme_live` | Archivist Galford (10811), Balnazzar (10813), Cannon Master Willey (10997) | Draft (not mapped, not live-checked) |
 | Shadowfang Keep | 33 | `shadowfang_keep` | Rethilgore (3914), Razorclaw the Butcher (3886), Baron Silverlaine (3887), Commander Springvale (4278), Odo the Blindwatcher (4279), Fenrus the Devourer (4274), Wolf Master Nandos (3927), Archmage Arugal (4275) | Live-checked |
-| Uldaman | 70 | `uldaman` | Baelog (6906), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold) | Draft (not live-checked) |
+| Uldaman | 70 | `uldaman` | Baelog (6906), Revelosh (6910), Ironaya (7228), Obsidian Sentinel (7023), Ancient Stone Keeper (7206), Galgann Firehammer (7291), Grimlok (4854), Archaedas (2748, event hold) | Proven: full run, level 44, 2026-12-10 |
 | Sunken Temple | 109 | `sunken_temple` | Jammal'an the Prophet (5710), Weaver (5720), Dreamscythe (5721), Morphaz (5719), Shade of Eranikus (5709); Atal'alarion (8580) is a statue event hold | Draft (not live-checked) |
 | Dire Maul (West) | 429 | `dire_maul_west` | Tendris Warpwood (11489), Illyanna Ravenoak (11488), Magister Kalendris (11487), Immol'thar (11496), Prince Tortheldrin (11486) | Draft (not live-checked) |
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |
