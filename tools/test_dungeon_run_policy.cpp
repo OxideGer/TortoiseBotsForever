@@ -34731,8 +34731,9 @@ static void TestWaitClearUnreadOnlyGoesOnAtItsTimeout()
         w.walksPath = true;
         return w;
     };
-    // (a) The unread walker is the only guard and nothing is near: 299 s in the wait still holds; at 300 s the step
-    // goes on (BEFORE: a pause, and every resume one more 300 s lap).
+    // (a) The unread walker is the only guard from the start and nothing is near: 299 s in the wait still holds; at
+    // 300 s the step goes on (the steady-unread clock ran the whole wait; BEFORE: a pause, and every resume one more
+    // 300 s lap).
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
@@ -34744,6 +34745,47 @@ static void TestWaitClearUnreadOnlyGoesOnAtItsTimeout()
         CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
         CHECK(Has(r.note, "waiting for the spot to clear"));
         Tick(r, f, 1000);
+        CHECK(r.step == 2 && r.state == State::Running);
+        CHECK(r.note == "waited 300 s; 12223 spawn 20054652 (walks its waypoint path, not read): not read for the wait "
+                         "(out of every loaded grid), the step goes on");
+    }
+    // (a2) The walker is read alive to 299 s and unread only on the timeout tick: at 300 s the wait keeps waiting (one
+    // unread tick is a read that failed, not a walker off the map), and it pauses when the walker is read again at 301 s.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {ReadWalker(12223, 20054652)};
+        Tick(r, f);                                  // the wait's clock starts
+        Tick(r, f, 299 * 1000);                      // read alive the whole time
+        CHECK(r.step == 1 && r.state == State::Running);
+        f.waitClearSpawns = {Unread()};
+        Tick(r, f, 1000);                            // 300 s: unread only since this tick
+        CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::Wait);
+        CHECK(Has(r.note, "the step goes on after 30 s of steady unread"));
+        f.waitClearSpawns = {ReadWalker(12223, 20054652)};
+        Tick(r, f, 1000);                            // 301 s: read again, the timeout pauses
+        CHECK(r.step == 1 && r.state == State::Paused);
+        CHECK(r.note == "waited 300 s; 12223 spawn 20054652 (walks its waypoint path) still alive: kill it, then .bot run "
+                         "resume, or .bot run skip");
+    }
+    // (a3) Unread only from 290 s: the 30 s of steady unread are complete at 320 s, 20 s past the timeout, and the step
+    // goes on there with today's note.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitClearSpawns = {ReadWalker(12223, 20054652)};
+        Tick(r, f);                                  // the wait's clock starts
+        Tick(r, f, 290 * 1000);                      // read to 290 s
+        f.waitClearSpawns = {Unread()};
+        Tick(r, f, 10 * 1000);                       // 300 s: 10 s unread, the timeout keeps waiting
+        CHECK(r.step == 1 && r.state == State::Running);
+        Tick(r, f, 19 * 1000);                       // 319 s: 29 s unread, still short
+        CHECK(r.step == 1 && r.state == State::Running);
+        Tick(r, f, 1000);                            // 320 s: 30 s unread, the step goes on
         CHECK(r.step == 2 && r.state == State::Running);
         CHECK(r.note == "waited 300 s; 12223 spawn 20054652 (walks its waypoint path, not read): not read for the wait "
                          "(out of every loaded grid), the step goes on");

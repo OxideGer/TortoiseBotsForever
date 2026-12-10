@@ -827,6 +827,9 @@ constexpr float kPackResidueZYd = 10.0f;          // the band's height around th
 // (a flier, a ramp), but the wait pauses the run, so it takes the tighter "another floor" line (Shadowfang Keep's wait
 // at z 128.6 guards its room, not the 3859 patrol's spawn 9.7 yd above it in the next room).
 constexpr float kWaitGuardZYd = 8.0f;
+// A wait_clear goes on at its timeout with a guard the map cannot read only after this much steady-unread time: one
+// unread tick on the timeout is a read that failed, not a walker off the map for good.
+constexpr std::uint32_t kWaitUnreadSteadyMs = 30000;
 constexpr float kSpawnOwnTolYd = 1.0f;            // a DB spawn this close to the radius still belongs to the step
 constexpr float kSpawnPatrolSeeYd = 60.0f;        // ... and a spawn-owned patroller is listed this far out (any movement type)
 // A stand-pull pull row lists its waypoint patrollers this far outside its radius (kPatrolSeeYd otherwise): a
@@ -3336,6 +3339,10 @@ struct Run
     bool guardWaitSaved = false;
     std::uint32_t guardWaitMs = 0;
     std::uint64_t guardWaitAtMs = 0;
+    // The wait_clear ticks, run together, in which the only guards left were ones the map cannot read (nothing near
+    // the spot, no spawn-bound hostile read, every holding guard unread): the timeout's step-on needs
+    // kWaitUnreadSteadyMs of them.
+    std::uint32_t waitUnreadMs = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -5695,6 +5702,7 @@ inline void ResetStep(Run& r)
     r.guardWaitSaved = false;
     r.guardWaitMs = 0;
     r.guardWaitAtMs = 0;
+    r.waitUnreadMs = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -38385,6 +38393,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         {
             if (!f.seen)
             {
+                r.waitUnreadMs = 0; // a walk to the spot is no steady unread
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
             }
@@ -38450,16 +38459,32 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.guardWaitSaved = false;
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
+            // The guards a read leaves: with nothing near the spot and no spawn-bound hostile read, only an unread
+            // pack walker holds (WaitClearSpawnHolds). The timeout's own step-on needs kWaitUnreadSteadyMs of those
+            // ticks: one unread tick on the timeout is a read that failed, not a walker off the map for good, and a
+            // tick that reads any guard, or a chase of one, starts the run over.
+            bool unreadOnly = nearCount == 0;
+            for (const HostileSpot& h : f.clearUnits)
+                if (WaitClearSpotIsSpawnBound(*s, h))
+                    unreadOnly = false;
+            for (const PackSpawnFact& w : f.waitClearSpawns)
+                if (WaitClearSpawnHolds(r, w) && !w.unread)
+                    unreadOnly = false;
+            bool const chasing = r.guardChaseGuid || r.guardChaseBack;
+            if (unreadOnly && spawnLeft != 0 && !chasing)
+                r.waitUnreadMs += dt;
+            else
+                r.waitUnreadMs = 0;
             if (nearCount == 0 && spawnLeft == 0)
                 NextStep(r, "no hostile left near the spot" + WaitSpawnDropNotes(r, f.waitClearSpawns));
             else if (r.phaseMs >= s->timeoutS * 1000)
             {
                 if (spawnLeft)
                 {
-                    // maro-full3-2307 (step 304, three 300 s laps): a walker the map cannot read fled out of every loaded
-                    // grid, so the party can never finish it from the wait. When it is the only guard left (nothing near
-                    // the spot, no read guard alive) the step goes on at its timeout. Before the timeout it still holds
-                    // (the larva's 600 s), and any read guard alive or a hostile near the spot pauses as before.
+                    // A walker the map cannot read (out of every loaded grid) may be one the party can never finish
+                    // from the wait. When it is the only guard left (nothing near the spot, no read guard alive) the
+                    // step goes on at its timeout, but only after kWaitUnreadSteadyMs of it: one unread tick on the
+                    // timeout keeps waiting, and a read guard alive or a hostile near the spot pauses as before.
                     bool readGuard = nearCount != 0;
                     for (const HostileSpot& h : f.clearUnits)
                         if (WaitClearSpotIsSpawnBound(*s, h))
@@ -38467,9 +38492,18 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     for (const PackSpawnFact& w : f.waitClearSpawns)
                         if (WaitClearSpawnHolds(r, w) && !w.unread)
                             readGuard = true;
-                    if (!readGuard)
+                    if (!readGuard && r.waitUnreadMs >= kWaitUnreadSteadyMs)
                         NextStep(r, "waited " + std::to_string(s->timeoutS) + " s; " + WaitClearGuardList(r, *s, f) +
                             ": not read for the wait (out of every loaded grid), the step goes on");
+                    else if (!readGuard)
+                    {
+                        // Unread again only since the timeout, or for less than kWaitUnreadSteadyMs: keep waiting (no
+                        // pause) until the steady run is long enough or a guard is read, which pauses below.
+                        std::string const entries = WaitClearGuardList(r, *s, f);
+                        r.note = "waited " + std::to_string(s->timeoutS) + " s; " +
+                            (entries.empty() ? std::string("a hostile") : entries) + ": not read for the wait, the step goes on after " +
+                            std::to_string(kWaitUnreadSteadyMs / 1000) + " s of steady unread";
+                    }
                     else
                     {
                         // The spawn this row guards is still alive: never advance to the next stand on it (the old
