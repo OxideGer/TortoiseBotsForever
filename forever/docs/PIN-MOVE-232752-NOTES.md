@@ -142,5 +142,11 @@ profession-station templates and the Reagent Bot; no module change is involved.
 
 ## 5. Checks
 
-Per the brief this move is docs/static only: no core change, no build and no live boot. The module checks are the
-touched policy tests plus `tools/verify_all.sh`; the result is recorded in the work log and the task report.
+Per the brief this move is docs/static only: no core change, no build and no live boot. The touched policy tests pass:
+`test_cmd_p2_wiring`, `test_ready_check_wiring`, `test_summon_party_wiring`, `test_classic_aq_encounter_ids` and
+`test_wl4_wiring` ran together with 90 tests OK (5 skipped) in 68.9 s. The full gate's `forever/tools` suite is
+353/353 (0 known-failing, 0 failed). The standalone stage failed only the pre-existing wall-clock assertion in
+`tools/test_decision_capture_codec.cpp:521` (`minCapUs < minHashUs`) under the shared box's load; that test is
+unrelated to this pin and documents `TB_RELAX_TIMING=1` for a busy box. The busy-box run
+(`TB_RELAX_TIMING=1`, same gate) passed all 507 standalone policy checks and the whole gate
+(“ALL TORTOISEBOTS CHECKS PASSED CLEANLY”).
