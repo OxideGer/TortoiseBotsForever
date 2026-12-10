@@ -38,7 +38,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Lower Blackrock Spire | 229 | `lower_blackrock_spire` | Highlord Omokk (9196), Shadow Hunter Vosh'gajin (9236), War Master Voone (9237), Mother Smolderweb (10596), Quartermaster Zigris (9736), Halycon (10220), Overlord Wyrmthalak (9568) | Draft (not mapped, not live-checked) |
 | Maraudon (orange side) | 349 | `maraudon_orange` | Noxxion (13282), Razorlash (12258), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
 | Maraudon (purple side) | 349 | `maraudon_purple` | Lord Vyletongue (12236), Celebras the Cursed (12225), Landslide (12203), Tinkerer Gizlock (13601), Rotgrip (13596), Princess Theradras (12201) | Draft (not mapped, not live-checked) |
-| Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Draft (not mapped, not live-checked) |
+| Razorfen Downs | 129 | `razorfen_downs` | Mordresh Fire Eye (7357), Glutton (8567), Amnennar the Coldbringer (7358) | Proven: full run, level 40, 2026-12-09 |
 | Razorfen Kraul | 47 | `razorfen_kraul` | Roogug (6168), Aggem Thorncurse (4424), Death Speaker Jargba (4428), Overlord Ramtusk (4420), Agathelos the Raging (4422), Charlga Razorflank (4421) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Armory) | 189 | `scarlet_armory` | Herod (3975) | Draft (not mapped, not live-checked) |
 | Scarlet Monastery (Graveyard) | 189 | `scarlet_graveyard` | Interrogator Vishas (3983), Bloodmage Thalnos (4543) | Draft (not mapped, not live-checked) |
@@ -52,7 +52,7 @@ For general pulling, crowd control, and wipe recovery tactics, see the [Dungeon 
 | Dire Maul (West) | 429 | `dire_maul_west` | Tendris Warpwood (11489), Illyanna Ravenoak (11488), Magister Kalendris (11487), Immol'thar (11496), Prince Tortheldrin (11486) | Draft (not live-checked) |
 | Stratholme (undead side) | 329 | `stratholme_undead` | Magistrate Barthilas (10435), Nerub'enkan (10437), Maleki the Pallid (10438), Baroness Anastari (10436), Baron Rivendare (10440) | Draft (not live-checked) |
 | Scarlet Monastery (Cathedral) | 189 | `scarlet_cathedral` | High Inquisitor Fairbanks (4542) cannot be attacked in this world (his spawn flags hold him) and is waived; Mograine and Whitemane are the plan's event hold; the nave's packs that leg 0's route passes are pulled on the way in, one pack at a time | Draft (not live-checked) |
-| Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Draft (not live-checked) |
+| Zul'Farrak | 209 | `zulfarrak` | Antu'sul (8127), Theka the Martyr (7272), Hydromancer Velratha (7795), Gahz'rilla (7273), Witch Doctor Zum'rah (7271), Sandfury Executioner (7274), Shadowpriest Sezz'ziz (7275), Chief Ukorz Sandscalp (7267) | Proven: full run, level 48, 2026-12-10 (Gahz'rilla waived) |
 
 A plan also carries its own walk points, pull groups, doors, loot, object use and waits. The [dungeon run leader](dungeon-run-leader.md) explains which steps the run can perform.
 
