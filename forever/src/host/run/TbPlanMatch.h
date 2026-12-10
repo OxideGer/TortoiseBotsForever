@@ -338,6 +338,23 @@ inline std::vector<StepPackSpawn> MatchedSpawnsOfStep(PlanCheck const& check, st
     return out;
 }
 
+// `.tb run prekill <leader> <plan> before <N>` (test setup): the unit rows of every pull and boss step before a
+// placed start at plan index N (the index `.tb run start ... from step N` takes; a stand pull is a Pull row).
+// Rows of steps at or after N are never collected: a prekill must not touch a pack the run will still meet.
+inline std::vector<StepUnit> PrekillUnitRows(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    std::size_t beforeStep)
+{
+    std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
+    for (std::size_t i = 0; i < plan.steps.size() && i < beforeStep; ++i)
+        if (plan.steps[i].kind == ai::PlanStepKind::Pull || plan.steps[i].kind == ai::PlanStepKind::Boss)
+            keys.insert({ plan.steps[i].leg, plan.steps[i].seq });
+    std::vector<StepUnit> out;
+    for (StepUnit const& unit : units)
+        if (keys.count({ unit.leg, unit.seq }))
+            out.push_back(unit);
+    return out;
+}
+
 // ---- the cache ----
 struct PlanCheckKey
 {

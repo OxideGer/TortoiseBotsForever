@@ -19,12 +19,19 @@
 #include "runtime/DecisionCapture.h"
 
 #include "GameTime.h"
+#include "Creature.h"
+#include "CreatureGroups.h"
 #include "Group.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <memory>
+#include <set>
+#include <unordered_set>
 #include <vector>
 
 namespace TortoiseBots
@@ -95,7 +102,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     Words const args = Split(tail);
     if (!RequireBuilt(handler, args, "run"))
         return false;
-    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
+    static char const* const usage = ".tb run start <leader> <plan> [from step <N> | from leg <leg>] [until boss|step <N>|leg <leg>] [lead=player] | prekill <leader> <plan> before <N> | stop <leader> [reason] | pause <leader> | resume <leader> | skip <leader> | status <leader|all> | events <leader> [since=<seq>] | decisions <leader|run> [since=<seq>] [limit=<n>] | list [<leader>] | mode <leader> | here [<leader>]";
     if (args.w.empty())
         return Fail(handler, args, "run", "missing-argument", usage);
     std::string const verb = Lower(args.w[0]);
@@ -106,7 +113,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         return Fail(handler, args, "run", "bad-argument", "lead= takes player or bot (once): .tb run start <tank> <plan> lead=player");
 
     // ---- syntax first: nothing is read or changed before the words are known to be well formed ----
-    if (verb != "start" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
+    if (verb != "start" && verb != "prekill" && verb != "stop" && verb != "pause" && verb != "resume" && verb != "skip" && verb != "status" &&
         verb != "events" && verb != "decisions" && verb != "list" && verb != "mode" && verb != "here")
         return Fail(handler, args, "run", "unknown-verb", args.w[0]);
     // `.tb run list [<leader>]`: the loaded plans, and with a leader the legs of its run's plan. No run (and no leader) is needed.
@@ -147,6 +154,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     int limit = DecisionCapture::kDefaultRows;
     bool haveLimit = false;
     std::string reason;
+    uint32 prekillBefore = 0;   // `.tb run prekill ... before <N>`
     DungeonRun::StartFrom startFrom = DungeonRun::StartFrom::Beginning;
     std::string startFromValue;
     DungeonRun::UntilArgs untilArgs;
@@ -227,6 +235,19 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             else
                 return Fail(handler, args, "run", "unexpected-argument", args.w[i]);
         }
+    }
+    else if (verb == "prekill")
+    {
+        if (args.w.size() < 4)
+            return Fail(handler, args, "run", "missing-argument", ".tb run prekill <leader> <plan> before <N>");
+        if (Lower(args.w[3]) != "before")
+            return Fail(handler, args, "run", "unexpected-argument", args.w[3]);
+        if (args.w.size() < 5)
+            return Fail(handler, args, "run", "missing-argument", ".tb run prekill <leader> <plan> before <N>");
+        if (args.w.size() > 5)
+            return Fail(handler, args, "run", "unexpected-argument", args.w[5]);
+        if (!ParseSeq(args.w[4], prekillBefore))
+            return Fail(handler, args, "run", "bad-argument", "before takes the step number a start from step takes (0 to the plan's last step)");
     }
     else if (args.w.size() > 2)
         return Fail(handler, args, "run", "unexpected-argument", args.w[2]);
@@ -341,6 +362,117 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         Rec end("run");
         end.S("verb", "here").B("plan", best != nullptr);
         reply.End(end);
+        return true;
+    }
+
+    // ---- prekill (test setup): kill the packs and bosses of the steps before a placed start ----
+    if (verb == "prekill")
+    {
+        Player* leader = FindOnline(leaderName);
+        // The same checks a start makes of the leader, its access and the plan (TbRun.cpp PreflightStart), with the
+        // `from step N` words the placed start uses: the run that follows starts at that step.
+        StartPreflight const check = PreflightStart(handler, leader, leaderName, args.w[2], DungeonRun::StartFrom::Step,
+            std::to_string(prekillBefore), DungeonRun::UntilArgs());
+        if (!check.code.empty())
+            return Fail(handler, args, "run", check.code, check.detail);
+        ai::DungeonPlan const* const plan = check.plan;
+        if (!plan || prekillBefore >= plan->steps.size())
+            return Fail(handler, args, "run", "no-step", args.w[4] + " is not a step of " + args.w[2] + " (.tb plan " + args.w[2] + " info)");
+        // A run of this leader is going: its own tick reads the instance and the packs, and a kill under it is a change
+        // the run did not make.
+        if (RunRec* running = RunByName(leaderName); running && !Ended(*running))
+            return Fail(handler, args, "run", "already-running", leaderName + " already has a run (.tb run status " + leaderName + ")");
+        if (!LastStepUnitLoad().read)
+            return Fail(handler, args, "run", "no-units", "ai_dungeon_step_unit was not read at boot (or is missing in the world database): the packs of the plan are not known");
+        std::vector<StepUnit> const units = UnitsOfPlan(plan->name);
+        if (units.empty())
+            return Fail(handler, args, "run", "no-units", "the plan has no ai_dungeon_step_unit rows (a plan exported without --forever, or the rows were not read)");
+        if (leader->GetMapId() != plan->map)
+            return Fail(handler, args, "run", "wrong-map", leaderName + " is not on map " + std::to_string(plan->map) + " (the plan's map)");
+        Map* const map = leader->GetMap();
+        if (!map)
+            return Fail(handler, args, "run", "wrong-map", leaderName + " is not in the world");
+        std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, map, false);
+        auto const unitOf = [&held](StepUnit const& row) -> UnitCheck const*
+        {
+            for (UnitCheck const& u : held->units)
+                if (u.leg == row.leg && u.seq == row.seq && u.idx == row.idx)
+                    return &u;
+            return nullptr;
+        };
+        // The rows the command collects: pull (a stand pull included) and boss rows before the start step. A row
+        // whose spawn the check could not bind exactly is never guessed at: it counts as not loaded.
+        std::vector<StepUnit> const selected = PrekillUnitRows(*plan, units, prekillBefore);
+        std::vector<std::pair<uint32, uint32>> targets;   // spawn id, entry
+        std::unordered_set<uint32> seen;
+        uint32 notLoaded = 0;
+        for (StepUnit const& row : selected)
+        {
+            UnitCheck const* const unit = unitOf(row);
+            if (!unit || unit->result != UnitResult::Matched || !unit->spawnId)
+            {
+                ++notLoaded;
+                continue;
+            }
+            if (seen.insert(unit->spawnId).second)
+                targets.push_back({ unit->spawnId, unit->entry });
+        }
+        // A pack is a formation: a creature of a collected entry whose formation leader was killed by this command goes
+        // with it, whatever its own row said (one creature, one spawn, one row: the exporter can share a spawn between
+        // rows, but a member that follows its leader in the group data has a row of its own only sometimes).
+        std::set<uint32> const entries = [&selected]
+        {
+            std::set<uint32> out;
+            for (StepUnit const& row : selected)
+                out.insert(row.entry);
+            return out;
+        }();
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            for (uint32 const entry : entries)
+                for (SpawnRef const& spawn : SpawnsOfEntryOnMap(map, entry))
+                {
+                    if (!spawn.spawnId || seen.count(spawn.spawnId))
+                        continue;
+                    Creature* const creature = map->GetCreatureBySpawnId(spawn.spawnId);
+                    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
+                    if (!group || !seen.count(uint32(group->GetLeaderSpawnId())))
+                        continue;
+                    seen.insert(spawn.spawnId);
+                    targets.push_back({ spawn.spawnId, entry });
+                    grew = true;
+                }
+        }
+        uint32 killed = 0, alreadyDead = 0;
+        for (auto const& target : targets)
+        {
+            uint32 const spawnId = target.first;
+            Creature* const creature = map->GetCreatureBySpawnId(spawnId);
+            if (creature)
+            {
+                if (!creature->IsAlive())
+                {
+                    ++alreadyDead;
+                    continue;
+                }
+                // As `.die`: the victim is its own killer, so no tapper is paid (no loot, XP, reputation or honor) and
+                // the death scripts still run. Durability is the core's player-only concern.
+                Unit::Kill(creature, creature, false);
+                if (creature->IsAlive())
+                    ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): it is not loaded for the run either
+                else
+                    ++killed;
+                continue;
+            }
+            if (map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
+                ++alreadyDead;   // dead, its body gone: the respawn is pending
+            else
+                ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
+        }
+        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (not loaded %u, already dead %u)",
+            plan->name.c_str(), prekillBefore, killed, killed + alreadyDead + notLoaded, notLoaded, alreadyDead);
         return true;
     }
 
