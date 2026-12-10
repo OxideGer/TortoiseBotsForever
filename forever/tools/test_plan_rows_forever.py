@@ -4840,7 +4840,7 @@ def test_zulfarrak_stairs_base_wait_guards_only_pulled_spawns():
     if legs != {'14'}:
         problems.append(f'the migration writes legs {sorted(legs)}, not leg 14 only')
     rows, units = zf_final_plan()
-    pre_guard_rows, pre_guard_units = zf_final_plan(skip=ZF_GUARD_FIX)
+    pre_guard_rows, pre_guard_units = zf_final_plan(skip=(ZF_GUARD_FIX, 'foot_crew_guard'))
     again_rows, again_units = zf_apply_fix(pre_guard_rows, pre_guard_units, text)
     if again_rows != pre_guard_rows or again_units != pre_guard_units:
         problems.append('the migration is not idempotent: applied a second time it changes the plan')
@@ -4887,8 +4887,11 @@ def test_zulfarrak_stairs_wait_guards_owned_1054():
     if legs != {'14'}:
         problems.append(f'the migration writes legs {sorted(legs)}, not leg 14 only')
     rows, units = zf_final_plan()
-    again_rows, again_units = zf_apply_fix(rows, units, text)
-    if again_rows != rows or again_units != units:
+    # the migration writes leg 14 row by row: its own idempotency is read on the plan without the later foot crew-guard row,
+    # which it would rewrite to the move it replaces (the foot-guard test holds that row)
+    guardless_rows, guardless_units = zf_final_plan(skip='foot_crew_guard')
+    again_rows, again_units = zf_apply_fix(guardless_rows, guardless_units, text)
+    if again_rows != guardless_rows or again_units != guardless_units:
         problems.append('the migration is not idempotent: applied a second time it changes the plan')
     was_rows, _was_units = zf_final_plan(skip=ZF_GUARD_FIX)
     for seq in (0, 1, 2):
@@ -4921,6 +4924,80 @@ def test_zulfarrak_stairs_wait_guards_owned_1054():
     problems += [f'clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
     errs, _warns = PC.clearance(late_rows, cut, 209, scope=PC.scope_rows(14))
     problems += [f'late-start clearance: {e}' for e in errs if re.match(r'leg 14 seq [345] ', e)]
+    return problems
+
+
+# zf-stairs2-0040: no row guarded Bly's crew between data 1 at 7 (wave 3 up) and 8 (the event done); the party rested at the
+# ramp head while the crew fought the last phase at the stairs' foot, and Weegli died there (the End Door stays shut with him).
+ZF_FOOT_GUARD = (14, 0)
+ZF_FOOT_GUARD_SQL = os.path.join(ROOT, 'sql', 'world', '2026_12_10_24_tortoisebots_plan_zulfarrak_foot_crew_guard.sql')
+ZF_FOOT_GUARD_SPOT = (1877.5, 1199.6, 8.9)      # leg 15 seq 1's point, at the stairs' foot
+ZF_FOOT_GUARD_ENTRIES = '7787,7788,7789,8876,8877'
+
+
+def test_zulfarrak_foot_crew_guard():
+    """zf-stairs2-0040: between data 1 at 7 (wave 3 up) and 8 (the event done) no row guarded Bly's crew, so the party rested at
+    the ramp head while the crew fought the last phase at the stairs' foot and Weegli died. Leg 14 seq 0 is now the crew-guard
+    hold at the foot, done when data 1 reads 8 or more, and it stands before Weegli's gossip row; every other step and unit row
+    of the plan is untouched, and the migration is idempotent."""
+    if not os.path.exists(ZF_FOOT_GUARD_SQL):
+        return [f'{os.path.basename(ZF_FOOT_GUARD_SQL)} is missing']
+    problems = []
+    text = open(ZF_FOOT_GUARD_SQL, encoding='utf-8').read()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`", text):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step':
+            problems.append(f'the foot crew-guard migration does more than UPDATE ai_dungeon_step: {m.group(1)} {m.group(2)}')
+    touched = set((int(a), int(b)) for a, b in re.findall(r"`leg` = (\d+) AND `seq` = (\d+)", text))
+    if touched != {ZF_FOOT_GUARD}:
+        problems.append(f'the foot crew-guard migration writes rows {sorted(touched)}, not {list(ZF_FOOT_GUARD)}')
+    rows, units = zf_final_plan()
+    was_rows, was_units = zf_final_plan(skip='foot_crew_guard')
+    row = rows.get(ZF_FOOT_GUARD)
+    if row is None:
+        return problems + [f'leg {ZF_FOOT_GUARD[0]} seq {ZF_FOOT_GUARD[1]} is missing from the final plan']
+    got = {
+        'kind': str(row['kind']), 'entry': float(row['entry']),
+        'x': float(row['x']), 'y': float(row['y']), 'z': float(row['z']),
+        'radius': float(row['radius']), 'item': float(row['item']), 'param': float(row['param']),
+        'flags': float(row['flags']), 'timeout_s': float(row['timeout_s']),
+        'entries': str(row['entries']), 'comment': str(row['comment']),
+    }
+    want = {
+        'kind': 'hold', 'entry': 1.0,
+        'x': ZF_FOOT_GUARD_SPOT[0], 'y': ZF_FOOT_GUARD_SPOT[1], 'z': ZF_FOOT_GUARD_SPOT[2],
+        'radius': 30.0, 'item': float(ZF_KEY_NPC), 'param': 8.0,
+        'flags': float(ZF_DONE_DATA | ZF_AT_LEAST | ZF_CREW_GUARD_FLAG), 'timeout_s': 600.0,
+        'entries': ZF_FOOT_GUARD_ENTRIES,
+        'comment': "crew-guard hold at the stairs' foot until data 1 reads 8: the crew and Weegli fight the last phase here "
+                   "(zf-stairs2-0040: the party rested at the ramp head and Weegli died)",
+    }
+    if got != want:
+        problems.append(f'leg 14 seq 0 is not the foot crew-guard hold: {got}')
+    if zf_xyz(row) != ZF_FOOT_GUARD_SPOT:
+        problems.append(f'leg 14 seq 0 stands at {zf_xyz(row)}, not on leg 15 seq 1\'s point {ZF_FOOT_GUARD_SPOT}')
+    if ({k: v for k, v in rows.items() if k != ZF_FOOT_GUARD} != {k: v for k, v in was_rows.items() if k != ZF_FOOT_GUARD}
+            or units != was_units):
+        problems.append('the migration changes a step or unit row besides leg 14 seq 0')
+    guarded = sorted(k for k, r in rows.items() if int(r['flags']) & ZF_CREW_GUARD_FLAG)
+    if guarded != [(12, 17), (13, 0), ZF_FOOT_GUARD]:
+        problems.append(f'the crew-guard rows are {guarded}, not the two ramp holds and the foot hold')
+    for key in guarded:
+        if int(rows[key]['item']) != ZF_KEY_NPC:
+            problems.append(f'leg {key[0]} seq {key[1]} names key NPC {rows[key]["item"]}, not Weegli {ZF_KEY_NPC}')
+    gossip = sorted(k for k, r in rows.items() if r['kind'] == 'gossip' and int(r['entry']) == ZF_KEY_NPC)
+    if gossip != [(15, 2)]:
+        problems.append(f'Weegli\'s gossip rows are {gossip}, not leg 15 seq 2')
+    elif max(guarded) >= gossip[0]:
+        problems.append(f'the crew-guard row {max(guarded)} does not stand before the gossip row {gossip[0]}')
+    m = re.search(r'(\d+) steps, (\d+) unit rows', text)
+    if not m:
+        problems.append('the header does not state the plan\'s step and unit-row counts')
+    elif (int(m.group(1)), int(m.group(2))) != (len(rows), len(units)):
+        problems.append(f'the header says {m.group(1)} steps and {m.group(2)} unit rows, the plan has {len(rows)} and {len(units)}')
+    if zf_apply_updates(rows, text) != rows:
+        problems.append('the migration is not idempotent: applied again it changes the plan')
+    if zf_apply_updates(was_rows, text) != rows:
+        problems.append('the migration does not write leg 14 seq 0 as the final plan holds it')
     return problems
 
 
@@ -5496,6 +5573,11 @@ def main():
     bad += bool(problems)
     problems = test_zulfarrak_stairs_wait_guards_owned_1054()
     print('zulfarrak stairs wait guards owned:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_zulfarrak_foot_crew_guard()
+    print('zulfarrak foot crew guard:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
