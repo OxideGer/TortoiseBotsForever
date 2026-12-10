@@ -564,6 +564,18 @@ static void TestProbeOnlyFloorAtZero()
     CHECK(g.groundZ > -0.1f && g.groundZ < 0.1f);
 }
 
+// A finished fall spline still reads Falling (the core's DisableSpline only sets Done), so Unit::IsFalling() stays true and every
+// walk is refused: it is retired once nothing of the watcher's own grounding is still to fly.
+static void TestSpentFallBlocksMove()
+{
+    CHECK(kb::SpentFallBlocksMove(true, true, false, false));   // a spent fall with nothing pending: retire it
+    CHECK(!kb::SpentFallBlocksMove(false, true, false, false)); // still flying
+    CHECK(!kb::SpentFallBlocksMove(true, false, false, false)); // not a falling spline
+    CHECK(!kb::SpentFallBlocksMove(true, true, true, false));   // the grounding fall is still to fly
+    CHECK(!kb::SpentFallBlocksMove(true, true, false, true));   // the snap is still to land
+    CHECK(!kb::SpentFallBlocksMove(false, false, true, true));  // nothing to retire, nothing pending
+}
+
 int main()
 {
     knockback_off_ledge_lands_once_with_apex();
@@ -598,6 +610,7 @@ int main()
     TestWaterOverAnUnmeshedBed();
     TestRethrowCarriesApex();
     TestProbeOnlyFloorAtZero();
+    TestSpentFallBlocksMove();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

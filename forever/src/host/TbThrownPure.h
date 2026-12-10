@@ -339,6 +339,13 @@ inline bool RethrowCarriesApex(bool sameInstance, bool teleporting, bool flyingN
     return sameInstance && !teleporting && flyingNow && !fallSpline;
 }
 
+// A finished spline that still reads Falling (the core's DisableSpline only sets Done) keeps Unit::IsFalling() true, and the
+// engine's CanMove refuses every walk: retire it once nothing of the watcher's own grounding is still to fly.
+inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool groundPending, bool snapPending)
+{
+    return splineDone && splineFalling && !groundPending && !snapPending;
+}
+
 // Is the bot where its own grounding fall can be? The fall is vertical, from `fromZ` to `floorZ`, at the x/y it was grounded at: a
 // bot anywhere else was moved by something else (a teleport above or below it, a summon, a new throw), and the grounding state is
 // dropped instead of being taken for the fall's landing.

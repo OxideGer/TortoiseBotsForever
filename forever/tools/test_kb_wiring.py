@@ -8,6 +8,7 @@ own fall code. Run:
   python3 forever/tools/test_kb_wiring.py --mutate   # must FAIL (exit non-zero)
 """
 import pathlib
+import re
 import sys
 import unittest
 
@@ -129,11 +130,12 @@ def check_ground(pure, thrown, brain, brain_h):
                    "record.groundFall = true;", "record.groundFall = false;"):
         if needle not in land:
             raise AssertionError("the land path misses " + needle)
-    floors_fn = thrown[thrown.index("kb::Floors ReadFloors(Player* bot)"):thrown.index("kb::GroundStep DecideNow(")]
+    floors_fn = thrown[thrown.index("bool SupportedUnder(Player* bot, float z)"):thrown.index("kb::GroundStep DecideNow(")]
     if "engine::NavFloorUnder(bot, floors.probeZ)" not in floors_fn:
         raise AssertionError("the floors are not the map height and the navmesh probe")
     for needle in ("floors.mapFloorNav = engine::NavPolyAround(bot, mapZ, kb::kFloorNavRangeYd,",
-                   "floors.supportNearFeet = kb::IsSupported(polyNear, polyDxy, polyZ, underZ > INVALID_HEIGHT, underZ, z);",
+                   "floors.supportNearFeet = SupportedUnder(bot, z);",
+                   "return kb::IsSupported(polyNear, polyDxy, polyZ, underZ > INVALID_HEIGHT, underZ, z);",
                    "bot->GetMapHeight(x, y, z, true, kb::kSupportDepthYd)", "kb::kSupportRangeYd,", "floors.liquidLevel = data.level;", "floors.liquidDamaging ="):
         if needle not in floors_fn:
             raise AssertionError("ReadFloors misses " + needle)
@@ -218,6 +220,60 @@ def check_ground(pure, thrown, brain, brain_h):
         raise AssertionError("NavFloorUnder takes a polygon beside the bot's own x/y")
     if "kFeetProbeDepth" not in probe or "ClosestCorrectPoint(" not in probe or "std::min(feet.getZ(), bot->GetPositionZ())" not in probe:
         raise AssertionError("NavFloorUnder is not the jump landing's feet probe")
+
+
+def check_spent_fall(pure, thrown):
+    """A finished fall spline still reads Falling and blocks every move: the watcher retires it with the core's forced stop."""
+    if "inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool groundPending, bool snapPending)" not in pure:
+        raise AssertionError("TbThrownPure.h misses the spent-fall decision")
+    if "return splineDone && splineFalling && !groundPending && !snapPending;" not in pure:
+        raise AssertionError("a spent fall is retired while the grounding fall or the snap is still pending")
+    update = thrown[thrown.index("void Update(Player* bot"):]
+    call = ("kb::SpentFallBlocksMove(bot->movespline->Finalized(), bot->movespline->isFalling(), record.groundPending, "
+            "record.snapPending)")
+    if call not in update:
+        raise AssertionError("the watcher does not retire a finished fall spline")
+    if "if (bot->movespline && bot->IsAlive() && !bot->IsBeingTeleported() &&" not in update:
+        raise AssertionError("the spent fall is retired on a dead or teleporting bot, or with no spline")
+    retired = update[update.index(call):]
+    if "bot->StopMoving(true);" in retired:
+        raise AssertionError("the spent fall stop replays an interrupted spline's position (UpdateSplinePosition)")
+    block = update[update.index("if (bot->movespline && bot->IsAlive() && !bot->IsBeingTeleported() &&"):]
+    block = block[:block.index("\n        }\n") + len("\n        }\n")]
+    code = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
+    code = re.sub(r"//[^\n]*", "", code)
+    evidence = "bool const landed = bot->movespline->timeRemaining() <= 0 || SupportedUnder(bot, bot->GetPositionZ()) || InWaterAt(bot);"
+    if evidence not in code:
+        raise AssertionError("the spent fall is retired without landing evidence (an interrupted fall mid-air)")
+    stop = "Movement::MoveSplineInit init(bot);\n            init.Stop(true);"
+    if stop not in code:
+        raise AssertionError("the spent fall spline is not retired with the core's forced stop (executable lines)")
+    if "if (landed)" not in code:
+        raise AssertionError("the forced stop is not inside the positive landing branch")
+    guard_at = code.index("if (landed)")
+    open_at = code.index("{", guard_at)
+    depth = 0
+    close_at = -1
+    for index in range(open_at, len(code)):
+        if code[index] == "{":
+            depth += 1
+        elif code[index] == "}":
+            depth -= 1
+            if depth == 0:
+                close_at = index
+                break
+    if close_at < 0 or not open_at < code.index(stop) < close_at:
+        raise AssertionError("the forced stop is not inside the positive landing branch")
+    if "record.snapPending))\n" not in code:
+        raise AssertionError("the retirement condition is not exactly the spent-fall predicate")
+    if any(line.strip().startswith("return") for line in code.splitlines()):
+        raise AssertionError("the forced stop is unreachable behind an early return")
+    for line in code.splitlines():
+        if line.strip().startswith("#") or line.strip().startswith("if (false"):
+            raise AssertionError("the spent fall stop is behind a preprocessor or a false guard")
+    snap_at = update.index("record.groundPending && step.kind != Kind::Start && int32(sample.nowMs - record.groundLaunchMs) > kGroundStartWaitMs")
+    if update.index(call) < snap_at:
+        raise AssertionError("the spent fall is retired before the grounding fall and the snap are given their chance")
 
 
 def check_world_position(world):
@@ -420,6 +476,43 @@ def mutation_proofs():
             WORLD_POS.replace("if (!dtStatusSucceed(dtResult) || polyRef == INVALID_POLYREF)", "if (false)"))),
         ("ground: not a fall", lambda: check_ground(
             PURE, THROWN.replace("init.SetFall();", ""), BRAIN, BRAIN_H)),
+        ("spent fall not retired", lambda: check_spent_fall(
+            PURE, THROWN.replace("            init.Stop(true);\n", ""))),
+        ("spent fall commented out", lambda: check_spent_fall(
+            PURE, THROWN.replace("            init.Stop(true);\n", "            // init.Stop(true);\n"))),
+        ("spent fall block-commented", lambda: check_spent_fall(
+            PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);\n            init.Stop(true);",
+                                 "            /*\n            Movement::MoveSplineInit init(bot);\n"
+                                 "            init.Stop(true);\n            */"))),
+        ("spent fall disabled", lambda: check_spent_fall(
+            PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);",
+                                 "            #if 0\n            Movement::MoveSplineInit init(bot);"))),
+        ("spent fall behind a false guard", lambda: check_spent_fall(
+            PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);",
+                                 "            if (false)\n            Movement::MoveSplineInit init(bot);"))),
+        ("spent fall guard inverted", lambda: check_spent_fall(
+            PURE, THROWN.replace("if (landed)", "if (!landed)"))),
+        ("spent fall guard disabled", lambda: check_spent_fall(
+            PURE, THROWN.replace("if (landed)", "if (landed && false)"))),
+        ("spent fall stop outside the guard", lambda: check_spent_fall(
+            PURE, THROWN.replace("        if (landed)\n        {\n", "        if (landed)\n        {\n        }\n        {\n"))),
+        ("spent fall without landing evidence", lambda: check_spent_fall(
+            PURE, THROWN.replace(
+                "bot->movespline->timeRemaining() <= 0 || SupportedUnder(bot, bot->GetPositionZ()) || InWaterAt(bot)", "true"))),
+        ("spent fall outer guard disabled", lambda: check_spent_fall(
+            PURE, THROWN.replace("record.snapPending))", "record.snapPending) && false)"))),
+        ("spent fall unreachable stop", lambda: check_spent_fall(
+            PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);",
+                                 "            return;\n            Movement::MoveSplineInit init(bot);"))),
+        ("spent fall replays the old position", lambda: check_spent_fall(
+            PURE, THROWN.replace("Movement::MoveSplineInit init(bot);\n            init.Stop(true);", "bot->StopMoving(true);"))),
+        ("spent fall retired while pending", lambda: check_spent_fall(
+            PURE.replace("&& !groundPending && !snapPending", ""), THROWN)),
+        ("spent fall retired before the snap", lambda: check_spent_fall(
+            PURE, THROWN.replace(
+                "Step const step = Observe(record.flight, sample,",
+                "if (false && kb::SpentFallBlocksMove(bot->movespline->Finalized(), bot->movespline->isFalling(), "
+                "record.groundPending, record.snapPending)) {}\n    Step const step = Observe(record.flight, sample,"))),
         ("watch before master-away", lambda: check_wiring(moved, SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
         ("host stop in flight", lambda: check_wiring(
             MGR.replace("engine::InFlight(bot.brain.get())", "true"), SCRIPTS, PARTY_STATE, UNPORTED_COMPAT, RUN_TASKS)),
@@ -442,9 +535,10 @@ class KbWiring(unittest.TestCase):
 
     def test_ground(self):
         check_ground(PURE, THROWN, BRAIN, BRAIN_H)
+        check_spent_fall(PURE, THROWN)
         for name in ("TestDireMaulHangIsGrounded", "TestGuardsRefuseBeforeAnyTerrainRead", "TestHazardAtTheFloorRefuses",
                      "TestKnockbackThenFallLandsOnce", "TestFasterThanAFall", "TestWaterOverAnUnmeshedBed",
-                     "TestRethrowCarriesApex", "TestProbeOnlyFloorAtZero"):
+                     "TestRethrowCarriesApex", "TestProbeOnlyFloorAtZero", "TestSpentFallBlocksMove"):
             self.assertIn(name, PURE_TEST)
 
     def test_engine(self):

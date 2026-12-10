@@ -899,7 +899,8 @@ height (gravity 19.2911 yd/s², terminal 60.148 yd/s), so a same-instance telepo
 charged the knockback's fall; a re-throw that replaces the fall in the air keeps the interrupted height, so its landing is never
 charged from mid-air. A fall that ran between two bot turns is still charged once. Water between the feet and the floor is fallen into
 (to 1 yd under the surface) with no fall damage, also where the bed under it has no navmesh; magma or slime there refuses. If the queued fall never starts, the host re-reads the floor where the bot is and moves it with a near teleport
-(clients see it) only when it has not moved.
+(clients see it) only when it has not moved. A finished fall spline that still reads falling (the core only marks it Done) is retired with
+the core's own stop spline once it ran out, the bot has footing or it is swimming, so a grounded bot can move again.
 
 Both print one `TortoiseBots:` line. The state record's new keys (appended after the P11 keys):
 `thrown=<flights seen>` `falldmg=<health the last landing cost>` `runrate=<run speed rate, two decimals>`.
