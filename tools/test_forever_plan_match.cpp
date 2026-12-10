@@ -349,6 +349,22 @@ static void PrekillStopsAtTheStartStep()
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
 }
 
+// `.tb run prekill` refuses only while a run is active in the same instance: a prekill changes only its own instance, so a
+// run in another instance of the map is no conflict (two parties on one box), and a run whose leader is out of the world
+// cannot say where it is, so it blocks.
+static void PrekillBlocksOnlyARunInTheSameInstance()
+{
+    // another instance of the same map, and another map whose instance id matches: no block
+    CHECK(!PrekillBlockedByRun(false, true, 33, 2, 33, 1));
+    CHECK(!PrekillBlockedByRun(false, true, 33, 1, 36, 1));
+    // the same map and the same instance block
+    CHECK(PrekillBlockedByRun(false, true, 33, 1, 33, 1));
+    // a run whose leader is out of the world blocks: its map and instance cannot be read; an ended run never does
+    CHECK(PrekillBlockedByRun(false, false, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, false, 0, 0, 33, 1));
+    CHECK(!PrekillBlockedByRun(true, true, 33, 1, 33, 1));
+}
+
 static void MakePlans(ai::DungeonPlanTable& plans)
 {
     CHECK(plans.AddPlan("rfc", 389));
@@ -424,6 +440,7 @@ int main()
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();
+    PrekillBlocksOnlyARunInTheSameInstance();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";

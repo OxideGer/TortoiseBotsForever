@@ -3,8 +3,8 @@
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
 the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
-refused before anything is read, (3) it refuses while ANY dungeon run is active, before the map or the plan check
-is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
+refused before anything is read, (3) it refuses while a dungeon run is active in the same instance (same map and
+instance id; a run whose leader is out of the world blocks), before the map or the plan check is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
 alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step (the step the
 start's own preflight resolves to, so a scripted event's move-back is followed), minus every spawn a row at or after
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
@@ -52,15 +52,25 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn('Lower(args.w[3]) != "before"', cpp)
         self.assertIn('".tb run prekill <leader> <plan> before <N>"', cpp)
 
-    def test_any_active_run_is_refused_before_the_instance_is_touched(self):
+    def test_a_run_in_the_same_instance_refuses_before_the_instance_is_touched(self):
         body = prekill_body()
-        # The rule is the whole run table, not one leader: a test setup waits for every run to end.
+        # The rule is the whole run table, not one leader: only a run whose leader stands in this instance (same map and
+        # same instance id) blocks, so two parties on one box can each prekill their own instance.
         self.assertIn("for (RunRec const* rec : All())", body)
-        self.assertIn("if (!Ended(*rec))", body)
-        self.assertIn('"prekill: refused, a run is active"', body)
+        self.assertIn("PrekillBlockedByRun(Ended(*rec), otherInWorld,", body)
+        self.assertIn("other->GetMapId()", body)
+        self.assertIn("other->GetInstanceId()", body)
+        self.assertIn("leader->GetMapId(), leader->GetInstanceId()", body)
+        self.assertIn('"prekill: refused, a run is active in this instance"', body)
         self.assertIn('"already-running"', body)
         # The refusal stands before the map and the plan check are read: a running tick owns the packs.
-        self.assertLess(body.index('"prekill: refused, a run is active"'), body.index("CheckPlanOnMap("))
+        self.assertLess(body.index('"prekill: refused, a run is active in this instance"'), body.index("CheckPlanOnMap("))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline bool PrekillBlockedByRun(")
+        fn = match[start:match.index("\n}\n", start)]
+        # A run whose leader is out of the world cannot say where it is, so it blocks; an ended run never does.
+        self.assertIn("if (ended)", fn)
+        self.assertIn("return !leaderInWorld || (runMap == map && runInstance == instance);", fn)
 
     def test_the_cutoff_is_the_resolved_start_step(self):
         body = prekill_body()
@@ -223,12 +233,12 @@ class RunPrekillWiring(unittest.TestCase):
         commander = text("docs/play/commands/commander.md")
         self.assertIn(".tb run prekill <leader> <plan> before <N>", commander)
         self.assertIn("prekill: admin only", commander)
-        self.assertIn("prekill: refused, a run is active", commander)
+        self.assertIn("prekill: refused, a run is active in this instance", commander)
         self.assertIn("encounter later", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("prekill <leader> <plan> before <N>", run_leader)
         self.assertIn("prekill: admin only", run_leader)
-        self.assertIn("prekill: refused, a run is active", run_leader)
+        self.assertIn("prekill: refused, a run is active in this instance", run_leader)
         self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
 

@@ -510,6 +510,17 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
     return out;
 }
 
+// Whether an active run blocks a prekill in `map`/`instance`: a prekill changes only its own instance, so a run in another
+// instance of the map is no conflict (two parties on one box). A run whose leader is out of the world cannot say where it
+// is, so it blocks.
+inline bool PrekillBlockedByRun(bool ended, bool leaderInWorld, std::uint32_t runMap, std::uint32_t runInstance,
+    std::uint32_t map, std::uint32_t instance)
+{
+    if (ended)
+        return false;
+    return !leaderInWorld || (runMap == map && runInstance == instance);
+}
+
 // ---- the cache ----
 struct PlanCheckKey
 {
