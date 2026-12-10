@@ -2549,6 +2549,7 @@ struct Facts
     bool keyNpcAlive = false;
     std::uint64_t keyNpcGuid = 0;       // the living one's handle (a unit whose victim it is: UnitFact::victimKey)
     bool keyNpcCorpse = false;          // a dead one of the creature seen alive (Run::keyNpcGuid) was read: proof of his death
+    bool keyNpcInCombat = false;        // the living key NPC is in combat (Unit::IsInCombat): a rest waits while he fights (KeyNpcRestHolds)
     std::string keyNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
@@ -27007,6 +27008,15 @@ inline bool EscortRestHolds(const Run& r, const Facts& f)
     return r.escortNpcStandMs < kEscortNpcStillMs;
 }
 
+// A crew-guard event's key NPC fighting (Weegli at the stairs' foot, zf-stairs2-0040): no rest while he fights; the rest is owed
+// again once he is out of combat, and the plan's next rows take the party to him.
+inline bool KeyNpcRestHolds(const Run& r, const Facts& f)
+{
+    return CrewKeyEntry(r) != 0 && f.keyNpcRead && f.keyNpcAlive && f.keyNpcInCombat;
+}
+
+inline bool EventRestHolds(const Run& r, const Facts& f) { return EscortRestHolds(r, f) || KeyNpcRestHolds(r, f); }
+
 // A wipe regroup inside a hold whose encounter has reset: the encounter is not
 // done, so waiting on the spot would wait for an event nobody restarted
 // (events-5: the wipe at 01:38:23 was followed by a regroup and a walk back to
@@ -37966,8 +37976,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
-        // The escort walks on: the rest is cut short and owed again at his next stand.
-        bool const escortHolds = EscortRestHolds(r, f);
+        // The event's NPC walks on or its key NPC fights: the rest is cut short and owed again (his next stand, the fight's end).
+        bool const eventHolds = EventRestHolds(r, f);
         // The pull's healer mana gate rests only until its line, not to the full rest lines: the next pull needs that much.
         // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
         bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
@@ -37985,7 +37995,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             EnterPhase(r, Phase::Begin);
             r.note = "rest skipped: the party is in combat with units it cannot attack only";
         }
-        else if (escortHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
+        else if (eventHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             if (rested)
@@ -37996,7 +38006,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            bool const capShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
+            bool const capShort = fullRestRow && capHit && !eventHolds && !Rested(f, lines);
             r.fullRestCapShort = capShort;
             r.restForEating = false;
             r.restForPullMana = false;
@@ -38005,7 +38015,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (Rested(f, lines) || (capHit && !capShort))
                 r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
-            if (escortHolds)
+            if (eventHolds)
                 r.restDue = true;
             EnterPhase(r, Phase::Begin);
         }
@@ -38051,7 +38061,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.phase == Phase::Begin && !wipeReturnComing &&
         (s->kind == PlanStepKind::Move || s->kind == PlanStepKind::MoveDirect) && f.seen &&
         !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < kWalkFloorHealthPct &&
-        r.floorRestStep != r.step && !EscortRestHolds(r, f))
+        r.floorRestStep != r.step && !EventRestHolds(r, f))
     {
         r.floorRestStep = r.step;
         r.restDue = false;
@@ -38097,13 +38107,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.note = "rest skipped: the party is in combat with units it cannot attack only, the rest waits for the flags";
             return order;
         }
-        // The escort walks on: the rest waits for his next stand (restDue stays owed), and a plan rest row is not
-        // finished on the move.
-        if (EscortRestHolds(r, f))
+        // The event's NPC walks on or its key NPC fights: the rest waits for his next stand or for the fight to end (restDue
+        // stays owed), and a plan rest row is not finished on the move.
+        if (EventRestHolds(r, f))
         {
             if (forced)
             {
-                r.note = "resting: waiting for the escort to stand still";
+                r.note = EscortRestHolds(r, f)
+                    ? "resting: waiting for the escort to stand still"
+                    : "resting: waiting for " +
+                        (f.keyNpcName.empty() ? std::to_string(CrewKeyEntry(r)) : f.keyNpcName) + " to leave his fight";
                 return order;
             }
         }
