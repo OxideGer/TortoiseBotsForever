@@ -4624,8 +4624,8 @@ def test_blackfathom_sarevess_way_back():
     if not os.path.exists(BFD_WAY_BACK):
         return [f'{os.path.basename(BFD_WAY_BACK)} is missing: step 101 is a 276 yd move with no plan row in between']
     text = open(BFD_WAY_BACK, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps', skip=('ledge_way_back',))
-    without_rows, without_units = final_plan('blackfathom_deeps', skip=('sarevess_way_back', 'ledge_way_back'))
+    rows, units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves'))
+    without_rows, without_units = final_plan('blackfathom_deeps', skip=('sarevess_way_back', 'ledge_way_back', 'threshfin_moves'))
     # The plan without the migration ends leg 1 at the boss row: seq 10 and later is free.
     if any(k[0] == 1 and k[1] >= 10 for k in without_rows):
         problems.append('leg 1 already has a row at seq 10 or later without the migration')
@@ -4718,8 +4718,8 @@ def test_blackfathom_ledge_way_back():
     if not os.path.exists(BFD_LEDGE_FIX):
         return [f'{os.path.basename(BFD_LEDGE_FIX)} is missing: the party climbs the ledge above the pool at step 110']
     text = open(BFD_LEDGE_FIX, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps')
-    before_rows, before_units = final_plan('blackfathom_deeps', skip='ledge_way_back')
+    rows, units = final_plan('blackfathom_deeps', skip='threshfin_moves')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves'))
     # 1. The rows of leg 1 seq 10..17, and leg 1 is contiguous 0..17.
     leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
     if leg1 != list(range(18)):
@@ -4780,6 +4780,110 @@ def test_blackfathom_ledge_way_back():
         problems.append('the migration is not idempotent: a second run writes other rows')
     return problems
 
+
+# bfd-full4-0215: leg 4 seq 0 swam to the pool-floor spawn of Deep Pool Threshfin 4827 (guid 20027400); the party swam at the
+# surface (z -30.5), the fish stayed 6.4 yd below and hit the warrior now and then while no member could hit it back, and the
+# run stalled three times for ~180 s ("no engaged unit lost hp in 60 s", the fish at 88/95/97 %). Threshfins are optional trash
+# (no gate, no need), so leg 4 leaves the pool alone: seq 0 moves to the dry floor point of seq 5 and the three Threshfin pulls
+# (seq 1, 8, 15) become moves at the point of the row before them.
+BFD_THRESHFIN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_33_tortoisebots_plan_blackfathom_deeps_threshfin_moves.sql')
+BFD_THRESHFIN = 4827
+BFD_THRESHFIN_DRY = (-716.800, -90.933, -29.831)        # leg 4 seq 5, the dry floor north of pull group 1 (bfd-full2-1836)
+BFD_THRESHFIN_MIN_YD = 22.0                             # the nearest 4827 spawn (20026314) stands 22.7 yd away in 3D
+BFD_THRESHFIN_ROWS = [
+    (0, BFD_THRESHFIN_DRY, 0),
+    (1, BFD_THRESHFIN_DRY, 0),
+    (8, (-733.630, -64.980, -36.140), 0),
+    (15, (-721.460, -80.000, -37.700), BFD_SWIM_FLAG),
+]
+
+
+def test_blackfathom_threshfin_moves():
+    """bfd-full4-0215: leg 4 leaves the three pool-floor Deep Pool Threshfins alone.
+
+    The migration moves leg 4 seq 0 to the dry floor point of seq 5 and turns the pulls of seq 1, 8 and 15 into moves at the
+    point and flags of the row before each (seq 1 = the new seq 0, seq 8 = seq 7, seq 15 = seq 14), drops their unit rows,
+    changes nothing else, carries the counts of the plan it makes (381 steps, 145 pulls, 202 unit rows), keeps leg 4 contiguous
+    0..53, puts the new seq 0 at least 22 yd (3D) from every 4827 spawn, and writes the same rows on a second run."""
+    problems = []
+    if not os.path.exists(BFD_THRESHFIN_FIX):
+        return [f'{os.path.basename(BFD_THRESHFIN_FIX)} is missing: leg 4 swims to the pool floor and the Threshfin cannot be hit']
+    text = open(BFD_THRESHFIN_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip='threshfin_moves')
+    # 1. The four changed rows, leg 4 contiguous 0..53, and nothing else changed.
+    leg4 = sorted(k[1] for k in rows if k[0] == 4)
+    if leg4 != list(range(54)):
+        problems.append(f'leg 4 seqs are {leg4}, not 0..53')
+    for seq, xyz, flags in BFD_THRESHFIN_ROWS:
+        row = rows.get((4, seq))
+        if row is None:
+            problems.append(f'leg 4 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != xyz or int(row['flags']) != flags:
+            problems.append(f'leg 4 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {xyz} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 4 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    for seq, before in ((1, 0), (8, 7), (15, 14)):
+        got, want = rows.get((4, seq)), rows.get((4, before))
+        if got is None or want is None or zf_xyz(got) != zf_xyz(want) or int(got['flags']) != int(want['flags']):
+            problems.append(f'leg 4 seq {seq} is not at the row before it (seq {before})')
+    if rows.get((4, 0), {}).get('comment') != 'to: the dry floor north of pull group 1; the Threshfin pool is left alone (bfd-full4-0215)':
+        problems.append(f'leg 4 seq 0 carries {rows.get((4, 0), {}).get("comment")!r}')
+    for seq in (1, 8, 15):
+        if rows.get((4, seq), {}).get('comment') != 'Deep Pool Threshfin left alone (pool floor, out of reach from the surface; bfd-full4-0215)':
+            problems.append(f'leg 4 seq {seq} carries {rows.get((4, seq), {}).get("comment")!r}')
+    changed = {(4, seq) for seq, _xyz, _flags in BFD_THRESHFIN_ROWS}
+    keep = lambda k: k not in changed
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        other = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 4 seq 0, 1, 8 and 15 changed: {other[:5]}')
+    drop = {(4, seq) for seq in (1, 8, 15)}
+    keepu = lambda u: (int(u['leg']), int(u['seq'])) not in drop
+    if sorted(map(str, [u for u in units if keepu(u)])) != sorted(map(str, [u for u in before_units if keepu(u)])):
+        problems.append('the migration changed a unit row it does not drop')
+    # 2. No step and no unit row names 4827.
+    named = sorted(k for k, r in rows.items() if int(r['entry']) == BFD_THRESHFIN or
+                   BFD_THRESHFIN in [int(e) for e in str(r['entries']).replace(' ', '').split(',') if e])
+    if named:
+        problems.append(f'steps still name {BFD_THRESHFIN}: {named}')
+    orph = sorted((int(u['leg']), int(u['seq'])) for u in units if int(u['entry']) == BFD_THRESHFIN)
+    if orph:
+        problems.append(f'unit rows still name {BFD_THRESHFIN}: {orph}')
+    # 3. The new seq 0 is at least 22 yd (3D) from every 4827 spawn of the map.
+    spawns = os.path.join(ROOT, 'data', 'plans', 'spawns-map48.tsv')
+    if not os.path.exists(spawns):
+        problems.append(f'{os.path.basename(spawns)} is missing: the distance to the Threshfins is unchecked')
+    else:
+        near = []
+        for line in open(spawns, encoding='utf-8'):
+            field = line.rstrip('\n').split('\t')
+            if line.startswith('#') or len(field) < 5 or field[1] != str(BFD_THRESHFIN):
+                continue
+            near.append((math.dist(BFD_THRESHFIN_DRY, (float(field[2]), float(field[3]), float(field[4]))), field[0]))
+        if not near:
+            problems.append(f'{os.path.basename(spawns)} has no {BFD_THRESHFIN} spawn')
+        else:
+            close = [(yd, guid) for yd, guid in near if yd < BFD_THRESHFIN_MIN_YD]
+            if close:
+                problems.append(f'leg 4 seq 0 stands {min(close)} from a {BFD_THRESHFIN} spawn (want {BFD_THRESHFIN_MIN_YD:.0f}+)')
+    # 4. The header counts equal the plan the migration makes: 7 legs, 381 steps, 145 pulls, 202 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            sum(1 for r in rows.values() if 'way back' in str(r['comment'])))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (7, 381, 145, 202, 8):
+        problems.append(f'the plan is {want}, not (7, 381, 145, 202, 8)')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_THRESHFIN_FIX))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
 
 # TBF #1037: uldaman leg 7, the pull of group 4 (7290) beside Galgann's group.
 ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
@@ -5600,6 +5704,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_ledge_way_back()
     print('blackfathom ledge way back:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_threshfin_moves()
+    print('blackfathom threshfin moves:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
