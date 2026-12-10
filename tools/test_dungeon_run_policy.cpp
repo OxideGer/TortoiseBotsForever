@@ -13556,6 +13556,258 @@ static void TestWipeReturnWaitsForGhosts()
     CHECK(r2.ghostRescues.empty());
 }
 
+// Issue #1045 (live Razorfen Kraul run, steps 27-166): a member dies 186 yd from the lead bot beside a live pack,
+// releases and runs back to its corpse as a ghost, comes alive ON the corpse in that pack and dies again (a priest 8
+// times, a rogue 9) until the death-loop pause; the revive bring only takes a member that is alive and leaves one in a
+// fight of its own standing. Before: nothing named the ghost, its corpse run went on. Now: a released member whose
+// corpse lies more than kReviveBringOutYd from the lead bot is raised where its ghost stands and teleported to the
+// lead bot (Run::ghostRescues), a bot-only party with the revive return on only; a near body keeps its short corpse run.
+static Facts GhostFarFromLead(float corpseYd)
+{
+    Facts f = Party(0.0f);
+    f.reviveRouteReturn = true;
+    f.dead = 1;
+    f.alive = 4;
+    f.deadNames = {"Cy"};
+    f.ghosts = 1;
+    f.ghostNames = {"Cy"};
+    f.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+    f.maxMemberYd = 5.0f;
+    TortoiseBots::RezHold::Member body;
+    body.dead = true;
+    body.name = "Cy";
+    body.placed = true;
+    body.corpseYd = corpseYd;
+    f.rezMembers = {body};
+    return f;
+}
+
+static void TestFarGhostIsRaisedAndBroughtNotLeftToRunBack()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), Step(PlanStepKind::Move, 90.0f),
+        PullStep(130.0f, {4442}), Step(PlanStepKind::Move, 170.0f)};
+    // The live case: the corpse 186 yd from the lead bot.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+        // The regroup the death opens keeps the try queued on its own tick (StartRegroup), so every attempt counts: one try a
+        // kReviveSummonWaitMs, kStrandTries in all, then the old way goes on.
+        std::uint32_t tried = 1;
+        std::uint64_t lastAt = r.runMs;
+        for (std::uint32_t ms = 0; ms <= 8 * kReviveSummonWaitMs && r.state == State::Running; ms += kTickMs)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+            {
+                CHECK(r.runMs >= lastAt + kReviveSummonWaitMs);
+                lastAt = r.runMs;
+                ++tried;
+            }
+        }
+        CHECK(tried == kStrandTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy")); // the last try's spacing is long past
+        // Seen alive again (raised and teleported): its next death is a new case with its own tries.
+        Facts up = Party(0.0f);
+        up.reviveRouteReturn = true;
+        up.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Cy", 6.0f), Mem("Di", 5.0f)};
+        up.maxMemberYd = 6.0f;
+        Tick(r, up, kTickMs);
+        CHECK(r.ghostRescueTries.count("Cy") == 0);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    // The live path (rfk-dev-1-2003): the member died far from the lead bot and its body LIES there, not released (no ghost: on this
+    // core a release inside a dungeon revives at once, and the run's own `revive party` raises the bodies where they lie, in the pack
+    // that killed them). It is named for the raise-by-teleport no later than the first tick the run would send `revive party`.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int named = -1, revive = -1;
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            std::string const order = Tick(r, f, kTickMs);
+            if (named < 0 && !r.ghostRescues.empty())
+                named = i;
+            if (revive < 0 && order == "revive party")
+                revive = i;
+        }
+        CHECK(named >= 0);
+        CHECK(revive < 0 || named <= revive);
+        CHECK(r.ghostRescueTries.count("Cy") == 1 && r.ghostRescueTries["Cy"] <= kStrandTries);
+    }
+    // The tries of a body the host keeps refusing: the glue's `revive party` (DoReviveParty) leaves it down while FarRescueTriesLeft,
+    // so a refused teleport never falls through to a release that revives it on the spot; after the last try's spacing the old
+    // revive goes on (an explicit fallback). One try on a tick, kStrandTries in all.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        int queued = 0;
+        bool leftWhileTries = false;
+        for (int i = 0; i < 400 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            if (!r.ghostRescues.empty())
+                ++queued;
+            if (queued > 0 && queued < static_cast<int>(kStrandTries))
+                leftWhileTries = leftWhileTries || FarRescueTriesLeft(r, "Cy");
+        }
+        CHECK(queued == static_cast<int>(kStrandTries));
+        CHECK(leftWhileTries);
+        CHECK(!FarRescueTriesLeft(r, "Cy"));
+        // the last try keeps its body down until it has had its spacing to land
+        Run q = Start(&plan, 3);
+        q.ghostRescueTries["Cy"] = kStrandTries;
+        q.ghostRescuedAt["Cy"] = q.runMs;
+        CHECK(FarRescueTriesLeft(q, "Cy"));
+        q.runMs += kReviveSummonWaitMs;
+        CHECK(!FarRescueTriesLeft(q, "Cy"));
+    }
+    // A paused run still owns a far body (the glue's self-recovery revives on the tick that pauses): no rescue is queued while it
+    // is paused, and the body stays owned.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        r.state = State::Paused;
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Cy"}));
+        CHECK(!FarGhostRaise(r, f));
+        r.state = State::Done;
+        CHECK(FarRescueOwned(r, f).empty());
+    }
+    // A member slot the run could not read may be a real player: no teleport is taken on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.unreadMemberSlots = 1;
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // The same body beside the lead bot (30 yd): the run's own revive stays (nothing is raised by teleport).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        for (int i = 0; i < 30 && r.state == State::Running; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A member that is not in the world on a map (loading, teleporting) is no body to raise.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.ghosts = 0;
+        f.ghostNames.clear();
+        f.absentNames = {"Cy"};
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body beside the lead bot keeps the short corpse run: nothing is raised.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(30.0f);
+        for (int i = 0; i < 5; ++i)
+        {
+            Tick(r, f, kTickMs);
+            CHECK(r.ghostRescues.empty());
+        }
+    }
+    // A real player in the party would see a teleport: the old corpse run stays.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.players.resize(1);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // AiPlayerbot.DungeonRunReviveRouteReturn = 0: the old corpse run (the key off is a no-op).
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.reviveRouteReturn = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body not placed (no read): never raised on a guess.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.rezMembers[0].placed = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // The revive bring's gates hold it (a raised member lands beside the lead bot at once): the lead bot in combat or off
+    // its floor, a plan boss engaged with the lead's own flag clear. The next quiet tick names it.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadInCombat = true;
+        for (int i = 0; i < 4; ++i)
+            Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        f.leadInCombat = false;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues == std::vector<std::string>({"Cy"}));
+    }
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.leadOffFloor = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    {
+        DungeonPlan bossPlan = plan;
+        PlanStep boss = Step(PlanStepKind::Boss, 130.0f);
+        boss.entry = 4421;
+        bossPlan.steps[3] = boss;
+        Run r = Start(&bossPlan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        f.engagedRead = true;
+        UnitFact u = Unit(7, 4421, 10.0f);
+        u.attackable = true;
+        f.engagedUnits = {u};
+        CHECK(EngagedPlanBoss(r, f));
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty()); // never raised beside a lead bot whose flag is clear in a plan boss's fight
+    }
+    // A full wipe's return owns its ghosts: nothing is raised here while it is owed or armed.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(186.0f);
+        r.wipeReturnOwed = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+        r.wipeReturnOwed = false;
+        r.wipeReturnDue = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+    // A body in another copy of the dungeon (the roster's 1000 yd sentinel) is no distance: it keeps its corpse.
+    {
+        Run r = Start(&plan, 3);
+        Facts f = GhostFarFromLead(1000.0f);
+        Tick(r, f, kTickMs);
+        CHECK(r.ghostRescues.empty());
+    }
+}
+
 // Issue #828 live replay (Shadowfang Keep step 274): the stranded lead bot's teleport waited ten times on "Wkpri is in
 // combat." and paused. The flag is the pack that killed the party's left-over one (the bot's and its pet's attacker
 // sets and victim are empty: the glue read them), not a fight: the run names the bot for the glue's drop (#856's
@@ -66164,6 +66416,7 @@ int main()
     TestWipeReturnMemberRefusedPauses();
     TestWipeReturnStartsWithinSixtySeconds();
     TestWipeReturnWaitsForGhosts();
+    TestFarGhostIsRaisedAndBroughtNotLeftToRunBack();
     TestWipeReturnDoesNotWaitOnLeftOverCombat();
     TestCombatDropThatDoesNotClearPauses();
     TestWipeReturnReplaysTheLiveGraveyardFight();

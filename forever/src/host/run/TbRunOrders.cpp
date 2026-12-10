@@ -1350,6 +1350,18 @@ OrderAnswer DoPartyWide(Party const& ctx, ResolvedParty const& party, std::strin
     return Accept(answer, only.empty() ? "party" : "bot:" + only, answer.bots);
 }
 
+// #1045: a dead bot the run's far-body rescue still owns: the policy's own decision on this tick's facts (RunRec::farRescueOwned,
+// DungeonRun::FarRescueOwned: a body past kReviveBringOutYd by the corpse's own place, a bot-only non-raid party with every slot
+// read, no wipe return, a try left). The rescue raises it BY the teleport to the lead bot; a release here would revive it on the
+// spot, in the pack that killed it (a refused teleport falls through to nothing else). A player's `.tb cmd revive` has none.
+bool FarRescueOwnsBody(Party const& ctx, Player* bot)
+{
+    if (!ctx.fromRun || !ctx.runRec)
+        return false;
+    std::vector<std::string> const& owned = ctx.runRec->farRescueOwned;
+    return std::find(owned.begin(), owned.end(), bot->GetName()) != owned.end();
+}
+
 // `revive party`: every dead bot releases its spirit (slice 4: inside the instance the core revives it at the entrance, D2), every living member follows the
 // lead. A bot that already released (a ghost) is on its own way back and is left alone. Nothing dead: refused not-dead.
 OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::string const& order, uint32 nowMs)
@@ -1371,6 +1383,13 @@ OrderAnswer DoReviveParty(Party const& ctx, ResolvedParty const& party, std::str
         }
         ++dead;
         if (bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+        {
+            ++ghosts;
+            continue;
+        }
+        // #1045: a body the run's far-body rescue is raising by the teleport to the lead bot (this tick, or a try it still has): a
+        // release would revive it on the spot, in the pack that killed it. Left alone, like a ghost.
+        if (bot->IsBeingTeleported() || FarRescueOwnsBody(ctx, bot))
         {
             ++ghosts;
             continue;
