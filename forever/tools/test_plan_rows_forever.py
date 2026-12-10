@@ -3472,6 +3472,7 @@ DME_CAMP_FIX = '2026_12_06_01_tortoisebots_plan_dire_maul_east_camp_fix.sql'
 DME_LIVE_GROUPS_FIX = '2026_12_08_01_tortoisebots_plan_dire_maul_east_live_groups.sql'
 DME_STAND_FIX = '2026_12_10_03_tortoisebots_plan_dire_maul_east_stand_54.sql'
 DME_LASHER_IRONBARK_FIX = '2026_12_10_37_tortoisebots_plan_dire_maul_east_lasher_ironbark.sql'
+DME_STAND_46_29_FIX = '2026_12_10_41_tortoisebots_plan_dire_maul_east_stand_46_29.sql'
 DME_DOOR_POINT = (131.286, -278.89)       # object 176907, the door the leg 3 wait_object reads
 # The plan file the two migrations leave alone (the regeneration test compares it byte for byte).
 DME_PLAN_SHA256 = '22ca7fcde856262a7e397f19fdcbd584758bd10362e353435f94413f6efe10c8'
@@ -4432,8 +4433,8 @@ def test_dire_maul_east_lasher_ironbark():
     if not os.path.exists(path):
         return [f'{DME_LASHER_IRONBARK_FIX} is missing']
     errors = []
-    final_steps, final_units = final_plan('dire_maul_east')
-    cur_steps, cur_units = final_plan('dire_maul_east', skip='lasher_ironbark')
+    final_steps, final_units = final_plan('dire_maul_east', skip='stand_46_29')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip=('lasher_ironbark', 'stand_46_29'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -4569,6 +4570,112 @@ def test_dire_maul_east_lasher_ironbark():
         errors.append(f'the header counts {counts} are not the final plan\'s {want_counts}')
 
     # 6. a second run writes the same rows.
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(cur_steps, list(cur_units), text, 'dire_maul_east')
+    again_steps, again_units = apply_migration(rows, list(units), text, 'dire_maul_east')
+    if again_steps != rows or [dict(u) for u in again_units] != [dict(u) for u in units]:
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps:
+        errors.append('applied to the plan before it, the migration does not give the final plan')
+    return errors
+
+
+def test_dire_maul_east_stand_46_29():
+    """dme-full3-0956 (the 2026-12-10 level-58 run): groups 46 and 29 as stand pulls from a stand of their own.
+
+    Wipe 1 was step 172, the plain pull of group 46 (13196 -36.07 -466.93, 13197 -26.03 -467.01) from where group 45
+    died: the tank and the melee walked to -56..-40 -454 and group 47 (11457 + five 13276, the nearest 15.0 yd from
+    13197) joined, with a Fel Lash; five died. Group 46 alone was clean at the return. The pull is a stand pull now from
+    a new move -60 -455, 46.3 yd from group 47. Wipe 2 was step 213, the plain pull of group 29 (13197 at 0.76 -385.46,
+    13.4 yd from group 28's 11453 at -10.348 -393.132): the tank fought it at 0.9..3.0 -390..-398, 9-14 yd from group
+    28, and group 28 was on the party after the kill. Its stand is the existing move 25 -400, 36.0 yd from group 28.
+    Leg 0 seq 172-193 shift by one; every other row of the plan is unchanged."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_STAND_46_29_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_STAND_46_29_FIX} is missing']
+    errors = []
+    final_steps, final_units = final_plan('dire_maul_east')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip='stand_46_29')
+    spawns, paths_429 = P.read_spawns(429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def strip(r):
+        return {c: str(r[c]) for c in r}
+
+    by_step = {}
+    for u in final_units:
+        by_step.setdefault((int(u['leg']), int(u['seq'])), []).append(u)
+
+    # 1. The new stand and the group 46 pull behind it; both stand pulls keep every live pack 22+ yd off.
+    stand = final_steps.get((0, 172))
+    if stand is None or stand['kind'] != 'move' or math.dist(pos(stand), (-60.0, -455.0, -58.4)) > 0.01:
+        errors.append('leg 0 seq 172 is not the new move -60 -455 -58.4')
+    elif any(str(stand[c]) != str(cur_steps[(0, 170)][c])
+             for c in ('entry', 'radius', 'item', 'param', 'flags', 'timeout_s', 'entries', 'door')):
+        errors.append('the new move does not keep the zero columns of the seq 170 move it copies')
+    pull = final_steps.get((0, 173))
+    if pull is None or pull['kind'] != 'pull' or int(pull['flags']) & 8192 == 0 or int(pull['param']) != 0:
+        errors.append('leg 0 seq 173 is not the stand pull of group 46 (flag 8192, param 0)')
+    group29 = final_steps.get((1, 18))
+    if group29 is None or group29['kind'] != 'pull' or int(group29['flags']) & 8192 == 0 or int(group29['param']) != 0:
+        errors.append('leg 1 seq 18 is not the stand pull of group 29 (flag 8192, param 0)')
+    errors += [e for e in dme_stand_pull_distances(final_steps, by_step, final_units, spawns, paths_429)
+               if '(0, 173)' in e or '(1, 18)' in e]
+
+    # 2. Each stand keeps the next pack out of its reach: group 47 46.3 yd, group 28 36.0 yd (2D).
+    for stand_key, pack_key, floor in (((0, 172), (0, 175), 40.0), ((1, 17), (1, 20), 30.0)):
+        st, pack = final_steps.get(stand_key), by_step.get(pack_key)
+        if st is None or not pack:
+            errors.append(f'stand {stand_key} or the pack {pack_key} is gone')
+            continue
+        near = min(math.dist(pos(st)[:2], pos(u)[:2]) for u in pack)
+        if near < floor:
+            errors.append(f'stand {stand_key} is {near:.1f} yd (2D) from the pack of {pack_key} (want >= {floor:.0f})')
+
+    # 3. Leg 0 seq 173-194 are the plan's seq 172-193 (shifted); every other step and unit row is unchanged.
+    if len(final_steps) != len(cur_steps) + 1:
+        errors.append(f'the plan has {len(final_steps)} steps, not {len(cur_steps) + 1}')
+    for key, row in final_steps.items():
+        if key == (0, 172):
+            continue   # the new row
+        was = cur_steps.get((0, key[1] - 1) if key[0] == 0 and key[1] > 172 else key)
+        if was is None:
+            errors.append(f'step {key} is new and only leg 0 seq 172 may be')
+            continue
+        allowed = {'flags', 'param', 'comment'} if key in ((0, 173), (1, 18)) else set()
+        diff = {c for c in was if str(row.get(c)) != str(was[c])} - {'seq'}
+        if diff - allowed:
+            errors.append(f'step {key} changes {sorted(diff - allowed)}, and only the two stand pulls may change')
+
+    want_units = {}
+    for u in cur_units:
+        leg, seq = int(u['leg']), int(u['seq'])
+        nseq = seq + 1 if leg == 0 and seq >= 172 else seq
+        row = strip(u)
+        row['seq'] = str(nseq)
+        want_units[(leg, nseq, int(u['idx']))] = row
+    got_units = {(int(u['leg']), int(u['seq']), int(u['idx'])): strip(u) for u in final_units}
+    if got_units != want_units:
+        missing = sorted(set(want_units) - set(got_units))
+        extra = sorted(set(got_units) - set(want_units))
+        changed = sorted(k for k in set(want_units) & set(got_units) if want_units[k] != got_units[k])
+        errors.append(f'the unit rows are not the plan before this migration: {len(missing)} missing, {len(extra)} extra, '
+                      f'{len(changed)} changed, first {(missing + extra + changed)[:5]}')
+
+    # 4. The header states the final plan's counts, and nothing else changed its totals.
+    legs = len({k[0] for k in final_steps})
+    want_counts = (legs, len(final_steps), sum(1 for s in final_steps.values() if s['kind'] == 'pull'), len(final_units))
+    counts = header_counts(path, 'dire_maul_east')
+    if counts != want_counts:
+        errors.append(f'the header counts {counts} are not the final plan\'s {want_counts}')
+    if counts != (4, 375, 94, 304):
+        errors.append(f'the final plan is {counts}, not (4, 375, 94, 304)')
+    if sum(1 for k in final_steps if k[0] == 0) != 195:
+        errors.append(f'leg 0 has {sum(1 for k in final_steps if k[0] == 0)} rows, not 195')
+
+    # 5. A second run writes the same rows, and applied to the plan before it the migration gives the final plan.
     text = open(path, encoding='utf-8').read()
     rows, units = apply_migration(cur_steps, list(cur_units), text, 'dire_maul_east')
     again_steps, again_units = apply_migration(rows, list(units), text, 'dire_maul_east')
@@ -5935,6 +6042,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_lasher_ironbark()
     print('dire_maul_east lasher ironbark:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_stand_46_29()
+    print('dire_maul_east stand 46 29:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
