@@ -26695,12 +26695,20 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
                 r.ritualExclude.end());
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
+            // RitualBots fills its party back up from the excluded bots when the living party has no spare bot (a party
+            // of exactly `want` bots): a name the retry order takes again is not left out, and the note must not claim it
+            // is (the note is read as the retry's own order, not as the timeout's list).
+            std::vector<std::string> const retry = RitualBots(f, want, r.ritualExclude);
             std::string names;
             for (const std::string& name : r.ritualExclude)
+            {
+                if (std::find(retry.begin(), retry.end(), name) != retry.end())
+                    continue;
                 names += (names.empty() ? "" : ", ") + name;
+            }
             r.note = what + ": gathering timed out" +
-                (detail.empty() ? std::string() : " (not at the altar: " + detail + ")") + "; retrying once" +
-                (names.empty() ? std::string() : " without " + names);
+                (detail.empty() ? std::string() : " (not at the altar: " + detail + ")") +
+                (names.empty() ? "; retrying once with the same bots" : "; retrying once without " + names);
             return;
         }
         Pause(r, SpentRitual(r, "ritual ", f.taskText) ? SpentRitualNote(what) : what + " failed: " + f.taskText);
