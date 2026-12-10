@@ -2039,10 +2039,11 @@ public:
     // creature (alive, hostile, attackable, role). False = not read. A spawn the map does not know (unloaded, no
     // respawn pending) is left out (unread, never dead); one whose body is gone with a respawn pending is listed dead.
     virtual bool PackSpawns(std::vector<DungeonRun::PackSpawnFact>& /*out*/) { return false; }
-    // A stand-pull pull row's own spawns with the formation each walks in (StandPullOwnObs), and their spawn ids (the row's
-    // own creatures, the chase veto's exemption). False = not read; `spawnIds` then holds nothing.
+    // A stand-pull pull row's own spawns with the formation each walks in (StandPullOwnObs), their spawn ids (the row's
+    // own creatures, the chase veto's exemption) and the spawn ids of the leaders of their formations (a member of one of
+    // those formations is the row's too). False = not read; the out lists then hold nothing.
     virtual bool StandPullOwn(ai::PlanStep const& /*step*/, std::vector<StandPullOwnObs>& /*out*/,
-        std::vector<std::uint32_t>& /*spawnIds*/) { return false; }
+        std::vector<std::uint32_t>& /*spawnIds*/, std::vector<std::uint32_t>& /*formationSpawnIds*/) { return false; }
     // Hostile creatures within `range` of the lead that may be hop-pulled around (cx,cy,cz): the world applies the budget (line of sight, at most
     // kMaxHopPaths path queries) and leaves `pathRead` false on the rest.
     virtual void HopCandidates(float range, float cx, float cy, float cz, std::vector<HopObs>& out) = 0;
@@ -2272,15 +2273,18 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             }
             // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns), for every
             // pull and boss row: the row's unit rows matched on the map, and the spawns of the entries it names in its
-            // radius that no later step owns. A stand-pull pull row also gets its own formations by those spawns, wherever
-            // their loop is (the pack is known before any of it is in the read's range, and after the member in the radius
-            // died).
+            // radius that no later step owns, with the formations they walk in (standChaseOwnFormations: a joiner of the
+            // pack with no unit row of its own is the row's too). A stand-pull pull row also gets its own formations by those
+            // spawns, wherever their loop is (the pack is known before any of it is in the read's range, and after the member
+            // in the radius died).
             if (ownStep && lead.alive)
             {
                 std::vector<StandPullOwnObs> own;
                 std::vector<std::uint32_t> ownSpawns;
-                bool const read = w.StandPullOwn(*step, own, ownSpawns);
+                std::vector<std::uint32_t> ownFormations;
+                bool const read = w.StandPullOwn(*step, own, ownSpawns, ownFormations);
                 f.standPullOwnSpawns = std::move(ownSpawns);
+                f.standPullOwnFormations = std::move(ownFormations);
                 if (read && StandPullOwnWanted(run, step, lead.alive))
                     FillStandPullOwn(f, own);
             }

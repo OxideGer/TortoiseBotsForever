@@ -640,8 +640,9 @@ more than 40 yd from the stand that is within 50 yd of one of the next four pull
 its target switch, its ranged shot, a dodge) go on, and no movement is added. The bound holds whatever the target is: after the hold is lifted, after the
 fight's leash has ended and for a unit running from the fight, which the leash lets the tank go after. A creature of the row's own pack is never held, wherever
 it stands: the bound is about the next packs, and the tank must reach the pack it pulled. The row's own creatures are the ones its authored unit rows name,
-plus the spawns of its entries in its radius that no later row owns, i.e. the same set the pack read uses; a later row's unit at its own spot (and a pet,
-which has no spawn) is still held. One `[BOT] stand-chase-veto` line per tank per 5 s names the unit and the tank's distance from the stand. Gnomeregan step
+plus the spawns of its entries in its radius that no later row owns, and every member of the formations those creatures walk in (a follower that joins the
+pack without a unit row of its own), i.e. the same set the pack read uses; a later row's unit at its own spot (and a pet, which has no spawn or formation) is
+still held. One `[BOT] stand-chase-veto` line per tank per 5 s names the unit and the tank's distance from the stand. Gnomeregan step
 170 (12-09): the tank's hold was lifted 10 s into the fight, it chased the next packs and died 105 yd from the stand with the whole party (a wipe); with the
 bound it stays on the stand's ramp. Maraudon Orange step 171's dryad pair spawns 59 yd from its stand and 21 yd from the later larva row's point: without
 the own-pack rule the bound refused the tank its own dryads.

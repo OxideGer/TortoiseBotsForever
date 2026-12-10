@@ -40,6 +40,7 @@
 
 #include "Bag.h"
 #include "Creature.h"
+#include "CreatureGroups.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -3920,15 +3921,18 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
 
 // gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
 // gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
-// bound). A unit of the row's own pack is never vetoed (its spawn id is one the read resolved for the row, DungeonRun::StandChaseVetoOwnUnit):
-// the bound is about the next packs, and the tank must reach its own. Same lock-free read as StandLeashOfMember: the table is
-// written only by the world thread while every map is idle.
+// bound). A unit of the row's own pack is never vetoed (its spawn id is one the read resolved for the row, or it walks in a
+// formation one of those does, DungeonRun::StandChaseVetoOwnUnit): the bound is about the next packs, and the tank must reach
+// its own. Same lock-free read as StandLeashOfMember: the table is written only by the world thread while every map is idle.
 bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out)
 {
     out = ai::StandChaseVeto();
     if (!member || !target || !sPlayerbotAIConfig.dungeonRunStandPullLeash)
         return false;
-    std::uint32_t const spawnId = target->IsCreature() ? target->ToCreature()->GetSpawnId() : 0;
+    Creature* const creature = target->IsCreature() ? target->ToCreature() : nullptr;
+    std::uint32_t const spawnId = creature ? creature->GetSpawnId() : 0;
+    CreatureGroup* const group = creature ? creature->GetFormation() : nullptr;
+    std::uint32_t const formationSpawnId = group ? std::uint32_t(group->GetLeaderSpawnId()) : 0;
     ObjectGuid const guid = member->GetGUID();
     for (auto const& entry : Table())
     {
@@ -3938,8 +3942,8 @@ bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& ou
         if (rec->leader != guid)
             continue;
         ai::StandChaseVeto const veto = DungeonRun::StandChaseVetoFor(rec->run);
-        if (!DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, target->GetPositionX(), target->GetPositionY(),
-                target->GetPositionZ()))
+        if (!DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, target->GetPositionX(),
+                target->GetPositionY(), target->GetPositionZ()))
             return false;
         out = veto;
         return true;

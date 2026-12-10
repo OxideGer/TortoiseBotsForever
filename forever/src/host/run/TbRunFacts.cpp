@@ -1886,9 +1886,11 @@ public:
     // spawn point lies within its radius + kSpawnOwnTolYd that no later step owns), each resolved by spawn id on the map:
     // the formation its creature walks in and whether a member of it is alive (CreatureGroup::HasAliveMembers; a
     // creature in no group: itself). Map lookups only, no database query. `spawnIds` gets the picked ids whole, whether or
-    // not the map holds a body of one (the chase veto's exemption is about the spawn, not the body).
+    // not the map holds a body of one (the chase veto's exemption is about the spawn, not the body). `formationSpawnIds` gets
+    // the leader's spawn id of each formation a picked spawn walks in (FormationMgr's row for a spawn whose body is gone, the
+    // live group's leader otherwise): the chase veto exempts a pack member that has no unit row of its own.
     bool StandPullOwn(ai::PlanStep const& step, std::vector<fx::StandPullOwnObs>& out,
-        std::vector<std::uint32_t>& spawnIds) override
+        std::vector<std::uint32_t>& spawnIds, std::vector<std::uint32_t>& formationSpawnIds) override
     {
         if (!_c.map)
             return false;
@@ -1910,15 +1912,27 @@ public:
         }
         DungeonRun::Run const& run = _c.rec->run;
         spawnIds = fx::StandPullOwnSpawnIds(step, run.plan, run.step, _f.team, matched, authoredEntries, near);
+        auto noteFormation = [&formationSpawnIds](std::uint32_t leaderSpawnId)
+        {
+            if (leaderSpawnId &&
+                std::find(formationSpawnIds.begin(), formationSpawnIds.end(), leaderSpawnId) == formationSpawnIds.end())
+                formationSpawnIds.push_back(leaderSpawnId);
+        };
         for (std::uint32_t spawnId : spawnIds)
+        {
+            if (FormationInfo const* formation = sFormationMgr->GetFormationInfo(spawnId))
+                noteFormation(std::uint32_t(formation->LeaderSpawnId));
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
             {
                 fx::StandPullOwnObs o;
                 o.formation = FormationOf(_c, creature);
                 CreatureGroup* const group = creature->GetFormation();
                 o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
+                if (group)
+                    noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);
             }
+        }
         return !out.empty();
     }
 
