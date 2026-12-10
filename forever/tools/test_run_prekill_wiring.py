@@ -100,6 +100,15 @@ class RunPrekillWiring(unittest.TestCase):
         line = next(l for l in scripts.splitlines() if '{ "run",    TortoiseBots::run::HandleRun' in l)
         self.assertIn("rbac::RBAC_PERM_COMMAND_GM", line)
 
+    def test_a_raid_map_is_refused(self):
+        body = prekill_body()
+        # A raid's linked deaths and encounter state reach units no row lists (the Twin Emperors), so the kill loop is never
+        # reached there; the refusal stands before the plan check and the selection.
+        self.assertIn("map->IsRaid()", body)
+        self.assertIn('"prekill: refused, raid maps are not supported"', body)
+        self.assertLess(body.index("map->IsRaid()"), body.index("CheckPlanOnMap("))
+        self.assertLess(body.index("map->IsRaid()"), body.index("SelectPrekillTargets(*plan"))
+
     def test_a_creature_in_combat_is_skipped_and_counted(self):
         body = prekill_body()
         # Whoever it fights: a fight in progress is not the test setup's to take.
@@ -153,11 +162,13 @@ class RunPrekillWiring(unittest.TestCase):
         commander = text("docs/play/commands/commander.md")
         self.assertIn(".tb run prekill <leader> <plan> before <N>", commander)
         self.assertIn("prekill: admin only", commander)
+        self.assertIn("prekill: refused, raid maps are not supported", commander)
         self.assertIn("prekill: refused, a run is active", commander)
         self.assertIn("skipped (in combat)", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("prekill <leader> <plan> before <N>", run_leader)
         self.assertIn("prekill: admin only", run_leader)
+        self.assertIn("prekill: refused, raid maps are not supported", run_leader)
         self.assertIn("prekill: refused, a run is active", run_leader)
         self.assertIn("skipped (in combat)", run_leader)
         self.assertIn("test setup", run_leader.lower())
