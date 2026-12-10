@@ -4353,6 +4353,12 @@ struct Run
     // The step whose direct step's one retry is armed: the lead bot stood on the walk back's point (or an earlier one
     // once), so the next send is that retry. Once a step (a resume does not give it back); Start's fresh Run clears it.
     std::size_t directLosRetryStep = static_cast<std::size_t>(-1);
+    // The step whose ritual gather timed out once (RitualStep): the run retries the gather once without the members the
+    // timeout named as not at the altar (ritualExclude, parsed from it), and a second timeout pauses. Once a step: a
+    // resume (ResetStep) keeps both, so it does not give the retry back; NextStep clears the names with the step, and
+    // Start's fresh Run clears both.
+    std::size_t ritualRetryStep = static_cast<std::size_t>(-1);
+    std::vector<std::string> ritualExclude;
     // The island escape (IslandEscape): the living lead bot's last spot a
     // navmesh path left (Facts::leadPathGood; run-wide) and whether this tick's
     // read was such a path, the straight hops off the island sent this step, the
@@ -8659,6 +8665,9 @@ inline void NextStep(Run& r, const std::string& note)
     // #940: the loot fight-cut marker belongs to the step it was set in: a step done by any route drops it, so a later
     // return to that step (a wipe go-back) does not name a fight of the earlier visit in its note.
     r.lootFightCutStep = static_cast<std::size_t>(-1);
+    // The ritual retry's excluded names belong to the step they were parsed for (RitualStep). Kept, they would leave
+    // bots out of a later ritual's gather; the retry itself is not given back by a return (ritualRetryStep).
+    r.ritualExclude.clear();
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
     r.unreachableMovePauses = 0; // a step done: a later return to it (a wipe go-back) starts its count over
     r.unreachableMovePaused = false;
@@ -10356,6 +10365,18 @@ inline std::string MissingHint(const Run& r)
 constexpr const char* kLootRightsText = "nothing this bot may loot";
 constexpr const char* kLootEmptyText = "Nothing is left to loot";
 
+// A loot window that opened and gave nothing (the act timed out with the window up and no item taken; the host's
+// TbRunTasksPure.h text "Loot timed out: ... loot-view=yes ... items-taken=0 ..."). Under group loot the open window
+// keeps the corpse's round-robin turn, so no other bot could take the item until it was released; the host releases it
+// on the failed task (TbRunTasks.cpp Finish). The run treats the answer like a refusal on the loot rules: the next
+// untried bot is asked, and the pause stays only when none is left (LootGivenUp). A window that never opened
+// (loot-view=no) is no proof of the corpse: it pauses as before.
+inline bool LootWindowEmptyText(const std::string& t)
+{
+    return t.find("Loot timed out:") != std::string::npos && t.find("loot-view=yes") != std::string::npos &&
+        t.find("items-taken=0") != std::string::npos;
+}
+
 inline bool LootRefusalOpen(const std::string& text)
 {
     return text.find(kLootRightsText) != std::string::npos || text.find(kLootEmptyText) != std::string::npos;
@@ -10472,7 +10493,7 @@ inline std::string LootAlreadyOpenNote(const Run& r, const PlanStep& s)
 inline void LootRefused(Run& r, const PlanStep& s, const std::string& text)
 {
     r.lootRefusal = text;
-    r.lootRights = text.find(kLootRightsText) != std::string::npos;
+    r.lootRights = text.find(kLootRightsText) != std::string::npos || LootWindowEmptyText(text);
     bool const bagsFull = LootBagsFullRefusal(s, text);
     r.lootQuestOnly = LootQuestOnlyText(text) || bagsFull;
     if (r.lootQuestOnly && !r.lootTried.empty())
@@ -11467,15 +11488,18 @@ inline std::size_t DirectLosLaunchPoint(const Run& r)
     return LegMovePointBefore(r, r.step, r.plan->steps[r.step].leg);
 }
 
-// The current direct step's own order refused for no line of sight, with no
-// walk back on and a plain move point before it in its leg: the lead bot walks
-// back there (the way the row was meant to be taken), and the retry is armed
-// only once it stands on that point (DirectLosWalkBackEnd): a walk back whose
+// The current direct step's own order refused for no line of sight, or too far after a fight moved the party (the
+// lead's own JudgeDirect / DirectStepPrecheck answer "too-far: The point is more than ..."; a follower refusal
+// "too-far: <name> is not with ..." is not this one and keeps its own straggler path), with no walk back on and a plain
+// move point before it in its leg: the lead bot walks back there (the way the row was meant to be taken), and the retry
+// is armed only once it stands on that point (DirectLosWalkBackEnd): a walk back whose
 // point is refused and passed spends no retry, it tries the next earlier point
 // of the leg once, else the generic pause as before. Once a step (Run::
 // directLosWalkStep: a resume keeps it): a second refusal, a walk back already
 // on or no such point is the generic pause as before. True when the walk back
 // was started.
+constexpr const char* kDirectTooFarLead = "too-far: The point is more than";
+
 inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::string& answer)
 {
     const PlanStep* s = Current(r);
@@ -11486,7 +11510,8 @@ inline bool DirectLosWalkBack(Run& r, const std::string& order, const std::strin
     bool const sent = order == MoveOrder(s->x, s->y, s->z, true) ||
         (r.walkX == s->x && r.walkY == s->y && r.walkZ == s->z &&
             order == MoveOrder(s->x, s->y, r.walkGoalZ, true));
-    if (!sent || answer.compare(0, 6, "no-los") != 0 ||
+    bool const lostWay = answer.compare(0, 6, "no-los") == 0 || answer.rfind(kDirectTooFarLead, 0) == 0;
+    if (!sent || !lostWay ||
         r.directLosRetryStep == r.step || r.directLosWalkStep == r.step)
         return false;
     std::size_t const idx = DirectLosLaunchPoint(r);
@@ -12173,8 +12198,8 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     if (SwimFarWalkRefused(r, order, answer, facts))
         return;
 
-    // The step's own direct order refused for no line of sight: walk the lead bot back to its leg's last plain
-    // move point, once, then the direct step goes out again (DirectLosWalkBack).
+    // The step's own direct order refused for no line of sight, or too far after a fight moved the party: walk the
+    // lead bot back to its leg's last plain move point, once, then the direct step goes out again (DirectLosWalkBack).
     if (DirectLosWalkBack(r, order, answer))
         return;
 
@@ -26234,7 +26259,8 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         if (s.kind != PlanStepKind::Open && s.item)
             r.pendingMissing = s.item;
         if (s.kind == PlanStepKind::Loot &&
-            (LootRefusalOpen(f.taskText) || LootQuestOnlyRefusal(s, f.taskText) || LootBagsFullRefusal(s, f.taskText)))
+            (LootRefusalOpen(f.taskText) || LootQuestOnlyRefusal(s, f.taskText) || LootBagsFullRefusal(s, f.taskText) ||
+                LootWindowEmptyText(f.taskText)))
         {
             LootRefused(r, s, kind + " failed: " + f.taskText);
             return;
@@ -26292,9 +26318,51 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
 // stands on a spot and fights what the event sends until its done condition.
 // ---------------------------------------------------------------------------
 
+// The members a gather timeout named as not at the altar (TbRunRitualPure.h GatherTimeoutText: "ritual gathering
+// timed out (not at the altar: Ulrog 22.7 yd, Ulhun 30.1 yd)"): the text between the parentheses, "" when it names none.
+inline std::string RitualGatherDetail(const std::string& text)
+{
+    static const std::string head = "(not at the altar: ";
+    std::size_t const at = text.find(head);
+    if (at == std::string::npos)
+        return std::string();
+    std::size_t const end = text.find(')', at + head.size());
+    if (end == std::string::npos)
+        return std::string();
+    return text.substr(at + head.size(), end - at - head.size());
+}
+
+// The names in that detail ("Ulrog 22.7 yd, Ulhun 30.1 yd" -> Ulrog, Ulhun), for the one retry that leaves them out.
+inline std::vector<std::string> RitualGatherNames(const std::string& detail)
+{
+    std::vector<std::string> names;
+    std::size_t start = 0;
+    while (start < detail.size())
+    {
+        std::size_t const comma = detail.find(',', start);
+        std::string entry = detail.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        while (!entry.empty() && entry.front() == ' ') entry.erase(entry.begin());
+        while (!entry.empty() && entry.back() == ' ') entry.pop_back();
+        if (entry.size() > 3 && entry.compare(entry.size() - 3, 3, " yd") == 0)
+            entry.resize(entry.size() - 3);
+        std::size_t const sp = entry.find_last_of(' ');
+        std::string const name = sp == std::string::npos ? entry : entry.substr(0, sp);
+        if (!name.empty())
+            names.push_back(name);
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return names;
+}
+
 // The bots of a ritual: the carrier (the lead bot) first, then the nearest
-// living bots of the party, `want` in all (fewer when the party has fewer).
-inline std::vector<std::string> RitualBots(const Facts& f, std::uint32_t want)
+// living bots of the party, `want` in all (fewer when the party has fewer). The
+// names in `exclude` are skipped first (the members a gather timeout named as
+// not at the altar; RitualStep's one retry); if that leaves fewer than `want`,
+// the nearest excluded ones fill up again. The carrier is never excluded.
+inline std::vector<std::string> RitualBots(const Facts& f, std::uint32_t want,
+    const std::vector<std::string>& exclude = {})
 {
     std::vector<const MemberFact*> others;
     for (const MemberFact& m : f.members)
@@ -26304,8 +26372,15 @@ inline std::vector<std::string> RitualBots(const Facts& f, std::uint32_t want)
     std::vector<std::string> names;
     if (!f.carrier.empty() && want)
         names.push_back(f.carrier);
+    auto excluded = [&](const std::string& name)
+    { return std::find(exclude.begin(), exclude.end(), name) != exclude.end(); };
+    auto picked = [&](const std::string& name)
+    { return std::find(names.begin(), names.end(), name) != names.end(); };
     for (const MemberFact* m : others)
-        if (names.size() < want)
+        if (names.size() < want && !excluded(m->name))
+            names.push_back(m->name);
+    for (const MemberFact* m : others)
+        if (names.size() < want && excluded(m->name) && !picked(m->name))
             names.push_back(m->name);
     return names;
 }
@@ -26360,7 +26435,7 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
             r.note = what + ": waiting for " + f.carrier + " to finish an earlier order";
             return;
         }
-        std::vector<std::string> const bots = RitualBots(f, want);
+        std::vector<std::string> const bots = RitualBots(f, want, r.ritualExclude);
         if (bots.size() < want)
         {
             Pause(r, what + " needs " + std::to_string(want) + " living bots; " + std::to_string(bots.size()) +
@@ -26382,6 +26457,36 @@ inline void RitualStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
     }
     if (f.taskReply == 2)
     {
+        // The gather timed out once: retry it once on this step without the members the timeout named as not at the
+        // altar (Uldaman keepers altar, uld-full-1200: the resume re-picked the party and the event started). A second
+        // timeout on the step, or any other failure, pauses as before.
+        if (f.taskText.find("ritual gathering timed out") != std::string::npos && r.ritualRetryStep != r.step)
+        {
+            r.ritualRetryStep = r.step;
+            std::string const detail = RitualGatherDetail(f.taskText);
+            r.ritualExclude = RitualGatherNames(detail);
+            // The timeout can name the carrier too (it stood off the altar), and RitualBots keeps the carrier in the
+            // retry always: the note says only what really stays out.
+            r.ritualExclude.erase(std::remove(r.ritualExclude.begin(), r.ritualExclude.end(), f.carrier),
+                r.ritualExclude.end());
+            r.orderSent = false;
+            EnterPhase(r, Phase::Begin);
+            // RitualBots fills its party back up from the excluded bots when the living party has no spare bot (a party
+            // of exactly `want` bots): a name the retry order takes again is not left out, and the note must not claim it
+            // is (the note is read as the retry's own order, not as the timeout's list).
+            std::vector<std::string> const retry = RitualBots(f, want, r.ritualExclude);
+            std::string names;
+            for (const std::string& name : r.ritualExclude)
+            {
+                if (std::find(retry.begin(), retry.end(), name) != retry.end())
+                    continue;
+                names += (names.empty() ? "" : ", ") + name;
+            }
+            r.note = what + ": gathering timed out" +
+                (detail.empty() ? std::string() : " (not at the altar: " + detail + ")") +
+                (names.empty() ? "; retrying once with the same bots" : "; retrying once without " + names);
+            return;
+        }
         Pause(r, SpentRitual(r, "ritual ", f.taskText) ? SpentRitualNote(what) : what + " failed: " + f.taskText);
         return;
     }

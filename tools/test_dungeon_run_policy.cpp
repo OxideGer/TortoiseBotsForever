@@ -7088,6 +7088,91 @@ static void TestLootRefusalTriesTheTurnBotThenEachBot()
     CHECK(order.find(" Healy 7741") != std::string::npos && m.taskBot == "Healy");
 }
 
+// uld-full-1200 step 21 (Revelosh 6910, Shaft of Tsol 7741): under group loot a bot opened the corpse window, took
+// nothing and its act timed out (the window held the round-robin turn), and the run paused. The timeout is handled like
+// a loot-rules refusal: the next untried bot is asked, and the pause stays only when none is left. A timeout whose
+// window never opened is the pause as before.
+static void TestLootEmptyWindowAsksNextBot()
+{
+    DungeonPlan plan;
+    PlanStep loot = Step(PlanStepKind::Loot, 1, 2, 3);
+    loot.entry = 6910;
+    loot.item = 7741;
+    plan.steps = {loot, Step(PlanStepKind::Move, 9)};
+    char const* rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another "
+        "member's turn, already looted, or not tapped by the group)";
+    char const* empty = "Loot timed out: act-started=yes, watch=yes, loot-view=yes, cast-active=no, window-finished=no, "
+        "in-range=yes, items-taken=0, open-spell=0, cast-seen=no.";
+    auto party = []()
+    {
+        Facts f = Party(0);
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5), Mem("Stabby", 6)};
+        f.corpseChecked = true;
+        f.corpseHasItem = true; // still on the corpse
+        return f;
+    };
+
+    // The first bot is refused on the loot rules, the second opens the window and times out empty: the third is asked.
+    Run r = Start(&plan);
+    Facts f = party();
+    std::string order = Tick(r, f);
+    CHECK(order.find(" Tanky 7741") != std::string::npos);
+    OrderRefused(r, order, rights);
+    CHECK(r.state == State::Running && r.lootRights);
+    f.taskReply = 0;
+    order = Tick(r, f);
+    CHECK(order.find(" Healy 7741") != std::string::npos);
+    f.taskReply = 2;
+    f.taskText = empty;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(r.note.find("looking for another bot to take it") != std::string::npos);
+    CHECK(r.lootRights);
+    f.taskReply = 0;
+    f.taskText.clear();
+    order = Tick(r, f);
+    CHECK(order.compare(0, 5, "loot ") == 0 && order.find(" Stabby 7741") != std::string::npos);
+    CHECK(r.state == State::Running && r.taskBot == "Stabby");
+    // The third bot's task lands the item: the step is done.
+    f.taskReply = 1;
+    f.partyHasItem = true;
+    f.itemHolder = "Stabby";
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 1);
+
+    // Every bot timed out empty: one pause naming who was tried.
+    Run p = Start(&plan);
+    Facts g = party();
+    for (int i = 0; i < 3; ++i)
+    {
+        g.taskReply = 0;
+        g.taskText.clear();
+        order = Tick(p, g);
+        CHECK(order.compare(0, 5, "loot ") == 0 && p.state == State::Running);
+        g.taskReply = 2;
+        g.taskText = empty;
+        Tick(p, g);
+    }
+    g.taskReply = 0;
+    g.taskText.clear();
+    Tick(p, g);
+    CHECK(p.state == State::Paused);
+    CHECK(p.note.find("(tried Tanky Healy Stabby)") != std::string::npos);
+    CHECK(p.note.find("item 7741 missing") != std::string::npos);
+
+    // A window that never opened is no empty window: the pause as before.
+    Run q = Start(&plan);
+    Facts h = party();
+    order = Tick(q, h);
+    CHECK(order.compare(0, 5, "loot ") == 0);
+    h.taskReply = 2;
+    h.taskText = "Loot timed out: act-started=yes, watch=yes, loot-view=no, cast-active=no, window-finished=no, "
+        "in-range=yes, items-taken=0, open-spell=0, cast-seen=no.";
+    Tick(q, h);
+    CHECK(q.state == State::Paused && q.step == 0);
+    CHECK(q.note.find("Loot timed out") != std::string::npos);
+}
+
 // ---- loot step: free-for-all detour (AiPlayerbot.DungeonRunLootFfa) ----
 
 static char const* const kFfaRights = "failed: This corpse has nothing this bot may loot under the group's loot rules "
@@ -25344,6 +25429,43 @@ static void TestDirectLosWalksBackOnce()
     OrderRefused(n, "move 30.0 0.0 0.0 direct", "no-ground: no ground at the point");
     CHECK(n.state == State::Paused && n.directLosRetryStep == static_cast<std::size_t>(-1));
     CHECK(n.directLosWalkStep == static_cast<std::size_t>(-1) && !n.directLosWalk);
+}
+
+// uld-full-1200 step 42: the step's own direct order was refused `too-far` after a fight carried the party 37 yd off.
+// That is the same situation as no-los (#1139/#1143): the lead bot walks back once; a follower refusal keeps its own
+// straggler path and is no walk back.
+static void TestDirectTooFarWalksBackOnce()
+{
+    auto withLeg = [](PlanStep s, std::uint8_t leg)
+    {
+        s.leg = leg;
+        return s;
+    };
+    DungeonPlan plan;
+    plan.steps = {withLeg(Step(PlanStepKind::Move, 10), 5), withLeg(Step(PlanStepKind::Move, 20), 5),
+        withLeg(Step(PlanStepKind::MoveDirect, 30), 5), withLeg(Step(PlanStepKind::Move, 30), 5)};
+    char const* tooFar = "too-far: The point is more than 25 yd (or 8 yd up or down) from Ulwar. A direct step is "
+        "short: walk closer first.";
+    Run r = Start(&plan, 2);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", tooFar);
+    CHECK(r.state == State::Running);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.directLosWalk);
+    CHECK(r.directLosWalkStep == 2 && r.directLosWalkPoint == 1);
+    CHECK(r.directLosRetryStep == static_cast<std::size_t>(-1)); // armed only once the lead bot stands there
+    CHECK(r.note.find("the point of step 2") != std::string::npos);
+    // A resume of the same step does not give the walk back again: the same refusal pauses.
+    r.walkBack = false;
+    ResetStep(r);
+    OrderRefused(r, "move 30.0 0.0 0.0 direct", tooFar);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("too-far") != std::string::npos);
+    // A follower refusal is not the lead's: no walk back, its own straggler path as today.
+    Run f = Start(&plan, 2);
+    OrderRefused(f, "move 30.0 0.0 0.0 direct", "too-far: Ulpri is not with Ulwar (no navmesh path of at most 10 yd "
+        "to its spot, and not within 2 yd of it on its floor in its sight). A direct step takes the lead bot's line: "
+        "gather the party on it first.");
+    CHECK(!f.directLosWalk);
+    CHECK(f.directLosWalkStep == static_cast<std::size_t>(-1));
 }
 
 // #1143 round 2: the walk back's single retry is armed only when the lead bot is confirmed on the point it walked
@@ -64879,6 +65001,7 @@ int main()
     TestUseItemPausesOnSplitInputs();
     TestLootStepIsDoneWhenAnyPartyBotHasTheItem();
     TestLootRefusalTriesTheTurnBotThenEachBot();
+    TestLootEmptyWindowAsksNextBot();
     TestLootAlreadyOpenAfterTheFightItStartedIsDone();
     TestLootQuestOnlyChestIsDoneNotAPause();
     TestLootFightCutSurvivesResumeAndWipe();
@@ -65433,6 +65556,7 @@ int main()
     TestEscapeSegmentCheck();
     TestIslandLeavesDirectStepsAlone();
     TestDirectLosWalksBackOnce();
+    TestDirectTooFarWalksBackOnce();
     TestDirectLosRetryOnlyAfterArrival();
     TestSingleIslandReadingChangesNothing();
     TestSecondReadingConfirmsTheIsland();
