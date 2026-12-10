@@ -64,7 +64,7 @@ Every value is read when the bot engine starts, so a change needs a server resta
 | [`AiPlayerbot.DungeonRunRouteReturnStallSec`](#aiplayerbotdungeonrunroutereturnstallsec) | `60` | A walking-back member with no progress toward the lead bot for this long is brought to it by teleport (bots only). |
 | [`AiPlayerbot.DungeonRunRouteReturnFightCeilingSec`](#aiplayerbotdungeonrunroutereturnfightceilingsec) | `120` | A walking-back member in a fight of its own gets the tank instead of a pause; the run waits this long with the enemy losing no health. |
 | [`AiPlayerbot.DungeonRunRouteReturnFarYd`](#aiplayerbotdungeonrunroutereturnfaryd) | `30` | A revived member starts the walk to the lead bot only this far from it (or at the entrance). |
-| [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party. |
+| [`AiPlayerbot.DungeonRunStandPullLeash`](#aiplayerbotdungeonrunstandpullleash) | `1` | Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party, and never chases toward the next packs. |
 | [`AiPlayerbot.DungeonRunStandPullLosPause`](#aiplayerbotdungeonrunstandpulllospause) | `0` | A stand-pull row whose stand cannot see the pull's unit is logged, and with `1` pauses instead of the tank walking off the stand to shoot it. |
 | [`AiPlayerbot.DungeonRunStallGuards`](#aiplayerbotdungeonrunstallguards) | `0` | A walk the party never moves on, or a partial route it keeps looping, is given up with a pause once the walk's own retries, stand-in search and rescues have failed. |
 | [`AiPlayerbot.DungeonRunTauntGate`](#aiplayerbotdungeonruntauntgate) | `0` | A tank does not taunt a unit that needs an aura it does not carry. |
@@ -619,7 +619,7 @@ at least this far away, or within 40 yd of the plan's first point (the entrance 
 
 ### `AiPlayerbot.DungeonRunStandPullLeash`
 Once a stand-pull row's pack is engaged the tank is walked back to the stand and held there, so the pack comes to the party.
-**Default:** `1` (it is the fix for the party being pulled off its stand) · **Values:** `0` off (no walk back, no hold), `1` on · **Restart:** not needed (read every tick)
+**Default:** `1` (it is the fix for the party being pulled off its stand) · **Values:** `0` off (no walk back, no hold, no chase bound), `1` on · **Restart:** not needed (read every tick)
 
 <details>
 <summary>How it works in detail</summary>
@@ -634,6 +634,21 @@ tank is under 50% health, when a healer is hit while more than 30 yd from the ta
 (the held tank would leave the adds on them), when the six walks are spent with the tank still off the stand, when the host refuses the walk (the line says so, the run never pauses for it), when the engaged fight has run 90 s, or when the tank stands more than 50 yd from the stand (that fight is not the stand's).
 While another rule moves the tank in the fight the hold stands aside. The walk back is sent only when nothing else of that tick sent an order. It keeps the tank's pull handoff (its current target, attack target and selection survive the reset the walk makes), and the host drops a queued walk at execution when the hold was released, the step moved on or a newer walk of the hold went out. A release writes `stand-pull-tank-hold-lifted` with its reason to the run's events. The existing member leash
 (ranged members and healers within 6 yd of the stand) is unchanged.
+
+The tank's reach also has a step-long outer bound. From the row's pullback from the stand, once the row's fight has begun, until the step ends, the tank
+never walks or chases toward a unit more than 40 yd from the stand that is within 50 yd of one of the next four pull or boss rows of the leg: it stands
+where it is, its other actions (its taunt, its target switch, its ranged shot, a dodge) go on, and no movement is added. Before the fight the bound is off:
+the tank walks out to the unit the row's pull selected, wherever it stands. The bound holds whatever the target is: after the hold is lifted, after the
+fight's leash has ended and for a unit running from the fight, which the leash lets the tank go after. A creature of the row's own pack is never held, wherever
+it stands: the bound is about the next packs, and the tank must reach the pack it pulled. The row's own creatures are the ones its authored unit rows name,
+plus the spawns of its entries in its radius that no later row owns, and every member of the formations those creatures walk in (a follower that joins the
+pack without a unit row of its own), i.e. the same set the pack read uses; a unit the row's fight recorded as its own survivor is the row's too, even with no
+spawn or formation of the row's own (a joiner that fought with the pack), and so is every unit the row's own pull selected, from the moment the pull goes
+out. A later row's unit at its own spot (and a pet, which has no spawn or formation) is
+still held. One `[BOT] stand-chase-veto` line per tank per 5 s names the unit and the tank's distance from the stand. Gnomeregan step
+170 (12-09): the tank's hold was lifted 10 s into the fight, it chased the next packs and died 105 yd from the stand with the whole party (a wipe); with the
+bound it stays on the stand's ramp. Maraudon Orange step 171's dryad pair spawns 59 yd from its stand and 21 yd from the later larva row's point: without
+the own-pack rule the bound refused the tank its own dryads.
 
 The opening is logged whatever the key says: `stand-pull-order` when the pullback goes out (where the tank stands and its distance from the stand) and
 `stand-pull-open` on the fight's first tick (the same two numbers), and `stand-pull-tank-hold` for each walk back.

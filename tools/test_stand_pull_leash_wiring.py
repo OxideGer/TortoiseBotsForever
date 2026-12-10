@@ -13,6 +13,8 @@ RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 PLAN_H = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
 RUN_POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
+FACTS_H = (ROOT / "forever/src/host/run/TbRunFacts.h").read_text()
+FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -60,7 +62,10 @@ class StandPullLeashWiringTest(unittest.TestCase):
         # #949 dme-9: the tank is no longer exempt from the leash's reach hook: its own rule (StandPullTankReach) decides.
         fn = body(REACH, "int ai::StandPullLeashVerdict(")
         # The direction: held (true) is the hook's 1, free is 0. Flipping either end would hold nothing / everything.
-        self.assertIn("return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;", fn)
+        # fu-holdleash: the stand hold answers first, then a sweeping hold's own leash (HoldTankHeld) in the same direction.
+        self.assertIn("if (StandPullTankHeld(bot, target, leash, facts))", fn)
+        self.assertIn("return HoldTankHeld(bot, target) ? 1 : 0;", fn)
+        self.assertLess(fn.index("StandPullTankHeld("), fn.index("return HoldTankHeld(bot, target) ? 1 : 0;"))
         self.assertLess(fn.index("StandLeashOfMember("), fn.index("StandPullTankHeld("))
         helper = body(REACH, "bool StandPullTankHeld(", "\n}\n")
         self.assertRegex(helper, r"if \(ai::StandPullTankReach\(leash, facts\) == ai::StandPullReach::Free\)\s*return false;")
@@ -110,6 +115,93 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("StandPullPointSees(bot, target,", fn)
         self.assertIn("facts.pointSees = false;", fn)
         self.assertIn("!r.pointSees", POLICY)
+
+    def test_the_tank_chase_veto_sits_before_the_leash_read(self):
+        # #1203: the veto must outlive the leash (in the Gnomeregan evidence the leash was already gone), so both of the tank's
+        # read points ask it before StandLeashOfMember.
+        verdict = body(REACH, "int ai::StandPullLeashVerdict(")
+        self.assertIn("if (tank && StandChaseVetoHeld(bot, target))", verdict)
+        self.assertLess(verdict.index("StandChaseVetoHeld(bot, target)"), verdict.index("StandLeashOfMember("))
+        supervise = body(REACH, "bool ai::StandPullLeashSupervise(")
+        self.assertLess(supervise.index("StandChaseVetoHeld(bot, chased)"), supervise.index("StandLeashOfMember("))
+        self.assertLess(supervise.index("if (chased && "), supervise.index("StandChaseVetoHeld(bot, chased)"))
+
+    def test_the_chase_veto_issues_no_move(self):
+        # #1203: a refusal only: no walk, no attack, no order, and the chase stop is StandPullTankHeld's own.
+        fn = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
+        for gone in ("MoveTo(", "MovePoint", "Attack(", "DoOrder", "BotOrder"):
+            self.assertNotIn(gone, fn)
+        for line in ("mm.Clear();", "mm.Clear(MOTION_SLOT_DEFAULT);", "mm.MoveIdle();"):
+            self.assertIn(line, fn)
+        self.assertIn("[BOT] stand-chase-veto", fn)
+        self.assertIn(">= 5000", fn)
+
+    def test_the_host_veto_read_is_the_leads_and_the_key_first(self):
+        # #1203: one key (key 0 = this veto off too, no new key), only the lead bot's record (a bound member gets false).
+        fn = body(RUN, "bool StandChaseVetoOfMember(")
+        self.assertLess(fn.index("sPlayerbotAIConfig.dungeonRunStandPullLeash"), fn.index("rec->leader"))
+        self.assertIn("rec->leader != guid", fn)
+        self.assertIn("DungeonRun::StandChaseVetoFor(rec->run)", fn)
+        self.assertIn("out = ai::StandChaseVeto();", fn)
+        self.assertIn("bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out);", PLAN_H)
+
+    def test_the_veto_never_holds_a_reach_toward_the_rows_own_units(self):
+        # #1517 r2: the row's own spawns are the pack read's (StandPullOwnSpawnIds -> Facts -> Run), and the target is judged
+        # with them: the tank must reach its own pack, the veto keeps the next packs only.
+        fn = body(RUN, "bool StandChaseVetoOfMember(")
+        self.assertIn("creature->GetSpawnId()", fn)
+        self.assertIn("creature->GetFormation()", fn)
+        self.assertIn("group->GetLeaderSpawnId()", fn)
+        self.assertIn("rec->chaseRowOwn.count(target->GetGUID())", fn)
+        self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,", fn)
+        self.assertIn("DungeonRun::KeepChaseOwnSpawns(rec.run, f);", FACTS)
+        store = body(RUN_POLICY, "inline void KeepChaseOwnSpawns(", "\n}\n")
+        self.assertIn("r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);", store)
+        self.assertIn("r.standChaseOwnFormations = std::move(f.standPullOwnFormations);", store)
+        self.assertIn("r.standChaseOwnStep = r.step;", store)
+        own = body(RUN_POLICY, "inline bool StandChaseVetoOwnUnit(", "\n}\n")
+        self.assertIn("if (rowSurvivor)", own)
+        self.assertIn("r.standChaseOwnStep != r.step", own)
+        self.assertIn("r.standChaseOwnSpawns.end(), spawnId", own)
+        self.assertIn("r.standChaseOwnFormations.end(), formationSpawnId", own)
+
+    def test_the_chase_veto_spares_the_rows_own_records(self):
+        # #1517 r4/r5/r6: both of the row's own records (stepOwnFought, the units its fight took, and joinerPack, the pack its
+        # pull took) are handles; the host publishes all of them as full guids for the map threads (no unit state read, no
+        # lookup budget), once per facts read and again after the policy tick that adds to them, so a target either record
+        # names is never vetoed.
+        fn = body(FACTS, "void ReadStep(Ctx& c, Facts& f)", "\n}\n")
+        self.assertIn("PublishChaseRowOwn(*c.rec);", fn)
+        self.assertNotIn("chaseRowOwn.insert", fn)  # the state read decides nothing
+        publish = body(FACTS, "void PublishChaseRowOwn(RunRec& rec)", "\n}\n")
+        self.assertIn("facts::FillChaseRowOwn(rec.run,", publish)
+        self.assertIn("ResolveHandle(leader, handle, out)", publish)
+        fill = body(FACTS_PURE, "void FillChaseRowOwn(", "\n}\n")
+        self.assertIn("for (std::uint64_t handle : r.stepOwnFought)", fill)
+        self.assertIn("for (std::uint64_t handle : r.joinerPack)", fill)
+        self.assertNotIn("kStepFightLookups", fill)
+        self.assertNotIn("OwnUnitState", fill)
+        tick = body(RUN, "std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);",
+                    "ApplyCombatDrops(rec, facts, nowMs);")
+        self.assertIn("PublishChaseRowOwn(rec);", tick)  # after the only writer that adds to the record
+        self.assertIn("void PublishChaseRowOwn(RunRec& rec);", FACTS_H)
+        self.assertIn("chaseRowOwn;", (ROOT / "forever/src/host/run/TbRun.h").read_text())
+        verdict = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
+        self.assertIn("TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto)", verdict)
+
+    def test_the_chase_veto_waits_for_the_rows_fight(self):
+        # #1517 r6: the bound is a fight's. Before the row's fight has begun the run's own records are empty, so the veto
+        # would refuse the tank the approach to the row's ordered pull: it is off until the party is in the fight on this step.
+        fn = body(FACTS, "bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* report)", "\n}\n")
+        self.assertIn("DungeonRun::KeepChaseFightStarted(rec.run, f);", fn)
+        keep = body(RUN_POLICY, "inline void KeepChaseFightStarted(", "\n}\n")
+        self.assertIn("if (f.anyInCombat)", keep)
+        self.assertIn("r.standChaseFightStep = r.step;", keep)
+        veto = body(RUN_POLICY, "inline ai::StandChaseVeto StandChaseVetoFor(", "\n}\n")
+        self.assertIn("r.standChaseFightStep != r.step", veto)
+        self.assertNotIn("standLeashFought", veto)  # the marker outlives the leash it armed the veto with
+        reset = body(RUN_POLICY, "inline void ResetStep(", "\n}\n")
+        self.assertIn("r.standChaseFightStep = static_cast<std::size_t>(-1);", reset)
 
     def test_sight_helper_uses_the_compat_line_of_sight(self):
         fn = body(REACH, "bool StandPullPointSees(", "\n}\n")

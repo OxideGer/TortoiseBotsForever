@@ -53,6 +53,21 @@ bool UnitIsFleeing(Unit* unit);
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
+// gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank): the row's stand and the next pull/boss rows of its leg
+// (DungeonRun::StandChaseVetoFor), the outer bound on the tank's reach for the whole step (StandChaseVetoedUnit), for one target. False: no
+// running run, the player is not its lead bot (the veto is the tank's own), the row's pullback did not go out from the stand this step,
+// the target is one of the row's own creatures (StandChaseVetoOwnUnit: its spawn, the formation it walks in when one of
+// the row's own units walks it, or the row's fight record marking it a survivor), or AiPlayerbot.DungeonRunStandPullLeash is
+// 0 (no new key). Read by the
+// tank's own reach (ReachTargetActions.cpp StandChaseVetoHeld). Same lock-free read as above.
+bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out);
+
+// fu-holdleash: the sweeping hold's fight leash for the tank of the bot-led running run it leads (DungeonRun::HoldTankLeashFor): the
+// hold spot, the fight edge (radius + kHoldLeashOverYd) and the crew bound (kPlanFlagCrewGuard holds). False: no running bot-led run
+// this player leads, or the run is not in a HoldSweeps hold's event fight. Read by the tank's own reach (ReachTargetActions.cpp
+// HoldTankHeld). Same lock-free read as StandLeashOfMember.
+bool HoldLeashOfTank(Player* tank, ai::HoldTankLeash& out);
+
 // #1049: the fight tether of the bot-only dungeon run this player is a (non-tank) member of (AiPlayerbot.DungeonRunFightTetherYd, FightTetherPolicy.h):
 // the anchor (the tank, or the stand during a stand pull) and the tank's spot, read live. False: no running bot-only run, the player is its tank, the
 // key is 0, the lead bot is not on the player's map, or no fight (neither the player nor the lead bot is in combat). Same lock-free read as above.

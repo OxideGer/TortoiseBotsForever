@@ -55,6 +55,66 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     }
     return true;
 }
+
+// gnome-full-1517: the stand chase veto (DungeonRun::StandChaseVetoedUnit). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
+// pull/boss rows is no reach, whatever the leash says: in the Gnomeregan step-170 wipe the leash was already gone when it chased the
+// next packs. The row's own creatures are never vetoed, whatever their distance (the host read resolves their spawns, their formations and
+// the fight record's survivors): the tank must reach its own pack. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing
+// else is stopped, no move is issued), and writes one log line per bot per 5 s.
+bool StandChaseVetoHeld(Player* bot, Unit* target)
+{
+    ai::StandChaseVeto veto;
+    if (!TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto) || !veto.on)
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    thread_local std::unordered_map<uint64, uint32> lastLog;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastLog.find(key);
+    if (last == lastLog.end() || now - last->second >= 5000)
+    {
+        if (lastLog.size() > 4096)
+            lastLog.clear();
+        lastLog[key] = now;
+        float const away = ai::StandPullLeashDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), veto.x, veto.y,
+            veto.z);
+        sLog.outBasic("[BOT] stand-chase-veto %s target=%u guid=%llu stand=%.1f", (bot->GetName()).c_str(), target->GetEntry(),
+            (unsigned long long)key, away);
+    }
+    return true;
+}
+
+// fu-holdleash: the tank's reach toward `target` under a sweeping hold's fight leash (DungeonRun::HoldTankLeashFor, ai::HoldTankReach).
+// zf-stairs-2010: the tank's chase followed a Sandfury down the ramp to the stairs' base, 50 yd off the hold spot, in between the run's
+// 4 s move orders (HoldLeashTick); zf-full2-1733: 29.7 yd off on wave 2, then the wipe. The tank stands and fights what comes to the
+// spot; inside a crew-guard hold's crew bound (radius + 10 yd) every unit is free, so one the sweep picks at 14-18 yd is not
+// held and the sweep does not stall; past the bound the tank stands and fights what comes to it. True when held, and then a
+// chase of THIS target under way ends (taunt, ranged shot and target switch still run; nothing else is stopped).
+bool HoldTankHeld(Player* bot, Unit* target)
+{
+    if (!PlayerbotAI::IsTank(bot, true))
+        return false;
+    ai::HoldTankLeash leash;
+    if (!TortoiseBots::run::HoldLeashOfTank(bot, leash))
+        return false;
+    if (ai::HoldTankReach(leash, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ())
+            == ai::StandPullReach::Free)
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    return true;
+}
 }
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
@@ -122,14 +182,21 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
         sServerFacade.IsFriendlyTo(bot, target))
         return 0;
     bool const tank = PlayerbotAI::IsTank(bot, true);
+    // gnome-full-1517: the tank's step-long outer bound sits before the leash read: in the evidence the leash was gone, and this must hold then.
+    if (tank && StandChaseVetoHeld(bot, target))
+        return 1;
     StandPullLeash leash;
     StandPullReachFacts facts;
     uint64_t tankTarget = 0;
     if (!TortoiseBots::run::StandLeashOfMember(bot, leash, facts.tankFighting, tankTarget))
-        return 0;
+        return (tank && HoldTankHeld(bot, target)) ? 1 : 0; // fu-holdleash: a sweeping hold's leash, no stand pull to read
     leash.on = true;
     if (tank)
-        return StandPullTankHeld(bot, target, leash, facts) ? 1 : 0;
+    {
+        if (StandPullTankHeld(bot, target, leash, facts))
+            return 1;
+        return HoldTankHeld(bot, target) ? 1 : 0;
+    }
     facts.melee = !ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot, true);
     facts.bx = bot->GetPositionX();
     facts.by = bot->GetPositionY();
@@ -210,6 +277,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
         if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased))
         {
+            // gnome-full-1517: the chase the core already runs (an attack order) ends here too, before the leash's own tank read.
+            if (StandChaseVetoHeld(bot, chased))
+                return false;
             StandPullLeash tankLeash;
             StandPullReachFacts tankFacts;
             uint64_t tankTank = 0;
@@ -218,6 +288,7 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
                 tankLeash.on = true;
                 StandPullTankHeld(bot, chased, tankLeash, tankFacts);
             }
+            HoldTankHeld(bot, chased); // fu-holdleash: a chase that started inside the hold's edge ends once the unit is past it
         }
         return false;
     }

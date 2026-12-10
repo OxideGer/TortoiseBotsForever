@@ -2164,6 +2164,13 @@ struct Facts
     // row. A spawn the map does not know (unloaded, no respawn pending) is left out (unread, never dead); one whose
     // body is gone with a respawn pending is listed dead.
     std::vector<PackSpawnFact> stepPackSpawns;
+    // A stand-pull pull row's own creatures by spawn id (fx::StandPullOwnSpawnIds): the row's unit rows matched on the map and
+    // the spawns of its entries in its radius no later step owns. Run::standChaseOwnSpawns keeps them for the step
+    // (ScopeStandPullFacts), where the chase veto of the map threads reads them. `standPullOwnFormations` is the formation each
+    // of those spawns walks in, by its leader's spawn id: a pack member with no unit row of its own (a follower that joins with
+    // the row's units) is the row's too (Run::standChaseOwnFormations).
+    std::vector<std::uint32_t> standPullOwnSpawns;
+    std::vector<std::uint32_t> standPullOwnFormations;
     float leadX = 0.0f, leadY = 0.0f, leadZ = 0.0f;
     // The lead bot stands off the floor (LeadOffFloor): the glue reads it with the teleport landing's feet probe. A
     // summon or a teleport return drops a member at the lead bot's own position, so none goes there while it is set.
@@ -2549,6 +2556,7 @@ struct Facts
     bool keyNpcAlive = false;
     std::uint64_t keyNpcGuid = 0;       // the living one's handle (a unit whose victim it is: UnitFact::victimKey)
     bool keyNpcCorpse = false;          // a dead one of the creature seen alive (Run::keyNpcGuid) was read: proof of his death
+    bool keyNpcInCombat = false;        // the living key NPC is in combat (Unit::IsInCombat): a rest waits while he fights (KeyNpcRestHolds)
     std::string keyNpcName;
     // The living units whose victim is the escort's NPC, read on every step of the event (its walk legs and the pulls
     // beside him too, not only a hold): the guard sends the party at them off the NPC, whatever their entry or distance.
@@ -3477,6 +3485,17 @@ struct Run
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
     std::size_t standPullOwnStep = static_cast<std::size_t>(-1);
+    // ... and its own creatures by spawn id (Facts::standPullOwnSpawns, the read's rule), read by the map threads' chase veto
+    // (DungeonRun::StandChaseVetoedUnit): the tank never holds a reach toward one of them, or toward a member of the formation one
+    // of them walks in (standChaseOwnFormations: the formation leader's spawn id, a joiner with no unit row included). Kept for
+    // standChaseOwnStep.
+    std::vector<std::uint32_t> standChaseOwnSpawns;
+    std::vector<std::uint32_t> standChaseOwnFormations;
+    std::size_t standChaseOwnStep = static_cast<std::size_t>(-1);
+    // The step whose fight has begun (KeepChaseFightStarted: the party in combat on it). The chase veto bounds a fight's
+    // chase only: before the fight the tank must walk its ordered pull out to a unit the run's records do not name yet.
+    // Cleared with the step (ResetStep); the end of the fight does not clear it, the veto outliving the leash that armed it.
+    std::size_t standChaseFightStep = static_cast<std::size_t>(-1);
     // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation while the
     // read's nearest Left unit is another formation's (bounded as the gate's own wait: two loops, 180 s, with straggler
     // pull off and no plan boss, else 600 s; then the row's clear rules as before, no new pause), and what decided the
@@ -5742,6 +5761,7 @@ inline void ResetStep(Run& r)
     r.standHoldWalks.clear();
     r.standLeashOn = false;
     r.standLeashStep = static_cast<std::size_t>(-1);
+    r.standChaseFightStep = static_cast<std::size_t>(-1);
     r.standLeashFightMs = 0;
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
@@ -15565,6 +15585,77 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     return l;
 }
 
+// gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach
+// (TortoiseBots::run::StandChaseVetoOfMember). Off unless the row's pullback went out from the stand this step (ArmStandLeash sets
+// Run::standLeashStep; ResetStep clears it; a pull that did not go out from the stand leaves it): the veto then outlives the leash
+// itself, which is the point. Off before the row's fight has begun too (Run::standChaseFightStep, KeepChaseFightStarted): the
+// bound is a fight's, and pre-fight it would refuse the row's own ordered pull. The stand is the row's move row; the points are
+// the first ai::kStandChaseVetoPoints rows after it in the leg of kind Pull or Boss (stopping at the first row of another leg), a
+// row within ai::kStandChaseVetoSamePackYd of this row's own point left out (the same pack).
+inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
+{
+    ai::StandChaseVeto v;
+    if (r.state != State::Running || !r.plan || r.standLeashStep != r.step || r.standChaseFightStep != r.step)
+        return v;
+    const PlanStep* const st = StandPullRowStand(r);
+    const PlanStep* const s = Current(r);
+    if (!st || !s)
+        return v;
+    v.on = true;
+    v.x = st->x;
+    v.y = st->y;
+    v.z = st->z;
+    for (std::size_t j = r.step + 1; j < r.plan->steps.size() && v.n < ai::kStandChaseVetoPoints; ++j)
+    {
+        const PlanStep& next = r.plan->steps[j];
+        if (next.leg != s->leg)
+            break;
+        if (next.kind != PlanStepKind::Pull && next.kind != PlanStepKind::Boss)
+            continue;
+        if (ai::PlanDistance(next.x, next.y, next.z, s->x, s->y, s->z) <= ai::kStandChaseVetoSamePackYd)
+            continue;
+        v.px[v.n] = next.x;
+        v.py[v.n] = next.y;
+        v.pz[v.n] = next.z;
+        ++v.n;
+    }
+    return v;
+}
+
+// gnome-full-1517 r2: whether the target is one of the current row's own creatures, by spawn id, by the formation it walks
+// in, or by the run's own records of the row. Run::standChaseOwnSpawns holds the row's creatures for the step (ScopeStandPullFacts):
+// the row's unit rows matched on the map, and the spawns of the entries it names in its radius that no later step owns
+// (fx::StandPullOwnSpawnIds, the pack read's own rule). Run::standChaseOwnFormations holds the formations those creatures
+// walk in, by their leader's spawn id (fx::StandPullOwnFormations): the pack read keeps every member of an owned formation
+// (#942), so a follower that joins with the row's units, with no unit row of its own, is the row's too. `rowSurvivor` is the
+// host's answer whether one of the row's own records names the target: the units its fight took (Run::stepOwnFought, a joiner
+// that fought with the row) or the pack its pull took (Run::joinerPack, the unit the row ordered the tank to pull, recorded
+// before combat starts). The veto bounds the tank's reach toward the NEXT packs; its own pack is never its business, wherever a
+// member stands: Maraudon Orange row 21 owns both dryads, whose spawns lie 59 yd from the stand and 21 yd from the later larva
+// row's point, i.e. inside the veto.
+inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint32_t formationSpawnId, bool rowSurvivor)
+{
+    if (rowSurvivor)
+        return true;
+    if (r.standChaseOwnStep != r.step)
+        return false;
+    if (spawnId && std::find(r.standChaseOwnSpawns.begin(), r.standChaseOwnSpawns.end(), spawnId) != r.standChaseOwnSpawns.end())
+        return true;
+    return formationSpawnId &&
+        std::find(r.standChaseOwnFormations.begin(), r.standChaseOwnFormations.end(), formationSpawnId) !=
+            r.standChaseOwnFormations.end();
+}
+
+// The chase veto for one unit: past the stand's edge and near a later row's point (StandChaseVetoed), and not the row's own
+// (StandChaseVetoOwnUnit). `formationSpawnId` is the spawn id of the leader of the formation the target walks in (0: none),
+// `rowSurvivor` the host's read of the row's own records (its fight's, its pull's). A target with no spawn id read (a pet) is
+// judged by its position, formation and those records alone.
+inline bool StandChaseVetoedUnit(const ai::StandChaseVeto& v, const Run& r, std::uint32_t spawnId,
+    std::uint32_t formationSpawnId, bool rowSurvivor, float tx, float ty, float tz)
+{
+    return !StandChaseVetoOwnUnit(r, spawnId, formationSpawnId, rowSurvivor) && StandChaseVetoed(v, tx, ty, tz);
+}
+
 // The plan's own stand for a pull or boss row: the move row right before it in the same leg (the approach row the
 // plan walks the party to), whether or not the row carries kPlanFlagStandPull. AiPlayerbot.DungeonRunStandDiscipline
 // uses it as the only stand a pull row may fire from. Null: no authored approach.
@@ -23239,6 +23330,32 @@ inline std::string StandPullCannotShootLine(const std::string& unit, const std::
     return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume pulls it as a plain pull";
 }
 
+// The current row's own creatures by spawn id, and the formations they walk in, for the chase veto of the map threads
+// (DungeonRun::StandChaseVetoOwnUnit): the facts read fills Facts::standPullOwnSpawns / standPullOwnFormations for the run's
+// current pull or boss row only, so the sets are exactly what this tick resolved. A step change clears them (the staleness
+// guard is Run::standChaseOwnStep).
+inline void KeepChaseOwnSpawns(Run& r, Facts& f)
+{
+    if (r.standChaseOwnStep != r.step)
+    {
+        r.standChaseOwnSpawns.clear();
+        r.standChaseOwnFormations.clear();
+        r.standChaseOwnStep = r.step;
+    }
+    r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);
+    r.standChaseOwnFormations = std::move(f.standPullOwnFormations);
+}
+
+// gnome-full-1517 r6: the row's fight has begun (the party in combat on this step: the leash's standLeashFought read every
+// tick). The chase veto bounds a fight's chase, and before the fight the tank walks its ordered pull out: a unit selected by
+// that pull can stand past the stand's edge and near a later row's point, and the run's records (the fight's, the pulled
+// pack's) cannot name it until the pull lands. So the veto stays off until this says otherwise (StandChaseVetoFor).
+inline void KeepChaseFightStarted(Run& r, const Facts& f)
+{
+    if (f.anyInCombat)
+        r.standChaseFightStep = r.step;
+}
+
 // A stand-pull pull row's pack is its formations: those with a unit whose DB spawn lies in the row's radius
 // (UnitFact::spawnOwned), wherever their loop has taken them. Zul'Gurub's plateau: five bat formations share the
 // entries 11368/14750 and their loops cross, so a row listing every waypoint unit of its entries within its see
@@ -27007,6 +27124,15 @@ inline bool EscortRestHolds(const Run& r, const Facts& f)
     return r.escortNpcStandMs < kEscortNpcStillMs;
 }
 
+// A crew-guard event's key NPC fighting (Weegli at the stairs' foot, zf-stairs2-0040): no rest while he fights; the rest is owed
+// again once he is out of combat, and the plan's next rows take the party to him.
+inline bool KeyNpcRestHolds(const Run& r, const Facts& f)
+{
+    return CrewKeyEntry(r) != 0 && f.keyNpcRead && f.keyNpcAlive && f.keyNpcInCombat;
+}
+
+inline bool EventRestHolds(const Run& r, const Facts& f) { return EscortRestHolds(r, f) || KeyNpcRestHolds(r, f); }
+
 // A wipe regroup inside a hold whose encounter has reset: the encounter is not
 // done, so waiting on the spot would wait for an event nobody restarted
 // (events-5: the wipe at 01:38:23 was followed by a regroup and a walk back to
@@ -29043,6 +29169,27 @@ inline bool HoldLeashTick(Run& r, const Facts& f, const ai::PlanStep& s, std::ui
     order = MoveOrder(s.x, s.y, s.z, false);
     r.note = "event: the tank back to the hold spot (" + Num(away) + " yd off in the fight)";
     return true;
+}
+
+// The same sweeping hold's fight leash, read by the tank's own reach (ai::HoldTankLeash, HoldTankReach): the spot, the fight edge
+// (radius + kHoldLeashOverYd) and the crew bound (radius + kCrewSweepOverYd). HoldLeashTick only sends its move order every
+// kHoldLeashRepeatMs; in between, the tank's chase followed a unit down the ramp in zf-stairs-2010 (50 yd off the spot) and
+// zf-full2-1733 (29.7 yd on wave 2), so the reach holds a chase of a unit past the edge and ends it.
+inline ai::HoldTankLeash HoldTankLeashFor(const Run& r)
+{
+    ai::HoldTankLeash l;
+    const PlanStep* const s = Current(r);
+    if (!s || r.state != State::Running || !HoldSweeps(*s) || !r.holdArrived || !r.eventOn || r.holdSweepFightMs > 0 ||
+        (s->flags & ai::kPlanFlagEscortNpc) != 0) // an escort hold follows its NPC
+        return l;
+    l.on = true;
+    l.x = s->x;
+    l.y = s->y;
+    l.z = s->z;
+    l.edgeYd = s->radius + kHoldLeashOverYd;
+    if ((s->flags & ai::kPlanFlagCrewGuard) != 0)
+        l.crewYd = s->radius + kCrewSweepOverYd;
+    return l;
 }
 
 // The tank on "stay" on the hold spot does not fight at all: an attack
@@ -37966,8 +38113,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
-        // The escort walks on: the rest is cut short and owed again at his next stand.
-        bool const escortHolds = EscortRestHolds(r, f);
+        // The event's NPC walks on or its key NPC fights: the rest is cut short and owed again (his next stand, the fight's end).
+        bool const eventHolds = EventRestHolds(r, f);
         // The pull's healer mana gate rests only until its line, not to the full rest lines: the next pull needs that much.
         // Its own clock ending the wait leaves the rest too, so the gate (not the rest phase) decides the pull or pause.
         bool const pullManaDone = r.restForPullMana && f.minHealerManaPct >= PullHealerManaLine(r, f);
@@ -37985,7 +38132,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             EnterPhase(r, Phase::Begin);
             r.note = "rest skipped: the party is in combat with units it cannot attack only";
         }
-        else if (escortHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
+        else if (eventHolds || rested || lightDone || pullManaDone || pullManaWaitDone || capHit ||
             (r.restForEating && (f.eating == 0 || r.eatWaitMs >= kRestCapMs)))
         {
             if (rested)
@@ -37996,7 +38143,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            bool const capShort = fullRestRow && capHit && !escortHolds && !Rested(f, lines);
+            bool const capShort = fullRestRow && capHit && !eventHolds && !Rested(f, lines);
             r.fullRestCapShort = capShort;
             r.restForEating = false;
             r.restForPullMana = false;
@@ -38005,7 +38152,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (Rested(f, lines) || (capHit && !capShort))
                 r.wipeFullRestDue = false;
             r.restWalkDue = true; // the next walk is watched for a lead bot left on its meal or stay
-            if (escortHolds)
+            if (eventHolds)
                 r.restDue = true;
             EnterPhase(r, Phase::Begin);
         }
@@ -38051,7 +38198,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (r.phase == Phase::Begin && !wipeReturnComing &&
         (s->kind == PlanStepKind::Move || s->kind == PlanStepKind::MoveDirect) && f.seen &&
         !f.anyInCombat && !InEvent(r) && !combatLetGo && f.minHealthPct < kWalkFloorHealthPct &&
-        r.floorRestStep != r.step && !EscortRestHolds(r, f))
+        r.floorRestStep != r.step && !EventRestHolds(r, f))
     {
         r.floorRestStep = r.step;
         r.restDue = false;
@@ -38097,13 +38244,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.note = "rest skipped: the party is in combat with units it cannot attack only, the rest waits for the flags";
             return order;
         }
-        // The escort walks on: the rest waits for his next stand (restDue stays owed), and a plan rest row is not
-        // finished on the move.
-        if (EscortRestHolds(r, f))
+        // The event's NPC walks on or its key NPC fights: the rest waits for his next stand or for the fight to end (restDue
+        // stays owed), and a plan rest row is not finished on the move.
+        if (EventRestHolds(r, f))
         {
             if (forced)
             {
-                r.note = "resting: waiting for the escort to stand still";
+                r.note = EscortRestHolds(r, f)
+                    ? "resting: waiting for the escort to stand still"
+                    : "resting: waiting for " +
+                        (f.keyNpcName.empty() ? std::to_string(CrewKeyEntry(r)) : f.keyNpcName) + " to leave his fight";
                 return order;
             }
         }
