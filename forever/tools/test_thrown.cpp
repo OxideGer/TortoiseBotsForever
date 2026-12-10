@@ -577,20 +577,33 @@ static void TestSpentFallBlocksMove()
 }
 
 // A spent fall cut short is let go only on ground of the bot's own (the collision floor right under its x/y) or in water: a navmesh
-// polygon beside it is a ledge's lip, and a stranded bot costs a probe at most once a second.
+// polygon beside it is a ledge's lip, a spline that expired after a relocation proves nothing, and a stranded bot costs a probe at most
+// once a second.
 static void TestSpentFallRelease()
 {
-    CHECK(kb::SpentFallReleased(0, false, false));      // the spline ran out: it took the bot where it was going
-    CHECK(kb::SpentFallReleased(-300, false, false));
-    CHECK(kb::SpentFallReleased(400, true, false));     // the ground is under the feet
-    CHECK(kb::SpentFallReleased(400, false, true));     // swimming
-    CHECK(!kb::SpentFallReleased(400, false, false));   // cut short in the air: the falling guard stays
+    CHECK(kb::SpentFallReleased(0, false, false, false));      // it ran out where the bot was flying
+    CHECK(kb::SpentFallReleased(-300, false, false, false));
+    CHECK(kb::SpentFallReleased(400, true, false, false));     // the ground is under the feet
+    CHECK(kb::SpentFallReleased(400, false, true, false));     // swimming
+    CHECK(!kb::SpentFallReleased(400, false, false, false));   // cut short in the air: the falling guard stays
+    CHECK(!kb::SpentFallReleased(0, false, false, true));      // expired, but relocated: only the ground check releases
+    CHECK(kb::SpentFallReleased(0, true, false, true));        // ground right under it after the teleport
+    CHECK(kb::SpentFallReleased(500, false, true, true));      // swimming after the teleport
 
     CHECK(kb::GroundUnderFeet(true, 10.0f, 10.0f));     // the floor at the feet
-    CHECK(kb::GroundUnderFeet(true, 8.1f, 10.0f));      // 1.9 yd under them
-    CHECK(kb::GroundUnderFeet(true, 10.3f, 10.0f));     // a step's lip at the feet
+    CHECK(kb::GroundUnderFeet(true, 8.0f, 10.0f));      // exactly 2 yd under them
+    CHECK(kb::GroundUnderFeet(true, 10.5f, 10.0f));     // the slope's own tolerance, still under it
+    CHECK(!kb::GroundUnderFeet(true, 10.6f, 10.0f));    // above the feet: a deck over the bot, never ground below
     CHECK(!kb::GroundUnderFeet(true, 7.9f, 10.0f));     // 2.1 yd under: a ledge's edge, not ground under the bot
     CHECK(!kb::GroundUnderFeet(false, 0.0f, 10.0f));    // nothing under the bot's own x/y
+
+    // A spline that ran out is trusted only where the bot was flying: another map, or more than 30 yd away, is a relocation (a teleport).
+    CHECK(!kb::Relocated(true, 1, 100.0f, 100.0f, 10.0f, 1, 129.0f, 100.0f, 10.0f));   // 29 yd away
+    CHECK(!kb::Relocated(true, 1, 100.0f, 100.0f, 10.0f, 1, 130.0f, 100.0f, 10.0f));   // exactly 30 yd
+    CHECK(kb::Relocated(true, 1, 100.0f, 100.0f, 10.0f, 1, 131.0f, 100.0f, 10.0f));    // 31 yd
+    CHECK(kb::Relocated(true, 1, 100.0f, 100.0f, 10.0f, 1, 100.0f, 100.0f, -21.0f));   // 31 yd straight down
+    CHECK(kb::Relocated(true, 1, 100.0f, 100.0f, 10.0f, 2, 100.0f, 100.0f, 10.0f));    // another map
+    CHECK(kb::Relocated(false, 0, 0.0f, 0.0f, 0.0f, 1, 100.0f, 100.0f, 10.0f));        // never seen running: no landing spot to trust
 
     CHECK(kb::ReleaseProbeDue(1500, 0));                 // never probed
     CHECK(!kb::ReleaseProbeDue(1800, 1500));             // the same second

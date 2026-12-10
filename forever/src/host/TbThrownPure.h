@@ -352,16 +352,37 @@ inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool ground
 // otherwise lose the falling guard and walk off.
 constexpr float kReleaseGroundYd = 2.0f;
 
+// A height up to this above the feet is still the ground it stands on: the core's terrain height carries its own search offset and
+// interpolates, so a surface above the feet is a ceiling, never ground below.
+constexpr float kGroundAboveFeetYd = 0.5f;
+
 inline bool GroundUnderFeet(bool collisionFound, float collisionZ, float feetZ)
 {
-    return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;
+    return collisionFound && collisionZ <= feetZ + kGroundAboveFeetYd && collisionZ >= feetZ - kReleaseGroundYd;
 }
 
-// The bot may let go of a spent fall: the spline ran out (it took the bot where it was going), the ground is right under it, or it
-// is swimming. Anything else keeps the block and is re-checked later.
-inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater)
+// How far (yd, in 3D) the bot may be from the spot its spline was last seen running before the move is a relocation (a teleport, a
+// summon), not the spline's own landing. A teleport finalises the spline with its elapsed time untouched, so a spline that reads
+// expired at the destination proves nothing about the ground there.
+constexpr float kRelocationYd = 30.0f;
+
+// Did the bot leave the spot its own spline was last seen at? Another map, or more than kRelocationYd away, is a relocation; a spline
+// that was never seen running has no known landing spot, so it is never trusted.
+inline bool Relocated(bool seen, uint32_t fromMapId, float fromX, float fromY, float fromZ, uint32_t mapId, float x, float y, float z)
 {
-    return remainingMs <= 0 || groundUnder || inWater;
+    if (!seen || mapId != fromMapId)
+        return true;
+    float const dx = x - fromX;
+    float const dy = y - fromY;
+    float const dz = z - fromZ;
+    return dx * dx + dy * dy + dz * dz > kRelocationYd * kRelocationYd;
+}
+
+// The bot may let go of a spent fall: the ground is right under it, it is swimming, or its spline ran out at the spot it was running
+// (not after a relocation). Anything else keeps the block and is re-checked later.
+inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater, bool relocated)
+{
+    return groundUnder || inWater || (remainingMs <= 0 && !relocated);
 }
 
 // A stranded bot (a spent fall with no ground of its own) is probed again at most this often (ms), never on every visit: the watcher

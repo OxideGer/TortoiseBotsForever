@@ -224,28 +224,38 @@ def check_ground(pure, thrown, brain, brain_h):
 
 def check_spent_fall(pure, thrown):
     """A finished fall spline still reads Falling and blocks every move: the watcher retires it with the core's forced stop, but
-    only on ground of the bot's own (a collision floor right under it) or in water, and a stranded bot is probed once a second."""
+    only on ground of the bot's own (a collision floor right under it) or in water — always checked after a relocation — and a
+    stranded bot is probed once a second."""
     if "inline bool SpentFallBlocksMove(bool splineDone, bool splineFalling, bool groundPending, bool snapPending)" not in pure:
         raise AssertionError("TbThrownPure.h misses the spent-fall decision")
     if "return splineDone && splineFalling && !groundPending && !snapPending;" not in pure:
         raise AssertionError("a spent fall is retired while the grounding fall or the snap is still pending")
     if "constexpr float kReleaseGroundYd = 2.0f;" not in pure:
         raise AssertionError("the release ground is not 2 yd under the feet")
+    if "constexpr float kGroundAboveFeetYd = 0.5f;" not in pure:
+        raise AssertionError("the release ground has no above-the-feet bound")
     if "inline bool GroundUnderFeet(bool collisionFound, float collisionZ, float feetZ)" not in pure:
         raise AssertionError("TbThrownPure.h misses the ground-under-the-feet decision")
-    if "return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;" not in pure:
-        raise AssertionError("a deep floor, or no floor at the bot's x/y, counts as ground under it")
-    if "inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater)" not in pure:
+    if "return collisionFound && collisionZ <= feetZ + kGroundAboveFeetYd && collisionZ >= feetZ - kReleaseGroundYd;" not in pure:
+        raise AssertionError("a ceiling above the feet, a deep floor, or no floor at the bot's x/y counts as ground under it")
+    if "inline bool SpentFallReleased(int32_t remainingMs, bool groundUnder, bool inWater, bool relocated)" not in pure:
         raise AssertionError("TbThrownPure.h misses the spent-fall release decision")
-    if "return remainingMs <= 0 || groundUnder || inWater;" not in pure:
-        raise AssertionError("a cut-short fall is released without ground under it or water")
+    if "return groundUnder || inWater || (remainingMs <= 0 && !relocated);" not in pure:
+        raise AssertionError("an expired spline after a relocation is released without the ground check")
+    if "constexpr float kRelocationYd = 30.0f;" not in pure:
+        raise AssertionError("the relocation distance is not 30 yd")
+    if ("inline bool Relocated(bool seen, uint32_t fromMapId, float fromX, float fromY, float fromZ, uint32_t mapId, float x, "
+            "float y, float z)" not in pure):
+        raise AssertionError("TbThrownPure.h misses the relocation decision")
+    if "if (!seen || mapId != fromMapId)" not in pure or "return dx * dx + dy * dy + dz * dz > kRelocationYd * kRelocationYd;" not in pure:
+        raise AssertionError("a relocation is not another map, a 3D move over 30 yd, or a spline never seen running")
     if ("inline bool ReleaseProbeDue(uint32_t nowMs, uint32_t lastMs)" not in pure or
             "int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs)" not in pure):
         raise AssertionError("a stranded bot is probed without the wrap-safe once-a-second throttle")
     helper = thrown[thrown.index("bool GroundBelowFeet(Player* bot)"):]
     helper = helper[:helper.index("\n}\n")]
-    if "bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), z, true, kb::kReleaseGroundYd)" not in helper:
-        raise AssertionError("the release ground is not the map height at the bot's own x/y")
+    if "bot->GetMapHeight(bot->GetPositionX(), bot->GetPositionY(), z - Z_OFFSET_FIND_HEIGHT, true, kb::kReleaseGroundYd)" not in helper:
+        raise AssertionError("the release ground is not the map height from the feet at the bot's own x/y (a deck above it would hit)")
     if "kb::GroundUnderFeet(underZ > INVALID_HEIGHT, underZ, z)" not in helper:
         raise AssertionError("the release ground is not the collision floor under the feet")
     update = thrown[thrown.index("void Update(Player* bot"):]
@@ -258,6 +268,15 @@ def check_spent_fall(pure, thrown):
     retired = update[update.index(call):]
     if "bot->StopMoving(true);" in retired:
         raise AssertionError("the spent fall stop replays an interrupted spline's position (UpdateSplinePosition)")
+    tracked_at = "    if (!sample.splineDone)\n    {"
+    if tracked_at not in update:
+        raise AssertionError("the spot the spline was last seen running is not recorded")
+    taken = update[update.index(tracked_at):]
+    taken = taken[:taken.index("\n    }\n")]
+    for needle in ("record.splineSeen = true;", "record.splineMapId = sample.mapId;", "record.splineX = sample.x;",
+                   "record.splineY = sample.y;", "record.splineZ = sample.z;"):
+        if needle not in taken:
+            raise AssertionError("the spot the spline was last seen running is not recorded: " + needle)
     block = update[update.index("if (bot->movespline && bot->IsAlive() && !bot->IsBeingTeleported() &&"):]
     block = re.sub(r"/\*.*?\*/", "", block, flags=re.S)
     block = re.sub(r"//[^\n]*", "", block)
@@ -281,19 +300,23 @@ def check_spent_fall(pure, thrown):
         raise AssertionError("the spent fall is retired without its spline's remaining time")
     if "ground = GroundBelowFeet(bot);" not in code or "water = !ground && InWaterAt(bot);" not in code:
         raise AssertionError("the spent fall is released without the ground right under the bot or the liquid at its feet")
-    if "if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))" not in code:
+    if "if (kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))" not in code:
         raise AssertionError("a stranded bot is probed on every visit (no once-a-second check)")
+    if "remaining > 0 &&" in code:
+        raise AssertionError("the ground check is skipped on an expired spline (a teleport leaves its elapsed time untouched)")
     if "record.releaseProbeMs = sample.nowMs;" not in code:
         raise AssertionError("the release probe is not timestamped")
-    if "kb::SpentFallReleased(remaining, ground, water)" not in code:
-        raise AssertionError("the spent-fall release ignores the remaining time, the ground or the water")
+    relocation = ("kb::Relocated(record.splineSeen, record.splineMapId, record.splineX, record.splineY, record.splineZ,\n"
+                  "            sample.mapId, sample.x, sample.y, sample.z)")
+    if "bool const relocated = " + relocation + ";" not in code:
+        raise AssertionError("the spent-fall release does not ask whether the bot was relocated")
+    released = "if (kb::SpentFallReleased(remaining, ground, water, relocated))"
+    if released not in code:
+        raise AssertionError("the release ignores the remaining time, the ground, the water or the relocation")
     stop = "Movement::MoveSplineInit init(bot);\n            init.Stop(true);"
     if stop not in code:
         raise AssertionError("the spent fall spline is not retired with the core's forced stop (executable lines)")
-    release = "if (kb::SpentFallReleased(remaining, ground, water))"
-    if release not in code:
-        raise AssertionError("the forced stop is not inside the positive release branch")
-    guard_at = code.index(release)
+    guard_at = code.index(released)
     open_at = code.index("{", guard_at)
     depth = 0
     close_at = -1
@@ -534,27 +557,45 @@ def mutation_proofs():
             PURE, THROWN.replace("            Movement::MoveSplineInit init(bot);",
                                  "            if (false)\n            Movement::MoveSplineInit init(bot);"))),
         ("spent fall guard inverted", lambda: check_spent_fall(
-            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water))",
-                                 "if (!kb::SpentFallReleased(remaining, ground, water))"))),
+            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water, relocated))",
+                                 "if (!kb::SpentFallReleased(remaining, ground, water, relocated))"))),
         ("spent fall guard disabled", lambda: check_spent_fall(
-            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water))",
-                                 "if (kb::SpentFallReleased(remaining, ground, water) && false)"))),
+            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water, relocated))",
+                                 "if (kb::SpentFallReleased(remaining, ground, water, relocated) && false)"))),
         ("spent fall stop outside the guard", lambda: check_spent_fall(
-            PURE, THROWN.replace("        if (kb::SpentFallReleased(remaining, ground, water))\n        {\n",
-                                 "        if (kb::SpentFallReleased(remaining, ground, water))\n        {\n        }\n        {\n"))),
+            PURE, THROWN.replace("        if (kb::SpentFallReleased(remaining, ground, water, relocated))\n        {\n",
+                                 "        if (kb::SpentFallReleased(remaining, ground, water, relocated))\n        {\n        }\n        {\n"))),
         ("spent fall released regardless of the remaining time", lambda: check_spent_fall(
             PURE, THROWN.replace("int32 const remaining = bot->movespline->timeRemaining();", "int32 const remaining = 0;"))),
         ("spent fall released on a nearby polygon", lambda: check_spent_fall(
             PURE, THROWN.replace("ground = GroundBelowFeet(bot);", "ground = SupportedUnder(bot, bot->GetPositionZ());"))),
         ("spent fall probe on every visit", lambda: check_spent_fall(
-            PURE, THROWN.replace("if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))", "if (remaining > 0)"))),
+            PURE, THROWN.replace("if (kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))", "if (true)"))),
+        ("spent fall probe skipped when expired", lambda: check_spent_fall(
+            PURE, THROWN.replace("if (kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))",
+                                 "if (remaining > 0 && kb::ReleaseProbeDue(sample.nowMs, record.releaseProbeMs))"))),
+        ("spent fall release ignores the relocation", lambda: check_spent_fall(
+            PURE, THROWN.replace("if (kb::SpentFallReleased(remaining, ground, water, relocated))",
+                                 "if (kb::SpentFallReleased(remaining, ground, water, false))"))),
+        ("spent fall relocation not tracked", lambda: check_spent_fall(
+            PURE, THROWN.replace("    if (!sample.splineDone)\n    {", "    if (false)\n    {"))),
+        ("spent fall ground probed above the feet", lambda: check_spent_fall(
+            PURE, THROWN.replace("z - Z_OFFSET_FIND_HEIGHT, true, kb::kReleaseGroundYd", "z, true, kb::kReleaseGroundYd"))),
         ("spent fall probe not timestamped", lambda: check_spent_fall(
             PURE, THROWN.replace("            record.releaseProbeMs = sample.nowMs;\n", ""))),
         ("spent fall release depth", lambda: check_spent_fall(
             PURE.replace("constexpr float kReleaseGroundYd = 2.0f;", "constexpr float kReleaseGroundYd = 50.0f;"), THROWN)),
+        ("spent fall ceiling counts as ground", lambda: check_spent_fall(
+            PURE.replace("collisionZ <= feetZ + kGroundAboveFeetYd", "collisionZ <= feetZ + 50.0f"), THROWN)),
         ("spent fall released without ground", lambda: check_spent_fall(
-            PURE.replace("return collisionFound && collisionZ <= feetZ + 0.5f && collisionZ >= feetZ - kReleaseGroundYd;",
+            PURE.replace("return collisionFound && collisionZ <= feetZ + kGroundAboveFeetYd && collisionZ >= feetZ - kReleaseGroundYd;",
                          "return true;"), THROWN)),
+        ("spent fall relocation distance", lambda: check_spent_fall(
+            PURE.replace("constexpr float kRelocationYd = 30.0f;", "constexpr float kRelocationYd = 300.0f;"), THROWN)),
+        ("spent fall expired after a relocation released", lambda: check_spent_fall(
+            PURE.replace("(remainingMs <= 0 && !relocated)", "(remainingMs <= 0)"), THROWN)),
+        ("spent fall unknown landing trusted", lambda: check_spent_fall(
+            PURE.replace("if (!seen || mapId != fromMapId)", "if (mapId != fromMapId)"), THROWN)),
         ("spent fall probe not wrap safe", lambda: check_spent_fall(
             PURE.replace("int32_t(nowMs - lastMs) >= int32_t(kReleaseProbeMs)", "nowMs >= lastMs + kReleaseProbeMs"), THROWN)),
         ("spent fall outer guard disabled", lambda: check_spent_fall(
