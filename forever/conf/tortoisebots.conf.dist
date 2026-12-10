@@ -1387,10 +1387,10 @@ TortoiseBots.Player.AddonHintDelay = 45
 #    TortoiseBots.Player.AddonHintUrl
 #        Description: The download page the hint names. An empty value drops the "Get it at ..." clause and
 #                     keeps the rest of the line.
-#        Default:     "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"
+#        Default:     "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"
 #
 
-TortoiseBots.Player.AddonHintUrl = "https://github.com/TortoiseBots/TortoiseBotsForeverManager/releases"
+TortoiseBots.Player.AddonHintUrl = "https://gitlab.com/tortoisebots/TortoiseBotsForeverManager/-/releases"
 
 #    --- Auto-learn ---
 #
