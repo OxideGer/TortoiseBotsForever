@@ -5,8 +5,9 @@ the sources, that (1) the verb is registered through the GM-only `.tb run` comma
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
 refused before anything is read, (3) it refuses while ANY dungeon run is active, before the map or the plan check
 is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
-alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step, minus every
-spawn a row at or after it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
+alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step (the step the
+start's own preflight resolves to, so a scripted event's move-back is followed), minus every spawn a row at or after
+it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
 and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
 later row of it skips every creature of it (`encounter later`), (7) a creature in combat is skipped and counted as
@@ -61,9 +62,20 @@ class RunPrekillWiring(unittest.TestCase):
         # The refusal stands before the map and the plan check are read: a running tick owns the packs.
         self.assertLess(body.index('"prekill: refused, a run is active"'), body.index("CheckPlanOnMap("))
 
+    def test_the_cutoff_is_the_resolved_start_step(self):
+        body = prekill_body()
+        # `before <N>` is the step `.tb run start ... from step <N>` resolves to, and a start inside a scripted event
+        # resolves to the step that starts it: the raw word is not the cutoff, the preflight's own fromStep is, so the
+        # start step's own units are never killed.
+        self.assertIn("std::size_t const beforeStep = check.fromStep;", body)
+        self.assertIn("check.fromStep >= plan->steps.size()", body)
+        self.assertIn("std::to_string(prekillBefore), DungeonRun::UntilArgs()", body)
+        self.assertNotIn("prekillBefore, bossOf", body)
+        self.assertNotIn("prekillBefore, killed", body)
+
     def test_the_selection_kills_only_the_listed_earlier_rows(self):
         body = prekill_body()
-        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore, bossOf)", body)
+        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf)", body)
         self.assertIn("selection.targets", body)
         # No formation or pack-data walk: a member without a unit row stays alive (the start point's hot start is checked).
         for gone in ("GetFormation()", "GetLeaderSpawnId()", "while (grew)"):

@@ -410,8 +410,12 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (!check.code.empty())
             return Fail(handler, args, "run", check.code, check.detail);
         ai::DungeonPlan const* const plan = check.plan;
-        if (!plan || prekillBefore >= plan->steps.size())
+        if (!plan || check.fromStep >= plan->steps.size())
             return Fail(handler, args, "run", "no-step", args.w[4] + " is not a step of " + args.w[2] + " (.tb plan " + args.w[2] + " info)");
+        // The step the run will start at, as the start's own preflight resolved it: a start inside a scripted event resolves
+        // to the step that starts it. Every step strictly before that index is the prekill's, and the start step's own units
+        // are never touched, whatever the raw `before <N>` word says.
+        std::size_t const beforeStep = check.fromStep;
         // A dungeon run is going anywhere on the server: its tick reads packs and instances, and a kill under it is a
         // change no run made. A test setup waits for it to end (the simplest rule that cannot be wrong).
         for (RunRec const* rec : All())
@@ -468,7 +472,7 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
         // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
         // without a row of its own stays alive.
-        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore, bossOf);
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf);
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
@@ -548,8 +552,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): not loaded for the run either
             }
         }
-        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
-            plan->name.c_str(), prekillBefore, killed,
+        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
+            plan->name.c_str(), beforeStep, killed,
             killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
             skippedCombat, encounterLater, raidBoss, notLoaded, alreadyDead, keptForRun);
         return true;

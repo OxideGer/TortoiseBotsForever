@@ -315,6 +315,40 @@ static void PrekillLeavesRaidBossesAlive()
     CHECK(dungeonBossRowSel.encounterLater == 1 && dungeonBossRowSel.raidBoss == 0);
 }
 
+// The cutoff is the start step's own index, as `.tb run start ... from step <N>` resolves it (a start inside a scripted
+// event resolves to the step that starts it): a row of the step before it is killed, a row of that step is never.
+static void PrekillStopsAtTheStartStep()
+{
+    ai::DungeonPlan plan;
+    plan.name = "prekill-boundary";
+    plan.map = 33;
+    auto addStep = [&plan](int leg, int seq)
+    {
+        ai::PlanStep step;
+        step.leg = std::uint8_t(leg);
+        step.seq = std::uint16_t(seq);
+        step.kind = ai::PlanStepKind::Pull;
+        plan.steps.push_back(step);
+    };
+    addStep(1, 1);
+    addStep(1, 2);
+    addStep(1, 3);
+    Spawns const spawns{ { 21, { { 100, 0, 0, 0 } } }, { 22, { { 200, 10, 0, 0 } } }, { 23, { { 300, 20, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 21, 0, 0, 0, "pack"), Row(1, 2, 0, 22, 10, 0, 0, "pack"),
+        Row(1, 3, 0, 23, 20, 0, 0, "pack") };
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
+    EncounterLookup const encounterOf = [&plan](std::uint32_t, std::uint32_t entry) { return PrekillPlanRowEncounterKey(plan, entry); };
+    // a start at index 2: the row of step 1 (the step before it) is a target, the row of step 2 (the start itself) never
+    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
+    CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 100 && sel.targets[1].spawnId == 200);
+    // a start at index 1: only step 0's row
+    PrekillSelection const first = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 1);
+    CHECK(first.targets.size() == 1 && first.targets[0].spawnId == 100);
+    // a start at index 0 kills nothing: the start step is the first step
+    CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
+}
+
 static void MakePlans(ai::DungeonPlanTable& plans)
 {
     CHECK(plans.AddPlan("rfc", 389));
@@ -389,6 +423,7 @@ int main()
     PrekillSelectsOnlyTheListedEarlierRows();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
+    PrekillStopsAtTheStartStep();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";
