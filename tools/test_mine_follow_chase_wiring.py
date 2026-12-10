@@ -53,7 +53,7 @@ class MineFollowChaseWiringTest(unittest.TestCase):
         self.assertIn("path.GetPath()", fn)
         self.assertNotIn("GetPathTo(", fn)
         # The scan reaches the farthest path point, so a mine on a detour is found.
-        self.assertIn("ai::ProximityMineScanYd(mine, far)", fn)
+        self.assertIn("ai::ProximityMineScanYd(mine, farYd)", fn)
         self.assertIn("inline bool PathEntersAoeHazard", AVOID)
 
     def test_the_mine_row_slice_is_taken_at_the_bots_height(self):

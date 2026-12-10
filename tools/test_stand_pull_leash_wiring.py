@@ -241,7 +241,7 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertIn("path.CalculatePath(x, y, z, false)", fn)
         self.assertIn("PATHFIND_NOPATH", fn)
         self.assertIn("ai::PathEntersAoeHazard(", fn)
-        self.assertIn("ai::ProximityMineScanYd(mine, far)", fn)
+        self.assertIn("ai::ProximityMineScanYd(mine, farYd)", fn)
 
     def test_sensor_lists_the_mine_and_steps_members_out(self):
         values = (ROOT / "ai/playerbot/strategy/values/PossibleTargetsValue.cpp").read_text()

@@ -135,7 +135,7 @@ bool ai::StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
     // navmesh finds no path. The path is built once here, as the walk builds it.
     float const bx = bot->GetPositionX(), by = bot->GetPositionY(), bz = bot->GetPositionZ();
     std::vector<std::array<float, 3>> walkPath;
-    float far = 0.0f;
+    float farYd = 0.0f;
     PathGenerator path(bot);
     if (path.CalculatePath(x, y, z, false) && !(static_cast<uint32>(path.GetPathType()) & PATHFIND_NOPATH))
     {
@@ -144,24 +144,24 @@ bool ai::StandPullWalkEntersMineRing(Player* bot, float x, float y, float z)
             walkPath.push_back({ point.x, point.y, point.z });
             float const dx = point.x - bx, dy = point.y - by;
             float const dist = std::sqrt(dx * dx + dy * dy);
-            if (dist > far)
-                far = dist;
+            if (dist > farYd)
+                farYd = dist;
         }
     }
     if (walkPath.size() < 2)
     {
         walkPath = { { bx, by, bz }, { x, y, z } };
         float const dx = x - bx, dy = y - by;
-        far = std::sqrt(dx * dx + dy * dy);
+        farYd = std::sqrt(dx * dx + dy * dy);
     }
     for (ai::ProximityMine const& mine : ai::kProximityMines)
     {
         if (mine.mapId != bot->GetMapId())
             continue;
         // Every mine the walked path can touch: its last point stands up to
-        // `far` from the bot, and the ring is the mine's own reach (the grid
+        // `farYd` from the bot, and the ring is the mine's own reach (the grid
         // query adds both combat reaches to its radius itself).
-        float const scan = ai::ProximityMineScanYd(mine, far);
+        float const scan = ai::ProximityMineScanYd(mine, farYd);
         std::list<Creature*> found;
         bot->GetCreatureListWithEntryInGrid(found, mine.entry, scan);
         for (Creature* const unit : found)
