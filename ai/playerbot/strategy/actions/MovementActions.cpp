@@ -6950,9 +6950,12 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     if (jumpInPlace || hSpeed <= 0.0f)
         ai->SetJumpTime(WorldTimer::getMSTime() + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS)) + 1000);
     else
-        // The core caps a flight at 50 yd/s. The jump's own speed is what makes the spline's flight time, and so its
-        // arc, match the timeToLand the landing was computed for, so the cap must not apply.
-        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(), hSpeed, {}, {}, {}, false, true);
+        // The flight time, not the horizontal speed: MoveJump derives the spline's duration from the 3D distance,
+        // so a speed makes a landing below the take-off fly longer and arc higher than the jump it stands for.
+        // With the duration the spline follows the same parabola the landing was computed on, at any drop. The
+        // core caps a speed at 50 yd/s, which would also break the duration, so it must not apply.
+        bot->GetMotionMaster()->MoveJump(EVENT_JUMP, landing.ToPosition(),
+            Milliseconds(ai::JumpArc::SplineDurationMs(timeToLand)), {}, {}, {}, false, true);
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))
     {
