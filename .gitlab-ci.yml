@@ -27,3 +27,6 @@ build-on-github:
   extends: .tortoisebots-github-build
   variables:
     BUILD_WORKFLOW: tbf.yml
+
+github-build-result:
+  extends: .tortoisebots-github-build-result
