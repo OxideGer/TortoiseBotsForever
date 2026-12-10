@@ -4624,8 +4624,8 @@ def test_blackfathom_sarevess_way_back():
     if not os.path.exists(BFD_WAY_BACK):
         return [f'{os.path.basename(BFD_WAY_BACK)} is missing: step 101 is a 276 yd move with no plan row in between']
     text = open(BFD_WAY_BACK, encoding='utf-8').read()
-    rows, units = final_plan('blackfathom_deeps')
-    without_rows, without_units = final_plan('blackfathom_deeps', skip='sarevess_way_back')
+    rows, units = final_plan('blackfathom_deeps', skip=('ledge_way_back',))
+    without_rows, without_units = final_plan('blackfathom_deeps', skip=('sarevess_way_back', 'ledge_way_back'))
     # The plan without the migration ends leg 1 at the boss row: seq 10 and later is free.
     if any(k[0] == 1 and k[1] >= 10 for k in without_rows):
         problems.append('leg 1 already has a row at seq 10 or later without the migration')
@@ -4686,6 +4686,98 @@ def test_blackfathom_sarevess_way_back():
         problems.append(f'{len(serrakis)} Old Serra\'kis boss rows')
     elif order.index(serrakis[0]) != BFD_WAY_BACK_NEW_STEP:
         problems.append(f'Old Serra\'kis is step {order.index(serrakis[0])}, not {BFD_WAY_BACK_NEW_STEP}')
+    return problems
+
+
+# bfd-full3-0018: the 2026_12_10_02 way back climbed the north ledge at -337.30 287.21 -52.57, 6 yd above the pool water
+# (surface -55.28). Three members stood out there out of combat (bfd-full2-1836 and bfd-full3-0018) and the summon found no
+# navmesh route back into the pool. Rows 11 and 12 are the lead's wet track west of the ledge; the old 12..16 move down one.
+BFD_LEDGE_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_20_tortoisebots_plan_blackfathom_deeps_ledge_way_back.sql')
+BFD_LEDGE_POINT = (-329.0, 282.0)      # the ledge the members stood on (2D)
+BFD_LEDGE_MAX_HOP_YD = 50.0
+BFD_LEDGE_MIN_YD = 10.0
+BFD_LEDGE_ROWS = [
+    (10, -329.390, 342.130, -52.700, 0),
+    (11, -332.110, 298.960, -55.290, BFD_SWIM_FLAG),
+    (12, -350.400, 269.630, -55.280, BFD_SWIM_FLAG),
+    (13, -324.740, 232.170, -55.780, BFD_SWIM_FLAG),
+    (14, -320.000, 192.000, -55.780, BFD_SWIM_FLAG),
+    (15, -350.400, 194.930, -55.780, BFD_SWIM_FLAG),
+    (16, -370.400, 180.000, -55.780, BFD_SWIM_FLAG),
+    (17, -373.330, 165.330, -55.240, 0),
+]
+
+
+def test_blackfathom_ledge_way_back():
+    """bfd-full3-0018: the way back from Lady Sarevess swims west of the north ledge.
+
+    The migration puts rows 11 and 12 in the pool (the water flag, at least 10 yd from the ledge point at -329 282 in 2D) and
+    moves the old rows 12..16 to 13..17, nothing else changes, every hop of 10..13 is under 50 yd, the rows are written again
+    on a second run, and the header carries the counts of the plan it makes (381 steps, 8 way-back rows)."""
+    problems = []
+    if not os.path.exists(BFD_LEDGE_FIX):
+        return [f'{os.path.basename(BFD_LEDGE_FIX)} is missing: the party climbs the ledge above the pool at step 110']
+    text = open(BFD_LEDGE_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip='ledge_way_back')
+    # 1. The rows of leg 1 seq 10..17, and leg 1 is contiguous 0..17.
+    leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
+    if leg1 != list(range(18)):
+        problems.append(f'leg 1 seqs are {leg1}, not 0..17')
+    for seq, x, y, z, flags in BFD_LEDGE_ROWS:
+        row = rows.get((1, seq))
+        if row is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != (x, y, z) or int(row['flags']) != flags:
+            problems.append(f'leg 1 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {(x, y, z)} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 1 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    # 2. Every other row is unchanged against the plan without the migration; rows 14..17 are the old 13..16.
+    keep = lambda k: not (k[0] == 1 and 10 <= k[1] <= 17)
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        changed = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 1 seq 10..17 changed: {changed[:5]}')
+    if sorted(map(str, units)) != sorted(map(str, before_units)):
+        problems.append('the migration changed a unit row')
+    for new, old in zip(range(14, 18), range(13, 17)):
+        got, want = rows.get((1, new)), before_rows.get((1, old))
+        if got is None or want is None or {k: v for k, v in got.items() if k != 'seq'} != {k: v for k, v in want.items() if k != 'seq'}:
+            problems.append(f'leg 1 seq {new} is not the old seq {old} ({None if want is None else zf_xyz(want)})')
+    # 3. No 2D hop over 50 yd from seq 10 to 13, and nothing of 10..13 comes within 10 yd of the ledge point.
+    for a, b in zip(range(10, 13), range(11, 14)):
+        ra, rb = rows.get((1, a)), rows.get((1, b))
+        if ra is None or rb is None:
+            problems.append(f'leg 1 seq {a} or {b} is missing')
+            continue
+        hop = math.dist(zf_xyz(ra)[:2], zf_xyz(rb)[:2])
+        if hop > BFD_LEDGE_MAX_HOP_YD:
+            problems.append(f'leg 1 seq {a} -> {b} is a {hop:.1f} yd hop, over {BFD_LEDGE_MAX_HOP_YD:.0f}')
+        near = seg_dist(BFD_LEDGE_POINT, zf_xyz(ra)[:2], zf_xyz(rb)[:2])
+        if near < BFD_LEDGE_MIN_YD:
+            problems.append(f'the walk seq {a} -> {b} comes {near:.1f} yd from the ledge point, under {BFD_LEDGE_MIN_YD:.0f}')
+    for seq in (11, 12, 13):
+        row = rows.get((1, seq))
+        if row is not None:
+            near = math.dist(zf_xyz(row)[:2], BFD_LEDGE_POINT)
+            if near < BFD_LEDGE_MIN_YD:
+                problems.append(f'leg 1 seq {seq} stands {near:.1f} yd from the ledge point, under {BFD_LEDGE_MIN_YD:.0f}')
+    # 4. The header counts equal the plan the migration makes: 7 legs, 381 steps, 148 pull groups, 205 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            len(BFD_LEDGE_ROWS))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want[1] != 381:
+        problems.append(f'the plan has {want[1]} steps, not 381')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_LEDGE_FIX))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
     return problems
 
 
@@ -5503,6 +5595,11 @@ def main():
     bad += bool(problems)
     problems = test_blackfathom_sarevess_way_back()
     print('blackfathom Sarevess way back:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_ledge_way_back()
+    print('blackfathom ledge way back:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
