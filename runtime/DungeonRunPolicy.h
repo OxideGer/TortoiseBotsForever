@@ -15616,16 +15616,20 @@ inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
     return v;
 }
 
-// gnome-full-1517 r2: whether the target is one of the current row's own creatures, by spawn id or by the formation it walks
-// in. Run::standChaseOwnSpawns holds the row's creatures for the step (ScopeStandPullFacts): the row's unit rows matched on
-// the map, and the spawns of the entries it names in its radius that no later step owns (fx::StandPullOwnSpawnIds, the pack
-// read's own rule). Run::standChaseOwnFormations holds the formations those creatures walk in, by their leader's spawn id
-// (fx::StandPullOwnFormations): the pack read keeps every member of an owned formation (#942), so a follower that joins with
-// the row's units, with no unit row of its own, is the row's too. The veto bounds the tank's reach toward the NEXT packs; its
-// own pack is never its business, wherever a member stands: Maraudon Orange row 21 owns both dryads, whose spawns lie 59 yd
-// from the stand and 21 yd from the later larva row's point, i.e. inside the veto.
-inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint32_t formationSpawnId)
+// gnome-full-1517 r2: whether the target is one of the current row's own creatures, by spawn id, by the formation it walks
+// in, or by the row's recorded fight. Run::standChaseOwnSpawns holds the row's creatures for the step (ScopeStandPullFacts):
+// the row's unit rows matched on the map, and the spawns of the entries it names in its radius that no later step owns
+// (fx::StandPullOwnSpawnIds, the pack read's own rule). Run::standChaseOwnFormations holds the formations those creatures
+// walk in, by their leader's spawn id (fx::StandPullOwnFormations): the pack read keeps every member of an owned formation
+// (#942), so a follower that joins with the row's units, with no unit row of its own, is the row's too. `rowSurvivor` is the
+// host's answer whether the target is a unit the row's own fight record took (Run::stepOwnFought): a joiner that fought with
+// the row is the row's survivor, whatever spawn or formation it has, until the record drops it. The veto bounds the tank's
+// reach toward the NEXT packs; its own pack is never its business, wherever a member stands: Maraudon Orange row 21 owns both
+// dryads, whose spawns lie 59 yd from the stand and 21 yd from the later larva row's point, i.e. inside the veto.
+inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint32_t formationSpawnId, bool rowSurvivor)
 {
+    if (rowSurvivor)
+        return true;
     if (r.standChaseOwnStep != r.step)
         return false;
     if (spawnId && std::find(r.standChaseOwnSpawns.begin(), r.standChaseOwnSpawns.end(), spawnId) != r.standChaseOwnSpawns.end())
@@ -15636,12 +15640,13 @@ inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint
 }
 
 // The chase veto for one unit: past the stand's edge and near a later row's point (StandChaseVetoed), and not the row's own
-// (StandChaseVetoOwnUnit). `formationSpawnId` is the spawn id of the leader of the formation the target walks in (0: none).
-// A target with no spawn id read (a pet) is judged by its position and formation alone.
+// (StandChaseVetoOwnUnit). `formationSpawnId` is the spawn id of the leader of the formation the target walks in (0: none),
+// `rowSurvivor` the host's read of the row's fight record. A target with no spawn id read (a pet) is judged by its position,
+// formation and fight record alone.
 inline bool StandChaseVetoedUnit(const ai::StandChaseVeto& v, const Run& r, std::uint32_t spawnId,
-    std::uint32_t formationSpawnId, float tx, float ty, float tz)
+    std::uint32_t formationSpawnId, bool rowSurvivor, float tx, float ty, float tz)
 {
-    return !StandChaseVetoOwnUnit(r, spawnId, formationSpawnId) && StandChaseVetoed(v, tx, ty, tz);
+    return !StandChaseVetoOwnUnit(r, spawnId, formationSpawnId, rowSurvivor) && StandChaseVetoed(v, tx, ty, tz);
 }
 
 // The plan's own stand for a pull or boss row: the move row right before it in the same leg (the approach row the

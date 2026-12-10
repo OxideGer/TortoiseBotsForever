@@ -2465,6 +2465,9 @@ void ReadStep(Ctx& c, Facts& f)
     // The step's OWN fight record (Run::stepOwnFought), one object lookup per recorded guid on the run's map: ReadStep
     // runs every tick, in and out of combat, so a pull row sees a survivor that left the pull scan. A handle past the
     // lookup cap stays Unknown, which never reads as gone.
+    // RunRec::chaseRowFought is that record as full guids for the map threads' chase veto: rebuilt here each read, since a
+    // map thread has a live target's guid and the record keeps handles.
+    c.rec->chaseRowFought.clear();
     if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
     {
         f.stepFightRead = true;
@@ -2491,6 +2494,10 @@ void ReadStep(Ctx& c, Facts& f)
                     Unit* unit = ObjectAccessor::GetUnit(*c.lead, guid);
                     fact.state = !unit ? DungeonRun::OwnUnitState::Gone
                         : !unit->IsAlive() ? DungeonRun::OwnUnitState::Dead : DungeonRun::OwnUnitState::Alive;
+                    // A live record unit is the row's survivor: the chase veto leaves it alone even when it has no unit row,
+                    // spawn or formation of the row's own (a joiner that fought with the row).
+                    if (fact.state == DungeonRun::OwnUnitState::Alive)
+                        c.rec->chaseRowFought.insert(guid);
                     // What the hold needs to pull and name a survivor out of every read; a unit the lookup did not
                     // find keeps none of it.
                     if (unit)

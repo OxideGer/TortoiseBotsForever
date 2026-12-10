@@ -44252,20 +44252,24 @@ static void TestStandChaseVetoOwnUnits()
     r.standChaseOwnStep = r.step;
     r.standChaseOwnSpawns = {7001u, 7002u};
     r.standChaseOwnFormations = {7001u}; // both dryads walk in the formation led by spawn 7001
-    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, 906.332f, -335.134f, -49.578f));
-    CHECK(!StandChaseVetoedUnit(v, r, 7002, 7001, 904.478f, -335.754f, -49.760f));
-    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, 908.0f, -340.0f, -49.6f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, false, 906.332f, -335.134f, -49.578f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7002, 7001, false, 904.478f, -335.754f, -49.760f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7001, 7001, false, 908.0f, -340.0f, -49.6f));
     // A member that joins with them in the same formation, with no unit row and no own spawn id of its own (7010): the row's.
-    CHECK(!StandChaseVetoedUnit(v, r, 7010, 7001, 908.0f, -340.0f, -49.6f));
-    CHECK(!StandChaseVetoedUnit(v, r, 0, 7001, 918.644f, -355.717f, -50.476f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7010, 7001, false, 908.0f, -340.0f, -49.6f));
+    CHECK(!StandChaseVetoedUnit(v, r, 0, 7001, false, 918.644f, -355.717f, -50.476f));
     // The larva of the later row at its own point is not the row's, in its own formation or none: still vetoed. A unit with
     // no spawn id read (a pet) too.
-    CHECK(StandChaseVetoedUnit(v, r, 7003, 7003, 918.644f, -355.717f, -50.476f));
-    CHECK(StandChaseVetoedUnit(v, r, 0, 0, 918.644f, -355.717f, -50.476f));
+    CHECK(StandChaseVetoedUnit(v, r, 7003, 7003, false, 918.644f, -355.717f, -50.476f));
+    CHECK(StandChaseVetoedUnit(v, r, 0, 0, false, 918.644f, -355.717f, -50.476f));
+    // A unit the row's fight recorded as its survivor, with no unit row, own spawn or formation of the row's own (a joiner):
+    // reached to at 45 yd off a later point, as long as the record holds it.
+    CHECK(!StandChaseVetoedUnit(v, r, 0, 0, true, 918.644f, -355.717f, -50.476f));
+    CHECK(!StandChaseVetoedUnit(v, r, 7011, 7011, true, 918.644f, -355.717f, -50.476f));
     // The own sets belong to their step: what was read for another step exempts nothing.
     Run advanced = r;
     advanced.step = 2;
-    CHECK(StandChaseVetoedUnit(v, advanced, 7001, 7001, 918.644f, -355.717f, -50.476f));
+    CHECK(StandChaseVetoedUnit(v, advanced, 7001, 7001, false, 918.644f, -355.717f, -50.476f));
     // (b) Gnomeregan row [3]: its own pack's spawn ids and formation never cover group 13's Agents at their real coordinates.
     DungeonPlan gnome = GnomeRampPlan();
     Run g = Start(&gnome, 3);
@@ -44274,16 +44278,21 @@ static void TestStandChaseVetoOwnUnits()
     g.standChaseOwnSpawns = {8801u, 8802u};
     g.standChaseOwnFormations = {8801u};
     ai::StandChaseVeto const gv = StandChaseVetoFor(g);
-    CHECK(StandChaseVetoOwnUnit(g, 8801, 0));
-    CHECK(!StandChaseVetoOwnUnit(g, 9001, 9001));
-    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, -731.227f, 710.280f, -317.977f));
-    CHECK(StandChaseVetoedUnit(gv, g, 0, 0, -733.927f, 709.049f, -317.977f));
-    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, -735.093f, 713.300f, -317.977f));
+    CHECK(StandChaseVetoOwnUnit(g, 8801, 0, false));
+    CHECK(!StandChaseVetoOwnUnit(g, 9001, 9001, false));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 0, 0, false, -733.927f, 709.049f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -735.093f, 713.300f, -317.977f));
     // ... and the row's own unit 42 yd out near group 13's point is reached to, as is a formation member of the pack with no
     // unit row of its own (8803, in the formation led by 8801).
     CHECK(ai::StandChaseVetoed(gv, -740.2f, 694.0f, -316.8f));
-    CHECK(!StandChaseVetoedUnit(gv, g, 8802, 8801, -740.2f, 694.0f, -316.8f));
-    CHECK(!StandChaseVetoedUnit(gv, g, 8803, 8801, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 8802, 8801, false, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 8803, 8801, false, -740.2f, 694.0f, -316.8f));
+    // A joiner the row's fight recorded (9002, neither a unit row nor 8801's formation) is the row's survivor at that spot and
+    // 45 yd out; the Agent that never joined (9001) stays vetoed.
+    CHECK(!StandChaseVetoedUnit(gv, g, 9002, 9002, true, -740.2f, 694.0f, -316.8f));
+    CHECK(!StandChaseVetoedUnit(gv, g, 9002, 9002, true, -731.227f, 710.280f, -317.977f));
+    CHECK(StandChaseVetoedUnit(gv, g, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
 }
 
 // fu-holdleash: a sweeping hold's own leash on the tank's reach (HoldTankReach): the spot at the origin, the fight edge 14 yd

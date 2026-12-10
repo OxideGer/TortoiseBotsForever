@@ -1921,8 +1921,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             f.standPullOwnFormations == std::vector<std::uint32_t>{7001};
         DungeonRun::KeepChaseOwnSpawns(r, f);
         bool const ownKept = r.standChaseOwnStep == r.step && r.standChaseOwnSpawns == std::vector<std::uint32_t>{9, 68} &&
-            r.standChaseOwnFormations == std::vector<std::uint32_t>{7001} && DungeonRun::StandChaseVetoOwnUnit(r, 68, 0) &&
-            DungeonRun::StandChaseVetoOwnUnit(r, 79, 7001) && !DungeonRun::StandChaseVetoOwnUnit(r, 77, 7002);
+            r.standChaseOwnFormations == std::vector<std::uint32_t>{7001} && DungeonRun::StandChaseVetoOwnUnit(r, 68, 0, false) &&
+            DungeonRun::StandChaseVetoOwnUnit(r, 79, 7001, false) && DungeonRun::StandChaseVetoOwnUnit(r, 0, 0, true) &&
+            !DungeonRun::StandChaseVetoOwnUnit(r, 77, 7002, false);
         DungeonRun::ScopeStandPullFacts(r, f);
         bool const scoped = f.units.size() == 1 && f.units.front().guid == 9;
         Facts plainRead;

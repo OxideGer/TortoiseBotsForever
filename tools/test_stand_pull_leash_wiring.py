@@ -150,16 +150,28 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("creature->GetSpawnId()", fn)
         self.assertIn("creature->GetFormation()", fn)
         self.assertIn("group->GetLeaderSpawnId()", fn)
-        self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId,", fn)
+        self.assertIn("rec->chaseRowFought.count(target->GetGUID())", fn)
+        self.assertIn("DungeonRun::StandChaseVetoedUnit(veto, rec->run, spawnId, formationSpawnId, rowSurvivor,", fn)
         self.assertIn("DungeonRun::KeepChaseOwnSpawns(rec.run, f);", FACTS)
         store = body(RUN_POLICY, "inline void KeepChaseOwnSpawns(", "\n}\n")
         self.assertIn("r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);", store)
         self.assertIn("r.standChaseOwnFormations = std::move(f.standPullOwnFormations);", store)
         self.assertIn("r.standChaseOwnStep = r.step;", store)
         own = body(RUN_POLICY, "inline bool StandChaseVetoOwnUnit(", "\n}\n")
+        self.assertIn("if (rowSurvivor)", own)
         self.assertIn("r.standChaseOwnStep != r.step", own)
         self.assertIn("r.standChaseOwnSpawns.end(), spawnId", own)
         self.assertIn("r.standChaseOwnFormations.end(), formationSpawnId", own)
+
+    def test_the_chase_veto_spares_the_rows_recorded_survivors(self):
+        # #1517 r4: the row's fight record (stepOwnFought) is handles; the facts read resolves them to full guids for the map
+        # threads, and a live record unit is never vetoed (a joiner with no unit row, spawn or formation of the row's own).
+        fn = body(FACTS, "void ReadStep(Ctx& c, Facts& f)", "\n}\n")
+        self.assertIn("c.rec->chaseRowFought.clear();", fn)
+        record = fn.index("run.stepOwnFought")
+        self.assertLess(record, fn.index("c.rec->chaseRowFought.insert(guid);"))
+        self.assertIn("if (fact.state == DungeonRun::OwnUnitState::Alive)", fn)
+        self.assertIn("chaseRowFought;", (ROOT / "forever/src/host/run/TbRun.h").read_text())
         verdict = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
         self.assertIn("TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto)", verdict)
 

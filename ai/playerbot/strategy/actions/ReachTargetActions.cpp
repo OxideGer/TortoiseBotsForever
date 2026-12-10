@@ -57,9 +57,9 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
 
 // gnome-full-1517: the stand chase veto (DungeonRun::StandChaseVetoedUnit). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
 // pull/boss rows is no reach, whatever the leash says: in the Gnomeregan step-170 wipe the leash was already gone when it chased the
-// next packs. The row's own creatures are never vetoed, whatever their distance (the host read resolves their spawns): the tank must
-// reach its own pack. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing else is stopped, no move is issued), and
-// writes one log line per bot per 5 s.
+// next packs. The row's own creatures are never vetoed, whatever their distance (the host read resolves their spawns, their formations and
+// the fight record's survivors): the tank must reach its own pack. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing
+// else is stopped, no move is issued), and writes one log line per bot per 5 s.
 bool StandChaseVetoHeld(Player* bot, Unit* target)
 {
     ai::StandChaseVeto veto;
