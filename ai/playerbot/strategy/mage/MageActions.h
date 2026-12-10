@@ -74,15 +74,6 @@ namespace ai
         CastArcaneWrathAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane wrath") {}
     };
 
-    // Turtle Arcane Rupture (51949-51954): direct damage that lands the
-    // self buff (52502/52588, +19% missiles, 8s). Builder half of the
-    // arcane rupture->missiles rhythm (MAG-5).
-    class CastArcaneRuptureAction : public CastSpellAction
-    {
-    public:
-        CastArcaneRuptureAction(PlayerbotAI* ai) : CastSpellAction(ai, "arcane rupture") {}
-    };
-
     class CastPyroblastAction : public CastSpellAction
     {
     public:
@@ -173,13 +164,7 @@ namespace ai
 	class CastRemoveCurseAction : public CastCureSpellAction
     {
 	public:
-		CastRemoveCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove curse") {}
-	};
-
-	class CastRemoveLesserCurseAction : public CastCureSpellAction
-    {
-	public:
-		CastRemoveLesserCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove lesser curse") {}
+		CastRemoveCurseAction(PlayerbotAI* ai) : CastCureSpellAction(ai, "remove lesser curse") {}
 	};
 
 	class CastCombustionAction : public CastBuffSpellAction
@@ -194,13 +179,7 @@ namespace ai
     class CastRemoveCurseOnPartyAction : public CurePartyMemberAction
     {
     public:
-        CastRemoveCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove curse", DISPEL_CURSE) {}
-    };
-
-    class CastRemoveLesserCurseOnPartyAction : public CurePartyMemberAction
-    {
-    public:
-        CastRemoveLesserCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove lesser curse", DISPEL_CURSE) {}
+        CastRemoveCurseOnPartyAction(PlayerbotAI* ai) : CurePartyMemberAction(ai, "remove lesser curse", DISPEL_CURSE) {}
     };
 
 	class CastConjureFoodAction : public CastBuffSpellAction

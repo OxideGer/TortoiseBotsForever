@@ -283,7 +283,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,mage,arcane,6,113627,1,Arcane Wrath,aotc 60: 99.5%
 70959 trait tree,mage,arcane,7,1142,3,Arcane Meditation,aotc 60: 99%
 70959 trait tree,mage,arcane,8,81,3,Arcane Impact,aotc 60: 97%
-70959 trait tree,mage,arcane,9,77,5,Arcane Mind,aotc 60: 100%
+70959 trait tree,mage,arcane,9,77,5,Arcane Mind,aotc 60: 100%; 2 top-up points replace TB 54 (custom 5-rank arcane talent)
 70959 trait tree,mage,arcane,10,86,1,Presence of Mind,aotc 60: 99.5%
 70959 trait tree,mage,arcane,11,1649,3,Precision,aotc 60: 98.1%
 70959 trait tree,mage,arcane,12,421,3,Arcane Instability,aotc 60: 99.7%
@@ -311,7 +311,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,mage,fire,15,74,2,Arcane Subtlety,aotc 60: 54.8%
 70959 trait tree,mage,fire,16,105809,2,Missile Barrage,aotc 60: 51.8%
 70959 trait tree,mage,fire,17,105806,1,Arcane Blast,aotc 60: 43.1%
-70959 trait tree,mage,fire,18,1142,1,Arcane Meditation,aotc 60: 46.4%
+70959 trait tree,mage,fire,18,32,1,Blast Wave,TB Fire 13 -> 32 (matched by spell); the cc row casts it inside 10 yd
 70959 trait tree,mage,frost,1,37,5,Improved Frostbolt,aotc 60: 89.5%
 70959 trait tree,mage,frost,2,1649,3,Precision,aotc 60: 93.6%
 70959 trait tree,mage,frost,3,73,5,Ice Shards,aotc 60: 99.7%
