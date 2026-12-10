@@ -183,14 +183,15 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
         Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
     Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
     SpawnLookup const lookup = Lookup(spawns);
+    EncounterLookup const encounterOf = [&plan](std::uint32_t, std::uint32_t entry) { return PrekillPlanRowEncounterKey(plan, entry); };
     PlanCheck const check = MatchPlanUnits(rows, lookup);
     // a start at step 2 kills the two rows of step (1,1) and nothing of the pull at (1,3) or the boss at (1,4)
-    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, 2);
+    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
     CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
-    CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty());
+    CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty() && sel.encounterLater == 0);
     // a start at step 0 kills nothing; past the last step every pull and boss row is killed
-    CHECK(SelectPrekillTargets(plan, rows, check, lookup, 0).targets.empty());
-    CHECK(SelectPrekillTargets(plan, rows, check, lookup, plan.steps.size()).targets.size() == 4);
+    CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
+    CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, plan.steps.size()).targets.size() == 4);
     // A spawn an earlier row and a later row both list is kept. The one-to-one check gives it to the earlier row, so the later
     // row reads Missing there: the later claim must come from the raw rows, never from the check.
     std::vector<StepUnit> const bothRows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 3, 0, 11, 0, 0, 0, "pack") };
@@ -200,7 +201,7 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     CHECK(At(sharedCheck, 1, 1, 0).spawnId == 10);
     CHECK(At(sharedCheck, 1, 3, 0).result == UnitResult::Missing);   // the shared spawn is bound to the earlier row only
     CHECK(PrekillProtectedSpawns(plan, bothRows, oneLookup, 2).count(10) == 1);
-    PrekillSelection const sharedSel = SelectPrekillTargets(plan, bothRows, sharedCheck, oneLookup, 2);
+    PrekillSelection const sharedSel = SelectPrekillTargets(plan, bothRows, sharedCheck, oneLookup, encounterOf, 2);
     CHECK(sharedSel.targets.empty() && sharedSel.kept.size() == 1 && sharedSel.kept.count(10) == 1);
     // a row the check could not bind exactly is counted, never guessed at, and its own spawn is still not protected (500 yd away)
     std::vector<StepUnit> const far{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 4, 0, 44, 500, 0, 0, "boss") };
@@ -209,8 +210,61 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     PlanCheck const farCheck = MatchPlanUnits(far, farLookup);
     CHECK(farCheck.units[1].result == UnitResult::Near || farCheck.units[1].result == UnitResult::Missing);
     CHECK(PrekillProtectedSpawns(plan, far, farLookup, 2).empty());
-    PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, farLookup, 4);
+    PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, farLookup, encounterOf, 4);
     CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
+}
+
+// A plan boss step names its whole encounter (the step's own entry and its `entries`): a prekill kills it whole or not at
+// all, because a kill of one creature runs its death scripts and a linked death (the Twin Emperors) would take another.
+static void PrekillKeepsAnEncounterWhole()
+{
+    ai::DungeonPlan plan;
+    plan.name = "prekill-encounter";
+    plan.map = 33;
+    auto addStep = [&plan](int leg, int seq, ai::PlanStepKind kind, unsigned entry, std::initializer_list<unsigned> entries)
+    {
+        ai::PlanStep step;
+        step.leg = std::uint8_t(leg);
+        step.seq = std::uint16_t(seq);
+        step.kind = kind;
+        step.entry = entry;
+        for (unsigned e : entries)
+            step.entries.push_back(e);
+        plan.steps.push_back(step);
+    };
+    addStep(1, 1, ai::PlanStepKind::Pull, 0, {});
+    addStep(1, 2, ai::PlanStepKind::Pull, 0, {});
+    addStep(1, 3, ai::PlanStepKind::Boss, 50, { 51 });
+    Spawns const spawns{ { 50, { { 300, 0, 0, 0 } } }, { 51, { { 301, 0, 0, 0 } } }, { 11, { { 10, 0, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    // The candidate side asks the plan's boss list first (the command's IsBossEntry): 50 is a boss, 51 is only an entry of
+    // its step, 11 is trash.
+    std::set<std::uint32_t> const bosses{ 50 };
+    EncounterLookup const encounterOf = [&plan, &bosses](std::uint32_t, std::uint32_t entry)
+    {
+        return bosses.count(entry) ? PrekillPlanRowEncounterKey(plan, entry) : std::uint64_t(0);
+    };
+    // a row of the boss step's own entry or of one of its entries names the same encounter; trash names none
+    CHECK(PrekillPlanRowEncounterKey(plan, 50) == 3);
+    CHECK(PrekillPlanRowEncounterKey(plan, 51) == 3);
+    CHECK(PrekillPlanRowEncounterKey(plan, 11) == 0);
+    // one creature before N, the other at or after N: neither is killed
+    std::vector<StepUnit> const split{ Row(1, 1, 0, 50, 0, 0, 0, "boss"), Row(1, 3, 0, 51, 0, 0, 0, "boss") };
+    PlanCheck const splitCheck = MatchPlanUnits(split, lookup);
+    PrekillSelection const splitSel = SelectPrekillTargets(plan, split, splitCheck, lookup, encounterOf, 2);
+    CHECK(splitSel.targets.empty() && splitSel.encounterLater == 1 && splitSel.kept.empty());
+    // both before N: the boss is a target of the encounter; a row of one of its entries is a target of its own (the
+    // encounter groups from the boss, and the add dies with it in the instance or by its own row here)
+    std::vector<StepUnit> const both{ Row(1, 1, 0, 50, 0, 0, 0, "boss"), Row(1, 2, 0, 51, 0, 0, 0, "boss") };
+    PlanCheck const bothCheck = MatchPlanUnits(both, lookup);
+    PrekillSelection const bothSel = SelectPrekillTargets(plan, both, bothCheck, lookup, encounterOf, 3);
+    CHECK(bothSel.targets.size() == 2 && bothSel.targets[0].encounter == 3 && bothSel.targets[1].encounter == 0);
+    CHECK(bothSel.encounterLater == 0);
+    // trash is unchanged
+    std::vector<StepUnit> const trash{ Row(1, 1, 0, 11, 0, 0, 0, "pack") };
+    PlanCheck const trashCheck = MatchPlanUnits(trash, lookup);
+    PrekillSelection const trashSel = SelectPrekillTargets(plan, trash, trashCheck, lookup, encounterOf, 3);
+    CHECK(trashSel.targets.size() == 1 && trashSel.targets[0].spawnId == 10 && trashSel.targets[0].encounter == 0);
 }
 
 static void MakePlans(ai::DungeonPlanTable& plans)
@@ -285,6 +339,7 @@ int main()
     MatchedSpawnsOfAStep();
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
+    PrekillKeepsAnEncounterWhole();
     StageRefusesBadRows();
     SqlNames();
     std::cout << "test_forever_plan_match: ok, " << g_checks << " checks passed\n";

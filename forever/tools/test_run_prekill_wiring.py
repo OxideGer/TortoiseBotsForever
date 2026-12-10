@@ -4,13 +4,15 @@ The command lives in the one `.tb run` handler (forever/src/host/run/TbRunComman
 the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
 administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
 refused before anything is read, (3) it refuses while ANY dungeon run is active, before the map or the plan check
-is read, (4) it works on the leader's own map instance through the plan check the run uses, (5) the killed spawns
-are exactly the unit rows of the pull/boss steps before the start step, minus every spawn a row at or after it
-lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets) and nothing is expanded
-from the pack data, (6) a creature in combat is skipped and counted as `skipped (in combat)`, (7) it kills through
-the victim-as-killer form of Unit::Kill, which pays no tapper (no loot, XP, reputation or honor), and (8) both
-manuals carry the entry, marked test setup and administrator only. The pure selection runs here too, from
-tools/test_forever_plan_match.cpp.
+is read, (4) it works on the leader's own map instance through the plan check the run uses, in dungeons and raids
+alike, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step, minus every
+spawn a row at or after it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
+and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
+entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
+later row of it skips every creature of it (`encounter later`), (7) a creature in combat is skipped and counted as
+`skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
+XP, reputation or honor), and (9) both manuals carry the entry, marked test setup and administrator only. The pure
+selection runs here too, from tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -60,7 +62,7 @@ class RunPrekillWiring(unittest.TestCase):
 
     def test_the_selection_kills_only_the_listed_earlier_rows(self):
         body = prekill_body()
-        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, prekillBefore)", body)
+        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore)", body)
         self.assertIn("selection.targets", body)
         # No formation or pack-data walk: a member without a unit row stays alive (the start point's hot start is checked).
         for gone in ("GetFormation()", "GetLeaderSpawnId()", "while (grew)"):
@@ -73,9 +75,13 @@ class RunPrekillWiring(unittest.TestCase):
         # The rows are the earlier-selected ones, and a spawn a later row lists is kept, not killed.
         self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
         self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
+        self.assertIn("PrekillLaterEncounterKeys(plan, units, spawnsOf, encounterOf, beforeStep)", fn)
         self.assertIn("later.count(unit->spawnId)", fn)
         self.assertIn("out.kept.insert(unit->spawnId)", fn)
         self.assertIn("out.targets.push_back(", fn)
+        # A whole encounter a later row lists is skipped before a target is made.
+        self.assertIn("if (encounter && laterEncounters.count(encounter))", fn)
+        self.assertIn("++out.encounterLater;", fn)
         # A row the one-to-one check could not bind exactly is counted, never guessed at.
         self.assertIn("unit->result != UnitResult::Matched", fn)
         sel = match.index("inline std::set<std::uint32_t> PrekillProtectedSpawns(")
@@ -105,13 +111,50 @@ class RunPrekillWiring(unittest.TestCase):
         # Whoever it fights: a fight in progress is not the test setup's to take.
         self.assertIn("if (creature->IsInCombat())", body)
         self.assertIn("++skippedCombat;", body)
-        self.assertIn("skipped (in combat) %u", body)
+        self.assertIn("skipped: in combat %u", body)
         self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;", body)
+        # A whole encounter with a member in the fight is left alone too.
+        self.assertIn("if (member->IsAlive() && member->IsInCombat())", body)
         # The claim reads the earlier rounds took (tap list, threat list) are gone with the simpler rule.
         cpp = text("forever/src/host/run/TbRunCommands.cpp")
         self.assertNotIn("GetTapList()", cpp)
         self.assertNotIn("GetThreatManager()", cpp)
         self.assertNotIn("ClaimedByOutsidePlayer", cpp)
+
+    def test_a_boss_encounter_is_killed_whole(self):
+        body = prekill_body()
+        # The encounter is the plan boss step's group when the plan lists the creature as a boss, else the instance's own
+        # encounter of its boss AI (both Twin Emperors). Trash has none.
+        self.assertIn("IsBossEntry(plan->map, entry)", body)
+        self.assertIn("PrekillPlanRowEncounterKey(*plan, entry)", body)
+        self.assertIn("InstanceEncounterKey(creature)", body)
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+        self.assertIn("GetBossDungeonEncounter(creature)", cpp)
+        # Every living creature of a killed encounter dies through the normal death path, one encounter at a time.
+        self.assertIn("EncounterCreatures(map, creature)", body)
+        self.assertIn("Unit::Kill(member, member, false)", body)
+        self.assertIn("handled.insert(target.encounter)", body)
+        # The later side reads a row's entry through the plan's boss step, its own creature or one of its entries.
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline std::set<std::uint64_t> PrekillLaterEncounterKeys(")
+        later = match[start:match.index("\n}\n", start)]
+        self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
+        # The linked death counts with the kill that ran it, and the reply names the encounter skip.
+        self.assertIn("encounter later %u", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, not loaded %u, already dead %u", body)
+        self.assertIn("skippedCombat + encounterLater + notLoaded + alreadyDead + keptForRun", body)
+
+    def test_raid_maps_are_accepted(self):
+        body = prekill_body()
+        # A raid is a dungeon for this test setup (owner 12-10): only a map, an instance and the unit rows matter.
+        self.assertNotIn("IsRaid()", body)
+        self.assertNotIn("raid-map", body)
+        # The preflight is the start's own; it has no party-type rule, so a raid leader passes.
+        self.assertIn("PreflightStart(handler, leader, leaderName, args.w[2], DungeonRun::StartFrom::Step,", body)
+        commander = text("docs/play/commands/commander.md")
+        self.assertIn("dungeons and raids", commander)
+        run_leader = text("docs/play/dungeon-run-leader.md")
+        self.assertIn("dungeons and raids", run_leader)
 
     def test_the_pure_selection_runs(self):
         # The selection is pure, so tools/test_forever_plan_match.cpp runs it: a wiring pin that only reads text cannot
@@ -154,12 +197,12 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn(".tb run prekill <leader> <plan> before <N>", commander)
         self.assertIn("prekill: admin only", commander)
         self.assertIn("prekill: refused, a run is active", commander)
-        self.assertIn("skipped (in combat)", commander)
+        self.assertIn("encounter later", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("prekill <leader> <plan> before <N>", run_leader)
         self.assertIn("prekill: admin only", run_leader)
         self.assertIn("prekill: refused, a run is active", run_leader)
-        self.assertIn("skipped (in combat)", run_leader)
+        self.assertIn("encounter later", run_leader)
         self.assertIn("test setup", run_leader.lower())
 
 

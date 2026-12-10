@@ -21,6 +21,7 @@
 #include "GameTime.h"
 #include "Creature.h"
 #include "Group.h"
+#include "InstanceScript.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -85,6 +86,37 @@ RunRec* RunByArg(std::string const& typed)
                 return rec;
     return nullptr;
 }
+
+// The encounter key of a boss the plan names nowhere: the instance's own encounter of its boss AI (InstanceScript), in a
+// range of its own so it never meets a plan step's key. 0 = no encounter (trash, a scripted spawn).
+std::uint64_t InstanceEncounterKey(Creature const* creature)
+{
+    InstanceScript* const script = creature ? creature->GetInstanceScript() : nullptr;
+    if (!script)
+        return 0;
+    if (void const* encounter = script->GetBossDungeonEncounter(creature))
+        return 0x1000000000000000ull | reinterpret_cast<std::uintptr_t>(encounter);
+    return 0;
+}
+
+// The living creatures of one encounter loaded in this instance: every creature the instance puts in the same encounter as
+// `creature` (the same boss AI and dungeon encounter, so both Twin Emperors). A creature the instance gives no encounter
+// stands alone: its own death scripts already reach whatever the core links to it, and expanding by entry would sweep up
+// ordinary trash of a shared entry.
+std::vector<Creature*> EncounterCreatures(Map* map, Creature* creature)
+{
+    std::vector<Creature*> out{ creature };
+    std::uint64_t const key = InstanceEncounterKey(creature);
+    if (!key)
+        return out;
+    std::set<ObjectGuid> seen{ creature->GetGUID() };
+    for (auto const& entry : map->GetCreatureBySpawnIdStore())
+        if (Creature* member = entry.second)
+            if (seen.insert(member->GetGUID()).second && InstanceEncounterKey(member) == key)
+                out.push_back(member);
+    return out;
+}
+
 }
 
 // TBF-B2 (SPEC-forever-lua-bot-api.md section 7, item 4): the plan lookup `.tb run start` makes (the exact name, then lower case),
@@ -406,29 +438,53 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 return &hit->second;
             return &(spawnCache[entry] = SpawnsOfEntryOnMap(map, entry));
         };
+        // The encounter of a creature: the plan boss step's group when the plan lists it as a boss (its own creature or one of
+        // its entries), else the instance's own encounter of its boss AI (both Twin Emperors). Trash has none.
+        EncounterLookup const encounterOf = [plan, map](uint32 spawnId, uint32 entry) -> std::uint64_t
+        {
+            if (ai::GetDungeonPlans().IsBossEntry(plan->map, entry))
+                if (std::uint64_t const key = PrekillPlanRowEncounterKey(*plan, entry))
+                    return key;
+            if (Creature* creature = spawnId ? map->GetCreatureBySpawnId(spawnId) : nullptr)
+                if (std::uint64_t const key = InstanceEncounterKey(creature))
+                    return key;
+            return 0;
+        };
         // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
-        // the start step, minus a spawn a later row also lists. Nothing is inferred from the pack data: a member without
-        // a row of its own stays alive.
-        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, prekillBefore);
-        uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size());
+        // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
+        // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
+        // without a row of its own stays alive.
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, prekillBefore);
+        uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        std::set<std::uint64_t> handled;
         for (PrekillTarget const& target : selection.targets)
         {
+            if (target.encounter && !handled.insert(target.encounter).second)
+                continue;   // the encounter's creatures went with the first row of it
             uint32 const spawnId = target.spawnId;
             Creature* const creature = map->GetCreatureBySpawnId(spawnId);
-            if (creature)
+            if (!creature)
             {
-                if (!creature->IsAlive())
-                {
-                    ++alreadyDead;
-                    continue;
-                }
-                // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands.
-                if (creature->IsInCombat())
-                {
-                    ++skippedCombat;
-                    continue;
-                }
+                if (map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
+                    ++alreadyDead;   // dead, its body gone: the respawn is pending
+                else
+                    ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
+                continue;
+            }
+            if (!creature->IsAlive())
+            {
+                ++alreadyDead;
+                continue;
+            }
+            // A fight in progress is not the test setup's to take, whoever the creature fights: it is left as it stands.
+            if (creature->IsInCombat())
+            {
+                ++skippedCombat;
+                continue;
+            }
+            if (!target.encounter)
+            {
                 // As `.die`: the victim is its own killer, so no tapper is paid (no loot, XP, reputation or honor) and
                 // the death scripts still run. Durability is the core's player-only concern.
                 Unit::Kill(creature, creature, false);
@@ -438,14 +494,38 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                     ++killed;
                 continue;
             }
-            if (map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
-                ++alreadyDead;   // dead, its body gone: the respawn is pending
-            else
-                ++notLoaded;     // not spawned now (unloaded or never loaded): unread, never dead
+            // An encounter goes whole: a kill of one creature runs its death scripts, and a linked death (the Twin
+            // Emperors) would take a creature no row here lists. Every living creature of it dies through the same path,
+            // so the instance's boss state and its doors follow as in a real kill.
+            std::vector<Creature*> const members = EncounterCreatures(map, creature);
+            bool fight = false;
+            for (Creature* member : members)
+                if (member->IsAlive() && member->IsInCombat())
+                    fight = true;
+            if (fight)
+            {
+                ++skippedCombat;
+                continue;
+            }
+            std::vector<Creature*> alive;
+            for (Creature* member : members)
+                if (member->IsAlive())
+                    alive.push_back(member);
+            for (Creature* member : alive)
+                if (member->IsAlive())
+                    Unit::Kill(member, member, false);
+            for (Creature* member : alive)
+            {
+                if (!member->IsAlive())
+                    ++killed;   // a linked death (the other emperor) counts with the kill that ran it
+                else
+                    ++alreadyDead;   // the kill did not take (a script that holds the unit at 0 hp): not loaded for the run either
+            }
         }
-        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (not loaded %u, already dead %u, kept for the run %u, skipped (in combat) %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %u: killed %u of %u (skipped: in combat %u, encounter later %u, not loaded %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), prekillBefore, killed,
-            killed + alreadyDead + notLoaded + keptForRun + skippedCombat, notLoaded, alreadyDead, keptForRun, skippedCombat);
+            killed + skippedCombat + encounterLater + notLoaded + alreadyDead + keptForRun,
+            skippedCombat, encounterLater, notLoaded, alreadyDead, keptForRun);
         return true;
     }
 
