@@ -2,15 +2,23 @@
 
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
 the sources, that (1) the verb is registered through the GM-only `.tb run` command, (2) its words are parsed as
-`<leader> <plan> before <N>` and a bad one is refused before anything is read, (3) an active run of that leader is
-refused before the instance is touched, (4) it works on the leader's own map instance through the plan check the run
-uses, (5) the collected rows are the pull/boss rows before the start step only (TbPlanMatch.h PrekillUnitRows), and
-(6) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot, XP, reputation or
-honor). (7) Both manuals carry the entry, marked test setup.
+`<leader> <plan> before <N>` and a bad one is refused before anything is read, (3) a run going in the leader's
+instance is refused before the instance is touched, (4) it works on the leader's own map instance through the plan
+check the run uses, (5) the collected rows are the pull/boss rows before the start step only (TbPlanMatch.h
+PrekillUnitRows), (6) a spawn a row at or after the start step owns is never killed, whatever formation it shares
+with a collected unit (TbPlanMatch.h PrekillProtectedSpawns; the formation expansion is the path into it), (7) a
+creature a player outside the leader's party fights or has tapped is skipped and counted as `skipped (player)`
+(TbRunPrekillPure.h ClaimantIsPlayer), (8) it kills through the victim-as-killer form of Unit::Kill, which pays no
+tapper (no loot, XP, reputation or honor), and (9) both manuals carry the entry, marked test setup. The pure
+selection (PrekillUnitRows, PrekillProtectedSpawns, ActiveRunInInstance, ClaimantIsPlayer) runs here too, from
+tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
 import pathlib
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -41,13 +49,65 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn('Lower(args.w[3]) != "before"', cpp)
         self.assertIn('".tb run prekill <leader> <plan> before <N>"', cpp)
 
-    def test_an_active_run_of_the_leader_is_refused_before_the_instance_is_touched(self):
+    def test_a_run_in_the_leaders_instance_is_refused_before_the_instance_is_touched(self):
         body = prekill_body()
-        self.assertIn("RunByName(leaderName)", body)
-        self.assertIn("!Ended(*running)", body)
+        # The typed name is not the test: any active run whose leader stands in the instance owns its packs.
+        self.assertIn("for (RunRec const* rec : All())", body)
+        self.assertIn("if (Ended(*rec))", body)
+        self.assertIn("ObjectAccessor::FindPlayer(rec->leader)", body)
+        self.assertIn("prekill::ActiveRunInInstance(runningHere, leader->GetMapId(), leader->GetInstanceId())", body)
         self.assertIn('"already-running"', body)
         # The refusal stands before the map and the plan check are read: a running tick owns the packs.
         self.assertLess(body.index('"already-running"'), body.index("CheckPlanOnMap("))
+
+    def test_a_spawn_a_later_row_owns_is_never_killed(self):
+        body = prekill_body()
+        # Every spawn of a row at or after the start step, bound exactly as the rows are bound, is read before any target is chosen.
+        self.assertIn("PrekillProtectedSpawns(*plan, units, *held, prekillBefore)", body)
+        self.assertLess(body.index("PrekillProtectedSpawns("), body.index("PrekillUnitRows("))
+        # The formation expansion is the path a later row's spawn comes in by: it is refused there, not killed and not followed.
+        guard = "if (protectedSpawns.count(spawn.spawnId))"
+        self.assertIn(guard, body)
+        self.assertIn("keptForRun.insert(spawn.spawnId)", body)
+        self.assertLess(body.index("PrekillUnitRows("), body.index(guard))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        start = match.index("inline std::set<std::uint32_t> PrekillProtectedSpawns(")
+        fn = match[start:match.index("\n}\n", start)]
+        self.assertIn("i = beforeStep; i < plan.steps.size()", fn)
+        self.assertIn("UnitResult::Matched", fn)
+        self.assertIn("unit.spawnId", fn)
+
+    def test_a_player_claimed_creature_is_skipped_and_counted(self):
+        body = prekill_body()
+        self.assertIn("ClaimedByOutsidePlayer(creature, leader)", body)
+        self.assertIn('"prekill: plan %s before step %u: killed %u of %u (not loaded %u, already dead %u, kept for the run %u, skipped (player) %u)"', body)
+        self.assertIn("uint32 killed = 0, alreadyDead = 0, skippedPlayer = 0;", body)
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+        helper = cpp[cpp.index("bool ClaimedByOutsidePlayer("):cpp.index("// The one-record reply")]
+        # both claims the core keeps: the tap list (who may loot it) and the threat list (who is fighting it)
+        self.assertIn("GetTapList()", helper)
+        self.assertIn("GetThreatManager()", helper)
+        self.assertIn("GetUnsortedThreatList()", helper)
+        self.assertIn("GetCharmerOrOwnerPlayerOrPlayerItself()", helper)
+        # a host bot of the leader's party is not "a player" here (TbRunPrekillPure.h)
+        self.assertIn("prekill::ClaimantIsPlayer(", helper)
+        self.assertIn("BotMgr::Instance().IsBot(", helper)
+        pure = text("forever/src/host/run/TbRunPrekillPure.h")
+        self.assertIn("return !isHostBot || !inLeaderParty;", pure)
+
+    def test_the_pure_selection_runs(self):
+        # The rules above are pure, so tools/test_forever_plan_match.cpp runs them: a wiring pin that only reads text
+        # cannot see a wrong set.
+        gxx = shutil.which("g++")
+        if gxx is None:
+            raise unittest.SkipTest("no g++")
+        binary = pathlib.Path(tempfile.mkdtemp()) / "test_forever_plan_match"
+        build = subprocess.run([gxx, "-std=c++17", "-Wall", "-Wextra", str(ROOT / "tools" / "test_forever_plan_match.cpp"),
+            "-o", str(binary)], capture_output=True, text=True, timeout=600)
+        self.assertEqual(build.returncode, 0, build.stderr)
+        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("test_forever_plan_match: ok", run.stdout)
 
     def test_it_reads_the_leaders_own_instance_through_the_plan_check(self):
         body = prekill_body()

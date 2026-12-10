@@ -355,6 +355,27 @@ inline std::vector<StepUnit> PrekillUnitRows(ai::DungeonPlan const& plan, std::v
     return out;
 }
 
+// The spawns a row of a step at or after a placed start at plan index N is bound to: the run still meets them, so a
+// prekill never kills one, also when a collected unit's formation leads into it. Bound is the same exact rule the
+// selection uses (UnitResult::Matched with a spawn), never a guess.
+inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    PlanCheck const& check, std::size_t beforeStep)
+{
+    std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
+    for (std::size_t i = beforeStep; i < plan.steps.size(); ++i)
+        keys.insert({ plan.steps[i].leg, plan.steps[i].seq });
+    std::set<std::uint32_t> out;
+    for (StepUnit const& row : units)
+    {
+        if (!keys.count({ row.leg, row.seq }))
+            continue;
+        for (UnitCheck const& unit : check.units)
+            if (unit.leg == row.leg && unit.seq == row.seq && unit.idx == row.idx && unit.result == UnitResult::Matched && unit.spawnId)
+                out.insert(unit.spawnId);
+    }
+    return out;
+}
+
 // ---- the cache ----
 struct PlanCheckKey
 {
