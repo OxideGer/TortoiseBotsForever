@@ -76,9 +76,10 @@ struct RunRec
     // turned back into a party mid-run reads the party rules again (the facts test the group, not this flag alone).
     bool raid = false;
     DungeonRun::Run run;        // the Turtle run: state Running|Paused|Done, phase Begin..Hold, the step index, the note
-    // The current row's recorded combat survivors (DungeonRun::Run::stepOwnFought) as full guids, rebuilt on the world thread by every facts
-    // read: the map threads' chase veto compares a live target's guid against it, since the record itself keeps the read's handles, which a map
-    // thread cannot resolve. Empty between steps and out of the fight record.
+    // The current row's recorded fight (DungeonRun::Run::stepOwnFought) as full guids, published on the world thread by every
+    // facts read and again after each policy tick (TortoiseBots::run::PublishChaseRowFought): the map threads' chase veto
+    // compares a live target's guid against it, since the record itself keeps the read's handles, which a map thread cannot
+    // resolve. The record alone, no unit state read and no lookup budget: empty between steps and out of the fight record.
     std::unordered_set<ObjectGuid> chaseRowFought;
     uint32 startedMs = 0;       // GameTime::GetGameTimeMS() at the start
     uint32 runId = 0;           // TBF-B1 review finding 3: a monotonic id per record (Create assigns it). The provider's run cursor

@@ -13,6 +13,8 @@ RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 PLAN_H = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
 RUN_POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
+FACTS_H = (ROOT / "forever/src/host/run/TbRunFacts.h").read_text()
+FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -163,14 +165,24 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("r.standChaseOwnSpawns.end(), spawnId", own)
         self.assertIn("r.standChaseOwnFormations.end(), formationSpawnId", own)
 
-    def test_the_chase_veto_spares_the_rows_recorded_survivors(self):
-        # #1517 r4: the row's fight record (stepOwnFought) is handles; the facts read resolves them to full guids for the map
-        # threads, and a live record unit is never vetoed (a joiner with no unit row, spawn or formation of the row's own).
+    def test_the_chase_veto_spares_the_rows_recorded_fight(self):
+        # #1517 r4/r5: the row's fight record (stepOwnFought) is handles; the host publishes all of it as full guids for the
+        # map threads (no unit state read, no lookup budget), once per facts read and again after the policy tick that adds
+        # the units the fight took, so a target the record names is never vetoed.
         fn = body(FACTS, "void ReadStep(Ctx& c, Facts& f)", "\n}\n")
-        self.assertIn("c.rec->chaseRowFought.clear();", fn)
-        record = fn.index("run.stepOwnFought")
-        self.assertLess(record, fn.index("c.rec->chaseRowFought.insert(guid);"))
-        self.assertIn("if (fact.state == DungeonRun::OwnUnitState::Alive)", fn)
+        self.assertIn("PublishChaseRowFought(*c.rec);", fn)
+        self.assertNotIn("chaseRowFought.insert", fn)  # the state read decides nothing
+        publish = body(FACTS, "void PublishChaseRowFought(RunRec& rec)", "\n}\n")
+        self.assertIn("facts::FillChaseRowFought(rec.run,", publish)
+        self.assertIn("ResolveHandle(leader, handle, out)", publish)
+        fill = body(FACTS_PURE, "void FillChaseRowFought(", "\n}\n")
+        self.assertIn("for (std::uint64_t handle : r.stepOwnFought)", fill)
+        self.assertNotIn("kStepFightLookups", fill)
+        self.assertNotIn("OwnUnitState", fill)
+        tick = body(RUN, "std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);",
+                    "ApplyCombatDrops(rec, facts, nowMs);")
+        self.assertIn("PublishChaseRowFought(rec);", tick)  # after the only writer that adds to the record
+        self.assertIn("void PublishChaseRowFought(RunRec& rec);", FACTS_H)
         self.assertIn("chaseRowFought;", (ROOT / "forever/src/host/run/TbRun.h").read_text())
         verdict = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
         self.assertIn("TortoiseBots::run::StandChaseVetoOfMember(bot, target, veto)", verdict)

@@ -55,6 +55,13 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& out, FactsReport* r
 uint64 HandleFor(ObjectGuid leader, ObjectGuid guid, uint32 nowMs);
 bool ResolveHandle(ObjectGuid leader, uint64 handle, ObjectGuid& out);
 
+// The current row's fight record (Run::stepOwnFought) as full guids for the map threads' chase veto (RunRec::chaseRowFought):
+// the record keeps the read's handles, which a map thread cannot resolve. Recorded handles only, every one of them: no unit
+// state read and no lookup budget decides what the row's fight took. Written on the world thread by the facts read and again
+// by C6's tick after the policy updated the record (the units a fight takes during the tick); read by the map threads while
+// every map is idle.
+void PublishChaseRowFought(RunRec& rec);
+
 // Drops a run's reader state (handle table, probe cache). C6 calls it when the run is removed.
 void ForgetRun(ObjectGuid leader);
 

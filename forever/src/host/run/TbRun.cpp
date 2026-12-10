@@ -2294,6 +2294,9 @@ void TickRun(RunRec& rec, uint32 nowMs)
     std::string const order = playerLed ? PlayerLed::Tick(run, rec.pl, facts, anchor, dt) : DungeonRun::Tick(run, facts, dt);
     if (!playerLed)
         DecisionCaptureService::Instance().AfterTick(captureKey, run, order);
+    // The policy records the units this tick's fight took as it decides (Run::stepOwnFought); the map threads' chase veto
+    // reads that record as full guids, so it is published here again, after the only writer that adds to it.
+    PublishChaseRowFought(rec);
     // The policy's combat drops (Run::combatDrops, Run::heldCombatDue): bots the run named for a combat the party
     // cannot finish (an unfought flag, a unit the watch proved held, far units, another floor), and every party bot
     // when the held fight's bound is due. Both drivers carry them out at once, bots only (a player-led run's real

@@ -2107,6 +2107,95 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         std::printf("stand-pull unit reads (#942 r2): patroller holds then fires, static in shot fires, no sight falls back or "
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);
 }
+
+// #1517 r5: the chase veto's exemption is the row's OWN fight record and nothing else. A map thread holds a live target's guid
+// while the record keeps the read's handles, so the host publishes the record as full guids (fx::FillChaseRowFought): every
+// recorded handle, whether the tick's unit read found it alive, dead or gone or never reached it behind kStepFightLookups, and
+// the whole record again after the policy's tick, which is what records the units a fight takes during it. The row here is
+// Maraudon's dryad pair (the policy test's own geometry): a unit 45 yd off the row's pack is 19 yd from the later larva row's
+// point, so the tank is refused the reach there unless the row's fight recorded it.
+void ChaseRowFoughtChecks(std::vector<std::string>& failures)
+{
+    std::size_t const before = failures.size();
+    ai::DungeonPlan plan;
+    plan.map = 349;
+    ai::PlanStep stand;
+    stand.kind = ai::PlanStepKind::Move;
+    stand.x = 895.500f;
+    stand.y = -277.300f;
+    stand.z = -45.730f;
+    stand.leg = 0;
+    ai::NormalizePlanStep(stand);
+    ai::PlanStep row;
+    row.kind = ai::PlanStepKind::Pull;
+    row.x = 905.405f;
+    row.y = -335.444f;
+    row.z = -49.669f;
+    row.entries = {11793};
+    row.radius = 5.0f;
+    row.flags = ai::kPlanFlagStandPull;
+    row.leg = 0;
+    ai::NormalizePlanStep(row);
+    ai::PlanStep later = row;
+    later.x = 918.644f;
+    later.y = -355.717f;
+    later.z = -50.476f;
+    later.entries = {13533};
+    later.flags = 0;
+    ai::NormalizePlanStep(later);
+    plan.steps = {stand, row, later};
+    Run r = Start(&plan, 1);
+    r.standLeashStep = r.step;
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    float const ax = 908.0f, ay = -340.0f, az = -49.6f; // 45+ yd off the row's pack, 19 yd from the later row's point
+    // The table the host resolves a handle through (its own handle -> the unit's guid).
+    std::map<std::uint64_t, std::uint64_t> const handles = {{0xA1, 0x11}, {0xA2, 0xA2}, {0xA3, 0x33}};
+    auto publish = [&handles](Run const& run, std::unordered_set<std::uint64_t>& out)
+    {
+        fx::FillChaseRowFought(run, [&handles](std::uint64_t handle, std::uint64_t& guid)
+        {
+            auto const it = handles.find(handle);
+            if (it == handles.end())
+                return false;
+            guid = it->second;
+            return true;
+        }, out);
+    };
+    // The first read: the fight has the row's own unit, not the add yet, which joins 45 yd off near the later point. No unit
+    // row, spawn id or formation of the row's is the add's, so the tank is refused the reach there.
+    r.stepOwnFought = {0xA1};
+    std::unordered_set<std::uint64_t> fought;
+    publish(r, fought);
+    bool const firstRead = fought.size() == 1 && fought.count(0x11) &&
+        v.on && ai::StandChaseVetoed(v, ax, ay, az) && StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // The policy records the add during the tick and the host publishes again: the recorded unit is exempt at that spot, the
+    // Agent that never joined (9001) is still held, and one of the row's own recorded units still is (it is the pack's).
+    r.stepOwnFought = {0xA1, 0xA2};
+    publish(r, fought);
+    bool const taken = fought.size() == 2 && fought.count(0x11) && fought.count(0xA2) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, 906.332f, -335.134f, -49.578f) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // Whatever the tick's unit read made of it decides nothing: a handle the state read found dead or gone, or never reached
+    // behind kStepFightLookups, publishes as long as the table still answers it, and a handle the table dropped publishes
+    // nothing (a guid no live target can carry any more).
+    r.stepOwnFought = {0xA1, 0xA2, 0xA3, 0xA4};
+    publish(r, fought);
+    bool const recordOnly = fought.size() == 3 && fought.count(0x33) && !fought.count(0xA4);
+    // Each read follows the record both ways: the row's end clears it and the next publish exempts nothing.
+    r.stepOwnFought.clear();
+    publish(r, fought);
+    bool const cleared = fought.empty() && StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az);
+    if (failures.size() == before && !(firstRead && taken && recordOnly && cleared))
+        failures.push_back("#1517 r5: the chase veto's exemption must be the row's fight record published as full guids, every "
+                           "recorded handle and only recorded ones, while the unit read and its lookup budget decide nothing; "
+                           "got first-read " + std::to_string(firstRead) + " taken " + std::to_string(taken) + " record-only " +
+                           std::to_string(recordOnly) + " cleared " + std::to_string(cleared));
+    if (failures.size() == before)
+        std::printf("chase veto fight record (#1517 r5): recorded add exempt at 45 yd, unrecorded Agent held, unresolved "
+                    "handle dropped: ok\n");
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -2148,6 +2237,7 @@ int main(int argc, char** argv)
         LeadPullChecks(bad);
         StandShotChecks(bad);
         StandPullFillChecks(bad);
+        ChaseRowFoughtChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

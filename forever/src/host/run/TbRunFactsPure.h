@@ -321,6 +321,23 @@ private:
     std::uint64_t _next = 1;
 };
 
+// The row's fight record (Run::stepOwnFought) as full guids, the shape a map thread's chase veto can compare a live target
+// against (RunRec::chaseRowFought): the record keeps the read's handles, and a key that does not resolve is no unit any more.
+// The record is the ONLY source: a handle is published whether its unit read alive, dead or gone, and whether it fell past the
+// tick's kStepFightLookups budget (a limit on the state reads, never on which units the row's fight took). The host publishes
+// after every facts read and again after the policy's tick, which is what records the units a fight takes during it.
+template <class Guid, class Resolve>
+void FillChaseRowFought(DungeonRun::Run const& r, Resolve&& resolve, std::unordered_set<Guid>& out)
+{
+    out.clear();
+    for (std::uint64_t handle : r.stepOwnFought)
+    {
+        Guid guid;
+        if (resolve(handle, guid))
+            out.insert(guid);
+    }
+}
+
 // ---- the party ----
 // One slot of the lead's group, as the world gave it. `present` = a player in the world on a map (not logging in or out, not being teleported):
 // an absent member counts as dead and far (spec 5.3 "Roster, roles"), so P waits and never pulls.
