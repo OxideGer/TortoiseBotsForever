@@ -288,6 +288,35 @@ static void TestRitualGatherTimeoutRetriesOnce()
     }
     CHECK(carrierOrder.find(" Tanky") != std::string::npos);
     CHECK(carrierOrder.find(" Heals") == std::string::npos);
+    // A party of exactly the ritual's three bots: the retry fills its party back up from the excluded bot, so nothing
+    // stays out and the note says the bots are the same (the exaggerated "without" claimed the gather would change).
+    r = Start(&plan);
+    f = Party();
+    {
+        std::vector<MemberFact> const all = f.members;
+        f.members.clear();
+        for (MemberFact const& m : all)
+            if (m.name == "Tanky" || m.name == "Mage" || m.name == "Heals")
+                f.members.push_back(m);
+    }
+    CHECK(Tick(r, f) == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
+    f.taskReply = 2;
+    f.taskText = timeout;
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 0);
+    CHECK(Has(r.note, "retrying once with the same bots"));
+    CHECK(!Has(r.note, "without Heals"));
+    CHECK(Has(r.note, "not at the altar: Heals 22.7 yd"));
+    f.taskReply = 0;
+    f.taskText.clear();
+    std::string sameOrder;
+    for (int i = 0; i < 200 && sameOrder.empty() && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, f);
+        if (o.compare(0, 7, "ritual ") == 0)
+            sameOrder = o;
+    }
+    CHECK(sameOrder == "ritual entry:130511@104.8,272.5,-26.5 Tanky Mage Heals");
 }
 
 static void TestKeepersHoldFightsTheWavesToTheEnd()

@@ -14,8 +14,9 @@ relates_to:
 # Uldaman Guide
 
 Uldaman is a five-man instance on map 70. The `uldaman` plan is proven end to end: a full self-driven run
-finished all 140 steps, cleared 63 of 63 pulls and killed every boss the plan lists (Archaedas through his
-event), with 0 wipes, 2 member deaths, 1 pause and 1 resume, in 4598 seconds (about 77 minutes).
+finished all 140 steps (plan done 140/140, the plan's last step index 139), cleared 63 of 63 pulls and killed
+every boss the plan lists (Archaedas through his event), with 0 wipes, 2 member deaths, 1 pause and 1 resume, in
+4598 seconds (about 77 minutes).
 
 - **Recommended level:** 44 or higher. The proof ran a level-44 party.
 - **Party:** one tank, one healer and three damage dealers, all host bots.
