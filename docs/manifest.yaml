@@ -136,6 +136,10 @@ nodes:
     path: play/dungeons/gnomeregan.md
     category: play
     summary: The proven Gnomeregan route for the run leader, with its five legs, 79 pulls and four bosses, the level-34 full-run proof, its keys and its limits.
+  - id: play-dungeons-uldaman
+    path: play/dungeons/uldaman.md
+    category: play
+    summary: The proven Uldaman route for the run leader, with its fourteen legs, 63 pulls and the bosses' tactic rows, the level-44 full-run proof, its keys and its limits.
   - id: play-dungeons-razorfen-downs
     path: play/dungeons/razorfen-downs.md
     category: play
