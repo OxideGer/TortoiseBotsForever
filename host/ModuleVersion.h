@@ -1,7 +1,7 @@
 #pragma once
 
-// Per-merge build version (<UTC date>-v<N>) stamped by
-// .github/workflows/generate-changelog.yml into the root VERSION file.
+// Release version stamped by the GitLab release job
+// (.gitlab-ci.yml) into the root VERSION file.
 // The CMake build defines TORTOISEBOTS_BUILD_VERSION from that file and
 // falls back to "dev" for checkouts without it; keep the same default here
 // so static analysis and any TU compiled without the define still build.
