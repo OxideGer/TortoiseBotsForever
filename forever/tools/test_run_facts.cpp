@@ -2108,13 +2108,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                     "waits, boss holds then fires, %zu sight queries: ok\n", asked);
 }
 
-// #1517 r5: the chase veto's exemption is the row's OWN fight record and nothing else. A map thread holds a live target's guid
-// while the record keeps the read's handles, so the host publishes the record as full guids (fx::FillChaseRowFought): every
-// recorded handle, whether the tick's unit read found it alive, dead or gone or never reached it behind kStepFightLookups, and
-// the whole record again after the policy's tick, which is what records the units a fight takes during it. The row here is
-// Maraudon's dryad pair (the policy test's own geometry): a unit 45 yd off the row's pack is 19 yd from the later larva row's
-// point, so the tank is refused the reach there unless the row's fight recorded it.
-void ChaseRowFoughtChecks(std::vector<std::string>& failures)
+// #1517 r5/r6: the chase veto's exemption is the row's OWN records and nothing else. A map thread holds a live target's guid
+// while the records keep the read's handles, so the host publishes them as full guids (fx::FillChaseRowOwn): the units the
+// row's fight took (Run::stepOwnFought) and the pack its pull took (Run::joinerPack) — every recorded handle, whether the
+// tick's unit read found it alive, dead or gone or never reached it behind kStepFightLookups — and both again after the
+// policy's tick, which is what records a fight's units and a pull's pack during it. The row here is Maraudon's dryad pair (the
+// policy test's own geometry): a unit 45 yd off the row's pack is 19 yd from the later larva row's point, so the tank is
+// refused the reach there unless one of the row's own records names it.
+void ChaseRowOwnChecks(std::vector<std::string>& failures)
 {
     std::size_t const before = failures.size();
     ai::DungeonPlan plan;
@@ -2146,13 +2147,14 @@ void ChaseRowFoughtChecks(std::vector<std::string>& failures)
     plan.steps = {stand, row, later};
     Run r = Start(&plan, 1);
     r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step; // the row's fight is on (the veto's own gate, tested in the policy suite)
     ai::StandChaseVeto const v = StandChaseVetoFor(r);
     float const ax = 908.0f, ay = -340.0f, az = -49.6f; // 45+ yd off the row's pack, 19 yd from the later row's point
     // The table the host resolves a handle through (its own handle -> the unit's guid).
-    std::map<std::uint64_t, std::uint64_t> const handles = {{0xA1, 0x11}, {0xA2, 0xA2}, {0xA3, 0x33}};
+    std::map<std::uint64_t, std::uint64_t> const handles = {{0xA1, 0x11}, {0xA2, 0xA2}, {0xA3, 0x33}, {0xA5, 0xA5}};
     auto publish = [&handles](Run const& run, std::unordered_set<std::uint64_t>& out)
     {
-        fx::FillChaseRowFought(run, [&handles](std::uint64_t handle, std::uint64_t& guid)
+        fx::FillChaseRowOwn(run, [&handles](std::uint64_t handle, std::uint64_t& guid)
         {
             auto const it = handles.find(handle);
             if (it == handles.end())
@@ -2177,9 +2179,19 @@ void ChaseRowFoughtChecks(std::vector<std::string>& failures)
         !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az) &&
         !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, 906.332f, -335.134f, -49.578f) &&
         StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
+    // A unit the row's own pull took (Run::joinerPack, the target and pack the row ordered the tank to pull) is the row's
+    // before any fight records it: the tank is sent to it and the veto only runs once the fight began, where its spot can be
+    // inside the ring.
+    r.stepOwnFought = {0xA1};
+    r.joinerPack = {0xA5};
+    publish(r, fought);
+    bool const listed = fought.size() == 2 && fought.count(0xA5) &&
+        !StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA5) != 0, ax, ay, az) &&
+        StandChaseVetoedUnit(v, r, 9001, 9001, fought.count(0x9001) != 0, ax, ay, az);
     // Whatever the tick's unit read made of it decides nothing: a handle the state read found dead or gone, or never reached
     // behind kStepFightLookups, publishes as long as the table still answers it, and a handle the table dropped publishes
     // nothing (a guid no live target can carry any more).
+    r.joinerPack.clear();
     r.stepOwnFought = {0xA1, 0xA2, 0xA3, 0xA4};
     publish(r, fought);
     bool const recordOnly = fought.size() == 3 && fought.count(0x33) && !fought.count(0xA4);
@@ -2187,14 +2199,15 @@ void ChaseRowFoughtChecks(std::vector<std::string>& failures)
     r.stepOwnFought.clear();
     publish(r, fought);
     bool const cleared = fought.empty() && StandChaseVetoedUnit(v, r, 0, 0, fought.count(0xA2) != 0, ax, ay, az);
-    if (failures.size() == before && !(firstRead && taken && recordOnly && cleared))
-        failures.push_back("#1517 r5: the chase veto's exemption must be the row's fight record published as full guids, every "
+    if (failures.size() == before && !(firstRead && taken && listed && recordOnly && cleared))
+        failures.push_back("#1517 r5: the chase veto's exemption must be the row's own records published as full guids, every "
                            "recorded handle and only recorded ones, while the unit read and its lookup budget decide nothing; "
-                           "got first-read " + std::to_string(firstRead) + " taken " + std::to_string(taken) + " record-only " +
-                           std::to_string(recordOnly) + " cleared " + std::to_string(cleared));
+                           "got first-read " + std::to_string(firstRead) + " taken " + std::to_string(taken) + " listed " +
+                           std::to_string(listed) + " record-only " + std::to_string(recordOnly) + " cleared " +
+                           std::to_string(cleared));
     if (failures.size() == before)
-        std::printf("chase veto fight record (#1517 r5): recorded add exempt at 45 yd, unrecorded Agent held, unresolved "
-                    "handle dropped: ok\n");
+        std::printf("chase veto own records (#1517 r5/r6): recorded add exempt at 45 yd, pulled pack exempt, unrecorded "
+                    "Agent held, unresolved handle dropped: ok\n");
 }
 }   // namespace
 
@@ -2237,7 +2250,7 @@ int main(int argc, char** argv)
         LeadPullChecks(bad);
         StandShotChecks(bad);
         StandPullFillChecks(bad);
-        ChaseRowFoughtChecks(bad);
+        ChaseRowOwnChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");

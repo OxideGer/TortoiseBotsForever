@@ -3492,6 +3492,10 @@ struct Run
     std::vector<std::uint32_t> standChaseOwnSpawns;
     std::vector<std::uint32_t> standChaseOwnFormations;
     std::size_t standChaseOwnStep = static_cast<std::size_t>(-1);
+    // The step whose fight has begun (KeepChaseFightStarted: the party in combat on it). The chase veto bounds a fight's
+    // chase only: before the fight the tank must walk its ordered pull out to a unit the run's records do not name yet.
+    // Cleared with the step (ResetStep); the end of the fight does not clear it, the veto outliving the leash that armed it.
+    std::size_t standChaseFightStep = static_cast<std::size_t>(-1);
     // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation while the
     // read's nearest Left unit is another formation's (bounded as the gate's own wait: two loops, 180 s, with straggler
     // pull off and no plan boss, else 600 s; then the row's clear rules as before, no new pause), and what decided the
@@ -5757,6 +5761,7 @@ inline void ResetStep(Run& r)
     r.standHoldWalks.clear();
     r.standLeashOn = false;
     r.standLeashStep = static_cast<std::size_t>(-1);
+    r.standChaseFightStep = static_cast<std::size_t>(-1);
     r.standLeashFightMs = 0;
     r.standLeashFought = false;
     r.standLeashWaitMs = 0;
@@ -15583,13 +15588,14 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
 // gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach
 // (TortoiseBots::run::StandChaseVetoOfMember). Off unless the row's pullback went out from the stand this step (ArmStandLeash sets
 // Run::standLeashStep; ResetStep clears it; a pull that did not go out from the stand leaves it): the veto then outlives the leash
-// itself, which is the point. The stand is the row's move row; the points are the first ai::kStandChaseVetoPoints rows after it in
-// the leg of kind Pull or Boss (stopping at the first row of another leg), a row within ai::kStandChaseVetoSamePackYd of this row's
-// own point left out (the same pack).
+// itself, which is the point. Off before the row's fight has begun too (Run::standChaseFightStep, KeepChaseFightStarted): the
+// bound is a fight's, and pre-fight it would refuse the row's own ordered pull. The stand is the row's move row; the points are
+// the first ai::kStandChaseVetoPoints rows after it in the leg of kind Pull or Boss (stopping at the first row of another leg), a
+// row within ai::kStandChaseVetoSamePackYd of this row's own point left out (the same pack).
 inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
 {
     ai::StandChaseVeto v;
-    if (r.state != State::Running || !r.plan || r.standLeashStep != r.step)
+    if (r.state != State::Running || !r.plan || r.standLeashStep != r.step || r.standChaseFightStep != r.step)
         return v;
     const PlanStep* const st = StandPullRowStand(r);
     const PlanStep* const s = Current(r);
@@ -15617,15 +15623,16 @@ inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
 }
 
 // gnome-full-1517 r2: whether the target is one of the current row's own creatures, by spawn id, by the formation it walks
-// in, or by the row's recorded fight. Run::standChaseOwnSpawns holds the row's creatures for the step (ScopeStandPullFacts):
+// in, or by the run's own records of the row. Run::standChaseOwnSpawns holds the row's creatures for the step (ScopeStandPullFacts):
 // the row's unit rows matched on the map, and the spawns of the entries it names in its radius that no later step owns
 // (fx::StandPullOwnSpawnIds, the pack read's own rule). Run::standChaseOwnFormations holds the formations those creatures
 // walk in, by their leader's spawn id (fx::StandPullOwnFormations): the pack read keeps every member of an owned formation
 // (#942), so a follower that joins with the row's units, with no unit row of its own, is the row's too. `rowSurvivor` is the
-// host's answer whether the target is a unit the row's own fight record took (Run::stepOwnFought): a joiner that fought with
-// the row is the row's survivor, whatever spawn or formation it has, until the record drops it. The veto bounds the tank's
-// reach toward the NEXT packs; its own pack is never its business, wherever a member stands: Maraudon Orange row 21 owns both
-// dryads, whose spawns lie 59 yd from the stand and 21 yd from the later larva row's point, i.e. inside the veto.
+// host's answer whether one of the row's own records names the target: the units its fight took (Run::stepOwnFought, a joiner
+// that fought with the row) or the pack its pull took (Run::joinerPack, the unit the row ordered the tank to pull, recorded
+// before combat starts). The veto bounds the tank's reach toward the NEXT packs; its own pack is never its business, wherever a
+// member stands: Maraudon Orange row 21 owns both dryads, whose spawns lie 59 yd from the stand and 21 yd from the later larva
+// row's point, i.e. inside the veto.
 inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint32_t formationSpawnId, bool rowSurvivor)
 {
     if (rowSurvivor)
@@ -15641,8 +15648,8 @@ inline bool StandChaseVetoOwnUnit(const Run& r, std::uint32_t spawnId, std::uint
 
 // The chase veto for one unit: past the stand's edge and near a later row's point (StandChaseVetoed), and not the row's own
 // (StandChaseVetoOwnUnit). `formationSpawnId` is the spawn id of the leader of the formation the target walks in (0: none),
-// `rowSurvivor` the host's read of the row's fight record. A target with no spawn id read (a pet) is judged by its position,
-// formation and fight record alone.
+// `rowSurvivor` the host's read of the row's own records (its fight's, its pull's). A target with no spawn id read (a pet) is
+// judged by its position, formation and those records alone.
 inline bool StandChaseVetoedUnit(const ai::StandChaseVeto& v, const Run& r, std::uint32_t spawnId,
     std::uint32_t formationSpawnId, bool rowSurvivor, float tx, float ty, float tz)
 {
@@ -23337,6 +23344,16 @@ inline void KeepChaseOwnSpawns(Run& r, Facts& f)
     }
     r.standChaseOwnSpawns = std::move(f.standPullOwnSpawns);
     r.standChaseOwnFormations = std::move(f.standPullOwnFormations);
+}
+
+// gnome-full-1517 r6: the row's fight has begun (the party in combat on this step: the leash's standLeashFought read every
+// tick). The chase veto bounds a fight's chase, and before the fight the tank walks its ordered pull out: a unit selected by
+// that pull can stand past the stand's edge and near a later row's point, and the run's records (the fight's, the pulled
+// pack's) cannot name it until the pull lands. So the veto stays off until this says otherwise (StandChaseVetoFor).
+inline void KeepChaseFightStarted(Run& r, const Facts& f)
+{
+    if (f.anyInCombat)
+        r.standChaseFightStep = r.step;
 }
 
 // A stand-pull pull row's pack is its formations: those with a unit whose DB spawn lies in the row's radius

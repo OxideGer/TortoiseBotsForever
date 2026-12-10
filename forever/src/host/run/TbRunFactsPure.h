@@ -321,21 +321,27 @@ private:
     std::uint64_t _next = 1;
 };
 
-// The row's fight record (Run::stepOwnFought) as full guids, the shape a map thread's chase veto can compare a live target
-// against (RunRec::chaseRowFought): the record keeps the read's handles, and a key that does not resolve is no unit any more.
-// The record is the ONLY source: a handle is published whether its unit read alive, dead or gone, and whether it fell past the
-// tick's kStepFightLookups budget (a limit on the state reads, never on which units the row's fight took). The host publishes
-// after every facts read and again after the policy's tick, which is what records the units a fight takes during it.
+// The row's own recorded units as full guids, the shape a map thread's chase veto can compare a live target against
+// (RunRec::chaseRowOwn): the record keeps the read's handles, and a key that does not resolve is no unit any more. Two
+// records are the row's own, and both are published: the units its fight took (Run::stepOwnFought) and the pack its pull
+// took (Run::joinerPack) — a unit the row itself listed for the pull, which the tank must reach whether or not the fight has
+// recorded it yet. Nothing else decides: a handle is published whether its unit read alive, dead or gone, and whether it fell
+// past the tick's kStepFightLookups budget. The host publishes after every facts read and again after the policy's tick,
+// which is what records both.
 template <class Guid, class Resolve>
-void FillChaseRowFought(DungeonRun::Run const& r, Resolve&& resolve, std::unordered_set<Guid>& out)
+void FillChaseRowOwn(DungeonRun::Run const& r, Resolve&& resolve, std::unordered_set<Guid>& out)
 {
     out.clear();
-    for (std::uint64_t handle : r.stepOwnFought)
+    auto const publish = [&out, &resolve](std::uint64_t handle)
     {
         Guid guid;
         if (resolve(handle, guid))
             out.insert(guid);
-    }
+    };
+    for (std::uint64_t handle : r.stepOwnFought)
+        publish(handle);
+    for (std::uint64_t handle : r.joinerPack)
+        publish(handle);
 }
 
 // ---- the party ----

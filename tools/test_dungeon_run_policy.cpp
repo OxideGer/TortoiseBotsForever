@@ -44105,6 +44105,8 @@ static void TestStandChaseVetoGnomeregan170()
     Run r = Start(&plan, 3);
     CHECK(r.state == State::Running);
     r.standLeashStep = r.step; // the row's pullback went out from the stand this step (ArmStandLeash)
+    CHECK(!StandChaseVetoFor(r).on); // ... and nothing is held until the row's fight has begun
+    r.standChaseFightStep = r.step;   // the party is in the fight (KeepChaseFightStarted)
     ai::StandChaseVeto const v = StandChaseVetoFor(r);
     CHECK(v.on);
     CHECK(v.x == -761.0f && v.y == 631.0f && v.z == -299.949f);
@@ -44139,9 +44141,11 @@ static void TestStandChaseVetoOutlivesTheLeash()
     f.leadX = -761.0f;
     f.leadY = 631.0f;
     f.leadZ = -299.949f;
+    f.anyInCombat = true;
+    KeepChaseFightStarted(r, f);
     ArmStandLeash(r, f, true);
     CHECK(StandLeashFor(r).on);
-    CHECK(StandChaseVetoFor(r).on); // armed with the same pullback
+    CHECK(StandChaseVetoFor(r).on);
     // 25 yd off the stand for the roam grace: the leash drops (it is the lead bot's roam, its fight is no longer the stand's).
     Facts roam = f;
     roam.leadX = -736.0f;
@@ -44158,6 +44162,7 @@ static void TestStandChaseVetoOffCases()
 {
     DungeonPlan plan = GnomeRampPlan();
     Run r = Start(&plan, 3);
+    r.standChaseFightStep = r.step; // the row's fight runs: the arming below is what is judged
     r.standLeashStep = static_cast<std::size_t>(-1);
     CHECK(!StandChaseVetoFor(r).on);
     r.standLeashStep = r.step;
@@ -44168,18 +44173,22 @@ static void TestStandChaseVetoOffCases()
     CHECK(r.standLeashStep == static_cast<std::size_t>(-1));
     CHECK(!StandChaseVetoFor(r).on);
     r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step;
     r.step = 4; // the step advanced
     CHECK(!StandChaseVetoFor(r).on);
     // The row must be a stand-pull PULL row: a move row, and a pull whose stand row is a pull, are off.
     Run move = Start(&plan, 4);
     move.standLeashStep = move.step;
+    move.standChaseFightStep = move.step;
     CHECK(!StandChaseVetoFor(move).on);
     Run plain = Start(&plan, 6);
     plain.standLeashStep = plain.step;
+    plain.standChaseFightStep = plain.step;
     CHECK(!StandChaseVetoFor(plain).on);
     // Group 13's row [5]: its stand is row [4]'s point; group 13 is its own pack, group 14 (row [6]) is not.
     Run next = Start(&plan, 5);
     next.standLeashStep = next.step;
+    next.standChaseFightStep = next.step;
     ai::StandChaseVeto const v = StandChaseVetoFor(next);
     CHECK(v.on);
     CHECK(v.x == -746.673f && v.y == 687.336f && v.z == -317.482f);
@@ -44191,6 +44200,7 @@ static void TestStandChaseVetoOffCases()
     DungeonPlan skip = GnomeVetoSkipPlan();
     Run skipped = Start(&skip, 1);
     skipped.standLeashStep = skipped.step;
+    skipped.standChaseFightStep = skipped.step;
     ai::StandChaseVeto const s = StandChaseVetoFor(skipped);
     CHECK(s.on && s.n == ai::kStandChaseVetoPoints && ai::kStandChaseVetoPoints == 4u);
     CHECK(s.px[0] == 20.0f && s.px[3] == 80.0f);
@@ -44221,6 +44231,50 @@ static void TestStandChaseVetoThresholds()
     CHECK(!ai::StandChaseVetoed(v, 100.0f, 0.0f, 0.0f));
 }
 
+// gnome-full-1517 r6: the veto never applies before the row's fight has begun. The bound is a fight's, and pre-fight the run's
+// own records are empty (no unit engaged, the pull order not out yet): the tank's ordered pull can select a unit 42 yd off the
+// stand inside a later row's ring, and holding it there would stop the approach that starts the fight. The ramp point here is
+// Gnomeregan's (group 13's ring), the row's own pack's spot.
+static void TestStandChaseVetoStartsOnlyWithTheFight()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    r.standChaseOwnStep = r.step;
+    r.standChaseOwnSpawns = {8801u, 8802u};
+    r.standChaseOwnFormations = {8801u};
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = -761.0f;
+    f.leadY = 631.0f;
+    f.leadZ = -299.949f;
+    ArmStandLeash(r, f, true);
+    CHECK(StandLeashFor(r).on);
+    // The pullback is out, the fight has not begun: no veto, so the tank walks the row's ordered pull out to its target 42 yd
+    // off the stand inside group 13's 50 yd ring (the spot it is held on below).
+    CHECK(!StandChaseVetoFor(r).on);
+    // The row's pull target 45 yd out near group 13's point (-746.4, 673.5, -309.5: 45.0 yd from the stand, 39.6 from the
+    // point) and the row's own pack's ramp spot: both walked to, nothing held.
+    CHECK(!StandChaseVetoed(StandChaseVetoFor(r), -746.4f, 673.5f, -309.5f));
+    CHECK(!StandChaseVetoed(StandChaseVetoFor(r), -740.2f, 694.0f, -316.8f));
+    // The party is in the fight: the bound applies, and group 13's Agent, 86 yd out near its point, is held.
+    f.anyInCombat = true;
+    KeepChaseFightStarted(r, f);
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on);
+    CHECK(StandChaseVetoedUnit(v, r, 9001, 9001, false, -731.227f, 710.280f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -746.4f, 673.5f, -309.5f)); // the same 45 yd spot: held once the fight runs
+    // The row's own listed unit at the 42 yd spot is reached to, whatever the fight has recorded so far...
+    CHECK(!StandChaseVetoedUnit(v, r, 8802, 8801, false, -740.2f, 694.0f, -316.8f));
+    // ... and so is the unit the row's own pull took (rowSurvivor: the fight record or joinerPack, published by the host),
+    // which has no spawn or formation of the row's.
+    CHECK(!StandChaseVetoedUnit(v, r, 9002, 9002, true, -731.227f, 710.280f, -317.977f));
+    // A step change starts the next row over: nothing is held until its own fight begins, whatever the last row's fight was.
+    ResetStep(r);
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    CHECK(!StandChaseVetoFor(r).on);
+}
+
 // gnome-full-1517 r2: the veto never applies to the active row's own units. The facts read resolves the row's own creatures
 // (Run::standChaseOwnSpawns, fx::StandPullOwnSpawnIds) and the policy exempts them by spawn id: the tank must reach its own
 // pack, whatever the distance. Maraudon Orange row 21 owns the dryad pair; their spawns are 59 yd from its stand and 21 yd
@@ -44243,6 +44297,7 @@ static void TestStandChaseVetoOwnUnits()
     plan.steps = {s0, s1, s2};
     Run r = Start(&plan, 1);
     r.standLeashStep = r.step;
+    r.standChaseFightStep = r.step;
     ai::StandChaseVeto const v = StandChaseVetoFor(r);
     CHECK(v.on && v.n == 1); // the larva row's point
     // Both dryads at their authored spawns, past the stand's 40 yd edge and within 50 yd of the larva row's point.
@@ -44274,6 +44329,7 @@ static void TestStandChaseVetoOwnUnits()
     DungeonPlan gnome = GnomeRampPlan();
     Run g = Start(&gnome, 3);
     g.standLeashStep = g.step;
+    g.standChaseFightStep = g.step;
     g.standChaseOwnStep = g.step;
     g.standChaseOwnSpawns = {8801u, 8802u};
     g.standChaseOwnFormations = {8801u};
@@ -65932,6 +65988,7 @@ int main()
     TestStandChaseVetoOutlivesTheLeash();
     TestStandChaseVetoOffCases();
     TestStandChaseVetoThresholds();
+    TestStandChaseVetoStartsOnlyWithTheFight();
     TestStandChaseVetoOwnUnits();
     TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();

@@ -2464,9 +2464,9 @@ void ReadStep(Ctx& c, Facts& f)
     lead.name = c.lead->GetName();
     // The step's OWN fight record (Run::stepOwnFought), one object lookup per recorded guid on the run's map: ReadStep
     // runs every tick, in and out of combat, so a pull row sees a survivor that left the pull scan. A handle past the
-    // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the record itself
-    // (PublishChaseRowFought), never from these state reads: an unread or dead unit is as much the row's as a live one.
-    PublishChaseRowFought(*c.rec);
+    // lookup cap stays Unknown, which never reads as gone. The chase veto's exemption is published from the run's own records
+    // (PublishChaseRowOwn), never from these state reads: an unread or dead unit is as much the row's as a live one.
+    PublishChaseRowOwn(*c.rec);
     if (c.map && run.plan && c.map->GetId() == run.plan->map && !run.stepOwnFought.empty())
     {
         f.stepFightRead = true;
@@ -2703,6 +2703,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // The current row's own creatures by spawn id (the chase veto's exemption, Run::standChaseOwnSpawns): the read resolved
     // them for the run's current pull or boss row.
     DungeonRun::KeepChaseOwnSpawns(rec.run, f);
+    // ... and whether the row's fight has begun at all: the chase veto bounds a fight's chase, so it stays off until the party
+    // is in it (Run::standChaseFightStep), where the tank may walk its ordered pull out.
+    DungeonRun::KeepChaseFightStarted(rec.run, f);
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts, the Turtle glue's call right
     // after the read; #942): units, residue and patrollers of another formation are dropped, the pack's formations are
     // kept for the step. Every other row is left as read.
@@ -2844,11 +2847,11 @@ bool ResolveHandle(ObjectGuid leader, uint64 handle, ObjectGuid& out)
     return it != States().end() && it->second.handles.Resolve(handle, out);
 }
 
-void PublishChaseRowFought(RunRec& rec)
+void PublishChaseRowOwn(RunRec& rec)
 {
     ObjectGuid const leader = rec.leader;
-    facts::FillChaseRowFought(rec.run,
-        [leader](uint64 handle, ObjectGuid& out) { return ResolveHandle(leader, handle, out); }, rec.chaseRowFought);
+    facts::FillChaseRowOwn(rec.run,
+        [leader](uint64 handle, ObjectGuid& out) { return ResolveHandle(leader, handle, out); }, rec.chaseRowOwn);
 }
 
 void ForgetRun(ObjectGuid leader)
