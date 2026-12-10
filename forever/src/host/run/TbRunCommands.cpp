@@ -395,10 +395,6 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         Map* const map = leader->GetMap();
         if (!map)
             return Fail(handler, args, "run", "wrong-map", leaderName + " is not in the world");
-        // A raid's bosses share encounter state and linked deaths (one Twin Emperor's death takes the other), so a kill
-        // here reaches units no row lists: prekill is for a 5-man segment only.
-        if (map->IsRaid())
-            return Fail(handler, args, "run", "raid-map", "prekill: refused, raid maps are not supported");
         std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, map, false);
         // The spawns a row lists on this map, by the row's own entry and position: the one-to-one check binds a spawn that
         // two rows list to one of them, so it cannot say which spawn a later row owns.
