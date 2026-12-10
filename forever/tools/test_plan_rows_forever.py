@@ -1662,7 +1662,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
     An INSERT of a key the table already holds takes its ON DUPLICATE KEY UPDATE assignments (or, with INSERT IGNORE, leaves the row);
     a plain INSERT there raises, since the server would not load it. A ROLLBACK puts the rows back to the BEGIN: the server keeps
     only the committed ones, so the overlay never validates rows a rolled-back migration left behind (TBF #1098). Savepoints are
-    not modelled: `ROLLBACK TO` raises."""
+    not modelled: `ROLLBACK TO` raises. A file that ends inside an open transaction raises too: the client discards that
+    transaction, so none of its writes load."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
     snapshot = None   # the rows at BEGIN: a ROLLBACK restores them (MySQL keeps a rolled-back transaction's writes nowhere)
@@ -1882,6 +1883,10 @@ def apply_migration(rows, units, text, name, source='<migration>'):
 
         if re.search(r"\b(?:ai_dungeon_step|ai_dungeon_step_unit)\b", stmt, re.I):
             raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
+    if snapshot is not None:
+        # EOF inside an open transaction: the client discards it (nothing from the file loads), so keeping the writes
+        # would validate rows the server never holds; fail closed like `ROLLBACK TO` instead of guessing the intent
+        raise ValueError(f"{source}: cannot apply: unterminated transaction (no COMMIT or ROLLBACK)")
     return rows, units
 
 
