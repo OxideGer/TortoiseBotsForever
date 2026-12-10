@@ -5944,8 +5944,8 @@ def test_dire_maul_north_stands():
             problems.append(f'the stand at leg {stand[0]} seq {stand[1]} is under {DMN_STAND_MIN_YD:.0f} yd (3D) from creatures no '
                             f'earlier pull owns: {sorted(woke)[:8]}')
 
-    # (4) the header counts are the plan this file produces (the later Slip'kik file drops one pull and one unit row)
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip='slipkik_moves')
+    # (4) the header counts are the plan this file produces (the later Slip'kik and group 7 files drop pulls and unit rows)
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour'))
     counts = header_counts(path, 'dire_maul_north')
     want = (len({k[0] for k in pre_slipkick_rows}), len(pre_slipkick_rows),
             sum(1 for r in pre_slipkick_rows.values() if r['kind'] == 'pull'), len(pre_slipkick_units))
@@ -5979,7 +5979,7 @@ def test_dire_maul_north_loop_floor():
       before it fights there; no step is added or dropped;
     * from the seq 10 stand the nearest unit of seq 11 is 22-31 yd (3D, 26.3 wanted) and none is under 22 yd, every rest/move row
       of leg 0 seq 10-16 is within 3 yd (3D) of that stand, the header counts are the plan this file produces (166 steps,
-      71 pulls, 244 unit rows; a later file drops one pull and one unit row) and the migration is idempotent."""
+      71 pulls, 244 unit rows; later files drop two pulls and four unit rows) and the migration is idempotent."""
     problems = []
     path = os.path.join(ROOT, 'sql', 'world', DMN_LOOP_FLOOR_FIX)
     if not os.path.exists(path):
@@ -5988,8 +5988,8 @@ def test_dire_maul_north_loop_floor():
     text = open(path, encoding='utf-8').read()
     rows, units = final_plan('dire_maul_north')
     was_rows, was_units = final_plan('dire_maul_north', skip='loop_floor')
-    # the plan this file produces: the later Slip'kik file drops one pull and one unit row
-    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip='slipkik_moves')
+    # the plan this file produces: the later Slip'kik and group 7 files drop pulls and unit rows
+    pre_slipkick_rows, pre_slipkick_units = final_plan('dire_maul_north', skip=('slipkik_moves', 'group7_detour'))
     if (0, 10) not in rows:
         return ['leg 0 seq 10 is missing']
     stand = dmn_xyz(rows[(0, 10)])
@@ -6102,7 +6102,8 @@ def test_dire_maul_north_slipkik_moves():
       (two 300 s "boss cannot be attacked" pauses at step 136 in the live run);
     * no step names 14323 and no unit row owns it; the other four bosses stay; every other step and unit row is the plan
       without the file and leg 2 is still 0..20;
-    * the header counts are the final plan's (166 steps, 70 pulls, 243 unit rows) and the migration is idempotent."""
+    * the header counts are the plan this file produces (166 steps, 70 pulls, 243 unit rows; a later file drops one pull and
+      three unit rows) and the migration is idempotent."""
     problems = []
     path = os.path.join(ROOT, 'sql', 'world', DMN_SLIPKIK_FIX)
     if not os.path.exists(path):
@@ -6160,13 +6161,17 @@ def test_dire_maul_north_slipkik_moves():
     if not {14326, 14321, 14325, 11501} <= bosses:
         problems.append(f'the boss steps are {sorted(bosses)}, not 14326, 14321, 14325, 11501 and 14323 removed')
 
-    # (3) the header counts are the final plan's, and the fix adds and drops no step
+    # (3) the header counts are the plan this file produces (the later group 7 file drops one pull and three unit rows), and
+    # the fix adds and drops no step
+    pre_group7_rows, pre_group7_units = final_plan('dire_maul_north', skip='group7_detour')
     counts = header_counts(path, 'dire_maul_north')
-    want_counts = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    want_counts = (len({k[0] for k in pre_group7_rows}), len(pre_group7_rows),
+                   sum(1 for r in pre_group7_rows.values() if r['kind'] == 'pull'), len(pre_group7_units))
     if counts != want_counts:
-        problems.append(f'the migration header counts {counts}, the final plan is {want_counts} (legs, steps, pulls, unit rows)')
+        problems.append(f'the migration header counts {counts}, the plan it produces has {want_counts} '
+                        '(legs, steps, pulls, unit rows)')
     if want_counts != (5, 166, 70, 243):
-        problems.append(f'the final plan is {want_counts}, not (5, 166, 70, 243)')
+        problems.append(f'the plan it produces is {want_counts}, not (5, 166, 70, 243)')
     if len(rows) != len(was_rows):
         problems.append(f'the migration adds or drops steps ({len(was_rows)} -> {len(rows)})')
 
@@ -6178,6 +6183,120 @@ def test_dire_maul_north_slipkik_moves():
     # (4) idempotent
     once = apply_migration(was_rows, was_units, text, 'dire_maul_north', source=DMN_SLIPKIK_FIX)
     twice = apply_migration(once[0], once[1], text, 'dire_maul_north', source=DMN_SLIPKIK_FIX)
+    if once != (rows, units):
+        problems.append('applying the migration to the plan without it does not give the final plan')
+    if twice != once:
+        problems.append('the migration is not idempotent')
+    return problems
+
+
+DMN_GROUP7_FIX = '2026_12_10_39_tortoisebots_plan_dire_maul_north_group7_detour.sql'
+DMN_GROUP7_COMMENT = 'group 7 left alone: a dead-end side room, its walk back had no navmesh path (dmn-full5-0836)'
+DMN_GROUP7_CHANGED = {(0, 41), (0, 42), (0, 43)}
+DMN_GROUP7_GUIDS = (20134807, 20134823, 20134853)
+
+
+def test_dire_maul_north_group7_detour():
+    """dmn-full5-0836: group 7's dead-end side room is left alone, so its detour rows are moves on the corridor point.
+
+    * leg 0 seq 41, 42 (pull group 7) and 43 become move rows on seq 40's point 306.667 72.533 -3.962 and own no unit row
+      (after the fight dragged the lead to 276.9 82.0 the walk back to 297.067 82.667 had no navmesh path and the run paused
+      twice, then stopped);
+    * group 7's three spawns (spawns-map429.tsv 20134807, 20134823, 20134853) are owned by no unit row of the final plan, no
+      row's point on their floor is within 30 yd flat of them and no walk segment passes within 20 yd flat: nothing needs the
+      room;
+    * every other step and unit row is the plan without the file, the header counts are the final plan's (166 steps, 69 pulls,
+      240 unit rows) and the migration is idempotent."""
+    problems = []
+    path = os.path.join(ROOT, 'sql', 'world', DMN_GROUP7_FIX)
+    if not os.path.exists(path):
+        return [f'{DMN_GROUP7_FIX} is missing: the plan still walks west into group 7\'s dead-end room and back']
+    text = open(path, encoding='utf-8').read()
+    rows, units = final_plan('dire_maul_north')
+    was_rows, was_units = final_plan('dire_maul_north', skip='group7_detour')
+
+    def close(a, b):
+        try:
+            return abs(float(a) - float(b)) <= 0.0015
+        except (TypeError, ValueError):
+            return str(a) == str(b)
+
+    # (1) the three rows are moves on the corridor point and own nothing
+    for seq, was_kind in ((41, 'move'), (42, 'pull'), (43, 'move')):
+        row, was = rows.get((0, seq)), was_rows.get((0, seq))
+        if row is None or was is None or (0, 40) not in rows:
+            problems.append(f'leg 0 seq {seq} or seq 40 is missing')
+            continue
+        if was['kind'] != was_kind:
+            problems.append(f'leg 0 seq {seq} was {was["kind"]!r}, not the {was_kind!r} row this fix replaces')
+        want = {'kind': 'move', 'entry': 0, 'entries': '', 'radius': 0, 'param': 0, 'flags': 0}
+        for col, value in want.items():
+            if not close(row[col], value):
+                problems.append(f'leg 0 seq {seq} {col} is {row[col]!r}, not {value!r} (it is a plain move now)')
+        if dmn_xyz(row) != dmn_xyz(rows[(0, 40)]):
+            problems.append(f'leg 0 seq {seq} {dmn_xyz(row)} is not the seq 40 point {dmn_xyz(rows[(0, 40)])}')
+        if row['comment'] != DMN_GROUP7_COMMENT:
+            problems.append(f'leg 0 seq {seq} comment is {row["comment"]!r}, not {DMN_GROUP7_COMMENT!r}')
+        left = [u for u in units if (int(u['leg']), int(u['seq'])) == (0, seq)]
+        if left:
+            problems.append(f'leg 0 seq {seq} still has unit rows: {left[:3]}')
+
+    # every other step and unit row is the plan without the file, minus seq 42's three group 7 rows
+    changed = {k for k in set(rows) | set(was_rows) if rows.get(k) != was_rows.get(k)}
+    if changed != DMN_GROUP7_CHANGED:
+        problems.append(f'the migration changes the step rows {sorted(changed)}, not {sorted(DMN_GROUP7_CHANGED)}')
+    dropped = sorted((int(u['entry']), round(float(u['x']), 3), round(float(u['y']), 3))
+                     for u in was_units if (int(u['leg']), int(u['seq'])) == (0, 42))
+    if dropped != [(11441, 253.919, 101.484), (11441, 262.402, 94.827), (11444, 253.062, 92.799)]:
+        problems.append(f'leg 0 seq 42\'s unit rows without the file are {dropped}, not group 7\'s three Gordoks')
+    want_units = [u for u in was_units if (int(u['leg']), int(u['seq'])) != (0, 42)]
+    if sorted(map(str, units)) != sorted(map(str, want_units)):
+        problems.append('the unit rows are not the plan without the file with seq 42\'s three rows deleted')
+
+    # (2) group 7's room is a dead end: nothing owns its spawns or walks within reach of them
+    spawns, _paths = P.read_spawns(429)
+    group7 = [s for s in spawns if s['guid'] in DMN_GROUP7_GUIDS]
+    if sorted((int(s['guid']), int(s['entry'])) for s in group7) != [(20134807, 11441), (20134823, 11441),
+                                                                    (20134853, 11444)]:
+        problems.append(f'spawns-map429.tsv has {group7}, not group 7\'s three Gordoks at 262.4 94.8 / 253.9 101.5 / '
+                        '253.1 92.8')
+    group7_pts = [(s['x'], s['y'], s['z']) for s in group7]
+    owned = [(int(u['leg']), int(u['seq']), u['entry']) for u in units for s in group7
+             if int(u['entry']) == int(s['entry'])
+             and math.dist(dmn_xyz(u), (s['x'], s['y'], s['z'])) < 0.05]
+    if owned:
+        problems.append(f'unit rows still own group 7\'s spawns: {sorted(owned)}')
+    near = [(k, round(d, 1)) for k, r in rows.items()
+            if (d := dmn_flat_near(dmn_xyz(r), group7_pts)[0]) <= 30.0]
+    if near:
+        problems.append(f'rows come within 30 yd flat of group 7\'s room: {sorted(near)[:8]}')
+    order = [rows[k] for k in sorted(rows)]
+    cuts = []
+    for a, b in zip(order, order[1:]):
+        pa, pb = dmn_xyz(a), dmn_xyz(b)
+        dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+        span = dx * dx + dy * dy
+        for s in group7_pts:
+            t = 0.0 if span == 0 else max(0.0, min(1.0, ((s[0] - pa[0]) * dx + (s[1] - pa[1]) * dy) / span))
+            d = math.hypot(s[0] - (pa[0] + t * dx), s[1] - (pa[1] + t * dy))
+            if d <= 20.0:
+                cuts.append(((a['leg'], a['seq']), (b['leg'], b['seq']), round(d, 1)))
+    if cuts:
+        problems.append(f'walk segments pass within 20 yd flat of group 7: {cuts[:8]}')
+
+    # (3) the header counts are the final plan's, and the fix adds and drops no step
+    counts = header_counts(path, 'dire_maul_north')
+    want_counts = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units))
+    if counts != want_counts:
+        problems.append(f'the migration header counts {counts}, the final plan is {want_counts} (legs, steps, pulls, unit rows)')
+    if want_counts != (5, 166, 69, 240):
+        problems.append(f'the final plan is {want_counts}, not (5, 166, 69, 240)')
+    if len(rows) != len(was_rows):
+        problems.append(f'the migration adds or drops steps ({len(was_rows)} -> {len(rows)})')
+
+    # (4) idempotent
+    once = apply_migration(was_rows, was_units, text, 'dire_maul_north', source=DMN_GROUP7_FIX)
+    twice = apply_migration(once[0], once[1], text, 'dire_maul_north', source=DMN_GROUP7_FIX)
     if once != (rows, units):
         problems.append('applying the migration to the plan without it does not give the final plan')
     if twice != once:
@@ -6379,6 +6498,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_north_slipkik_moves()
     print('dire_maul_north slipkik moves:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_north_group7_detour()
+    print('dire_maul_north group7 detour:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
