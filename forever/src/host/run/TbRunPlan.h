@@ -60,6 +60,12 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFig
 // tank's own reach (ReachTargetActions.cpp StandChaseVetoHeld). Same lock-free read as above.
 bool StandChaseVetoOfMember(Player* member, Unit* target, ai::StandChaseVeto& out);
 
+// fu-holdleash: the sweeping hold's fight leash for the tank of the bot-led running run it leads (DungeonRun::HoldTankLeashFor): the
+// hold spot, the fight edge (radius + kHoldLeashOverYd) and the crew bound (kPlanFlagCrewGuard holds). False: no running bot-led run
+// this player leads, or the run is not in a HoldSweeps hold's event fight. Read by the tank's own reach (ReachTargetActions.cpp
+// HoldTankHeld). Same lock-free read as StandLeashOfMember.
+bool HoldLeashOfTank(Player* tank, ai::HoldTankLeash& out);
+
 // #1049: the fight tether of the bot-only dungeon run this player is a (non-tank) member of (AiPlayerbot.DungeonRunFightTetherYd, FightTetherPolicy.h):
 // the anchor (the tank, or the stand during a stand pull) and the tank's spot, read live. False: no running bot-only run, the player is its tank, the
 // key is 0, the lead bot is not on the player's map, or no fight (neither the player nor the lead bot is in combat). Same lock-free read as above.
