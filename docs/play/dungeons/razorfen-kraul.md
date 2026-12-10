@@ -39,8 +39,7 @@ The run leader is a GameMaster tool. Bind the party to its tank first, then star
 
 ## The route
 
-The plan is nine legs; they fall into eight areas, and the run plays them in order. Steps and pulls are the
-plan's own rows.
+The plan is nine legs, one area each, and the run plays them in order. Steps and pulls are the plan's own rows.
 
 | Legs | Area | Steps | Pulls | What it covers |
 | :---: | :--- | ---: | ---: | :--- |
@@ -112,6 +111,7 @@ run before the run's own limit; the run finished well inside both.
 | `AiPlayerbot.DungeonRunAutoCc` | `0` | Off: the run places no automatic crowd-control mark. |
 | `AiPlayerbot.DungeonRunStandPullPreCc` | `0` | Forced off by this build; the stand-before-pull search is not ported. |
 | `AiPlayerbot.DungeonRunStallGuards` | `1` | On: names a walk re-sent without motion and pauses a partial route as `stall:partial`. |
+| `AiPlayerbot.DungeonRunMaxMinutes` | `205` | The run's time cap, raised from its shipped `180` for the proof. |
 
 The other run settings stayed at their shipped defaults. See the [run leader](../dungeon-run-leader.md) for the
 whole command set and the [dungeon reference](../dungeon-reference.md) for the plan tables.
