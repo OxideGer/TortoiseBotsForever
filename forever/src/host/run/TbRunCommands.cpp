@@ -24,10 +24,12 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "WorldSession.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -235,6 +237,9 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     }
     else if (verb == "prekill")
     {
+        // A test setup that kills on the server is the console's and the administrator's: `.tb run` is GM-wide, this verb is not.
+        if (handler->GetSession() && handler->GetSession()->GetSecurity() < SEC_ADMINISTRATOR)
+            return Fail(handler, args, "run", "not-allowed", "prekill: admin only");
         if (args.w.size() < 4)
             return Fail(handler, args, "run", "missing-argument", ".tb run prekill <leader> <plan> before <N>");
         if (Lower(args.w[3]) != "before")
@@ -391,10 +396,20 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         if (!map)
             return Fail(handler, args, "run", "wrong-map", leaderName + " is not in the world");
         std::shared_ptr<PlanCheck const> const held = CheckPlanOnMap(plan->name, map, false);
+        // The spawns a row lists on this map, by the row's own entry and position: the one-to-one check binds a spawn that
+        // two rows list to one of them, so it cannot say which spawn a later row owns.
+        std::map<uint32, std::vector<SpawnRef>> spawnCache;
+        SpawnLookup const spawnsOf = [&spawnCache, map](uint32 entry) -> std::vector<SpawnRef> const*
+        {
+            auto const hit = spawnCache.find(entry);
+            if (hit != spawnCache.end())
+                return &hit->second;
+            return &(spawnCache[entry] = SpawnsOfEntryOnMap(map, entry));
+        };
         // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
-        // the start step, minus a spawn a later row also binds. Nothing is inferred from the pack data: a member without
+        // the start step, minus a spawn a later row also lists. Nothing is inferred from the pack data: a member without
         // a row of its own stays alive.
-        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, prekillBefore);
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, prekillBefore);
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size());
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
         for (PrekillTarget const& target : selection.targets)

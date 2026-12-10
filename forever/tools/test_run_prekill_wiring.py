@@ -1,14 +1,16 @@
 """Wiring pins for the test-setup command `.tb run prekill <leader> <plan> before <N>`.
 
 The command lives in the one `.tb run` handler (forever/src/host/run/TbRunCommands.cpp). This proves, by reading
-the sources, that (1) the verb is registered through the GM-only `.tb run` command, (2) its words are parsed as
-`<leader> <plan> before <N>` and a bad one is refused before anything is read, (3) it refuses while ANY dungeon run
-is active, before the map or the plan check is read, (4) it works on the leader's own map instance through the plan
-check the run uses, (5) the killed spawns are exactly the unit rows of the pull/boss steps before the start step,
-minus a spawn a row at or after it also binds (TbPlanMatch.h SelectPrekillTargets) and nothing is expanded from the
-pack data, (6) a creature in combat is skipped and counted as `skipped (in combat)`, (7) it kills through the
-victim-as-killer form of Unit::Kill, which pays no tapper (no loot, XP, reputation or honor), and (8) both manuals
-carry the entry, marked test setup. The pure selection runs here too, from tools/test_forever_plan_match.cpp.
+the sources, that (1) the verb is registered through the GM-only `.tb run` command and asks the console or an
+administrator account on top of it, (2) its words are parsed as `<leader> <plan> before <N>` and a bad one is
+refused before anything is read, (3) it refuses while ANY dungeon run is active, before the map or the plan check
+is read, (4) it works on the leader's own map instance through the plan check the run uses, (5) the killed spawns
+are exactly the unit rows of the pull/boss steps before the start step, minus every spawn a row at or after it
+lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets) and nothing is expanded
+from the pack data, (6) a creature in combat is skipped and counted as `skipped (in combat)`, (7) it kills through
+the victim-as-killer form of Unit::Kill, which pays no tapper (no loot, XP, reputation or honor), and (8) both
+manuals carry the entry, marked test setup and administrator only. The pure selection runs here too, from
+tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -58,17 +60,19 @@ class RunPrekillWiring(unittest.TestCase):
 
     def test_the_selection_kills_only_the_listed_earlier_rows(self):
         body = prekill_body()
-        self.assertIn("SelectPrekillTargets(*plan, units, *held, prekillBefore)", body)
+        self.assertIn("SelectPrekillTargets(*plan, units, *held, spawnsOf, prekillBefore)", body)
         self.assertIn("selection.targets", body)
         # No formation or pack-data walk: a member without a unit row stays alive (the start point's hot start is checked).
-        for gone in ("GetFormation()", "GetLeaderSpawnId()", "SpawnsOfEntryOnMap", "while (grew)"):
+        for gone in ("GetFormation()", "GetLeaderSpawnId()", "while (grew)"):
             self.assertNotIn(gone, body)
+        # The later rows' claims are the spawns of those rows' own entries on this map, at the rows' positions.
+        self.assertIn("SpawnsOfEntryOnMap(map, entry)", body)
         match = text("forever/src/host/run/TbPlanMatch.h")
         start = match.index("inline PrekillSelection SelectPrekillTargets(")
         fn = match[start:match.index("\n}\n", start)]
-        # The rows are the earlier-selected ones, and a spawn a later row binds is kept, not killed.
+        # The rows are the earlier-selected ones, and a spawn a later row lists is kept, not killed.
         self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
-        self.assertIn("PrekillProtectedSpawns(plan, units, check, beforeStep)", fn)
+        self.assertIn("PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", fn)
         self.assertIn("later.count(unit->spawnId)", fn)
         self.assertIn("out.kept.insert(unit->spawnId)", fn)
         self.assertIn("out.targets.push_back(", fn)
@@ -77,8 +81,24 @@ class RunPrekillWiring(unittest.TestCase):
         sel = match.index("inline std::set<std::uint32_t> PrekillProtectedSpawns(")
         later = match[sel:match.index("\n}\n", sel)]
         self.assertIn("i = beforeStep; i < plan.steps.size()", later)
-        self.assertIn("UnitResult::Matched", later)
-        self.assertIn("unit.spawnId", later)
+        # Straight from the raw rows and their positions: the check binds a spawn two rows list to one of them, so a later
+        # row the check leaves missing would not protect it.
+        self.assertIn("spawnsOf(row.entry)", later)
+        self.assertIn("<= kMatchYd", later)
+        self.assertIn("spawn.spawnId", later)
+        self.assertNotIn("check.units", later)
+        self.assertNotIn("UnitResult::Matched", later)
+
+    def test_prekill_is_administrator_only(self):
+        cpp = text("forever/src/host/run/TbRunCommands.cpp")
+        gate = "handler->GetSession()->GetSecurity() < SEC_ADMINISTRATOR"
+        self.assertIn(gate, cpp)
+        self.assertIn('"prekill: admin only"', cpp)
+        # The refusal stands before the words are parsed, so no argument reaches a read, and the run verbs keep their GM command.
+        self.assertLess(cpp.index(gate), cpp.index('Lower(args.w[3]) != "before"'))
+        scripts = text("forever/src/TbScripts.cpp")
+        line = next(l for l in scripts.splitlines() if '{ "run",    TortoiseBots::run::HandleRun' in l)
+        self.assertIn("rbac::RBAC_PERM_COMMAND_GM", line)
 
     def test_a_creature_in_combat_is_skipped_and_counted(self):
         body = prekill_body()
@@ -132,10 +152,12 @@ class RunPrekillWiring(unittest.TestCase):
     def test_both_manuals_carry_the_entry_marked_test_setup(self):
         commander = text("docs/play/commands/commander.md")
         self.assertIn(".tb run prekill <leader> <plan> before <N>", commander)
+        self.assertIn("prekill: admin only", commander)
         self.assertIn("prekill: refused, a run is active", commander)
         self.assertIn("skipped (in combat)", commander)
         run_leader = text("docs/play/dungeon-run-leader.md")
         self.assertIn("prekill <leader> <plan> before <N>", run_leader)
+        self.assertIn("prekill: admin only", run_leader)
         self.assertIn("prekill: refused, a run is active", run_leader)
         self.assertIn("skipped (in combat)", run_leader)
         self.assertIn("test setup", run_leader.lower())

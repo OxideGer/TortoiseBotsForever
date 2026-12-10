@@ -355,11 +355,13 @@ inline std::vector<StepUnit> PrekillUnitRows(ai::DungeonPlan const& plan, std::v
     return out;
 }
 
-// The spawns a row of a step at or after a placed start at plan index N is bound to: the run still meets them, so a
-// prekill never kills one, also when a row before N binds the same spawn. Bound is the same exact rule the selection
-// uses (UnitResult::Matched with a spawn), never a guess.
+// The spawns a row of a step at or after a placed start at plan index N lists: the run still meets them, so a prekill
+// never kills one, also when a row before N binds the same spawn. Read straight from the row's entry and position (the
+// same kMatchYd the check counts as an exact match), never from the one-to-one check: that check binds a spawn both
+// rows list to one row only, so the other row reads as missing there and its spawn would be killed. A wider net here
+// only leaves more alive.
 inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
-    PlanCheck const& check, std::size_t beforeStep)
+    SpawnLookup const& spawnsOf, std::size_t beforeStep)
 {
     std::set<std::pair<std::uint8_t, std::uint16_t>> keys;
     for (std::size_t i = beforeStep; i < plan.steps.size(); ++i)
@@ -369,9 +371,12 @@ inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& pla
     {
         if (!keys.count({ row.leg, row.seq }))
             continue;
-        for (UnitCheck const& unit : check.units)
-            if (unit.leg == row.leg && unit.seq == row.seq && unit.idx == row.idx && unit.result == UnitResult::Matched && unit.spawnId)
-                out.insert(unit.spawnId);
+        std::vector<SpawnRef> const* list = spawnsOf ? spawnsOf(row.entry) : nullptr;
+        if (!list)
+            continue;
+        for (SpawnRef const& spawn : *list)
+            if (Dist3(row.x, row.y, row.z, spawn.x, spawn.y, spawn.z) <= kMatchYd)
+                out.insert(spawn.spawnId);
     }
     return out;
 }
@@ -384,21 +389,21 @@ struct PrekillTarget
 };
 
 // What a prekill kills and what it leaves: exactly the spawns the unit rows of the pull and boss steps before the start
-// step bind, minus a spawn that a row at or after the start step also binds. Nothing is inferred from the pack data (a
+// step bind, minus a spawn that a row at or after the start step also lists. Nothing is inferred from the pack data (a
 // formation member without a row of its own stays alive), and a row the check could not bind exactly is counted, never
 // guessed at.
 struct PrekillSelection
 {
     std::vector<PrekillTarget> targets;
-    std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also binds: the run still meets it
+    std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also lists: the run still meets it
     std::uint32_t notLoaded = 0;      // rows before N whose spawn the check could not bind exactly
 };
 
 inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
-    PlanCheck const& check, std::size_t beforeStep)
+    PlanCheck const& check, SpawnLookup const& spawnsOf, std::size_t beforeStep)
 {
     PrekillSelection out;
-    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, check, beforeStep);
+    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
     std::set<std::uint32_t> seen;
     for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
     {

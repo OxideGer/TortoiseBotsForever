@@ -182,31 +182,34 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
         Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
     Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
-    PlanCheck const check = MatchPlanUnits(rows, Lookup(spawns));
+    SpawnLookup const lookup = Lookup(spawns);
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
     // a start at step 2 kills the two rows of step (1,1) and nothing of the pull at (1,3) or the boss at (1,4)
-    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, 2);
+    PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, 2);
     CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
     CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty());
     // a start at step 0 kills nothing; past the last step every pull and boss row is killed
-    CHECK(SelectPrekillTargets(plan, rows, check, 0).targets.empty());
-    CHECK(SelectPrekillTargets(plan, rows, check, plan.steps.size()).targets.size() == 4);
-    // a spawn a row at or after N binds is kept, not killed (the row before N shares it with the later row)
-    PlanCheck shared;
-    shared.units.resize(2);
-    shared.units[0].leg = 1; shared.units[0].seq = 1; shared.units[0].idx = 0; shared.units[0].entry = 11;
-    shared.units[0].result = UnitResult::Matched; shared.units[0].spawnId = 10;
-    shared.units[1].leg = 1; shared.units[1].seq = 3; shared.units[1].idx = 0; shared.units[1].entry = 11;
-    shared.units[1].result = UnitResult::Matched; shared.units[1].spawnId = 10;
+    CHECK(SelectPrekillTargets(plan, rows, check, lookup, 0).targets.empty());
+    CHECK(SelectPrekillTargets(plan, rows, check, lookup, plan.steps.size()).targets.size() == 4);
+    // A spawn an earlier row and a later row both list is kept. The one-to-one check gives it to the earlier row, so the later
+    // row reads Missing there: the later claim must come from the raw rows, never from the check.
     std::vector<StepUnit> const bothRows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 3, 0, 11, 0, 0, 0, "pack") };
-    PrekillSelection const sharedSel = SelectPrekillTargets(plan, bothRows, shared, 2);
+    Spawns const oneSpawn{ { 11, { { 10, 0, 0, 0 } } } };
+    SpawnLookup const oneLookup = Lookup(oneSpawn);
+    PlanCheck const sharedCheck = MatchPlanUnits(bothRows, oneLookup);
+    CHECK(At(sharedCheck, 1, 1, 0).spawnId == 10);
+    CHECK(At(sharedCheck, 1, 3, 0).result == UnitResult::Missing);   // the shared spawn is bound to the earlier row only
+    CHECK(PrekillProtectedSpawns(plan, bothRows, oneLookup, 2).count(10) == 1);
+    PrekillSelection const sharedSel = SelectPrekillTargets(plan, bothRows, sharedCheck, oneLookup, 2);
     CHECK(sharedSel.targets.empty() && sharedSel.kept.size() == 1 && sharedSel.kept.count(10) == 1);
-    // a row the check could not bind exactly is counted, never guessed at, and protects nothing
+    // a row the check could not bind exactly is counted, never guessed at, and its own spawn is still not protected (500 yd away)
     std::vector<StepUnit> const far{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 4, 0, 44, 500, 0, 0, "boss") };
     Spawns const farSpawns{ { 11, { { 10, 0, 0, 0 } } }, { 44, { { 40, 0, 0, 0 } } } };
-    PlanCheck const farCheck = MatchPlanUnits(far, Lookup(farSpawns));
+    SpawnLookup const farLookup = Lookup(farSpawns);
+    PlanCheck const farCheck = MatchPlanUnits(far, farLookup);
     CHECK(farCheck.units[1].result == UnitResult::Near || farCheck.units[1].result == UnitResult::Missing);
-    CHECK(PrekillProtectedSpawns(plan, far, farCheck, 2).empty());
-    PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, 4);
+    CHECK(PrekillProtectedSpawns(plan, far, farLookup, 2).empty());
+    PrekillSelection const farSel = SelectPrekillTargets(plan, far, farCheck, farLookup, 4);
     CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
 }
 
