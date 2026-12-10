@@ -352,6 +352,14 @@ bool CcGuard::BreakableCcInArea(SpellInfo const* info, Unit* spellTarget)
         center->GetMapId(), radius);
 }
 
+bool CcGuard::BreakableCcNear(WorldObject* center, float radius)
+{
+    if (!center || !center->IsInWorld() || radius <= 0.0f)
+        return false;
+    return BreakableCcNear(center->GetPositionX(), center->GetPositionY(), center->GetPositionZ(),
+        center->GetMapId(), radius);
+}
+
 bool CcGuard::IgnoredMobNear(WorldObject* blastCenter, float blastRadius)
 {
     Player* const bot = ai->GetBot();

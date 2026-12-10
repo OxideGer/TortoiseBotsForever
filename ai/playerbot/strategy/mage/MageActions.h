@@ -6,6 +6,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/UseItemAction.h"
+#include "playerbot/strategy/values/TargetValue.h"
 
 namespace ai
 {
@@ -426,6 +427,18 @@ namespace ai
     {
     public:
         CastBlastWaveAction(PlayerbotAI* ai) : CastMeleeAoeSpellAction(ai, "blast wave", 10.0f) {}
+        // Blast Wave bursts in a 10-yard circle around the mage. The base area
+        // guard reads the spell data's area enum; this action forces the same
+        // breakable-CC scan onto that circle, so a sheep or sap inside it is
+        // not shattered (it attacks nobody, so it is only in "possible targets
+        // no los", never in "attackers"). A clear area still casts.
+        bool isUseful() override
+        {
+            if (!CastMeleeAoeSpellAction::isUseful())
+                return false;
+            CcGuard ccGuard(ai);
+            return !ccGuard.BreakableCcNear(bot, radius);
+        }
     };
 
     class UseManaGemAction : public UseItemIdAction

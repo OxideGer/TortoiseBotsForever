@@ -128,6 +128,11 @@ namespace ai
         // The area is centred on `spellTarget` (a ground area or a chain) or on
         // this bot (a caster-centred area).
         bool BreakableCcInArea(SpellInfo const* info, Unit* spellTarget);
+        // The same scan forced to a spot and radius, whatever the spell data
+        // says: a spell whose burst is not an enemy area enum in its data (a
+        // point-blank melee-range burst) still reads the pack around its
+        // centre, so its action vetoes instead of shattering a sheep or sap.
+        bool BreakableCcNear(WorldObject* center, float radius);
         // A `.tb ignore` mob near the spell: within the ignore radius of this
         // bot, or within the blast plus that radius of the blast's centre.
         bool IgnoredMobNear(WorldObject* blastCenter, float blastRadius);

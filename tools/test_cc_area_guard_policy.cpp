@@ -105,6 +105,37 @@ int main()
         CHECK(!Scan(world, 4.0f));
     }
 
+    // Blast Wave's forced burst (CastBlastWaveAction): the mage's own 10-yard
+    // circle, read with the same scan. A sheep or a sap inside it holds the
+    // cast; an area with no protected enemy in it still casts.
+    {
+        Unit const sheep{ 6.0f, 0.0f, 0.0f, 1, true, true };
+        Unit const sap{ 0.0f, -9.0f, 0.0f, 1, true, true };
+        World world;
+        world.slots[0] = &sheep;
+        world.slots[1] = &sap;
+
+        world.possible = { 0 };
+        CHECK(Scan(world, 10.0f));   // sheeped mob in the burst: blocked
+        world.possible = { 1 };
+        CHECK(Scan(world, 10.0f));   // sapped mob in the burst: blocked
+
+        // Both stand outside the 10 yards: the burst is clear.
+        world.possible = { 0, 1 };
+        CHECK(!Scan(world, 5.0f));
+
+        // Clear area: no candidate at all.
+        world.possible.clear();
+        CHECK(!Scan(world, 10.0f));
+
+        // Unbreakable control survives the damage, so a stunned mob inside
+        // the burst does not veto it.
+        Unit const stunned{ 3.0f, 3.0f, 0.0f, 1, true, false };
+        world.slots[2] = &stunned;
+        world.possible = { 2 };
+        CHECK(!Scan(world, 10.0f));
+    }
+
     // A stale guid (the unit left the map since the list was built) is skipped.
     {
         World world;
