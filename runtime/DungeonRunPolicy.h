@@ -15565,6 +15565,42 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     return l;
 }
 
+// gnome-full-1517: the stand chase veto of a stand-pull PULL row (ai::StandChaseVeto), read by the tank's own reach
+// (TortoiseBots::run::StandChaseVetoOfMember). Off unless the row's pullback went out from the stand this step (ArmStandLeash sets
+// Run::standLeashStep; ResetStep clears it; a pull that did not go out from the stand leaves it): the veto then outlives the leash
+// itself, which is the point. The stand is the row's move row; the points are the first ai::kStandChaseVetoPoints rows after it in
+// the leg of kind Pull or Boss (stopping at the first row of another leg), a row within ai::kStandChaseVetoSamePackYd of this row's
+// own point left out (the same pack).
+inline ai::StandChaseVeto StandChaseVetoFor(const Run& r)
+{
+    ai::StandChaseVeto v;
+    if (r.state != State::Running || !r.plan || r.standLeashStep != r.step)
+        return v;
+    const PlanStep* const st = StandPullRowStand(r);
+    const PlanStep* const s = Current(r);
+    if (!st || !s)
+        return v;
+    v.on = true;
+    v.x = st->x;
+    v.y = st->y;
+    v.z = st->z;
+    for (std::size_t j = r.step + 1; j < r.plan->steps.size() && v.n < ai::kStandChaseVetoPoints; ++j)
+    {
+        const PlanStep& next = r.plan->steps[j];
+        if (next.leg != s->leg)
+            break;
+        if (next.kind != PlanStepKind::Pull && next.kind != PlanStepKind::Boss)
+            continue;
+        if (ai::PlanDistance(next.x, next.y, next.z, s->x, s->y, s->z) <= ai::kStandChaseVetoSamePackYd)
+            continue;
+        v.px[v.n] = next.x;
+        v.py[v.n] = next.y;
+        v.pz[v.n] = next.z;
+        ++v.n;
+    }
+    return v;
+}
+
 // The plan's own stand for a pull or boss row: the move row right before it in the same leg (the approach row the
 // plan walks the party to), whether or not the row carries kPlanFlagStandPull. AiPlayerbot.DungeonRunStandDiscipline
 // uses it as the only stand a pull row may fire from. Null: no authored approach.

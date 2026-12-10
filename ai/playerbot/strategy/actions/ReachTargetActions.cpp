@@ -54,6 +54,41 @@ bool StandPullTankHeld(Player* bot, Unit* target, ai::StandPullLeash const& leas
     }
     return true;
 }
+
+// gnome-full-1517: the stand chase veto (ai::StandChaseVetoed). The tank past its stand's 40 yd edge and within 50 yd of one of the row's next
+// pull/boss rows is no reach, whatever the leash says: in the Gnomeregan step-170 wipe the leash was already gone when it chased the
+// next packs. Ends a chase of THIS target only, exactly like StandPullTankHeld (nothing else is stopped, no move is issued), and
+// writes one log line per bot per 5 s.
+bool StandChaseVetoHeld(Player* bot, Unit* target)
+{
+    ai::StandChaseVeto veto;
+    if (!TortoiseBots::run::StandChaseVetoOfMember(bot, veto) || !veto.on)
+        return false;
+    if (!ai::StandChaseVetoed(veto, target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()))
+        return false;
+    MotionMaster& mm = *bot->GetMotionMaster();
+    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == target)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle();
+    }
+    thread_local std::unordered_map<uint64, uint32> lastLog;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastLog.find(key);
+    if (last == lastLog.end() || now - last->second >= 5000)
+    {
+        if (lastLog.size() > 4096)
+            lastLog.clear();
+        lastLog[key] = now;
+        float const away = ai::StandPullLeashDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), veto.x, veto.y,
+            veto.z);
+        sLog.outBasic("[BOT] stand-chase-veto %s target=%u guid=%llu stand=%.1f", (bot->GetName()).c_str(), target->GetEntry(),
+            (unsigned long long)key, away);
+    }
+    return true;
+}
 }
 
 // #1080: whether the walk the leash is about to send a member on goes into the ring of a live hostile proximity mine (Gnomeregan's
@@ -93,6 +128,9 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
         sServerFacade.IsFriendlyTo(bot, target))
         return 0;
     bool const tank = PlayerbotAI::IsTank(bot, true);
+    // gnome-full-1517: the tank's step-long outer bound sits before the leash read: in the evidence the leash was gone, and this must hold then.
+    if (tank && StandChaseVetoHeld(bot, target))
+        return 1;
     StandPullLeash leash;
     StandPullReachFacts facts;
     uint64_t tankTarget = 0;
@@ -181,6 +219,9 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
         Unit* const chased = mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE ? sServerFacade.GetChaseTarget(bot) : nullptr;
         if (chased && chased->IsInWorld() && chased->GetMapId() == bot->GetMapId() && !sServerFacade.IsFriendlyTo(bot, chased))
         {
+            // gnome-full-1517: the chase the core already runs (an attack order) ends here too, before the leash's own tank read.
+            if (StandChaseVetoHeld(bot, chased))
+                return false;
             StandPullLeash tankLeash;
             StandPullReachFacts tankFacts;
             uint64_t tankTank = 0;

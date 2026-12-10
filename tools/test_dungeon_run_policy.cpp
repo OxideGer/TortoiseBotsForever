@@ -44017,6 +44017,210 @@ static void TestStandPullTankReachHoldsTheStand()
     CHECK(ai::kStandPullTankPickupYd > ai::kStandPullChaseYd && ai::kStandPullTankPickupYd == 40.0f);
 }
 
+// #1203 (gnome-full-1517, 12-09, level 34): Gnomeregan step 170, a stand-pull row of leg 3 (the group-12 stand at -761 631 -299.949).
+// The hold was lifted 10 s into the fight and the tank chased the next packs for 110 s: it died 104.9 yd from the stand, 12.8 yd from
+// group 14's point and 30 yd from group 13's, and the whole party followed (wipe). The leash cannot bound that chase (it is gone: its
+// fight ended, or the lead has been past its roam edge for 15 s), so the stand chase veto bounds the tank's reach for the whole step:
+// more than 40 yd from the stand and within 50 yd of one of the next four pull/boss rows of the leg, no reach at all, whatever the
+// target is (fleeing, on a member, after the give-up release, after the hold lift and after the leash dropped).
+static DungeonPlan GnomeRampPlan()
+{
+    DungeonPlan plan;
+    // The real rows of the leg (the 180-step run's plan): groups 11-14 and the leg-4 approach.
+    PlanStep s0 = Step(PlanStepKind::Move, -769.0f, 617.0f, -296.085f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(-758.870f, {6234}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.x = -758.870f;
+    s1.y = 640.620f;
+    s1.z = -304.040f;
+    s1.radius = 10.0f;
+    PlanStep s2 = Step(PlanStepKind::Move, -761.0f, 631.0f, -299.949f);
+    s2.leg = 0;
+    PlanStep s3 = PullStep(-753.840f, {6234, 6212}, ai::kPlanFlagStandPull);
+    s3.leg = 0;
+    s3.x = -753.840f;
+    s3.y = 656.440f;
+    s3.z = -308.980f;
+    s3.radius = 11.6f;
+    PlanStep s4 = Step(PlanStepKind::Move, -746.673f, 687.336f, -317.482f);
+    s4.leg = 0;
+    PlanStep s5 = PullStep(-733.416f, {6212}, ai::kPlanFlagStandPull);
+    s5.leg = 0;
+    s5.x = -733.416f;
+    s5.y = 710.876f;
+    s5.z = -317.977f;
+    s5.radius = 10.0f;
+    PlanStep s6 = PullStep(-691.750f, {6234});
+    s6.leg = 0;
+    s6.x = -691.750f;
+    s6.y = 720.440f;
+    s6.z = -317.980f;
+    s6.radius = 10.0f;
+    PlanStep s7 = Step(PlanStepKind::Move, -664.300f, 697.700f, -331.700f);
+    s7.leg = 1;
+    PlanStep s8 = PullStep(-650.0f, {6200});
+    s8.leg = 1;
+    s8.x = -650.0f;
+    s8.y = 690.0f;
+    s8.z = -331.7f;
+    s8.radius = 10.0f;
+    plan.steps = {s0, s1, s2, s3, s4, s5, s6, s7, s8};
+    return plan;
+}
+
+// The skipped same-pack row and the four-point cap: row [2] is 5 yd from row [1]'s point (its own pack) and is not read; the six
+// farther pull rows give four points at most.
+static DungeonPlan GnomeVetoSkipPlan()
+{
+    DungeonPlan plan;
+    PlanStep s0 = Step(PlanStepKind::Move, 10.0f, 0.0f, 0.0f);
+    s0.leg = 0;
+    PlanStep s1 = PullStep(0.0f, {1234}, ai::kPlanFlagStandPull);
+    s1.leg = 0;
+    s1.y = 0.0f;
+    s1.z = 0.0f;
+    s1.radius = 10.0f;
+    PlanStep s2 = PullStep(-5.0f, {1234});
+    s2.leg = 0;
+    s2.y = 0.0f;
+    s2.z = 0.0f;
+    s2.radius = 10.0f;
+    plan.steps = {s0, s1, s2};
+    for (int i = 0; i < 6; ++i)
+    {
+        PlanStep p = PullStep(20.0f + 20.0f * static_cast<float>(i), {1234});
+        p.leg = 0;
+        p.y = 0.0f;
+        p.z = 0.0f;
+        p.radius = 10.0f;
+        plan.steps.push_back(p);
+    }
+    return plan;
+}
+
+static void TestStandChaseVetoGnomeregan170()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    CHECK(r.state == State::Running);
+    r.standLeashStep = r.step; // the row's pullback went out from the stand this step (ArmStandLeash)
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on);
+    CHECK(v.x == -761.0f && v.y == 631.0f && v.z == -299.949f);
+    CHECK(v.n == 2); // rows [5] and [6]: not [4] (a move), not the leg-4 rows
+    CHECK(v.px[0] == -733.416f && v.py[0] == 710.876f && v.pz[0] == -317.977f);
+    CHECK(v.px[1] == -691.750f && v.py[1] == 720.440f && v.pz[1] == -317.980f);
+    // Group 13's three Agents (86.6, 84.6, 88.1 yd from the stand, 1.9-3.0 yd from its point): no reach toward them.
+    CHECK(ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -733.927f, 709.049f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -735.093f, 713.300f, -317.977f));
+    // The spot the tank died at (104.9 yd out), both group-14 units, the 1099b spot and the ramp point 42 yd out.
+    CHECK(ai::StandChaseVetoed(v, -704.2f, 717.6f, -316.8f));
+    CHECK(ai::StandChaseVetoed(v, -687.447f, 719.957f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -696.054f, 720.927f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -740.2f, 694.0f, -316.8f));
+    CHECK(ai::StandChaseVetoed(v, -747.592f, 669.826f, -308.712f));
+    // Free: the row's own pack (26.8 / 29.1 yd), the stand, group 11 (10.7 yd), the ramp point 38 yd out, a spot 45 yd the other way.
+    CHECK(!ai::StandChaseVetoed(v, -753.224f, 655.041f, -308.977f));
+    CHECK(!ai::StandChaseVetoed(v, -754.458f, 657.834f, -308.977f));
+    CHECK(!ai::StandChaseVetoed(v, -761.0f, 631.0f, -299.949f));
+    CHECK(!ai::StandChaseVetoed(v, -758.873f, 640.617f, -304.039f));
+    CHECK(!ai::StandChaseVetoed(v, -748.869f, 666.128f, -307.877f));
+    CHECK(!ai::StandChaseVetoed(v, -761.0f, 586.0f, -299.949f));
+}
+
+static void TestStandChaseVetoOutlivesTheLeash()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadX = -761.0f;
+    f.leadY = 631.0f;
+    f.leadZ = -299.949f;
+    ArmStandLeash(r, f, true);
+    CHECK(StandLeashFor(r).on);
+    CHECK(StandChaseVetoFor(r).on); // armed with the same pullback
+    // 25 yd off the stand for the roam grace: the leash drops (it is the lead bot's roam, its fight is no longer the stand's).
+    Facts roam = f;
+    roam.leadX = -736.0f;
+    roam.anyInCombat = true;
+    StandLeashTick(r, roam, ai::kStandPullRoamGraceMs);
+    CHECK(!StandLeashFor(r).on);
+    ai::StandChaseVeto const v = StandChaseVetoFor(r);
+    CHECK(v.on && v.n == 2); // the veto outlives it
+    CHECK(v.x == -761.0f && v.y == 631.0f && v.z == -299.949f);
+    CHECK(ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f));
+}
+
+static void TestStandChaseVetoOffCases()
+{
+    DungeonPlan plan = GnomeRampPlan();
+    Run r = Start(&plan, 3);
+    r.standLeashStep = static_cast<std::size_t>(-1);
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    r.state = State::Paused;
+    CHECK(!StandChaseVetoFor(r).on);
+    r.state = State::Running;
+    ResetStep(r); // clears the row's arming
+    CHECK(r.standLeashStep == static_cast<std::size_t>(-1));
+    CHECK(!StandChaseVetoFor(r).on);
+    r.standLeashStep = r.step;
+    r.step = 4; // the step advanced
+    CHECK(!StandChaseVetoFor(r).on);
+    // The row must be a stand-pull PULL row: a move row, and a pull whose stand row is a pull, are off.
+    Run move = Start(&plan, 4);
+    move.standLeashStep = move.step;
+    CHECK(!StandChaseVetoFor(move).on);
+    Run plain = Start(&plan, 6);
+    plain.standLeashStep = plain.step;
+    CHECK(!StandChaseVetoFor(plain).on);
+    // Group 13's row [5]: its stand is row [4]'s point; group 13 is its own pack, group 14 (row [6]) is not.
+    Run next = Start(&plan, 5);
+    next.standLeashStep = next.step;
+    ai::StandChaseVeto const v = StandChaseVetoFor(next);
+    CHECK(v.on);
+    CHECK(v.x == -746.673f && v.y == 687.336f && v.z == -317.482f);
+    CHECK(v.n == 1); // row [6] only: the leg-4 rows are not read
+    CHECK(!ai::StandChaseVetoed(v, -731.227f, 710.280f, -317.977f)); // its own pack
+    CHECK(!ai::StandChaseVetoed(v, -735.093f, 713.300f, -317.977f));
+    CHECK(ai::StandChaseVetoed(v, -687.447f, 719.957f, -317.977f)); // 67.6 yd: group 14
+    // A later row 5 yd from the current row's point is the same pack (not read); six farther pulls give four points at most.
+    DungeonPlan skip = GnomeVetoSkipPlan();
+    Run skipped = Start(&skip, 1);
+    skipped.standLeashStep = skipped.step;
+    ai::StandChaseVeto const s = StandChaseVetoFor(skipped);
+    CHECK(s.on && s.n == ai::kStandChaseVetoPoints && ai::kStandChaseVetoPoints == 4u);
+    CHECK(s.px[0] == 20.0f && s.px[3] == 80.0f);
+}
+
+static void TestStandChaseVetoThresholds()
+{
+    ai::StandChaseVeto v;
+    v.on = true;
+    v.n = 1;
+    v.px[0] = 90.0f;
+    // 39.9 yd from the stand is inside the 40 yd edge: free however near the point.
+    CHECK(!ai::StandChaseVetoed(v, 39.9f, 0.0f, 0.0f));
+    // 40.1 yd from the stand and 49.9 from the point: vetoed.
+    CHECK(ai::StandChaseVetoed(v, 40.1f, 0.0f, 0.0f));
+    // 40.1 yd from the stand but 50.1 from the point: free.
+    ai::StandChaseVeto far;
+    far.on = true;
+    far.n = 1;
+    far.px[0] = 90.2f;
+    CHECK(!ai::StandChaseVetoed(far, 40.1f, 0.0f, 0.0f));
+    // Off, and no point at all.
+    ai::StandChaseVeto off;
+    off.n = 1;
+    off.px[0] = 0.0f;
+    CHECK(!ai::StandChaseVetoed(off, 100.0f, 0.0f, 0.0f));
+    v.n = 0;
+    CHECK(!ai::StandChaseVetoed(v, 100.0f, 0.0f, 0.0f));
+}
+
 // #949 (lead 12-06, after dme-10b): the tank's hold at the stand is released when the pulled unit stays away. No engaged unit
 // within the chase edge of the stand and none losing hp for kStandPullTankGiveUpMs in a row: the tank goes to it, and the run
 // logs `stand-pull hold released: <entry> stayed away 20 s` once. A unit within the chase edge, or hp lost before the give-up,
@@ -65624,6 +65828,10 @@ int main()
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullTankReachHoldsTheStand();
+    TestStandChaseVetoGnomeregan170();
+    TestStandChaseVetoOutlivesTheLeash();
+    TestStandChaseVetoOffCases();
+    TestStandChaseVetoThresholds();
     TestStandPullTankHoldIsReleasedWhenNothingComes();
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();

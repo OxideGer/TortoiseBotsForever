@@ -111,6 +111,35 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertIn("facts.pointSees = false;", fn)
         self.assertIn("!r.pointSees", POLICY)
 
+    def test_the_tank_chase_veto_sits_before_the_leash_read(self):
+        # #1203: the veto must outlive the leash (in the Gnomeregan evidence the leash was already gone), so both of the tank's
+        # read points ask it before StandLeashOfMember.
+        verdict = body(REACH, "int ai::StandPullLeashVerdict(")
+        self.assertIn("if (tank && StandChaseVetoHeld(bot, target))", verdict)
+        self.assertLess(verdict.index("StandChaseVetoHeld(bot, target)"), verdict.index("StandLeashOfMember("))
+        supervise = body(REACH, "bool ai::StandPullLeashSupervise(")
+        self.assertLess(supervise.index("StandChaseVetoHeld(bot, chased)"), supervise.index("StandLeashOfMember("))
+        self.assertLess(supervise.index("if (chased && "), supervise.index("StandChaseVetoHeld(bot, chased)"))
+
+    def test_the_chase_veto_issues_no_move(self):
+        # #1203: a refusal only: no walk, no attack, no order, and the chase stop is StandPullTankHeld's own.
+        fn = body(REACH, "bool StandChaseVetoHeld(", "\n}\n")
+        for gone in ("MoveTo(", "MovePoint", "Attack(", "DoOrder", "BotOrder"):
+            self.assertNotIn(gone, fn)
+        for line in ("mm.Clear();", "mm.Clear(MOTION_SLOT_DEFAULT);", "mm.MoveIdle();"):
+            self.assertIn(line, fn)
+        self.assertIn("[BOT] stand-chase-veto", fn)
+        self.assertIn(">= 5000", fn)
+
+    def test_the_host_veto_read_is_the_leads_and_the_key_first(self):
+        # #1203: one key (key 0 = this veto off too, no new key), only the lead bot's record (a bound member gets false).
+        fn = body(RUN, "bool StandChaseVetoOfMember(")
+        self.assertLess(fn.index("sPlayerbotAIConfig.dungeonRunStandPullLeash"), fn.index("rec->leader"))
+        self.assertIn("rec->leader != guid", fn)
+        self.assertIn("DungeonRun::StandChaseVetoFor(rec->run)", fn)
+        self.assertIn("out = ai::StandChaseVeto();", fn)
+        self.assertIn("bool StandChaseVetoOfMember(Player* member, ai::StandChaseVeto& out);", PLAN_H)
+
     def test_sight_helper_uses_the_compat_line_of_sight(self):
         fn = body(REACH, "bool StandPullPointSees(", "\n}\n")
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", fn)

@@ -3917,6 +3917,28 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+// gnome-full-1517: the stand chase veto of the running run this player LEADS (the tank: the veto is the tank's own reach bound, a bound member
+// gets false). The key AiPlayerbot.DungeonRunStandPullLeash turns it off with the leash (key 0: no walk back, no hold, no chase
+// bound). Same lock-free read as StandLeashOfMember: the table is written only by the world thread while every map is idle.
+bool StandChaseVetoOfMember(Player* member, ai::StandChaseVeto& out)
+{
+    out = ai::StandChaseVeto();
+    if (!member || !sPlayerbotAIConfig.dungeonRunStandPullLeash)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid)
+            continue;
+        out = DungeonRun::StandChaseVetoFor(rec->run);
+        return out.on;
+    }
+    return false;
+}
+
 bool FightTetherOfMember(Player* member, ai::FightTether& out)
 {
     float const limit = sPlayerbotAIConfig.dungeonRunFightTetherYd;
