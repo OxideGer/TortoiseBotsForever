@@ -105,6 +105,7 @@ See [Dungeon run leader](dungeon-run-leader.md) for the full command set and rou
 The [dungeon reference](dungeon-reference.md) lists every plan; a plan that has a full-run proof also has a guide:
 
 - [Razorfen Downs](dungeons/razorfen-downs.md): the three legs, the 59 pulls and the three bosses, proven at level 40.
+- [Razorfen Kraul](dungeons/razorfen-kraul.md): the nine legs, 107 pulls and six bosses, proven at level 30.
 - [Zul'Farrak](dungeons/zulfarrak.md): the ten areas, seven bosses and the pyramid event, proven at level 48.
 
 ## Turtle content
