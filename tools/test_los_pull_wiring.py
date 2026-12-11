@@ -387,7 +387,7 @@ class LosPullWiringTest(unittest.TestCase):
         # The engines' stay copy stops any motion generator when its own state runs (StayStrategy::OnStrategyAdded), so a straggler already on a
         # point move would lose it before the explicit follow-only stop is asked. The hold writes stay without that hook and stops only the follow.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"),
+        self.assertLess(place.index("std::string replaced = MovementModeOf(ai);"),
                         place.index("ai->ChangeStrategyWithoutStayStop("))
         self.assertNotIn('ai->ChangeStrategy("+stay', place)
         ai_cpp = (ROOT / "ai/playerbot/PlayerbotAI.cpp").read_text()
@@ -434,7 +434,7 @@ class LosPullWiringTest(unittest.TestCase):
         # The hold's release restores the movement it replaced (the follow the straggler was walking on), never the bot's configured default: an
         # unhired bot's wander default would leave the party split although the tank never moved. A refused move's rollback takes the same path.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"), place.index("ai->ChangeStrategyWithoutStayStop("))
+        self.assertLess(place.index("std::string replaced = MovementModeOf(ai);"), place.index("ai->ChangeStrategyWithoutStayStop("))
         self.assertIn("NoteRunHold(bot, ai, o, replaced);", place)
         mode = body(ORDERS, "std::string MovementModeOf(PlayerbotAI* ai)")
         self.assertIn("ai::kMovementModeStrategies", mode)
