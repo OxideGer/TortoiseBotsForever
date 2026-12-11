@@ -35939,6 +35939,15 @@ constexpr float kLosPullReachSlackYd = 0.5f;    // the point acceptance's own to
 // The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
 // kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
 constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
+
+// #1233: a sight pull's move read only the followers near the lead: one past that read holds its own ground if it was following, else is left alone.
+enum class LosMoveFollower : std::uint8_t { Follow, Stay, Leave };
+inline LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float yardsToLead, bool following)
+{
+    if (losSerial == 0 || yardsToLead <= kLosPullMaxPathYd)
+        return LosMoveFollower::Follow;
+    return following ? LosMoveFollower::Stay : LosMoveFollower::Leave;
+}
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters

@@ -208,8 +208,8 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
         self.assertIn('std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" '
                       ': Run(bot, ai, order);', ORDERS)
-        # Every order of the sight move carries it: the tank's come and each follower's follow.
-        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
+        # Every order of the sight move carries it: the tank's come, each follower's follow and a straggler's stay.
+        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 3)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
         self.assertIn("losMoveOrder", POLICY)
         refused = body(POLICY, "inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
@@ -231,9 +231,11 @@ class LosPullWiringTest(unittest.TestCase):
 
     def test_a_straggler_follower_is_not_dragged_to_the_cover(self):
         move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")
-        self.assertIn("if (ctx.losSerial != 0 && ai::PlanDistance(", move)
-        i = move.index("if (ctx.losSerial != 0 && ai::PlanDistance(")
-        self.assertIn("> DungeonRun::kLosPullMaxPathYd)", move[i:i + 400])
+        self.assertIn("DungeonRun::LosMoveFollowerOrder(ctx.losSerial,", move)
+        i = move.index("DungeonRun::LosMoveFollowerOrder(ctx.losSerial,")
+        self.assertIn("DungeonRun::LosMoveFollower::Stay", move[i:])
+        self.assertIn('batch.Add(bot, "stay", false, false);', move[i:])
+        self.assertIn("batch.Back().losSerial = ctx.losSerial;", move[i:])
         self.assertLess(i, move.index('batch.Add(bot, "follow", false, false);'))
 
     def test_the_idle_read_covers_the_outer_ring(self):

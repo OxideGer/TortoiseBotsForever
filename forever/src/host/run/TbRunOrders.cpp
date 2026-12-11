@@ -837,11 +837,24 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             }
             if (IsRouteOrWalkOwned(ctx, bot))
                 continue;
-            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler keeps its own ground
-            // instead of being walked toward the cover along a way the search never checked.
-            if (ctx.losSerial != 0 && ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
-                                             lead->GetPositionY(), lead->GetPositionZ()) > DungeonRun::kLosPullMaxPathYd)
+            // The sight pull read the routes of the followers within kLosPullMaxPathYd of the tank only: a straggler is never walked toward
+            // the cover along a way the search never checked. One following the lead already holds its own ground instead; one that is not
+            // following is left alone (it may be on the run's own stay walk, which this move does not own).
+            PlayerbotAI* const followerAi = AiOf(bot);
+            bool const following = followerAi && (followerAi->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+                followerAi->HasStrategy("follow", BotState::BOT_STATE_REACTION));
+            DungeonRun::LosMoveFollower const drag = DungeonRun::LosMoveFollowerOrder(ctx.losSerial,
+                ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
+                                 lead->GetPositionY(), lead->GetPositionZ()),
+                following);
+            if (drag == DungeonRun::LosMoveFollower::Leave)
                 continue;
+            if (drag == DungeonRun::LosMoveFollower::Stay)
+            {
+                batch.Add(bot, "stay", false, false);
+                batch.Back().losSerial = ctx.losSerial;   // dropped with the pull if it settles late, like the follow
+                continue;
+            }
             batch.Add(bot, "follow", false, false);
             batch.Back().losSerial = ctx.losSerial;   // the whole move is the sight pull's: a follower's follow outlives it the same way
         }

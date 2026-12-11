@@ -51289,6 +51289,16 @@ static void TestLosIdleReadCoversEveryFollowerWay()
     CHECK(kLosPullIdleReadYd == 75.0f);
 }
 
+// #1233: a sight pull's move is read for the followers near the lead only: a straggler past that read is told to hold its ground when it was
+// following (else it would be dragged to the cover along a way the search never read), and left alone when it was not.
+static void TestLosMoveStragglerStaysOnlyWhenFollowing()
+{
+    CHECK(LosMoveFollowerOrder(0, 200.0f, true) == LosMoveFollower::Follow);                 // no sight pull: an ordinary move fills in everyone
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd, true) == LosMoveFollower::Follow);      // inside the read: the follow is queued as before
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, true) == LosMoveFollower::Stay); // past it and following: it holds its own ground
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, false) == LosMoveFollower::Leave);   // not following: no order of ours to take
+}
+
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
 static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
 {
@@ -67253,6 +67263,7 @@ int main()
     TestLosPullRouteIsClearForTheFollowersToo();
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
+    TestLosMoveStragglerStaysOnlyWhenFollowing();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
