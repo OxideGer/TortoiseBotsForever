@@ -86,7 +86,8 @@ namespace
             if (ai->HasStrategy(manual, BotState::BOT_STATE_COMBAT))
                 return false;
         }
-        std::string stored = ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", TotemOrderKey(1))->Get();
+        std::string const stored = NormalizeSavedTotemOrder(1,
+            ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", TotemOrderKey(1))->Get());
         return stored.empty() || stored == "auto";
     }
 }
@@ -157,8 +158,8 @@ bool TankStrengthOfEarthTrigger::IsActive()
         ai->HasStrategy("totem earth tremor", BotState::BOT_STATE_COMBAT))
         return false;
 
-    std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0));
-    std::string ordered = OrderedTotemForSlot(stored);
+    std::string const stored = NormalizeSavedTotemOrder(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0)));
+    std::string const ordered = OrderedTotemForSlot(0, stored);
     if (!ordered.empty())
     {
         if (ordered != "strength of earth totem")

@@ -215,15 +215,34 @@ inline bool ParseTotemSetList(std::string const& list, std::string stored[4])
     return true;
 }
 
+// A saved order can outlive the totem it names: the air slot once offered a
+// totem this data does not, so a bot whose player had ordered it kept the
+// whole air slot pinned to a totem it cannot cast. Reader-side rule: a saved
+// name that is not one of its slot's current choices is no order at all
+// ("auto"), so automatic picks, slot blocking and explicit drops fall back to
+// the slot's normal choice. "" (explicit none) and "auto" pass through.
+inline std::string NormalizeSavedTotemOrder(int slot, std::string const& stored)
+{
+    if (stored.empty() || stored == "auto")
+        return stored;
+    std::uint32_t count = 0;
+    char const* const* choices = TotemChoicesForSlot(slot, count);
+    for (std::uint32_t i = 0; i < count; ++i)
+        if (stored == choices[i])
+            return stored;
+    return "auto";
+}
+
 // Which totem the slot trigger/action should want: the explicit order when
 // set, otherwise "" meaning "fall back to the subgroup-aware auto pick".
 // Manual `totem <slot> ...` strategies bypass this entirely (caller checks
 // HasStrategy first, as today).
-inline std::string OrderedTotemForSlot(std::string const& storedOrder)
+inline std::string OrderedTotemForSlot(int slot, std::string const& storedOrder)
 {
-    if (storedOrder.empty() || storedOrder == "auto")
+    std::string const saved = NormalizeSavedTotemOrder(slot, storedOrder);
+    if (saved.empty() || saved == "auto")
         return "";
-    return storedOrder;
+    return saved;
 }
 
 // A slot with an order takes only the ordered totem: every other totem of
@@ -235,7 +254,7 @@ inline bool TotemBlockedBySlotOrder(std::string const& totem, std::string const 
         return false;
     for (int slot = 0; slot < 4; ++slot)
     {
-        std::string const ordered = OrderedTotemForSlot(storedOrders[slot]);
+        std::string const ordered = OrderedTotemForSlot(slot, storedOrders[slot]);
         if (ordered.empty() || ordered == totem)
             continue;
         std::uint32_t count = 0;

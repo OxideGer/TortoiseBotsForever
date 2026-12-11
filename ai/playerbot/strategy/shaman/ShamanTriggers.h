@@ -187,8 +187,8 @@ namespace ai
             {
                 // `.bot totem` order wins for the fire slot too; auto/unset
                 // keeps today's spec-row behaviour (searing/magma/etc.).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(1));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(1, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(1)));
+                std::string const ordered = OrderedTotemForSlot(1, stored);
                 if (!ordered.empty())
                     return !AI_VALUE2(bool, "has totem", ordered.c_str());
                 if (!stored.empty() && stored != "auto")
@@ -318,8 +318,8 @@ namespace ai
                 // Same slot-replacement rule as air/water: a live sibling
                 // quiets the ordered row.
                 // "auto"/unset falls through to the census pick below.
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0)));
+                std::string const ordered = OrderedTotemForSlot(0, stored);
                 if (!ordered.empty())
                 {
                     if (AI_VALUE2(bool, "has totem", "earthbind totem") ||
@@ -395,8 +395,8 @@ namespace ai
                 // Grace quiets an ordered Windfury the same way (live raid
                 // 2026-10-14: ordered windfury re-fired 12x in 8 min while
                 // thrown-off grace came and went).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(3));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(3, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(3)));
+                std::string const ordered = OrderedTotemForSlot(3, stored);
                 if (!ordered.empty())
                 {
                     if (AI_VALUE2(bool, "has totem", "grace of air totem") ||
@@ -478,8 +478,8 @@ namespace ai
                 // water slot decides; auto/unset falls to the census pick.
                 // Same slot-replacement rule as air: a live sibling quiets
                 // the ordered row (tide keeps its carve-out below).
-                std::string stored = AI_VALUE2(std::string, "manual saved string", TotemOrderKey(2));
-                std::string ordered = OrderedTotemForSlot(stored);
+                std::string const stored = NormalizeSavedTotemOrder(2, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(2)));
+                std::string const ordered = OrderedTotemForSlot(2, stored);
                 if (!ordered.empty())
                 {
                     if (AI_VALUE2(bool, "has totem", "mana spring totem") ||
@@ -789,7 +789,7 @@ namespace ai
             // An ordered earth totem stands for the whole fight, so waiting
             // for an empty slot would mean no Tremor at all: it takes the
             // slot over, and the order gets it back once Tremor is gone.
-            bool orderedEarth = !OrderedTotemForSlot(AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0))).empty();
+            bool orderedEarth = !OrderedTotemForSlot(0, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(0))).empty();
             if (!orderedEarth &&
                 (AI_VALUE2(bool, "has totem", "stoneclaw totem") ||
                 AI_VALUE2(bool, "has totem", "stoneskin totem") ||

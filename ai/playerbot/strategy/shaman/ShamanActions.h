@@ -175,7 +175,7 @@ namespace ai
     private:
         std::string Ordered()
         {
-            return OrderedTotemForSlot(AI_VALUE2(std::string, "manual saved string", TotemOrderKey(slot)));
+            return OrderedTotemForSlot(slot, AI_VALUE2(std::string, "manual saved string", TotemOrderKey(slot)));
         }
         int slot;
     };
