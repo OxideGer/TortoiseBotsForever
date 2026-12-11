@@ -1,4 +1,4 @@
-"""Piercing Howl: a live talent reset must arm a cached action on the same tick, area guard included.
+"""Piercing Howl: a live talent reset arms a cached action on the same tick, and the untalented row still falls back.
 
 The action is a cached singleton and resolves its spell id at construction.
 An existing Fury bot on the older managed build evaluated it before it had
@@ -10,6 +10,13 @@ whose shared area guard (ignore orders, assigned/pending CC, breakable CC)
 reads the action's id. The engine asks isUseful() before isPossible(), so a
 refresh done only in isPossible() lets the first cast after the reset skip
 the guard.
+
+A warrior without the talent must still snare a dungeon runner: the
+engine queues a node's alternatives only after an impossible action, so the
+unknown-talent refusal must be isPossible (the policy's FallBack), never a
+useless isUseful, which would drop the node and its Hamstring fallback
+together. In a raid the policy's Skip keeps the row useless, so the
+30-yd Hamstring walk never runs.
 
 This extracts the production bodies from WarriorActions.h and runs them
 against doubles, like the tank threat slice test.
@@ -122,8 +129,49 @@ struct HowlAction : CastMeleeDebuffSpellAction {
     bool KnowsHowl() HOWL_KNOWS
 };
 
+// The engine asks isUseful() first. A useless action is dropped without its
+// alternatives; an impossible one queues the node's alternative (Hamstring
+// in both dps specs); a possible and useful one casts.
+enum class Dispatch { Cast, FallBack, Dropped };
+
+Dispatch Route(HowlAction& action)
+{
+    if (!action.isUseful())
+        return Dispatch::Dropped;
+    if (!action.isPossible())
+        return Dispatch::FallBack;
+    return Dispatch::Cast;
+}
+
 int main()
 {
+    // An untalented warrior in a dungeon: the policy's FallBack must reach
+    // isPossible and leave the node impossible, so its Hamstring alternative
+    // runs. A useless isUseful here dropped the node and the fallback.
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
+        action.gate = HowlGate::FallBack;           // dungeon, no talent
+
+        assert(Route(action) == Dispatch::FallBack);
+        assert(action.spellId == 0);
+    }
+
+    // The same warrior in a raid: the policy's Skip keeps the row useless, so
+    // the engine runs no 30-yd Hamstring walk.
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
+        action.gate = HowlGate::Skip;               // raid, no talent
+
+        assert(!action.isUseful());
+        assert(Route(action) == Dispatch::Dropped);
+    }
+
     // The engine asks isUseful() before isPossible(): the first evaluation
     // after the reset must already carry the resolved id into the base area
     // guard, or the cast it then allows snares an ignored enemy.
@@ -132,17 +180,14 @@ int main()
         HowlAction action;
         action.ai = &ai;
         action.bot = &ai.bot;
-
-        // Before the reset: the talent is unknown and the row stands down.
-        assert(!action.isUseful());
-        assert(!action.isPossible());
-        assert(action.spellId == 0);
+        action.gate = HowlGate::FallBack;
 
         // The bot looked the spell up just before the reset, so the value
         // caches a 0 for its 10 s window.
         assert(ai.SpellId("piercing howl") == 0);
         ai.learned = true;
         assert(ai.SpellId("piercing howl") == 0);   // still inside the window
+        action.gate = HowlGate::Cast;
 
         action.ignoredInArea = true;                // an ignored mob inside the blast
         assert(!action.isUseful());                 // the shared guard vetoes
@@ -164,41 +209,40 @@ int main()
         assert(action.isPossible());
         assert(action.spellId == 12323);
         assert(action.range == 8.0f);
+        assert(Route(action) == Dispatch::Cast);
     }
 
-    // The snare gate still decides where the refreshed row may fire.
+    // A later reset that spends the points elsewhere stands the row down on
+    // that tick although the action still holds the spell id. Dungeon: the
+    // Hamstring fallback still runs. Raid: nothing runs.
     {
         AI ai;
         HowlAction action;
         action.ai = &ai;
         action.bot = &ai.bot;
         ai.learned = true;
-
-        action.gate = HowlGate::FallBack;
-        assert(!action.isPossible());
-        action.gate = HowlGate::Skip;
-        assert(!action.isPossible());
-        action.gate = HowlGate::Cast;
         assert(action.isPossible());
+        action.gate = HowlGate::FallBack;
 
-        // A later reset that spends the points elsewhere stands the row down
-        // on that tick although the action still holds the spell id.
         ai.learned = false;
-        assert(!action.isUseful());
-        assert(!action.isPossible());
+        assert(Route(action) == Dispatch::FallBack);
+        action.gate = HowlGate::Skip;
+        assert(Route(action) == Dispatch::Dropped);
     }
 
-    // A bot that never learns the talent refuses the row and resolves nothing.
+    // A bot that never learns the talent refuses the cast and resolves
+    // nothing, offering its fallback in a dungeon.
     {
         AI ai;
         HowlAction action;
         action.ai = &ai;
         action.bot = &ai.bot;
+        action.gate = HowlGate::FallBack;
 
-        assert(!action.isUseful());
         assert(!action.isPossible());
         assert(action.spellId == 0);
         assert(action.range == 8.0f);
+        assert(Route(action) == Dispatch::FallBack);
     }
 
     std::cout << "howl relearn PASS\n";

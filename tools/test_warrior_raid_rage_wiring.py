@@ -84,11 +84,17 @@ class PiercingHowlWiringTest(unittest.TestCase):
         knows = body.index("bool KnowsHowl()")
         gate = body.index("HowlGate Gate()")
         # The Howl is a talent: a bot provisioned on an older managed build
-        # already spent all its points and never learned it. Both overrides
-        # refuse before the base core check, so no doomed NOT_KNOWN cast is
-        # logged every tick; the node's Hamstring alternative still runs.
-        self.assertIn("if (!RefreshHowl())", body[useful:possible])
+        # already spent all its points and never learned it. isPossible
+        # refuses before the base core check, so no doomed NOT_KNOWN cast is
+        # logged every tick.
         self.assertIn("if (!RefreshHowl())", body[possible:refresh])
+        # isUseful resolves the id for the base area guard but never refuses
+        # an unknown talent: a useless isUseful drops the node without its
+        # alternatives, taking the dungeon Hamstring fallback with it. The
+        # gate alone decides (useless in a raid, impossible in isPossible in
+        # a dungeon).
+        self.assertNotIn("if (!RefreshHowl())", body[useful:possible])
+        self.assertIn("RefreshHowl();", body[useful:possible])
         # The knowledge check reads the spellbook, never the cached
         # "spell id" value, so a talent taught by a live reset is seen on the
         # tick it lands.

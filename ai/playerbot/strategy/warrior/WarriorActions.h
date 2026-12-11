@@ -437,8 +437,9 @@ namespace ai
     // In a dungeon the refusal stays impossible (HowlGate::FallBack) so the
     // Hamstring fallback runs. The talent is not in every managed build a
     // live bot already spent its points on, so a bot without it refuses the
-    // Howl before the core check: no NOT_KNOWN cast every tick, and the
-    // dungeon Hamstring fallback still runs.
+    // Howl before the core check: no NOT_KNOWN cast every tick. That refusal
+    // belongs in isPossible alone: a useless isUseful drops the node without
+    // its alternatives, taking the dungeon Hamstring fallback with it.
     class CastPiercingHowlAction : public CastMeleeDebuffSpellAction
     {
     public:
@@ -449,8 +450,12 @@ namespace ai
 
         bool isUseful() override
         {
-            if (!RefreshHowl())
-                return false;
+            // Resolve the id before the base check: its area guard reads it.
+            // An unknown talent must not make the row useless here, or the
+            // engine drops the node without its alternatives and the dungeon
+            // Hamstring fallback goes with it. The gate decides: useless in a
+            // raid (Skip), impossible in isPossible in a dungeon (FallBack).
+            RefreshHowl();
             return CastMeleeDebuffSpellAction::isUseful() && Gate() != HowlGate::Skip;
         }
 
@@ -468,10 +473,12 @@ namespace ai
         // "spell id" value caches its lookup for 10 s too, so the first
         // evaluation after the teach must not read that cache either. Resolve
         // the id before the base checks, then put back the 8-yd reach this
-        // row casts from. Both overrides need it: base isUseful's area guard
+        // row casts from. Both overrides call it: base isUseful's area guard
         // reads the action's id, and the engine asks usefulness before
         // possibility, so the first cast after a reset would otherwise skip
-        // the guard the spell's enemy area goes through.
+        // the guard the spell's enemy area goes through. Only isPossible
+        // treats an unknown talent as impossible; isUseful ignores the
+        // answer so the node's Hamstring alternative still runs.
         bool RefreshHowl()
         {
             if (!KnowsHowl())
