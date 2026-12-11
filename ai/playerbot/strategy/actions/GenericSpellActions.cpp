@@ -1,5 +1,10 @@
 
 #include "playerbot/playerbot.h"
+
+#include <ctime>
+#include <mutex>
+#include <unordered_map>
+
 #include "host/TbGuidKey.h"
 #include "host/TbItemCast.h"
 #include "host/TbSpellChains.h"
@@ -918,7 +923,8 @@ bool CastBuffSpellAction::Execute(Event& event)
     if (!ai->HasCheat(BotCheatMask::item))
     {
         SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
-        if (buffInfo)
+        // The core waives the reagent cost for some casts (preparation, Reagent Economy perk): then the cast runs as usual.
+        if (buffInfo && !bot->CanNoReagentCast(buffInfo))
         {
             for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
             {
@@ -928,13 +934,26 @@ bool CastBuffSpellAction::Execute(Event& event)
                     continue;
                 if (Player* master = ai->GetMaster())
                 {
+                    // Once per bot and buff every 10 minutes: the upkeep retries every tick, TellPlayerNoFacing's own
+                    // repeat guard is only the 5 s chat delay.
+                    static std::mutex toldLock;
+                    static std::unordered_map<uint64, time_t> told;
+                    uint64 const key = (uint64(bot->GetGUID().GetCounter()) << 32) | GetSpellID();
+                    time_t const now = time(nullptr);
+                    {
+                        std::lock_guard<std::mutex> guard(toldLock);
+                        time_t& last = told[key];
+                        if (last && now - last < 600)
+                            return false;
+                        last = now;
+                    }
                     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(uint32(buffInfo->Reagent[i]));
                     if (proto)
                     {
                         std::ostringstream out;
                         out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
                             << ChatHelper::formatItem(proto);
-                        ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, false);
+                        ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
                     }
                 }
                 return false;

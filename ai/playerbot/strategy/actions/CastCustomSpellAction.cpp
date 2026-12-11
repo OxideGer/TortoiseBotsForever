@@ -54,6 +54,9 @@ namespace
     {
         if (!bot || !info)
             return 0;
+        // Ask the core's own question: a waiver (preparation, Reagent Economy perk) means no reagent is consumed.
+        if (bot->CanNoReagentCast(info))
+            return 0;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
         {
             if (info->ReagentCount[i] <= 0 || info->Reagent[i] <= 0)
@@ -76,7 +79,7 @@ namespace
         std::string const spellName = info ? ChatHelper::formatSpell(info) : std::to_string(spellId);
         std::ostringstream out;
         out << "I cannot cast " << spellName << ": missing " << ChatHelper::formatItem(proto);
-        ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, false);
+        ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
     }
 
 }
