@@ -7,6 +7,7 @@
 #endif
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "playerbot/strategy/actions/ReachTargetActions.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
 
 using namespace ai;
@@ -153,6 +154,9 @@ bool WaitForAttackStrategy::ShouldWait(PlayerbotAI* ai)
     // The run leader's healer is held on its stand for a pull but never kept
     // from healing: the join window gates damage, and it deals none.
     if (ai->RunHealOnly() && PlayerbotAI::IsHeal(ai->GetBot()))
+        return false;
+    // dmn-r9c: the same for a healer under a stand pull's leash (RunHealOnly is never set in the port): the window does not zero its heals.
+    if (PlayerbotAI::IsHeal(ai->GetBot(), true) && StandPullHealerSkipsPullWaitFor(ai, ai->GetBot()))
         return false;
     if (ai->HasEngagePullWindow())
     {

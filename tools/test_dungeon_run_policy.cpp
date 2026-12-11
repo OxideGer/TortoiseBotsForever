@@ -45047,6 +45047,43 @@ static void TestStandPullLeashWalksMembersBack()
     CHECK(!ai::StandPullLeashWalkBack(l, SuperviseFacts(true, 9.0f, 22.0f, true), wx, wy, wz));
 }
 
+// dmn-r9c (DMN step 11, dmn-diag1 2026-12-11): the pull window's "wait for attack safe distance" walked the priest, rogue, hunter
+// and mage 14-26 yd off the stand in 4 s (04:31:35-38: 14.2, 13.8 and 13.7 yd off in one 2 s sample, the rogue 17 times in 3 s) and
+// the mage died on the loop floor, while the healer healed nothing for 8 s (the tank at 36% at 04:31:42). Under the leash the walk
+// holds for every member but the tank (it stays at the stand, the pack comes to it) and a healer does not wait.
+static void TestStandPullLeashHoldsThePullWindow()
+{
+    ai::StandPullLeash l;
+    l.on = true; // the stand at the origin
+    // The leash holds and the tank fights: the walk is off for the members, never for the tank; a healer skips the wait, a dps
+    // does not.
+    CHECK(ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, true));   // the tank walks as before
+    CHECK(ai::StandPullHealerSkipsPullWait(l, true, true));
+    CHECK(!ai::StandPullHealerSkipsPullWait(l, true, false));  // a dps waits as before
+    // The lead bot past kStandPullTankRoamYd (membersSuspended): nothing is held, nobody skips the wait.
+    l.membersSuspended = true;
+    CHECK(!ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, false));
+    CHECK(!ai::StandPullHealerSkipsPullWait(l, true, true));
+    l.membersSuspended = false;
+    // The tank dead or out of the fight: the window is free as before.
+    CHECK(!ai::StandPullLeashHoldsPullWindow(l, false));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, false, false));
+    CHECK(!ai::StandPullHealerSkipsPullWait(l, false, true));
+    // No leash at all.
+    ai::StandPullLeash off;
+    CHECK(!ai::StandPullLeashHoldsPullWindow(off, true));
+    CHECK(!ai::StandPullSafeDistanceWalkOff(off, true, false));
+    CHECK(!ai::StandPullHealerSkipsPullWait(off, true, true));
+    // The tank released (nothing came to the stand) is no leash going: the pure rule reads only membersSuspended (StandLeashFor
+    // sets that from the release), so the window stays held.
+    l.tankReleased = true;
+    CHECK(ai::StandPullLeashHoldsPullWindow(l, true));
+    CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
+}
+
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd
 // from it) and 12 yd (seq 25: stand -132 -201, fight at -120 -204) off the stand and fought there. The leash held no
 // tank. dme-10b (12-06): the hold ended kStandPullTankComeMs (10 s) into the fight and the tank walked 22.6 yd out of the stand (seq 8,
@@ -66951,6 +66988,7 @@ int main()
     TestStandPullLeashReach();
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
+    TestStandPullLeashHoldsThePullWindow();
     TestStandPullTankReachHoldsTheStand();
     TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();

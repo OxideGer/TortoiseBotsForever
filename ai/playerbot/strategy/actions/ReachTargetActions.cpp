@@ -275,6 +275,36 @@ bool ai::StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float&
     return true;
 }
 
+// dmn-r9c: the leash's hold over the party's pull window (StandPullLeashPolicy.h StandPullLeashHoldsPullWindow), read live.
+static bool StandPullPullWindowLeash(Player* bot, ai::StandPullLeash& leash, bool& tankFighting)
+{
+    if (!bot || !bot->IsAlive() || !bot->IsInWorld())
+        return false;
+    uint64_t tankTarget = 0;
+    tankFighting = false;
+    return TortoiseBots::run::StandLeashOfMember(bot, leash, tankFighting, tankTarget);
+}
+
+bool ai::StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot)
+{
+    StandPullLeash leash;
+    bool tankFighting = false;
+    // ShouldWait is asked for every candidate action (WaitForAttackMultiplier): the run read is skipped unless a pull window runs.
+    if (!ai || !ai->HasPullWindow() || !StandPullPullWindowLeash(bot, leash, tankFighting))
+        return false;
+    return StandPullSafeDistanceWalkOff(leash, tankFighting, PlayerbotAI::IsTank(bot, true));
+}
+
+bool ai::StandPullHealerSkipsPullWaitFor(PlayerbotAI* ai, Player* bot)
+{
+    StandPullLeash leash;
+    bool tankFighting = false;
+    // Same gate: ShouldWait runs per candidate action, the run read is skipped unless a pull window runs.
+    if (!ai || !ai->HasPullWindow() || !StandPullPullWindowLeash(bot, leash, tankFighting))
+        return false;
+    return StandPullHealerSkipsPullWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true));
+}
+
 // ---- #1049: the fight tether (FightTetherPolicy.h) -------------------------------------------------------------------------------
 
 namespace

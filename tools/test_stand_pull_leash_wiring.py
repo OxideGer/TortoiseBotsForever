@@ -81,7 +81,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         self.assertNotRegex(bridge, r"fightMs\s*=")
         self.assertIn("bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash,", PLAN_H)
         callers = [REACH[i:i + 200] for i in range(len(REACH)) if REACH.startswith("StandLeashOfMember(", i)]
-        self.assertEqual(len(callers), 3)  # the member verdict, the tank's chase end, the supervision
+        self.assertEqual(len(callers), 4)  # the member verdict, the tank's chase end, the supervision, the pull window's leash read
         for call in callers:
             self.assertRegex(call, r"StandLeashOfMember\(bot, (leash|tankLeash), ")
         # the tank's own reach reads the release from that leash, and the members' rules read the suspension from it
@@ -182,6 +182,37 @@ class ProximityMineWiringTest(unittest.TestCase):
         self.assertLess(fn.index("damagingHazards.push_back(ProximityMineCircle("), fn.index("LandingInsideHazard(damagingHazards"))
         unpulled = fn[fn.index("bool nearUnpulled = false;"):fn.index("if (nearUnpulled)")]
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", unpulled)
+
+
+class PullWindowWiringTest(unittest.TestCase):
+    """dmn-r9c (DMN step 11): under an active stand-pull leash the pull window's safe-distance walk is off for every member but
+    the tank (it stays at the stand), and a healer skips the wait, so the window does not zero its heals."""
+
+    def test_safe_distance_trigger_asks_the_leash_last(self):
+        trig = (ROOT / "ai/playerbot/strategy/triggers/RangeTriggers.h").read_text()
+        fn = body(trig, "class WaitForAttackSafeDistanceTrigger", "\n    };\n")
+        asked = fn.index("StandPullSafeDistanceWalkOffFor(ai, bot)")
+        self.assertGreater(asked, fn.index("distanceToTarget"))
+        self.assertIn("return !StandPullSafeDistanceWalkOffFor(ai, bot);", fn)
+
+    def test_healer_skips_the_wait_after_the_run_heal_only_exemption(self):
+        strategy = (ROOT / "ai/playerbot/strategy/generic/CombatStrategy.cpp").read_text()
+        fn = body(strategy, "bool WaitForAttackStrategy::ShouldWait(PlayerbotAI* ai)")
+        asked = fn.index("StandPullHealerSkipsPullWaitFor(")
+        self.assertGreater(asked, fn.index("ai->RunHealOnly()"))
+        self.assertLess(asked, fn.index("HasEngagePullWindow()"))
+        self.assertIn("PlayerbotAI::IsHeal(ai->GetBot(), true)", fn)
+
+    def test_glue_reads_the_leash_and_the_roles(self):
+        helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")
+        self.assertIn("TortoiseBots::run::StandLeashOfMember(bot, leash, tankFighting, tankTarget)", helper)
+        walk = body(REACH, "bool ai::StandPullSafeDistanceWalkOffFor(")
+        self.assertIn("ai->HasPullWindow()", walk)  # ShouldWait runs per candidate action: no run read outside a window
+        self.assertIn("StandPullSafeDistanceWalkOff(leash, tankFighting, PlayerbotAI::IsTank(bot, true))", walk)
+        self.assertIn("StandPullPullWindowLeash(bot, leash, tankFighting)", walk)
+        heal = body(REACH, "bool ai::StandPullHealerSkipsPullWaitFor(")
+        self.assertIn("StandPullHealerSkipsPullWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true))", heal)
+        self.assertIn("StandPullPullWindowLeash(bot, leash, tankFighting)", heal)
 
 
 if __name__ == "__main__":

@@ -89,6 +89,29 @@ namespace ai
         return tankAlive && (tankInCombat || fightMs == 0);
     }
 
+    // dmn-r9c (DMN step 11, dmn-diag1 2026-12-11): the party's pull window (the "wait for attack" join delay after the tank's pull) under
+    // a stand pull's leash. Its "keep safe distance" walk (WaitForAttackKeepSafeDistanceAction: a point 23.5-26 yd from the pulled unit,
+    // or from the tank it runs to, on any side that sees it) knows no stand: from the DMN ramp foot it walked the priest, rogue, hunter
+    // and mage 14-26 yd down onto the loop floor in 4 s, next to pull group 16. And the window zeroed the healer's heals for 8 s (the
+    // healer exemption needs RunHealOnly, which the port never sets): the tank was at 36% before anyone joined.
+    // Holds: the leash is on for this fight, its members are not suspended, and the tank holds the fight (StandPullTankHolds).
+    inline bool StandPullLeashHoldsPullWindow(StandPullLeash const& l, bool tankFighting)
+    {
+        return l.on && !l.membersSuspended && tankFighting;
+    }
+
+    // The pull window's safe-distance walk is off for every member but the tank while the leash holds the window: it stays at the stand.
+    inline bool StandPullSafeDistanceWalkOff(StandPullLeash const& l, bool tankFighting, bool isTank)
+    {
+        return !isTank && StandPullLeashHoldsPullWindow(l, tankFighting);
+    }
+
+    // A healer does not wait in the pull window while the leash holds it: it heals (it deals no damage the window would gate).
+    inline bool StandPullHealerSkipsPullWait(StandPullLeash const& l, bool tankFighting, bool isHealer)
+    {
+        return isHealer && StandPullLeashHoldsPullWindow(l, tankFighting);
+    }
+
     // How far from the stand the member may stand: kStandPullHoldYd, or kStandPullChaseYd for melee once the fight has
     // run kStandPullComeMs.
     inline float StandPullLeashLimitYd(StandPullLeash const& l, bool melee)
