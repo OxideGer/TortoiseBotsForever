@@ -12,8 +12,8 @@ Run this before starting work each day, without being asked.
 
 - **Can you build?** Docker is running and clean `dev` compiles. If an agent says it can't build, find out why before going on.
 - **Right code?** Latest `dev` is pulled and the core matches `forever/PINNED_CORE`.
-- **Nobody else on it?** Check the board, open merge requests and team chat, then say you're taking it.
-- **Before you send:** it compiles, tests pass, someone besides the author read it, and there's no personal info in it.
+- **Nobody else on it?** Check the issue board, open pull requests and team chat (or ask your operator to), then say you're taking it.
+- **Before you send:** checked as described in [Validation](#validation) (compiling is not testing), someone besides the author read it, and there's no personal info in it.
 
 ## Product direction
 
