@@ -180,14 +180,14 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 120])   # every ending, not only the ones with an event
         rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
         self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
-        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run) ||", rel)  # only once the pull is over
+        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run),", rel)   # only once the pull is over
         self.assertIn("ai->LiftRunHold(", rel)
         self.assertIn("bot->IsInCombat()", rel)                           # in a fight, not only out of it
         # In a fight the record stays, so the out-of-combat resume still puts the bot's own movement back.
         self.assertLess(rel.index("if (!inCombat)"), rel.rindex("RunHolds().erase(found);"))
         # ... and a newer order that owns the bot (a player's own stay) is never stripped: the stale record goes without a lift.
         self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ai->LiftRunHold("))
-        self.assertIn("if (!found->second.lifted)\n            RunHolds().erase(found);", rel)
+        self.assertIn("if (!found->second.lifted)\n                RunHolds().erase(found);", rel)
         # The in-fight release marks the record lifted, so the out-of-combat resume restores the movement instead of a later tick erasing it.
         self.assertLess(rel.index("found->second.lifted = true;"), rel.index("ai->LiftRunHold("))
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
@@ -237,6 +237,27 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn('batch.Add(bot, "stay", false, false);', move[i:])
         self.assertIn("batch.Back().losSerial = ctx.losSerial;", move[i:])
         self.assertLess(i, move.index('batch.Add(bot, "follow", false, false);'))
+
+    def test_a_straggler_hold_never_resets_a_fight(self):
+        # The sight pull's own stay stops the follower without the chat shortcut's `PlayerbotAI::Reset`: a straggler already fighting keeps its
+        # target, its attack target and its chase when the tank walks to cover.
+        run = ORDERS[ORDERS.index("std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)"):]
+        stay = run.index('if (o.verb == "stay")')
+        shortcut = run.index('act("stay chat shortcut"', stay)
+        light = run[stay:shortcut]
+        self.assertIn("if (o.losSerial != 0)", light)
+        self.assertIn('ai->SetMovementStrategy("stay");', light)
+        self.assertIn("WriteStay(ai,", light)
+        self.assertIn("NoteRunHold(bot, ai, o);", light)
+        self.assertNotIn("Reset(", light)
+
+    def test_an_ending_sight_pull_releases_every_hold_it_placed(self):
+        # The pull end releases the straggler's hold too, not the lead's alone: an unlifted member hold is otherwise parked until a later order.
+        rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
+        self.assertIn("for (ObjectGuid const& guid : sightHolds)", rel)
+        self.assertIn("runRec->leader != leader", rel)
+        self.assertIn("DungeonRun::LosHoldReleasedWithPull(found->second.runId, runRec->runId,", rel)
+        self.assertIn("ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));", rel)
 
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance

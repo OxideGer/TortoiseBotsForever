@@ -36111,6 +36111,13 @@ inline bool LosPullHoldIs(const Run& r, std::size_t step, std::uint32_t serial)
     return r.losMoveSet && r.losMoveStep == step && serial != 0 && serial == r.losMoveSerial;
 }
 
+// #1248: whether a run hold is the one a sight pull placed and the pull no longer keeps (its move and hold phases over). The run record must be the
+// one that placed it: a restarted run starts its move numbers again and could name the same step and number.
+inline bool LosHoldReleasedWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs)
+{
+    return !pullKeeps && holdRunId == runId && holdIs;
+}
+
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
 inline void LosPullEnd(Run& r, const std::string& why)
 {

@@ -926,6 +926,19 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "stay")
     {
+        // The sight pull's own stay on a straggler: it stops following the tank's walk to the cover on the ground it stands on, but never through the
+        // chat shortcut's PlayerbotAI::Reset, which would drop the target, attack target and chase of a bot that is already fighting (#1248). Its serial
+        // makes it the pull's hold, released with it (ReleaseLosPullHold).
+        if (o.losSerial != 0)
+        {
+            WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
+            ai->SetMovementStrategy("stay");
+            TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
+            bool const stayed = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
+            if (stayed)
+                NoteRunHold(bot, ai, o);
+            return stayed ? "ok" : "fail:strategy-not-registered:stay";
+        }
         bool const stayed = act("stay chat shortcut", Event("tb order", std::string(), owner));
         if (stayed)
             NoteRunHold(bot, ai, o);
@@ -2261,41 +2274,49 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     return queued;
 }
 
-// The line-of-sight pull ended: the hold its own move placed goes with it at once, in a fight too. LiftRunHoldInFight's gate (a mob on a
-// party member) would otherwise keep the tank rooted at the point until combat drops, which the sight-lost ending can hit while the only
-// mob is on a pet. Only the lead bot's hold, on that step, by that move's number: a newer hold is left alone.
+// The line-of-sight pull ended: every hold its own move placed goes with it at once, in a fight too — the tank's and the straggler's the move told
+// to hold its ground. LiftRunHoldInFight's gate (a mob on a party member) would otherwise keep a bot rooted at its spot until combat drops, which the
+// sight-lost ending can hit while the only mob is on a pet. Only the pull's own holds, on that step, by that move's number: a newer hold is left alone.
 void ReleaseLosPullHold(ObjectGuid leader)
 {
-    Player* const bot = ObjectAccessor::FindPlayer(leader);
-    if (!bot)
-        return;
-    auto const found = RunHolds().find(bot->GetGUID());
-    if (found == RunHolds().end() || found->second.losSerial == 0)
-        return;   // no record, or an ordinary hold: never a run lookup
-    run::RunRec* const runRec = RunOf(bot);
-    if (!runRec || runRec->leader != bot->GetGUID() || DungeonRun::LosPullKeepsHold(runRec->run) ||
-        !DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial))
-        return;
-    PlayerbotAI* const ai = AiOf(bot);
-    if (!ai)
-        return;
-    // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): the stale record goes, its movement
-    // is not touched. A record this release already lifted in the fight waits for the out-of-combat resume, which restores the movement.
-    if (!ai->RunHoldActive())
+    std::vector<ObjectGuid> sightHolds;
+    for (auto const& hold : RunHolds())
+        if (hold.second.losSerial != 0)
+            sightHolds.push_back(hold.first);
+    for (ObjectGuid const& guid : sightHolds)
     {
-        if (!found->second.lifted)
+        auto const found = RunHolds().find(guid);
+        if (found == RunHolds().end() || found->second.losSerial == 0)
+            continue;
+        Player* const bot = ObjectAccessor::FindPlayer(guid);
+        if (!bot)
+            continue;
+        run::RunRec* const runRec = RunOf(bot);
+        if (!runRec || runRec->leader != leader ||
+            !DungeonRun::LosHoldReleasedWithPull(found->second.runId, runRec->runId, DungeonRun::LosPullKeepsHold(runRec->run),
+                DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)))
+            continue;
+        PlayerbotAI* const ai = AiOf(bot);
+        if (!ai)
+            continue;
+        // A newer order owns the bot (a player's own `stay` clears the flag and leaves this record behind): the stale record goes, its movement
+        // is not touched. A record this release already lifted in the fight waits for the out-of-combat resume, which restores the movement.
+        if (!ai->RunHoldActive())
+        {
+            if (!found->second.lifted)
+                RunHolds().erase(found);
+            continue;
+        }
+        bool const inCombat = bot->IsInCombat();
+        bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+        if (inCombat)
+            found->second.lifted = true;   // ... so the resume drops it and restores the movement, never this call's erase
+        ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
+        // Out of the fight the drop is this call's own (the lift just restored the movement when none was active): the follower's follow comes back.
+        if (!inCombat)
             RunHolds().erase(found);
-        return;
+        sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
     }
-    bool const inCombat = bot->IsInCombat();
-    bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
-    if (inCombat)
-        found->second.lifted = true;   // ... so the resume drops it and restores the movement, never this call's erase
-    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
-    // Out of the fight the drop is this call's own (the lift just restored the movement when none was active).
-    if (!inCombat)
-        RunHolds().erase(found);
-    sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
 }
 
 // The ground watch of `.tb order` (TbOrdersApi.h): the one place the console and the script provider agree on when a queued order drops it.

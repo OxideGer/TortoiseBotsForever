@@ -51299,6 +51299,15 @@ static void TestLosMoveStragglerStaysOnlyWhenFollowing()
     CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, false) == LosMoveFollower::Leave);   // not following: no order of ours to take
 }
 
+// #1248: a hold a sight pull placed goes with the pull when it is still the pull's own: the same run record, on that move, pull past its phases.
+static void TestLosHoldReleasedWithPull()
+{
+    CHECK(LosHoldReleasedWithPull(7, 7, false, true));      // the pull's own hold, its move and hold over
+    CHECK(!LosHoldReleasedWithPull(7, 7, true, true));      // the pull still moves or holds: nothing to release yet
+    CHECK(!LosHoldReleasedWithPull(7, 8, false, true));     // a restarted run: its record owns its own holds
+    CHECK(!LosHoldReleasedWithPull(7, 7, false, false));    // another order's hold on that step, or another step
+}
+
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
 static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
 {
@@ -67264,6 +67273,7 @@ int main()
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
     TestLosMoveStragglerStaysOnlyWhenFollowing();
+    TestLosHoldReleasedWithPull();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
