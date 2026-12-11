@@ -67,14 +67,19 @@ int main()
     CHECK(NormalizeTotemOrder(3, "auto", valid) == "auto" && valid);
     CHECK(NormalizeTotemOrder(3, "none", valid) == "" && valid);
     CHECK(NormalizeTotemOrder(3, "windfury totem", valid) == "windfury totem" && valid);
-    CHECK(NormalizeTotemOrder(3, "tranquil air totem", valid) == "tranquil air totem" && valid);
+    CHECK(NormalizeTotemOrder(3, "grace of air totem", valid) == "grace of air totem" && valid);
     CHECK(NormalizeTotemOrder(2, "mana spring totem", valid) == "mana spring totem" && valid);
     CHECK(NormalizeTotemOrder(0, "strength of earth totem", valid) == "strength of earth totem" && valid);
     CHECK(NormalizeTotemOrder(1, "searing totem", valid) == "searing totem" && valid);
     CHECK(NormalizeTotemOrder(2, "mana spring", valid) == "mana spring totem" && valid);
     CHECK(NormalizeTotemOrder(3, "windfury", valid) == "windfury totem" && valid);
-    CHECK(NormalizeTotemOrder(3, "tranquil air", valid) == "tranquil air totem" && valid);
+    CHECK(NormalizeTotemOrder(3, "grace of air", valid) == "grace of air totem" && valid);
     CHECK(NormalizeTotemOrder(0, "strength of earth", valid) == "strength of earth totem" && valid);
+    // A totem no Forever shaman can train is refused like any unknown name.
+    NormalizeTotemOrder(3, "tranquil air", valid);
+    CHECK(!valid);
+    NormalizeTotemOrder(3, "tranquil air totem", valid);
+    CHECK(!valid);
     // Cross-slot totem rejected: windfury is not a water totem.
     NormalizeTotemOrder(2, "windfury totem", valid);
     CHECK(!valid);
@@ -168,7 +173,7 @@ int main()
         CHECK(!ai::TotemBlockedBySlotOrder("strength of earth totem", orders));
         CHECK(ai::TotemBlockedBySlotOrder("earthbind totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("tremor totem", orders));
-        CHECK(ai::TotemBlockedBySlotOrder("tranquil air totem", orders));
+        CHECK(ai::TotemBlockedBySlotOrder("grace of air totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("magma totem", orders));
         CHECK(!ai::TotemBlockedBySlotOrder("mana spring totem", orders));
     }

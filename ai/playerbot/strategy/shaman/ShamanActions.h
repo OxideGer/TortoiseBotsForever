@@ -287,7 +287,6 @@ namespace ai
         static bool IsAirTotem(std::string const& totemName)
         {
             return totemName == "windfury totem" ||
-                   totemName == "tranquil air totem" ||
                    totemName == "grace of air totem" ||
                    totemName == "grounding totem" ||
                    totemName == "nature resistance totem" ||
@@ -298,7 +297,6 @@ namespace ai
         bool HasAnyAirTotem()
         {
             return AI_VALUE2(bool, "has totem", "windfury totem") ||
-                   AI_VALUE2(bool, "has totem", "tranquil air totem") ||
                    AI_VALUE2(bool, "has totem", "grace of air totem") ||
                    AI_VALUE2(bool, "has totem", "grounding totem") ||
                    AI_VALUE2(bool, "has totem", "nature resistance totem") ||
@@ -603,13 +601,6 @@ namespace ai
         // 4s aftershock. Density/CC gating comes from the generic AoE
         // triggers; core excludes the primary from its own splash.
         CastEarthquakeAction(PlayerbotAI* ai) : CastSpellAction(ai, "earthquake") {}
-    };
-
-    class CastSpiritLinkOnPartyTankAction : public BuffOnTankAction
-    {
-    public:
-        // Tortoise 51363: 10min damage-redistribution link on the tank.
-        CastSpiritLinkOnPartyTankAction(PlayerbotAI* ai) : BuffOnTankAction(ai, "spirit link") {}
     };
 
     class CastAncestralSwiftnessAction : public CastBuffSpellAction

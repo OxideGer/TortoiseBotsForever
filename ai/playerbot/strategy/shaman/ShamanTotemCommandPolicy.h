@@ -113,7 +113,7 @@ inline char const* const* TotemChoicesForSlot(int slot, std::uint32_t& count)
         "flametongue totem", "fire resistance totem", "frost resistance totem"};
     static char const* const water[] = {"healing stream totem", "mana spring totem", "mana tide totem",
         "poison cleansing totem", "disease cleansing totem", "fire resistance totem"};
-    static char const* const air[] = {"windfury totem", "grace of air totem", "tranquil air totem",
+    static char const* const air[] = {"windfury totem", "grace of air totem",
         "grounding totem", "windwall totem", "nature resistance totem"};
     switch (slot)
     {
@@ -122,7 +122,7 @@ inline char const* const* TotemChoicesForSlot(int slot, std::uint32_t& count)
         count = 5;
         return fire;
     case 2: count = 6; return water;
-    case 3: count = 6; return air;
+    case 3: count = 5; return air;
     default: count = 0; return nullptr;
     }
 }

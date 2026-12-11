@@ -6,7 +6,6 @@
 #include "playerbot/policy/class/ShamanRecallPolicy.h"
 #include "ShamanTotemGroupPolicy.h"
 #include "playerbot/policy/class/ShamanTankPolicy.h"
-#include "playerbot/policy/class/ShamanSpiritLinkPolicy.h"
 #include "ShamanTotemCommandPolicy.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
@@ -412,19 +411,17 @@ namespace ai
                     return false;
                 // No manual air order: pick by subgroup (totems only reach
                 // our own party). Melee -> windfury; casters/healers ->
-                // grace of air. Tranquil air totem is not learnable on
-                // Forever, so the policy's tranquil slot is fed false. The
-                // trigger stays shared "air totem" across the air strategy
-                // rows; each action checks its own aura, so the wrong row
-                // goes USELESS and the engine falls through to the right
-                // one. Slot-quiet on EVERY air totem, not just the wanted
-                // one: one air totem replaces another, so a live Grace must
-                // stop the Windfury row too (live raid 2026-10-14: the
+                // grace of air. The trigger stays shared "air totem" across
+                // the air strategy rows; each action checks its own aura, so
+                // the wrong row goes USELESS and the engine falls through to
+                // the right one. Slot-quiet on EVERY air totem, not just the
+                // wanted one: one air totem replaces another, so a live Grace
+                // must stop the Windfury row too (live raid 2026-10-14: the
                 // own-spell check re-fired Windfury 19x in 30 s while the
                 // other air totems came and went). Reactive grounding keeps
                 // its carve-out below so the swap still lands mid fight.
                 std::string want = BestAirTotemForSubgroup(ReadTotemSubgroup(ai, bot),
-                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"), false);
+                    ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"));
                 if (want.empty())
                     return false;
                 if (AI_VALUE2(bool, "has totem", "windfury totem") ||
@@ -589,30 +586,6 @@ namespace ai
                 return false;
             return ai->HasAura("lightning shield", bot) || ai->HasAura("water shield", bot) ||
                 ai->HasAura("earth shield", bot);
-        }
-    };
-
-    class SpiritLinkOnPartyTankTrigger : public BuffOnTankTrigger
-    {
-    public:
-        SpiritLinkOnPartyTankTrigger(PlayerbotAI* ai) : BuffOnTankTrigger(ai, "spirit link") {}
-        bool IsActive() override
-        {
-            // 10min redistribution link: keep one copy group-wide
-            // and hold it until the tank is low.
-            bool linkUp = false;
-            Group* group = bot->GetGroup();
-            if (group)
-            {
-                for (Player* member : LiveGroupMembers(group))
-                    if (ai->HasAura("spirit link", member, false, true))
-                        linkUp = true;
-            }
-            Unit* target = GetTarget();
-            float health = target ? target->GetHealthPct() : 100.0f;
-            return ShouldSpiritLink(linkUp, BuffOnTankTrigger::IsActive(),
-                ai->IsStateActive(BotState::BOT_STATE_COMBAT),
-                health > 100.0f ? 100 : (unsigned)health, sPlayerbotAIConfig.lowHealth);
         }
     };
 

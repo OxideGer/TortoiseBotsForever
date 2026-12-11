@@ -212,8 +212,7 @@ std::string TotemWantForBot(PlayerbotAI* ai, Player* bot, int slot)
             ai->HasSpell("mana spring totem"), ai->HasSpell("healing stream totem"));
     case 3:
         return ai::BestAirTotemForSubgroup(census,
-            ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"),
-            ai->HasSpell("tranquil air totem"));
+            ai->HasSpell("windfury totem"), ai->HasSpell("grace of air totem"));
     default:
         return std::string();
     }
