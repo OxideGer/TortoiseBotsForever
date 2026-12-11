@@ -119,7 +119,8 @@ bool ReactionEngine::FindReaction(bool isStunned)
                             else
                             {
                                 // Add the alternative reactions to the queue
-                                MultiplyAndPush(reactionNode->getAlternatives(), reactionRelevance + 0.03, false, reactionEvent, "alt");
+                                if (reaction->isAlternativeAllowed())
+                                    MultiplyAndPush(reactionNode->getAlternatives(), reactionRelevance + 0.03, false, reactionEvent, "alt");
                             }
                         }
                     }
