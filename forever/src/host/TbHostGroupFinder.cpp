@@ -145,8 +145,10 @@ std::string BotName(ObjectGuid guid)
 void ReleaseMember(Listing& listing, ObjectGuid member)
 {
     Player* bot = ObjectAccessor::FindPlayer(member);
-    bool const inListingGroup = bot && bot->IsInWorld() && bot->GetGroup() &&
-        bot->GetGroup()->GetGUID() == listing.group;
+    Group* botGroup = bot && bot->IsInWorld() ? bot->GetGroup() : nullptr;
+    // Only the listing's own party is touched; a battleground or battlefield raid a bot is in is none of its business.
+    bool const inListingGroup = botGroup && !botGroup->isBGGroup() && !botGroup->isBFGroup() &&
+        botGroup->GetGUID() == listing.group;
     auto const ownedMaster = [&listing](ObjectGuid master)
     {
         return !master.IsEmpty() && (master == listing.leader || (!listing.player.IsEmpty() && master == listing.player));
@@ -216,6 +218,21 @@ bool HasListingFor(Player* player)
     return false;
 }
 
+// The listing's own party. While a battleground or battlefield raid holds the player, the core sets that raid as his
+// current group and keeps his party in GetOriginalGroup(); both references must name the listing's group to count.
+Group* TrackedParty(Player* player, ObjectGuid const& groupGuid)
+{
+    if (!player)
+        return nullptr;
+    if (Group* group = player->GetGroup())
+        if (!group->isBGGroup() && !group->isBFGroup() && group->GetGUID() == groupGuid)
+            return group;
+    if (Group* group = player->GetOriginalGroup())
+        if (!group->isBGGroup() && !group->isBFGroup() && group->GetGUID() == groupGuid)
+            return group;
+    return nullptr;
+}
+
 // Removes listings whose leader, group or members are gone, or which entered an instance without the hook seeing the
 // player; a party a player took over is watched by its group until he leaves it.
 void Prune()
@@ -282,9 +299,8 @@ void Prune()
         // Keep the bots with the player while he is in the listing's group; when he leaves, hands them back.
         // His group, not the bot leader's: the player may have removed that bot, which no longer names the group.
         Player* player = ObjectAccessor::FindPlayer(listing.player);
-        Group* group = player ? player->GetGroup() : nullptr;
-        if (player && player->IsInWorld() && group && group->GetGUID() == listing.group &&
-            group->IsMember(listing.player))
+        Group* group = TrackedParty(player, listing.group);
+        if (player && player->IsInWorld() && group && group->IsMember(listing.player))
         {
             for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
             {

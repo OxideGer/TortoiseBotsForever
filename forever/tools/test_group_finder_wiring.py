@@ -113,10 +113,30 @@ class Wiring(unittest.TestCase):
         start = self.hooks.index("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)")
         end = self.hooks.index('EndListing(listing, "the player left the group"', start)
         branch = self.hooks[start:end]
-        self.assertIn("Group* group = player ? player->GetGroup() : nullptr;", branch)
+        self.assertIn("Group* group = TrackedParty(player, listing.group);", branch)
         self.assertNotIn("FindPlayer(listing.leader)", branch)
-        self.assertIn("group->GetGUID() == listing.group", branch)
         self.assertIn("group->IsMember(listing.player)", branch)
+
+    def test_a_battleground_keeps_the_taken_over_party(self):
+        # The core parks the player's party in GetOriginalGroup() while a battleground raid holds him. Both references
+        # are checked for the listing's group, so entering a battleground neither ends the listing nor releases bots,
+        # and leaving the party afterwards still ends it.
+        start = self.hooks.index("Group* TrackedParty(Player* player, ObjectGuid const& groupGuid)")
+        body = self.hooks[start:self.hooks.index("// Removes listings whose leader", start)]
+        self.assertIn("player->GetOriginalGroup()", body)
+        self.assertIn("group->isBGGroup()", body)
+        self.assertIn("group->isBFGroup()", body)
+        self.assertEqual(body.count("group->GetGUID() == groupGuid"), 2)
+        pruned = self.hooks[self.hooks.index("for (auto itr = s.takenOver.begin();"):]
+        self.assertIn("Group* group = TrackedParty(player, listing.group);", pruned)
+
+    def test_release_only_touches_the_listings_party(self):
+        # A battleground or battlefield raid a bot sits in is never ungrouped: only the group saved in the listing.
+        start = self.hooks.index("void ReleaseMember(Listing& listing, ObjectGuid member)")
+        body = self.hooks[start:self.hooks.index("void ReleaseBots(", start)]
+        self.assertIn("!botGroup->isBGGroup()", body)
+        self.assertIn("!botGroup->isBFGroup()", body)
+        self.assertIn("botGroup->GetGUID() == listing.group", body)
 
     def test_takeover_moves_the_party_off_the_leaders_key(self):
         # A removed leader is a free bot again and may lead a new crew. The takeover hands its key back: the party is
