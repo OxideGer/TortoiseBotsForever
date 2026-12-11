@@ -15533,6 +15533,60 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
     CHECK(r.note.find("every bot is teleported to the last reached point") != std::string::npos);
 }
 
+// Issue #1248 item 2, the evidence half: an unavailable navigation answer is no proof of a fall. The glue's way-back
+// read is conclusive only when the query was made, its calculation ran and the result is no fallback (a straight line or
+// a shortcut is not the mesh's route): those leave the read unknown, and the fall handoff then has nothing to act on. A
+// conclusive answer either reaches the lead bot (a walk back, with its length) or ends short (the confirmed no-way the
+// handoff is for).
+static void TestMemberWayReadIsConclusiveOnlyFromTheNavmesh()
+{
+    namespace facts = TortoiseBots::run::facts;
+    facts::PathObs p;
+    bool known = true;
+    bool pathToLead = true;
+    float len = 12.0f;
+    // No query could be made (the member not in the world): unknown, never a fall.
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead && len == 0.0f);
+    // A query was issued but its calculation failed: unknown.
+    p.valid = true;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead);
+    // A fallback: the query fell back to a straight line or a shortcut, never a mesh route, even with no-path bits set.
+    p.calculated = true;
+    p.noPath = true;
+    p.notUsingPath = true;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead);
+    p.notUsingPath = false;
+    p.shortcut = true;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead);
+    // A conclusive answer with no way: the fall evidence the handoff needs.
+    p = facts::PathObs{};
+    p.valid = true;
+    p.calculated = true;
+    p.noPath = true;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(known && !pathToLead && len == 0.0f);
+    // A conclusive answer that ends short of the lead bot (a partial route stopping far out): still no way.
+    p = facts::PathObs{};
+    p.valid = true;
+    p.calculated = true;
+    p.incomplete = true;
+    p.endX = 5000.0f;
+    p.lengthYd = 30.0f;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(known && !pathToLead && len == 0.0f);
+    // A complete route: a walk back, with its length.
+    p = facts::PathObs{};
+    p.valid = true;
+    p.calculated = true;
+    p.lengthYd = 80.0f;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(known && pathToLead && len == 80.0f);
+}
+
 // Issue #1248 item 2 (live strat-fall-2209 step 97): the rogue fell through the road (z 128 -> 62.9) at a pull's gather
 // outside any regroup. A summon is a walk on this host (D3), and a walk from under the road makes no way: the ladder's
 // summon-walk spent its budget with the member still down there and the gather ceiling paused naming it (the far bring
@@ -15647,9 +15701,10 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
 // Issue #1248 item 2, the deferred half: the floor-fall handoff queues its member for the far bring, but the dispatch
 // can be held (an unread member slot, a lead bot in a fight, a plan boss engaged). The fall can clear while it waits: the
 // member finds a ramp back, or climbs to the lead bot's floor. The queue entry remembers only a name, so a held teleport
-// used to fire later on a member that was no longer fallen. Now the entry carries its source (Run::farBringFell) and
-// FarBringTick revalidates the fall (height and a fresh failed read) before the teleport; FarBringPending does not wait
-// for one either.
+// used to fire later on a member that was no longer fallen. Now the entry carries its source (Run::farBringFell), and
+// FarBringTick dispatches it only on this tick's fresh conclusive no-way: it drops the entry on positive recovery (or on
+// the member leaving the party for good), keeps it while the member or its read is temporarily unreadable, and
+// FarBringPending keeps the ceilings waiting for that same evidence.
 static void TestFellThroughHandoffRevalidatedBeforeTheBring()
 {
     DungeonPlan plan;
@@ -15712,6 +15767,49 @@ static void TestFellThroughHandoffRevalidatedBeforeTheBring()
         f.unreadMemberSlots = 0;
         CHECK(FarBringTick(r, f, kTickMs, order));
         CHECK(order == "bring Rogue");
+    }
+    // A member whose slot reads unread for a tick (temporarily out of the facts, still in deadNames) is no recovery: the
+    // queued entry stays, and the bring goes out when the member and its conclusively failed read are back.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        order.clear();
+        Facts hidden = f;
+        hidden.members = {Mem("Tanky", 0.0f)};
+        hidden.deadNames = {"Rogue"};
+        CHECK(!FarBringTick(r, hidden, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(order == "bring Rogue");
+    }
+    // ... and one whose way back is unreadable this tick (a stale read) is no recovery either: it waits, then goes.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        order.clear();
+        f.members[1].pathLeadAgeMs = kFellWayFreshMs + 1;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+        f.members[1].pathLeadAgeMs = 0;
+        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(order == "bring Rogue");
+    }
+    // A member gone from the party for good (in no fact at all) is no pending recovery: its entry goes.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        order.clear();
+        Facts gone = f;
+        gone.members = {Mem("Tanky", 0.0f)};
+        gone.deadNames.clear();
+        CHECK(!FarBringTick(r, gone, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
     }
 }
 
@@ -66615,6 +66713,7 @@ int main()
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
+    TestMemberWayReadIsConclusiveOnlyFromTheNavmesh();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();

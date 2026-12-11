@@ -998,6 +998,7 @@ inline void ReadBossSearch(Facts& f, ai::PlanStep const& step, std::vector<BossS
 struct PathObs
 {
     bool valid = false;
+    bool calculated = false;        // CalculatePath's own answer: the query ran to a result
     bool noPath = false;            // PATHFIND_NOPATH
     bool incomplete = false;        // PATHFIND_INCOMPLETE
     bool shortcut = false;          // PATHFIND_SHORTCUT
@@ -1020,6 +1021,27 @@ inline void NoteLeadWay(Facts& f, PathObs const& p, float leadX, float leadY, fl
     float const endFromLead = Dist3(leadX, leadY, leadZ, p.endX, p.endY, p.endZ);
     f.leadIsland = DungeonRun::LeadOnIsland(p.noPath, p.incomplete, endFromLead, Dist3(leadX, leadY, leadZ, x, y, z));
     f.leadPathGood = DungeonRun::LeadPathGood(p.noPath, p.incomplete, endFromLead);
+}
+
+// A member's own way back from one query (the glue's ReadMemberWayBack): `known` is true only for a conclusive navmesh
+// answer — the query was made, its calculation ran, and it is no fallback (a straight line or a shortcut is not the
+// mesh's route). A query that could not be made, a failed calculation and a fallback are no evidence either way:
+// navigation being unavailable is never read as a fall. A conclusive answer either reaches (x,y,z) — pathToLead, with
+// its length — or ends short of it, which is the confirmed no-way a fall is handed over on.
+inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& known, bool& pathToLead, float& pathLenYd)
+{
+    known = false;
+    pathToLead = false;
+    pathLenYd = 0.0f;
+    if (!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath))
+        return;
+    known = true;
+    if (p.lengthYd > 0.0f &&
+        DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z))
+    {
+        pathToLead = true;
+        pathLenYd = p.lengthYd;
+    }
 }
 
 // The next approach hop along a path (Commander.cpp ApproachHopOn).

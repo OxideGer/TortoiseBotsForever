@@ -97,6 +97,7 @@ struct CcKnownRead
 struct MemberWayRead
 {
     uint32 atMs = 0;
+    bool known = false;    // the query was conclusive (no query, a failed calculation and a fallback are no evidence)
     bool pathToLead = false;
     float pathLenYd = 0.0f;
     float botX = 0.0f, botY = 0.0f, botZ = 0.0f;
@@ -583,7 +584,7 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
         return out;
     ++c.R().pathQueries;
     PathGenerator path(who);
-    PathCalculateCompat(path, x, y, z, false);
+    out.calculated = PathCalculateCompat(path, x, y, z, false);
     uint32 const type = PathTypeCompat(path);
     out.valid = true;
     out.noPath = (type & PATHFIND_NOPATH) != 0;
@@ -609,7 +610,8 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 // moved kFellWayMoveYd or the member changed copy: the answer is always for where the member stands now. Read only for
 // a member more than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete
 // navmesh path to the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight
-// line stays unread there (the fall rule reads the path alone).
+// line stays unread there (the fall rule reads the path alone). Only a conclusive answer counts (NoteMemberWay): a
+// query that could not be made, a failed calculation and a fallback leave pathLeadRead false, never a fall.
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
     MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
@@ -626,6 +628,7 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     if (moved || c.nowMs - read.atMs >= DungeonRun::kFellWayReadMs)
     {
         read.atMs = c.nowMs ? c.nowMs : 1;
+        read.known = false;
         read.pathToLead = false;
         read.pathLenYd = 0.0f;
         read.botX = botX;
@@ -636,17 +639,11 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
         read.leadZ = leadZ;
         read.instanceId = bot->GetInstanceId();
         fx::PathObs const p = QueryPath(c, bot, leadX, leadY, leadZ);
-        if (p.valid && p.lengthYd > 0.0f &&
-            DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ,
-                leadX, leadY, leadZ))
-        {
-            read.pathToLead = true;
-            read.pathLenYd = p.lengthYd;
-        }
+        fx::NoteMemberWay(p, leadX, leadY, leadZ, read.known, read.pathToLead, read.pathLenYd);
     }
     m.pathToLead = read.pathToLead;
     m.pathLenYd = read.pathLenYd;
-    m.pathLeadRead = true;
+    m.pathLeadRead = read.known;
     m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
 }
 

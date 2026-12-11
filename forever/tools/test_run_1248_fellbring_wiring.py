@@ -4,16 +4,21 @@ The run leader hands a summon-turned walk that made no way to the far bring (`br
 member more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and found none. Height alone is
 no fall, and neither is a long path: the glue reads the member's own navmesh path to the lead bot at most once per
 `kFellWayReadMs` (again at once when either end moved `kFellWayMoveYd` or the copy changed), and the policy requires a
-fresh FAILED read before the handoff. A member the plan's own walk back already moves is walking, never fallen.
+fresh CONCLUSIVE failed read before the handoff. `fx::NoteMemberWay` decides what is conclusive: a query that could not
+be made, a failed calculation and a fallback (a straight line or a shortcut) are no evidence either way, so an
+unavailable navigation answer is never read as a fall.
 
 The queue entry remembers its source (`Run::farBringFell`): the dispatch can be held (an unread member slot, a lead bot
-in a fight), and `FarBringTick` revalidates the fall before the teleport, so a member that regained a route or climbed to
-the lead bot's floor is dropped instead (`FarBringPending` does not wait for it either).
+in a fight), and `FarBringTick` revalidates the fall before the teleport. It dispatches only on a fresh conclusive
+no-way, clears the entry only on positive evidence (recovered, or gone from the party for good), and keeps it while the
+member or its read is temporarily unreadable (`FellRecovered`, `MemberInRoster`); `FarBringPending` waits for it too.
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half:
-`TestFellThroughMemberIsBroughtOutsideARegroup` (no path -> `bring`; a ramp path -> the old pause; a walkable switchback
--> no `bring`; a stale or unread read -> no `bring`; a route return on the member -> no handoff) and
-`TestFellThroughHandoffRevalidatedBeforeTheBring` (a held dispatch drops a member that regained a route or climbed).
+`TestMemberWayReadIsConclusiveOnlyFromTheNavmesh` (no query, a failed calculation and a fallback -> unknown; a confirmed
+no-way and a complete route -> known), `TestFellThroughMemberIsBroughtOutsideARegroup` (no path -> `bring`; a ramp path
+-> the old pause; a walkable switchback -> no `bring`; a stale or unread read -> no `bring`; a route return on the
+member -> no handoff) and `TestFellThroughHandoffRevalidatedBeforeTheBring` (a held dispatch drops a member on positive
+recovery, keeps it while the member or read is unread, and never teleports on missing evidence).
 
 Run: python3 -m unittest forever/tools/test_run_1248_fellbring_wiring.py
 """
@@ -50,16 +55,29 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd", read)
         self.assertIn("read.instanceId != bot->GetInstanceId()", read)
         self.assertIn("QueryPath(c, bot, leadX, leadY, leadZ)", read)
-        self.assertIn("DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ,", read)
+        # Only a conclusive answer is published; the pure half decides what that is.
+        self.assertIn("fx::NoteMemberWay(p, leadX, leadY, leadZ, read.known, read.pathToLead, read.pathLenYd);", read)
         self.assertIn("m.pathToLead = read.pathToLead;", read)
         self.assertIn("m.pathLenYd = read.pathLenYd;", read)
-        # The policy learns how old the read is: a failed read only counts while fresh.
-        self.assertIn("m.pathLeadRead = true;", read)
+        # The policy learns how old the read is, and only a conclusive one counts.
+        self.assertIn("m.pathLeadRead = read.known;", read)
         self.assertIn("m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;", read)
+        # The path query honors CalculatePath's own answer.
+        query = block(facts, "fx::PathObs QueryPath(", "// ---- a member's own way back")
+        self.assertIn("out.calculated = PathCalculateCompat(path, x, y, z, false);", query)
 
-    def test_the_fall_needs_height_and_a_fresh_failed_read(self):
+    def test_an_unavailable_answer_is_no_fall_evidence(self):
+        pure = text("forever/src/host/run/TbRunFactsPure.h")
+        way = block(pure, "inline void NoteMemberWay(", "// The next approach hop along a path")
+        self.assertIn("!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath)", way)
+        self.assertIn("known = true;", way)
+        self.assertIn("DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z)", way)
+        self.assertIn("struct PathObs", pure)
+        self.assertIn("bool calculated = false;", pure)
+
+    def test_the_fall_needs_height_and_a_fresh_conclusive_failed_read(self):
         policy = text("runtime/DungeonRunPolicy.h")
-        fall = block(policy, "inline bool FellThroughNoWalk(", "inline void UpdateSummonWalks(")
+        fall = block(policy, "inline bool FellThroughNoWalk(", "inline bool FellRecovered(")
         self.assertIn("m.dz < -kFellThroughDzYd", fall)
         self.assertIn("m.pathLeadRead", fall)
         self.assertIn("!m.pathToLead", fall)
@@ -86,13 +104,18 @@ class FellThroughReadsAWayBack(unittest.TestCase):
 
     def test_the_deferred_entry_revalidates_the_fall(self):
         policy = text("runtime/DungeonRunPolicy.h")
+        # Pending: a fall entry keeps the ceilings waiting unless the member is positively recovered.
         pending = block(policy, "inline bool FarBringPending(const Run& r, const Facts& f)\n{", "inline bool FarBringStepLimit(")
-        self.assertIn("r.farBringFell.count(name) && !FellThroughNoWalk(*m)", pending)
+        self.assertIn("r.farBringFell.count(name) && FellRecovered(*m)", pending)
         tick = block(policy, "inline bool FarBringTick(", "// The owner's wait rule:")
-        self.assertIn("bool const fellGone = r.farBringFell.count(*it) && (!m || !FellThroughNoWalk(*m));", tick)
+        # Only positive evidence removes the entry: recovered, or gone from the party for good. An unread member or
+        # read keeps it.
+        self.assertIn("r.farBringFell.count(*it) && (m ? FellRecovered(*m) : !MemberInRoster(f, *it));", tick)
         self.assertIn("it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);", tick)
         self.assertIn("r.farBringFell.erase(*it);", tick)
         self.assertIn("r.farBringFell.clear();", tick)
+        # And the teleport itself needs this tick's fresh conclusive no-way, never missing evidence.
+        self.assertIn("if (r.farBringFell.count(m.name) && !FellThroughNoWalk(m))", tick)
         run = block(policy, "std::unordered_set<std::string> farBringDue;", "std::unordered_set<std::string> farBringUnreachable;")
         self.assertIn("std::unordered_set<std::string> farBringFell;", run)
 
