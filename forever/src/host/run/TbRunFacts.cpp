@@ -1699,6 +1699,30 @@ StepSpawns SpawnsOfStep(Ctx& c, ai::PlanStep const& step)
     return out;
 }
 
+// The loot row's own unit: the spawn of the row's entry nearest its point within kEntrySearchYd (the plan's point is the
+// unit's spawn point), the same match the by-entry loot search makes on corpses. 0: no spawn row of the entry there.
+uint32 LootSpawnOfStep(Ctx& c, ai::PlanStep const& step)
+{
+    if (!step.entry || !c.map)
+        return 0;
+    uint32 best = 0;
+    float bestYd = 0.0f;
+    bool have = false;
+    for (SpawnRef const& spawn : SpawnsOfEntryOnMap(c.map, step.entry))
+    {
+        float const yd = ai::PlanDistance(spawn.x, spawn.y, spawn.z, step.x, step.y, step.z);
+        if (yd > tasks::kEntrySearchYd)
+            continue;
+        if (!have || yd < bestYd || (yd == bestYd && spawn.spawnId < best))
+        {
+            have = true;
+            best = spawn.spawnId;
+            bestYd = yd;
+        }
+    }
+    return best;
+}
+
 fx::BossSpawnObs ObserveSpawn(Ctx& c, uint32 spawnId, bool own)
 {
     fx::BossSpawnObs o;
@@ -2143,6 +2167,20 @@ public:
         for (SpawnRef const& spawn : SpawnsOfEntryOnMap(_c.map, step.entry))
             out.push_back(ObserveSpawn(_c, spawn.spawnId, spawn.spawnId == spawns.own));
         return !out.empty();
+    }
+
+    // The loot row's own unit by the plan's spawn row: as the boss read, but for a trash row, whose unit row stands at the
+    // row's point and has no `boss` role (the loot row itself carries no unit row).
+    bool StepUnitSpawn(ai::PlanStep const& step, fx::BossSpawnObs& out) override
+    {
+        ai::DungeonPlan const* plan = _c.rec->run.plan;
+        if (!step.entry || !_c.map || !plan || _c.map->GetId() != plan->map)
+            return false;
+        uint32 const spawnId = LootSpawnOfStep(_c, step);
+        if (!spawnId)
+            return false;
+        out = ObserveSpawn(_c, spawnId, true);
+        return true;
     }
 
     // One full round of the step's own spawn patrol: its waypoint path, closed back to the first node unless it walks

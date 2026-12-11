@@ -66422,6 +66422,63 @@ static void TestOtherPartWaitSummonsTheLivingToTheLead()
     CHECK(std::count(orders.begin(), orders.end(), "summon Stabby") == 1);
 }
 
+// A loot row of a trash unit (Blackrock Depths' Flame Keepers, entry 9956, torch 11885): the row's point is the unit's
+// spawn; when the facts read that spawn's creature dead (it walked into another group's fight), the order names its corpse
+// by guid wherever it lies, as long as the body is within kLootCorpsePartyYd of the party. Farther, alive, body gone, or
+// no read: the row's entry@point search stands.
+static void TestLootCorpseByGuid()
+{
+    PlanStep s = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
+    s.entry = 9956;
+    s.item = 11885;
+    ai::NormalizePlanStep(s);
+    Run r;
+    Facts f = Party(s.x);
+    f.leadY = s.y;
+    f.leadZ = s.z;
+    std::string const spawnTarget = "loot " + EntryArg(s.entry, s.x, s.y, s.z) + " Tanky 11885";
+
+    // Nothing read: the row's entry@point search, as before.
+    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
+
+    // The unit read dead 40 yd from its spawn: the corpse by guid, the note naming where it fell.
+    f.lootCorpseRead = true;
+    f.lootCorpseGuid = 0xF13000390700C09Eull;
+    f.lootCorpseX = s.x + 40.0f;
+    f.lootCorpseY = s.y;
+    f.lootCorpseZ = s.z;
+    CHECK(LootCorpseByGuid(f, s));
+    CHECK(LootOrderText(r, s, "Tanky", f) == "loot " + GuidArg(f.lootCorpseGuid) + " Tanky 11885");
+    CHECK(r.note == "loot by Tanky: the corpse of 9956 at " + Num(f.lootCorpseX) + " " + Num(f.lootCorpseY) + " " + Num(f.lootCorpseZ));
+
+    // Exactly kLootCorpsePartyYd from the party: still used (the body is in the party's part of the instance).
+    f.lootCorpseX = s.x + kLootCorpsePartyYd;
+    CHECK(LootCorpseByGuid(f, s));
+    // One yard past it: the walk is not made, the row's spawn search stands.
+    f.lootCorpseX = s.x + kLootCorpsePartyYd + 1.0f;
+    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
+
+    // Alive (guid 0), or an unread fact: the spawn search.
+    f.lootCorpseX = s.x + 40.0f;
+    f.lootCorpseGuid = 0;
+    CHECK(!LootCorpseByGuid(f, s));
+    f.lootCorpseGuid = 0xF13000390700C09Eull;
+    f.lootCorpseRead = false;
+    CHECK(!LootCorpseByGuid(f, s));
+
+    // A corpse the run already remembers for the entry (a boss down) stays the target: the row's own read never replaces it.
+    f.lootCorpseRead = true;
+    r.corpses[9956] = CorpseMark{0xF130000F88009C5Dull, s.x, s.y + 6.0f, s.z};
+    CHECK(LootOrderText(r, s, "Tanky", f) == "loot " + GuidArg(0xF130000F88009C5Dull) + " Tanky 11885");
+
+    // Another kind of row of the same entry never takes the corpse read's guid.
+    PlanStep openStep = Step(PlanStepKind::Open, s.x, s.y, s.z);
+    openStep.entry = 9956;
+    CHECK(!LootCorpseByGuid(f, openStep));
+}
+
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
 // before the placed start at index N, and never a row of a step at or after it; the rows become the spawn ids the
 // command kills through the one-to-one plan check.
@@ -68074,6 +68131,7 @@ int main()
     TestRouteReturnArrivalRadiusFollowsTheRouteKind();
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
+    TestLootCorpseByGuid();
     TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;

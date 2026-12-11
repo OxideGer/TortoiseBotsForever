@@ -2150,6 +2150,10 @@ public:
     virtual bool OwnBoss(ai::PlanStep const& step, OwnBossObs& out) = 0;
     // The matched spawns of the boss entry on the map; false = none known.
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
+    // The loot step's own unit: the plan's unit row of the step's entry nearest its point (kEntrySearchYd), as the spawn id
+    // the map knows it by, observed (a trash unit that walked into another group's fight is that spawn's creature wherever
+    // it died). False = no such spawn row (the plan check is not loaded, the entry is no creature, or nothing matched).
+    virtual bool StepUnitSpawn(ai::PlanStep const& /*step*/, BossSpawnObs& /*out*/) { return false; }
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // The current pull row's own spawns, exactly matched to its unit rows by the plan check, each resolved with its
@@ -2563,6 +2567,23 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
             if (step->kind == ai::PlanStepKind::Open && step->openProof)
                 ReadOpenProof(f, w.ProofAt(*step));
+            // The row's own unit by its plan spawn: dead anywhere in the instance, its corpse is the row's target (a trash
+            // unit that walked into another group's fight died away from its spawn, where the entry@point search never looks).
+            if (step->kind == ai::PlanStepKind::Loot && ownStep && !run.corpses.count(step->entry))
+            {
+                BossSpawnObs unit;
+                if (w.StepUnitSpawn(*step, unit))
+                {
+                    f.lootCorpseRead = true;
+                    if (unit.loaded && !unit.alive)
+                    {
+                        f.lootCorpseGuid = unit.handle;
+                        f.lootCorpseX = unit.x;
+                        f.lootCorpseY = unit.y;
+                        f.lootCorpseZ = unit.z;
+                    }
+                }
+            }
             TaskView view;
             if (!w.TaskBags(*step, view))
                 break;

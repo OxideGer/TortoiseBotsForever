@@ -652,6 +652,11 @@ constexpr std::uint32_t kLootFfaWaitMs = 20000;   // a loot step's free-for-all 
 constexpr std::uint32_t kLootRestoreTries = 3;    // ... and orders the loot method back this many times (one a tick)
 constexpr std::uint32_t kTaskResends = 2;         // loot, open, use: an interrupted or in-combat task is sent again this often
 constexpr std::uint32_t kTaskCapMs = 90000;       // loot, open, use: the commander task's own budget is shorter
+// A loot row's own unit is read by its spawn (the plan's unit row of the row's entry nearest its point) and looted wherever it
+// died, when its corpse lies within this distance of the party (the lead bot). A trash unit that walked into another group's
+// fight dies away from its spawn, where the row's entry@point search (about 5 yd) never looks; a body farther than this is
+// not walked to and the row's spawn search stands.
+constexpr float kLootCorpsePartyYd = 80.0f;
 constexpr std::uint32_t kUseOnResends = 1;        // use_on: an answer that says the cast did not happen is sent again once
 constexpr std::uint32_t kUseOnProofMs = 30000;    // use_on: after the ACK, the object's change or its boss must show this soon
 constexpr std::uint32_t kOpenProofWaitMs = 5000; // open_proof: after the task answered, its proof must show this soon
@@ -2516,6 +2521,13 @@ struct Facts
     std::string bossSearchEventName;
     std::uint64_t bossSearchCorpseGuid = 0;
     float bossSearchCorpseX = 0.0f, bossSearchCorpseY = 0.0f, bossSearchCorpseZ = 0.0f;
+    // loot: the row's own unit, read by its plan spawn (the unit row of the row's entry nearest its point, the same match the
+    // by-entry search makes) and the map's creature for it: dead wherever it lies, the corpse guid and place are the row's
+    // target (a trash unit that joined another group's fight died away from its spawn). lootCorpseGuid 0: not dead, body
+    // gone, the grid not loaded or no spawn row matched (the row's entry@point search then stands).
+    bool lootCorpseRead = false;
+    std::uint64_t lootCorpseGuid = 0;
+    float lootCorpseX = 0.0f, lootCorpseY = 0.0f, lootCorpseZ = 0.0f;
     // boss: the glue's read of the step's own spawn patrol (one full round of its waypoint path at its speed), asked
     // once per step when the run first reads the boss step. bossPatrolCycleMs 0 (with bossPatrolRead set): no path
     // could be read, so the row's timeout_s sizes the away wait.
@@ -26701,17 +26713,40 @@ inline void LootGivenUp(Run& r, const Facts& f, const PlanStep& s)
     Pause(r, text + MissingHint(r));
 }
 
+// loot: the corpse the row may use by guid, read by the glue from the row's own unit (Facts::lootCorpseGuid): the body is
+// within kLootCorpsePartyYd of the party (the lead bot) and the step is a loot row. False: the row's entry@point search stands.
+inline bool LootCorpseByGuid(const Facts& f, const PlanStep& s)
+{
+    return s.kind == PlanStepKind::Loot && f.lootCorpseRead && f.lootCorpseGuid &&
+        ai::PlanDistance(f.lootCorpseX, f.lootCorpseY, f.lootCorpseZ, f.leadX, f.leadY, f.leadZ) <= kLootCorpsePartyYd;
+}
+
 // loot: the order for `bot` (and the status note for it). The boss corpse remembered from his step is
-// named by guid (the loot task walks to it); otherwise the plan's entry@point search.
-inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& bot)
+// named by guid (the loot task walks to it); a trash row's own unit read dead by its spawn is named the same way,
+// wherever it fell; otherwise the plan's entry@point search.
+inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& bot, const Facts& f)
 {
     std::string const kind = ai::PlanStepKindName(s.kind);
     auto const corpse = r.corpses.find(s.entry);
-    std::string const target = corpse != r.corpses.end() && corpse->second.guid
-        ? GuidArg(corpse->second.guid) : EntryArg(s.entry, s.x, s.y, s.z);
-    if (corpse != r.corpses.end() && corpse->second.guid)
+    std::uint64_t guid = corpse != r.corpses.end() ? corpse->second.guid : 0;
+    float x = s.x, y = s.y, z = s.z;
+    if (guid)
+    {
+        x = corpse->second.x;
+        y = corpse->second.y;
+        z = corpse->second.z;
+    }
+    else if (LootCorpseByGuid(f, s))
+    {
+        guid = f.lootCorpseGuid;
+        x = f.lootCorpseX;
+        y = f.lootCorpseY;
+        z = f.lootCorpseZ;
+    }
+    std::string const target = guid ? GuidArg(guid) : EntryArg(s.entry, s.x, s.y, s.z);
+    if (guid)
         r.note = kind + " by " + bot + ": the corpse of " + std::to_string(s.entry) + " at " +
-            Num(corpse->second.x) + " " + Num(corpse->second.y) + " " + Num(corpse->second.z);
+            Num(x) + " " + Num(y) + " " + Num(z);
     return "loot " + target + " " + bot + (s.item ? " " + std::to_string(s.item) : "");
 }
 
@@ -26790,7 +26825,7 @@ inline bool LootFfaStep(Run& r, const Facts& f, const PlanStep& s, std::string& 
             r.lootTried.push_back(f.carrier);
             r.lootFfa = LootFfa::Looting;
             r.note = "loot by " + f.carrier + " (free-for-all)";
-            order = LootOrderText(r, s, f.carrier);
+            order = LootOrderText(r, s, f.carrier, f);
             return true;
         }
         case LootFfa::Looting:
@@ -27029,7 +27064,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             r.lootTried.push_back(bot); // the same bot asking again after a fight is one entry
         r.note = kind + " by " + bot;
         if (s.kind == PlanStepKind::Loot)
-            order = LootOrderText(r, s, bot);
+            order = LootOrderText(r, s, bot, f);
         else if (s.kind == PlanStepKind::Open)
             order = "open " + EntryArg(s.entry, s.x, s.y, s.z) + " " + f.carrier;
         else

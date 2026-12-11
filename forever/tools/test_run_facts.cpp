@@ -334,6 +334,25 @@ public:
             }
         return !out.empty();
     }
+    // The loot row's own spawn (CoreStepWorld::StepUnitSpawn): known only when the scenario scripts one.
+    bool lootUnitKnown = false;
+    Mob lootUnit;
+    bool StepUnitSpawn(ai::PlanStep const&, fx::BossSpawnObs& out) override
+    {
+        if (!lootUnitKnown)
+            return false;
+        out = fx::BossSpawnObs();
+        out.isOwn = true;
+        out.loaded = lootUnit.spawnLoaded;
+        out.alive = lootUnit.alive;
+        out.entry = lootUnit.entry;
+        out.handle = lootUnit.spawnLoaded ? lootUnit.handle : 0;
+        out.x = lootUnit.x;
+        out.y = lootUnit.y;
+        out.z = lootUnit.z;
+        out.respawnPending = lootUnit.respawnPending;
+        return true;
+    }
     bool BossPatrol(ai::PlanStep const& s, std::uint32_t& cycleMs) override
     {
         if (!step || step->kind != ai::PlanStepKind::Boss || step->entry != s.entry)
@@ -2209,6 +2228,75 @@ void ChaseRowOwnChecks(std::vector<std::string>& failures)
         std::printf("chase veto own records (#1517 r5/r6): recorded add exempt at 45 yd, pulled pack exempt, unrecorded "
                     "Agent held, unresolved handle dropped: ok\n");
 }
+
+// The loot row's own unit read by its plan spawn (Facts::lootCorpse*): dead wherever it lies, the corpse's handle and place
+// are the row's; alive, body gone, no spawn row, or a corpse the run already remembers for the entry: no guid (the row's
+// entry@point search then stands).
+void LootCorpseChecks(std::vector<std::string>& failures)
+{
+    DungeonPlan plan;
+    plan.name = "lootcase";
+    plan.map = 230;
+    ai::PlanStep step;
+    step.leg = 0;
+    step.seq = 0;
+    step.kind = ai::PlanStepKind::Loot;
+    step.entry = 9956;
+    step.item = 11885;
+    step.x = 1331.28f;
+    step.y = -462.23f;
+    step.z = -91.935f;
+    ai::NormalizePlanStep(step);
+    plan.steps.push_back(step);
+    std::size_t const before = failures.size();
+    auto read = [&](bool known, bool loaded, bool alive, bool mark) -> Facts
+    {
+        ScriptWorld w;
+        w.x = step.x + 10.0f;
+        w.y = step.y;
+        w.z = step.z;
+        w.lootUnitKnown = known;
+        w.lootUnit.handle = 4242;
+        w.lootUnit.entry = 9956;
+        w.lootUnit.x = step.x + 40.0f;
+        w.lootUnit.y = step.y;
+        w.lootUnit.z = step.z;
+        w.lootUnit.alive = alive;
+        w.lootUnit.spawnLoaded = loaded;
+        Run r = Start(&plan);
+        if (mark)
+            r.corpses[9956] = CorpseMark{ 0xF130000F88009C5Dull, step.x, step.y, step.z };
+        Facts f;
+        fx::LeadView lead;
+        lead.x = w.x;
+        lead.y = w.y;
+        lead.z = w.z;
+        lead.alive = true;
+        lead.mapId = plan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        return f;
+    };
+    Facts const dead = read(true, true, false, false);
+    if (!dead.lootCorpseRead || dead.lootCorpseGuid != 4242 || dead.lootCorpseX != step.x + 40.0f ||
+        dead.lootCorpseY != step.y || dead.lootCorpseZ != step.z)
+        failures.push_back("a loot row's unit read dead by its plan spawn must fill the corpse handle and place, wherever it lies");
+    Facts const alive = read(true, true, true, false);
+    if (!alive.lootCorpseRead || alive.lootCorpseGuid)
+        failures.push_back("a living loot unit must read no corpse (the spawn search stands)");
+    Facts const gone = read(true, false, false, false);
+    if (!gone.lootCorpseRead || gone.lootCorpseGuid)
+        failures.push_back("a loot unit whose body is gone must read no corpse");
+    Facts const unknown = read(false, false, false, false);
+    if (unknown.lootCorpseRead || unknown.lootCorpseGuid)
+        failures.push_back("no plan spawn row for the loot row: nothing may be read");
+    Facts const marked = read(true, true, false, true);
+    if (marked.lootCorpseRead || marked.lootCorpseGuid)
+        failures.push_back("a corpse the run already remembers for the entry stands: the row's own read must not run");
+    if (failures.size() == before)
+        std::printf("loot row corpse by its plan spawn: dead anywhere read (handle + place), alive/gone/no spawn row no read, "
+                    "remembered corpse kept: ok\n");
+}
 }   // namespace
 
 int main(int argc, char** argv)
@@ -2251,6 +2339,7 @@ int main(int argc, char** argv)
         StandShotChecks(bad);
         StandPullFillChecks(bad);
         ChaseRowOwnChecks(bad);
+        LootCorpseChecks(bad);
         for (std::string const& b : bad)
             fail(b);
         std::printf("direct checks (forward, shortcut, anchor, unreadable path, boss search x10, lead floor, roll-up): %s\n", bad.empty() ? "ok" : "FAILED");
