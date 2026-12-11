@@ -18,6 +18,7 @@
 #include "host/TbHostLfgFill.h"      // #1029: the fill's claims hold a bot's role (FillHoldsBot)
 #include "host/TbHostGroupFinder.h"  // #1029: a live bot-led listing holds its members' role (ListingHoldsBot)
 #include "host/TbHostBotLfg.h"       // #1029: the server-formed crews hold their members' role (IsCrewMember)
+#include "playerbot/MovementModePolicy.h"   // kMovementModeStrategies: the movement mode a sight pull's straggler hold replaces
 #include "playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "host/TbOnyxiaGround.h"
 #include "MiscPackets.h"
@@ -673,6 +674,7 @@ struct LiftedRunHold
     uint32 runId = 0;
     size_t step = size_t(-1);           // the run's step when the hold was placed
     uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
+    std::string replacedMovement;       // the movement mode a sight pull's straggler hold replaced (follow), given back when the hold goes
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
 };
 
@@ -683,8 +685,9 @@ std::map<ObjectGuid, LiftedRunHold>& RunHolds()
 }
 
 // #846: remembers the hold the order just placed as the run's latest one, with the run step it was placed on. A later hold (a
-// step's stay, a walk back, the lead's stand) replaces it: one per bot.
-void RememberRunHold(Player* bot, Order const& o)
+// step's stay, a walk back, the lead's stand) replaces it: one per bot. replacedMovement: the movement mode a sight pull's straggler hold replaced,
+// given back when the hold goes (never the bot's configured default, which would leave a follower wandering).
+void RememberRunHold(Player* bot, Order const& o, std::string const& replacedMovement = std::string())
 {
     if (!bot)
         return;
@@ -705,6 +708,7 @@ void RememberRunHold(Player* bot, Order const& o)
     hold.spec.fromRun = true;
     hold.spec.placeMaintenance = true;
     hold.losSerial = o.losSerial;
+    hold.replacedMovement = replacedMovement;
     if (run::RunRec* runRec = RunOf(bot))
     {
         hold.runId = runRec->runId;
@@ -767,8 +771,12 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.
     // A run that has ended (its final stay) hands the bot back to its own movement at once, as the release always has.
     bool const restoreDefault = run::RunHoldRestoresDefault(runActive, inCombat);
+    std::string replacedMovement;
     if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
+    {
         hold->second.lifted = true;
+        replacedMovement = hold->second.replacedMovement;
+    }
     else if (!restoreDefault)
     {
         // A hold with no order behind it (a rescue before its queued stay ran): remember the lift itself, so the bot gets a
@@ -782,7 +790,7 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         }
         RunHolds()[bot->GetGUID()] = none;
     }
-    ai->LiftRunHold(restoreDefault);
+    ai->LiftRunHold(restoreDefault, replacedMovement);
     sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member)", bot->GetName().c_str());
 }
 
@@ -808,10 +816,11 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
         if (losRun && losRun->leader == bot->GetGUID() && losRun->runId == found->second.runId && !DungeonRun::LosPullKeepsHold(losRun->run) &&
             DungeonRun::LosPullHoldIs(losRun->run, found->second.step, found->second.losSerial))
         {
+            LiftedRunHold const hold = found->second;
             RunHolds().erase(found);
             // A newer order (a player's own `stay`) owns the bot now: the stale record goes, its movement is not touched.
             if (ai->RunHoldActive())
-                ai->LiftRunHold(true);
+                ai->LiftRunHold(true, hold.replacedMovement);
             sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended with no fight to lift it)", bot->GetName().c_str());
         }
         return;
@@ -821,12 +830,12 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
 
     run::RunRec* runRec = RunOf(bot);
     bool const sameRun = runRec != nullptr;
-    // The hold a sight pull's move placed ends with that pull: the tank does not walk back to the point after the fight.
-    if (runRec && DungeonRun::LosPullHoldIs(runRec->run, hold.step, hold.losSerial))
+    // A hold a sight pull placed (the tank's move, a straggler's stay) ends with that pull: the tank does not walk back to the point after the fight,
+    // and the straggler that was following its lead follows it again (the mode the hold replaced), never its configured wander default.
+    if (hold.losSerial != 0)
     {
+        ai->RestoreRunHoldMovement(hold.replacedMovement);
         sLog.outString("TortoiseBots: %s's lifted run hold is dropped (the line-of-sight pull ended)", bot->GetName().c_str());
-        if (!ai->HasActiveMovementStrategy())
-            ai->EnsureDefaultMovementStrategy();
         return;
     }
     // A movement mode the bot gained meanwhile is someone else's order (a chat `follow`, a pull hold, a kit rebuild): the run does
@@ -843,8 +852,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
             hasOrder ? run::HoldFateNote(fate) : "no order to put back");
         // Out of the fight the bot's own movement mode is safe. A bot left without one would stand where the fight ended
         // until the next order (or, for a masterless one, forever).
-        if (!ai->HasActiveMovementStrategy())
-            ai->EnsureDefaultMovementStrategy();
+        ai->RestoreRunHoldMovement(hold.replacedMovement);
         return;
     }
     std::string code, detail;
@@ -852,8 +860,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     if (!h3::QueueOrder(bot, hold.spec, code, detail, seq))
     {
         sLog.outString("TortoiseBots: %s's lifted run hold cannot go back (%s: %s)", bot->GetName().c_str(), code.c_str(), detail.c_str());
-        if (!ai->HasActiveMovementStrategy())
-            ai->EnsureDefaultMovementStrategy();
+        ai->RestoreRunHoldMovement(hold.replacedMovement);
         return;
     }
     // The re-issue is the run's own order: its new seq must not read as an order from outside (the run pauses over one) or as
@@ -865,14 +872,14 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
 // The provenance of the hold the order just placed: the run's own (fromRun) or not. A run hold is remembered (so it can go back after
 // a fight) and lifted at once when the bot is already fighting (the order and the fight can start in either order). Never a guess:
 // only the executor's flag marks a hold as the run's.
-void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o)
+void NoteRunHold(Player* bot, PlayerbotAI* ai, Order const& o, std::string const& replacedMovement = std::string())
 {
     if (!ai)
         return;
     ai->SetRunHoldActive(o.fromRun);
     if (!o.fromRun)
         return;
-    RememberRunHold(bot, o);
+    RememberRunHold(bot, o, replacedMovement);
     LiftRunHoldInFight(bot, ai);
 }
 
@@ -914,11 +921,24 @@ DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)
     }
 }
 
+// The bot's movement mode right now, as the engine strategies name it (the mode a sight pull's straggler hold replaces and gives back on release).
+std::string MovementModeOf(PlayerbotAI* ai)
+{
+    if (!ai)
+        return std::string();
+    for (char const* mode : ai::kMovementModeStrategies)
+        if (ai->HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT) || ai->HasStrategy(mode, BotState::BOT_STATE_REACTION))
+            return mode;
+    return std::string();
+}
+
 // The sight pull's own stay on a straggler: it stops following the tank's walk to the cover on the ground it stands on, but never through the chat
 // shortcut's PlayerbotAI::Reset, which would drop the target, attack target and chase of a bot that is already fighting (#1248). Its serial makes it
 // the pull's hold, released with it (ReleaseLosPullHold). False: the engines would not take the stay.
 bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
 {
+    // The mode this hold takes the bot out of (the follow it was walking on): the release gives that back, never the bot's configured wander default.
+    std::string const replaced = MovementModeOf(ai);
     WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
     // The owner's stay entries, in the engines that walk the bot toward its commander only: the combat engine's copy stops whatever the bot is doing on
     // the state it runs in (StayStrategy::OnStrategyAdded), which would break a chase on the target it is already fighting. A pull's anchor marker is
@@ -932,7 +952,7 @@ bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
     TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
     bool const stayed = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
     if (stayed)
-        NoteRunHold(bot, ai, o);
+        NoteRunHold(bot, ai, o, replaced);
     return stayed;
 }
 
@@ -2308,14 +2328,15 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
 }
 
 // One sight-pull hold goes back at once, in a fight too: out of the fight the movement comes back now and the record goes; in the fight the record is
-// marked lifted, so the out-of-combat resume restores the movement instead of this call erasing it.
-void ReleaseSightHold(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec, std::map<ObjectGuid, LiftedRunHold>::iterator found)
+// marked lifted, so the out-of-combat resume restores the movement instead of this call erasing it. The movement is the one the hold replaced (a
+// follower follows its lead again), never the bot's configured default.
+void ReleaseSightHold(Player* bot, PlayerbotAI* ai, bool runActive, std::map<ObjectGuid, LiftedRunHold>::iterator found)
 {
     bool const inCombat = bot->IsInCombat();
-    bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     if (inCombat)
         found->second.lifted = true;
-    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
+    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat),
+        DungeonRun::LosHoldRestoredMovement(found->second.replacedMovement, ai->GetDefaultMovementStrategy()));
     if (!inCombat)
         RunHolds().erase(found);
 }
@@ -2353,7 +2374,7 @@ void ReleaseLosPullHold(ObjectGuid leader)
                 RunHolds().erase(found);
             continue;
         }
-        ReleaseSightHold(bot, ai, runRec, found);
+        ReleaseSightHold(bot, ai, !runRec->stopped && runRec->run.state != DungeonRun::State::Done, found);
         sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
     }
 }
@@ -2376,7 +2397,36 @@ void ReleaseLosStragglerHold(Player* bot)
             RunHolds().erase(found);
         return;
     }
-    ReleaseSightHold(bot, ai, RunOf(bot), found);
+    run::RunRec* const runRec = RunOf(bot);
+    ReleaseSightHold(bot, ai, runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done, found);
+}
+
+// A member leaving the run's party: the sight-pull hold that run placed on it goes with the binding. The run's own release could no longer find it
+// (RunOf reads the roster the binding is being removed from), so the bot would stay parked where the pull put it until another order. Only that run's
+// sight hold, by its number: a hold a newer order placed is not this run's. runActive: whether the run is still going (its hold rules decide what
+// movement comes back).
+void ReleaseLosStragglerHoldOfRun(Player* bot, uint32 runId, bool runActive)
+{
+    if (!bot)
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end() ||
+        !DungeonRun::LosHoldReleasesWithBinding(found->second.losSerial != 0, found->second.runId, runId))
+        return;
+    PlayerbotAI* const ai = AiOf(bot);
+    if (!ai)
+    {
+        RunHolds().erase(found);
+        return;
+    }
+    if (!ai->RunHoldActive())
+    {
+        if (!found->second.lifted)
+            RunHolds().erase(found);
+        return;
+    }
+    ReleaseSightHold(bot, ai, runActive, found);
+    sLog.outString("TortoiseBots: %s's run hold is released (it left the run's party)", bot->GetName().c_str());
 }
 
 // The sight pull's straggler hold, applied there and then instead of queued (TbOrdersApi.h): each bot drains its own order queue, and a bot surfacing

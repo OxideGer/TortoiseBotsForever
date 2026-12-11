@@ -36150,6 +36150,20 @@ inline LosHoldBlocked LosStragglerHoldBlocked(bool alive, bool teleporting, bool
     return LosHoldBlocked::None;
 }
 
+// #1248: the movement a released sight hold hands back: the mode the hold replaced (a straggler that was following its lead follows it again), else the
+// bot's own configured default. A mode the bot gained meanwhile is someone else's order and is never replaced (the caller asks that first).
+inline std::string LosHoldRestoredMovement(std::string const& replaced, std::string const& botDefault)
+{
+    return replaced.empty() ? botDefault : replaced;
+}
+
+// #1248: whether a member's hold is the one this run's sight pull placed, so it goes with the binding when the member leaves the party. The run record
+// must be the one that placed it: a restarted run starts its move numbers again.
+inline bool LosHoldReleasesWithBinding(bool sightHold, std::uint32_t holdRunId, std::uint32_t runId)
+{
+    return sightHold && holdRunId == runId;
+}
+
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
 inline void LosPullEnd(Run& r, const std::string& why)
 {

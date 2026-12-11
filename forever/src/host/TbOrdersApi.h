@@ -75,6 +75,10 @@ void ReleaseLosPullHold(ObjectGuid leader);
 // caller's own text), when the bot cannot take it now; the caller then refuses the whole move and releases every hold it already placed.
 bool ApplyLosStragglerHold(Player* bot, uint32 losSerial, std::string& why);
 void ReleaseLosStragglerHold(Player* bot);
+// A member leaving the run's party: the sight-pull hold that run placed on it goes with the binding, before the roster drops it (the run's own release
+// could no longer find it afterwards, and the bot would stay parked where the pull put it). Only that run's sight hold, by its number. runActive: whether
+// the run is still going (its hold rules decide what movement comes back).
+void ReleaseLosStragglerHoldOfRun(Player* bot, uint32 runId, bool runActive);
 
 // What `.tb order` does right after it queues a verb (HandleOrder's own rule, TBF-B2): the Onyxia ground watch survives only the bot's own pull
 // at its ground boss; any other queued order drops it (`onyxia::ForgetGround`), so a later pull is not still watched as the old one. A caller that

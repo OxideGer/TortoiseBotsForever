@@ -51340,6 +51340,25 @@ static void TestLosHoldReleasedWithPull()
     CHECK(!LosHoldReleasedWithPull(7, 7, false, false));    // another order's hold on that step, or another step
 }
 
+// #1248: a released sight hold hands back the movement it replaced (a straggler that was following its lead follows it again), never the bot's
+// configured wander default: the party would stay split although the tank never moved.
+static void TestLosHoldGivesBackTheMovementItReplaced()
+{
+    CHECK(LosHoldRestoredMovement("follow", "wander") == "follow");      // the follow the hold stopped comes back
+    CHECK(LosHoldRestoredMovement("guard", "wander") == "guard");        // whatever mode the hold replaced
+    CHECK(LosHoldRestoredMovement("", "wander") == "wander");            // the hold replaced nothing: the bot's own default
+    CHECK(LosHoldRestoredMovement("", "follow") == "follow");
+}
+
+// #1248: a member leaving the party takes the sight hold that run placed with it (the run's own end cannot find it through the roster afterwards);
+// another run's hold, or an ordinary one, is not this run's to release.
+static void TestLosHoldReleasesWithTheBinding()
+{
+    CHECK(LosHoldReleasesWithBinding(true, 7, 7));      // this run's sight hold
+    CHECK(!LosHoldReleasesWithBinding(true, 8, 7));     // a restarted run starts its move numbers again
+    CHECK(!LosHoldReleasesWithBinding(false, 7, 7));    // an ordinary hold at the same run number
+}
+
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
 static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
 {
@@ -67309,6 +67328,8 @@ int main()
     TestLosStragglerHoldIsKeptWithThePull();
     TestLosStragglerHoldBlocksUntilItCanBeGiven();
     TestLosHoldReleasedWithPull();
+    TestLosHoldGivesBackTheMovementItReplaced();
+    TestLosHoldReleasesWithTheBinding();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();

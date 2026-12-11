@@ -5888,7 +5888,14 @@ void PlayerbotAI::EndStayForOrder()
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
 }
 
-void PlayerbotAI::LiftRunHold(bool restoreDefault)
+void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)
+{
+    if (HasActiveMovementStrategy())
+        return;
+    SetMovementStrategy(replaced.empty() ? GetDefaultMovementStrategy() : replaced);
+}
+
+void PlayerbotAI::LiftRunHold(bool restoreDefault, std::string const& restoreMovement)
 {
     runHoldActive_ = false;
     // The run's hold is a stay like any other in the engines; its position
@@ -5905,12 +5912,8 @@ void PlayerbotAI::LiftRunHold(bool restoreDefault)
     ChangeStrategy("-stay", BotState::BOT_STATE_REACTION);
     ChangeStrategy("-stay", BotState::BOT_STATE_NON_COMBAT);
     ChangeStrategy("-stay,-follow", BotState::BOT_STATE_COMBAT);
-    if (restoreDefault && !HasActiveMovementStrategy())
-    {
-        std::string const movement = "+" + GetDefaultMovementStrategy();
-        ChangeStrategy(movement, BotState::BOT_STATE_REACTION);
-        ChangeStrategy(movement, BotState::BOT_STATE_NON_COMBAT);
-    }
+    if (restoreDefault)
+        RestoreRunHoldMovement(restoreMovement);
 }
 
 std::string PlayerbotAI::HandleRemoteCommand(std::string command)

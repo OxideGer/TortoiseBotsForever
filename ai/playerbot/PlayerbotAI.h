@@ -448,12 +448,15 @@ public:
     // included, chat or `.tb order`).
     bool RunHoldActive() const { return runHoldActive_; }
     void SetRunHoldActive(bool on) { runHoldActive_ = on; }
-    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts the bot's own movement mode back when that leaves
-    // none; a lift in a fight of a run that is still going passes false, because the default (`follow` of a real player master)
-    // runs in the reaction engine in combat and would walk the lead toward its commander mid-pull. The hold's position entry
-    // stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
+    // Lift the run's hold: drop "stay" from every engine. restoreDefault puts a movement mode back when that leaves none: restoreMovement when it is not
+    // empty (the mode a sight pull's straggler hold replaced), else the bot's own default. A lift in a fight of a run that is still going passes false,
+    // because the default (`follow` of a real player master) runs in the reaction engine in combat and would walk the lead toward its commander mid-pull.
+    // The hold's position entry stays; only the rooting goes. A player's own stay was never marked, so this never reaches it. The pull's anchor hold
     // ("pull hold") is not the run's and is left to its own release.
-    void LiftRunHold(bool restoreDefault);
+    void LiftRunHold(bool restoreDefault, std::string const& restoreMovement = std::string());
+    // Put a movement mode back after a lifted run hold leaves none: the one the hold replaced (a follower follows its lead again), else the bot's own
+    // default. A mode the bot gained meanwhile is someone else's order and is left alone.
+    void RestoreRunHoldMovement(std::string const& replaced);
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot

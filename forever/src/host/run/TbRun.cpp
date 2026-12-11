@@ -963,6 +963,10 @@ void ReleaseMember(RunRec& rec, ObjectGuid guid)
     auto const it = rec.bound.find(guid);
     if (it == rec.bound.end())
         return;
+    // The sight-pull hold this run placed on the member goes with the binding, while the roster still names it: once the entry is gone, RunOf can no
+    // longer find the run, and the pull's own end would leave the bot parked where it was told to stand.
+    if (Player* bot = InWorld(guid))
+        h3::ReleaseLosStragglerHoldOfRun(bot, rec.runId, !rec.stopped && rec.run.state != DungeonRun::State::Done);
     RunRec::Binding const previous = it->second;
     rec.bound.erase(it);
     rec.orderSeen.erase(guid);
@@ -1114,7 +1118,11 @@ void SyncPlayerLedRoster(RunRec& rec, Group* group, uint32 nowMs)
         RetireStartRole(rec, guid, why);
         h3::CancelRunOrders(guid);         // what the run queued for it before the change dies with the roster entry (CancelRunWork cannot reach it after)
         if (bot)
+        {
+            // Before the roster entry goes: the sight-pull hold this run placed on it cannot be found through RunOf afterwards.
+            h3::ReleaseLosStragglerHoldOfRun(bot, rec.runId, !rec.stopped && rec.run.state != DungeonRun::State::Done);
             h3::EndRunPull(bot);
+        }
         rec.bound.erase(guid);
         rec.orderSeen.erase(guid);
         Note(rec, nowMs, "roster", -1, name + " " + why + ": the run no longer orders it");
