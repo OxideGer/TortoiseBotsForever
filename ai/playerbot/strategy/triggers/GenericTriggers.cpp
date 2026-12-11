@@ -1009,7 +1009,7 @@ bool DebuffTrigger::IsActive()
     {
         if (!ai->HasAura(spell, target, false, checkIsOwner))
         {
-            return !HasMaxDebuffs();
+            return !HasMaxDebuffs() || IgnoresDebuffCap();
         }
     }
 

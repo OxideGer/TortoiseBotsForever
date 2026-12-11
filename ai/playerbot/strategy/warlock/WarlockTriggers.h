@@ -1,5 +1,6 @@
 #pragma once
 #include "playerbot/strategy/triggers/GenericTriggers.h"
+#include "WarlockCurseOrder.h"
 #include "../../../runtime/policy/pet/WarlockPetPolicy.h"
 
 namespace ai
@@ -111,15 +112,38 @@ namespace ai
     INTERRUPT_TRIGGER(DeathCoilInterruptTrigger, "death coil");
     INTERRUPT_HEALER_TRIGGER(DeathCoilInterruptTHealerTrigger, "death coil");
     SNARE_TRIGGER(DeathCoilSnareTrigger, "death coil");
-    SNARE_TRIGGER_A(CurseOfExhaustionSnareTrigger, "curse of exhaustion");
+
+    class CurseOfExhaustionSnareTrigger : public SnareTargetTrigger
+    {
+    public:
+        CurseOfExhaustionSnareTrigger(PlayerbotAI* ai) : SnareTargetTrigger(ai, "curse of exhaustion") {}
+        bool IsActive() override;
+
+    protected:
+        // An ordered Exhaustion that replaces this caster's own curse keeps the
+        // debuff count flat, so the cap must not hold it back.
+        bool IgnoresDebuffCap() override { return CurseOrderReplacesOwnCurse(ai, spell, GetTarget()); }
+    };
+
+    // A curse row the player can order (`.bot choice curse` or its panel row).
+    // The order replaces this caster's own running curse in place, so the
+    // debuff cap must not hold it back; the automatic pick keeps the cap.
+    class WarlockCurseTrigger : public DebuffTrigger
+    {
+    public:
+        WarlockCurseTrigger(PlayerbotAI* ai, std::string const& spell) : DebuffTrigger(ai, spell) {}
+
+    protected:
+        bool IgnoresDebuffCap() override { return CurseOrderReplacesOwnCurse(ai, spell, GetTarget()); }
+    };
 
 
     // A `.bot choice` order casts through its own trigger row: fires only
     // while the given spell is the order and missing on the target.
-    class ChoiceCurseTrigger : public DebuffTrigger
+    class ChoiceCurseTrigger : public WarlockCurseTrigger
     {
     public:
-        ChoiceCurseTrigger(PlayerbotAI* ai, std::string const& spell) : DebuffTrigger(ai, spell) {}
+        ChoiceCurseTrigger(PlayerbotAI* ai, std::string const& spell) : WarlockCurseTrigger(ai, spell) {}
         bool IsActive() override;
         std::string getName() override;
     };
@@ -131,10 +155,10 @@ namespace ai
         Value<Unit*>* GetTargetValue() override;
     };
 
-    class CurseOfAgonyTrigger : public DebuffTrigger
+    class CurseOfAgonyTrigger : public WarlockCurseTrigger
     {
     public:
-        CurseOfAgonyTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of agony") {}
+        CurseOfAgonyTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of agony") {}
         bool IsActive() override;
     };
 
@@ -144,10 +168,10 @@ namespace ai
         CurseOfAgonyOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of agony") {}
     };
 
-    class CurseOfDoomTrigger : public DebuffTrigger
+    class CurseOfDoomTrigger : public WarlockCurseTrigger
     {
     public:
-        CurseOfDoomTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of doom") {}
+        CurseOfDoomTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of doom") {}
         bool IsActive() override;
     };
 
@@ -157,7 +181,12 @@ namespace ai
         CurseOfDoomOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of doom") {}
     };
 
-    DEBUFF_TRIGGER_A(CurseOfTheElementsTrigger, "curse of the elements");
+    class CurseOfTheElementsTrigger : public WarlockCurseTrigger
+    {
+    public:
+        CurseOfTheElementsTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of the elements") {}
+        bool IsActive() override;
+    };
 
     class CurseOfTheElementsOnAttackerTrigger : public DebuffOnAttackerTrigger
     {
@@ -167,10 +196,10 @@ namespace ai
         Value<Unit*>* GetTargetValue() override;
     };
 
-    class CurseOfRecklessnessTrigger : public DebuffTrigger
+    class CurseOfRecklessnessTrigger : public WarlockCurseTrigger
     {
     public:
-        CurseOfRecklessnessTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of recklessness") {}
+        CurseOfRecklessnessTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of recklessness") {}
         bool IsActive() override;
     };
 
@@ -180,10 +209,10 @@ namespace ai
         CurseOfRecklessnessOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of recklessness") {}
     };
 
-    class CurseOfWeaknessTrigger : public DebuffTrigger
+    class CurseOfWeaknessTrigger : public WarlockCurseTrigger
     {
     public:
-        CurseOfWeaknessTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of weakness") {}
+        CurseOfWeaknessTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of weakness") {}
         bool IsActive() override;
     };
 
@@ -193,10 +222,10 @@ namespace ai
         CurseOfWeaknessOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of weakness") {}
     };
 
-    class CurseOfTonguesTrigger : public DebuffTrigger
+    class CurseOfTonguesTrigger : public WarlockCurseTrigger
     {
     public:
-        CurseOfTonguesTrigger(PlayerbotAI* ai) : DebuffTrigger(ai, "curse of tongues") {}
+        CurseOfTonguesTrigger(PlayerbotAI* ai) : WarlockCurseTrigger(ai, "curse of tongues") {}
         bool IsActive() override;
     };
 

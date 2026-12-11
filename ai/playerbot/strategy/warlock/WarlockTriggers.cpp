@@ -170,7 +170,7 @@ std::string ChoiceCurseTrigger::getName() { return "choice curse " + spell; }
 bool CurseOfAgonyTrigger::IsActive()
 {
     if (!ChoiceCurseRowActive(ai, "curse of agony",
-            ai->HasStrategy("curse agony", BotState::BOT_STATE_COMBAT)))
+            CurseManualRowActive(ai, "curse of agony")))
         return false;
     if (AI_VALUE2(uint8, "health", "current target") <= 20)
         return false;
@@ -305,7 +305,7 @@ bool DrainSoulTrigger::IsActive()
 bool CurseOfDoomTrigger::IsActive()
 {
     if (!ChoiceCurseRowActive(ai, "curse of doom",
-            ai->HasStrategy("curse doom", BotState::BOT_STATE_COMBAT)))
+            CurseManualRowActive(ai, "curse of doom")))
         return false;
     return DebuffTrigger::IsActive();
 }
@@ -313,7 +313,7 @@ bool CurseOfDoomTrigger::IsActive()
 bool CurseOfRecklessnessTrigger::IsActive()
 {
     if (!ChoiceCurseRowActive(ai, "curse of recklessness",
-            ai->HasStrategy("curse recklessness", BotState::BOT_STATE_COMBAT)))
+            CurseManualRowActive(ai, "curse of recklessness")))
         return false;
     return DebuffTrigger::IsActive();
 }
@@ -321,7 +321,7 @@ bool CurseOfRecklessnessTrigger::IsActive()
 bool CurseOfWeaknessTrigger::IsActive()
 {
     if (!ChoiceCurseRowActive(ai, "curse of weakness",
-            ai->HasStrategy("curse weakness", BotState::BOT_STATE_COMBAT)))
+            CurseManualRowActive(ai, "curse of weakness")))
         return false;
     return DebuffTrigger::IsActive();
 }
@@ -329,7 +329,7 @@ bool CurseOfWeaknessTrigger::IsActive()
 bool CurseOfTonguesTrigger::IsActive()
 {
     if (!ChoiceCurseRowActive(ai, "curse of tongues",
-            ai->HasStrategy("curse tongues", BotState::BOT_STATE_COMBAT)))
+            CurseManualRowActive(ai, "curse of tongues")))
         return false;
     return DebuffTrigger::IsActive();
 }
@@ -339,7 +339,7 @@ bool CurseOfExhaustionSnareTrigger::IsActive()
     // The manual "curse exhaustion" row fires as today; the saved order
     // casts through the same chassis and must not let the row fire for any
     // other reason (the snare target exists in most fights).
-    if (!ai->HasStrategy("curse exhaustion", BotState::BOT_STATE_COMBAT) &&
+    if (!CurseManualRowActive(ai, "curse of exhaustion") &&
         OrderedCurseFor(ai) != "curse of exhaustion")
         return false;
     return SnareTargetTrigger::IsActive();
@@ -377,30 +377,12 @@ bool NoCurseTrigger::IsActive()
 
 namespace
 {
-// True while any curse sits on the target, anyone-sees (checkIsOwner=false):
-// one curse per target in this core, so a groupmate's curse covers the slot.
-// The caster's OWN curse: the core keeps one curse per warlock per target,
-// so a second warlock may add a different curse beside the first one.
-bool HasMyCurse(PlayerbotAI* ai, Unit* target)
-{
-    static const char* const curses[] = {
-        "curse of agony", "curse of doom", "curse of recklessness",
-        "curse of the elements", "curse of weakness", "curse of tongues", "curse of exhaustion"
-    };
-    if (!target)
-        return false;
-    for (const char* curse : curses)
-        if (ai->HasAura(curse, target, false, true))
-            return true;
-    return false;
-}
-
 // The spread's "this attacker already wears my curse" test. It reads the same
-// slot as HasMyCurse, plus the Destruction Bane of Havoc: on Forever the Bane
+// slot as HasMyCurseOn, plus the Destruction Bane of Havoc: on Forever the Bane
 // is a curse there, so the Agony spread must not replace it.
 bool SpreadCurseOnAttacker(PlayerbotAI* ai, Unit* attacker)
 {
-    if (HasMyCurse(ai, attacker))
+    if (HasMyCurseOn(ai, attacker))
         return true;
     // Own aura only: another warlock's Bane does not occupy this bot's slot.
     return ai->HasAura(HAVOC_AURA_ID, attacker, true);
@@ -416,7 +398,7 @@ bool CurseOfRecklessnessRaidTrigger::IsActive()
     // Raid utility: worth the curse slot at any target health.
     if (!WarlockDotTargetAllowed(ai, GetTarget(), false, true))
         return false;
-    return DebuffTrigger::IsActive() && !HasMyCurse(ai, GetTarget());
+    return DebuffTrigger::IsActive() && !HasMyCurseOn(ai, GetTarget());
 }
 
 bool NoCurseOnAttackerTrigger::IsActive()

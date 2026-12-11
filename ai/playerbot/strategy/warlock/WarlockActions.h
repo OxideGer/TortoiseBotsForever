@@ -219,9 +219,13 @@ namespace ai
                 "curse of the elements", "curse of weakness",
                 "curse of tongues", "curse of exhaustion"
             };
+            // A player's order for this curse replaces the bot's own running
+            // curse on the target; an automatic pick leaves the running one
+            // alone.
+            bool const playerOrdered = CurseCastPlayerOrdered(ai, GetSpellName());
             for (const char* curse : curses)
             {
-                if (!MayReplaceOwnCurse() && GetSpellName() != curse &&
+                if (!playerOrdered && GetSpellName() != curse &&
                     ai->HasAura(curse, target, false, true))
                     return false;
             }
@@ -242,12 +246,6 @@ namespace ai
         }
     private:
         std::string OwnSlotKey() const { return "curse slot " + std::to_string(GuidKeyCompat(bot->GetGUID())); }
-
-    protected:
-        // A player's explicit order replaces the bot's own curse on the target
-        // instead of waiting for the old aura to expire; an automatic pick
-        // leaves the running curse alone.
-        virtual bool MayReplaceOwnCurse() const { return false; }
     };
 
     class CastCurseOfExhaustionAction : public CastCurseSlotAction
@@ -300,9 +298,6 @@ namespace ai
     {
     public:
         CastCurseOfTheElementsAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of the elements") {}
-
-    protected:
-        bool MayReplaceOwnCurse() const override { return CurseElementsOrdered(ai); }
     };
 
     class CastCurseOfTheElementsOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction

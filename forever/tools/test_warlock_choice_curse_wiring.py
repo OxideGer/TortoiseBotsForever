@@ -13,6 +13,10 @@ alias as well. `CurseElementsOrdered` is the one answer the trigger and the cast
 choice selects the same spread target on both sides, and an accepted order replaces the bot's own
 running curse instead of waiting for it to expire.
 
+The order works in both directions (Elements to Weakness and back) because the slot guard asks whether
+this exact cast is the player's order, and the debuff cap lets that ordered cast through only when it
+replaces the caster's own curse in place (the count stays flat).
+
     python3 forever/tools/test_warlock_choice_curse_wiring.py
 """
 import os
@@ -21,8 +25,12 @@ import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 TRIGGERS = 'ai/playerbot/strategy/warlock/WarlockTriggers.cpp'
+TRIGGER_HEADER = 'ai/playerbot/strategy/warlock/WarlockTriggers.h'
 ACTIONS = 'ai/playerbot/strategy/warlock/WarlockActions.h'
 ORDER = 'ai/playerbot/strategy/warlock/WarlockCurseOrder.h'
+POLICY = 'runtime/policy/class/WarlockCurseSlotPolicy.h'
+GENERIC_HEADER = 'ai/playerbot/strategy/triggers/GenericTriggers.h'
+GENERIC_SOURCE = 'ai/playerbot/strategy/triggers/GenericTriggers.cpp'
 
 
 def read(rel):
@@ -52,10 +60,12 @@ class WarlockChoiceCurse(unittest.TestCase):
         self.assertIn('if (want.empty())', fn)
 
     def test_the_manual_alias_is_the_same_player_order(self):
-        helper = read(ORDER)
+        policy = read(POLICY)
+        elements = function(policy, 'WarlockCurseManualStrategies', '\n}')
         for name in ('"curse elements"', '"curse shadow"'):
-            self.assertIn('HasStrategy(%s, BotState::BOT_STATE_COMBAT)' % name, helper,
-                          'the manual-order check drops %s' % name)
+            self.assertIn(name, elements, 'the manual-order table drops %s' % name)
+        helper = function(read(ORDER), 'inline bool CurseElementsManual(PlayerbotAI* ai)')
+        self.assertIn('CurseManualRowActive(ai, "curse of the elements")', helper)
 
     def test_both_manual_rows_answer_to_the_alias(self):
         trig = read(TRIGGERS)
@@ -84,20 +94,54 @@ class WarlockChoiceCurse(unittest.TestCase):
         helper = function(read(ORDER), 'inline bool CurseElementsOrdered(PlayerbotAI* ai)')
         self.assertIn('OrderedCurseFor(ai) == "curse of the elements"', helper)
 
-    def test_an_accepted_order_replaces_its_own_curse(self):
+    def test_an_ordered_cast_replaces_the_running_curse_either_way(self):
+        # The slot guard asks whether THIS cast is the player's order, so an
+        # order can replace a curse it did not place (Elements to Weakness and
+        # back); a class-level one-way exception cannot answer that.
         slot = klass(read(ACTIONS), 'class CastCurseSlotAction')
         guard = slot[slot.index('bool isUseful() override'):slot.index('bool Execute(Event& event) override')]
-        # Every curse row still stands down while the bot's own other curse is
-        # up, unless the row may replace it.
+        self.assertIn('bool const playerOrdered = CurseCastPlayerOrdered(ai, GetSpellName());', guard)
         self.assertIn('ai->HasAura(curse, target, false, true)', guard)
-        self.assertIn('!MayReplaceOwnCurse()', guard)
-        self.assertLess(guard.index('!MayReplaceOwnCurse()'), guard.index('HasAura(curse'),
+        self.assertIn('!playerOrdered && GetSpellName() != curse', guard)
+        self.assertLess(guard.index('playerOrdered ='), guard.index('HasAura(curse'),
                         'the replacement decision must gate the aura check')
-        # The automatic pick keeps the guard.
-        self.assertIn('virtual bool MayReplaceOwnCurse() const { return false; }', slot)
-        # A player's Elements order (saved shadow included) replaces the curse.
+        self.assertNotIn('MayReplaceOwnCurse', read(ACTIONS))
+        # Elements is one ordered curse among several; it gets no separate rule.
         ordered = klass(read(ACTIONS), 'class CastCurseOfTheElementsAction')
-        self.assertIn('bool MayReplaceOwnCurse() const override { return CurseElementsOrdered(ai); }', ordered)
+        self.assertNotIn('CurseElementsOrdered', ordered)
+        # The shared predicate is the saved order OR the cast's own manual row.
+        predicate = function(read(ORDER), 'inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)')
+        self.assertIn('WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell))',
+                      predicate)
+
+    def test_an_ordered_curse_goes_through_the_debuff_cap(self):
+        # The trigger cap keeps new debuffs off a full target. An ordered curse
+        # replaces this caster's own curse in place, so the count stays flat and
+        # the cast must go through; the automatic pick keeps the cap.
+        base = function(read(GENERIC_HEADER), 'class DebuffTrigger', '\n    };')
+        self.assertIn('virtual bool IgnoresDebuffCap() { return false; }', base)
+        self.assertIn('!HasMaxDebuffs() || IgnoresDebuffCap()', read(GENERIC_SOURCE))
+
+        policy = read(POLICY)
+        replaces = function(policy, 'WarlockCurseReplacesAtCap')
+        self.assertIn('return playerOrdered && ownCurseOnTarget;', replaces)
+
+        helper = function(read(ORDER), 'inline bool CurseOrderReplacesOwnCurse')
+        self.assertIn('WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell), HasMyCurseOn(ai, target))',
+                      helper)
+
+        header = read(TRIGGER_HEADER)
+        hook = 'bool IgnoresDebuffCap() override { return CurseOrderReplacesOwnCurse(ai, spell, GetTarget()); }'
+        self.assertIn('class WarlockCurseTrigger : public DebuffTrigger', header)
+        self.assertIn(hook, klass(header, 'class WarlockCurseTrigger'))
+        for name in ('ChoiceCurseTrigger', 'CurseOfAgonyTrigger', 'CurseOfDoomTrigger',
+                     'CurseOfTheElementsTrigger', 'CurseOfRecklessnessTrigger',
+                     'CurseOfWeaknessTrigger', 'CurseOfTonguesTrigger'):
+            self.assertIn('class %s : public WarlockCurseTrigger' % name, header,
+                          '%s would stay capped when the player ordered it' % name)
+        # Exhaustion is a curse in a snare chassis, so it carries the hook itself.
+        snare = klass(header, 'class CurseOfExhaustionSnareTrigger')
+        self.assertIn(hook, snare)
 
 
 if __name__ == '__main__':

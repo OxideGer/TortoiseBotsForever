@@ -1,6 +1,7 @@
 #pragma once
 #include "playerbot/playerbot.h"
 #include "../generic/ClassChoicePolicy.h"
+#include "../../../../runtime/policy/class/WarlockCurseSlotPolicy.h"
 
 namespace ai
 {
@@ -19,14 +20,24 @@ inline std::string OrderedCurseFor(PlayerbotAI* ai)
     return ai->HasSpell(want) ? want : std::string();
 }
 
+// Does a curse panel row select this curse for the player? Rows come from the
+// panel or `.tb strategy`; the merged Elements curse has the `curse shadow`
+// alias row too.
+inline bool CurseManualRowActive(PlayerbotAI* ai, std::string const& spell)
+{
+    for (std::string const& row : TortoiseBots::WarlockCurseManualStrategies(spell))
+        if (ai->HasStrategy(row, BotState::BOT_STATE_COMBAT))
+            return true;
+    return false;
+}
+
 // The player's manual Curse of the Elements order. `curse shadow` is the alias
 // for the curse Forever merged into Elements (Curse of Shadow): it registers the
 // same trigger and action names, so every gate that lifts the automatic curse
 // rules for `curse elements` has to lift them for the alias too.
 inline bool CurseElementsManual(PlayerbotAI* ai)
 {
-    return ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT) ||
-        ai->HasStrategy("curse shadow", BotState::BOT_STATE_COMBAT);
+    return CurseManualRowActive(ai, "curse of the elements");
 }
 
 // The player asked for the merged curse, by a manual row, its alias or a saved
@@ -35,5 +46,38 @@ inline bool CurseElementsManual(PlayerbotAI* ai)
 inline bool CurseElementsOrdered(PlayerbotAI* ai)
 {
     return CurseElementsManual(ai) || OrderedCurseFor(ai) == "curse of the elements";
+}
+
+// The caster's own curse on the target: the core keeps one curse per warlock
+// per target, so a second warlock may hold a different one beside it.
+inline bool HasMyCurseOn(PlayerbotAI* ai, Unit* target)
+{
+    if (!target)
+        return false;
+    static const char* const curses[] = {
+        "curse of agony", "curse of doom", "curse of recklessness",
+        "curse of the elements", "curse of weakness", "curse of tongues",
+        "curse of exhaustion"
+    };
+    for (const char* curse : curses)
+        if (ai->HasAura(curse, target, false, true))
+            return true;
+    return false;
+}
+
+// Is this exact cast the player's order? A saved `.bot choice curse` word or
+// the curse's own panel row counts; the automatic pick does not.
+inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)
+{
+    return TortoiseBots::WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell));
+}
+
+// The order replaces this caster's own curse in place, so the debuff cap must
+// not hold the cast back while the spell is trained and the target is alive.
+inline bool CurseOrderReplacesOwnCurse(PlayerbotAI* ai, std::string const& spell, Unit* target)
+{
+    if (!target || !target->IsAlive() || !ai->HasSpell(spell))
+        return false;
+    return TortoiseBots::WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell), HasMyCurseOn(ai, target));
 }
 }
