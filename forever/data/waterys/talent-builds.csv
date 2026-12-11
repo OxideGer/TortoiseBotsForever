@@ -399,11 +399,11 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,warlock,affliction,1,1003,5,Improved Corruption,aotc 60: 100%
 70959 trait tree,warlock,affliction,2,1005,5,Suppression,aotc 60: 96.8%
 70959 trait tree,warlock,affliction,3,1284,2,Improved Bane of Agony,aotc 60: 93.2%
-70959 trait tree,warlock,affliction,4,105917,3,Pandemic,aotc 60: 98.9%
+70959 trait tree,warlock,affliction,4,105917,3,Pandemic,aotc 60: 98.9% (replaces TB 340 Resilient Shadows: -5%/rank Affliction dispel chance; no Forever dispel node)
 70959 trait tree,warlock,affliction,5,1002,2,Nightfall,aotc 60: 88.2%
 70959 trait tree,warlock,affliction,6,110876,5,Malevolence,aotc 60: 97%
 70959 trait tree,warlock,affliction,7,1041,1,Siphon Life,aotc 60: 99.9%
-70959 trait tree,warlock,affliction,8,1004,3,Soul Siphon,aotc 60: 96.5%
+70959 trait tree,warlock,affliction,8,1004,3,Soul Siphon,aotc 60: 96.5% (replaces TB 348 Soul Siphon: +2% drain damage per Affliction effect)
 70959 trait tree,warlock,affliction,9,1042,5,Shadow Mastery,aotc 60: 98.7%
 70959 trait tree,warlock,affliction,10,105909,1,Wrack,aotc 60: 93.7%
 70959 trait tree,warlock,affliction,11,1007,2,Improved Life Tap,aotc 60: 81.2%
@@ -414,7 +414,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,warlock,affliction,16,1281,1,Demonic Sacrifice,aotc 60: 69.8%
 70959 trait tree,warlock,affliction,17,944,5,Improved Shadow Bolt,aotc 60: 52.6%
 70959 trait tree,warlock,demonology,1,1262,5,Unholy Power,aotc 60: 91.6%
-70959 trait tree,warlock,demonology,2,105899,2,Demonic Energies,aotc 60: 99.1%
+70959 trait tree,warlock,demonology,2,105899,2,Demonic Energies,aotc 60: 99.1% (replaces TB 364 Improved Stones: +25%/rank stone effect; no Forever stone node)
 70959 trait tree,warlock,demonology,3,1242,3,Fel Vitality,aotc 60: 97.2%
 70959 trait tree,warlock,demonology,4,1227,2,Master Summoner,aotc 60: 88.4%
 70959 trait tree,warlock,demonology,5,1281,1,Demonic Sacrifice,aotc 60: 100%
@@ -437,7 +437,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,warlock,destruction,4,963,1,Shadowburn,aotc 60: 98.9%
 70959 trait tree,warlock,destruction,5,967,5,Ruin,aotc 60: 99.2%
 70959 trait tree,warlock,destruction,6,105880,1,Conflagrate,aotc 60: 97.8%
-70959 trait tree,warlock,destruction,7,965,3,Agonizing Flames,aotc 60: 97.6%
+70959 trait tree,warlock,destruction,7,965,3,Agonizing Flames,aotc 60: 97.6% (replaces TB 323 Demonic Swiftness: faster Imp Firebolt and Succubus Lash of Pain; no Destruction pet node)
 70959 trait tree,warlock,destruction,8,105877,3,Fire and Brimstone,aotc 60: 88.6%
 70959 trait tree,warlock,destruction,9,105876,1,Bane of Havoc,aotc 60: 89.9%
 70959 trait tree,warlock,destruction,10,105875,5,Shadow and Flame,aotc 60: 96.6%
