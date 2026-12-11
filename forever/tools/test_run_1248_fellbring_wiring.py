@@ -5,12 +5,12 @@ member more than `kFellThroughDzYd` below the lead bot whose own way back was re
 is no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
 at once when either end moved `kFellWayMoveYd`, or the map or copy changed) and stores WHICH KIND of answer it was
 (`DungeonRun::NavWay`): the core's PathGenerator decides only whether a route reaches the lead bot (`reaches`), and
-everything it does not reach is put to the host's own Detour probe (`navprobe::ProbeRoute`, TbRunNavProbe.cpp), which
-names every way its answer can fall short (no mesh, a missing tile, a lead bot off the mesh, a failed call, a node or
-buffer limit). `fx::ClassifyMemberWay` maps the two to a NavWay and reads no NOPATH/INCOMPLETE bit and no reason text.
-Exactly two kinds are a proof, `CompleteNoPath` (the search ran to the end of its open list) and `MemberOffMesh` (its
-tile loaded, no polygon within the walkable box), and `DungeonRun::FellTeleportAuthorized` is the one pure decision
-that says so.
+everything it does not reach is put to the host's own Detour probe (`navprobe::ProbeRoute`, TbRunNavProbe.cpp), which asks
+only whether the member stands on the mesh at all (no route is searched for: a no-route answer over a mesh with unloaded
+tiles proved nothing, #1248 rounds 5-10). `fx::ClassifyMemberWay` maps the two to a NavWay and reads no NOPATH/INCOMPLETE
+bit and no reason text. Exactly ONE kind is a proof, `MemberOffMesh` (every tile of the member's picking box loaded, no
+polygon within it, the lead bot on a polygon, both polygon sets complete), and `DungeonRun::FellTeleportAuthorized` is the
+one pure decision that says so. `CompleteNoPath` is never produced and never authorizes.
 
 A stalled walk whose way back has no proof yet is kept as a bounded pending route check (`Run::summonFallPendingMs`,
 `kFellWayGraceMs`), so the next read can prove the fall or find the ramp instead of the recovery being dropped.
@@ -23,7 +23,7 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
 probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestFloodClassifyTable` (a piece reaching an unloaded tile), `TestWayCacheTable` (a transport drops the cached read), `TestCombineNavPairsTable` (every pair result x dropped endpoint polygon x pair count), `TestFellThroughTruncatedWayBackIsNoFall`,
+(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestFellThroughTruncatedWayBackIsNoFall`,
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
 walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
@@ -90,42 +90,33 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("!p.calculated", way)
         self.assertIn("DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath)", way)
         self.assertIn("DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z)", way)
-        # A proof comes only from the probe's two positive answers; the core's NOPATH/INCOMPLETE are never read for it.
-        self.assertIn("case NavProbe::Exhausted:\n            return DungeonRun::NavWay::CompleteNoPath;", way)
+        # A proof comes only from the probe's one positive answer; the core's NOPATH/INCOMPLETE are never read for it.
         self.assertIn("case NavProbe::MemberOffMesh:\n            return DungeonRun::NavWay::MemberOffMesh;", way)
-        self.assertEqual(way.count("DungeonRun::NavWay::CompleteNoPath"), 1)
         self.assertEqual(way.count("DungeonRun::NavWay::MemberOffMesh"), 1)
+        self.assertNotIn("CompleteNoPath", way)
         self.assertNotIn("p.noPath ?", way)
         self.assertNotIn("routeExhausted", pure)
         self.assertNotIn("farFromPoly", pure)
 
-    def test_the_probe_names_every_limit_it_can_hit(self):
+    def test_the_probe_asks_only_whether_the_member_is_on_the_mesh(self):
         probe = text("forever/src/host/run/TbRunNavProbe.cpp")
         self.assertIn("MMAP::ScopedThreadNavMeshQuery threadQuery;", probe)
         self.assertIn("MMAP::NavMeshReadLock lock;", probe)
-        self.assertIn("query.init(mesh, kProbeMaxNodes)", probe)
-        self.assertIn("filter.setIncludeFlags(kAllFlags);", probe)
-        # The flood: every link followed, a border edge into a tile that is not loaded and an unlinked off-mesh end are
-        # named, and a piece over the cap is a limit.
-        self.assertIn("poly->neis[j] & DT_EXT_LINK", probe)
-        self.assertIn("mesh.getTileAt(tile->header->x + dx, tile->header->y + dy, 0)", probe)
-        self.assertIn("obs.unloadedEdge = true;", probe)
-        self.assertIn("obs.capHit = true;", probe)
-        self.assertIn("facts::ClassifyFlood(per)", probe)
-        self.assertNotIn("findPath", probe)
-        # The probe never decides "no route" itself: the pure combiner does, and it refuses it whenever an endpoint polygon
-        # was dropped (buffer overflow, the candidate cap, an unreadable polygon) or a pair never ran.
-        self.assertNotIn("NavProbe::Exhausted", probe)
-        self.assertIn("return facts::CombineNavPairs(memberPolys.complete, leadPolys.complete,", probe)
-        self.assertIn("out.complete = false;", probe)
+        # No route search and no flood: nothing here can say "no route".
+        for banned in ("findPath", "Flood", "unordered_set", "NavPair", "CombineNavPairs", "Exhausted", "RouteExists"):
+            self.assertNotIn(banned, probe)
+        # Every tile of the member's picking box is loaded before "no polygon here" can be believed.
+        self.assertIn("member[0] + cx * memberBoxHalf", probe)
+        self.assertIn("return facts::NavProbe::TileMissing;", probe)
+        # Both polygon sets must be complete (query overflow, the candidate cap, an unreadable polygon drop a polygon).
         self.assertIn("DT_BUFFER_TOO_SMALL) || polyCount >= kProbeQueryPolys", probe)
-        self.assertIn("polygons past the cap are never searched from", probe)
+        self.assertIn("out.complete = false;", probe)
         self.assertIn("memberPolys.complete ? facts::NavProbe::MemberOffMesh : facts::NavProbe::Failed", probe)
+        self.assertIn("if (!leadPolys.complete)\n        return facts::NavProbe::Failed;", probe)
+        self.assertEqual(probe.count("return facts::NavProbe::MemberOffMesh") + probe.count("facts::NavProbe::MemberOffMesh :"), 1)
         pure = text("forever/src/host/run/TbRunFactsPure.h")
-        combine = block(pure, "inline NavProbe CombineNavPairs(", "// A member's own way back from one query")
-        self.assertEqual(combine.count("return NavProbe::Exhausted;"), 1)
-        self.assertIn("!memberComplete || !leadComplete", combine)
-        self.assertIn("pairs.size() != memberCandidates * leadCandidates", combine)
+        for banned in ("NavPair", "FloodObs", "ClassifyFlood", "CombineNavPairs"):
+            self.assertNotIn(banned, pure)
 
     def test_the_fall_needs_height_and_a_fresh_proven_read(self):
         policy = text("runtime/DungeonRunPolicy.h")
@@ -134,7 +125,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         pure = block(policy, "inline bool FellTeleportAuthorized(", "inline bool FellProven(")
         self.assertIn("!(s.dz < -kFellThroughDzYd)", pure)
         self.assertIn("s.wayAgeMs > kFellWayFreshMs", pure)
-        self.assertIn("case NavWay::CompleteNoPath:\n        case NavWay::MemberOffMesh:\n            return true;", pure)
+        self.assertIn("case NavWay::MemberOffMesh:\n            return true;", pure)
         self.assertEqual(pure.count("return true;"), 1)
         # A complete path is a walk, however long: no length ratio decides a fall.
         self.assertNotIn("pathLenYd > 2.5f", fall)

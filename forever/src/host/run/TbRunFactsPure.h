@@ -1126,56 +1126,19 @@ inline void NoteLeadWay(Facts& f, PathObs const& p, float leadX, float leadY, fl
     f.leadPathGood = DungeonRun::LeadPathGood(p.noPath, p.incomplete, endFromLead);
 }
 
-// What the host's own Detour question answered (TbRunNavProbe.cpp ProbeRoute): is there a route between the polygons under
-// the member and the lead bot? The core's PathGenerator cannot answer that: its INCOMPLETE and NOPATH results do not say
-// whether the search ran dry or stopped at a limit (node pool, polygon buffer, point budget), and the text it keeps for
-// an incomplete corridor is the same for both. This probe asks the mesh itself with every flag allowed and names each way
-// the answer can fall short.
+// What the host's own Detour question answered (TbRunNavProbe.cpp ProbeRoute): does the member stand on the walkable mesh?
+// The only fall it can prove is a member standing off it. It never asks whether a route exists: a no-route answer over a mesh
+// with unloaded tiles proved nothing (#1248 rounds 5-10), so none is asked and none can authorize anything.
 enum class NavProbe : std::uint8_t
 {
     NotRun,         // no probe was made (no mesh or query for the map)
-    TileMissing,    // a navmesh tile at the member or the lead bot is not loaded
-    MemberOffMesh,  // the member's tile is loaded and no polygon lies within the walkable box around it
-    LeadOffMesh,    // the lead bot's tile is loaded and it stands on no polygon
-    Failed,         // a Detour call failed or took invalid input
-    Limit,          // findPath ran out of nodes or of output buffer, or its tail is a partial result of another kind
-    RouteExists,    // findPath reached the lead bot's polygon: a route exists
-    Exhausted       // findPath's open list ran dry without reaching it, with no limit hit: no route connects the polygons
+    TileMissing,    // the navmesh tile at the member or the lead bot is not loaded
+    MemberOffMesh,  // the member's tile is loaded and no polygon lies within the walkable box around it, the lead bot stands
+                    // on a polygon, and both polygon sets are complete: THE proof
+    MemberOnMesh,   // the member stands on a polygon: nothing is proven either way
+    LeadOffMesh,    // the lead bot stands on no polygon
+    Failed          // a Detour call failed or took invalid input, or a polygon set is incomplete
 };
-
-// One search of the probe: from one candidate polygon under the member to one under the lead bot.
-enum class NavPair : std::uint8_t
-{
-    Reached,   // the search reached the lead polygon: a route
-    Exhausted, // its open list ran dry without reaching it and without a limit
-    Limit,     // it ran out of nodes or output buffer, or ended in a way not understood
-    Failed     // the Detour call failed or took invalid input
-};
-
-// What one flood of the polygon graph (TbRunNavProbe.cpp) saw. The flood walks every link from a member polygon until it
-// has visited the whole connected piece of the mesh or hit something it cannot see past.
-struct FloodObs
-{
-    bool reached = false;       // the target lead polygon was visited: a route
-    bool failed = false;        // a polygon reference or tile could not be read
-    bool capHit = false;        // the piece is larger than the flood's polygon cap: not fully visited
-    bool unloadedEdge = false;  // a visited polygon has a tile-border edge whose neighbour tile is not loaded, or an
-                                // off-mesh connection with an end that is not linked: the piece continues where the mesh
-                                // has no data, so a "no route" over it only says the LOADED mesh has none
-};
-
-// The flood's answer for one target: a route is a route; no route is Exhausted only when the whole connected piece was
-// visited with every border edge covered by a loaded tile.
-inline NavPair ClassifyFlood(FloodObs const& o)
-{
-    if (o.reached)
-        return NavPair::Reached;
-    if (o.failed)
-        return NavPair::Failed;
-    if (o.capHit || o.unloadedEdge)
-        return NavPair::Limit;
-    return NavPair::Exhausted;
-}
 
 // The way-back read's cache (the glue's ReadMemberWayBack): reuse it, take a new sample, or hold no read at all because
 // the member or the lead bot is aboard a transport (an elevator, a boat, a platform stands on no mesh and moves). Aboard
@@ -1203,48 +1166,13 @@ inline WayCache DecideWayCache(WayCacheFacts const& f)
     return WayCache::Reuse;
 }
 
-// What a set of pair searches proves (the probe's last step, kept pure so the table test covers it). A route found by any
-// pair is a route. No route is a ruled-out route ONLY when the searches really ran from every member candidate to every
-// lead candidate, each one ran dry without a limit, and each endpoint set holds every polygon of its box: a polygon that
-// was dropped (the query's buffer overflowed, the candidate cap cut it, a closest-point read failed) may be the only one
-// connected, so the answer is then a limit, never Exhausted.
-inline NavProbe CombineNavPairs(bool memberComplete, bool leadComplete, std::size_t memberCandidates,
-    std::size_t leadCandidates, std::vector<NavPair> const& pairs)
-{
-    bool limit = false;
-    bool failed = false;
-    for (NavPair const pair : pairs)
-    {
-        switch (pair)
-        {
-            case NavPair::Reached:
-                return NavProbe::RouteExists;
-            case NavPair::Failed:
-                failed = true;
-                break;
-            case NavPair::Limit:
-                limit = true;
-                break;
-            case NavPair::Exhausted:
-                break;
-        }
-    }
-    if (failed)
-        return NavProbe::Failed;
-    if (limit || !memberComplete || !leadComplete || memberCandidates == 0 || leadCandidates == 0 ||
-        pairs.size() != memberCandidates * leadCandidates)
-        return NavProbe::Limit;
-    return NavProbe::Exhausted;
-}
-
 // A member's own way back from one query (the glue's ReadMemberWayBack), as a NavWay. The core's path (`p`) decides only
 // whether a route reaches (x,y,z); everything it cannot reach is decided by the host's own probe (`probe`), never by the
 // core's NOPATH/INCOMPLETE bits or its text. In order: a query that could not be made, a failed calculation and a fallback
 // (a straight line or a shortcut) are named and conclude nothing; a complete route that ends at (x,y,z) is Reaches (a
-// walk, however long, with its length); a core path that does not reach it is a fall ONLY if the probe proves it: the
-// probe's exhausted search (CompleteNoPath) or its off-mesh member (MemberOffMesh). A probe that found a route anyway
-// (the core cut its corridor) is Reaches too; any other probe answer is its own non-evidence kind. No bit of `p` other
-// than reaches/fallback is read: a bare NOPATH, an INCOMPLETE of any reason or a far-from-mesh end can never prove a fall.
+// walk, however long, with its length); a core path that does not reach it is a fall ONLY if the probe proves the member
+// stands off the mesh (MemberOffMesh). A member on the mesh with no route is MemberOnMesh: Truncated, no proof. Every other
+// probe answer is its own non-evidence kind. No bit of `p` other than reaches/fallback is read.
 inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, float x, float y, float z, float& pathLenYd)
 {
     pathLenYd = 0.0f;
@@ -1262,20 +1190,16 @@ inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, fl
     }
     switch (probe)
     {
-        case NavProbe::Exhausted:
-            return DungeonRun::NavWay::CompleteNoPath;
         case NavProbe::MemberOffMesh:
             return DungeonRun::NavWay::MemberOffMesh;
-        case NavProbe::RouteExists:
-            return DungeonRun::NavWay::Reaches;
+        case NavProbe::MemberOnMesh:
+            return DungeonRun::NavWay::Truncated;
         case NavProbe::TileMissing:
             return DungeonRun::NavWay::TileMissing;
         case NavProbe::LeadOffMesh:
             return DungeonRun::NavWay::LeadOffMesh;
         case NavProbe::Failed:
             return DungeonRun::NavWay::ProbeFailed;
-        case NavProbe::Limit:
-            return DungeonRun::NavWay::Truncated;
         case NavProbe::NotRun:
             break;
     }

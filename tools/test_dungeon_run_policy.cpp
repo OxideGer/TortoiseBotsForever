@@ -15597,7 +15597,7 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
 }
 
 // Issue #1248 r8: the way-back read is a table of every core answer kind times every answer of the host's own navmesh probe,
-// and only the probe's two positive proofs (an exhausted search, a member off the mesh) are a fall. The core's PathGenerator
+// and only the probe's one proof (a member off the mesh) is a fall. The core's PathGenerator
 // decides only whether a route REACHES the lead bot: no bit of it (a bare NOPATH, an INCOMPLETE of any reason, a far-from-mesh
 // end) and no text it keeps is ever read as "no route". A core that does not reach is put to the probe, which names each way
 // its answer can fall short: no mesh, a missing tile, a lead bot off the mesh, a failed call, a limit hit (nodes, buffer).
@@ -15663,9 +15663,8 @@ static void TestMemberWayReadProofTable()
     };
     std::vector<ProbeCase> const probes = {
         {NavProbe::NotRun, NavWay::ProbeUnavailable},     {NavProbe::TileMissing, NavWay::TileMissing},
-        {NavProbe::MemberOffMesh, NavWay::MemberOffMesh}, {NavProbe::LeadOffMesh, NavWay::LeadOffMesh},
-        {NavProbe::Failed, NavWay::ProbeFailed},          {NavProbe::Limit, NavWay::Truncated},
-        {NavProbe::RouteExists, NavWay::Reaches},         {NavProbe::Exhausted, NavWay::CompleteNoPath},
+        {NavProbe::MemberOffMesh, NavWay::MemberOffMesh}, {NavProbe::MemberOnMesh, NavWay::Truncated},
+        {NavProbe::LeadOffMesh, NavWay::LeadOffMesh},     {NavProbe::Failed, NavWay::ProbeFailed},
     };
     int checked = 0;
     for (CoreCase const& core : cores)
@@ -15686,7 +15685,7 @@ static void TestMemberWayReadProofTable()
         }
     }
     CHECK(checked == int(cores.size() * probes.size()));
-    // Exactly two answers authorize anything: the table's evidence kinds, and no failure or truncation among them.
+    // Exactly one answer authorizes anything: a member off the mesh. No failure, truncation or no-route kind among them.
     for (CoreCase const& core : cores)
     {
         for (ProbeCase const& probe : probes)
@@ -15697,59 +15696,13 @@ static void TestMemberWayReadProofTable()
             s.onLeadCopy = true;
             s.dz = -65.0f;
             s.way = got;
-            bool const proof = got == NavWay::CompleteNoPath || got == NavWay::MemberOffMesh;
+            bool const proof = got == NavWay::MemberOffMesh;
             CHECK(FellTeleportAuthorized(s) == proof);
-            // ... and a proof only ever comes from the probe's own two answers on a core that does not reach.
+            // ... and a proof only ever comes from the probe's one answer on a core that does not reach.
             if (proof)
-                CHECK(!core.independent && (probe.probe == NavProbe::Exhausted || probe.probe == NavProbe::MemberOffMesh));
+                CHECK(!core.independent && probe.probe == NavProbe::MemberOffMesh);
         }
     }
-}
-
-// Issue #1248 r10: what one flood of the polygon graph proves. A route is a route; "no route" is Exhausted only when the whole
-// connected piece was visited with every border edge covered by a loaded tile. A piece that runs into a tile that is not
-// loaded (a ramp or switchback through a missing tile, an off-mesh connection with an unlinked end), is over the flood's cap,
-// or could not be read is a limit or a failure, never a ruled-out route.
-static void TestFloodClassifyTable()
-{
-    namespace facts = TortoiseBots::run::facts;
-    using facts::NavPair;
-    int cases = 0;
-    for (bool reached : {false, true})
-    {
-        for (bool failed : {false, true})
-        {
-            for (bool capHit : {false, true})
-            {
-                for (bool unloadedEdge : {false, true})
-                {
-                    facts::FloodObs o;
-                    o.reached = reached;
-                    o.failed = failed;
-                    o.capHit = capHit;
-                    o.unloadedEdge = unloadedEdge;
-                    NavPair want = NavPair::Exhausted;
-                    if (reached)
-                        want = NavPair::Reached;
-                    else if (failed)
-                        want = NavPair::Failed;
-                    else if (capHit || unloadedEdge)
-                        want = NavPair::Limit;
-                    CHECK(facts::ClassifyFlood(o) == want);
-                    ++cases;
-                }
-            }
-        }
-    }
-    CHECK(cases == 16);
-    // The named regressions: loaded endpoints joined through an unloaded intermediate tile exhaust the loaded graph; that
-    // is a limit, and through the combiner never a proof of a fall.
-    facts::FloodObs unloaded;
-    unloaded.unloadedEdge = true;
-    CHECK(facts::ClassifyFlood(unloaded) == NavPair::Limit);
-    CHECK(facts::CombineNavPairs(true, true, 1, 1, {facts::ClassifyFlood(unloaded)}) == facts::NavProbe::Limit);
-    facts::FloodObs sealed; // a piece with no border edge into an unloaded tile and no route
-    CHECK(facts::CombineNavPairs(true, true, 1, 1, {facts::ClassifyFlood(sealed)}) == facts::NavProbe::Exhausted);
 }
 
 // Issue #1248 r10: the way-back read's cache. A member or lead bot aboard a transport (an elevator, a boat, a platform) holds
@@ -15796,89 +15749,6 @@ static void TestWayCacheTable()
     CHECK(facts::DecideWayCache(boarded) == WayCache::Reuse);
 }
 
-// Issue #1248 r9: what a set of pair searches proves. A route found by any pair is a route; "no route" is a proof only when
-// the searches ran from EVERY member candidate to EVERY lead candidate, every one ran dry without a limit, and both endpoint
-// sets hold every polygon of their box. A polygon dropped from either set (the query's buffer overflowed, the candidate cap
-// cut it, a closest-point read failed) may be the only connected one, so the answer is then a limit, never Exhausted.
-static void TestCombineNavPairsTable()
-{
-    namespace facts = TortoiseBots::run::facts;
-    using facts::NavPair;
-    using facts::NavProbe;
-    NavPair const all[] = {NavPair::Reached, NavPair::Exhausted, NavPair::Limit, NavPair::Failed};
-    int cases = 0;
-    for (bool memberComplete : {true, false})
-    {
-        for (bool leadComplete : {true, false})
-        {
-            for (std::size_t members : {0, 1, 2, 4})
-            {
-                for (std::size_t leads : {0, 1, 2, 4})
-                {
-                    // Every result vector of every length around the expected pair count: too few (a pair never ran),
-                    // exact, and one too many.
-                    std::size_t const expected = members * leads;
-                    for (std::size_t n : {expected == 0 ? std::size_t(0) : expected - 1, expected, expected + 1})
-                    {
-                        if (n > 4)
-                            continue;
-                        std::size_t combos = 1;
-                        for (std::size_t i = 0; i < n; ++i)
-                            combos *= 4;
-                        for (std::size_t c = 0; c < combos; ++c)
-                        {
-                            std::vector<NavPair> pairs;
-                            std::size_t code = c;
-                            for (std::size_t i = 0; i < n; ++i, code /= 4)
-                                pairs.push_back(all[code % 4]);
-                            bool anyReached = false, anyFailed = false, anyLimit = false;
-                            for (NavPair pair : pairs)
-                            {
-                                anyReached = anyReached || pair == NavPair::Reached;
-                                anyFailed = anyFailed || pair == NavPair::Failed;
-                                anyLimit = anyLimit || pair == NavPair::Limit;
-                            }
-                            // The independent statement of the rule.
-                            NavProbe want = NavProbe::Exhausted;
-                            if (anyReached)
-                                want = NavProbe::RouteExists;
-                            else if (anyFailed)
-                                want = NavProbe::Failed;
-                            else if (anyLimit || !memberComplete || !leadComplete || members == 0 || leads == 0 ||
-                                     pairs.size() != members * leads)
-                                want = NavProbe::Limit;
-                            NavProbe const got = facts::CombineNavPairs(memberComplete, leadComplete, members, leads, pairs);
-                            if (got != want)
-                            {
-                                std::cerr << "CombineNavPairs case failed: member complete " << memberComplete << " lead complete "
-                                    << leadComplete << " members " << members << " leads " << leads << " pairs " << pairs.size()
-                                    << " code " << c << " (got " << int(got) << ", want " << int(want) << ")\n";
-                                std::exit(1);
-                            }
-                            // The only way to Exhausted: nothing dropped, every pair ran and ran dry.
-                            if (got == NavProbe::Exhausted)
-                                CHECK(memberComplete && leadComplete && members * leads == pairs.size() && !pairs.empty() &&
-                                      !anyReached && !anyFailed && !anyLimit);
-                            ++cases;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    CHECK(cases > 1000);
-    // The named regressions: the only connected polygon was dropped, so every retained pair exhausts.
-    std::vector<NavPair> const ran = {NavPair::Exhausted, NavPair::Exhausted, NavPair::Exhausted, NavPair::Exhausted};
-    CHECK(facts::CombineNavPairs(true, true, 2, 2, ran) == NavProbe::Exhausted);
-    CHECK(facts::CombineNavPairs(true, false, 2, 2, ran) == NavProbe::Limit);  // a lead polygon dropped (cap or overflow)
-    CHECK(facts::CombineNavPairs(false, true, 2, 2, ran) == NavProbe::Limit);  // a member polygon dropped
-    CHECK(facts::CombineNavPairs(false, false, 2, 2, ran) == NavProbe::Limit);
-    CHECK(facts::CombineNavPairs(true, true, 2, 3, ran) == NavProbe::Limit);   // a pair never searched
-    // A retained pair that does reach still proves a route, whatever was dropped.
-    std::vector<NavPair> const found = {NavPair::Exhausted, NavPair::Reached};
-    CHECK(facts::CombineNavPairs(false, false, 1, 2, found) == NavProbe::RouteExists);
-}
-
 // Issue #1248 r8: the single teleport authorization over every kind of way-back read times everything else it reads: the
 // lead bot's copy, the height, the read's age. Only a fresh proof (an exhausted search, a member off the mesh) on the lead
 // bot's own map and copy with the member still deep below authorizes; every other kind, every recovery and every unknown
@@ -15904,7 +15774,7 @@ static void TestFellProvenTable()
                     s.dz = dz;
                     s.way = kind;
                     s.wayAgeMs = age;
-                    bool const want = (kind == NavWay::CompleteNoPath || kind == NavWay::MemberOffMesh) && onLeadCopy &&
+                    bool const want = kind == NavWay::MemberOffMesh && onLeadCopy &&
                         dz < -20.0f && age <= kFellWayFreshMs;
                     if (FellTeleportAuthorized(s) != want)
                     {
@@ -15926,7 +15796,7 @@ static void TestFellProvenTable()
     CHECK(cases == 12 * 2 * 6 * 3);
     // Another map (offPlanMap) is another copy for this rule, whatever the rest says.
     MemberFact m = Mem("Rogue", 66.0f, -65.0f);
-    m.pathLeadKind = NavWay::CompleteNoPath;
+    m.pathLeadKind = NavWay::MemberOffMesh;
     CHECK(FellProven(m));
     m.offPlanMap = true;
     CHECK(!FellProven(m));
@@ -15954,8 +15824,8 @@ static void TestFellProvenTable()
 static void TestFellThroughTruncatedWayBackIsNoFall()
 {
     namespace facts = TortoiseBots::run::facts;
-    // The member stands 65 yd below the lead bot; the core's way back is a corridor it cut short and the host's own search
-    // hit its node limit: no evidence, exactly like an unavailable query.
+    // The member stands 65 yd below the lead bot; the core's way back is a corridor it cut short and the host's own probe
+    // finds it on the mesh: no evidence, exactly like an unavailable query.
     facts::PathObs truncated;
     truncated.valid = true;
     truncated.calculated = true;
@@ -15963,7 +15833,7 @@ static void TestFellThroughTruncatedWayBackIsNoFall()
     truncated.lengthYd = 30.0f;
     truncated.endX = 5000.0f;
     float len = 1.0f;
-    NavWay const kind = facts::ClassifyMemberWay(truncated, facts::NavProbe::Limit, 0.0f, 0.0f, 0.0f, len);
+    NavWay const kind = facts::ClassifyMemberWay(truncated, facts::NavProbe::MemberOnMesh, 0.0f, 0.0f, 0.0f, len);
     CHECK(kind == NavWay::Truncated && len == 0.0f);
     DungeonPlan plan;
     plan.steps = {PullStep(100.0f, {1})};
@@ -16032,7 +15902,7 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         rogue.y = 66.0f;
         rogue.pathToLead = pathBack;
         rogue.pathLenYd = pathYd;
-        rogue.pathLeadKind = pathBack ? NavWay::Reaches : pathRead ? NavWay::CompleteNoPath : NavWay::Unread;
+        rogue.pathLeadKind = pathBack ? NavWay::Reaches : pathRead ? NavWay::MemberOffMesh : NavWay::Unread;
         rogue.pathLeadAgeMs = pathAge;
         f.members = {Mem("Tanky", 0.0f), rogue};
         f.maxMemberYd = 66.0f;
@@ -16094,7 +15964,7 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     Facts walkingFacts = Party(0);
     walkingFacts.reviveRouteReturn = true;
     MemberFact fellRogue = Mem("Rogue", 66.0f, -65.0f);
-    fellRogue.pathLeadKind = NavWay::CompleteNoPath;
+    fellRogue.pathLeadKind = NavWay::MemberOffMesh;
     walkingFacts.members = {Mem("Tanky", 0.0f), fellRogue};
     walkingFacts.maxMemberYd = 66.0f;
     walking.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
@@ -16126,7 +15996,7 @@ static void TestFellThroughHandoffRevalidatedBeforeTheBring()
         rogue = Mem("Rogue", 66.0f, -65.0f);
         rogue.x = 0.0f;
         rogue.y = 66.0f;
-        rogue.pathLeadKind = NavWay::CompleteNoPath;
+        rogue.pathLeadKind = NavWay::MemberOffMesh;
         f.members = {Mem("Tanky", 0.0f), rogue};
         f.maxMemberYd = 66.0f;
         r = Start(&plan);
@@ -16240,7 +16110,7 @@ static void TestFellThroughUnreadWayBackIsBounded()
     MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
     rogue.x = 0.0f;
     rogue.y = 66.0f;
-    rogue.pathLeadKind = NavWay::CompleteNoPath; // a fresh, proven no-route read: the fall the handoff needs
+    rogue.pathLeadKind = NavWay::MemberOffMesh; // a fresh, proven no-route read: the fall the handoff needs
     f.members = {Mem("Tanky", 0.0f), rogue};
     f.maxMemberYd = 66.0f;
     r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
@@ -16281,7 +16151,7 @@ static void TestFellThroughAnotherCopyKeepsTheBring()
     MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
     rogue.x = 0.0f;
     rogue.y = 66.0f;
-    rogue.pathLeadKind = NavWay::CompleteNoPath;
+    rogue.pathLeadKind = NavWay::MemberOffMesh;
     f.members = {Mem("Tanky", 0.0f), rogue};
     f.maxMemberYd = 66.0f;
     std::string order;
@@ -16319,7 +16189,7 @@ static void TestFellThroughOnlyAProofIsBrought()
                             NavWay::Truncated,       NavWay::Reaches,   NavWay::CompleteNoPath, NavWay::MemberOffMesh};
     for (NavWay kind : kinds)
     {
-        bool const proof = kind == NavWay::CompleteNoPath || kind == NavWay::MemberOffMesh;
+        bool const proof = kind == NavWay::MemberOffMesh;
         Run r = Start(&plan);
         Facts f = Party(0);
         f.reviveRouteReturn = true;
@@ -16399,7 +16269,7 @@ static void TestFellThroughUnknownReadAtExpiryStaysPending()
         CHECK(r.summonWalks.count("Rogue") == 1);
         CHECK(r.farBringDue.empty() && r.farBringFell.empty());
         // The next refresh proves the fall: the kept walk is handed over, tagged, and its clock goes.
-        f.members[1].pathLeadKind = NavWay::CompleteNoPath;
+        f.members[1].pathLeadKind = NavWay::MemberOffMesh;
         UpdateSummonWalks(r, f, kTickMs);
         CHECK(r.summonWalks.empty());
         CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
@@ -67839,8 +67709,6 @@ int main()
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestMemberWayReadProofTable();
     TestFellProvenTable();
-    TestCombineNavPairsTable();
-    TestFloodClassifyTable();
     TestWayCacheTable();
     TestFellThroughTruncatedWayBackIsNoFall();
     TestFellThroughMemberIsBroughtOutsideARegroup();
