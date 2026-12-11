@@ -99,9 +99,11 @@ class PlainFallbackKey(unittest.TestCase):
 
     def test_the_policy_pauses_unless_the_key_or_the_row_says_otherwise(self):
         policy = repo("runtime/DungeonRunPolicy.h")
-        gate = block(policy, "if (plainAfterLoop && elapsedMs >= waitMs)", "if (elapsedMs >= waitMs)")
+        gate = block(policy, "if (plainAfterLoop && waitState != StandPullWaitState::Waiting)",
+                     "if (waitState == StandPullWaitState::PauseNow && elapsedMs < waitMs)")
         self.assertIn("StandPullNoWalk(s)", gate)
         self.assertIn("!f.standPullPlainFallback", gate)
+        self.assertIn("waitState == StandPullWaitState::PauseNow", gate)
         self.assertEqual(gate.count("Pause(r,"), 2)
 
 
