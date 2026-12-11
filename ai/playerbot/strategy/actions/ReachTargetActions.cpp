@@ -377,7 +377,8 @@ bool ai::FightTetherHoldsTarget(PlayerbotAI* ai, Player* bot, Unit* target, floa
         // the held unit: with no hold on it, nothing casts it.
         uint64 const targetKey = TortoiseBots::guid::Key(target->GetGUID());
         if (walked != table.end() && walked->second.holdOn && walked->second.targetKey == targetKey &&
-            FightTetherTargetHeld(walked->second, targetKey, WorldTimer::getMSTime(), ShootableFromHere(ai, bot, target, m, reachYd)))
+            FightTetherTargetHeld(walked->second, targetKey, WorldTimer::getMSTime(),
+                                  [&] { return ShootableFromHere(ai, bot, target, m, reachYd); }))
             return true;
     }
     if (m.role == FightTetherRole::Melee)

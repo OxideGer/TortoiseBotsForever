@@ -341,8 +341,10 @@ namespace ai
 
     // Whether the member is still held off the unit `key`: not for another unit, not once the hold ran its kFightTetherTargetHoldMs
     // (cleared here), and not when it can shoot (or hit) the unit where it stands: then it is no reason to move, and the unit it
-    // shares with the tank is its pick again.
-    inline bool FightTetherTargetHeld(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now, bool shootableHere)
+    // shares with the tank is its pick again. `shootableHere` is asked only once the hold is live for the unit: a hold that is over
+    // costs no sight ray.
+    template <class ShootableHere>
+    inline bool FightTetherTargetHeld(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now, ShootableHere const& shootableHere)
     {
         if (!s.holdOn || s.targetKey != key)
             return false;
@@ -351,7 +353,13 @@ namespace ai
             s.holdOn = false;
             return false;
         }
-        return !shootableHere;
+        return !shootableHere();
+    }
+
+    // The same for a value computed up front.
+    inline bool FightTetherTargetHeld(FightTetherWalkState& s, std::uint64_t key, std::uint32_t now, bool shootableHere)
+    {
+        return FightTetherTargetHeld(s, key, now, [shootableHere] { return shootableHere; });
     }
 
     // The facts of the run read (TbRun.cpp FightTetherOfMember), each read by the glue where its lookup lives.
