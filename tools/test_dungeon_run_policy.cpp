@@ -3982,6 +3982,83 @@ static void TestUnitsOutOfReachInLiquidHoldNoFightAtTheCeiling()
     CHECK(r.state == State::Running && !r.fighting && r.unattackableFight);
     CHECK(r.note.find("in combat with units out of the party's reach in the water only (entry 4827") != std::string::npos);
     CHECK(r.note.find("lasted more than") == std::string::npos);
+    // The plan goes on with the same fish still in combat: NextStep starts the fight clock over, and the let-go
+    // confirmed for those units must hold on the new step too, or the same fish holds a second 180 s ceiling.
+    Run carried = Start(&plan);
+    carried.fighting = true;
+    carried.fightMs = kFightCapMs + 5000;
+    for (std::uint32_t i = 0; i < graceTicks; ++i)
+        Tick(carried, f);
+    CHECK(carried.unattackableFight && !carried.fighting);
+    NextStep(carried, "step done");
+    CHECK(carried.fightMs == 0 && carried.step == 1);
+    for (std::uint32_t i = 0; i < 3; ++i)
+        Tick(carried, f);
+    CHECK(carried.state == State::Running && !carried.fighting && carried.unattackableFight && carried.step == 1);
+    CHECK(carried.note.find("lasted more than") == std::string::npos);
+    // The let-go covers the units it was confirmed for, and only while they stand the same: a unit within the party's
+    // reach, a new low since the watch's last read, a party death on this read or in the watch's window, or a changed
+    // set makes it the ceiling's fight again.
+    Run carry = Start(&plan);
+    carry.step = 1; // the plan went on: the fight clock started over
+    carry.fightHpMs = kFightProgressWindowMs + 1000;
+    carry.liquidLetGoSet = {fish.guid};
+    CHECK(UnitsOutOfReachInLiquidOnly(carry, f) && FightFromBelowAtCeiling(carry, f));
+    Facts reach = DeepFightFacts(-34.0f);
+    reach.engagedUnits = {fish};
+    Run reachRun = carry;
+    CHECK(!FightFromBelowAtCeiling(reachRun, reach));
+    CHECK(!UnattackableGraceTick(reachRun, reach, kTickMs) && reachRun.liquidLetGoSet.empty());
+    UnitFact lower = fish;
+    lower.health = 90; // 900 permille: a new low under the mark's 950
+    Facts lowerRead = f;
+    lowerRead.engagedUnits = {lower};
+    Run lossRun = carry;
+    Run::HpLow mark950;
+    mark950.entry = 4827;
+    mark950.low = 950;
+    mark950.at = lossRun.fightHpMs - 30000;
+    lossRun.fightHp[fish.guid] = mark950;
+    CHECK(!UnitsOutOfReachInLiquidOnly(lossRun, lowerRead) && !FightFromBelowAtCeiling(lossRun, lowerRead));
+    CHECK(!UnattackableGraceTick(lossRun, lowerRead, kTickMs) && lossRun.liquidLetGoSet.empty());
+    Facts deadRead = f;
+    deadRead.dead = 1;
+    Run deathRun = carry;
+    CHECK(!UnitsOutOfReachInLiquidOnly(deathRun, deadRead) && !FightFromBelowAtCeiling(deathRun, deadRead));
+    Run deathWindow = carry;
+    deathWindow.fightHpDeath = true;
+    deathWindow.fightHpDeathAt = deathWindow.fightHpMs - 30000;
+    CHECK(!FightFromBelowAtCeiling(deathWindow, f));
+    Facts joined = f;
+    joined.engagedUnits = {fish, DeepUnit(8, 4811, -36.0f)};
+    Run setRun = carry;
+    CHECK(!FightFromBelowAtCeiling(setRun, joined));
+    CHECK(!UnattackableGraceTick(setRun, joined, kTickMs) && setRun.liquidLetGoSet.empty());
+    // Progress on the tick the grace ends keeps the fight: the watch's marks are one tick old when the grace grants the
+    // quiet view, and FightProgressTick reads this snapshot only after it.
+    Run late = Start(&plan);
+    late.fighting = true;
+    late.fightMs = kFightCapMs + 5000;
+    for (std::uint32_t i = 1; i < graceTicks; ++i)
+        Tick(late, f);
+    UnitFact hurt = fish;
+    hurt.health = 90;
+    Facts hurtRead = f;
+    hurtRead.engagedUnits = {hurt};
+    Tick(late, hurtRead);
+    CHECK(late.state == State::Running && late.fighting && !late.unattackableFight);
+    CHECK(late.note.find("in combat with units out of the party's reach") == std::string::npos);
+    // A party member lost on that tick is progress too.
+    Run deathTick = Start(&plan);
+    deathTick.fighting = true;
+    deathTick.fightMs = kFightCapMs + 5000;
+    for (std::uint32_t i = 1; i < graceTicks; ++i)
+        Tick(deathTick, f);
+    Facts oneDown = f;
+    oneDown.dead = 1;
+    Tick(deathTick, oneDown);
+    CHECK(!deathTick.unattackableFight);
+    CHECK(deathTick.note.find("a party member died") != std::string::npos);
     // Below the ceiling the same fight is still that pull's fight.
     Run below = Start(&plan);
     below.fighting = true;

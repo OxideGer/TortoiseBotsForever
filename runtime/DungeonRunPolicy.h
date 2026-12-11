@@ -4629,6 +4629,12 @@ struct Run
     // how long that same set has stood so without a break.
     std::vector<std::uint64_t> unattackableSet;
     std::uint32_t unattackableMs = 0;
+    // The engaged units (guids, sorted) a fight out of the party's reach in the water was let go for past the ceiling
+    // (FightFromBelowAtCeiling): the same units, still out of reach and still losing no hp, are let go on the next
+    // ticks and past the step change that starts the fight clock over, so the same fish cannot hold another 180 s
+    // ceiling (LiquidLetGoCarried). Cleared when the set changes, a unit comes within reach or loses hp, or a member
+    // is lost (UnattackableGraceTick).
+    std::vector<std::uint64_t> liquidLetGoSet;
     // CombatDropTick: per bot, the engaged units (guids, sorted) of its current only-unattackable, only-far-held or
     // unengaged stretch, which kind it is, and how long that same set has stood so as that kind; the run time of its
     // last combat drop; and this tick's drops, which the glue carries out (CombatStop on the bot and its pet) after
@@ -33159,29 +33165,56 @@ inline bool UnattackableLetGoStep(const Run& r)
 
 // The fight is kept on only by units out of the party's reach in the water (UnitOutOfReachInLiquid), each with its hp read
 // and none that set a new low in the watch's window (Run::fightHp, FightProgressTick): the party cannot win it from where
-// it stands. The watch being read is part of it: an unread unit is no proof of a loss taken.
+// it stands. The watch being read is part of it: an unread unit is no proof of a loss taken. The read in hand is held
+// against the marks too: the grace decides before FightProgressTick sees this tick's snapshot, so a unit that lost hp
+// since the watch's last read, or a party member lost, is progress the release must keep (a new low under the mark).
 inline bool UnitsOutOfReachInLiquidOnly(const Run& r, const Facts& f)
 {
     if (!f.engagedRead || f.engagedUnits.empty())
+        return false;
+    if (r.fightHpDeath && r.fightHpMs - r.fightHpDeathAt < kFightProgressWindowMs)
+        return false;
+    if (r.fightHpMs && f.dead > r.fightHpDead)
         return false;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (!u.maxHealth || !UnitOutOfReachInLiquid(f, u))
             return false;
         auto const mark = r.fightHp.find(u.guid);
-        if (mark != r.fightHp.end() && mark->second.fell && r.fightHpMs - mark->second.at <= kFightProgressWindowMs)
+        if (mark == r.fightHp.end())
+            continue;
+        if (mark->second.fell && r.fightHpMs - mark->second.at <= kFightProgressWindowMs)
+            return false;
+        std::uint32_t const pm =
+            static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 1000u / u.maxHealth);
+        if ((u.attackable || u.partyHits) && pm + kFightProgressPermille <= mark->second.low)
             return false;
     }
     return true;
 }
 
-// That fight past the plain fight ceiling (kFightCapMs, FightCeilingMs): no fight of the ceiling's, let go by the grace as the
-// deep-under-water units are. Before the ceiling a unit under the surface is still that pull's fight, and a step that keeps
-// its fight (a boss step, an event) or a boss or event unit engaged (UnattackableFightLetGo's guard) keeps it too.
+// The read's units are the ones a water let-go was confirmed for (Run::liquidLetGoSet) and still stand the same: the
+// step changing starts the fight clock over (AdvanceStep), so without this the same fish holds another full ceiling on
+// the new step.
+inline bool LiquidLetGoCarried(const Run& r, const Facts& f)
+{
+    if (r.liquidLetGoSet.empty())
+        return false;
+    std::vector<std::uint64_t> set;
+    for (const UnitFact& u : f.engagedUnits)
+        set.push_back(u.guid);
+    std::sort(set.begin(), set.end());
+    return set == r.liquidLetGoSet;
+}
+
+// That fight past the plain fight ceiling (kFightCapMs, FightCeilingMs), or the same units still standing it down after
+// a water let-go was confirmed for them (LiquidLetGoCarried): no fight of the ceiling's, let go by the grace as the
+// deep-under-water units are. Before the ceiling a unit under the surface is still that pull's fight, and a step that
+// keeps its fight (a boss step, an event) or a boss or event unit engaged (UnattackableFightLetGo's guard) keeps it too.
 inline bool FightFromBelowAtCeiling(const Run& r, const Facts& f)
 {
-    return UnattackableLetGoStep(r) && FightCeilingMs(r) > kFightCapMs && !EngagedPlanBossOrHold(r, f) &&
-        UnitsOutOfReachInLiquidOnly(r, f);
+    return UnattackableLetGoStep(r) && !EngagedPlanBossOrHold(r, f) && UnitsOutOfReachInLiquidOnly(r, f) &&
+        (FightCeilingMs(r) > kFightCapMs || LiquidLetGoCarried(r, f));
 }
 
 inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
@@ -33227,20 +33260,29 @@ inline bool UnattackableGraceTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         r.unattackableSet.clear();
         r.unattackableMs = 0;
+        r.liquidLetGoSet.clear();
         return false;
     }
+    // The water let-go holds for the units it was confirmed for only, and only while they stand out of reach with no
+    // progress (UnitsOutOfReachInLiquidOnly): a unit that comes within reach or loses hp makes it the ceiling's fight.
+    if (!UnitsOutOfReachInLiquidOnly(r, f))
+        r.liquidLetGoSet.clear();
     std::vector<std::uint64_t> set;
     for (const UnitFact& u : f.engagedUnits)
         set.push_back(u.guid);
     std::sort(set.begin(), set.end());
     if (set != r.unattackableSet)
     {
+        r.liquidLetGoSet.clear(); // a changed set is a changed fight
         r.unattackableSet = std::move(set);
         r.unattackableMs = dt;
     }
     else
         r.unattackableMs += dt;
-    return r.unattackableMs >= kUnattackableGraceMs;
+    bool const letGo = r.unattackableMs >= kUnattackableGraceMs;
+    if (letGo && FightFromBelowAtCeiling(r, f))
+        r.liquidLetGoSet = r.unattackableSet;
+    return letGo;
 }
 
 // A party member the whole-party drop can stop: in the fight and with its own engaged list read whole on this tick.
