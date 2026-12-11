@@ -98,7 +98,7 @@ class Wiring(unittest.TestCase):
 
     def test_takeover_releases_a_departed_member(self):
         # #1029 f3: the takeover branch releases a member that left the group before it keeps the listing.
-        start = self.hooks.index("if (!listing.player.IsEmpty())")
+        start = self.hooks.index("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)")
         end = self.hooks.index('EndListing(listing, "the player left the group"', start)
         branch = self.hooks[start:end]
         departed = branch.index("DepartedMembers(listing.members")
@@ -110,13 +110,47 @@ class Wiring(unittest.TestCase):
     def test_taken_over_listing_watches_the_players_group(self):
         # The player who took over may remove the original bot leader: that bot names neither a group nor the party, so
         # the takeover branch resolves the group from the player and only ends the listing when HE is out of it.
-        start = self.hooks.index("if (!listing.player.IsEmpty())")
+        start = self.hooks.index("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)")
         end = self.hooks.index('EndListing(listing, "the player left the group"', start)
         branch = self.hooks[start:end]
         self.assertIn("Group* group = player ? player->GetGroup() : nullptr;", branch)
         self.assertNotIn("FindPlayer(listing.leader)", branch)
         self.assertIn("group->GetGUID() == listing.group", branch)
         self.assertIn("group->IsMember(listing.player)", branch)
+
+    def test_takeover_moves_the_party_off_the_leaders_key(self):
+        # A removed leader is a free bot again and may lead a new crew. The takeover hands its key back: the party is
+        # tracked by its group, so a second listing under that bot registers and answers applies while the first party
+        # stays together, and each party is pruned in its own pass.
+        moved = self.hooks.index("Listing taken = std::move(itr->second);")
+        erased = self.hooks.index("S().listings.erase(itr);", moved)
+        keyed = self.hooks.index("S().takenOver[taken.group.GetCounter()] = std::move(taken);", erased)
+        self.assertLess(erased, keyed)
+        self.assertLess(moved, erased)
+        prune = self.hooks.index("void Prune()")
+        self.assertIn("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)", self.hooks[prune:])
+        self.assertIn("auto itr = S().listings.find(leaderGuid.GetCounter());", self.hooks)
+
+    def test_a_new_crew_registers_before_it_is_published(self):
+        # The board must not show a crew the module cannot track: the leader's key is taken first, and a taken key rolls
+        # the fresh party back instead of leaving an untracked listing that answers no apply and escapes the bound.
+        start = self.hooks.index("bool TryForm(Player* searcher)")
+        body = self.hooks[start:self.hooks.index("void Update(std::uint32_t diff)", start)]
+        registered = body.index("s.listings.emplace(leaderGuid.GetCounter(), listing)")
+        published = body.index("GroupFinderListings::PostBotListing(leader, 0, activities, name,")
+        self.assertLess(registered, published)
+        refusal = body[registered:published]
+        self.assertIn("if (!entry.second)", refusal)
+        self.assertIn("Rollback(picked);", refusal)
+
+    def test_a_taken_over_party_ends_without_touching_the_board(self):
+        # Its board entry went when the player joined: ending it later must not remove a new listing posted under the
+        # same bot, and the log names the player who held the party.
+        start = self.hooks.index("void EndListing(Listing& listing, char const* why, bool releaseBots)")
+        body = self.hooks[start:self.hooks.index("std::uint32_t CountForTeam", start)]
+        self.assertIn("ObjectGuid const owner = listing.player.IsEmpty() ? listing.leader : listing.player;", body)
+        self.assertIn("if (ownerPlayer && listing.player.IsEmpty())", body)
+        self.assertIn("GroupFinderListings::RemoveBotListing(ownerPlayer);", body)
 
     def test_taken_over_bots_are_released_from_the_player(self):
         # After a takeover every listed bot is mastered to the player, so the release must accept him as the owner:

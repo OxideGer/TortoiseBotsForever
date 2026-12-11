@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace TortoiseBots
@@ -61,7 +62,8 @@ struct State
     std::uint32_t elapsedMs = 0;
     bool logged = false;
     bool loggedOn = false;
-    std::map<std::uint64_t, Listing> listings;
+    std::map<std::uint64_t, Listing> listings;   // live bot-led listings, keyed by the leader bot's GUID
+    std::map<std::uint64_t, Listing> takenOver;  // parties a player took over, keyed by the group's GUID (no board entry)
 };
 
 State& S()
@@ -183,10 +185,12 @@ void ReleaseBots(Listing& listing)
 
 void EndListing(Listing& listing, char const* why, bool releaseBots)
 {
-    Player* leader = ObjectAccessor::FindPlayer(listing.leader);
-    std::string const name = leader ? leader->GetName() : listing.leader.ToString();
-    if (leader)
-        GroupFinderListings::RemoveBotListing(leader);
+    // A taken-over listing's board entry went when the player joined; only a bot-led one still has one to remove.
+    ObjectGuid const owner = listing.player.IsEmpty() ? listing.leader : listing.player;
+    Player* ownerPlayer = ObjectAccessor::FindPlayer(owner);
+    std::string const name = ownerPlayer ? ownerPlayer->GetName() : owner.ToString();
+    if (ownerPlayer && listing.player.IsEmpty())
+        GroupFinderListings::RemoveBotListing(ownerPlayer);
     if (releaseBots)
         ReleaseBots(listing);
     listing.live = false;
@@ -213,35 +217,13 @@ bool HasListingFor(Player* player)
 }
 
 // Removes listings whose leader, group or members are gone, or which entered an instance without the hook seeing the
-// player; a group a player took over is watched until he leaves it.
+// player; a party a player took over is watched by its group until he leaves it.
 void Prune()
 {
     State& s = S();
     for (auto itr = s.listings.begin(); itr != s.listings.end();)
     {
         Listing& listing = itr->second;
-        if (!listing.player.IsEmpty())
-        {
-            // The player took the group over. Keep the bots with him while he is in it; when he leaves, hands them back.
-            // His group, not the bot leader's: the player may have removed that bot, which no longer names the group.
-            Player* player = ObjectAccessor::FindPlayer(listing.player);
-            Group* group = player ? player->GetGroup() : nullptr;
-            if (player && player->IsInWorld() && group && group->GetGUID() == listing.group &&
-                group->IsMember(listing.player))
-            {
-                for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
-                {
-                    ReleaseMember(listing, gone); // not in the listing's group: its forced role is put back, nothing else
-                    listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
-                    LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
-                }
-                ++itr;
-                continue;
-            }
-            EndListing(listing, "the player left the group", true);
-            itr = s.listings.erase(itr);
-            continue;
-        }
         Player* leader = ObjectAccessor::FindPlayer(listing.leader);
         Group* group = leader ? leader->GetGroup() : nullptr;
         bool const valid = leader && leader->IsInWorld() && group && group->GetGUID() == listing.group &&
@@ -293,6 +275,28 @@ void Prune()
             continue;
         }
         ++itr;
+    }
+    for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)
+    {
+        Listing& listing = itr->second;
+        // Keep the bots with the player while he is in the listing's group; when he leaves, hands them back.
+        // His group, not the bot leader's: the player may have removed that bot, which no longer names the group.
+        Player* player = ObjectAccessor::FindPlayer(listing.player);
+        Group* group = player ? player->GetGroup() : nullptr;
+        if (player && player->IsInWorld() && group && group->GetGUID() == listing.group &&
+            group->IsMember(listing.player))
+        {
+            for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
+            {
+                ReleaseMember(listing, gone); // not in the listing's group: its forced role is put back, nothing else
+                listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
+                LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
+            }
+            ++itr;
+            continue;
+        }
+        EndListing(listing, "the player left the group", true);
+        itr = s.takenOver.erase(itr);
     }
 }
 
@@ -423,7 +427,6 @@ bool TryForm(Player* searcher)
     if (activities.empty())
         activities.push_back(ListedActivityId(*activity));
     std::string const name = activities.size() == 1 ? activity->name : "Dungeon group (bots)";
-    GroupFinderListings::PostBotListing(leader, 0, activities, name, "Bots looking for a group", 2);
 
     Listing listing;
     listing.leader = leaderGuid;
@@ -434,7 +437,16 @@ bool TryForm(Player* searcher)
     listing.size = activity->size;
     listing.team = team;
     listing.members = picked;
-    s.listings.emplace(leaderGuid.GetCounter(), listing);
+    // The leader's key must be free before the board shows the crew: a listing the module cannot track would take applies
+    // it cannot answer, and a second crew under the same leader would stay invisible to pruning and the faction bound.
+    auto const entry = s.listings.emplace(leaderGuid.GetCounter(), listing);
+    if (!entry.second)
+    {
+        Rollback(picked);
+        LogLine("no bot-led listing: the leader's key is still taken");
+        return false;
+    }
+    GroupFinderListings::PostBotListing(leader, 0, activities, name, "Bots looking for a group", 2);
 
     std::string roster = "listed " + name + " for " +
         (team == 1 ? "alliance" : "horde") + ": " + leader->GetName() + " (tank)";
@@ -456,8 +468,11 @@ void Update(std::uint32_t diff)
     if (!s.enabled)
     {
         for (auto& [key, listing] : s.listings)
-            EndListing(listing, "the Group Finder fill was switched off", listing.player.IsEmpty());
+            EndListing(listing, "the Group Finder fill was switched off", true);
+        for (auto& [key, listing] : s.takenOver)
+            EndListing(listing, "the Group Finder fill was switched off", false);
         s.listings.clear();
+        s.takenOver.clear();
         return;
     }
     Prune();
@@ -492,7 +507,10 @@ public:
     {
         for (auto& [key, listing] : S().listings)
             EndListing(listing, "server shutdown", true);
+        for (auto& [key, listing] : S().takenOver)
+            EndListing(listing, "server shutdown", true);
         S().listings.clear();
+        S().takenOver.clear();
     }
 };
 
@@ -605,6 +623,11 @@ public:
         itr->second.player = applicant->GetGUID();
         std::string const who = applicant->GetName();
         std::uint32_t const activity = itr->second.activityId;
+        // The bot's key must go with the board entry: that bot is a free bot again and may lead a new listing, which a
+        // leftover entry would hide from applies and pruning. The party is tracked by its group instead.
+        Listing taken = std::move(itr->second);
+        S().listings.erase(itr);
+        S().takenOver[taken.group.GetCounter()] = std::move(taken);
         LogLine(who + " joined the bot-led activity " + std::to_string(activity) + " and leads it");
         return true;
     }
@@ -615,10 +638,16 @@ public:
 // after a takeover, Prune drops a member that left the group, so its hold ends with its departure.
 bool ListingHoldsBot(ObjectGuid const& guid)
 {
+    auto const holds = [&guid](Listing const& listing)
+    {
+        return std::find(listing.members.begin(), listing.members.end(), guid) != listing.members.end();
+    };
     for (auto const& [key, listing] : S().listings)
-        for (ObjectGuid const& member : listing.members)
-            if (member == guid)
-                return true;
+        if (holds(listing))
+            return true;
+    for (auto const& [key, listing] : S().takenOver)
+        if (holds(listing))
+            return true;
     return false;
 }
 
