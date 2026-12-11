@@ -25281,6 +25281,112 @@ static void TestStrandedJoinScansOnlyOnItsRequest()
     CHECK(scansAfterPause == 0);
 }
 
+// TBF #1248 r5: an unanswered read of the party's spot is no read. The host's grids can stay unloaded (ReadRescueFacts
+// answers nothing), so a join's ask may never come back; the wait used to end in a hold with its ask still open, and the
+// glue scanned the grids every tick of the hold, the pause then naming hostiles no scan found. The ask is now spent
+// when its wait ends and reopened only by the bounded re-probe, and the pause says the spot has no read.
+static void TestAnUnansweredPartyJoinScanClosesItsAsk()
+{
+    // The join's own answer: no read ever comes, so every wait ends unread and closes its ask with it.
+    Facts f = Party(600.0f);
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    Run r = Start(nullptr);
+    MemberGroup g;
+    g.x = 4.0f;
+    g.y = 595.0f;
+    g.z = 10.0f;
+    g.count = 2;
+    g.nearest = "Aaa";
+    CHECK(ReadPartyJoin(r, f, g, kTickMs) == PartyJoinRead::Waiting);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 4.0f && r.rescueScanY == 595.0f && r.rescueScanZ == 10.5f);
+    int probes = 0;
+    int openTicks = 0;
+    bool wasOpen = false;
+    for (int tick = 0; tick < 200; ++tick)
+    {
+        bool const open = r.rescueScanWanted;
+        if (open)
+        {
+            ++openTicks; // the glue scans the grids round the asked spot on this tick
+            CHECK(r.rescueScanX == 4.0f && r.rescueScanY == 595.0f && r.rescueScanZ == 10.5f);
+            if (!wasOpen)
+                ++probes;
+        }
+        wasOpen = open;
+        PartyJoinRead const jr = ReadPartyJoin(r, f, g, kTickMs);
+        if (tick >= 150)
+        {
+            // The re-probe budget is long spent: no answer, no ask, and the outcome names the spot unread.
+            CHECK(jr == PartyJoinRead::Unread);
+            CHECK(!r.rescueScanWanted);
+        }
+    }
+    // One ask per probe (the first, then kRescueJoinReprobes), each open only for its wait: never once a tick of the
+    // hold between them.
+    CHECK(probes == 1 + static_cast<int>(kRescueJoinReprobes));
+    CHECK(openTicks == probes * static_cast<int>(kRescueScanWaitMs / kTickMs));
+
+    // In a run: the plan point's read holds it, the party's spot is asked for, and no ask is ever answered. The spot is
+    // probed on the bounded cadence, and the pause names it unread, never live hostiles a scan never found.
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts runFacts = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 105.0f;
+    runFacts.members.push_back(a);
+    Run run = Start(&plan, 2);
+    NoteCheckpoint(run, 0);
+    run.walkBack = true;
+    run.walkBackIdx = run.walkBackStart = 1;
+    run.strandDue = true;
+    run.strandIdx = 1;
+    run.rescueScanWanted = true;
+    run.rescueScanX = -422.4f;
+    run.rescueScanY = 82.4f;
+    run.rescueScanZ = -172.9f;
+    Facts pointHeld = runFacts;
+    pointHeld.rescueRead = true;
+    pointHeld.rescueReadX = -422.4f;
+    pointHeld.rescueReadY = 82.4f;
+    pointHeld.rescueReadZ = -172.9f;
+    StandPackReach mob;
+    mob.x = -422.4f;
+    mob.y = 82.4f;
+    mob.z = -172.9f;
+    mob.reachYd = 20.0f;
+    pointHeld.rescueReach = {mob};
+    CHECK(Tick(run, pointHeld).empty());
+    CHECK(run.rescueScanWanted && run.rescueScanX == -400.0f && run.rescueScanY == 120.0f);
+    Facts noRead = runFacts; // no rescue read at all: no ask is ever answered
+    int spotAsks = 0;
+    int lastSpotTick = -1;
+    int minSpotGap = 1 << 30;
+    bool wasSpotOpen = false;
+    for (int tick = 0; tick < 120 && run.state == State::Running; ++tick)
+    {
+        bool const spotOpen = run.rescueScanWanted && run.rescueScanX == -400.0f && run.rescueScanY == 120.0f;
+        if (spotOpen && !wasSpotOpen)
+        {
+            ++spotAsks;
+            if (lastSpotTick >= 0)
+                minSpotGap = std::min(minSpotGap, tick - lastSpotTick);
+            lastSpotTick = tick;
+        }
+        wasSpotOpen = spotOpen;
+        Tick(run, noRead);
+    }
+    CHECK(run.state == State::Paused);
+    CHECK(spotAsks == 1 + static_cast<int>(kRescueJoinReprobes));
+    CHECK(minSpotGap >= static_cast<int>(kRescueJoinReprobeMs / kTickMs));
+    CHECK(run.note.find("the party's spot (Aaa) has no live-hostile read") != std::string::npos);
+    CHECK(run.note.find("the party's spot (Aaa) is held") == std::string::npos);
+}
+
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -68098,6 +68204,7 @@ int main()
     TestStrandedJoinRereadsAMovedPartySpot();
     TestStrandedJoinReprobesAHeldSpot();
     TestStrandedJoinScansOnlyOnItsRequest();
+    TestAnUnansweredPartyJoinScanClosesItsAsk();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();

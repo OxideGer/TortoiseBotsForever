@@ -3895,6 +3895,9 @@ struct Run
     std::uint32_t rescueJoinRereads = 0;
     std::uint32_t rescueJoinHeldMs = 0;
     std::uint32_t rescueJoinReprobes = 0;
+    // A read answered the spot the join's wait was asked for (its own verdict; reset by the next ask). False with the
+    // wait over: no scan came back (the host's grids stay unloaded), so the hold is unread, never a hostile nobody saw.
+    bool rescueJoinAnswered = false;
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -6017,6 +6020,7 @@ inline void ResetStep(Run& r)
     r.rescueJoinRereads = 0;
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
+    r.rescueJoinAnswered = false;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -13192,6 +13196,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueJoinRereads = 0;
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
+    r.rescueJoinAnswered = false;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -20042,7 +20047,8 @@ enum class PartyJoinRead
 {
     Clear,
     Waiting,
-    Held
+    Held,   // refused: live hostiles stand on the spot, or it is no dry landing for the join
+    Unread  // the wait ended with no answer: the spot is no proven hold, and the pause says so
 };
 inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g, std::uint32_t dt)
 {
@@ -20054,37 +20060,41 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
         return PartyJoinRead::Held;
     if (r.rescueJoinScanMs >= kRescueScanWaitMs)
     {
+        // The wait is over: its ask is spent, answered or not. The glue scans the grids round a point only while the
+        // run asks for it (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after an unanswered
+        // wait has the spot scanned again every tick of the hold; the re-probe's request below is the next ask.
+        r.rescueScanWanted = false;
         // A fresh answer for the spot is judged, never the old refusal: a patrol that walked off is no hold.
         if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
         {
-            // The answer is spent here. The glue scans the grids round a point only while the run asks for it
-            // (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after its answer was read has
-            // the spot scanned again every tick of the hold; the next read is the re-probe's own ask.
-            r.rescueScanWanted = false;
+            r.rescueJoinAnswered = true;
             if (!LiveHostileNearPoint(*read, landing.x, landing.y, landing.z))
                 return PartyJoinRead::Clear;
             r.rescueJoinHeldMs = 0;
             return PartyJoinRead::Held;
         }
         // No read for it: a group on materially different ground gets its own read (bounded), and one that stays is
-        // probed again on a bounded cadence, so a temporary hostile never blocks the join until the pause.
+        // probed again on a bounded cadence, so a temporary hostile never blocks the join until the pause. Until a
+        // read answers, the hold is unread: no scan found a hostile, and the pause says so.
+        PartyJoinRead const heldOrUnread = r.rescueJoinAnswered ? PartyJoinRead::Held : PartyJoinRead::Unread;
         if (ai::PlanDistance(g.x, g.y, g.z, r.rescueJoinX, r.rescueJoinY, r.rescueJoinZ) <= kArriveYd)
         {
             r.rescueJoinHeldMs += dt;
             if (r.rescueJoinHeldMs < kRescueJoinReprobeMs || r.rescueJoinReprobes >= kRescueJoinReprobes)
-                return PartyJoinRead::Held;
+                return heldOrUnread;
             ++r.rescueJoinReprobes;
         }
         else if (r.rescueJoinRereads < kRescueJoinRereads)
             ++r.rescueJoinRereads;
         else
-            return PartyJoinRead::Held;
+            return PartyJoinRead::Unread; // the group stood where no read was asked for
         r.rescueJoinScanMs = 0;
         r.rescueJoinHeldMs = 0;
     }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
     {
         r.rescueScanWanted = false; // the answer is spent (the re-probe asks again); an open ask would rescan every tick
+        r.rescueJoinAnswered = true;
         if (!LiveHostileNearPoint(*read, landing.x, landing.y, landing.z))
             return PartyJoinRead::Clear;
         r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this spot (no re-read ping-pong with the earlier points' reads)
@@ -20103,6 +20113,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     // The plan point's own read was answered (held): the spot's read replaces it now, so the point block must not ask
     // for the point again (the glue reads one point a tick, and its answer for the party's spot would be lost).
     r.rescueScanMs = kRescueScanWaitMs;
+    r.rescueJoinAnswered = false;
     RequestRescueScanAt(r, landing.x, landing.y, landing.z);
     r.note = "the lead bot is stranded: reading the party's spot (" + g.nearest + ") for live hostiles before joining it";
     return PartyJoinRead::Waiting;
@@ -22447,6 +22458,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             groupFound = false;
             partyOff = "the party's spot (" + group.nearest + ") is held by live hostiles";
         }
+        else if (jr == PartyJoinRead::Unread)
+        {
+            groupFound = false;
+            partyOff = "the party's spot (" + group.nearest + ") has no live-hostile read";
+        }
     }
     if (groupFound)
         joinParty();
@@ -22514,7 +22530,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             if (jr == PartyJoinRead::Clear)
                 joinBehind = true;
             else
-                partyOff = "the party's spot (" + group.nearest + ") is held by live hostiles";
+                partyOff = jr == PartyJoinRead::Held
+                    ? "the party's spot (" + group.nearest + ") is held by live hostiles"
+                    : "the party's spot (" + group.nearest + ") has no live-hostile read";
         }
         if (joinBehind)
         {
