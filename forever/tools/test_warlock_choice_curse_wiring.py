@@ -116,19 +116,19 @@ class WarlockChoiceCurse(unittest.TestCase):
 
     def test_an_ordered_curse_goes_through_the_debuff_cap(self):
         # The trigger cap keeps new debuffs off a full target. An ordered curse
-        # replaces this caster's own curse in place, so the count stays flat and
-        # the cast must go through; the automatic pick keeps the cap.
+        # replaces this caster's own curse in the same slot, so the count stays
+        # flat and the cast must go through; the automatic pick keeps the cap.
         base = function(read(GENERIC_HEADER), 'class DebuffTrigger', '\n    };')
         self.assertIn('virtual bool IgnoresDebuffCap() { return false; }', base)
         self.assertIn('!HasMaxDebuffs() || IgnoresDebuffCap()', read(GENERIC_SOURCE))
 
         policy = read(POLICY)
         replaces = function(policy, 'WarlockCurseReplacesAtCap')
-        self.assertIn('return playerOrdered && ownCurseOnTarget;', replaces)
+        self.assertIn('return playerOrdered && ownCurseInSameSlot;', replaces)
 
         helper = function(read(ORDER), 'inline bool CurseOrderReplacesOwnCurse')
-        self.assertIn('WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell), HasMyCurseOn(ai, target))',
-                      helper)
+        self.assertIn('WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell),', helper)
+        self.assertIn('HasMyCurseInSlot(ai, target, spell)', helper)
 
         header = read(TRIGGER_HEADER)
         hook = 'bool IgnoresDebuffCap() override { return CurseOrderReplacesOwnCurse(ai, spell, GetTarget()); }'

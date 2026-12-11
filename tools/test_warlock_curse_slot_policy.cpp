@@ -66,9 +66,21 @@ static void TestOrderSelectsOnlyItsOwnCast()
     CHECK(WarlockCurseIsPlayerOrdered("", "", true) == false);
 }
 
-// The debuff cap: an order that replaces this caster's own curse keeps the
-// count flat; an order with no own curse (or an automatic pick) would add a
-// debuff and stays capped.
+// The core keeps one Curse and one Bane slot per warlock: Agony and Doom are
+// Banes, every other curse lands in the Curse slot, and a cast only swaps the
+// caster's aura in its own slot.
+static void TestSlots()
+{
+    for (std::string const bane : { "curse of agony", "curse of doom" })
+        CHECK(WarlockCurseIsBane(bane));
+    for (std::string const curse : { "curse of the elements", "curse of weakness", "curse of tongues",
+                                     "curse of recklessness", "curse of exhaustion" })
+        CHECK(WarlockCurseIsBane(curse) == false);
+}
+
+// The debuff cap: an order that replaces this caster's own curse in the same
+// slot keeps the count flat; an order into the other slot (or an automatic
+// pick) would add a debuff and stays capped.
 static void TestCapAllowsOnlyInPlaceReplacement()
 {
     CHECK(WarlockCurseReplacesAtCap(true, true));
@@ -81,6 +93,7 @@ int main()
 {
     TestManualRows();
     TestOrderSelectsOnlyItsOwnCast();
+    TestSlots();
     TestCapAllowsOnlyInPlaceReplacement();
     std::printf("All %d warlock curse slot checks PASSED!\n", checks);
     return 0;

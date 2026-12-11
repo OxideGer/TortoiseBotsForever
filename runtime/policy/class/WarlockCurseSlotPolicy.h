@@ -4,9 +4,9 @@
 #include <vector>
 
 // Warlock curse slot: `.bot choice curse` and the manual curse panel rows.
-//   - a player's explicit order for one curse replaces whatever curse this
-//     caster already has on the target (the core swaps its own aura), so the
-//     order goes through even at the debuff cap: the count stays flat;
+//   - a player's ordered curse replaces this caster's own curse in the same
+//     slot (one Curse slot and one Bane slot per warlock), so the order goes
+//     through even at the debuff cap: the swap keeps the count flat;
 //   - an automatic pick leaves the running curse alone and stays capped.
 // Pure functions of already-read facts, unit-tested on their own
 // (tools/test_warlock_curse_slot_policy.cpp).
@@ -44,11 +44,21 @@ inline bool WarlockCurseIsPlayerOrdered(std::string const& orderedCurse, std::st
     return orderedCurse == castCurse || manualRow;
 }
 
-// At the debuff cap only a cast that replaces this caster's own curse gets
-// through: the core swaps that aura in place, so the count does not grow.
-inline bool WarlockCurseReplacesAtCap(bool playerOrdered, bool ownCurseOnTarget)
+// The core keeps one Curse slot and one Bane slot per warlock on a target
+// (SpellInfo::IsAuraExclusiveBySpecificPerCasterWith): Agony and Doom are
+// Banes there, every other curse is a Curse, and the two slots stand side by
+// side.
+inline bool WarlockCurseIsBane(std::string const& curseSpell)
 {
-    return playerOrdered && ownCurseOnTarget;
+    return curseSpell == "curse of agony" || curseSpell == "curse of doom";
+}
+
+// At the debuff cap only a cast that replaces this caster's own curse in the
+// same slot gets through: the core swaps that aura, so the count does not
+// grow. A cast into the other slot adds a debuff and stays capped.
+inline bool WarlockCurseReplacesAtCap(bool playerOrdered, bool ownCurseInSameSlot)
+{
+    return playerOrdered && ownCurseInSameSlot;
 }
 
 }  // namespace TortoiseBots

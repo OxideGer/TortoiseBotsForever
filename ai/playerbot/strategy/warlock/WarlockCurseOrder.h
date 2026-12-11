@@ -1,6 +1,7 @@
 #pragma once
 #include "playerbot/playerbot.h"
 #include "../generic/ClassChoicePolicy.h"
+#include "../../policy/class/WarlockHavocPolicy.h"
 #include "../../../../runtime/policy/class/WarlockCurseSlotPolicy.h"
 
 namespace ai
@@ -48,8 +49,9 @@ inline bool CurseElementsOrdered(PlayerbotAI* ai)
     return CurseElementsManual(ai) || OrderedCurseFor(ai) == "curse of the elements";
 }
 
-// The caster's own curse on the target: the core keeps one curse per warlock
-// per target, so a second warlock may hold a different one beside it.
+// The caster's own curse on the target, in either slot: the core keeps one
+// curse per warlock per slot, so a second warlock may hold a different one
+// beside it.
 inline bool HasMyCurseOn(PlayerbotAI* ai, Unit* target)
 {
     if (!target)
@@ -65,6 +67,25 @@ inline bool HasMyCurseOn(PlayerbotAI* ai, Unit* target)
     return false;
 }
 
+// The caster's own curse in the slot this cast lands in (Curse or Bane): only
+// that one is swapped by the cast, so only that one keeps the debuff count
+// flat at the cap.
+inline bool HasMyCurseInSlot(PlayerbotAI* ai, Unit* target, std::string const& castSpell)
+{
+    if (!target)
+        return false;
+    if (TortoiseBots::WarlockCurseIsBane(castSpell))
+        return ai->HasAura("curse of agony", target, false, true) ||
+               ai->HasAura("curse of doom", target, false, true) ||
+               // Bane of Havoc fills the Bane slot beside Agony and Doom.
+               ai->HasAura(HAVOC_AURA_ID, target, true);
+    return ai->HasAura("curse of the elements", target, false, true) ||
+           ai->HasAura("curse of weakness", target, false, true) ||
+           ai->HasAura("curse of tongues", target, false, true) ||
+           ai->HasAura("curse of recklessness", target, false, true) ||
+           ai->HasAura("curse of exhaustion", target, false, true);
+}
+
 // Is this exact cast the player's order? A saved `.bot choice curse` word or
 // the curse's own panel row counts; the automatic pick does not.
 inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)
@@ -72,12 +93,14 @@ inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)
     return TortoiseBots::WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell));
 }
 
-// The order replaces this caster's own curse in place, so the debuff cap must
-// not hold the cast back while the spell is trained and the target is alive.
+// The order replaces this caster's own curse in the cast's slot, so the debuff
+// cap must not hold the cast back while the spell is trained and the target is
+// alive.
 inline bool CurseOrderReplacesOwnCurse(PlayerbotAI* ai, std::string const& spell, Unit* target)
 {
     if (!target || !target->IsAlive() || !ai->HasSpell(spell))
         return false;
-    return TortoiseBots::WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell), HasMyCurseOn(ai, target));
+    return TortoiseBots::WarlockCurseReplacesAtCap(CurseCastPlayerOrdered(ai, spell),
+                                                   HasMyCurseInSlot(ai, target, spell));
 }
 }
