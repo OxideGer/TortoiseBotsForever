@@ -40922,6 +40922,7 @@ static void TestOffFloorRescueOnClearedPullWalksBackWithoutARepull()
     CHECK(r.summonRefusedOffFloor);
     CHECK(LeadOffFloorPauseTick(r, f));
     CHECK(r.strandDue && r.strandOffFloor && r.strandIdx == 3);
+    CHECK(OffFloorTeleportAuthorized(OffFloorFactsOf(r, f))); // arming the rescue keeps the proof that authorized it
     // The glue reads the point clear and brings the lead bot there.
     RescueReadClear(f, r);
     CHECK(Tick(r, f) == "rescue from 0.0 0.0 90.0 to 120.0 0.0 0.0");

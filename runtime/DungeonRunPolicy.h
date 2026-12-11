@@ -5657,7 +5657,20 @@ inline void RescueLifeDisarm(Run& r)
 
 inline void RescueLifeArm(Run& r, bool offFloor)
 {
+    // The arm closes any rescue still open but keeps the off-floor proof that authorized this one (the proof is the lead
+    // bot's own standing still, not the rescue's state): the send re-checks it, so wiping it here would call every rescue off.
+    bool const seen = r.offFloorSeen;
+    float const px = r.offFloorX, py = r.offFloorY, pz = r.offFloorZ;
+    std::uint32_t const still = r.offFloorStillMs;
     RescueLifeDisarm(r);
+    if (offFloor)
+    {
+        r.offFloorSeen = seen;
+        r.offFloorX = px;
+        r.offFloorY = py;
+        r.offFloorZ = pz;
+        r.offFloorStillMs = still;
+    }
     r.rescueArmed = true;
     r.rescuePlanName = r.plan ? r.plan->name : std::string();
     r.rescuePlanRows = r.plan ? r.plan->steps.size() : 0;
