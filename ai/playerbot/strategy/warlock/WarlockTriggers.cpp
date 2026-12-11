@@ -142,21 +142,6 @@ bool SiphonLifeTrigger::IsActive()
 
 namespace
 {
-// The curse the saved `.bot choice` order wants, as its spell name; empty
-// on auto or when the bot no longer knows it (respec falls back to auto).
-// Doom keeps no sanity rules here: if ordered, it is cast.
-std::string OrderedCurseFor(PlayerbotAI* ai)
-{
-    std::string const stored =
-        ai->GetAiObjectContext()->GetValue<std::string>("manual saved string", "choice curse")->Get();
-    // The one word-to-spell resolver the command and the addon validate with,
-    // so a saved "shadow" casts the same merged Forever curse a new order does.
-    std::string const want = ChoiceSpell(CHOICE_CURSE, stored);
-    if (want.empty())
-        return std::string();
-    return ai->HasSpell(want) ? want : std::string();
-}
-
 // A curse row fires when nothing is ordered (today's behaviour), when it
 // is the ordered curse (replacing the automatic pick, even beside a chat
 // "curse ..." row for another curse), or when its own chat "curse ..."
@@ -223,7 +208,7 @@ bool CurseOfTheElementsTrigger::IsActive()
         return false;
     // An order or the manual Elements row (its `curse shadow` alias too) is a
     // player order, so the life gate never silences it.
-    bool const playerOrdered = !OrderedCurseFor(ai).empty() || CurseElementsManual(ai);
+    bool const playerOrdered = CurseElementsOrdered(ai);
     if (!playerOrdered && !WarlockDotTargetAllowed(ai, GetTarget(), false, true))
         return false;
     return DebuffTrigger::IsActive();
@@ -238,9 +223,8 @@ bool CurseOfTheElementsOnAttackerTrigger::IsActive()
 
 Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()
 {
-    // The manual order lifts the health line only; the raid cap still holds.
-    bool const manual = CurseElementsManual(ai) ||
-        OrderedCurseFor(ai) == "curse of the elements";
+    // The player's order lifts the health line only; the raid cap still holds.
+    bool const manual = CurseElementsOrdered(ai);
     return context->GetValue<Unit*>(manual ? "warlock spread attacker manual" : "warlock spread attacker", spell);
 }
 

@@ -221,7 +221,8 @@ namespace ai
             };
             for (const char* curse : curses)
             {
-                if (GetSpellName() != curse && ai->HasAura(curse, target, false, true))
+                if (!MayReplaceOwnCurse() && GetSpellName() != curse &&
+                    ai->HasAura(curse, target, false, true))
                     return false;
             }
             if (BuffClaimRegistry::IsTargetClaimedByOther(bot, target, GetSpellName()))
@@ -241,6 +242,12 @@ namespace ai
         }
     private:
         std::string OwnSlotKey() const { return "curse slot " + std::to_string(GuidKeyCompat(bot->GetGUID())); }
+
+    protected:
+        // A player's explicit order replaces the bot's own curse on the target
+        // instead of waiting for the old aura to expire; an automatic pick
+        // leaves the running curse alone.
+        virtual bool MayReplaceOwnCurse() const { return false; }
     };
 
     class CastCurseOfExhaustionAction : public CastCurseSlotAction
@@ -293,6 +300,9 @@ namespace ai
     {
     public:
         CastCurseOfTheElementsAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of the elements") {}
+
+    protected:
+        bool MayReplaceOwnCurse() const override { return CurseElementsOrdered(ai); }
     };
 
     class CastCurseOfTheElementsOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
@@ -303,8 +313,8 @@ namespace ai
     protected:
         std::string GetTargetName() override
         {
-            // Match the trigger: a manual order lifts the health line only.
-            return CurseElementsManual(ai)
+            // Match the trigger: a player's order lifts the health line only.
+            return CurseElementsOrdered(ai)
                 ? "warlock spread attacker manual" : "warlock spread attacker";
         }
     };

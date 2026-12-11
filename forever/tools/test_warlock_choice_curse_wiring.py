@@ -9,8 +9,9 @@ merge still casts Curse of the Elements.
 
 The manual `curse shadow` strategy is the same player order: it registers the Elements trigger and
 action, so every gate that lifts the automatic curse rules for `curse elements` must lift them for the
-alias as well, or the explicit order is suppressed (a target the automatic filter drops, or a
-different saved `.bot choice` curse turning the Elements row off).
+alias as well. `CurseElementsOrdered` is the one answer the trigger and the cast share, so a saved
+choice selects the same spread target on both sides, and an accepted order replaces the bot's own
+running curse instead of waiting for it to expire.
 
     python3 forever/tools/test_warlock_choice_curse_wiring.py
 """
@@ -34,9 +35,14 @@ def function(text, signature, end="\n}\n"):
     return text[start:text.index(end, start)]
 
 
+def klass(text, signature):
+    start = text.index(signature)
+    return text[start:text.index('\n    };\n', start)]
+
+
 class WarlockChoiceCurse(unittest.TestCase):
     def test_the_saved_order_uses_the_shared_resolver(self):
-        fn = function(read(TRIGGERS), 'std::string OrderedCurseFor(PlayerbotAI* ai)')
+        fn = function(read(ORDER), 'inline std::string OrderedCurseFor(PlayerbotAI* ai)')
         self.assertIn('ChoiceSpell(CHOICE_CURSE, stored)', fn)
         # A hand-rolled second mapping is what let a saved "shadow" and a new
         # "shadow" order disagree.
@@ -58,23 +64,40 @@ class WarlockChoiceCurse(unittest.TestCase):
             body = function(trig, signature)
             # A different saved curse order must not turn the manual alias off.
             self.assertIn('ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai))', body)
-        # An explicit order keeps a target the automatic filter drops.
-        spread = function(trig, 'Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()')
-        self.assertIn('CurseElementsManual(ai)', spread)
-        self.assertIn('"warlock spread attacker manual"', spread)
         main = function(trig, 'bool CurseOfTheElementsTrigger::IsActive()')
-        self.assertIn('CurseElementsManual(ai)', main)
+        self.assertIn('CurseElementsOrdered(ai)', main)
         # One spelling of the order: no site tests only the `curse elements` name.
         self.assertIsNone(re.search(r'HasStrategy\("curse elements"', trig))
         self.assertIsNone(re.search(r'HasStrategy\("curse elements"', read(ACTIONS)))
 
-    def test_the_spread_action_picks_the_same_target_as_the_trigger(self):
-        actions = read(ACTIONS)
-        start = actions.index('class CastCurseOfTheElementsOnAttackerAction')
-        cls = actions[start:actions.index('\n    };\n', start)]
-        body = function(cls, 'std::string GetTargetName() override', '\n        }')
-        self.assertIn('CurseElementsManual(ai)', body)
-        self.assertIn('"warlock spread attacker manual"', body)
+    def test_one_predicate_selects_the_spread_target(self):
+        # A saved `shadow` order is not a combat strategy, so a trigger that
+        # picked the ignored-health target while the cast did not would queue a
+        # cast with no target. Both ask the same question.
+        spread = function(read(TRIGGERS), 'Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()')
+        action = function(klass(read(ACTIONS), 'class CastCurseOfTheElementsOnAttackerAction'),
+                          'std::string GetTargetName() override', '\n        }')
+        for body in (spread, action):
+            self.assertIn('CurseElementsOrdered(ai)', body)
+            self.assertIn('"warlock spread attacker manual"', body)
+            self.assertNotIn('OrderedCurseFor(ai) ==', body, 'a second saved-order test besides the shared one')
+        helper = function(read(ORDER), 'inline bool CurseElementsOrdered(PlayerbotAI* ai)')
+        self.assertIn('OrderedCurseFor(ai) == "curse of the elements"', helper)
+
+    def test_an_accepted_order_replaces_its_own_curse(self):
+        slot = klass(read(ACTIONS), 'class CastCurseSlotAction')
+        guard = slot[slot.index('bool isUseful() override'):slot.index('bool Execute(Event& event) override')]
+        # Every curse row still stands down while the bot's own other curse is
+        # up, unless the row may replace it.
+        self.assertIn('ai->HasAura(curse, target, false, true)', guard)
+        self.assertIn('!MayReplaceOwnCurse()', guard)
+        self.assertLess(guard.index('!MayReplaceOwnCurse()'), guard.index('HasAura(curse'),
+                        'the replacement decision must gate the aura check')
+        # The automatic pick keeps the guard.
+        self.assertIn('virtual bool MayReplaceOwnCurse() const { return false; }', slot)
+        # A player's Elements order (saved shadow included) replaces the curse.
+        ordered = klass(read(ACTIONS), 'class CastCurseOfTheElementsAction')
+        self.assertIn('bool MayReplaceOwnCurse() const override { return CurseElementsOrdered(ai); }', ordered)
 
 
 if __name__ == '__main__':
