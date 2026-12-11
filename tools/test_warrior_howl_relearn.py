@@ -18,6 +18,11 @@ ignored or crowd-controlled enemy, must still fall back to Hamstring in a
 dungeon. In a raid the policy's Skip and the same guard keep the row
 useless, so the 30-yd Hamstring walk never runs.
 
+The engine also pushes a node's prerequisites before it asks isPossible(),
+so the inherited "reach melee" step would walk toward the current target
+before the guard could refuse the Howl. The Howl is point-blank and queues
+no reach step: a vetoed Howl falls back on the same tick, without moving.
+
 This extracts the production bodies from WarriorActions.h and runs them
 against doubles, like the tank threat slice test.
 
@@ -42,6 +47,7 @@ def body(text, marker):
 HOWL_CPP = r'''
 #include <cassert>
 #include <iostream>
+#include <string>
 #include <vector>
 using uint32 = unsigned;
 
@@ -124,28 +130,40 @@ struct CastMeleeDebuffSpellAction {
         guardId = spellId;
         return !(spellId && ignoredInArea);
     }
+    // The inherited melee reach prerequisite of every other melee debuff.
+    virtual std::string GetReachActionName() { return "reach melee"; }
+    bool HasReachAction() { return !GetReachActionName().empty(); }
 };
 
 struct HowlAction : CastMeleeDebuffSpellAction {
     HowlGate gate = HowlGate::Cast;
     std::vector<uint32> howlIds;
+    int reachMoves = 0;
     bool isUseful() override HOWL_USEFUL
     bool isPossible() override HOWL_POSSIBLE
+    std::string GetReachActionName() override HOWL_REACH
     HowlGate Gate() { return gate; }
     bool InRaid() HOWL_INRAID
     bool RefreshHowl() HOWL_REFRESH
     bool KnowsHowl() HOWL_KNOWS
 };
 
-// The engine asks isUseful() first. A useless action is dropped without its
-// alternatives; an impossible one queues the node's alternative (Hamstring
-// in both dps specs); a possible and useful one casts.
-enum class Dispatch { Cast, FallBack, Dropped };
+// The engine expands and pushes a node's prerequisites before it asks
+// isPossible() (Engine.cpp: MultiplyAndPush(getPrerequisites()) precedes the
+// possibility check). A "reach melee" prerequisite therefore wins the tick
+// and walks toward the current target, so a refusal only reaches isPossible,
+// and only then queues the Hamstring alternative, on the next tick.
+enum class Dispatch { Cast, FallBack, Dropped, Move };
 
 Dispatch Route(HowlAction& action)
 {
     if (!action.isUseful())
         return Dispatch::Dropped;
+    if (action.HasReachAction())
+    {
+        ++action.reachMoves;
+        return Dispatch::Move;
+    }
     if (!action.isPossible())
         return Dispatch::FallBack;
     return Dispatch::Cast;
@@ -193,6 +211,13 @@ int main()
     // because an ignored or crowd-controlled enemy stands in the blast: the
     // cast is impossible, not useless, so Hamstring's own targeting and
     // safety handle the runner. The guard reads the resolved spell id.
+    //
+    // The current target is around a corner 40 yd off; the snare unit the
+    // row was armed for is the runner 9 yd from the warrior. A reach
+    // prerequisite walks toward the current target, never the snare unit, so
+    // one here would spend the tick before isPossible ever refused the Howl.
+    // The point-blank Howl queues no reach step: the refusal lands first and
+    // Hamstring's walk is the only movement.
     {
         Arena arena;
         arena.ai.learned = true;
@@ -200,7 +225,9 @@ int main()
         arena.action.ignoredInArea = true;
 
         assert(arena.action.isUseful());
+        assert(!arena.action.HasReachAction());
         assert(Route(arena.action) == Dispatch::FallBack);
+        assert(arena.action.reachMoves == 0);
         assert(arena.action.guardId == 12323);
     }
 
@@ -291,6 +318,7 @@ class HowlRelearnTest(unittest.TestCase):
         for marker, name in (
                 ('bool isUseful() override', 'HOWL_USEFUL'),
                 ('bool isPossible() override', 'HOWL_POSSIBLE'),
+                ('std::string GetReachActionName() override', 'HOWL_REACH'),
                 ('bool InRaid()', 'HOWL_INRAID'),
                 ('bool RefreshHowl()', 'HOWL_REFRESH'),
                 ('bool KnowsHowl()', 'HOWL_KNOWS')):

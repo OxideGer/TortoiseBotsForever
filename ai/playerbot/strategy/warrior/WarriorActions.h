@@ -442,6 +442,10 @@ namespace ai
     // safety decide the fallback. The talent is not in every managed build a
     // live bot already spent its points on, so a bot without it refuses the
     // Howl before the core check: no NOT_KNOWN cast every tick.
+    // The Howl is point-blank, so it takes no reach prerequisite: the
+    // inherited melee reach would walk toward the current target before
+    // isPossible can refuse the Howl, spending the turn the Hamstring
+    // fallback needs.
     class CastPiercingHowlAction : public CastMeleeDebuffSpellAction
     {
     public:
@@ -474,6 +478,9 @@ namespace ai
                 return false;
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
+
+    protected:
+        std::string GetReachActionName() override { return ""; }
 
     private:
         bool InRaid()
