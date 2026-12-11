@@ -44192,11 +44192,15 @@ static void TestStandPullWaitStateTable()
         State want;
     };
     Case const cases[] = {
-        // the picked patrol's clock short of its wait, the row short of its ceiling: waiting (the answer changes nothing yet)
+        // the picked patrol's clock short of its wait, the row short of its ceiling, the step unanswered: waiting
         {kWait - 1, kCap - 1, false, false, State::Waiting},
-        {kWait - 1, kCap - 1, false, true, State::Waiting},
         {kWait - 1, kCap - 1, true, false, State::Waiting},
-        {kWait - 1, kCap - 1, true, true, State::Waiting},
+        // ... and an answered wait is terminal: a read after the pause that raises the wait (another formation, a longer
+        // lap, a higher ceiling) never reopens it, both clocks short or not
+        {kWait - 1, kCap - 1, false, true, State::Spent},
+        {kWait - 1, kCap - 1, true, true, State::Spent},
+        {0, 0, false, true, State::Spent},
+        {0, 0, true, true, State::Spent},
         // ... and the row's ceiling reached first (another patrol's time counted in): the pause falls on this tick
         {kWait - 1, kCap, false, false, State::Spent},
         {kWait - 1, kCap, false, true, State::Spent},
@@ -44239,7 +44243,7 @@ static void TestStandPullWaitStateTable()
         {0, kCap, true, false, State::PauseNow},
         {0, kCap, true, true, State::Spent},
     };
-    CHECK(sizeof(cases) / sizeof(cases[0]) == 40u);
+    CHECK(sizeof(cases) / sizeof(cases[0]) == 42u);
     for (Case const& c : cases)
     {
         State const got = StandPullWaitStateOf(StandPullWait{kWait, c.waited, c.row, kCap, c.pauseAfter, c.answered});
@@ -44296,6 +44300,68 @@ static void TestAwayWaitCeilingWithEarlierBlockerTimePauses()
     CHECK(Resume(r));
     CHECK(Tick(r, unseen) == "pullback 68");
     CHECK(r.state == State::Running && r.step == 1);
+}
+
+// #1028 (review): the pause's answer is terminal. A read after the resume that finds another formation still out of sight,
+// with a lap far longer than the one the pause ran out and a ceiling it would raise, must not reopen the wait: the row
+// paused on its short two-lap wait (106 s), so the resume pulls the new formation's known unit at once, on the step's own
+// deadline, never waits out the 1,800 s the new read proposes.
+static void TestAwayResumeNeverReopensTheWait()
+{
+    DungeonPlan p = PatrolPullPlan();
+    Run r = Start(&p, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.units.clear();
+    f.standPatrols.clear();
+    f.packResidue.clear();
+    f.patrollers.clear();
+    f.seen = false; // the pack's point is out of sight of the stand
+    f.standPullPlainFallback = false; // the default: a wait that ends in a pause pauses once
+    f.packClearRepulls = 3;
+    f.packNearestLeft = PatrolUnit(68, 11368, 30.0f, 100);
+    f.packNearestLeft.x = -12236.3f;
+    f.packNearestLeft.y = -1487.0f;
+    f.packNearestLeft.cycleMs = 40000; // short laps: the pause row's two are 106 s, well inside the 600 s ceiling
+    f.standPullOwnAlive = {100};
+    std::string order;
+    std::uint32_t ms = 0;
+    while (order.empty() && r.state == State::Running && ms < kStandPullWaitMs)
+    {
+        order = Tick(r, f);
+        ms += kTickMs;
+    }
+    CHECK(order.empty() && r.state == State::Paused && r.step == 1);
+    CHECK(ms >= 106000 && ms <= 106000 + 2 * kTickMs);
+    // The answer moves the step's clock to its ceiling (MarkStandPullSpent), which the new read may not raise.
+    CHECK(r.standPullMs == kStandPullWaitMs && StandPullCapMs(r) == kStandPullWaitMs);
+    // The resume's read: a different formation, still out of sight, whose two laps are 1,800 s.
+    Facts longer = f;
+    longer.standPullOwnAlive = {100, 200};
+    longer.packNearestLeft.formation = 200;
+    longer.packNearestLeft.cycleMs = 750000;
+    CHECK(Resume(r));
+    CHECK(Tick(r, longer) == "pullback 68");
+    CHECK(r.state == State::Running && r.step == 1);
+    CHECK(StandPullCapMs(r) == kStandPullWaitMs); // the deadline the pause ran out, never the new read's 1,800 s
+    CHECK(r.standPullMs <= kStandPullWaitMs + kTickMs); // one tick past the answer, not another 1,200 s of wait
+    CHECK(r.note.find("did not come within sight of the stand in 601 s: pulling 11368 0x0000000000000044") != std::string::npos);
+    // ... and where the resume's read knows no unit of the away formation at all, only another formation's nearest left
+    // one: the answer ends the wait there too, never an extra wait for the own formation.
+    Run q = Start(&p, 1);
+    std::string qOrder;
+    std::uint32_t qMs = 0;
+    while (qOrder.empty() && q.state == State::Running && qMs < kStandPullWaitMs)
+    {
+        qOrder = Tick(q, f);
+        qMs += kTickMs;
+    }
+    CHECK(qOrder.empty() && q.state == State::Paused && q.step == 1);
+    Facts others = f;
+    others.packNearestLeft = PatrolUnit(9, 14750, 30.0f, 300); // another formation's, the row's own none known
+    CHECK(Resume(q));
+    Tick(q, others);
+    CHECK(q.standPullAwayExtraMs == 0); // no extra wait for the own formation after the answer
+    CHECK(q.note.find("waiting at the stand for it to come round") == std::string::npos);
 }
 
 // #1028 (review): the away pause is the step's answer, not a latch the other path ignores (MarkStandPullSpent): a row whose
@@ -67543,6 +67609,7 @@ int main()
     TestAwayWaitTwoLapsBeforeThePause();
     TestStandPullWaitStateTable();
     TestAwayWaitCeilingWithEarlierBlockerTimePauses();
+    TestAwayResumeNeverReopensTheWait();
     TestAwayPauseResumeDoesNotPauseAgain();
     TestGateCeilingEndsABlockersHoldWithAPause();
     TestLongLapReviewCases();

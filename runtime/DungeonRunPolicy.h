@@ -3418,12 +3418,14 @@ struct Run
     std::uint64_t standPullBlockerGuid = 0;
     std::uint32_t standPullBlockerMs = 0;
     // The gate's ceiling for this step when a patrol's lap wait runs past kStandPullWaitMs (0: kStandPullWaitMs): the wait
-    // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step.
+    // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step, and never once the step answered:
+    // a read after the resume must not move the deadline the pause ran out.
     std::uint32_t standPullCapMs = 0;
     // The step's stand-pull wait gave its answer (MarkStandPullSpent: the row's pause, or the plain pull the key allows),
     // whichever path read the row last (the name is the NoWalk pause it first served). A resume keeps it, as it keeps the
-    // clocks, so the same wait never pauses twice; StandPullWaitStateOf reads it as `answered`. Not set when the counter
-    // simply reached the ceiling: the gate then pauses once for such a row before the plain pull.
+    // clocks, so the same wait never pauses twice; StandPullWaitStateOf reads it as `answered` and ends the wait there, no
+    // read reopening it. Not set when the counter simply reached the ceiling: the gate then pauses once for such a row
+    // before the plain pull.
     bool standPullNoWalkAsked = false;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
@@ -23198,12 +23200,15 @@ struct StandPullWait
 // the tick it is reached. The ceiling decides on its own tick: a two-lap wait of 1,800 s reached with 60 s of another
 // patrol's time has the picked patrol's own clock 60 s short, and the read after it may list the formation (visible, out
 // of shot) and leave the wait with nothing to wait for, so a pause left for that tick would never come. A wait that ends
-// in a pause pauses once per step: after a resume the answered wait is over, whatever path reads the row next.
+// in a pause pauses once per step, and its answer is terminal: after a resume no clock reopens the wait, a read that
+// finds another formation whose lap is longer and a ceiling it would raise included.
 inline StandPullWaitState StandPullWaitStateOf(StandPullWait const& w)
 {
+    if (w.answered)
+        return StandPullWaitState::Spent;
     if (w.waitedMs < w.waitMs && w.rowMs < w.capMs)
         return StandPullWaitState::Waiting;
-    return w.pauseAfterWait && !w.answered ? StandPullWaitState::PauseNow : StandPullWaitState::Spent;
+    return w.pauseAfterWait ? StandPullWaitState::PauseNow : StandPullWaitState::Spent;
 }
 
 // ... and where a wait of `waitMs` came from, for the notes: "patrol wait 308 s (lap 248 s)", or with `laps` 2 "(2 x lap
@@ -23756,9 +23761,16 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // The target's own clock leaves out the time another patrol held the row (Run::standPullOtherMs, as the gate counts it): a
     // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
     std::uint32_t const waitedMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
-    if (bounded)
-        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
     bool const pullOut = bounded && known && order;
+    // The step's answer is terminal (Run::standPullNoWalkAsked): a read after the resume neither raises the deadline nor
+    // reopens the wait, so a formation whose lap is longer than the one the pause ran out is pulled, never waited for again.
+    if (r.standPullNoWalkAsked && !pullOut)
+    {
+        r.standPullAwayWhy = why + ": gate spent";
+        return false;
+    }
+    if (bounded && !r.standPullNoWalkAsked)
+        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
     // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
     // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
     // two loops with straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules
@@ -23850,8 +23862,10 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         r.residuePullEntry = u.entry;
         ++r.packRepulls;
     }
+    // The note names the time the row spent at the stand, not the wait a read after a resume now proposes for a target it
+    // never waited on.
     r.note = "patrol pull: the pack's formation " + GuidArg(away) + " did not come within sight of the stand in " +
-        std::to_string(waitMs / 1000) + " s: pulling " + what + " where it walks (" + Num(u.distLead) + " yd)";
+        std::to_string(r.standPullMs / 1000) + " s: pulling " + what + " where it walks (" + Num(u.distLead) + " yd)";
     return true;
 }
 
@@ -24230,9 +24244,9 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // that held 200 s leaves the target its whole lap (never past kPatrolLapMaxWaitMs); and a blocker's bounded hold gets
     // the gather time (ai::kStandPullGatherMs) past its end for the shot's own prerequisites (a member walking back to the
     // stand), so the ceiling never ends the very tick the shot is sent.
-    if (!hold.bounded && (canPull || plainAfterLoop))
+    if (!r.standPullNoWalkAsked && !hold.bounded && (canPull || plainAfterLoop))
         r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
-    else if (hold.bounded)
+    else if (!r.standPullNoWalkAsked && hold.bounded)
     {
         // The blocker's own deadline in the row's time: what is left of its wait from now, plus the gather time. A blocker that
         // arrives late (the row's clock already near 600 s) is held its whole wait, never cut by the ceiling; only the hard limit
