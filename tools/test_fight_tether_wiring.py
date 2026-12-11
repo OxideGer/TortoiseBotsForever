@@ -34,6 +34,21 @@ class FightTetherWiringTest(unittest.TestCase):
         self.assertIn("ai::FightTetherRunApplies(facts)", fn)
         self.assertIn("DungeonRun::StandLeashFor(rec->run)", fn)
 
+    def test_run_read_checks_cheap_exclusions_before_movement_ownership(self):
+        # A member the run already holds off (the tank, a player-led run, the revive bring, a running back, a LOS pull's hold) is
+        # never asked for its AI or scanned for a boss tactic, and the breath check (it clears stale movement state) is asked only
+        # when no tactic owns the move: the read's short circuits, in the order they had before the rules moved into the policy.
+        fn = body(RUN, "bool FightTetherOfMember(Player* member, ai::FightTether& out)")
+        excluded = fn.index("if (facts.isLead || facts.playerLed || facts.reviveBring || facts.runningBack || facts.losKeepsHold)")
+        get_ai = fn.index("PlayerbotAIStorage::Instance().GetAI(member)")
+        tactics = fn.index("BossMovementOwnedByTactics(memberAi, member)")
+        owned = fn.index("if (facts.tacticsOwnMove)")
+        breath = fn.index("SurfacingForBreath(memberAi)")
+        self.assertLess(excluded, get_ai)
+        self.assertLess(get_ai, tactics)
+        self.assertLess(tactics, owned)
+        self.assertLess(owned, breath)
+
     def test_tether_walk_goes_after_the_leash_in_the_same_tick(self):
         fn = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)")
         leash = fn.index("bool const leashWalked = SuperviseStandLeash(bot, ai);")

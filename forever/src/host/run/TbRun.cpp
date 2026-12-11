@@ -3975,17 +3975,25 @@ bool FightTetherOfMember(Player* member, ai::FightTether& out)
             continue;
         // The facts of the read; ai::FightTetherRunApplies decides on them, this glue only reads each where its lookup lives. The
         // tank (the lead bot) is the anchor, never tethered; a player-led run, or a party with a real player in it, is not the
-        // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk; a boss
-        // tactic's movement and a breath surfacing own their member's moves.
+        // bot-only run the tether is for; a member the run itself is bringing back after a revive is on the run's own walk.
         ai::FightTetherRunFacts facts;
         facts.isLead = rec->leader == guid;
         facts.playerLed = IsPlayerLed(*rec);
         facts.reviveBring = rec->run.reviveBring.count(member->GetName()) > 0;
         facts.runningBack = BotMgr::Instance().RunningBack(guid);
         facts.losKeepsHold = DungeonRun::LosPullKeepsHold(rec->run);
+        // These need no lookup below: a member the run already holds off is never scanned for a boss tactic.
+        if (facts.isLead || facts.playerLed || facts.reviveBring || facts.runningBack || facts.losKeepsHold)
+            return false;
+        // A boss tactic's movement and a breath surfacing own their member's moves; the breath check clears stale movement state, so
+        // it is asked only when no tactic owns the move (as before).
         PlayerbotAI* const memberAi = PlayerbotAIStorage::Instance().GetAI(member);
         facts.tacticsOwnMove = memberAi && ai::BossMovementOwnedByTactics(memberAi, member);
+        if (facts.tacticsOwnMove)
+            return false;
         facts.surfacing = memberAi && ai::SurfacingForBreath(memberAi);
+        if (facts.surfacing)
+            return false;
         // The party and the lead are the lookups below's: without them the read has no facts to decide on.
         Group* const group = member->GetGroup();
         if (!group)
