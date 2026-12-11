@@ -177,6 +177,13 @@ bool TracksParty(ObjectGuid const& group)
         S().keptParties.find(group.GetCounter()) != S().keptParties.end();
 }
 
+// The taken-over listing that tracks this group, if it is still active.
+Listing* TrackedListing(ObjectGuid const& group)
+{
+    auto itr = S().takenOver.find(group.GetCounter());
+    return itr == S().takenOver.end() ? nullptr : &itr->second;
+}
+
 Owner OwnerOf(Listing const& listing)
 {
     return Owner{ listing.group, listing.leader, listing.player };
@@ -274,10 +281,19 @@ bool TryPendingRelease(PendingRelease const& pending)
     facts.raidGroup = raidGroup;
     facts.otherGroup = group && !raidGroup && !listingGroup;
     facts.otherMaster = !master.IsEmpty() && !OwnsMaster(pending.owner, master);
+    Listing* tracked = TrackedListing(pending.owner.group);
     facts.rejoined = listingGroup && TracksParty(pending.owner.group);   // the player took it back into his party
+    facts.partyKept = facts.rejoined && !tracked;
     ReleaseStep const step = ReleaseStepFor(facts);
     if (step == ReleaseStep::Forget)
         return true;
+    if (step == ReleaseStep::Reclaim)
+    {
+        // Back on the roster, so the party's later cleanup (the player leaving it) hands this bot back with the others.
+        if (std::find(tracked->members.begin(), tracked->members.end(), pending.member) == tracked->members.end())
+            tracked->members.push_back(pending.member);
+        return true;
+    }
     if (step == ReleaseStep::Wait)
         return false;
     if (!HandBackMember(pending.owner, pending.member))

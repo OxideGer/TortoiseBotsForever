@@ -256,7 +256,8 @@ struct ReleaseFacts
     bool raidGroup = false;    // a battleground or battlefield raid holds it
     bool otherGroup = false;   // another party holds it
     bool otherMaster = false;  // a master other than the listing's bot leader or the player who took it over
-    bool rejoined = false;     // the player took it back into the party the listing still tracks: it is his again
+    bool rejoined = false;     // the player took it back into the party the listing tracked: it is his again
+    bool partyKept = false;    // that party was let go whole (the fill was switched off): nothing tracks it any more
 };
 
 enum class ReleaseStep : std::uint8_t
@@ -264,6 +265,7 @@ enum class ReleaseStep : std::uint8_t
     HandBack,  // ungroup the listing's own party if it still holds the bot, then hand it to the free pool
     Wait,      // the raid or the transfer is still running: try again on a later pass
     Forget,    // not this listing's to release any more
+    Reclaim,   // back in a party the listing still tracks: put it on the roster again, so the party's later cleanup hands it back
 };
 
 inline ReleaseStep ReleaseStepFor(ReleaseFacts const& facts)
@@ -272,8 +274,10 @@ inline ReleaseStep ReleaseStepFor(ReleaseFacts const& facts)
         return ReleaseStep::Forget;
     if (!facts.inWorld || facts.raidGroup)
         return ReleaseStep::Wait;
-    if (facts.otherGroup || facts.otherMaster || facts.rejoined)
+    if (facts.otherGroup || facts.otherMaster)
         return ReleaseStep::Forget;
+    if (facts.rejoined)
+        return facts.partyKept ? ReleaseStep::Forget : ReleaseStep::Reclaim;
     return ReleaseStep::HandBack;
 }
 

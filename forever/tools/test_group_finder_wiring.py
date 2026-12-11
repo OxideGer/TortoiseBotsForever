@@ -294,6 +294,10 @@ class Wiring(unittest.TestCase):
         retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
         body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
         self.assertIn("facts.rejoined = listingGroup && TracksParty(pending.owner.group);", body)
+        self.assertIn("facts.partyKept = facts.rejoined && !tracked;", body)
+        # A bot taken back into a party still tracked goes back on its roster, so the party's later cleanup frees it.
+        reclaim = body[body.index("if (step == ReleaseStep::Reclaim)"):]
+        self.assertIn("tracked->members.push_back(pending.member);", reclaim)
         self.assertIn("bool TracksParty(ObjectGuid const& group)", self.hooks)
 
     def test_switching_the_fill_off_keeps_a_rejoined_bot(self):

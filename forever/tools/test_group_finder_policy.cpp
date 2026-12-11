@@ -160,7 +160,14 @@ int main()
     {
         gf::ReleaseFacts rejoined;
         rejoined.rejoined = true;
-        CHECK(gf::ReleaseStepFor(rejoined) == gf::ReleaseStep::Forget);
+        // Back in a party the listing still tracks: reclaimed onto the roster, so the later cleanup hands it back.
+        CHECK(gf::ReleaseStepFor(rejoined) == gf::ReleaseStep::Reclaim);
+        gf::ReleaseFacts keptParty = rejoined;
+        keptParty.partyKept = true;   // a party let go whole: nothing tracks it, so it is forgotten
+        CHECK(gf::ReleaseStepFor(keptParty) == gf::ReleaseStep::Forget);
+        gf::ReleaseFacts rejoinedForeignMaster = rejoined;
+        rejoinedForeignMaster.otherMaster = true;   // a commander bound it elsewhere meanwhile: not ours to reclaim
+        CHECK(gf::ReleaseStepFor(rejoinedForeignMaster) == gf::ReleaseStep::Forget);
         rejoined.raidGroup = true;   // still in the match: wait first, judge after
         CHECK(gf::ReleaseStepFor(rejoined) == gf::ReleaseStep::Wait);
     }
@@ -248,6 +255,7 @@ int main()
         {
             gf::ReleaseFacts keptRejoin;
             keptRejoin.rejoined = true;   // in the party a switched-off listing left whole
+            keptRejoin.partyKept = true;
             CHECK(gf::ReleaseStepFor(keptRejoin) == gf::ReleaseStep::Forget);
             gf::ReleaseFacts keptRejoinInTransit = keptRejoin;
             keptRejoinInTransit.inWorld = false;   // still between worlds: wait, then forget
