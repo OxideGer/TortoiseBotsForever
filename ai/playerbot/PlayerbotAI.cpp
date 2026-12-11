@@ -3088,7 +3088,7 @@ void PlayerbotAI::ForgetStoredRoute()
     // ResolveMovePath reuses a stored leg whenever its end still matches the destination, with no check of where the
     // leg starts, so a teleport leaves a route leading away from the landing point. The route only: no reset, because a
     // near teleport in a fight (Blink, an encounter moving the bot) must keep its targets.
-    AI_VALUE(LastMovement&, "last movement").ClearRoute();
+    aiObjectContext->GetValue<LastMovement&>("last movement")->Get().ClearRoute();
 }
 
 void PlayerbotAI::Reset(bool full)

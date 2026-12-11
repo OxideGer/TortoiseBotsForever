@@ -49,7 +49,7 @@ class TeleportRouteInvalidationWiringTest(unittest.TestCase):
 
     def test_forgetting_the_route_is_not_a_reset(self):
         fn = body(AI, "void PlayerbotAI::ForgetStoredRoute()", "\nvoid PlayerbotAI::Reset(")
-        self.assertIn('AI_VALUE(LastMovement&, "last movement").ClearRoute();', fn)
+        self.assertIn('->Get().ClearRoute();', fn)
         self.assertNotIn("Reset(", fn)
         self.assertIn("void ForgetStoredRoute();", AI_H)
 
