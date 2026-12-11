@@ -45050,33 +45050,35 @@ static void TestStandPullLeashWalksMembersBack()
 // dmn-r9c (DMN step 11, dmn-diag1 2026-12-11): the pull window's "wait for attack safe distance" walked the priest, rogue, hunter
 // and mage 14-26 yd off the stand in 4 s (04:31:35-38: 14.2, 13.8 and 13.7 yd off in one 2 s sample, the rogue 17 times in 3 s) and
 // the mage died on the loop floor, while the healer healed nothing for 8 s (the tank at 36% at 04:31:42). Under the leash the walk
-// holds for every member but the tank (it stays at the stand, the pack comes to it) and a healer does not wait.
+// holds for every member but the run's lead bot (the leash's tank: the member stays at the stand, the pack comes to it), and a
+// healer's heals and support pass the wait while its damage waits as before (round 1: Judgement and the melee weave stayed gated).
 static void TestStandPullLeashHoldsThePullWindow()
 {
     ai::StandPullLeash l;
     l.on = true; // the stand at the origin
-    // The leash holds and the tank fights: the walk is off for the members, never for the tank; a healer skips the wait, a dps
-    // does not.
+    // The leash holds and the lead bot fights: the walk is off for every member but the lead (a second tank-role member is no
+    // lead and stays at the stand); a healer's heal/support passes, its damage and a dps's action wait.
     CHECK(ai::StandPullLeashHoldsPullWindow(l, true));
     CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
-    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, true));   // the tank walks as before
-    CHECK(ai::StandPullHealerSkipsPullWait(l, true, true));
-    CHECK(!ai::StandPullHealerSkipsPullWait(l, true, false));  // a dps waits as before
+    CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, true));   // the lead bot walks as before
+    CHECK(ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Support));
+    CHECK(!ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Offensive)); // Judgement, the melee weave
+    CHECK(!ai::StandPullHealerPassesWait(l, true, false, ai::StandPullHealerAct::Support));  // a dps waits as before
     // The lead bot past kStandPullTankRoamYd (membersSuspended): nothing is held, nobody skips the wait.
     l.membersSuspended = true;
     CHECK(!ai::StandPullLeashHoldsPullWindow(l, true));
     CHECK(!ai::StandPullSafeDistanceWalkOff(l, true, false));
-    CHECK(!ai::StandPullHealerSkipsPullWait(l, true, true));
+    CHECK(!ai::StandPullHealerPassesWait(l, true, true, ai::StandPullHealerAct::Support));
     l.membersSuspended = false;
-    // The tank dead or out of the fight: the window is free as before.
+    // The lead dead or out of the fight: the window is free as before.
     CHECK(!ai::StandPullLeashHoldsPullWindow(l, false));
     CHECK(!ai::StandPullSafeDistanceWalkOff(l, false, false));
-    CHECK(!ai::StandPullHealerSkipsPullWait(l, false, true));
+    CHECK(!ai::StandPullHealerPassesWait(l, false, true, ai::StandPullHealerAct::Support));
     // No leash at all.
     ai::StandPullLeash off;
     CHECK(!ai::StandPullLeashHoldsPullWindow(off, true));
     CHECK(!ai::StandPullSafeDistanceWalkOff(off, true, false));
-    CHECK(!ai::StandPullHealerSkipsPullWait(off, true, true));
+    CHECK(!ai::StandPullHealerPassesWait(off, true, true, ai::StandPullHealerAct::Support));
     // The tank released (nothing came to the stand) is no leash going: the pure rule reads only membersSuspended (StandLeashFor
     // sets that from the release), so the window stays held.
     l.tankReleased = true;

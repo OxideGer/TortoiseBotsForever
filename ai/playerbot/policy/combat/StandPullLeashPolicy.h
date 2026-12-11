@@ -100,16 +100,21 @@ namespace ai
         return l.on && !l.membersSuspended && tankFighting;
     }
 
-    // The pull window's safe-distance walk is off for every member but the tank while the leash holds the window: it stays at the stand.
-    inline bool StandPullSafeDistanceWalkOff(StandPullLeash const& l, bool tankFighting, bool isTank)
+    // The pull window's safe-distance walk is off for every member but the run's lead bot while the leash holds the window: the member
+    // stays at the stand. The lead bot is the leash's tank (the run's leader), not the tank role: a second tank-role member is held
+    // like any other, and a lead bot of another role walks as before.
+    inline bool StandPullSafeDistanceWalkOff(StandPullLeash const& l, bool tankFighting, bool isLead)
     {
-        return !isTank && StandPullLeashHoldsPullWindow(l, tankFighting);
+        return !isLead && StandPullLeashHoldsPullWindow(l, tankFighting);
     }
 
-    // A healer does not wait in the pull window while the leash holds it: it heals (it deals no damage the window would gate).
-    inline bool StandPullHealerSkipsPullWait(StandPullLeash const& l, bool tankFighting, bool isHealer)
+    // What a healer may still do in the pull window while the leash holds it: its heals and defensive support on the party (shields,
+    // dispels) and the walk those need pass the wait; its damage (Judgement, the melee weave) waits like everyone else's.
+    enum class StandPullHealerAct : std::uint8_t { Offensive, Support };
+
+    inline bool StandPullHealerPassesWait(StandPullLeash const& l, bool tankFighting, bool isHealer, StandPullHealerAct act)
     {
-        return isHealer && StandPullLeashHoldsPullWindow(l, tankFighting);
+        return isHealer && act == StandPullHealerAct::Support && StandPullLeashHoldsPullWindow(l, tankFighting);
     }
 
     // How far from the stand the member may stand: kStandPullHoldYd, or kStandPullChaseYd for melee once the fight has

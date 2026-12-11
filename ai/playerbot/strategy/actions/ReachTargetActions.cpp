@@ -292,17 +292,18 @@ bool ai::StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot)
     // ShouldWait is asked for every candidate action (WaitForAttackMultiplier): the run read is skipped unless a pull window runs.
     if (!ai || !ai->HasPullWindow() || !StandPullPullWindowLeash(bot, leash, tankFighting))
         return false;
-    return StandPullSafeDistanceWalkOff(leash, tankFighting, PlayerbotAI::IsTank(bot, true));
+    return StandPullSafeDistanceWalkOff(leash, tankFighting, TortoiseBots::run::StandLeashLeadOfMember(bot));
 }
 
-bool ai::StandPullHealerSkipsPullWaitFor(PlayerbotAI* ai, Player* bot)
+bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
 {
     StandPullLeash leash;
     bool tankFighting = false;
-    // Same gate: ShouldWait runs per candidate action, the run read is skipped unless a pull window runs.
+    // Same gate: asked for a heal or support candidate action, the run read is skipped unless a pull window runs.
     if (!ai || !ai->HasPullWindow() || !StandPullPullWindowLeash(bot, leash, tankFighting))
         return false;
-    return StandPullHealerSkipsPullWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true));
+    return StandPullHealerPassesWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true),
+        StandPullHealerAct::Support);
 }
 
 // ---- #1049: the fight tether (FightTetherPolicy.h) -------------------------------------------------------------------------------

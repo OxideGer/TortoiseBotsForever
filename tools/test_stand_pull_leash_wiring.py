@@ -8,6 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
+STRATEGY = (ROOT / "ai/playerbot/strategy/generic/CombatStrategy.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 PLAN_H = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
@@ -185,8 +186,9 @@ class ProximityMineWiringTest(unittest.TestCase):
 
 
 class PullWindowWiringTest(unittest.TestCase):
-    """dmn-r9c (DMN step 11): under an active stand-pull leash the pull window's safe-distance walk is off for every member but
-    the tank (it stays at the stand), and a healer skips the wait, so the window does not zero its heals."""
+    """dmn-r9c (DMN step 11, round 1): under an active stand-pull leash the pull window's safe-distance walk is off for every
+    member but the run's lead bot, and a healer's heals and support pass the wait while its damage waits (the exemption sits in
+    the action multiplier, so ShouldWait stays true)."""
 
     def test_safe_distance_trigger_asks_the_leash_last(self):
         trig = (ROOT / "ai/playerbot/strategy/triggers/RangeTriggers.h").read_text()
@@ -195,24 +197,45 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertGreater(asked, fn.index("distanceToTarget"))
         self.assertIn("return !StandPullSafeDistanceWalkOffFor(ai, bot);", fn)
 
-    def test_healer_skips_the_wait_after_the_run_heal_only_exemption(self):
-        strategy = (ROOT / "ai/playerbot/strategy/generic/CombatStrategy.cpp").read_text()
-        fn = body(strategy, "bool WaitForAttackStrategy::ShouldWait(PlayerbotAI* ai)")
-        asked = fn.index("StandPullHealerSkipsPullWaitFor(")
-        self.assertGreater(asked, fn.index("ai->RunHealOnly()"))
-        self.assertLess(asked, fn.index("HasEngagePullWindow()"))
-        self.assertIn("PlayerbotAI::IsHeal(ai->GetBot(), true)", fn)
+    def test_should_wait_keeps_the_wait_for_every_action(self):
+        fn = body(STRATEGY, "bool WaitForAttackStrategy::ShouldWait(PlayerbotAI* ai)")
+        self.assertNotIn("StandPull", fn)  # the healer exemption is the multiplier's; a healer's damage still waits
+
+    def test_multiplier_passes_only_heals_support_and_their_walk(self):
+        fn = body(STRATEGY, "float WaitForAttackMultiplier::GetValue(Action* action)")
+        asked = fn.index("StandPullHealerPassesWaitFor(ai, ai->GetBot())")
+        self.assertIn("IsStandPullHealerSupport(action)", fn[:asked])
+        self.assertLess(asked, fn.index("WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f"))
+        self.assertIn("return 1.0f;", fn[asked:asked + 120])
+        kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action)", "\n}\n")
+        for allowed in ("CastHealingSpellAction", "CurePartyMemberAction", "BuffOnPartyAction",
+                        "GreaterBuffOnPartyAction", "CastProtectSpellAction", "ReachPartyMemberToHealAction"):
+            self.assertIn("dynamic_cast<%s*>" % allowed, kind)
+        # Judgement and the melee weave are plain casts/attacks: no generic cast allowance may slip them through.
+        paladin = (ROOT / "ai/playerbot/strategy/paladin/PaladinActions.h").read_text()
+        self.assertIn("class CastJudgementAction : public CastMeleeDebuffSpellAction", paladin)
+        self.assertNotIn("CastMeleeDebuffSpellAction", kind)  # Judgement stays waited
+        self.assertNotIn("AttackAction", kind)                 # the melee swing stays waited
+        self.assertNotIn("dynamic_cast<CastSpellAction*>", kind)
+        self.assertNotIn("CastMeleeSpellAction", kind)
+        self.assertNotIn("CureSpellAction", kind)  # the self-cure, not a party dispel
 
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")
         self.assertIn("TortoiseBots::run::StandLeashOfMember(bot, leash, tankFighting, tankTarget)", helper)
         walk = body(REACH, "bool ai::StandPullSafeDistanceWalkOffFor(")
         self.assertIn("ai->HasPullWindow()", walk)  # ShouldWait runs per candidate action: no run read outside a window
-        self.assertIn("StandPullSafeDistanceWalkOff(leash, tankFighting, PlayerbotAI::IsTank(bot, true))", walk)
-        self.assertIn("StandPullPullWindowLeash(bot, leash, tankFighting)", walk)
-        heal = body(REACH, "bool ai::StandPullHealerSkipsPullWaitFor(")
-        self.assertIn("StandPullHealerSkipsPullWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true))", heal)
+        self.assertIn("StandPullSafeDistanceWalkOff(leash, tankFighting, TortoiseBots::run::StandLeashLeadOfMember(bot))", walk)
+        self.assertNotIn("IsTank", walk)  # the leash's tank is the run's lead bot, not the tank role
+        heal = body(REACH, "bool ai::StandPullHealerPassesWaitFor(")
+        self.assertIn("StandPullHealerPassesWait(leash, tankFighting, PlayerbotAI::IsHeal(bot, true),", heal)
         self.assertIn("StandPullPullWindowLeash(bot, leash, tankFighting)", heal)
+
+    def test_the_leash_tank_is_the_run_lead_bot(self):
+        self.assertIn("bool StandLeashLeadOfMember(Player* member)", PLAN_H)
+        fn = body(RUN, "bool StandLeashLeadOfMember(Player* member)", "\n}\n")
+        self.assertIn("return rec->leader == guid;", fn)
+        self.assertIn("if (!DungeonRun::StandLeashFor(rec->run).on)", fn)  # the run StandLeashOfMember selects
 
 
 if __name__ == "__main__":

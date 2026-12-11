@@ -8,6 +8,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "playerbot/strategy/actions/ReachTargetActions.h"
+#include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
 
 using namespace ai;
@@ -155,9 +156,6 @@ bool WaitForAttackStrategy::ShouldWait(PlayerbotAI* ai)
     // from healing: the join window gates damage, and it deals none.
     if (ai->RunHealOnly() && PlayerbotAI::IsHeal(ai->GetBot()))
         return false;
-    // dmn-r9c: the same for a healer under a stand pull's leash (RunHealOnly is never set in the port): the window does not zero its heals.
-    if (PlayerbotAI::IsHeal(ai->GetBot(), true) && StandPullHealerSkipsPullWaitFor(ai, ai->GetBot()))
-        return false;
     if (ai->HasEngagePullWindow())
     {
         if (PlayerbotAI::IsHeal(ai->GetBot()))
@@ -229,6 +227,20 @@ uint8 WaitForAttackStrategy::GetWaitTime(PlayerbotAI* ai)
     return AI_VALUE(uint8, "wait for attack time");
 }
 
+namespace
+{
+// dmn-r9c: the actions a healer may still use in a stand pull's join delay: its heals, defensive support on the party (shields,
+// dispels) and the walk a heal out of range needs. Judgement, the melee weave and every damage cast stay waited.
+bool IsStandPullHealerSupport(Action* action)
+{
+    if (!action)
+        return false;
+    return dynamic_cast<CastHealingSpellAction*>(action) || dynamic_cast<CurePartyMemberAction*>(action) ||
+        dynamic_cast<BuffOnPartyAction*>(action) || dynamic_cast<GreaterBuffOnPartyAction*>(action) ||
+        dynamic_cast<CastProtectSpellAction*>(action) || dynamic_cast<ReachPartyMemberToHealAction*>(action);
+}
+}
+
 float WaitForAttackMultiplier::GetValue(Action* action)
 {
     // Allow some movement and targeting actions
@@ -238,6 +250,10 @@ float WaitForAttackMultiplier::GetValue(Action* action)
         ai->HasStrategy("boss tactics",BotState::BOT_STATE_COMBAT) && ai->HasPullWindow() &&
         ai->PullWindowLeadKeyed() && !ai->HasEngagePullWindow() && !ai->PullWindowFightStart()) return 1.0f;
 #endif
+    // dmn-r9c: a healer under a stand pull's leash keeps its heals and support through the join delay; ShouldWait stays true, so its
+    // damage and every other action wait as before.
+    if (IsStandPullHealerSupport(action) && StandPullHealerPassesWaitFor(ai, ai->GetBot()))
+        return 1.0f;
     if ((actionName != "wait for attack keep safe distance") &&
         (actionName != "dps assist") &&
         (actionName != "set facing") &&

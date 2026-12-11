@@ -53,6 +53,11 @@ bool UnitIsFleeing(Unit* unit);
 // run table with no lock: the table is written only by the world thread while every map is idle (see the top of this file).
 bool StandLeashOfMember(Player* member, ai::StandPullLeash& leash, bool& tankFighting, uint64_t& tankTarget);
 
+// dmn-r9c: whether `member` is the lead bot of the running run whose stand-pull leash StandLeashOfMember hands out (that run's
+// tank, whatever its role): the pull window's safe-distance walk is its to make. False: no such run, or no leash. Same lock-free
+// read as StandLeashOfMember.
+bool StandLeashLeadOfMember(Player* member);
+
 // fu-holdleash: the sweeping hold's fight leash for the tank of the bot-led running run it leads (DungeonRun::HoldTankLeashFor): the
 // hold spot, the fight edge (radius + kHoldLeashOverYd) and the crew bound (kPlanFlagCrewGuard holds). False: no running bot-led run
 // this player leads, or the run is not in a HoldSweeps hold's event fight. Read by the tank's own reach (ReachTargetActions.cpp

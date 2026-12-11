@@ -3917,6 +3917,25 @@ bool StandLeashOfMember(Player* member, ai::StandPullLeash& out, bool& tankFight
     return false;
 }
 
+bool StandLeashLeadOfMember(Player* member)
+{
+    if (!member)
+        return false;
+    ObjectGuid const guid = member->GetGUID();
+    for (auto const& entry : Table())
+    {
+        RunRec* rec = entry.second.get();
+        if (!rec || Ended(*rec) || rec->run.state != State::Running)
+            continue;
+        if (rec->leader != guid && !rec->bound.count(guid))
+            continue;
+        if (!DungeonRun::StandLeashFor(rec->run).on)
+            return false;
+        return rec->leader == guid;
+    }
+    return false;
+}
+
 bool HoldLeashOfTank(Player* tank, ai::HoldTankLeash& out)
 {
     if (!tank)

@@ -21,7 +21,6 @@ namespace ai
 {
     // dmn-r9c: defined in ReachTargetActions.cpp (the stand-pull leash glue).
     bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
-    bool StandPullHealerSkipsPullWaitFor(PlayerbotAI* ai, Player* bot);
 
     class EnemyTooCloseForSpellTrigger : public Trigger
     {
