@@ -23754,9 +23754,16 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
                 std::to_string(StandPullCapMs(r) / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             return true;
         }
-        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
-        return true;
+        // The tick that spends the wait decides a pause row's answer itself: a unit of the formation in the read leaves the
+        // away wait with no formation to wait for, and the gate then reads the ceiling as spent, so a pause left for the next
+        // tick would never come and the row would walk off the stand or pull plain instead.
+        std::uint32_t const spentMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
+        if (!(pullOut && pauseAfterLoop && !r.standPullNoWalkAsked && spentMs >= waitMs))
+        {
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+            r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
+            return true;
+        }
     }
     // Bounded and spent: the row's pull goes out on the formation's known unit where it walks (no pack cleared with
     // it alive), on the re-pull terms of StepFightHoldTick.

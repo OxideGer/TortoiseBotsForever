@@ -44151,6 +44151,30 @@ static void TestAwayWaitTwoLapsBeforeThePause()
         CHECK(order == "pullback 68" && r.state == State::Running);
         CHECK(ms >= 308000 && ms <= 308000 + 2 * kTickMs);
     }
+    // (e) The deadline handoff: the lap tick that spends the wait pauses there, so a unit of the formation that the read
+    // lists on the next tick (visible, still out of shot) cannot leave the spent gate to an approach or a plain pull.
+    for (int k = 0; k < 2; ++k)
+    {
+        DungeonPlan p = plan(0, k > 0);
+        Run r = Start(&p, 1);
+        Facts f = facts(k > 0);
+        while (r.standPullMs < 605000 && r.state == State::Running)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.standPullMs == 605000);
+        CHECK(Tick(r, f).empty()); // the lap tick: 606 s, past the 605.2 s wait
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == (k
+            ? "stand pull: 11368 0x0000000000000044 cannot be shot from the stand (its formation 0x0000000000000064 stayed "
+              "out of sight of the stand for 605 s); .bot run resume pulls it as a plain pull"
+            : "stand pull: patroller 11368 0x0000000000000044 never came into shot after 605 s (its formation "
+              "0x0000000000000064 stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or .bot run skip"));
+        f.units.push_back(PatrolUnit(68, 11368, 60.0f, 100)); // visible now, out of shot (in shot: 29.0 yd)
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1); // the pause stands, never a pull on the player's behalf
+        CHECK(Resume(r));
+        Tick(r, f);
+        CHECK(r.state != State::Paused); // once only: the resume goes on to the plain pull
+    }
 }
 
 // #1028: a kPlanFlagStandPullNoWalk row that stalls PAUSES (like a boss row), never ends "skipped, not cleared" or deferred:
