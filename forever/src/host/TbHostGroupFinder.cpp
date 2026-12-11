@@ -6,6 +6,9 @@
 // listing the core shows and accepts). A player who applies to or invites a bot of such a group is put into it, becomes
 // its leader and the bots follow him; the listing is removed then. The pass is cheap: one 5 s tick over the few tracked
 // listings, no world scan and no per-bot work.
+//
+// Every change to a listing goes through the pure state machine of host/TbGroupFinderPure.h (Phase, Event, Step): a pass
+// classifies what it sees into one Event, Step names the one transition, and the code below only carries that act out.
 #include "host/TbHostGroupFinder.h"
 #include "host/TbGroupFinderPure.h"
 #include "host/TbHostLfgFill.h"
@@ -155,6 +158,20 @@ std::string BotName(ObjectGuid guid)
     return bot ? bot->GetName() : guid.ToString();
 }
 
+// A connected player or bot that is out of the world is in transit (a far teleport waits for its acknowledgement), not gone:
+// ObjectAccessor::FindPlayer hides both, so the connected lookup tells them apart.
+Presence PresenceOfGuid(ObjectGuid guid)
+{
+    Player* player = ObjectAccessor::FindConnectedPlayer(guid);
+    return PresenceOf(player != nullptr, player && player->IsInWorld());
+}
+
+// A party a player leads that the module still tracks, by its group's GUID.
+bool TracksParty(ObjectGuid const& group)
+{
+    return S().takenOver.find(group.GetCounter()) != S().takenOver.end();
+}
+
 Owner OwnerOf(Listing const& listing)
 {
     return Owner{ listing.group, listing.leader, listing.player };
@@ -252,6 +269,7 @@ bool TryPendingRelease(PendingRelease const& pending)
     facts.raidGroup = raidGroup;
     facts.otherGroup = group && !raidGroup && !listingGroup;
     facts.otherMaster = !master.IsEmpty() && !OwnsMaster(pending.owner, master);
+    facts.rejoined = listingGroup && TracksParty(pending.owner.group);   // the player took it back into his party
     ReleaseStep const step = ReleaseStepFor(facts);
     if (step == ReleaseStep::Forget)
         return true;
@@ -335,92 +353,147 @@ Group* TrackedParty(Player* player, ObjectGuid const& groupGuid)
     return nullptr;
 }
 
+// Why a listing ended, for the log: one line per event.
+char const* EndReason(Event event)
+{
+    switch (event)
+    {
+        case Event::LeaderGone: return "leader or group gone";
+        case Event::MemberLost:
+        case Event::SeatCountOff: return "a member left";
+        case Event::EnteredInstance: return "the group entered an instance";
+        case Event::PlayerLoggedOut:
+        case Event::PlayerLeftParty: return "the player left the group";
+        case Event::FillSwitchedOff: return "the Group Finder fill was switched off";
+        case Event::ServerShutdown: return "server shutdown";
+        default: return "ended";
+    }
+}
+
+// Ends a listing as the table says: the bots go back to the pool only when the act is EndRelease.
+void EndByTable(Listing& listing, Phase phase, Event event)
+{
+    EndListing(listing, EndReason(event), Step(phase, event).act == Act::EndRelease);
+}
+
+// A player leads the bot-led party now: the bots follow him, the board entry goes (its key goes with it, so that bot may lead
+// a new listing) and the party is tracked by its group instead.
+void BeginTakeover(std::map<std::uint64_t, Listing>::iterator itr, ObjectGuid player)
+{
+    State& s = S();
+    HandOver(itr->second, player);
+    if (Player* leader = ObjectAccessor::FindPlayer(itr->second.leader))
+        GroupFinderListings::RemoveBotListing(leader);
+    itr->second.live = false;
+    itr->second.player = player;
+    Listing taken = std::move(itr->second);
+    s.listings.erase(itr);
+    s.takenOver[taken.group.GetCounter()] = std::move(taken);
+}
+
+// The tick over a Listed party: classify, then carry out the table's transition.
+void PruneListed(std::map<std::uint64_t, Listing>::iterator& itr)
+{
+    State& s = S();
+    Listing& listing = itr->second;
+    Player* leader = ObjectAccessor::FindConnectedPlayer(listing.leader);
+    ListedFacts facts;
+    facts.leader = PresenceOf(leader != nullptr, leader && leader->IsInWorld());
+    Group* group = facts.leader == Presence::Present ? leader->GetGroup() : nullptr;
+    facts.leaderLeadsGroup = group && group->GetGUID() == listing.group && group->IsLeader(listing.leader);
+    ObjectGuid player;
+    if (facts.leader == Presence::Present && facts.leaderLeadsGroup)
+    {
+        for (ObjectGuid const& member : listing.members)
+        {
+            Player* bot = ObjectAccessor::FindConnectedPlayer(member);
+            if (!bot || !group->IsMember(member) || (bot->IsInWorld() && bot->GetGroup() != group))
+                facts.memberLost = true;
+            else if (!bot->IsInWorld())
+                facts.memberInTransit = true;
+        }
+        // A player who joined through a path the hook did not take over leads the party now.
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (!BotMgr::Instance().IsBot(slot.guid))
+                player = slot.guid;
+        facts.playerInGroup = !player.IsEmpty();
+        facts.seatCountOff = group->GetMembersCount() != listing.members.size();
+        facts.inInstance = leader->GetMap() && (leader->GetMap()->IsDungeon() || leader->GetMap()->IsRaid());
+    }
+    Event const event = ClassifyListed(facts);
+    Transition const step = Step(Phase::Listed, event);
+    if (step.act == Act::Takeover)
+    {
+        std::string const who = BotName(player);
+        BeginTakeover(itr++, player);
+        LogLine(who + " is in the bot-led group and leads it");
+        return;
+    }
+    if (step.next == Phase::Ended)
+    {
+        EndByTable(listing, Phase::Listed, event);
+        itr = s.listings.erase(itr);
+        return;
+    }
+    ++itr;
+}
+
+// The tick over a TakenOver party. His group, not the bot leader's: the player may have removed that bot, which no longer
+// names the group. While a battleground raid holds him the core keeps the party in GetOriginalGroup(), and while he is between
+// worlds nothing is judged at all: only a player in the world who is in neither group, or who logged out, ends it.
+void PruneTakenOver(std::map<std::uint64_t, Listing>::iterator& itr)
+{
+    State& s = S();
+    Listing& listing = itr->second;
+    Player* player = ObjectAccessor::FindConnectedPlayer(listing.player);
+    TakenFacts facts;
+    facts.player = PresenceOf(player != nullptr, player && player->IsInWorld());
+    Group* group = nullptr;
+    std::vector<ObjectGuid> departed;
+    if (facts.player == Presence::Present)
+    {
+        group = TrackedParty(player, listing.group);
+        facts.inParty = group && group->IsMember(listing.player);
+        if (facts.inParty)
+        {
+            departed = DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); });
+            facts.botLeft = !departed.empty();
+        }
+    }
+    Event const event = ClassifyTakenOver(facts);
+    Transition const step = Step(Phase::TakenOver, event);
+    if (step.act == Act::ReleaseDeparted)
+    {
+        Owner const owner = OwnerOf(listing);
+        for (ObjectGuid const& gone : departed)
+        {
+            // Not in the listing's group: its forced role is put back, nothing else. A battleground raid may hold it.
+            if (ReleaseMember(owner, gone))
+                LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
+            else
+                QueueRelease(owner, gone);
+            listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
+        }
+    }
+    if (step.next == Phase::Ended)
+    {
+        EndByTable(listing, Phase::TakenOver, event);
+        itr = s.takenOver.erase(itr);
+        return;
+    }
+    ++itr;
+}
+
 // Removes listings whose leader, group or members are gone, or which entered an instance without the hook seeing the
-// player; a party a player took over is watched by its group until he leaves it.
+// player; a party a player took over is watched by its group until he leaves it. Kept releases are retried first.
 void Prune()
 {
     State& s = S();
     RetryPendingReleases();
     for (auto itr = s.listings.begin(); itr != s.listings.end();)
-    {
-        Listing& listing = itr->second;
-        Player* leader = ObjectAccessor::FindPlayer(listing.leader);
-        Group* group = leader ? leader->GetGroup() : nullptr;
-        bool const valid = leader && leader->IsInWorld() && group && group->GetGUID() == listing.group &&
-            group->IsLeader(listing.leader);
-        if (!valid)
-        {
-            EndListing(listing, "leader or group gone", true);
-            itr = s.listings.erase(itr);
-            continue;
-        }
-        bool lost = false;
-        for (ObjectGuid const& member : listing.members)
-        {
-            Player* bot = ObjectAccessor::FindPlayer(member);
-            if (!bot || !bot->IsInWorld() || bot->GetGroup() != group)
-            {
-                lost = true;
-                break;
-            }
-        }
-        if (lost)
-        {
-            EndListing(listing, "a member left", true);
-            itr = s.listings.erase(itr);
-            continue;
-        }
-        // A player who joined through a path the hook did not take over keeps his group and the listing goes.
-        ObjectGuid player;
-        for (Group::MemberSlot const& slot : group->GetMemberSlots())
-            if (!BotMgr::Instance().IsBot(slot.guid))
-                player = slot.guid;
-        if (!player.IsEmpty())
-        {
-            HandOver(listing, player);
-            EndListing(listing, "a player joined", false);
-            itr = s.listings.erase(itr);
-            continue;
-        }
-        if (group->GetMembersCount() != listing.members.size())
-        {
-            EndListing(listing, "a member left", true);
-            itr = s.listings.erase(itr);
-            continue;
-        }
-        if (leader->GetMap() && (leader->GetMap()->IsDungeon() || leader->GetMap()->IsRaid()))
-        {
-            EndListing(listing, "the group entered an instance", true);
-            itr = s.listings.erase(itr);
-            continue;
-        }
-        ++itr;
-    }
+        PruneListed(itr);
     for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)
-    {
-        Listing& listing = itr->second;
-        // Keep the bots with the player while he is in the listing's group; when he leaves, hands them back.
-        // His group, not the bot leader's: the player may have removed that bot, which no longer names the group.
-        Player* player = ObjectAccessor::FindPlayer(listing.player);
-        Group* group = TrackedParty(player, listing.group);
-        if (player && player->IsInWorld() && group && group->IsMember(listing.player))
-        {
-            Owner const owner = OwnerOf(listing);
-            for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
-            {
-                // Not in the listing's group: its forced role is put back, nothing else. A battleground raid may hold it.
-                if (ReleaseMember(owner, gone))
-                    LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
-                else
-                    QueueRelease(owner, gone);
-                listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
-            }
-            ++itr;
-            continue;
-        }
-        EndListing(listing, "the player left the group", true);
-        itr = s.takenOver.erase(itr);
-    }
+        PruneTakenOver(itr);
 }
 
 void Rollback(std::vector<ObjectGuid> const& picked)
@@ -562,8 +635,10 @@ bool TryForm(Player* searcher)
     listing.members = picked;
     // The leader's key must be free before the board shows the crew: a listing the module cannot track would take applies
     // it cannot answer, and a second crew under the same leader would stay invisible to pruning and the faction bound.
-    auto const entry = s.listings.emplace(leaderGuid.GetCounter(), listing);
-    if (!entry.second)
+    bool registered = false;
+    if (Step(s.listings.count(leaderGuid.GetCounter()) ? Phase::Listed : Phase::Ended, Event::RelistAttempt).act != Act::Refuse)
+        registered = s.listings.emplace(leaderGuid.GetCounter(), listing).second;
+    if (!registered)
     {
         Rollback(picked);
         LogLine("no bot-led listing: the leader's key is still taken");
@@ -591,9 +666,9 @@ void Update(std::uint32_t diff)
     if (!s.enabled)
     {
         for (auto& [key, listing] : s.listings)
-            EndListing(listing, "the Group Finder fill was switched off", true);
+            EndByTable(listing, Phase::Listed, Event::FillSwitchedOff);
         for (auto& [key, listing] : s.takenOver)
-            EndListing(listing, "the Group Finder fill was switched off", false);
+            EndByTable(listing, Phase::TakenOver, Event::FillSwitchedOff);
         s.listings.clear();
         s.takenOver.clear();
     }
@@ -628,9 +703,9 @@ public:
     void OnShutdown() override
     {
         for (auto& [key, listing] : S().listings)
-            EndListing(listing, "server shutdown", true);
+            EndByTable(listing, Phase::Listed, Event::ServerShutdown);
         for (auto& [key, listing] : S().takenOver)
-            EndListing(listing, "server shutdown", true);
+            EndByTable(listing, Phase::TakenOver, Event::ServerShutdown);
         S().listings.clear();
         S().takenOver.clear();
         S().pending.clear();
@@ -708,6 +783,8 @@ public:
         auto itr = S().listings.find(leaderGuid.GetCounter());
         if (itr == S().listings.end())
             return false;
+        if (Step(Phase::Listed, Event::PlayerApplied).act != Act::Takeover)
+            return false;
 
         JoinFacts facts;
         facts.moduleOwned = true;
@@ -715,7 +792,8 @@ public:
             Listing const& listing = itr->second;
             Player* leader = ObjectAccessor::FindPlayer(leaderGuid);
             facts.listingLive = listing.live;
-            facts.leaderInGroup = leader && leader->IsInWorld() && leader->GetGroup() == group && group->IsLeader(leaderGuid);
+            facts.leaderInGroup = leader && leader->IsInWorld() && leader->GetGroup() == group &&
+                group->GetGUID() == listing.group && group->IsLeader(leaderGuid);
             facts.minLevel = listing.minLevel;
             facts.maxLevel = listing.maxLevel;
             facts.size = listing.size;
@@ -739,18 +817,11 @@ public:
 
         group->SetLfgRoles(applicant->GetGUID(), lfgfill::CoreRoleBits(RoleOfPlayer(applicant)) | lfgfill::CoreRoleLeader);
         group->ChangeLeader(applicant->GetGUID());
-        HandOver(itr->second, applicant->GetGUID());
-        if (Player* leader = ObjectAccessor::FindPlayer(leaderGuid))
-            GroupFinderListings::RemoveBotListing(leader);
-        itr->second.live = false;
-        itr->second.player = applicant->GetGUID();
         std::string const who = applicant->GetName();
         std::uint32_t const activity = itr->second.activityId;
-        // The bot's key must go with the board entry: that bot is a free bot again and may lead a new listing, which a
+        // The bot's key goes with the board entry: that bot is a free bot again and may lead a new listing, which a
         // leftover entry would hide from applies and pruning. The party is tracked by its group instead.
-        Listing taken = std::move(itr->second);
-        S().listings.erase(itr);
-        S().takenOver[taken.group.GetCounter()] = std::move(taken);
+        BeginTakeover(itr, applicant->GetGUID());
         LogLine(who + " joined the bot-led activity " + std::to_string(activity) + " and leads it");
         return true;
     }

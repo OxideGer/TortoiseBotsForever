@@ -14,6 +14,8 @@ standalone by forever/tools/test_group_finder_policy.cpp and the fill policy by 
   9 the off build registers nothing through its lfg stub
  10 a release a battleground or battlefield raid blocks is kept and retried on later passes
  11 a pending release waits out a far transfer, and a binding is checked before the party ungroup
+ 12 every change to a listing goes through the pure takeover/release state machine (Step), and a player or bot that is
+    connected but out of the world is in transit, never gone
 """
 import pathlib
 import re
@@ -50,6 +52,14 @@ class Wiring(unittest.TestCase):
         self.config_h = read(CONFIG_H)
         self.config_cpp = read(CONFIG_CPP)
         self.cmake = read(CMAKE_PATH)
+
+    def taken_over_pass(self):
+        start = self.hooks.index("void PruneTakenOver(")
+        return self.hooks[start:self.hooks.index("// Removes listings whose leader", start)]
+
+    def listed_pass(self):
+        start = self.hooks.index("void PruneListed(")
+        return self.hooks[start:self.hooks.index("// The tick over a TakenOver party", start)]
 
     def test_service_is_slice_only(self):
         self.assertIn('EXCLUDE REGEX "/forever/src/(slice/[^/]*|host/TbHost[^/]*)\\\\.cpp$"', self.cmake)
@@ -92,17 +102,18 @@ class Wiring(unittest.TestCase):
     def test_join_puts_the_player_in_and_makes_him_leader(self):
         self.assertIn("group->AddMember(applicant)", self.hooks)
         self.assertIn("group->ChangeLeader(applicant->GetGUID());", self.hooks)
-        self.assertIn("HandOver(itr->second, applicant->GetGUID());", self.hooks)
+        self.assertIn("BeginTakeover(itr, applicant->GetGUID());", self.hooks)
+        begin = self.hooks.index("void BeginTakeover(")
+        takeover = self.hooks[begin:self.hooks.index("// The tick over a Listed party", begin)]
+        self.assertIn("HandOver(itr->second, player);", takeover)
         self.assertIn("BotMgr::Instance().SetMaster(member, player);", self.hooks)
         self.assertIn("group->SetLfgRoles(applicant->GetGUID(),", self.hooks)
-        self.assertIn("itr->second.player = applicant->GetGUID();", self.hooks)
-        self.assertIn('EndListing(listing, "the player left the group", true);', self.hooks)
+        self.assertIn("itr->second.player = player;", takeover)
+        self.assertIn('case Event::PlayerLeftParty: return "the player left the group";', self.hooks)
 
     def test_takeover_releases_a_departed_member(self):
         # #1029 f3: the takeover branch releases a member that left the group before it keeps the listing.
-        start = self.hooks.index("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)")
-        end = self.hooks.index('EndListing(listing, "the player left the group"', start)
-        branch = self.hooks[start:end]
+        branch = self.taken_over_pass()
         departed = branch.index("DepartedMembers(listing.members")
         released = branch.index("ReleaseMember(owner, gone)")
         queued = branch.index("QueueRelease(owner, gone)")
@@ -113,11 +124,9 @@ class Wiring(unittest.TestCase):
     def test_taken_over_listing_watches_the_players_group(self):
         # The player who took over may remove the original bot leader: that bot names neither a group nor the party, so
         # the takeover branch resolves the group from the player and only ends the listing when HE is out of it.
-        start = self.hooks.index("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)")
-        end = self.hooks.index('EndListing(listing, "the player left the group"', start)
-        branch = self.hooks[start:end]
-        self.assertIn("Group* group = TrackedParty(player, listing.group);", branch)
-        self.assertNotIn("FindPlayer(listing.leader)", branch)
+        branch = self.taken_over_pass()
+        self.assertIn("group = TrackedParty(player, listing.group);", branch)
+        self.assertNotIn("listing.leader", branch)
         self.assertIn("group->IsMember(listing.player)", branch)
 
     def test_a_battleground_keeps_the_taken_over_party(self):
@@ -130,8 +139,7 @@ class Wiring(unittest.TestCase):
         self.assertIn("group->isBGGroup()", body)
         self.assertIn("group->isBFGroup()", body)
         self.assertEqual(body.count("group->GetGUID() == groupGuid"), 2)
-        pruned = self.hooks[self.hooks.index("for (auto itr = s.takenOver.begin();"):]
-        self.assertIn("Group* group = TrackedParty(player, listing.group);", pruned)
+        self.assertIn("group = TrackedParty(player, listing.group);", self.taken_over_pass())
 
     def test_a_release_a_raid_blocks_is_retried(self):
         # A battleground or battlefield raid holds the bot until the match ends, so its release cannot run now. That
@@ -196,12 +204,13 @@ class Wiring(unittest.TestCase):
         # tracked by its group, so a second listing under that bot registers and answers applies while the first party
         # stays together, and each party is pruned in its own pass.
         moved = self.hooks.index("Listing taken = std::move(itr->second);")
-        erased = self.hooks.index("S().listings.erase(itr);", moved)
-        keyed = self.hooks.index("S().takenOver[taken.group.GetCounter()] = std::move(taken);", erased)
+        erased = self.hooks.index("s.listings.erase(itr);", moved)
+        keyed = self.hooks.index("s.takenOver[taken.group.GetCounter()] = std::move(taken);", erased)
         self.assertLess(erased, keyed)
         self.assertLess(moved, erased)
         prune = self.hooks.index("void Prune()")
-        self.assertIn("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)", self.hooks[prune:])
+        self.assertIn("for (auto itr = s.takenOver.begin(); itr != s.takenOver.end();)\n        PruneTakenOver(itr);",
+                      self.hooks[prune:])
         self.assertIn("auto itr = S().listings.find(leaderGuid.GetCounter());", self.hooks)
 
     def test_a_new_crew_registers_before_it_is_published(self):
@@ -209,11 +218,12 @@ class Wiring(unittest.TestCase):
         # the fresh party back instead of leaving an untracked listing that answers no apply and escapes the bound.
         start = self.hooks.index("bool TryForm(Player* searcher)")
         body = self.hooks[start:self.hooks.index("void Update(std::uint32_t diff)", start)]
-        registered = body.index("s.listings.emplace(leaderGuid.GetCounter(), listing)")
+        registered = body.index("registered = s.listings.emplace(leaderGuid.GetCounter(), listing).second;")
         published = body.index("GroupFinderListings::PostBotListing(leader, 0, activities, name,")
         self.assertLess(registered, published)
+        self.assertIn("Event::RelistAttempt).act != Act::Refuse", body[:registered])
         refusal = body[registered:published]
-        self.assertIn("if (!entry.second)", refusal)
+        self.assertIn("if (!registered)", refusal)
         self.assertIn("Rollback(picked);", refusal)
 
     def test_a_taken_over_party_ends_without_touching_the_board(self):
@@ -235,6 +245,54 @@ class Wiring(unittest.TestCase):
         self.assertIn("(master == owner.leader || (!owner.player.IsEmpty() && master == owner.player))",
                       self.hooks[owns:start])
         self.assertEqual(body.count("OwnsMaster(owner, master)"), 2)   # ungrouped and before the party ungroup
+
+    def test_every_change_goes_through_the_state_machine(self):
+        # Ending, taking over, releasing departed bots, refusing a re-listing and a join each read Step()'s act: no pass
+        # decides on its own, so a worldport or a battleground transfer cannot reach a release path the table denies.
+        for fragment in ("ClassifyListed(facts)", "Step(Phase::Listed, event)", "ClassifyTakenOver(facts)",
+                         "Step(Phase::TakenOver, event)", "Step(phase, event).act == Act::EndRelease",
+                         "Step(Phase::Listed, Event::PlayerApplied).act != Act::Takeover"):
+            self.assertIn(fragment, self.hooks, fragment)
+        self.assertEqual(self.hooks.count("EndListing("), 2)   # its definition and EndByTable, the one caller
+        self.assertEqual(self.hooks.count("EndByTable("), 7)   # definition, the two prunes, switched off x2, shutdown x2
+        for call in ("EndByTable(listing, Phase::Listed, Event::FillSwitchedOff);",
+                     "EndByTable(listing, Phase::TakenOver, Event::FillSwitchedOff);",
+                     "EndByTable(listing, Phase::Listed, Event::ServerShutdown);",
+                     "EndByTable(listing, Phase::TakenOver, Event::ServerShutdown);"):
+            self.assertIn(call, self.hooks, call)
+        listed = self.listed_pass()
+        self.assertIn("act == Act::Takeover", listed)
+        self.assertIn("BeginTakeover(itr++, player);", listed)
+        taken = self.taken_over_pass()
+        self.assertIn("step.act == Act::ReleaseDeparted", taken)
+        self.assertIn("EndByTable(listing, Phase::TakenOver, event);", taken)
+        for name in ("enum class Phase", "enum class Event", "inline Transition Step(Phase phase, Event event)",
+                     "inline Event ClassifyListed(", "inline Event ClassifyTakenOver("):
+            self.assertIn(name, self.pure, name)
+
+    def test_a_player_in_transit_is_not_a_player_who_left(self):
+        # r5: a far teleport takes the player out of the world and ObjectAccessor::FindPlayer then returns null. The taken-over
+        # pass reads the connected lookup, tells Transit from Gone, and a Transit pass ends and releases nothing.
+        taken = self.taken_over_pass()
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(listing.player)", taken)
+        self.assertNotIn("ObjectAccessor::FindPlayer(", taken)
+        self.assertIn("PresenceOf(player != nullptr, player && player->IsInWorld())", taken)
+        self.assertIn("if (facts.player == Presence::Present)", taken)   # the groups are only read in the world
+        # Ending is decided by the table, and the table keeps a transit event whole.
+        self.assertIn("if (step.next == Phase::Ended)", taken)
+        listed = self.listed_pass()
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(listing.leader)", listed)
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(member)", listed)
+        self.assertIn("facts.memberInTransit = true;", listed)
+
+    def test_a_pending_release_a_player_took_back_is_forgotten(self):
+        retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
+        body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
+        self.assertIn("facts.rejoined = listingGroup && TracksParty(pending.owner.group);", body)
+        self.assertIn("bool TracksParty(ObjectGuid const& group)", self.hooks)
+
+    def test_the_join_hook_checks_the_listings_group(self):
+        self.assertIn("group->GetGUID() == listing.group && group->IsLeader(leaderGuid)", self.hooks)
 
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.

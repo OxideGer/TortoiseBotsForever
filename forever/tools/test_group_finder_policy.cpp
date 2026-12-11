@@ -3,9 +3,11 @@
 //
 // The cases are the ones the live hooks depend on: the client's plain and shifted activity ids, the five-player dungeon
 // chosen for a level (raids are never filled), the listing's own timer, the per-faction listing bound, the rule that
-// lets a player join a bot-led group, and the retry of a release a raid match or a far transfer blocks.
+// lets a player join a bot-led group, the retry of a release a raid match or a far transfer blocks, and the takeover /
+// release state machine of a listing (every phase x event cell, and the classifiers that turn what a pass sees into an event).
 #include "forever/src/host/TbGroupFinderPure.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -152,6 +154,118 @@ int main()
         both.otherGroup = true;
         both.otherMaster = true;
         CHECK(gf::ReleaseStepFor(both) == gf::ReleaseStep::Forget);
+    }
+
+    // ---- a pending release the player took back is his again ----
+    {
+        gf::ReleaseFacts rejoined;
+        rejoined.rejoined = true;
+        CHECK(gf::ReleaseStepFor(rejoined) == gf::ReleaseStep::Forget);
+        rejoined.raidGroup = true;   // still in the match: wait first, judge after
+        CHECK(gf::ReleaseStepFor(rejoined) == gf::ReleaseStep::Wait);
+    }
+
+    // ---- the takeover / release state machine: one transition for every (phase, event) ----
+    {
+        using gf::Act;
+        using gf::Event;
+        using gf::Phase;
+        // The expected matrix, written out cell by cell (rows: Listed, TakenOver, Ended; columns: the Event order).
+        struct Cell { Phase next; Act act; };
+        Event const events[] =
+        {
+            Event::LeaderGone, Event::LeaderInTransit, Event::MemberLost, Event::MemberInTransit, Event::PlayerInGroup,
+            Event::SeatCountOff, Event::EnteredInstance, Event::ListedIntact, Event::PlayerLoggedOut, Event::PlayerInTransit,
+            Event::PlayerLeftParty, Event::BotLeftParty, Event::PartyIntact, Event::PlayerApplied, Event::RelistAttempt,
+            Event::FillSwitchedOff, Event::ServerShutdown,
+        };
+        CHECK(sizeof(events) / sizeof(events[0]) == gf::kEventCount);
+        CHECK(std::size_t(Event::ServerShutdown) + 1 == gf::kEventCount);
+        CHECK(std::size_t(Phase::Ended) + 1 == gf::kPhaseCount);
+        Cell const K{ Phase::Listed, Act::Keep };
+        Cell const Er{ Phase::Ended, Act::EndRelease };
+        Cell const Ek{ Phase::Ended, Act::EndKeep };
+        Cell const To{ Phase::TakenOver, Act::Takeover };
+        Cell const T{ Phase::TakenOver, Act::Keep };
+        Cell const Td{ Phase::TakenOver, Act::ReleaseDeparted };
+        Cell const Tr{ Phase::TakenOver, Act::Refuse };
+        Cell const Lr{ Phase::Listed, Act::Refuse };
+        Cell const E{ Phase::Ended, Act::Keep };
+        Cell const Eo{ Phase::Ended, Act::Refuse };
+        Cell const matrix[3][17] =
+        {
+            // Listed: bots lead it. Transit and a stranger's event change nothing; a player taking it moves it to TakenOver.
+            { Er, K, Er, K, To, Er, Er, K,   K, K, K, K, K,   To, Lr, Er, Er },
+            // TakenOver: only the player's logout, his leaving the party or a shutdown ends it with a release; a bot that left
+            // is released alone; transit and intact keep everything; the switch ends it without breaking the party up.
+            { T, T, T, T, T, T, T, T,   Er, T, Er, Td, T,   Tr, T, Ek, Er },
+            // Ended: nothing happens, a join is refused.
+            { E, E, E, E, E, E, E, E,   E, E, E, E, E,   Eo, E, E, E },
+        };
+        Phase const phases[] = { Phase::Listed, Phase::TakenOver, Phase::Ended };
+        for (int p = 0; p < 3; ++p)
+            for (int e = 0; e < 17; ++e)
+            {
+                gf::Transition const got = gf::Step(phases[p], events[e]);
+                if (got.next != matrix[p][e].next || got.act != matrix[p][e].act)
+                    std::printf("FAIL Step(phase %d, event %d): got next %d act %d\n", p, e, int(got.next), int(got.act));
+                ++g_checks;
+                g_fail += got.next != matrix[p][e].next || got.act != matrix[p][e].act;
+            }
+        // Safety property over the whole table: only the three player-or-bot-loss events, the switch-off of a bot-led
+        // listing and the shutdown ever release bots; a worldport, a battleground transfer or any stray event never does.
+        for (Phase phase : phases)
+            for (Event event : events)
+            {
+                gf::Transition const t = gf::Step(phase, event);
+                bool const releases = t.act == Act::EndRelease || t.act == Act::ReleaseDeparted;
+                bool const mayRelease = event == Event::LeaderGone || event == Event::MemberLost ||
+                    event == Event::SeatCountOff || event == Event::EnteredInstance || event == Event::PlayerLoggedOut ||
+                    event == Event::PlayerLeftParty || event == Event::BotLeftParty || event == Event::FillSwitchedOff ||
+                    event == Event::ServerShutdown;
+                CHECK(!releases || mayRelease);
+                CHECK(!(event == Event::PlayerInTransit || event == Event::LeaderInTransit || event == Event::MemberInTransit) ||
+                      (t.act == Act::Keep && t.next == phase));
+                CHECK(phase != Phase::Ended || t.next == Phase::Ended);   // terminal
+            }
+
+        // The taken-over classifier: a player between worlds is never a player who left.
+        gf::TakenFacts taken;
+        CHECK(gf::ClassifyTakenOver(taken) == Event::PartyIntact);
+        taken.botLeft = true;
+        CHECK(gf::ClassifyTakenOver(taken) == Event::BotLeftParty);
+        taken.inParty = false;
+        CHECK(gf::ClassifyTakenOver(taken) == Event::PlayerLeftParty);
+        taken.player = gf::Presence::Transit;   // worldport, teleport, instance change, battleground transfer
+        CHECK(gf::ClassifyTakenOver(taken) == Event::PlayerInTransit);
+        taken.inParty = true;
+        CHECK(gf::ClassifyTakenOver(taken) == Event::PlayerInTransit);
+        taken.player = gf::Presence::Gone;
+        CHECK(gf::ClassifyTakenOver(taken) == Event::PlayerLoggedOut);
+        CHECK(gf::PresenceOf(false, false) == gf::Presence::Gone);
+        CHECK(gf::PresenceOf(true, false) == gf::Presence::Transit);
+        CHECK(gf::PresenceOf(true, true) == gf::Presence::Present);
+
+        // The bot-led classifier and its precedence.
+        gf::ListedFacts listed;
+        CHECK(gf::ClassifyListed(listed) == Event::ListedIntact);
+        listed.inInstance = true;
+        CHECK(gf::ClassifyListed(listed) == Event::EnteredInstance);
+        listed.seatCountOff = true;
+        CHECK(gf::ClassifyListed(listed) == Event::SeatCountOff);
+        listed.memberInTransit = true;
+        CHECK(gf::ClassifyListed(listed) == Event::MemberInTransit);
+        listed.playerInGroup = true;
+        CHECK(gf::ClassifyListed(listed) == Event::PlayerInGroup);
+        listed.memberLost = true;
+        CHECK(gf::ClassifyListed(listed) == Event::MemberLost);
+        listed.leaderLeadsGroup = false;
+        CHECK(gf::ClassifyListed(listed) == Event::LeaderGone);
+        listed.leaderLeadsGroup = true;
+        listed.leader = gf::Presence::Transit;
+        CHECK(gf::ClassifyListed(listed) == Event::LeaderInTransit);
+        listed.leader = gf::Presence::Gone;
+        CHECK(gf::ClassifyListed(listed) == Event::LeaderGone);
     }
 
     // ---- a player may join only a live, in-band, same-faction module group with a seat ----
