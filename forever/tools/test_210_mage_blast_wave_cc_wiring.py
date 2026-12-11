@@ -88,8 +88,12 @@ def check_assigned_mark_guard(tval_cpp):
         raise AssertionError("the caster's own assignment misses a mark an order gave to another bot")
     if "IsCcMark(unit)" not in body:
         raise AssertionError("only a crowd-control mark icon counts, not every icon")
-    if "IsHeldCcMark(unit)" not in body:
-        raise AssertionError("a not-yet-pulled CC mark must stay held inside the burst")
+    if "sServerFacade.IsHostileTo(unit, bot)" not in body:
+        raise AssertionError("a friendly raid mark (a Moon on an ally) must never hold the burst")
+    if "bot->IsValidAttackTarget(unit)" not in body:
+        raise AssertionError("only a unit the burst can hit may hold it")
+    if "CcMarkBlocksArea(" not in body:
+        raise AssertionError("an untouched mark must stay held while only marks fight elsewhere")
     if "IsOwnReadyCcMark(unit)" not in body:
         raise AssertionError("the caster's own mark it will CC must be spared inside the burst")
     if "CcAreaSpellBlocked(false, held, ownMark, ownMark && OnlyMarksLeftCached())" not in body:
@@ -158,6 +162,12 @@ class BlastWaveGuardTest(unittest.TestCase):
             check_assigned_mark_guard(TVAL_CPP.replace("group->GetTargetIcon(index)", "ObjectGuid()"))
         with self.assertRaises(AssertionError):
             check_assigned_mark_guard(TVAL_CPP.replace("|| !IsCcMark(unit))", "|| false)"))
+        with self.assertRaises(AssertionError):
+            check_assigned_mark_guard(TVAL_CPP.replace("!sServerFacade.IsHostileTo(unit, bot)", "false"))
+        with self.assertRaises(AssertionError):
+            check_assigned_mark_guard(TVAL_CPP.replace(
+                "CcMarkBlocksArea(IsCcTarget(unit), sServerFacade.IsInCombat(unit), OnlyMarksLeftCached())",
+                "IsHeldCcMark(unit)"))
         with self.assertRaises(AssertionError):
             check_callers(CAST_CPP, MAGE.replace("ccGuard.AreaSpellBlocked(bot, radius)",
                                                  "ccGuard.BreakableCcNear(bot, radius)"))

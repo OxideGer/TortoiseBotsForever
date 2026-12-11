@@ -244,12 +244,18 @@ bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool include
         if (guid.IsEmpty())
             continue;
         Unit* unit = ai->GetUnit(guid);
+        // A raid mark can sit on an ally (a Moon on a party member): an enemy
+        // area only touches what this bot may hit, so a friendly mark never
+        // holds the burst. An unpulled enemy still passes.
         if (!unit || !CcGuardCountsUnit(unit == skip) || !sServerFacade.IsAlive(unit) ||
+            !sServerFacade.IsHostileTo(unit, bot) || !bot->IsValidAttackTarget(unit) ||
             !center->IsWithinDistInMap(unit, radius, false) || !IsCcMark(unit))
             continue;
-        // Same verdicts as for an in-list mark: the hold covers any owner's
-        // unpulled mark, and only the caster's own mark is spared once free.
-        bool const held = includeMarks && IsHeldCcMark(unit);
+        // Same verdicts as for an in-list mark, except that an untouched mark
+        // stays held even while only marks fight elsewhere: that release ends
+        // re-CC for the fight in progress, not a burst over a second pack.
+        bool const held = includeMarks &&
+            CcMarkBlocksArea(IsCcTarget(unit), sServerFacade.IsInCombat(unit), OnlyMarksLeftCached());
         bool const ownMark = IsOwnReadyCcMark(unit);
         if (CcAreaSpellBlocked(false, held, ownMark, ownMark && OnlyMarksLeftCached()))
             return true;

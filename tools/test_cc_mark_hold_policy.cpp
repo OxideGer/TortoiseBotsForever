@@ -109,6 +109,18 @@ int main()
     CHECK(!CcAreaSpellBlocked(false, CcMarkHeld(Free(CcMarkHoldSeconds + 1, true)), false, false));
     CHECK(CcAreaSpellBlocked(false, CcMarkHeld(Free(5, true)), false, false));
 
+    // A mark the party has not pulled yet, found by the group's CC icons (an
+    // order gives the mark to one bot and clears it from the others, so a
+    // burst's caster cannot read it from its own assignment). The hit is only
+    // on what the blast can touch (a friendly Moon is no enemy), and the mark
+    // stays held even while only CC marks fight elsewhere: the party ending
+    // one pull on its marks must not let a burst open a second pack.
+    CHECK(CcMarkBlocksArea(true, false, true));    // unpulled, another fight's marks left
+    CHECK(CcMarkBlocksArea(true, false, false));
+    CHECK(CcMarkBlocksArea(true, true, false));    // fighting, other enemies left: held
+    CHECK(!CcMarkBlocksArea(true, true, true));    // only marks left: kill them
+    CHECK(!CcMarkBlocksArea(false, false, false)); // not a CC mark: nothing to spare
+
     // Interrupts on an enemy healer (Kick, Shield Bash, ...) skip a held
     // mark: a Moon Oracle casting Healing Wave in its hold window is the CC
     // bot's, and Kick / Shield Bash deal damage.

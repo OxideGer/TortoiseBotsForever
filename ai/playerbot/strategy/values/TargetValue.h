@@ -101,7 +101,9 @@ namespace ai
         // crowd-control marks (its CC raid icons) are checked on their own
         // too: a mark that is not fighting yet is in no attackers list, and a
         // crowd-control order clears this bot's own `rti cc`, so only the
-        // icons still name it. `skip` (may be null) is not counted
+        // icons still name it. A mark the burst cannot hit (a Moon on an ally)
+        // never counts, and an untouched mark stays held while other marks are
+        // finished (CcMarkBlocksArea). `skip` (may be null) is not counted
         // (CcGuardCountsUnit): Blade Flurry passes the rogue's own victim,
         // which its proc never hits.
         bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr);

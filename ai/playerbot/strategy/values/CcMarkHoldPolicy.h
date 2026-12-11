@@ -98,6 +98,18 @@ namespace ai
             CcOwnerSparesMark(ownReadyMarkInBlast, onlyCcMarksLeft);
     }
 
+    // A CC mark standing inside an enemy area. `markProtected` is the mark's
+    // own hold state (IsCcTarget: a CC mark the party leaves alone), `inCombat`
+    // whether it has joined a fight. An untouched mark stays protected even
+    // while only CC marks are left fighting: that release ends re-CC for the
+    // fight in progress (the party kills those marks last), while a burst over
+    // an unpulled pack starts a second fight the party meant to open with its
+    // crowd control.
+    inline bool CcMarkBlocksArea(bool markProtected, bool inCombat, bool onlyCcMarksLeft)
+    {
+        return markProtected && (!inCombat || !onlyCcMarksLeft);
+    }
+
     // Single-target picks outside the target tournaments (interrupts on an
     // enemy healer: Kick, Shield Bash, Pummel, Counterspell, Hammer of
     // Justice, ...) skip a held mark like the tournaments do. They read the
