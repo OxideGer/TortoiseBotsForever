@@ -827,21 +827,10 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = lead->GetMapId();
-    // The stragglers' holds this move places, dropped again unless the whole move is accepted: a follower refused later, or the batch, must leave no
-    // bot held by a move that never went out.
+    // The stragglers this move will hold: every check - the binding, the route, and each hold's own pre-flight - runs before any hold is applied, so a
+    // move refused over a later participant leaves no hold (and no replaced movement) to roll back in a fight. The guard covers the one failure the
+    // apply itself can still have - a hold the engines would not take - and its release gives the movement back at once (SightHoldExit::RefusedMove).
     std::vector<Player*> sightHolds;
-    struct SightHoldGuard
-    {
-        std::vector<Player*>& holds;
-        bool keep = false;
-        ~SightHoldGuard()
-        {
-            if (keep)
-                return;
-            for (Player* held : holds)
-                h3::ReleaseLosStragglerHold(held);
-        }
-    } sightHoldGuard{ sightHolds };
     for (Player* bot : party.bots)
         if (bot != lead && bot->IsAlive())
         {
@@ -866,10 +855,10 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 continue;
             if (drag == DungeonRun::LosMoveFollower::Stay)
             {
-                // Applied now, not queued: each bot drains its own order queue, and a straggler surfacing for breath holds every order back, so a
-                // queued hold could still be waiting while the tank walked toward the cover. One that cannot take it now refuses the move.
+                // Applied after every other participant and the tank's order pass, but still now, never queued: each bot drains its own order
+                // queue, and a straggler surfacing for breath holds every order back, so a queued hold could still be waiting while the tank walked.
                 std::string why;
-                if (!h3::ApplyLosStragglerHold(bot, ctx.losSerial, why))
+                if (!h3::LosStragglerHoldReady(bot, ctx.losSerial, why))
                     return Refuse("straggler-hold", NameOf(bot) + " " + why + ": the sight move is not sent");
                 sightHolds.push_back(bot);
                 continue;
@@ -880,6 +869,24 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
+    struct SightHoldGuard
+    {
+        std::vector<Player*>& holds;
+        bool keep = false;
+        ~SightHoldGuard()
+        {
+            if (keep)
+                return;
+            for (Player* held : holds)
+                h3::ReleaseLosStragglerHold(held);
+        }
+    } sightHoldGuard{ sightHolds };
+    for (Player* bot : sightHolds)
+    {
+        std::string why;
+        if (!h3::ApplyLosStragglerHold(bot, ctx.losSerial, why))
+            return Refuse("straggler-hold", NameOf(bot) + " " + why + ": the sight move is not sent");
+    }
     Commit(ctx, order, nowMs, batch, answer);
     sightHoldGuard.keep = true;
     return Accept(answer, "party", answer.bots);

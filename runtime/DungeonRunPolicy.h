@@ -36164,6 +36164,58 @@ inline bool LosHoldReleasesWithBinding(bool sightHold, std::uint32_t holdRunId, 
     return sightHold && holdRunId == runId;
 }
 
+// #1248: the sight pull's straggler hold has ONE owner (TbOrders.cpp: install, refresh, release), and every way out of it names itself here. An order
+// that leaves the movement it took alone (a repair, a sell, a tactic) is no exit: dropping the record would orphan the stay it installed, and the
+// pull's end could never give the follow back. An order that takes the movement ends it, and the order's own mode owns the bot from then on.
+enum class SightHoldExit : std::uint8_t
+{
+    UnrelatedOrder,     // no exit: the hold stays (its stay, record and run claim are the pull's)
+    NewerMovementOrder, // an order set the bot's movement itself: the record goes, the hold's replaced mode is not put back over it
+    PullEnd,            // the sight pull ended: the movement comes back at once out of a fight, and when the fight ends in one
+    RefusedMove,        // the sight move was refused after its holds: the movement comes back at once, in a fight too
+    MemberLeaves,       // the member left the run's party
+    Death,              // the bot died
+    CombatEnd,          // the deferred pull end: the fight is over, so the movement comes back now
+    Count
+};
+
+// Whether this exit keeps the hold (only an unrelated order does). Every other exit drops the stay the hold installed.
+inline bool SightHoldExitKeepsHold(SightHoldExit exit)
+{
+    return exit == SightHoldExit::UnrelatedOrder;
+}
+
+// Whether the exit gives the movement the hold replaced back at once. A newer order's own movement owns the bot (never put the hold's mode back over
+// it), and a pull that ends in a fight leaves the restore to CombatEnd, as the run's holds have always done. A refused move, a departing member and a
+// death restore at once, a fight or not: the move never went out, so leaving the bot without a movement mode for the rest of the fight is never right.
+inline bool SightHoldExitRestoresMovement(SightHoldExit exit, bool inCombat)
+{
+    switch (exit)
+    {
+        case SightHoldExit::UnrelatedOrder: return false;
+        case SightHoldExit::NewerMovementOrder: return false;
+        case SightHoldExit::PullEnd: return !inCombat;
+        default: return true;
+    }
+}
+
+// The exit, for the release's log line.
+inline char const* SightHoldExitName(SightHoldExit exit)
+{
+    switch (exit)
+    {
+        case SightHoldExit::UnrelatedOrder: return "an unrelated order";
+        case SightHoldExit::NewerMovementOrder: return "a newer movement order";
+        case SightHoldExit::PullEnd: return "the line-of-sight pull ended";
+        case SightHoldExit::RefusedMove: return "the sight move was refused";
+        case SightHoldExit::MemberLeaves: return "it left the run's party";
+        case SightHoldExit::Death: return "it died";
+        case SightHoldExit::CombatEnd: return "the fight ended";
+        case SightHoldExit::Count: break;
+    }
+    return "unknown exit";
+}
+
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
 inline void LosPullEnd(Run& r, const std::string& why)
 {

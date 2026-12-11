@@ -51359,6 +51359,36 @@ static void TestLosHoldReleasesWithTheBinding()
     CHECK(!LosHoldReleasesWithBinding(false, 7, 7));    // an ordinary hold at the same run number
 }
 
+// #1248: the sight pull's straggler hold has one lifecycle table. An unrelated order keeps it (no release at all); every other exit drops the stay it
+// installed. The movement the hold replaced comes back at the exit unless a newer order owns the movement (NewerMovementOrder) or a fight still has
+// the bot (a pull end defers it to CombatEnd). A refused move, a leaving member and a death restore at once, a fight or not.
+static void TestSightHoldLifecycleTable()
+{
+    int keeps = 0;
+    for (int i = 0; i < int(SightHoldExit::Count); ++i)
+    {
+        SightHoldExit const exit = SightHoldExit(i);
+        CHECK(std::string(SightHoldExitName(exit)).size() > 3u);          // every exit names itself in the release log
+        keeps += SightHoldExitKeepsHold(exit) ? 1 : 0;
+    }
+    CHECK(keeps == 1);                                                   // only the unrelated order leaves the hold where it is
+    CHECK(SightHoldExitKeepsHold(SightHoldExit::UnrelatedOrder));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::UnrelatedOrder, false));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::UnrelatedOrder, true));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::NewerMovementOrder, false));   // the order's own mode owns the bot
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::NewerMovementOrder, true));
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::PullEnd, false));   // out of the fight the movement comes back with the pull's end
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::PullEnd, true));   // in one, at the fight's end (CombatEnd)
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::CombatEnd, false));
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::CombatEnd, true));
+    for (SightHoldExit exit : { SightHoldExit::RefusedMove, SightHoldExit::MemberLeaves, SightHoldExit::Death })
+    {
+        CHECK(SightHoldExitRestoresMovement(exit, false));                 // never left without one for the rest of the fight
+        CHECK(SightHoldExitRestoresMovement(exit, true));
+    }
+    CHECK(std::string(SightHoldExitName(SightHoldExit::PullEnd)) != std::string(SightHoldExitName(SightHoldExit::CombatEnd)));
+}
+
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
 static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
 {
@@ -67330,6 +67360,7 @@ int main()
     TestLosHoldReleasedWithPull();
     TestLosHoldGivesBackTheMovementItReplaced();
     TestLosHoldReleasesWithTheBinding();
+    TestSightHoldLifecycleTable();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
