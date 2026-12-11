@@ -335,21 +335,17 @@ bool CcGuard::BreakableCcNear(float x, float y, float z, uint32 mapId, float rad
         mapId, x, y, z, radius);
 }
 
-bool CcGuard::BreakableCcInArea(SpellInfo const* info, Unit* spellTarget)
+bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius)
 {
-    if (!info || !spellTarget)
+    if (!center || !center->IsInWorld() || radius <= 0.0f)
         return false;
-    bool atTarget = false;
-    float radius = 0.0f;
-    if (!EnemyAreaOf(info, atTarget, radius) || radius <= 0.0f)
-        return false;
-    // A ground area or a chain lands on the spell's target; a caster-centred
-    // area or a cone is judged around this bot.
-    WorldObject* const center = atTarget ? static_cast<WorldObject*>(spellTarget) : ai->GetBot();
-    if (!center || !center->IsInWorld())
-        return false;
-    return BreakableCcNear(center->GetPositionX(), center->GetPositionY(), center->GetPositionZ(),
-        center->GetMapId(), radius);
+    // Cheapest first: the ignore list is a small walk, the breakable-CC scan
+    // one list pass, the held-mark scan the attackers with per-unit aura tests.
+    if (IgnoredMobNear(center, radius))
+        return true;
+    if (BreakableCcNear(center, radius))
+        return true;
+    return ProtectedEnemyNear(center, radius, true);
 }
 
 bool CcGuard::BreakableCcNear(WorldObject* center, float radius)

@@ -1,13 +1,19 @@
 """Wiring pins for Blast Wave's crowd-control interlock (#210).
 
 CastBlastWaveAction bursts in a 10-yard circle around the mage, so its isUseful
-forces the shared breakable-CC scan (CcGuard::BreakableCcNear: the "possible
-targets no los" list, where a sheeped or sapped mob sits because it attacks
-nobody) onto that circle. A protected enemy inside the burst holds the cast; a
-clear area still casts.
+asks the shared area guard (CcGuard::AreaSpellBlocked) about that circle: a
+sheeped or sapped mob in it, a `.tb ignore` mob near it, or a protected
+crowd-control mark in it holds the cast, and a clear area still casts. The same
+verdict is what the spell-data cast-start guard returns, so an action and a
+spell it does not describe cannot disagree about what a blast may touch.
 
-The scan's behaviour is proved by tools/test_cc_area_guard_policy.cpp, compiled
-and run here; the pins keep the action and the scan wired together.
+The rules are proved by two standalone g++ tests, compiled and run here:
+  tools/test_cc_area_guard_policy.cpp   the breakable-CC scan and its radii
+  tools/test_mage_blast_wave_guard.cpp  the three guard inputs at the burst
+The pins below keep the action, the guard and the docs wired together, and pin
+that a bot which does not know the spell never casts it (the shared cast check
+refuses an id the spellbook does not hold, so an old-build mage cannot queue a
+doomed Blast Wave; `.bot talents <bot> reset` is how it learns the spell).
 
 Run:
   python3 -m unittest forever/tools/test_210_mage_blast_wave_cc_wiring.py
@@ -20,57 +26,111 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TVAL_H = (ROOT / "ai/playerbot/strategy/values/TargetValue.h").read_text()
 TVAL_CPP = (ROOT / "ai/playerbot/strategy/values/TargetValue.cpp").read_text()
+CAST_CPP = (ROOT / "ai/playerbot/strategy/actions/GenericSpellActions.cpp").read_text()
 MAGE = (ROOT / "ai/playerbot/strategy/mage/MageActions.h").read_text()
-SCAN_CPP = ROOT / "tools/test_cc_area_guard_policy.cpp"
+SPELLS_CPP = (ROOT / "ai/playerbot/PlayerbotAISpells.cpp").read_text()
+TALENTS_H = (ROOT / "forever/src/host/TbTalentsPure.h").read_text()
+BUILDS_CSV = (ROOT / "forever/data/waterys/talent-builds.csv").read_text()
+MAGE_DOC = (ROOT / "docs/classes/mage.md").read_text()
+TALENTS_DOC = (ROOT / "docs/play/commands/roster-and-hiring.md").read_text()
+CPP_TESTS = (ROOT / "tools/test_cc_area_guard_policy.cpp",
+             ROOT / "tools/test_mage_blast_wave_guard.cpp")
+
+
+def block(text, start_marker, end_marker):
+    start = text.index(start_marker)
+    return text[start:text.index(end_marker, start)]
 
 
 def blast_wave_body(mage):
-    start = mage.index("class CastBlastWaveAction")
-    return mage[start:mage.index("};", start)]
+    return block(mage, "class CastBlastWaveAction", "};")
 
 
-def breakable_cc_near_body(tval_cpp):
-    start = tval_cpp.index("bool CcGuard::BreakableCcNear(WorldObject* center, float radius)")
-    return tval_cpp[start:tval_cpp.index("bool CcGuard::IgnoredMobNear", start)]
+def area_guard_body(tval_cpp):
+    return block(tval_cpp, "bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius)",
+                 "bool CcGuard::BreakableCcNear(WorldObject* center, float radius)")
 
 
-def check_wiring(tval_h, tval_cpp, mage):
-    if "bool BreakableCcNear(WorldObject* center, float radius);" not in tval_h:
-        raise AssertionError("TargetValue.h must declare CcGuard::BreakableCcNear(center, radius)")
-    override = breakable_cc_near_body(tval_cpp)
-    if "BreakableCcNear(center->GetPositionX()" not in override:
-        raise AssertionError("the centre/radius overload must read the coords/map/radius scan")
-    if '"possible targets no los"' not in tval_cpp or "AnyBreakableCcInArea" not in tval_cpp:
-        raise AssertionError("the scan must read the crowd-controlled sight list")
+def check_area_guard(tval_h, tval_cpp):
+    if "bool AreaSpellBlocked(WorldObject* center, float radius);" not in tval_h:
+        raise AssertionError("TargetValue.h must declare CcGuard::AreaSpellBlocked(center, radius)")
+    if "bool BreakableCcInArea(" in tval_h or "bool CcGuard::BreakableCcInArea(" in tval_cpp:
+        raise AssertionError("the old breakable-CC-only spell scan must stay gone")
+    body = area_guard_body(tval_cpp)
+    if "IgnoredMobNear(center, radius)" not in body:
+        raise AssertionError("AreaSpellBlocked must honour `.tb ignore`")
+    if "BreakableCcNear(center, radius)" not in body:
+        raise AssertionError("AreaSpellBlocked must read the breakable-CC sight list")
+    if "ProtectedEnemyNear(center, radius, true)" not in body:
+        raise AssertionError("AreaSpellBlocked must spare a protected CC mark")
+
+
+def check_callers(cast_cpp, mage):
+    if "return ccGuard.AreaSpellBlocked(center, radius);" not in cast_cpp:
+        raise AssertionError("the spell-data cast-start guard must return the shared verdict")
     body = blast_wave_body(mage)
     if "CastMeleeAoeSpellAction::isUseful()" not in body:
         raise AssertionError("CastBlastWaveAction::isUseful must keep the base range gate")
-    if "ccGuard.BreakableCcNear(bot, radius)" not in body:
-        raise AssertionError("CastBlastWaveAction::isUseful must veto on breakable CC in the burst")
+    if "ccGuard.AreaSpellBlocked(bot, radius)" not in body:
+        raise AssertionError("CastBlastWaveAction::isUseful must read the shared area guard")
 
 
-class BlastWaveCcWiring(unittest.TestCase):
-    def test_scan_blocks_sheep_or_sap_and_allows_clear_area(self):
+def check_known_spell_gate(mage, spells_cpp, talents_h, builds_csv):
+    # The action adds no isPossible of its own: the shared cast check is the gate.
+    if "isPossible" in blast_wave_body(mage):
+        raise AssertionError("CastBlastWaveAction must not bypass the shared known-spell gate")
+    if "SPELL_FAILED_NOT_KNOWN" not in spells_cpp or "if (!spellid)" not in spells_cpp:
+        raise AssertionError("the shared cast check must refuse an unknown spell")
+    # A fresh level-60 Fire build spends the Blast Wave talent, so the cc row's
+    # spell is in the spellbook; an older build does not hold it and the gate above holds.
+    if "{  8, 1,     32, 1, 0 }," not in talents_h:
+        raise AssertionError("the Fire build must spend the Blast Wave talent")
+    if "mage,fire,18,32,1,Blast Wave" not in builds_csv:
+        raise AssertionError("the Fire build's CSV row must name Blast Wave")
+
+
+def check_docs(mage_doc, talents_doc):
+    if "`.tb ignore`" not in mage_doc or "10-yard burst" not in mage_doc:
+        raise AssertionError("docs/classes/mage.md must say what holds Blast Wave")
+    if ("already spent all its points keeps that build when a preset build changes, so "
+            "`.bot talents <bot> reset` is how it picks up the new one") not in talents_doc:
+        raise AssertionError("the talent page must say an old build needs the reset command")
+
+
+class BlastWaveGuardTest(unittest.TestCase):
+    def test_guard_rules(self):
         with tempfile.TemporaryDirectory() as tmp:
-            exe = pathlib.Path(tmp) / "test_cc_area_guard_policy"
-            subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra",
-                            str(SCAN_CPP), "-o", str(exe)],
-                           check=True, capture_output=True, text=True)
-            subprocess.run([str(exe)], check=True, capture_output=True, text=True)
+            for source in CPP_TESTS:
+                exe = pathlib.Path(tmp) / source.stem
+                subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra",
+                                str(source), "-o", str(exe)],
+                               check=True, capture_output=True, text=True)
+                subprocess.run([str(exe)], check=True, capture_output=True, text=True)
 
     def test_wiring_intact(self):
-        check_wiring(TVAL_H, TVAL_CPP, MAGE)
+        check_area_guard(TVAL_H, TVAL_CPP)
+        check_callers(CAST_CPP, MAGE)
+        check_known_spell_gate(MAGE, SPELLS_CPP, TALENTS_H, BUILDS_CSV)
+        check_docs(MAGE_DOC, TALENTS_DOC)
 
     def test_mutations_fail(self):
         with self.assertRaises(AssertionError):
-            check_wiring(TVAL_H.replace("bool BreakableCcNear(WorldObject* center, float radius);", ""),
-                         TVAL_CPP, MAGE)
+            check_area_guard(TVAL_H.replace("bool AreaSpellBlocked(WorldObject* center, float radius);", ""),
+                             TVAL_CPP)
         with self.assertRaises(AssertionError):
-            check_wiring(TVAL_H, TVAL_CPP,
-                         MAGE.replace("return !ccGuard.BreakableCcNear(bot, radius);", "return true;"))
+            check_area_guard(TVAL_H, TVAL_CPP.replace("if (IgnoredMobNear(center, radius))", "if (false)"))
         with self.assertRaises(AssertionError):
-            check_wiring(TVAL_H, TVAL_CPP.replace("BreakableCcNear(center->GetPositionX()", "BreakableCcNear(bot->GetPositionX()"),
-                         MAGE)
+            check_area_guard(TVAL_H, TVAL_CPP.replace("return ProtectedEnemyNear(center, radius, true);",
+                                                      "return false;"))
+        with self.assertRaises(AssertionError):
+            check_callers(CAST_CPP, MAGE.replace("ccGuard.AreaSpellBlocked(bot, radius)",
+                                                 "ccGuard.BreakableCcNear(bot, radius)"))
+        with self.assertRaises(AssertionError):
+            check_known_spell_gate(MAGE.replace("bool isUseful() override\n        {\n            if (!CastMeleeAoeSpellAction",
+                                                "bool isPossible() override { return true; }\n        bool isUseful() override\n        {\n            if (!CastMeleeAoeSpellAction"),
+                                    SPELLS_CPP, TALENTS_H, BUILDS_CSV)
+        with self.assertRaises(AssertionError):
+            check_docs(MAGE_DOC, TALENTS_DOC.replace("keeps that build when a preset build changes", "ignores changes"))
 
 
 if __name__ == "__main__":

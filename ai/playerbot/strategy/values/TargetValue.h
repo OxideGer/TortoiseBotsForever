@@ -122,16 +122,15 @@ namespace ai
         // cancelled (the spell's cast-start guard only saw the area before the
         // sheep landed). The area's centre and radius come from the spell data.
         bool CcInRunningArea(Spell const* spell);
-        // The same scan for the spell data alone: the cast-start guard reads it
-        // before a channel starts, so start and cancel never disagree (a
-        // crowd-controlled unit attacks nobody and is missing from "attackers").
-        // The area is centred on `spellTarget` (a ground area or a chain) or on
-        // this bot (a caster-centred area).
-        bool BreakableCcInArea(SpellInfo const* info, Unit* spellTarget);
-        // The same scan forced to a spot and radius, whatever the spell data
-        // says: a spell whose burst is not an enemy area enum in its data (a
-        // point-blank melee-range burst) still reads the pack around its
-        // centre, so its action vetoes instead of shattering a sheep or sap.
+        // The verdict every enemy-area guard returns for a blast centred on
+        // `center` with `radius`: a `.tb ignore` mob near it, an enemy under
+        // damage-breakable CC in it (the "possible targets no los" list, where
+        // a sheeped or sapped mob sits), or a protected enemy in it (a held CC
+        // mark, or this bot's own mark it will CC next). The spell-data guard
+        // and actions whose burst the data does not describe both read it, so
+        // they cannot disagree about what a blast may touch.
+        bool AreaSpellBlocked(WorldObject* center, float radius);
+        // The breakable-CC half alone, forced to a spot and radius.
         bool BreakableCcNear(WorldObject* center, float radius);
         // A `.tb ignore` mob near the spell: within the ignore radius of this
         // bot, or within the blast plus that radius of the blast's centre.
