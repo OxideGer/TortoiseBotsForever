@@ -23802,7 +23802,11 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         // so a pause left for that tick would never come and the row would walk off the stand or pull plain instead.
         std::uint32_t const spentMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
         StandPullWait const wait{waitMs, spentMs, r.standPullMs, StandPullCapMs(r), pauseAfterLoop, r.standPullNoWalkAsked};
-        if (StandPullWaitStateOf(wait) != StandPullWaitState::PauseNow)
+        StandPullWaitState const state = StandPullWaitStateOf(wait);
+        // Only a wait short of both clocks stays at the stand. Spent on the ceiling's tick (another patrol's time reached
+        // it with the target's own lap short) the row pulls its known unit at once, a resume included: it never waits out
+        // the target's own short lap first.
+        if (state == StandPullWaitState::Waiting || (state == StandPullWaitState::Spent && spentMs >= waitMs))
         {
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";

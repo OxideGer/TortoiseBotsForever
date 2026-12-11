@@ -44232,8 +44232,14 @@ static void TestStandPullWaitStateTable()
         {kWait + 1, kCap + 1, false, true, State::Spent},
         {kWait + 1, kCap + 1, true, false, State::PauseNow},
         {kWait + 1, kCap + 1, true, true, State::Spent},
+        // the resumed wait: another patrol's time reached the row's ceiling while the target's own clock never ran. Past
+        // the ceiling the decision is the pause or the plain pull, never another wait (the answered pause keeps it spent).
+        {0, kCap, false, false, State::Spent},
+        {0, kCap, false, true, State::Spent},
+        {0, kCap, true, false, State::PauseNow},
+        {0, kCap, true, true, State::Spent},
     };
-    CHECK(sizeof(cases) / sizeof(cases[0]) == 36u);
+    CHECK(sizeof(cases) / sizeof(cases[0]) == 40u);
     for (Case const& c : cases)
     {
         State const got = StandPullWaitStateOf(StandPullWait{kWait, c.waited, c.row, kCap, c.pauseAfter, c.answered});
@@ -44281,9 +44287,15 @@ static void TestAwayWaitCeilingWithEarlierBlockerTimePauses()
     CHECK(r.note == "stand pull: patroller 11368 0x0000000000000044 never came into shot after 1800 s (its formation "
         "0x0000000000000064 stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or .bot run skip");
     // The read after it lists the formation, visible and still out of shot: the pause stands.
+    Facts const unseen = f; // the read of the resume: the formation still out of sight
     f.units.push_back(PatrolUnit(68, 11368, 60.0f, 100));
     CHECK(Tick(r, f).empty());
     CHECK(r.state == State::Paused && r.step == 1);
+    // The resume, the formation still out of sight and the ceiling reached with the target's own clock 60 s short (the
+    // earlier patrol's time): the known unit is pulled where it walks on the next tick, never waited for once more.
+    CHECK(Resume(r));
+    CHECK(Tick(r, unseen) == "pullback 68");
+    CHECK(r.state == State::Running && r.step == 1);
 }
 
 // #1028 (review): the away pause is the step's answer, not a latch the other path ignores (MarkStandPullSpent): a row whose
