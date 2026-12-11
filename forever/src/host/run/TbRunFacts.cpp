@@ -105,6 +105,7 @@ struct MemberWayRead
     float leadX = 0.0f, leadY = 0.0f, leadZ = 0.0f;
     uint32 mapId = 0;
     uint32 instanceId = 0;
+    fx::OffMeshSeen offMesh; // the first off-mesh sighting: a fall is confirmed by a second read at the same spot (ConfirmOffMesh)
 };
 
 struct RunState
@@ -683,11 +684,11 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 // unread there (the fall rule reads the way alone).
 //
 // The core's PathGenerator decides only whether a route REACHES the lead bot (a ramp or stairs the member can walk: a
-// detour, no fall). It cannot tell an exhausted search from one that stopped at a limit, so everything it does not reach
-// is put to the host's own navmesh probe (ProbeRoute: a flood of the connected piece of the mesh, flags ignored, that
-// names every way it can fall short: a dropped endpoint polygon, a piece over its cap, an unloaded border tile), and
-// fx::ClassifyMemberWay names the answer. A query that could not be made, a failed calculation, a
-// fallback, an unavailable or truncated probe and every missing datum are kinds of their own and never a fall.
+// detour, no fall). Everything it does not reach is put to the host's own navmesh probe (ProbeRoute), which asks one thing:
+// does the member stand on the walkable mesh at all? No route is searched for (a no-route answer over a mesh with unloaded
+// tiles proved nothing). fx::ClassifyMemberWay names the answer; a member in water or in the air is never off the mesh, and
+// fx::ConfirmOffMesh lets an off-mesh read authorize only when a second one, 2 s later at the same spot, agrees. A query
+// that could not be made, a failed calculation, a fallback and every missing datum are kinds of their own and never a fall.
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
     MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
@@ -738,7 +739,11 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
             float reachLen = 0.0f;
             if (fx::ClassifyMemberWay(p, fx::NavProbe::NotRun, leadX, leadY, leadZ, reachLen) != DungeonRun::NavWay::Reaches)
                 probe = navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ);
-            read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd);
+            // A member in water or in the air is never off the mesh, and a fall needs a second off-mesh read at the same spot.
+            bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
+            bool const falling = bot->IsFalling();
+            read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd, inWater, falling);
+            read.kind = fx::ConfirmOffMesh(read.offMesh, read.kind, read.atMs, botX, botY, botZ);
             break;
         }
         case fx::WayCache::Reuse:

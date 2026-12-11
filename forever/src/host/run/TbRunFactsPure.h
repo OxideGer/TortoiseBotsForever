@@ -1166,14 +1166,48 @@ inline WayCache DecideWayCache(WayCacheFacts const& f)
     return WayCache::Reuse;
 }
 
+// The first off-mesh sighting of a member (ConfirmOffMesh): when, and where.
+struct OffMeshSeen
+{
+    bool seen = false;
+    std::uint32_t atMs = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+// The two-read rule. A MemberOffMesh read authorizes only when an earlier off-mesh read of the same member lies at least
+// kFellOffMeshConfirmMs back and within kFellOffMeshConfirmYd of where it stands now; the first sighting (or one from
+// another spot) is recorded and reads as Truncated, no proof. Any other kind forgets the sighting. A member that is still in
+// the air or has moved on is never confirmed.
+inline DungeonRun::NavWay ConfirmOffMesh(OffMeshSeen& seen, DungeonRun::NavWay kind, std::uint32_t nowMs, float x, float y, float z)
+{
+    if (kind != DungeonRun::NavWay::MemberOffMesh)
+    {
+        seen = OffMeshSeen();
+        return kind;
+    }
+    if (seen.seen && Dist3(seen.x, seen.y, seen.z, x, y, z) <= DungeonRun::kFellOffMeshConfirmYd)
+    {
+        if (nowMs >= seen.atMs && nowMs - seen.atMs >= DungeonRun::kFellOffMeshConfirmMs)
+            return DungeonRun::NavWay::MemberOffMesh;
+        return DungeonRun::NavWay::Truncated; // the same spot, too soon: keep the first sighting's clock
+    }
+    seen.seen = true;
+    seen.atMs = nowMs;
+    seen.x = x;
+    seen.y = y;
+    seen.z = z;
+    return DungeonRun::NavWay::Truncated;
+}
+
 // A member's own way back from one query (the glue's ReadMemberWayBack), as a NavWay. The core's path (`p`) decides only
 // whether a route reaches (x,y,z); everything it cannot reach is decided by the host's own probe (`probe`), never by the
 // core's NOPATH/INCOMPLETE bits or its text. In order: a query that could not be made, a failed calculation and a fallback
 // (a straight line or a shortcut) are named and conclude nothing; a complete route that ends at (x,y,z) is Reaches (a
 // walk, however long, with its length); a core path that does not reach it is a fall ONLY if the probe proves the member
-// stands off the mesh (MemberOffMesh). A member on the mesh with no route is MemberOnMesh: Truncated, no proof. Every other
+// stands off the mesh (MemberOffMesh) and is neither in water nor falling. A member on the mesh with no route is MemberOnMesh: Truncated, no proof. Every other
 // probe answer is its own non-evidence kind. No bit of `p` other than reaches/fallback is read.
-inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, float x, float y, float z, float& pathLenYd)
+inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, float x, float y, float z, float& pathLenYd,
+    bool memberInWater = false, bool memberFalling = false)
 {
     pathLenYd = 0.0f;
     if (!p.valid)
@@ -1191,6 +1225,10 @@ inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, fl
     switch (probe)
     {
         case NavProbe::MemberOffMesh:
+            // A member swimming at mid depth is over 5 yd from both the surface polygons and the bottom, and one in the air
+            // (a fall, a knockback arc) stands on no polygon: neither is off the mesh. Nothing is read of it then.
+            if (memberInWater || memberFalling)
+                return DungeonRun::NavWay::NoQuery;
             return DungeonRun::NavWay::MemberOffMesh;
         case NavProbe::MemberOnMesh:
             return DungeonRun::NavWay::Truncated;

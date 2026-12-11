@@ -15749,6 +15749,113 @@ static void TestWayCacheTable()
     CHECK(facts::DecideWayCache(boarded) == WayCache::Reuse);
 }
 
+// Issue #1248 r11: a member swimming at mid depth (over 5 yd from both the surface polygons and the bottom) or in the air (a fall,
+// a knockback arc) stands on no polygon, but it is not off the mesh: with the probe's one proof it still reads no proof. Every
+// other probe answer is unchanged by water or a fall.
+static void TestMemberWayWaterAndFallingAreNoProof()
+{
+    namespace facts = TortoiseBots::run::facts;
+    using facts::NavProbe;
+    facts::PathObs farPath;
+    farPath.valid = true;
+    farPath.calculated = true;
+    farPath.incomplete = true;
+    farPath.lengthYd = 30.0f;
+    farPath.endX = 5000.0f;
+    NavProbe const probes[] = {NavProbe::NotRun,   NavProbe::TileMissing, NavProbe::MemberOffMesh,
+                               NavProbe::MemberOnMesh, NavProbe::LeadOffMesh,  NavProbe::Failed};
+    int rows = 0;
+    for (NavProbe probe : probes)
+    {
+        float len = 0.0f;
+        NavWay const dry = facts::ClassifyMemberWay(farPath, probe, 0.0f, 0.0f, 0.0f, len, false, false);
+        for (bool inWater : {false, true})
+        {
+            for (bool falling : {false, true})
+            {
+                NavWay const got = facts::ClassifyMemberWay(farPath, probe, 0.0f, 0.0f, 0.0f, len, inWater, falling);
+                bool const off = probe == NavProbe::MemberOffMesh;
+                // Only the one proof is turned into "no read"; everything else is what it was.
+                NavWay const want = off && (inWater || falling) ? NavWay::NoQuery : dry;
+                CHECK(got == want);
+                FellFacts s;
+                s.onLeadCopy = true;
+                s.dz = -65.0f;
+                s.way = got;
+                s.wayAgeMs = 0;
+                CHECK(FellTeleportAuthorized(s) == (off && !inWater && !falling));
+                ++rows;
+            }
+        }
+    }
+    CHECK(rows == 24);
+}
+
+// Issue #1248 r11: the two-read rule. A MemberOffMesh read authorizes only when an earlier off-mesh read lies at least
+// kFellOffMeshConfirmMs back and within kFellOffMeshConfirmYd of the spot: the first sighting, a second one too soon, or one
+// from another spot is Truncated (no proof) and any other kind forgets the sighting.
+static void TestConfirmOffMeshTable()
+{
+    namespace facts = TortoiseBots::run::facts;
+    facts::OffMeshSeen seen;
+    NavWay const off = NavWay::MemberOffMesh;
+    // Another kind is passed through and leaves nothing recorded.
+    CHECK(facts::ConfirmOffMesh(seen, NavWay::Reaches, 1000, 0, 0, 0) == NavWay::Reaches && !seen.seen);
+    // First sighting: no proof, recorded.
+    CHECK(facts::ConfirmOffMesh(seen, off, 1000, 10.0f, 10.0f, 10.0f) == NavWay::Truncated && seen.seen && seen.atMs == 1000);
+    // Too soon, same spot: still no proof, and the first sighting's clock is kept.
+    CHECK(facts::ConfirmOffMesh(seen, off, 1000 + kFellOffMeshConfirmMs - 1, 10.0f, 10.0f, 10.0f) == NavWay::Truncated);
+    CHECK(seen.atMs == 1000);
+    // Exactly kFellOffMeshConfirmMs later at the same spot: the proof; within 1 yd counts, beyond does not.
+    {
+        facts::OffMeshSeen a = seen;
+        CHECK(facts::ConfirmOffMesh(a, off, 1000 + kFellOffMeshConfirmMs, 10.0f, 10.0f, 10.0f) == off);
+        facts::OffMeshSeen b = seen;
+        CHECK(facts::ConfirmOffMesh(b, off, 1000 + kFellOffMeshConfirmMs, 10.0f, 10.0f, 10.0f + kFellOffMeshConfirmYd) == off);
+        facts::OffMeshSeen c = seen;
+        CHECK(facts::ConfirmOffMesh(c, off, 1000 + kFellOffMeshConfirmMs, 10.0f, 10.0f, 10.0f + kFellOffMeshConfirmYd + 0.5f) ==
+              NavWay::Truncated);
+        CHECK(c.atMs == 1000 + kFellOffMeshConfirmMs && c.z > 11.0f); // a read from another spot is a new first sighting
+    }
+    // A member still falling (its second read is far below the first) is never confirmed, however long it takes.
+    {
+        facts::OffMeshSeen a = seen;
+        CHECK(facts::ConfirmOffMesh(a, off, 9000, 10.0f, 10.0f, -30.0f) == NavWay::Truncated);
+    }
+    // Any other kind between two off-mesh reads forgets the first.
+    {
+        facts::OffMeshSeen a = seen;
+        CHECK(facts::ConfirmOffMesh(a, NavWay::Truncated, 2000, 10.0f, 10.0f, 10.0f) == NavWay::Truncated && !a.seen);
+        CHECK(facts::ConfirmOffMesh(a, off, 9000, 10.0f, 10.0f, 10.0f) == NavWay::Truncated);
+    }
+    // A clock that went backwards is never a confirmation.
+    {
+        facts::OffMeshSeen a = seen;
+        CHECK(facts::ConfirmOffMesh(a, off, 500, 10.0f, 10.0f, 10.0f) == NavWay::Truncated);
+    }
+}
+
+// Issue #1248 r11 (L6): a member re-queued by the #1031 `unreachable` summon source loses the floor-fall tag it may still
+// carry, so that bring is no longer held by the fall check.
+static void TestUnreachableRequeueClearsTheFallTag()
+{
+    DungeonPlan p;
+    p.steps = {Step(PlanStepKind::Move, 0, 0, 0), PullStep(300, {7347})};
+    Facts lone = Party(0);
+    lone.reviveRouteReturn = true;
+    lone.members = {Mem("Rdwar", 0), Mem("Rdmag", 50.4f)};
+    lone.maxMemberYd = 50.4f;
+    lone.units = {Unit(7, 7347, 50)};
+    Run q = Start(&p);
+    q.step = 1;
+    q.farBringDue.insert("Rdmag");
+    q.farBringFell.insert("Rdmag");
+    q.farBringUnreadMs["Rdmag"] = 5;
+    OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
+    CHECK(q.farBringUnreachable.count("Rdmag") == 1);
+    CHECK(q.farBringFell.count("Rdmag") == 0 && q.farBringUnreadMs.count("Rdmag") == 0);
+}
+
 // Issue #1248 r8: the single teleport authorization over every kind of way-back read times everything else it reads: the
 // lead bot's copy, the height, the read's age. Only a fresh proof (an exhausted search, a member off the mesh) on the lead
 // bot's own map and copy with the member still deep below authorizes; every other kind, every recovery and every unknown
@@ -67709,6 +67816,9 @@ int main()
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestMemberWayReadProofTable();
     TestFellProvenTable();
+    TestMemberWayWaterAndFallingAreNoProof();
+    TestConfirmOffMeshTable();
+    TestUnreachableRequeueClearsTheFallTag();
     TestWayCacheTable();
     TestFellThroughTruncatedWayBackIsNoFall();
     TestFellThroughMemberIsBroughtOutsideARegroup();

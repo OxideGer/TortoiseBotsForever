@@ -23,7 +23,7 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
 probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestFellThroughTruncatedWayBackIsNoFall`,
+(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestMemberWayWaterAndFallingAreNoProof` (in water or falling), `TestConfirmOffMeshTable` (the two-read rule), `TestUnreachableRequeueClearsTheFallTag`, `TestFellThroughTruncatedWayBackIsNoFall`,
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
 walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
@@ -74,7 +74,11 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         # classifier names the answer. No read of the core's bits or text decides a fall.
         self.assertIn("QueryPath(c, bot, leadX, leadY, leadZ)", read)
         self.assertIn("navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ)", read)
-        self.assertIn("read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd);", read)
+        # A member in water or in the air is never off the mesh, and a fall needs a second off-mesh read at the same spot.
+        self.assertIn("bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);", read)
+        self.assertIn("bool const falling = bot->IsFalling();", read)
+        self.assertIn("read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd, inWater, falling);", read)
+        self.assertIn("read.kind = fx::ConfirmOffMesh(read.offMesh, read.kind, read.atMs, botX, botY, botZ);", read)
         self.assertIn("m.pathToLead = read.kind == DungeonRun::NavWay::Reaches;", read)
         self.assertIn("m.pathLeadKind = read.kind;", read)
         self.assertIn("m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;", read)
@@ -91,7 +95,8 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath)", way)
         self.assertIn("DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z)", way)
         # A proof comes only from the probe's one positive answer; the core's NOPATH/INCOMPLETE are never read for it.
-        self.assertIn("case NavProbe::MemberOffMesh:\n            return DungeonRun::NavWay::MemberOffMesh;", way)
+        self.assertIn("case NavProbe::MemberOffMesh:", way)
+        self.assertIn("if (memberInWater || memberFalling)\n                return DungeonRun::NavWay::NoQuery;\n            return DungeonRun::NavWay::MemberOffMesh;", way)
         self.assertEqual(way.count("DungeonRun::NavWay::MemberOffMesh"), 1)
         self.assertNotIn("CompleteNoPath", way)
         self.assertNotIn("p.noPath ?", way)
