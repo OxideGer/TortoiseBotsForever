@@ -244,6 +244,36 @@ inline std::vector<G> DepartedMembers(std::vector<G> const& members, InGroup inG
     return out;
 }
 
+// A release that could not run when its bot left the listing's group is kept and retried on later passes. A battleground
+// or battlefield raid holds the bot until the match ends, so that pass waits: dropping the record would leave the bot
+// mastered to the listing's owner for good. A bot that left the world, joined another party or lost that master is no
+// longer the listing's to release.
+struct ReleaseFacts
+{
+    bool inWorld = true;
+    bool raidGroup = false;    // a battleground or battlefield raid holds it
+    bool otherGroup = false;   // another party holds it
+    bool otherMaster = false;  // a master other than the listing's bot leader or the player who took it over
+};
+
+enum class ReleaseStep : std::uint8_t
+{
+    HandBack,  // ungroup the listing's own party if it still holds the bot, then hand it to the free pool
+    Wait,      // the raid lets go of it when the match ends: try again on a later pass
+    Forget,    // not this listing's to release any more
+};
+
+inline ReleaseStep ReleaseStepFor(ReleaseFacts const& facts)
+{
+    if (!facts.inWorld)
+        return ReleaseStep::Forget;
+    if (facts.raidGroup)
+        return ReleaseStep::Wait;
+    if (facts.otherGroup || facts.otherMaster)
+        return ReleaseStep::Forget;
+    return ReleaseStep::HandBack;
+}
+
 enum class JoinRefusal : std::uint8_t
 {
     None,

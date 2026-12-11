@@ -54,6 +54,20 @@ struct Listing
     std::vector<ObjectGuid> members;   // the four bots, the leader first
 };
 
+// Who may hand a bot back: the listing's own party, its bot leader and the player who took the party over.
+struct Owner
+{
+    ObjectGuid group;
+    ObjectGuid leader;
+    ObjectGuid player;
+};
+
+struct PendingRelease
+{
+    ObjectGuid member;
+    Owner owner;
+};
+
 struct State
 {
     bool configured = false;
@@ -64,6 +78,7 @@ struct State
     bool loggedOn = false;
     std::map<std::uint64_t, Listing> listings;   // live bot-led listings, keyed by the leader bot's GUID
     std::map<std::uint64_t, Listing> takenOver;  // parties a player took over, keyed by the group's GUID (no board entry)
+    std::map<std::uint64_t, PendingRelease> pending;  // releases held back, keyed by the bot's GUID
 };
 
 State& S()
@@ -140,48 +155,122 @@ std::string BotName(ObjectGuid guid)
     return bot ? bot->GetName() : guid.ToString();
 }
 
-// Returns one bot of an ended listing to the free pool. A bot that left for another party keeps it: only the role this
-// listing forced is cleared then. The listed bots are mastered to the player once he took the group over, so he owns them too.
-void ReleaseMember(Listing& listing, ObjectGuid member)
+Owner OwnerOf(Listing const& listing)
+{
+    return Owner{ listing.group, listing.leader, listing.player };
+}
+
+bool OwnsMaster(Owner const& owner, ObjectGuid master)
+{
+    return !master.IsEmpty() && (master == owner.leader || (!owner.player.IsEmpty() && master == owner.player));
+}
+
+// Hands one bot of the listing back to the free pool. A bot that left for another party keeps it and nothing is done.
+// Returns false when the hand-back cannot run yet: a battleground or battlefield raid holds the bot until the match ends,
+// and the free pool refuses a bot that is still grouped or mastered.
+bool HandBackMember(Owner const& owner, ObjectGuid member)
 {
     Player* bot = ObjectAccessor::FindPlayer(member);
     Group* botGroup = bot && bot->IsInWorld() ? bot->GetGroup() : nullptr;
-    // Only the listing's own party is touched; a battleground or battlefield raid a bot is in is none of its business.
-    bool const inListingGroup = botGroup && !botGroup->isBGGroup() && !botGroup->isBFGroup() &&
-        botGroup->GetGUID() == listing.group;
-    auto const ownedMaster = [&listing](ObjectGuid master)
+    // A battleground or battlefield raid a bot is in is none of the listing's business: it lets go of the bot when the
+    // match ends, and until then the bot stays mastered to the owner the match took it from.
+    if (botGroup && (botGroup->isBGGroup() || botGroup->isBFGroup()))
+        return false;
+    if (!botGroup)
     {
-        return !master.IsEmpty() && (master == listing.leader || (!listing.player.IsEmpty() && master == listing.player));
-    };
-    if (!inListingGroup)
-    {
-        std::string how;
-        h3::RestoreBotRole(member, 0, how);
-        if (bot && bot->IsInWorld() && !bot->GetGroup() && ownedMaster(BotMgr::Instance().MasterOf(member)))
-        {
+        if (OwnsMaster(owner, BotMgr::Instance().MasterOf(member)))
             BotMgr::Instance().SetMaster(member, ObjectGuid::Empty);
-            BotMgr::Instance().SetFree(member, true);
-        }
-        return;
+        return BotMgr::Instance().SetFree(member, true).empty();
     }
-    std::string code, detail;
-    h3::SetBotRole(bot, 0, code, detail);
+    if (botGroup->GetGUID() != owner.group)
+        return true;   // another party holds it now: that party's business, not this listing's
+    // Only the listing's own party is ungrouped: the core promotes a follower when the leader leaves, so the caller hands
+    // the followers back first.
     BotMgr::Instance().Ungroup(member);
-    if (!bot->GetGroup() && ownedMaster(BotMgr::Instance().MasterOf(member)))
+    if (!bot->GetGroup() && OwnsMaster(owner, BotMgr::Instance().MasterOf(member)))
         BotMgr::Instance().SetMaster(member, ObjectGuid::Empty);
     std::string const refusal = BotMgr::Instance().SetFree(member, true);
     if (!refusal.empty())
+    {
         LogLine("left " + bot->GetName() + " where it is (" + refusal + ")");
+        return false;
+    }
+    return true;
+}
+
+// Returns one bot of an ended listing to the free pool: the role this listing forced is put back, then the bot is handed
+// back. The listed bots are mastered to the player once he took the group over, so he owns them too. False when the
+// release cannot run yet; the caller keeps it for a later pass, which hands the bot back without touching its role again.
+bool ReleaseMember(Owner const& owner, ObjectGuid member)
+{
+    Player* bot = ObjectAccessor::FindPlayer(member);
+    Group* botGroup = bot && bot->IsInWorld() ? bot->GetGroup() : nullptr;
+    if (botGroup && !botGroup->isBGGroup() && !botGroup->isBFGroup() && botGroup->GetGUID() == owner.group)
+    {
+        std::string code, detail;
+        h3::SetBotRole(bot, 0, code, detail);
+    }
+    else
+    {
+        std::string how;
+        h3::RestoreBotRole(member, 0, how);
+    }
+    return HandBackMember(owner, member);
+}
+
+// Keeps a release for a later pass. A bot a battleground raid holds cannot be taken out of it now, and dropping the record
+// would leave it mastered to the listing's owner for good.
+void QueueRelease(Owner const& owner, ObjectGuid member)
+{
+    S().pending[member.GetCounter()] = PendingRelease{ member, owner };
+}
+
+// One pass over a kept release: the pure rule says whether the bot may go back now, must wait or is none of ours any more.
+bool TryPendingRelease(PendingRelease const& pending)
+{
+    Player* bot = ObjectAccessor::FindPlayer(pending.member);
+    bool const inWorld = bot && bot->IsInWorld();
+    Group* group = inWorld ? bot->GetGroup() : nullptr;
+    bool const raidGroup = group && (group->isBGGroup() || group->isBFGroup());
+    bool const listingGroup = !raidGroup && group && group->GetGUID() == pending.owner.group;
+    ObjectGuid const master = BotMgr::Instance().MasterOf(pending.member);
+    ReleaseFacts facts;
+    facts.inWorld = inWorld;
+    facts.raidGroup = raidGroup;
+    facts.otherGroup = group && !raidGroup && !listingGroup;
+    facts.otherMaster = !master.IsEmpty() && !OwnsMaster(pending.owner, master);
+    ReleaseStep const step = ReleaseStepFor(facts);
+    if (step == ReleaseStep::Forget)
+        return true;
+    if (step == ReleaseStep::Wait)
+        return false;
+    if (!HandBackMember(pending.owner, pending.member))
+        return false;
+    LogLine("released " + BotName(pending.member) + " from the listing once it could leave");
+    return true;
+}
+
+void RetryPendingReleases()
+{
+    State& s = S();
+    for (auto itr = s.pending.begin(); itr != s.pending.end();)
+    {
+        if (TryPendingRelease(itr->second))
+            itr = s.pending.erase(itr);
+        else
+            ++itr;
+    }
 }
 
 // Followers first: removing the leader first would make the core promote one of them and the release would work on the
 // wrong group.
 void ReleaseBots(Listing& listing)
 {
+    Owner const owner = OwnerOf(listing);
     for (bool leaderPass : { false, true })
         for (ObjectGuid const& member : listing.members)
-            if ((member == listing.leader) == leaderPass)
-                ReleaseMember(listing, member);
+            if ((member == listing.leader) == leaderPass && !ReleaseMember(owner, member))
+                QueueRelease(owner, member);
     listing.members.clear();
 }
 
@@ -238,6 +327,7 @@ Group* TrackedParty(Player* player, ObjectGuid const& groupGuid)
 void Prune()
 {
     State& s = S();
+    RetryPendingReleases();
     for (auto itr = s.listings.begin(); itr != s.listings.end();)
     {
         Listing& listing = itr->second;
@@ -302,11 +392,15 @@ void Prune()
         Group* group = TrackedParty(player, listing.group);
         if (player && player->IsInWorld() && group && group->IsMember(listing.player))
         {
+            Owner const owner = OwnerOf(listing);
             for (ObjectGuid const& gone : DepartedMembers(listing.members, [group](ObjectGuid const& g) { return group->IsMember(g); }))
             {
-                ReleaseMember(listing, gone); // not in the listing's group: its forced role is put back, nothing else
+                // Not in the listing's group: its forced role is put back, nothing else. A battleground raid may hold it.
+                if (ReleaseMember(owner, gone))
+                    LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
+                else
+                    QueueRelease(owner, gone);
                 listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
-                LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
             }
             ++itr;
             continue;
@@ -489,7 +583,6 @@ void Update(std::uint32_t diff)
             EndListing(listing, "the Group Finder fill was switched off", false);
         s.listings.clear();
         s.takenOver.clear();
-        return;
     }
     Prune();
 }
@@ -527,6 +620,7 @@ public:
             EndListing(listing, "server shutdown", true);
         S().listings.clear();
         S().takenOver.clear();
+        S().pending.clear();
     }
 };
 

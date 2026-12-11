@@ -12,6 +12,7 @@ standalone by forever/tools/test_group_finder_policy.cpp and the fill policy by 
   7 the listing bound is read from the engine config and enforced by the pure rule
   8 the fill timer, the activity table and the join rule come from TbGroupFinderPure.h
   9 the off build registers nothing through its lfg stub
+ 10 a release a battleground or battlefield raid blocks is kept and retried on later passes
 """
 import pathlib
 import re
@@ -102,10 +103,11 @@ class Wiring(unittest.TestCase):
         end = self.hooks.index('EndListing(listing, "the player left the group"', start)
         branch = self.hooks[start:end]
         departed = branch.index("DepartedMembers(listing.members")
-        released = branch.index("ReleaseMember(listing, gone)")
+        released = branch.index("ReleaseMember(owner, gone)")
+        queued = branch.index("QueueRelease(owner, gone)")
         erased = branch.index("listing.members.erase(")
         self.assertLess(departed, released)
-        self.assertLess(released, erased)
+        self.assertLess(queued, erased)
 
     def test_taken_over_listing_watches_the_players_group(self):
         # The player who took over may remove the original bot leader: that bot names neither a group nor the party, so
@@ -130,13 +132,41 @@ class Wiring(unittest.TestCase):
         pruned = self.hooks[self.hooks.index("for (auto itr = s.takenOver.begin();"):]
         self.assertIn("Group* group = TrackedParty(player, listing.group);", pruned)
 
+    def test_a_release_a_raid_blocks_is_retried(self):
+        # A battleground or battlefield raid holds the bot until the match ends, so its release cannot run now. That
+        # release is queued and retried on later passes instead of going with the member's record: dropped once, the bot
+        # would stay mastered to the player who removed it and never come back to the free pool.
+        start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
+        body = self.hooks[start:self.hooks.index("void ReleaseBots(", start)]
+        raid = body.index("isBGGroup()")
+        self.assertRegex(body[raid:raid + 90], r"isBFGroup\(\)\)\)\s+return false;")
+        bots_start = self.hooks.index("void ReleaseBots(Listing& listing)")
+        bots = self.hooks[bots_start:self.hooks.index("void EndListing(", bots_start)]
+        self.assertIn("!ReleaseMember(owner, member)", bots)
+        self.assertIn("QueueRelease(owner, member);", bots)
+        queue = self.hooks.index("void RetryPendingReleases()")
+        self.assertIn("TryPendingRelease(itr->second)", self.hooks[queue:])
+        retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
+        retry_body = self.hooks[retry:queue]
+        self.assertIn("ReleaseStepFor(facts)", retry_body)
+        self.assertIn("ReleaseStep::Wait", retry_body)
+        self.assertIn("HandBackMember(pending.owner, pending.member)", retry_body)
+        prune = self.hooks.index("void Prune()")
+        self.assertIn("RetryPendingReleases();", self.hooks[prune:])
+        update = self.hooks[self.hooks.index("void Update(std::uint32_t diff)"):
+                            self.hooks.index("class GroupFinderWorldScript")]
+        self.assertEqual(update.count("Prune();"), 1)   # the queue drains with the fill switched off too
+        shutdown = self.hooks[self.hooks.index("void OnShutdown() override"):]
+        self.assertIn("S().pending.clear();", shutdown)
+
     def test_release_only_touches_the_listings_party(self):
         # A battleground or battlefield raid a bot sits in is never ungrouped: only the group saved in the listing.
-        start = self.hooks.index("void ReleaseMember(Listing& listing, ObjectGuid member)")
+        start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
         body = self.hooks[start:self.hooks.index("void ReleaseBots(", start)]
-        self.assertIn("!botGroup->isBGGroup()", body)
-        self.assertIn("!botGroup->isBFGroup()", body)
-        self.assertIn("botGroup->GetGUID() == listing.group", body)
+        self.assertIn("botGroup->isBGGroup()", body)
+        self.assertIn("botGroup->isBFGroup()", body)
+        self.assertIn("botGroup->GetGUID() != owner.group", body)
+        self.assertIn("if (!botGroup)", body)
 
     def test_takeover_moves_the_party_off_the_leaders_key(self):
         # A removed leader is a free bot again and may lead a new crew. The takeover hands its key back: the party is
@@ -175,11 +205,13 @@ class Wiring(unittest.TestCase):
     def test_taken_over_bots_are_released_from_the_player(self):
         # After a takeover every listed bot is mastered to the player, so the release must accept him as the owner:
         # otherwise a bot the player removes stays mastered and never returns to the free pool.
-        start = self.hooks.index("void ReleaseMember(Listing& listing, ObjectGuid member)")
+        start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
         end = self.hooks.index("void ReleaseBots(", start)
         body = self.hooks[start:end]
-        self.assertIn("(master == listing.leader || (!listing.player.IsEmpty() && master == listing.player))", body)
-        self.assertEqual(body.count("ownedMaster(BotMgr::Instance().MasterOf(member))"), 2)
+        owns = self.hooks.index("bool OwnsMaster(Owner const& owner, ObjectGuid master)")
+        self.assertIn("(master == owner.leader || (!owner.player.IsEmpty() && master == owner.player))",
+                      self.hooks[owns:start])
+        self.assertEqual(body.count("OwnsMaster(owner, BotMgr::Instance().MasterOf(member))"), 2)
 
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.
