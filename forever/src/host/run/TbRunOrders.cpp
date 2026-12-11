@@ -851,7 +851,9 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 continue;
             if (drag == DungeonRun::LosMoveFollower::Stay)
             {
-                batch.Add(bot, "stay", false, false);
+                // Required: a hold the host cannot place refuses the whole move before anything is queued, so the tank keeps its previous
+                // behaviour (the pull ends and the fight goes on as the bots' own) instead of walking to the cover alone.
+                batch.Add(bot, "stay", false, true);
                 batch.Back().losSerial = ctx.losSerial;   // dropped with the pull if it settles late, like the follow
                 continue;
             }

@@ -35948,6 +35948,15 @@ inline LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float yards
         return LosMoveFollower::Follow;
     return following ? LosMoveFollower::Stay : LosMoveFollower::Leave;
 }
+
+// #1248: a sight pull's stay on a straggler stops only the follow walk it replaces: a chase (the fight's own) and a spell's own step keep their
+// motion generator. The stay itself never enters the combat engine, whose copy stops whatever the bot is doing when its state runs (StayStrategy's
+// OnStrategyAdded -> StopMoving): that is why the hold is written engine by engine, never through PlayerbotAI::SetMovementStrategy.
+enum class LosHoldMotion : std::uint8_t { Idle, Follow, Chase, Other };
+inline bool LosStragglerHoldStopsMotion(LosHoldMotion motion)
+{
+    return motion == LosHoldMotion::Follow;
+}
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters

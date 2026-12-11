@@ -51299,6 +51299,16 @@ static void TestLosMoveStragglerStaysOnlyWhenFollowing()
     CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, false) == LosMoveFollower::Leave);   // not following: no order of ours to take
 }
 
+// #1248: a sight pull's stay on a straggler stops only the follow walk it replaces: a bot already chasing its target keeps its chase (the combat
+// engine's stay copy stops whatever the bot is doing when its state runs: StayStrategy's OnStrategyAdded -> StopMoving clears the motion generator).
+static void TestLosStragglerHoldKeepsTheCombatChase()
+{
+    CHECK(LosStragglerHoldStopsMotion(LosHoldMotion::Follow));  // the follow walk the hold replaces is stopped
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Chase));  // a bot closing on its target keeps its chase
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Idle));   // nothing is moving: nothing to stop
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Other));  // a spell's own step, a walk-back: not this hold's to stop
+}
+
 // #1248: a hold a sight pull placed goes with the pull when it is still the pull's own: the same run record, on that move, pull past its phases.
 static void TestLosHoldReleasedWithPull()
 {
@@ -67273,6 +67283,7 @@ int main()
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
     TestLosMoveStragglerStaysOnlyWhenFollowing();
+    TestLosStragglerHoldKeepsTheCombatChase();
     TestLosHoldReleasedWithPull();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();

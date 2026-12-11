@@ -893,6 +893,20 @@ bool StandHoldWalkLiveFor(Player* bot, Order const& o)
         DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken);
 }
 
+// The bot's current motion in the policy's terms: a straggler hold stops a follow walk, never a chase.
+DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)
+{
+    if (!bot || !bot->GetMotionMaster())
+        return DungeonRun::LosHoldMotion::Other;
+    switch (bot->GetMotionMaster()->GetCurrentMovementGeneratorType())
+    {
+        case IDLE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Idle;
+        case FOLLOW_MOTION_TYPE: return DungeonRun::LosHoldMotion::Follow;
+        case CHASE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Chase;
+        default: return DungeonRun::LosHoldMotion::Other;
+    }
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
@@ -932,7 +946,16 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         if (o.losSerial != 0)
         {
             WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
-            ai->SetMovementStrategy("stay");
+            // The owner's stay entries, in the engines that walk the bot toward its commander only: the combat engine's copy stops whatever the bot is
+            // doing on the state it runs in (StayStrategy::OnStrategyAdded), which would break a chase on the target it is already fighting. A pull's
+            // anchor marker is superseded, as an explicit movement order does, so its release cannot drop this stay: the sight pull's serial owns it
+            // (ReleaseLosPullHold).
+            ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get().erase("pull hold");
+            ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
+            ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
+            // Only the follow walk is stopped here; a chase keeps its motion generator.
+            if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))
+                ai->StopMoving();
             TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
             bool const stayed = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
             if (stayed)
