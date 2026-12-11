@@ -43926,7 +43926,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
 // whatever the key says) waits TWO of the patroller's laps before the pause, not one: a patrol's pass through the stand's
 // shot can be short (Dire Maul West: ~11 s of a 248 s lap) and can be held by another patrol or lack sight, so one lap can
 // leave no pass at all for the shot. The row's own timeout_s still caps the wait; with the plain-pull key on one lap stays
-// the wait before the plain fallback.
+// the wait before the plain fallback — except on a NoWalk row, which pauses whatever the key says and so keeps its two.
 static void TestPatrolWaitsTwoLapsBeforeThePause()
 {
     UnitFact lap;
@@ -44016,6 +44016,41 @@ static void TestPatrolWaitsTwoLapsBeforeThePause()
             "[patrol wait 307 s (lap 248 s)]");
         std::uint32_t waited = 0;
         CHECK(!TickUntilOrder(r, f, 5 * kTickMs, waited).empty() && r.state == State::Running);
+    }
+    // (e) A NoWalk row pauses whatever the plain-pull key says: the key on keeps two laps too (a one-lap wait would have
+    // paused at 307 s), and the pause names them.
+    {
+        DungeonPlan plan = planWithTimeout(600);
+        plan.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&plan, 1);
+        Facts f = facts(true);
+        std::uint32_t i = 0;
+        for (; i < 307 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(r.note == "patrol pull: waiting at the stand for 14750 0x0000000000000009 to come within 29.0 yd (now 60.0 yd, "
+            "out of sight) [patrol wait 600 s (2 x lap 248 s)]");
+        for (; i < 599 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused && r.step == 1);
+        CHECK(r.note == "stand pull: 14750 0x0000000000000009 cannot be shot from the stand (it never came into shot (29.0 yd) "
+            "or sight in 600 s [patrol wait 600 s (2 x lap 248 s)]); .bot run resume pulls it as a plain pull");
+    }
+    // (f) The key on with a NoWalk row: the second lap is usable, its pass into shot pulls the row instead of the pause.
+    {
+        DungeonPlan plan = planWithTimeout(600);
+        plan.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+        Run r = Start(&plan, 1);
+        Facts f = facts(true);
+        for (std::uint32_t i = 0; i < 400 && r.state == State::Running; ++i)
+            CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.step == 1);
+        f.units.front().distLead = 22.0f; // its second pass comes into shot
+        f.units.front().losLead = true;
+        CHECK(Tick(r, f) == "pullback 9");
+        CHECK(r.pullGuid == 9 && r.state == State::Running);
     }
 }
 

@@ -24142,15 +24142,18 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     OtherPatrolHold const hold = other ? OtherPatrolHoldFor(r, f, *pick, *other) : OtherPatrolHold{};
     bool const pullAnyway = hold.bounded && inShotOf(*pick);
     bool const plainAnyway = hold.bounded && !inShotOf(*pick);
+    // The lap wait ends in a pause unless the plain-pull key sends the row on: the key off, or a kPlanFlagStandPullNoWalk
+    // row (which pauses whatever the key says). Two loops then.
+    bool const pauseAfterLoop = StandPullNoWalk(s) || !f.standPullPlainFallback;
     std::uint32_t const waitMs = hold.bounded ? hold.waitMs
         : canPull                             ? PatrolCycleWaitMs(*pick, &s)
-        : plainAfterLoop                      ? (f.standPullPlainFallback ? PatrolCycleWaitMs(*pick, &s) : PatrolTwoLapWaitMs(*pick, &s))
+        : plainAfterLoop                      ? (pauseAfterLoop ? PatrolTwoLapWaitMs(*pick, &s) : PatrolCycleWaitMs(*pick, &s))
                                               : kStandPullWaitMs;
     // The wait and where it came from (#1028), named in the notes below while it runs: the pick's lap (its two when the
     // wait ends in a pause), else the other patrol's two. Empty when no lap was read.
     std::string const waitSource = hold.bounded ? PatrolWaitSource(*other, waitMs, 2)
         : canPull                                ? PatrolWaitSource(*pick, waitMs)
-        : plainAfterLoop                         ? PatrolWaitSource(*pick, waitMs, f.standPullPlainFallback ? 1u : 2u)
+        : plainAfterLoop                         ? PatrolWaitSource(*pick, waitMs, pauseAfterLoop ? 2u : 1u)
                                                  : std::string();
     std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
     // Separate clocks, so no patrol spends another's wait (#1028): a blocker's bounded hold counts the time that blocker held
