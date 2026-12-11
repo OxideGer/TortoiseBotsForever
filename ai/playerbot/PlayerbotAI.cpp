@@ -1075,7 +1075,8 @@ bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
             }
 
             if (ReactionCastBreakDue(interruptCast, reaction->YieldsToHealCast(),
-                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast))
+                    sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast) &&
+                reactionEngine->CastBreakAllowed(reaction->GetAction()))
             {
                 // The reaction engine's own cancel: the label splits it from the target picks and the walks.
                 InterruptSpell(true, "reaction_cast");
