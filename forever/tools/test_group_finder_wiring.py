@@ -211,7 +211,7 @@ class Wiring(unittest.TestCase):
         owns = self.hooks.index("bool OwnsMaster(Owner const& owner, ObjectGuid master)")
         self.assertIn("(master == owner.leader || (!owner.player.IsEmpty() && master == owner.player))",
                       self.hooks[owns:start])
-        self.assertEqual(body.count("OwnsMaster(owner, BotMgr::Instance().MasterOf(member))"), 2)
+        self.assertEqual(body.count("OwnsMaster(owner, master)"), 1)
 
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.

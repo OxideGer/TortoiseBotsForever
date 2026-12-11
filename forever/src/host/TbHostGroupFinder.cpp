@@ -178,7 +178,10 @@ bool HandBackMember(Owner const& owner, ObjectGuid member)
         return false;
     if (!botGroup)
     {
-        if (OwnsMaster(owner, BotMgr::Instance().MasterOf(member)))
+        ObjectGuid const master = BotMgr::Instance().MasterOf(member);
+        if (!master.IsEmpty() && !OwnsMaster(owner, master))
+            return true;   // another master now: not this listing's to hand back
+        if (!master.IsEmpty())
             BotMgr::Instance().SetMaster(member, ObjectGuid::Empty);
         return BotMgr::Instance().SetFree(member, true).empty();
     }
