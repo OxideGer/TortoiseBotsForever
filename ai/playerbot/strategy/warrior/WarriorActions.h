@@ -435,8 +435,10 @@ namespace ai
     // pushes a node's alternatives (Hamstring in both dps specs) only after
     // an impossible or failed action, never after a useless one.
     // In a dungeon the refusal stays impossible (HowlGate::FallBack) so the
-    // Hamstring fallback runs. A warrior without the talent fails the base
-    // isPossible on the same path.
+    // Hamstring fallback runs. The talent is not in every managed build a
+    // live bot already spent its points on, so a bot without it refuses the
+    // Howl before the core check: no NOT_KNOWN cast every tick, and the
+    // dungeon Hamstring fallback still runs.
     class CastPiercingHowlAction : public CastMeleeDebuffSpellAction
     {
     public:
@@ -452,6 +454,8 @@ namespace ai
 
         bool isPossible() override
         {
+            if (!ai->HasSpell("piercing howl"))
+                return false;
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
 
@@ -463,7 +467,7 @@ namespace ai
             bool fleeing = snare && (snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == FLEEING_MOTION_TYPE ||
                 snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == TIMED_FLEEING_MOTION_TYPE);
             return PiercingHowlGate(snare != nullptr, snare ? sServerFacade.GetDistance2d(bot, snare) : 0.0f,
-                                    group && group->isRaidGroup(), fleeing);
+                                    group && group->isRaidGroup(), fleeing, ai->HasSpell("piercing howl"));
         }
     };
 

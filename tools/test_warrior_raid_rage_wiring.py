@@ -6,6 +6,9 @@ The snare rule splits in two: a Howl refused in a raid is useless (the
 engine pushes alternatives only after an impossible or failed action, and
 the Arms and Fury alternative is a 30-yd Hamstring walk), while a refusal
 in a dungeon stays impossible so the Hamstring fallback runs.
+Piercing Howl is a talent: a bot whose managed build predates the point
+never learned it, so the action refuses it before the core check (no
+NOT_KNOWN cast every tick) and the same gate keeps the raid refusal useless.
 Mortal Strike was a debuff trigger (one cast per 10 s debuff, blocked by
 another warrior). Rend (10 rage) re-applied on every trash target starved
 the 30-rage main strike. The raid Whirlwind prerequisite danced into
@@ -72,6 +75,19 @@ class PiercingHowlWiringTest(unittest.TestCase):
         # "||" keeps TIMED_FLEEING_MOTION_TYPE from satisfying this alone.
         self.assertIn("GetCurrentMovementGeneratorType() == FLEEING_MOTION_TYPE ||", body[gate:])
         self.assertIn("isRaidGroup()", body[gate:])
+
+    def test_a_warrior_without_the_talent_never_casts_it(self):
+        body = class_body(self.actions, "class CastPiercingHowlAction")
+        possible = body.index("bool isPossible() override")
+        gate = body.index("HowlGate Gate()")
+        # The Howl is a talent: a bot provisioned on an older managed build
+        # already spent all its points and never learned it. isPossible
+        # refuses before the base core check, so no doomed NOT_KNOWN cast is
+        # logged every tick; the node's Hamstring alternative still runs.
+        self.assertIn('if (!ai->HasSpell("piercing howl"))', body[possible:gate])
+        # The gate gets the same knowledge, so a raid refusal stays useless
+        # (no Hamstring walk) while a dungeon refusal falls back to Hamstring.
+        self.assertIn('ai->HasSpell("piercing howl")', body[gate:])
 
     def test_action_is_registered(self):
         ctx = (WARRIOR / "WarriorAiObjectContext.cpp").read_text()

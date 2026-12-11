@@ -57,8 +57,14 @@ namespace ai
     // still correct, so the refusal stays impossible and falls through.
     enum class HowlGate { Cast, FallBack, Skip };
 
-    inline HowlGate PiercingHowlGate(bool hasSnareTarget, float snareDistYd, bool inRaidGroup, bool snareFleeing)
+    // knowsSpell: the warrior has Piercing Howl in its spellbook. The Howl is a
+    // talent, so a bot provisioned on an older managed build never learned it
+    // and must never spend a GCD on the row. The refusal keeps the raid rule
+    // (no Hamstring walk) and the dungeon fallback (Hamstring on the runner).
+    inline HowlGate PiercingHowlGate(bool hasSnareTarget, float snareDistYd, bool inRaidGroup, bool snareFleeing, bool knowsSpell)
     {
+        if (!knowsSpell)
+            return inRaidGroup ? HowlGate::Skip : HowlGate::FallBack;
         if (PiercingHowlAllowed(hasSnareTarget, snareDistYd, inRaidGroup, snareFleeing))
             return HowlGate::Cast;
         return inRaidGroup ? HowlGate::Skip : HowlGate::FallBack;
