@@ -140,10 +140,13 @@ namespace ai
         // MoveTo2's swim hand-off (SwimPathPolicy.h ChooseSwimHandoff). Moving (MoveTo2 returns true),
         // Refused (a guard refused its line: MoveTo2 returns false), NotTaken (MoveTo2 goes on).
         // Round 1: takes MoveTo2's packHold (a follow that holds never hands off) and ignoreEnemyTargets
-        // for the hand-off route's own ClipPath.
+        // for the hand-off route's own ClipPath. supportWalkRouteGuard: the hand-off is a support walk, so every
+        // route it launches is checked against the idle packs first, and one the core would re-path after the
+        // check is refused (a route it cannot check is never walked).
         enum class SwimHandoffResult { NotTaken, Moving, Refused };
         SwimHandoffResult SwimHandoff(const WorldPosition& startPos, const WorldPosition& endPos,
-            TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets);
+            TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets,
+            bool supportWalkRouteGuard);
 
         Unit* GetMover(Player* bot);
 

@@ -373,6 +373,8 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertNotIn("break", route)                    # no early stop on a count: the whole read is asked
         self.assertIn("for (ObjectGuid const& guid : ", route)
         self.assertIn("StandPullSupportWalkPassesIdlePack(points.data(), points.size(),", route)
+        self.assertIn("StandPullWalkPoint{point.getX(), point.getY(), point.getZ()}", route)  # the reach is 3D
+        self.assertIn("radius, unit->GetPositionZ()", route)
         self.assertIn('"possible targets no los"', route)   # around a corner the pack has no sight line yet
         packs = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
         self.assertIn('"possible targets no los"', REACH[REACH.index("bool ai::StandPullSupportWalkUnrouted("):])
@@ -424,6 +426,31 @@ class PullWindowWiringTest(unittest.TestCase):
         legs = ledge[ledge.index("std::vector<WorldPosition> route;"):veto]
         self.assertIn("choice.edge.x", legs)   # the raw spline's edge leg
         self.assertIn("choice.point.x", legs)  # and its landing leg
+
+    def test_swim_handoff_runs_the_support_route_guard(self):
+        # Codex r6: a support walk in water could hand its move to the swim hand-off, which launched its own spline (or let
+        # the core re-path) without ever asking the idle-pack guard, so a healer could swim through a sleeping pack. Every
+        # hand-off route now passes the same guard, and a hand-off the core would re-path after the check is refused.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        call = "SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets, supportWalkRouteGuard)"
+        self.assertEqual(move.count(call), 2)  # both MoveTo2 hand-off points (the kept route and the collapsed one)
+        swim = body(move, "MovementAction::SwimHandoffResult MovementAction::SwimHandoff(")
+        self.assertIn("bool supportWalkRouteGuard)", swim)
+        helper = body(move, "static bool SwimHandoffSupportWalkVetoed(")
+        self.assertIn("StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute)", helper)
+        self.assertIn("walkedRoute.size() < 2 ||", helper)  # no route, no walk (the dispatch's own rule)
+        self.assertIn("walkedRoute.push_back(botPos);", helper)  # the member first: the step-away rule
+        # The lead-line spline and the taken line (core points or the swim-out line) are checked before their launches.
+        self.assertIn("SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, leadLine)", swim)
+        self.assertIn("SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, linePoints)", swim)
+        self.assertLess(swim.index("SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, leadLine)"),
+                        swim.index("init.MovebyPath(pointPath);"))
+        self.assertLess(swim.index("SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, linePoints)"),
+                        swim.index("mm.MovePoint(endPos.GetMapId()"))
+        # The core's own re-path (0x81/0x11 MovePoint) has no route to check yet, so a guarded hand-off keeps the old behaviour.
+        self.assertIn("if (kind == ai::SwimHandoff::CoreLine && f.coreType != ai::kPathTypeNormal)", swim)
+        self.assertIn('"support walk route not checked"', swim)
+        self.assertEqual(swim.count("lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;"), 3)
 
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")

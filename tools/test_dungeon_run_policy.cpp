@@ -45435,6 +45435,20 @@ static void TestStandPullSupportWalkStaysClearOfIdlePacks()
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(stepAway, 3, &own, 1));    // stepping away, leg by leg
     ai::StandPullWalkPoint const nearerOutside[2] = {{0.0f, 12.0f}, {0.0f, 11.0f}};
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(nearerOutside, 2, &own, 1)); // closer, still outside the radius
+    // Codex r6: the reach is the core's own, measured in 3D. A healer on a ledge above an idle unit, descending to its floor at
+    // the same horizontal separation, never comes closer in XY but does come into the reach: the descent is refused, and the
+    // same drop that stays above it is the walk it was.
+    ai::StandPullIdlePack const below{0.0f, 0.0f, 10.0f, 0.0f};
+    ai::StandPullWalkPoint const descent[2] = {{5.0f, 0.0f, 20.0f}, {5.0f, 0.0f, 0.0f}};  // 5 yd flat, 20 yd -> 0 yd up
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(descent, 2, &below, 1));
+    ai::StandPullWalkPoint const descentHigh[2] = {{5.0f, 0.0f, 30.0f}, {5.0f, 0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(descentHigh, 2, &below, 1)); // 13 yd at the closest, above the reach
+    // The escape exception is for a member the pack already reaches: inside the real (3D) reach stepping away stands, stepping
+    // closer does not.
+    ai::StandPullWalkPoint const insideAway[2] = {{0.0f, 0.0f, 8.0f}, {0.0f, 0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(insideAway, 2, &below, 1));
+    ai::StandPullWalkPoint const insideCloser[2] = {{0.0f, 0.0f, 8.0f}, {0.0f, 0.0f, 4.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(insideCloser, 2, &below, 1));
     // A route with no leg (the member alone), and no pack read, veto nothing.
     ai::StandPullWalkPoint const alone[1] = {{0.0f, 0.0f}};
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(alone, 1, &pack, 1));

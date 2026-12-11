@@ -1923,6 +1923,22 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
     return true;
 }
 
+// The support walk's idle-pack guard for a hand-off line: the same one DispatchMovement runs on a finished route (the member
+// first, then the line). A guarded hand-off that cannot name the route it will swim never launches it.
+static bool SwimHandoffSupportWalkVetoed(PlayerbotAI* ai, Player* bot, bool supportWalkRouteGuard,
+    std::vector<WorldPosition> const& line)
+{
+    if (!supportWalkRouteGuard)
+        return false;
+    std::vector<WorldPosition> walkedRoute;
+    walkedRoute.reserve(line.size() + 1);
+    WorldPosition const botPos(bot);
+    if (line.empty() || line.front().sqDistance2d(botPos) > 1.0f)
+        walkedRoute.push_back(botPos);
+    walkedRoute.insert(walkedRoute.end(), line.begin(), line.end());
+    return walkedRoute.size() < 2 || StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute);
+}
+
 // SwimPathPolicy.h ChooseSwimHandoff: a bot in water whose own route makes no progress hands the move to the
 // core's own swim (0x81 or the mid-water 0x11 shortcut via MovePoint with pathfinding, 0x1 by walking the
 // module's spline over the core's clipped points) or swims up and out to a shore point at the waterline.
@@ -1930,7 +1946,8 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
 // guards the walked 0x1 path (not the chord) against magma, and refuses slime and groundless swim-out ends. The
 // cheap gates come first: a route that walks never costs a path query.
 MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPosition& startPos, const WorldPosition& endPos,
-    TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets)
+    TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets,
+    bool supportWalkRouteGuard)
 {
     if (!(bot->IsInWater() || bot->IsUnderWater() || bot->HasUnitMovementFlag(MOVEMENTFLAG_SWIMMING)))
         return SwimHandoffResult::NotTaken;
@@ -2065,6 +2082,14 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                     else
                     {
                         std::vector<WorldPosition> const leadLine{ startPos, leadPos };
+                        if (SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, leadLine))
+                        {
+                            lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+                            lastMove.setPath(TravelPath());
+                            LogSwimHandoffRefused(bot, lastMove, "lead route", "support walk pack", endPos,
+                                f.coreType, route.size(), f.routeEndFromBot);
+                            return SwimHandoffResult::Refused;
+                        }
                         std::vector<G3D::Vector3> const pointPath = WorldPosition().toPointsArray(leadLine);
                         bot->GetMotionMaster()->Clear();
                         Movement::MoveSplineInit init(bot);
@@ -2168,6 +2193,29 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                 kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", "magma", endPos, f.coreType,
                 route.size(), f.routeEndFromBot);
         }
+        return SwimHandoffResult::Refused;
+    }
+
+    // dmn-r9c: every route a support walk's hand-off launches passes the same idle-pack guard as a dispatch: the module spline
+    // over the validated points and the swim-out line are the routes it swims. The core's own re-path (0x81/0x11 MovePoint) has
+    // no route to check before the launch, so a guarded walk keeps the old behaviour and refuses it.
+    if (kind == ai::SwimHandoff::CoreLine && f.coreType != ai::kPathTypeNormal)
+    {
+        if (supportWalkRouteGuard)
+        {
+            lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            lastMove.setPath(TravelPath());
+            LogSwimHandoffRefused(bot, lastMove, "core line", "support walk route not checked", endPos, f.coreType,
+                route.size(), f.routeEndFromBot);
+            return SwimHandoffResult::Refused;
+        }
+    }
+    else if (SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, linePoints))
+    {
+        lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+        lastMove.setPath(TravelPath());
+        LogSwimHandoffRefused(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out",
+            "support walk pack", endPos, f.coreType, route.size(), f.routeEndFromBot);
         return SwimHandoffResult::Refused;
     }
 
@@ -2358,7 +2406,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     // hand-off would replace the scored path.
     if (!exactPath)
     {
-        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets, supportWalkRouteGuard))
         {
             case SwimHandoffResult::Moving: return true;
             case SwimHandoffResult::Refused: return false;
@@ -2380,7 +2428,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     {
         lastMove.setPath(movePath);
         // The collapsed route goes nowhere: in water the core's swim may (SwimHandoff).
-        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))
+        switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets, supportWalkRouteGuard))
         {
             case SwimHandoffResult::Moving: return true;
             case SwimHandoffResult::Refused: return false;

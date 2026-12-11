@@ -124,44 +124,49 @@ namespace ai
         float x = 0.0f;
         float y = 0.0f;
         float radius = 0.0f; // the unit's aggro radius against the member
+        float z = 0.0f;      // the unit's own height: the reach is measured in 3D, as the core's is
     };
-
-    // 2D distance from the segment (ax, ay)-(bx, by) to (px, py): the walk's whole line, not only its end point.
-    inline float StandPullSegmentDistanceYd(float ax, float ay, float bx, float by, float px, float py)
-    {
-        float const dx = bx - ax, dy = by - ay;
-        float const lengthSq = dx * dx + dy * dy;
-        float t = lengthSq > 0.0f ? ((px - ax) * dx + (py - ay) * dy) / lengthSq : 0.0f;
-        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-        float const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
-        return std::sqrt(ex * ex + ey * ey);
-    }
 
     // The pull window's exemption lets a healer's support walk through, and the reach keeps its chosen casting point even when the
     // path to it crosses an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a corner, and
     // the straight line to the point need not be the route the walk takes). Walking there aggroed the pack next to the stand while
-    // the rest of the party still waited. The walk's whole route is checked, segment by segment: not dispatched, the healer stays at
-    // the stand and heals what is in reach. A member already inside a radius may step away, not in (the walk's own
-    // ApproachPointClearOfPack rule).
+    // the rest of the party still waited. The walk's whole route is checked, segment by segment, in 3D (the core's own aggro reach
+    // is): not dispatched, the healer stays at the stand and heals what is in reach. A member already inside a radius may step
+    // away, not in (the walk's own ApproachPointClearOfPack rule); that escape is only for a member the pack already reaches.
     struct StandPullWalkPoint
     {
         float x = 0.0f;
         float y = 0.0f;
+        float z = 0.0f;
     };
 
+    // 3D distance from the segment a-b to p: the walk's whole line, not only its end point, and its height as well as its
+    // ground position (a route that descends on a unit from a ledge above closes that distance without moving horizontally).
+    inline float StandPullSegmentDistanceYd(StandPullWalkPoint const& a, StandPullWalkPoint const& b,
+        StandPullWalkPoint const& p)
+    {
+        float const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        float const lengthSq = dx * dx + dy * dy + dz * dz;
+        float t = lengthSq > 0.0f ? ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / lengthSq : 0.0f;
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        float const ex = p.x - (a.x + t * dx), ey = p.y - (a.y + t * dy), ez = p.z - (a.z + t * dz);
+        return std::sqrt(ex * ex + ey * ey + ez * ez);
+    }
+
     // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro radius and comes
-    // closer to it than the member already stands. Per pack, so a caller can read a unit and ask at once: the guard over the whole
-    // read then costs one route per unit and no list of packs to cut short.
+    // closer to it than the member already stands. The radius is 3D like the pack's reach: descending from a ledge above a unit
+    // to its floor closes the distance even when the horizontal separation never shrinks. Per pack, so a caller can read a unit
+    // and ask at once: the guard over the whole read then costs one route per unit and no list of packs to cut short.
     inline bool StandPullSupportWalkPassesIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
         StandPullIdlePack const& pack)
     {
         if (routeCount < 2)
             return false;
-        float const dx = route[0].x - pack.x, dy = route[0].y - pack.y;
-        float const here = std::sqrt(dx * dx + dy * dy);
+        float const here = StandPullLeashDistance(route[0].x, route[0].y, route[0].z, pack.x, pack.y, pack.z);
         float const radius = pack.radius < here ? pack.radius : here;
+        StandPullWalkPoint const centre{pack.x, pack.y, pack.z};
         for (std::size_t i = 1; i < routeCount; ++i)
-            if (StandPullSegmentDistanceYd(route[i - 1].x, route[i - 1].y, route[i].x, route[i].y, pack.x, pack.y) < radius)
+            if (StandPullSegmentDistanceYd(route[i - 1], route[i], centre) < radius)
                 return true;
         return false;
     }

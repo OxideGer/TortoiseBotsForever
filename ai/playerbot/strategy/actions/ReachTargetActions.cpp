@@ -401,7 +401,7 @@ bool ai::StandPullSupportWalkRouteVetoed(PlayerbotAI* ai, Player* bot, std::vect
     std::vector<StandPullWalkPoint> points;
     points.reserve(route.size());
     for (WorldPosition const& point : route)
-        points.push_back(StandPullWalkPoint{point.getX(), point.getY()});
+        points.push_back(StandPullWalkPoint{point.getX(), point.getY(), point.getZ()});
     for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
     {
         float const radius = StandPullIdlePackRadius(ai, bot, guid);
@@ -409,7 +409,7 @@ bool ai::StandPullSupportWalkRouteVetoed(PlayerbotAI* ai, Player* bot, std::vect
             continue;
         Unit* const unit = ai->GetUnit(guid);
         if (StandPullSupportWalkPassesIdlePack(points.data(), points.size(),
-                StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius}))
+                StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()}))
             return true;
     }
     return false;
