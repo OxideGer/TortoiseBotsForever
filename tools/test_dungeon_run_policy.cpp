@@ -25463,6 +25463,97 @@ static void TestARefusedRescuePointSpendsItsAsk()
     }
 }
 
+// TBF #1248 r8: the join's own read is asked for its landing, so the landing leaving the join spends it. A member who
+// steps into liquid between the ask and the answer used to leave the ask armed, and the regroup hold then had the host
+// load the grids and visit the objects round the abandoned spot every tick for up to 30 s. A group that dissolves
+// leaves the ask with it; an ask for a plan point (another candidate) is never spent by the join.
+static void TestThePartyJoinSpendsItsAskWhenItsLandingLeaves()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    auto heldPoint = [](Facts& f)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = -422.4f;
+        f.rescueReadY = 82.4f;
+        f.rescueReadZ = -172.9f;
+        StandPackReach mob;
+        mob.x = -422.4f;
+        mob.y = 82.4f;
+        mob.z = -172.9f;
+        mob.reachYd = 20.0f;
+        f.rescueReach = {mob};
+    };
+    auto party = []()
+    {
+        Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+        MemberFact a = Mem("Aaa", 0);
+        a.x = -400.0f;
+        a.y = 120.0f;
+        a.z = -172.9f;
+        a.yd = 105.0f;
+        f.members.push_back(a);
+        return f;
+    };
+    auto stranded = [&plan]()
+    {
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        r.rescueScanWanted = true; // the ask RescueDue made a tick before
+        r.rescueScanX = -422.4f;
+        r.rescueScanY = 82.4f;
+        r.rescueScanZ = -172.9f;
+        r.rescueBackReads = kRescueBackReads; // no earlier point to read: the hold follows at once
+        return r;
+    };
+    {
+        // The join's landing is asked for, then the member steps into liquid before the answer: the ask is spent, and
+        // the regroup hold that follows has nothing to scan.
+        Facts f = party();
+        heldPoint(f);
+        Run r = stranded();
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rescueScanWanted && r.rescueJoinScanWanted);
+        CHECK(r.rescueScanX == -400.0f && r.rescueScanY == 120.0f); // the join's landing
+        Facts wet = f;
+        // A shallow pool over the join's spot: no dry landing for the join, and no damaging liquid to walk out of.
+        wet.pointLiquid = [](float x, float, float) { return x > -410.0f; };
+        wet.pointSwimWater = [](float x, float, float) { return x > -410.0f; };
+        CHECK(Tick(r, wet).empty());
+        CHECK(!r.rescueScanWanted && !r.rescueJoinScanWanted);
+        for (int i = 0; i < 100 && r.state == State::Running; ++i)
+        {
+            CHECK(!r.rescueScanWanted); // the hold has nothing to scan
+            Tick(r, wet);
+        }
+        CHECK(r.state == State::Paused);
+    }
+    {
+        // The group dissolves between the ask and the answer: the ask goes with it, never scanned through the hold.
+        Facts f = party();
+        heldPoint(f);
+        Run r = stranded();
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rescueScanWanted && r.rescueJoinScanWanted);
+        Facts gone = f;
+        gone.members.assign(gone.members.begin(), gone.members.begin() + 1); // the lead bot alone: no group
+        CHECK(Tick(r, gone).empty());
+        CHECK(!r.rescueScanWanted && !r.rescueJoinScanWanted);
+        for (int i = 0; i < 100 && r.state == State::Running; ++i)
+        {
+            CHECK(!r.rescueScanWanted);
+            Tick(r, gone);
+        }
+        CHECK(r.state == State::Paused);
+    }
+}
+
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -68616,6 +68707,7 @@ int main()
     TestStrandedJoinScansOnlyOnItsRequest();
     TestAnUnansweredPartyJoinScanClosesItsAsk();
     TestARefusedRescuePointSpendsItsAsk();
+    TestThePartyJoinSpendsItsAskWhenItsLandingLeaves();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();

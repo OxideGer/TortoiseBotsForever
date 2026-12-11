@@ -3916,6 +3916,9 @@ struct Run
     std::uint32_t rescueJoinRereads = 0;
     std::uint32_t rescueJoinHeldMs = 0;
     std::uint32_t rescueJoinReprobes = 0;
+    // The armed ask (rescueScanWanted) is the join's own, for its landing's read. Any plan point's ask
+    // (RequestRescueScan) clears it, so a spend cancels the join's ask alone and never another candidate's.
+    bool rescueJoinScanWanted = false;
     // A read answered the spot the join's wait was asked for (its own verdict; reset by the next ask). False with the
     // wait over: no scan came back (the host's grids stay unloaded), so the hold is unread, never a hostile nobody saw.
     bool rescueJoinAnswered = false;
@@ -6044,6 +6047,7 @@ inline void ResetStep(Run& r)
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
     r.rescueJoinAnswered = false;
+    r.rescueJoinScanWanted = false;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -13182,6 +13186,7 @@ inline bool RequestRescueScan(Run& r, std::size_t idx, bool forGate)
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     r.rescueScanWanted = true;
+    r.rescueJoinScanWanted = false; // a plan point's read, never the join's landing
     r.rescueScanGate = forGate;
     // A pull step's skip lands on a stand beside the pack, not on the plan point: its read is for that stand.
     bool const skipPoint = r.strandApproach && r.strandStand && idx == r.strandIdx;
@@ -13195,9 +13200,21 @@ inline bool RequestRescueScan(Run& r, std::size_t idx, bool forGate)
 inline void RequestRescueScanAt(Run& r, float x, float y, float z)
 {
     r.rescueScanWanted = true;
+    r.rescueJoinScanWanted = true; // the join's own: spent when its landing leaves the join (SpendJoinScan)
     r.rescueScanX = x;
     r.rescueScanY = y;
     r.rescueScanZ = z;
+}
+
+// Spends the join's own ask once its landing leaves the join: the glue scans the grids round a point only while the run
+// asks for it (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after the landing was refused
+// has the spot scanned every tick of the regroup hold. A plan point's ask (another candidate) stays.
+inline void SpendJoinScan(Run& r)
+{
+    if (!r.rescueJoinScanWanted)
+        return;
+    r.rescueJoinScanWanted = false;
+    r.rescueScanWanted = false;
 }
 
 // Spends the ask armed for the spot (x, y, z) once the policy has refused that spot: the glue scans the grids round a
@@ -18690,6 +18707,7 @@ inline void SendRescue(Run& r, const Facts& f, float tx, float ty, float tz, con
     order = "rescue from " + now + " to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + (r.strandApproach ? " skip" : "");
     r.note = "the lead bot is stranded at " + now + " with no way back: teleporting it to " + chosen;
     r.rescueScanWanted = false; // the read was used (a later rescue asks again)
+    r.rescueJoinScanWanted = false;
     r.rescuePointRead = false;
     r.rescueScanMs = 0;
     r.rescueBackReads = 0;
@@ -20164,13 +20182,18 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     RescueLandingSpot landing;
     if (!RescueLandingSpotOf(f, g.x, g.y, g.z, landing) || PointInLiquid(&f, g.x, g.y, g.z) ||
         PointInLiquid(&f, g.x, g.y, landing.z))
+    {
+        // The member stepped off the landing the join's read was asked for (or it is wet now): the read can no longer
+        // authorize a join there, so its ask is spent, never left scanning the abandoned spot through the hold.
+        SpendJoinScan(r);
         return PartyJoinRead::Held;
+    }
     if (r.rescueJoinScanMs >= kRescueScanWaitMs)
     {
         // The wait is over: its ask is spent, answered or not. The glue scans the grids round a point only while the
         // run asks for it (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after an unanswered
         // wait has the spot scanned again every tick of the hold; the re-probe's request below is the next ask.
-        r.rescueScanWanted = false;
+        SpendJoinScan(r);
         // A fresh answer for the spot is judged, never the old refusal: a patrol that walked off is no hold.
         if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
         {
@@ -20200,7 +20223,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
     {
-        r.rescueScanWanted = false; // the answer is spent (the re-probe asks again); an open ask would rescan every tick
+        SpendJoinScan(r); // the answer is spent (the re-probe asks again); an open ask would rescan every tick
         r.rescueJoinAnswered = true;
         if (!LiveHostileNearPoint(*read, landing.x, landing.y, landing.z))
             return PartyJoinRead::Clear;
@@ -22576,6 +22599,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         tz = group.z;
         chosen = "the party (" + group.nearest + "'s spot, " + std::to_string(group.count) + " out of combat)";
     };
+    // No group to join this tick (it dissolved, or its only rows are off the plan): no landing is judged for the join,
+    // so the wait's ask is spent rather than left scanning a spot no read will judge.
+    if (!groupFound)
+        SpendJoinScan(r);
     if (groupFound)
     {
         PartyJoinRead const jr = ReadPartyJoin(r, f, group, dt);
