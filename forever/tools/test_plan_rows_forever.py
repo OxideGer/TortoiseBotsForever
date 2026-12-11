@@ -3502,6 +3502,7 @@ DME_WHIPS_FIRST_FIX = '2026_12_10_48_tortoisebots_plan_dire_maul_east_whips_firs
 DME_WHIP_STANDS_FIX = '2026_12_10_53_tortoisebots_plan_dire_maul_east_whip_stands_stalker_stand.sql'
 DME_GROUP47_FIX = '2026_12_11_52_tortoisebots_plan_dire_maul_east_group47_stand_group26_in_shot.sql'
 DME_GROUP28_FIX = '2026_12_11_65_tortoisebots_plan_dire_maul_east_group28_stand_off_satyrs.sql'
+DME_STALKER_FIX = '2026_12_11_70_tortoisebots_plan_dire_maul_east_stalker_ambush_off_group26.sql'
 # The tank's shot on the live box is 28.5 yd less a margin: a pull's nearest unit is inside this.
 DME_IN_SHOT_NEAREST_YD = 26.0
 DME_DOOR_POINT = (131.286, -278.89)       # object 176907, the door the leg 3 wait_object reads
@@ -4498,11 +4499,13 @@ def test_dire_maul_east_lasher_ironbark():
     final_steps, final_units = final_plan('dire_maul_east', skip=('stand_46_29', 'whips_first_ironbark_floor',
                                                                    'whip_stands_stalker_stand',
                                                                    'group47_stand_group26_in_shot',
-                                                                   'group28_stand_off_satyrs'))
+                                                                   'group28_stand_off_satyrs',
+                                                                   'stalker_ambush_off_group26'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('lasher_ironbark', 'stand_46_29',
                                                               'whips_first_ironbark_floor', 'whip_stands_stalker_stand',
                                                               'group47_stand_group26_in_shot',
-                                                              'group28_stand_off_satyrs'))
+                                                              'group28_stand_off_satyrs',
+                                                              'stalker_ambush_off_group26'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -5282,6 +5285,141 @@ def test_dire_maul_east_group28_stand_off_satyrs():
     now, _warnings = PC.clearance(final_steps, final_units, 429, scope=PC.scope_rows((1, 19, 20)))
     if now:
         errors.append(f'plan_clearance still finds errors on leg 1 seq 19-20: {now}')
+    return errors
+
+
+def test_dire_maul_east_stalker_ambush_off_group26():
+    """dme-full5-1450 (the 2026-12-11 level-58 full run): the step 220 ambush out of group 26's and Hydrospawn's reach.
+
+    Step 220 (leg 1 seq 22) was the ambush -57.4 -401.56 for Shadowstalker 11456 spawn 20084036, and the walk to it
+    (seq 21, -12.24 -395.593) passed 22.0 yd from Hydrospawn's lane 800843820: Hydrospawn joined on the walk (fight end
+    t=4122) and group 26 (the six satyrs of seq 24) joined the ambush fight, killing the priest and the tank. The ambush
+    point stood 22.3 yd from group 26's rogue 20081661, and the stalker's own lane 800840360 runs west into group 26.
+    The approach (seq 21) moves to -25 -390 (29.2 yd from the lane; the walks either side 25.4 and 25.45 yd) and the
+    ambush to -48 -400.32 with radius 11: 9.5 yd east of the spawn (the run waits for the patroller on the spot instead
+    of walking to it), 31.2 yd from group 26 and 26.3 yd from Hydrospawn's lane. Every other step and unit row is
+    unchanged."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_STALKER_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_STALKER_FIX} is missing']
+    errors = []
+    final_steps, final_units = final_plan('dire_maul_east')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip='stalker_ambush_off_group26')
+    spawns, paths_429 = P.read_spawns(429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def norm(r):
+        return {c: round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+                for c, v in r.items()}
+
+    # 1. Exactly two step rows change: the approach in x, y, z and the ambush in x, y, z, radius; both comments.
+    changed = {}
+    for key in set(final_steps) | set(cur_steps):
+        a, b = final_steps.get(key), cur_steps.get(key)
+        if a is None or b is None:
+            errors.append(f'step {key} is added or dropped')
+            continue
+        na, nb = norm(a), norm(b)
+        diff = {c for c in set(na) | set(nb) if na.get(c) != nb.get(c)}
+        if diff:
+            changed[key] = diff
+    allowed = {(1, 21): {'x', 'y', 'z', 'comment'}, (1, 22): {'x', 'y', 'z', 'radius', 'comment'}}
+    if set(changed) != set(allowed):
+        errors.append(f'the changed step rows are {sorted(changed)}, not {sorted(allowed)}')
+    for key, cols in changed.items():
+        if cols - allowed.get(key, set()):
+            errors.append(f'step {key} changes {sorted(cols - allowed.get(key, set()))}')
+    if len(final_steps) != 379 or len(cur_steps) != 379:
+        errors.append(f'the plan has {len(cur_steps)} rows before and {len(final_steps)} after, not 379')
+    if [norm(u) for u in final_units] != [norm(u) for u in cur_units]:
+        errors.append('the migration changes a unit row')
+
+    # 2. seq 21 is the approach move; seq 22 is the stalker's ambush pull, its spawn inside the radius.
+    approach = final_steps.get((1, 21))
+    if approach is None or approach['kind'] != 'move' or math.dist(pos(approach), (-25.0, -390.0, -58.61)) > 0.01:
+        errors.append('leg 1 seq 21 is not the move -25 -390 -58.61')
+    ambush = final_steps.get((1, 22))
+    if (ambush is None or ambush['kind'] != 'pull' or math.dist(pos(ambush), (-48.0, -400.32, -58.39)) > 0.01
+            or int(ambush['flags']) != 1 or str(ambush['entries']) != '11456' or float(ambush['radius']) != 11.0):
+        errors.append("leg 1 seq 22 is not the ambush at -48 -400.32 -58.39 (1, 11.0, '11456')")
+    spawn = next((s for s in spawns if int(s['guid']) == 20084036), None)
+    if spawn is None or ambush is None:
+        errors.append('spawn 20084036 or leg 1 seq 22 is missing')
+    elif math.dist(pos(ambush)[:2], (float(spawn['x']), float(spawn['y']))) > 10.0:
+        errors.append(f"spawn 20084036 is {math.dist(pos(ambush)[:2], (spawn['x'], spawn['y'])):.1f} yd (2D) from the "
+                      f'ambush point (want <= 10: inside its radius 11)')
+
+    # 3-4. Nothing still alive at the point comes within 25 yd (2D): a spawn is dead by then when a unit row of an earlier
+    # (leg, seq) matches it (same entry, within 5 yd 2D); a lane is dead by then when every one of its spawns is.
+    def dead_by(key):
+        dead = set()
+        for u in final_units:
+            if (int(u['leg']), int(u['seq'])) >= key:
+                continue
+            for s in spawns:
+                if s['entry'] == int(u['entry']) and math.dist((s['x'], s['y']),
+                                                               (float(u['x']), float(u['y']))) <= 5.0:
+                    dead.add(s['guid'])
+        return dead
+
+    own = {(1, 21): None, (1, 22): 20084036}
+    for key in ((1, 21), (1, 22)):
+        row = final_steps.get(key)
+        if row is None:
+            continue
+        at = pos(row)
+        dead = dead_by(key)
+        for s in spawns:
+            if abs(s['z'] - at[2]) >= 8.0 or s['guid'] in dead or s['guid'] == own[key]:
+                continue
+            d = math.dist(at[:2], (s['x'], s['y']))
+            if d < 25.0:
+                errors.append(f'leg 1 seq {key[1]} stands {d:.1f} yd (2D) from the living {s["entry"]} {s["guid"]} (min 25)')
+        for pid, nodes in paths_429.items():
+            if not any(abs(n[2] - at[2]) < 8.0 for n in nodes):
+                continue
+            if key == (1, 22) and pid == 800840360:
+                continue   # the ambush's own lane: it comes to the party
+            lane_spawns = [s for s in spawns if s['path'] == pid]
+            if lane_spawns and all(s['guid'] in dead for s in lane_spawns):
+                continue
+            near = min(seg_dist(at[:2], nodes[i][:2], nodes[i + 1][:2]) for i in range(len(nodes) - 1))
+            if near < 25.0:
+                errors.append(f'leg 1 seq {key[1]} stands {near:.1f} yd (2D) from the living lane {pid} (min 25)')
+
+    # 5. The two walks the change makes run 25 yd clear of Hydrospawn's lane and of group 26, sampled every 0.5 yd.
+    group26 = [(float(u['x']), float(u['y'])) for u in final_units if (int(u['leg']), int(u['seq'])) == (1, 24)]
+    for a_key, b_key in (((1, 19), (1, 21)), ((1, 21), (1, 22))):
+        a, b = final_steps.get(a_key), final_steps.get(b_key)
+        if a is None or b is None:
+            continue
+        wa, wb = pos(a)[:2], pos(b)[:2]
+        n = max(1, int(math.ceil(math.dist(wa, wb) / 0.5)))
+        samples = [(wa[0] + (wb[0] - wa[0]) * t / n, wa[1] + (wb[1] - wa[1]) * t / n) for t in range(n + 1)]
+        nodes = paths_429[800843820]
+        lane = min(min(seg_dist(q, nodes[i][:2], nodes[i + 1][:2]) for i in range(len(nodes) - 1)) for q in samples)
+        if lane < 25.0:
+            errors.append(f"the walk {a_key} -> {b_key} passes {lane:.1f} yd from Hydrospawn's lane 800843820 (min 25)")
+        pack = min(min(math.dist(q, g) for g in group26) for q in samples)
+        if pack < 25.0:
+            errors.append(f'the walk {a_key} -> {b_key} passes {pack:.1f} yd from group 26 (min 25)')
+
+    # 6. plan_clearance finds no error on the rows the change touches (the seq 22 joiner warning stays, measured from the
+    # pull's own unit row at the spawn).
+    now, _warnings = PC.clearance(final_steps, final_units, 429, scope=PC.scope_rows((1, 20, 24)))
+    if now:
+        errors.append(f'plan_clearance still finds errors on leg 1 seq 20-24: {now}')
+
+    # 7. A second run writes the same rows, and applied to the plan before it the migration gives the final plan.
+    text = open(path, encoding='utf-8').read()
+    rows, units = apply_migration(cur_steps, list(cur_units), text, 'dire_maul_east')
+    again_steps, again_units = apply_migration(rows, list(units), text, 'dire_maul_east')
+    if again_steps != rows or [dict(u) for u in again_units] != [dict(u) for u in units]:
+        errors.append('the migration is not idempotent: a second run writes other rows')
+    if rows != final_steps:
+        errors.append('applied to the plan before it, the migration does not give the final plan')
     return errors
 
 # TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
@@ -7133,6 +7271,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_group28_stand_off_satyrs()
     print('dire_maul_east group 28 stand:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_stalker_ambush_off_group26()
+    print('dire_maul_east stalker ambush:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
