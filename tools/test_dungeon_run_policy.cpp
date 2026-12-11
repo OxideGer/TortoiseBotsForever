@@ -43992,15 +43992,23 @@ static void TestStandPullPausesInsteadOfAPlainPull()
 // the wait before the plain fallback — except on a NoWalk row, which pauses whatever the key says and so keeps its two.
 static void TestPatrolWaitsTwoLapsBeforeThePause()
 {
-    UnitFact lap;
-    lap.cycleMs = 248000;
-    CHECK(PatrolTwoLapWaitMs(lap) == 605200); // 2.4 laps + 10 s
-    UnitFact unread;
-    CHECK(PatrolTwoLapWaitMs(unread) == kPatrolPullCycleMs); // no lap read: today's default
-    PlanStep sixHundred = PullStep(0, {11368}, ai::kPlanFlagStandPull);
-    sixHundred.timeoutS = 600;
-    sixHundred.timeoutDefaulted = false;
-    CHECK(PatrolTwoLapWaitMs(lap, &sixHundred) == 600000); // the row's own timeout_s caps it
+    // The wait DecideStandPull runs for a lap: two laps (2.4 laps + 10 s) when the wait ends in a pause, the row's timeout_s caps it.
+    auto lapWait = [](std::uint32_t lapMs, std::uint32_t laps, std::uint32_t timeoutMs)
+    {
+        StandPullWaitFacts sf;
+        sf.sight = StandPullSight::Located;
+        sf.kind = StandPullKind::Lap;
+        sf.lapMs = lapMs;
+        sf.laps = laps;
+        sf.unreadWaitMs = kPatrolPullCycleMs;
+        sf.rowTimeoutMs = timeoutMs;
+        return DecideStandPull(sf).waitMs;
+    };
+    CHECK(lapWait(248000, 2, 0) == 605200);                          // 2.4 laps + 10 s
+    CHECK(lapWait(248000, 1, 0) == 307600);                          // one lap: 1.2 laps + 10 s
+    CHECK(lapWait(0, 2, 0) == kPatrolPullCycleMs);                   // no lap read: today's default
+    CHECK(lapWait(248000, 2, 600000) == 600000);                     // the row's own timeout_s caps it
+    CHECK(lapWait(1000000, 2, 0) == kPatrolLapMaxWaitMs);            // never past the hard ceiling
     auto facts = [](bool fallback)
     {
         Facts f = PatrolPullFacts(60.0f, false); // out of shot, out of sight
@@ -44240,93 +44248,329 @@ static void TestAwayWaitTwoLapsBeforeThePause()
     }
 }
 
-// The stand-pull wait's whole decision in one table: the picked patrol's own clock against its wait (just short of it, at
-// it, past it), the row's whole clock against its ceiling (the same three), whether the wait ends in a pause, and whether
-// the step answered already. Either clock spends the wait on its own tick (the pause must fall there, not on a later
-// read), and a wait that ends in a pause pauses once per step.
-static void TestStandPullWaitStateTable()
+// The stand-pull wait's whole decision, DecideStandPull, over its full input space and one named row for each finding the
+// reviews raised. (1) Every combination of the facts is generated (sight, kind, lap read or not, the row's clock against
+// the wait and the ceilings, another patrol's time, a blocker bounded or not, the key, the NoWalk flag, the step answered)
+// and the invariants that hold for all of them are checked: a pull in shot is never paused; a bounded blocker's hold ends
+// in a Pull in shot; an answered step never pauses and never reads a longer lap into a later deadline; no wait outlives the
+// hard ceiling; unknown never goes. (2) The named rows pin the findings one by one.
+static StandPullWaitFacts TableFacts()
 {
-    using State = StandPullWaitState;
-    std::uint32_t const kWait = 605200, kCap = 1800000;
-    struct Case
+    StandPullWaitFacts f;
+    f.sight = StandPullSight::InSight;
+    f.kind = StandPullKind::Lap;
+    f.lapMs = 248000;
+    f.laps = 2;
+    f.unreadWaitMs = kPatrolPullCycleMs;
+    f.capMs = kStandPullWaitMs;
+    return f;
+}
+
+static void TestDecideStandPullTable()
+{
+    using V = StandPullVerdict;
+    using S = StandPullSight;
+    std::uint32_t const hard = kPatrolLapMaxWaitMs;
+    std::uint32_t const rows[] = {0, 150000, 304999, 307600, 599999, 600000, 605199, 605200, 900000, 1739999, 1740000, hard - 1, hard};
+    std::uint32_t const others[] = {0, 60000};
+    std::uint32_t const blockers[] = {0, 100000, 259999, 260000, 599999, 600000};
+    std::uint32_t const caps[] = {kStandPullWaitMs, 900000, hard};
+    std::uint32_t const laps[] = {0, 248000, 750000};
+    std::uint32_t const extras[] = {0, 179999, 180000};
+    std::size_t combos = 0;
+    for (S sight : {S::Nothing, S::Unlocated, S::Located, S::InSight, S::InShot})
+    for (StandPullKind kind : {StandPullKind::Lap, StandPullKind::Straggler, StandPullKind::Gate})
+    for (std::uint32_t lap : laps)
+    for (std::uint32_t row : rows)
+    for (std::uint32_t other : others)
+    for (std::uint32_t blocker : blockers)
+    for (std::uint32_t cap : caps)
+    for (int blockMode = 0; blockMode < 3; ++blockMode) // none, bounded (260 s), unbounded
+    for (int key = 0; key < 4; ++key)                   // plain-pull key x NoWalk
+    for (int resumed = 0; resumed < 2; ++resumed)
+    for (std::uint32_t extra : extras)
     {
-        std::uint32_t waited, row;
-        bool pauseAfter, answered;
-        State want;
-        bool unlocated = false;
-    };
-    Case const cases[] = {
-        // the picked patrol's clock short of its wait, the row short of its ceiling, the step unanswered: waiting
-        {kWait - 1, kCap - 1, false, false, State::Waiting},
-        {kWait - 1, kCap - 1, true, false, State::Waiting},
-        // ... and an answered wait is terminal: a read after the pause that raises the wait (another formation, a longer
-        // lap, a higher ceiling) never reopens it, both clocks short or not
-        {kWait - 1, kCap - 1, false, true, State::Spent},
-        {kWait - 1, kCap - 1, true, true, State::Spent},
-        {0, 0, false, true, State::Spent},
-        {0, 0, true, true, State::Spent},
-        // ... and the row's ceiling reached first (another patrol's time counted in): the pause falls on this tick
-        {kWait - 1, kCap, false, false, State::Spent},
-        {kWait - 1, kCap, false, true, State::Spent},
-        {kWait - 1, kCap, true, false, State::PauseNow},
-        {kWait - 1, kCap, true, true, State::Spent},
-        {kWait - 1, kCap + 1, false, false, State::Spent},
-        {kWait - 1, kCap + 1, false, true, State::Spent},
-        {kWait - 1, kCap + 1, true, false, State::PauseNow},
-        {kWait - 1, kCap + 1, true, true, State::Spent},
-        // the picked patrol's clock at its wait
-        {kWait, kCap - 1, false, false, State::Spent},
-        {kWait, kCap - 1, false, true, State::Spent},
-        {kWait, kCap - 1, true, false, State::PauseNow},
-        {kWait, kCap - 1, true, true, State::Spent},
-        {kWait, kCap, false, false, State::Spent},
-        {kWait, kCap, false, true, State::Spent},
-        {kWait, kCap, true, false, State::PauseNow},
-        {kWait, kCap, true, true, State::Spent},
-        {kWait, kCap + 1, false, false, State::Spent},
-        {kWait, kCap + 1, false, true, State::Spent},
-        {kWait, kCap + 1, true, false, State::PauseNow},
-        {kWait, kCap + 1, true, true, State::Spent},
-        // past its wait
-        {kWait + 1, kCap - 1, false, false, State::Spent},
-        {kWait + 1, kCap - 1, false, true, State::Spent},
-        {kWait + 1, kCap - 1, true, false, State::PauseNow},
-        {kWait + 1, kCap - 1, true, true, State::Spent},
-        {kWait + 1, kCap, false, false, State::Spent},
-        {kWait + 1, kCap, false, true, State::Spent},
-        {kWait + 1, kCap, true, false, State::PauseNow},
-        {kWait + 1, kCap, true, true, State::Spent},
-        {kWait + 1, kCap + 1, false, false, State::Spent},
-        {kWait + 1, kCap + 1, false, true, State::Spent},
-        {kWait + 1, kCap + 1, true, false, State::PauseNow},
-        {kWait + 1, kCap + 1, true, true, State::Spent},
-        // the resumed wait: another patrol's time reached the row's ceiling while the target's own clock never ran. Past
-        // the ceiling the decision is the pause or the plain pull, never another wait (the answered pause keeps it spent).
-        {0, kCap, false, false, State::Spent},
-        {0, kCap, false, true, State::Spent},
-        {0, kCap, true, false, State::PauseNow},
-        {0, kCap, true, true, State::Spent},
-        // The own formation alive out of sight with no unit of it in the read: nothing can be pulled where it walks, so
-        // the step's answer cannot spend the wait — the row keeps its bound at the stand (never Spent) and never a second
-        // pause. Unanswered, the wait is decided as before (the pause at the bound included).
-        {kWait - 1, kCap - 1, true, false, State::Waiting, true},
-        {kWait, kCap, false, false, State::Spent, true},
-        {kWait, kCap, true, false, State::PauseNow, true},
-        {kWait - 1, kCap - 1, true, true, State::Waiting, true},
-        {kWait, kCap, true, true, State::Waiting, true},
-        {kWait + 1, kCap + 1, false, true, State::Waiting, true},
-    };
-    CHECK(sizeof(cases) / sizeof(cases[0]) == 48u);
-    for (Case const& c : cases)
-    {
-        State const got = StandPullWaitStateOf(StandPullWait{kWait, c.waited, c.row, kCap, c.pauseAfter, c.answered, c.unlocated});
-        if (got != c.want)
+        StandPullWaitFacts f = TableFacts();
+        f.sight = sight;
+        f.kind = kind;
+        f.lapMs = lap;
+        f.laps = kind == StandPullKind::Lap && (key & 1 ? true : !(key & 2)) ? 2u : 1u;
+        f.rowMs = row;
+        f.otherMs = std::min(other, row);
+        f.blockerMs = blocker;
+        f.capMs = cap;
+        f.extraMs = extra;
+        f.blocked = blockMode != 0;
+        f.blockerBounded = blockMode == 1;
+        f.blockerWaitMs = 260000;
+        f.noWalk = (key & 1) != 0;
+        f.plainFallback = (key & 2) != 0;
+        f.resumed = resumed != 0;
+        StandPullDecision const d = DecideStandPull(f);
+        ++combos;
+        bool const blockerHolds = f.blocked && f.blockerBounded;
+        bool const ceiling = row >= d.capMs || row >= hard;
+        auto fail = [&](char const* what)
         {
-            std::cerr << "stand pull wait: waited " << c.waited << " row " << c.row << " pause " << c.pauseAfter
-                      << " answered " << c.answered << " unlocated " << c.unlocated << " -> " << static_cast<int>(got)
-                      << ", want " << static_cast<int>(c.want) << "\n";
+            std::cerr << "DecideStandPull(" << what << "): sight " << static_cast<int>(sight) << " kind " << static_cast<int>(kind)
+                      << " lap " << lap << " row " << row << " other " << f.otherMs << " blocker " << blocker << " cap " << cap
+                      << " block " << blockMode << " key " << key << " resumed " << resumed << " extra " << extra << " -> "
+                      << static_cast<int>(d.verdict) << " (wait " << d.waitMs << " waited " << d.waitedMs << " cap " << d.capMs
+                      << ")\n";
             CHECK(false);
+        };
+        // A pull in shot is never paused for a ceiling, and nothing holding it ends in anything but the shot.
+        if (sight == S::InShot && !f.blocked && d.verdict != V::Pull)
+            fail("in shot, clear: always Pull");
+        if (sight == S::InShot && blockerHolds && d.verdict == V::Pause)
+            fail("in shot, bounded blocker: never a pause");
+        if (sight == S::InShot && blockerHolds && (f.blockerMs >= f.blockerWaitMs || ceiling) && d.verdict != V::Pull)
+            fail("in shot, bounded blocker: its hold or the ceiling ends in the shot");
+        if (sight == S::InShot && blockerHolds && !(f.blockerMs >= f.blockerWaitMs || ceiling) && d.verdict != V::Wait)
+            fail("in shot, bounded blocker: waits until then");
+        // An answered step never pauses (no second pause), and the deadline it paused at is frozen.
+        if (f.resumed && d.verdict == V::Pause)
+            fail("answered: never a second pause");
+        if (f.resumed && d.capMs != std::max(cap, kStandPullWaitMs))
+            fail("answered: the ceiling is frozen");
+        if (f.resumed && sight != S::Unlocated && sight != S::InShot && d.verdict != V::PlainPull)
+            fail("answered, located out of shot: the plain pull at once");
+        if (f.resumed && sight == S::InShot && !(blockerHolds) && d.verdict != V::Pull && d.verdict != V::PlainPull)
+            fail("answered, in shot: the shot or the plain pull, never a wait");
+        // Nothing to pull or wait for: the row goes on as before.
+        if (sight == S::Nothing && d.verdict != V::PlainPull)
+            fail("nothing located: PlainPull");
+        // Unknown never goes: unanswered, an unlocated formation pauses at its ceiling and waits before it.
+        if (sight == S::Unlocated && !f.resumed)
+        {
+            if (d.verdict == V::PlainPull || d.verdict == V::Pull)
+                fail("unlocated, unanswered: never a go");
+            if (ceiling != (d.verdict == V::Pause))
+                fail("unlocated, unanswered: pause exactly at the ceiling");
         }
+        if (sight == S::Unlocated && f.resumed && ((extra >= d.waitMs) != (d.verdict == V::PlainPull)))
+            fail("unlocated, answered: one more bound, then the clear rules");
+        // No wait outlives the hard ceiling (the unlocated formation's extra wait after its answer aside).
+        if (d.verdict == V::Wait && row >= hard && !(sight == S::Unlocated && f.resumed))
+            fail("no wait past the hard ceiling");
+        if (d.verdict == V::Wait && !f.resumed && sight != S::Nothing && row >= d.capMs)
+            fail("no wait at the ceiling");
+        // The ceiling only grows to what its wait and the hard ceiling allow.
+        if (d.capMs < std::max(cap, kStandPullWaitMs) || d.capMs > std::max({cap, hard, d.waitMs, kStandPullWaitMs}))
+            fail("the ceiling stays between its floor and the hard ceiling");
+        // An out-of-shot, unblocked, unanswered wait: its own clock or the ceiling ends it with the key's answer.
+        if ((sight == S::InSight || sight == S::Located) && !f.blocked && !f.resumed)
+        {
+            bool const expired = d.waitedMs >= d.waitMs || ceiling;
+            bool const pauses = f.noWalk || !f.plainFallback;
+            V const want = !expired ? V::Wait : (kind == StandPullKind::Lap && !pauses) ? V::PlainPull : V::Pause;
+            if (d.verdict != want)
+                fail("out of shot, unblocked: wait, then the key's answer");
+        }
+        // A read after the answer neither raises the ceiling nor reopens the wait: a longer lap changes nothing.
+        if (f.resumed && sight != S::Unlocated)
+        {
+            StandPullWaitFacts longer = f;
+            longer.lapMs = lap ? lap * 2 : 900000;
+            StandPullDecision const e = DecideStandPull(longer);
+            if (e.verdict != d.verdict || e.capMs != d.capMs)
+                fail("answered: a longer lap reopens nothing");
+        }
+        // The pause falls where the clock first reaches the wait: one tick short is still waiting (no early pause).
+        if ((sight == S::InSight || sight == S::Located) && !f.blocked && !f.resumed && d.verdict == V::Pause && row > 0)
+        {
+            StandPullWaitFacts earlier = f;
+            earlier.rowMs = 0;
+            earlier.otherMs = 0;
+            if (DecideStandPull(earlier).verdict != V::Wait)
+                fail("a fresh wait starts waiting");
+        }
+    }
+    CHECK(combos == 5u * 3u * 3u * 13u * 2u * 6u * 3u * 3u * 4u * 2u * 3u);
+
+    // ---- The named rows: one per finding. --------------------------------------------------------------------------
+    auto base = []()
+    {
+        StandPullWaitFacts f = TableFacts();
+        f.plainFallback = false;
+        return f;
+    };
+    // r1: a NoWalk row with the plain-pull key on pauses after its two laps, not one (307.6 s < 600 s cap).
+    {
+        StandPullWaitFacts f = base();
+        f.plainFallback = true;
+        f.noWalk = true;
+        f.rowTimeoutMs = 600000;
+        f.rowMs = 307600;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 599999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 600000;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.noWalk = false; // the key on, no NoWalk: one lap, then the plain pull
+        f.laps = 1;
+        f.rowMs = 307600;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // r2: a known formation out of sight waits the same two laps as the visible patroller (the row's 310 s timeout caps it).
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Located;
+        f.rowTimeoutMs = 310000;
+        f.rowMs = 309999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = 310000;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+    }
+    // r3: the tick that reaches the deadline decides on its own tick: a pause, never a Wait the next read can turn into a pull.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Located;
+        f.rowMs = 605200;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.sight = S::InSight; // ... and the same clock with the formation visible, out of shot
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+    }
+    // r4: another patrol's time in the row's clock: 750 s laps, two laps 1,800 s, 60 s held by a blocker; the ceiling reached
+    // with the own clock 60 s short pauses on that tick (the hard ceiling), never one tick later.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Located;
+        f.lapMs = 750000;
+        f.otherMs = 60000;
+        f.rowMs = hard - 1;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = hard;
+        StandPullDecision const d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.capMs == hard);
+    }
+    // r4b: an authored timeout below the gate's 600 s floor (310 s): the pause is the step's answer, the resume is the plain
+    // pull and never a second pause, whatever the next read lists.
+    {
+        StandPullWaitFacts f = base();
+        f.rowTimeoutMs = 310000;
+        f.rowMs = 310000;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.resumed = true;
+        f.sight = S::InSight;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+        f.sight = S::Located;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // r5: the resume at the hard ceiling with the own clock short (1,740 s of 1,800 s): the plain pull, no further wait.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Located;
+        f.lapMs = 750000;
+        f.otherMs = 60000;
+        f.rowMs = hard;
+        f.capMs = hard;
+        f.resumed = true;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // r6: the read after the resume finds another formation with a longer lap: the deadline the pause ran out is frozen.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Located;
+        f.rowMs = kStandPullWaitMs;
+        f.capMs = kStandPullWaitMs;
+        f.resumed = true;
+        f.lapMs = 750000;
+        StandPullDecision const d = DecideStandPull(f);
+        CHECK(d.verdict == V::PlainPull && d.capMs == kStandPullWaitMs);
+    }
+    // r7: the row's own formation alive, no unit of it in the read: unknown pauses (never a pull), the resume keeps it at the
+    // stand for one more bound (180 s with the straggler pull off), and only then the clear rules.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::Unlocated;
+        f.lapMs = 0;
+        f.unreadWaitMs = 180000;
+        f.rowMs = kStandPullWaitMs - 1;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = kStandPullWaitMs;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.resumed = true;
+        f.extraMs = 0;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.extraMs = 179999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.extraMs = 180000;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // r8: a unit in shot held by a bounded blocker is never paused by the row's ceiling or the hard ceiling: the blocker's own
+    // hold ends it, or the ceiling does, in the shot; the pause stays for an unbounded hold (straggler pull on, a plan boss).
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InShot;
+        f.blocked = true;
+        f.blockerBounded = true;
+        f.blockerWaitMs = 260000;
+        f.rowMs = hard - 1;
+        f.capMs = hard;
+        f.blockerMs = 1000; // a blocker that arrived late
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = hard;
+        CHECK(DecideStandPull(f).verdict == V::Pull);
+        f.rowMs = 900000; // a late blocker is held its whole wait: the ceiling grows to its deadline, no pause and no early shot
+        f.capMs = 900000;
+        StandPullDecision const late = DecideStandPull(f);
+        CHECK(late.verdict == V::Wait && late.capMs > 900000 && late.capMs <= hard);
+        f.blockerMs = 260000;
+        CHECK(DecideStandPull(f).verdict == V::Pull);
+        f.rowMs = 500000;
+        f.capMs = kStandPullWaitMs;
+        f.blockerMs = 260000;
+        CHECK(DecideStandPull(f).verdict == V::Pull);
+        f.blockerBounded = false;
+        f.kind = StandPullKind::Gate;
+        f.blockerMs = 0;
+        f.rowMs = kStandPullWaitMs - 1;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.rowMs = kStandPullWaitMs;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.resumed = true;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // Units that walk no patrol, held for a bounded blocker (the gate's static-unit hold): the blocker's expiry is the plain pull
+    // whatever the key says (no patrol they never saw can walk into the party later); a NoWalk row pauses, a resume is plain.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InSight;
+        f.kind = StandPullKind::Gate;
+        f.walksNoPatrol = true;
+        f.blocked = true;
+        f.blockerBounded = true;
+        f.blockerWaitMs = 180000;
+        f.blockerMs = 179999;
+        f.rowMs = 179999;
+        CHECK(DecideStandPull(f).verdict == V::Wait);
+        f.blockerMs = 180000;
+        f.rowMs = 180000;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+        f.noWalk = true;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
+        f.resumed = true;
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+    }
+    // The hard ceiling and an out-of-shot bounded blocker: the ceiling ends the hold in a pause (the row's wait ended).
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InSight;
+        f.blocked = true;
+        f.blockerBounded = true;
+        f.blockerWaitMs = 260000;
+        f.rowMs = hard;
+        f.capMs = hard;
+        f.blockerMs = 100000;
+        StandPullDecision const d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::Ceiling);
+        f.blockerMs = 260000;
+        CHECK(DecideStandPull(f).why == StandPullWhy::BlockerStayed);
+        f.plainFallback = true; // the key on: the blocker's expiry is the plain pull
+        CHECK(DecideStandPull(f).verdict == V::PlainPull);
+        f.noWalk = true;
+        CHECK(DecideStandPull(f).verdict == V::Pause);
     }
 }
 
@@ -44417,7 +44661,7 @@ static void TestAwayResumeNeverReopensTheWait()
     CHECK(r.state == State::Running && r.step == 1);
     CHECK(StandPullCapMs(r) == kStandPullWaitMs); // the deadline the pause ran out, never the new read's 1,800 s
     CHECK(r.standPullMs <= kStandPullWaitMs + kTickMs); // one tick past the answer, not another 1,200 s of wait
-    CHECK(r.note.find("did not come within sight of the stand in 601 s: pulling 11368 0x0000000000000044") != std::string::npos);
+    CHECK(r.note.find("did not come within sight of the stand in 600 s: pulling 11368 0x0000000000000044") != std::string::npos);
     // ... and where the resume's read knows no unit of the away formation at all, only another formation's nearest left
     // one, the answer cannot end the wait: there is nothing to pull where it walks, so the row keeps the bounded hold at
     // the stand (the extra wait) and never clears a live formation.
@@ -44482,7 +44726,7 @@ static void TestAwayPauseResumeDoesNotPauseAgain()
 
 // #1028 (review): the away pause is no permission to clear the row. Its read knows no unit of the row's own formation
 // (only another formation's nearest Left one), so there is nothing to pull where it walks: the resume runs the same wait
-// decision (StandPullWaitStateOf), which cannot spend a wait with nothing to pull, and the row keeps the bounded
+// decision (DecideStandPull), which cannot spend a wait with nothing to pull, and the row keeps the bounded
 // own-formation hold at the stand — live, no second pause — instead of going on to the pull or the clear with the pack
 // still alive.
 static void TestAwayPauseResumeKeepsTheOwnFormationHold()
@@ -47645,6 +47889,7 @@ static void TestStandPullAwayWaitOwnFormationDecides()
     {
         Run r = Start(&plan, 1);
         r.standPullMs = kStandPullWaitMs;
+        r.standPullNoWalkAsked = true; // a spent gate is an answered one (MarkStandPullSpent): unknown never pauses twice
         std::uint32_t ms = 0;
         while (r.step == 1 && r.state == State::Running && ms < 2 * kPatrolPullCycleMs - kTickMs)
         {
@@ -68243,7 +68488,7 @@ int main()
     TestStandPullPausesInsteadOfAPlainPull();
     TestPatrolWaitsTwoLapsBeforeThePause();
     TestAwayWaitTwoLapsBeforeThePause();
-    TestStandPullWaitStateTable();
+    TestDecideStandPullTable();
     TestAwayWaitCeilingWithEarlierBlockerTimePauses();
     TestAwayResumeNeverReopensTheWait();
     TestAwayPauseResumeDoesNotPauseAgain();

@@ -3434,7 +3434,7 @@ struct Run
     std::uint32_t standPullCapMs = 0;
     // The step's stand-pull wait gave its answer (MarkStandPullSpent: the row's pause, or the plain pull the key allows),
     // whichever path read the row last (the name is the NoWalk pause it first served). A resume keeps it, as it keeps the
-    // clocks, so the same wait never pauses twice; StandPullWaitStateOf reads it as `answered` and ends a wait that has a
+    // clocks, so the same wait never pauses twice; DecideStandPull reads it as `resumed` and ends a wait that has a
     // unit to pull there, no read reopening it (an unlocated own formation keeps its bounded hold at the stand instead).
     // Not set when the counter simply reached the ceiling: the gate then pauses once for such a row before the plain pull.
     bool standPullNoWalkAsked = false;
@@ -23400,63 +23400,198 @@ inline std::uint32_t PatrolCycleWaitMs(const UnitFact& u, const PlanStep* s = nu
     return StandPullLapCapMs(s, PatrolLapWaitMs(u.cycleMs));
 }
 
-// Two of the patrol's laps, for a row whose wait ends in a pause (Facts::standPullPlainFallback off): a patrol's pass
-// through the stand's shot can be short (Dire Maul West: ~11 s of a 248 s lap) and can be held by another patrol or lack
-// sight, so one lap can leave no pass at all for the shot. A lap not read: PatrolCycleWaitMs, unchanged.
-inline std::uint32_t PatrolTwoLapWaitMs(const UnitFact& u, const PlanStep* s = nullptr)
-{
-    if (!u.cycleMs)
-        return PatrolCycleWaitMs(u, s);
-    return StandPullLapCapMs(s, PatrolLapWaitMs(2 * u.cycleMs));
-}
-
-// Whether a stand-pull row's lap wait ends in a pause: the plain-pull key off, or a kPlanFlagStandPullNoWalk row (which
-// pauses whatever the key says). Two of the patrol's laps are waited then (PatrolTwoLapWaitMs): one can leave no pass.
+// Whether a stand-pull row's wait ends in a pause: the plain-pull key off, or a kPlanFlagStandPullNoWalk row (which pauses
+// whatever the key says). Two of the patrol's laps are waited then (DecideStandPull): a patrol's pass through the stand's shot
+// can be short (Dire Maul West: ~11 s of a 248 s lap) and can be held by another patrol or lack sight, so one lap can leave
+// no pass at all for the shot.
 inline bool StandPullWaitEndsInPause(const Facts& f, const PlanStep* s)
 {
     return s && (StandPullNoWalk(*s) || !f.standPullPlainFallback);
 }
 
-// How a stand-pull row's wait stands for this tick: it still waits, it pauses now (the step's one pause), or the wait is
-// over without one (the row's pull, plain pull or approach).
-enum class StandPullWaitState { Waiting, PauseNow, Spent };
-
-struct StandPullWait
+// The row's own timeout_s as a cap on a lap wait (0: none: the loader's default, PlanStep::timeoutDefaulted, is no cap).
+inline std::uint32_t StandPullRowTimeoutMs(const PlanStep* s)
 {
-    // The wait this tick runs: the picked patrol's lap (two when the wait ends in a pause), or a blocker's bounded hold;
-    // and what counts against it: the picked patrol's own clock (the row's less the time another patrol held it), or the
-    // blocker's own hold.
-    std::uint32_t waitMs = 0;
-    std::uint32_t waitedMs = 0;
-    // The row's whole clock this step and its ceiling (StandPullCapMs: the gate's 600 s, raised by a long lap wait).
-    std::uint32_t rowMs = 0;
-    std::uint32_t capMs = kStandPullWaitMs;
-    // The wait ends in a pause (StandPullWaitEndsInPause), and the step gave that answer already (Run::standPullNoWalkAsked:
-    // a resume keeps it, as it keeps the clocks).
-    bool pauseAfterWait = false;
-    bool answered = false;
-    // The formation the wait is for has no unit in the read (alive out of sight, nothing listing it and no unit of it the
-    // read knows): nothing can be pulled where it walks, so the step's answer cannot spend the wait — it keeps its bound
-    // (StandPullAwayWait's extra wait) instead of going on to a pull, a plain pull or a clear of the pack.
-    bool unlocated = false;
+    return s && s->timeoutS && !s->timeoutDefaulted ? s->timeoutS * 1000u : 0u;
+}
+
+// ---- The stand pull's one wait decision (#1028) ----------------------------------------------------------------------
+// Every stand-pull wait asks DecideStandPull and nothing else: the gate's pick (clear, held by another patrol, out of shot),
+// the gate's ceiling check, the units that walk no patrol held for a blocker, the own formation alive out of sight
+// (StandPullAwayWait) and the spent row after a resume. It is pure: the facts below in, one verdict out, so a case is a row of
+// a table (TestDecideStandPullTable), not a path through the callers. The rules, in the order they bind:
+//   * A target in shot with nothing holding it is Pull, whatever the clocks say: no ceiling pauses a pull that can go out.
+//   * A target in shot held by another patrol that is bounded (the blocker's two laps) is Wait until the blocker's own hold
+//     ends or the row's ceiling does, then Pull: the ceiling never turns that hold into a pause (the resume would then send
+//     a plain pull with the blocker still near).
+//   * A target out of shot waits its laps (two when the wait ends in a pause, one when the plain-pull key sends the row on;
+//     the row's timeout_s caps it), the row's ceiling ends it as well, and the hard ceiling always does. Expired: Pause
+//     when the wait ends in a pause, else PlainPull.
+//   * A target not located at all (the formation alive, no unit of it read) waits to the ceiling and then Pauses: unknown
+//     is never a go. After its answer it waits one more bound (the extra wait) and only then PlainPull.
+//   * A resumed row (Run::standPullNoWalkAsked, kept across the resume with the clocks) never reopens its wait and never
+//     pauses twice: every located target is PlainPull (Pull when in shot), at once. The frozen deadline is the cap it
+//     paused at; a later read that finds a longer lap raises nothing.
+//   * No wait outlives the hard ceiling (kPatrolLapMaxWaitMs): at it every wait is expired.
+enum class StandPullSight
+{
+    Nothing,   // nothing the row could pull or wait for is read
+    Unlocated, // the row's own formation is alive, no unit of it is read (out of sight; or only another formation's unit)
+    Located,   // a unit of the target is read, out of sight and out of shot
+    InSight,   // in sight, out of the tank's shot
+    InShot,    // in sight and in the tank's shot
+};
+enum class StandPullKind
+{
+    Lap,       // a patrol waited for by its lap, then the row's fallback (a pause or the plain pull)
+    Straggler, // out of shot with the straggler pull on: one lap, then the straggler try, then a pause
+    Gate,      // no lap bound (a plan boss, straggler pull on and held): the gate's 600 s, then a pause
+};
+enum class StandPullVerdict
+{
+    Wait,      // keep waiting at the stand
+    Pull,      // the stand shot goes out on the target
+    PlainPull, // the wait is over without a pause: the row's ordinary pull (or its known unit, pulled where it walks)
+    Pause,     // the run pauses once (the caller marks the step answered)
+};
+enum class StandPullWhy
+{
+    None,
+    OwnWait,       // the target's own laps ran out
+    Ceiling,       // the row's ceiling (or the hard ceiling) ended the wait before the target's own clock
+    BlockerStayed, // another patrol never left within its bound, or its unbounded hold ran out
+    NotLocated,    // the formation is alive, no unit of it came into the read
+    Resumed,       // the step answered already
 };
 
-// The one decision every stand-pull wait takes, the gate's pick and the away formation's known unit alike: the patrol's
-// laps, a blocker's own time and the step's answer. Either the picked patrol's own wait or the row's ceiling spends it on
-// the tick it is reached. The ceiling decides on its own tick: a two-lap wait of 1,800 s reached with 60 s of another
-// patrol's time has the picked patrol's own clock 60 s short, and the read after it may list the formation (visible, out
-// of shot) and leave the wait with nothing to wait for, so a pause left for that tick would never come. A wait that ends
-// in a pause pauses once per step, and its answer is terminal for a wait with a unit to pull: after a resume no clock
-// reopens the wait, a read that finds another formation whose lap is longer and a ceiling it would raise included. An
-// unlocated wait (the row's own formation alive out of sight, no unit of it in the read) is no such answer: nothing can be
-// pulled where it walks, so the answer cannot spend it and the row keeps its bound at the stand without a second pause.
-inline StandPullWaitState StandPullWaitStateOf(StandPullWait const& w)
+struct StandPullWaitFacts
 {
-    if (w.answered)
-        return w.unlocated ? StandPullWaitState::Waiting : StandPullWaitState::Spent;
-    if (w.waitedMs < w.waitMs && w.rowMs < w.capMs)
-        return StandPullWaitState::Waiting;
-    return w.pauseAfterWait ? StandPullWaitState::PauseNow : StandPullWaitState::Spent;
+    StandPullSight sight = StandPullSight::Nothing;
+    StandPullKind kind = StandPullKind::Gate;
+    // The target's lap (UnitFact::cycleMs, 0: not read) and the laps to wait; the wait of a lap not read; the row's timeout_s.
+    std::uint32_t lapMs = 0;
+    std::uint32_t laps = 1;
+    std::uint32_t unreadWaitMs = kStandPullWaitMs;
+    std::uint32_t rowTimeoutMs = 0;
+    // The clocks (Run::standPullMs and kin): the row's whole clock this step, the time other patrols held it, the current
+    // blocker's own hold, the ceiling so far (StandPullCapMs), the extra wait of an unlocated formation after its answer.
+    std::uint32_t rowMs = 0;
+    std::uint32_t otherMs = 0;
+    std::uint32_t blockerMs = 0;
+    std::uint32_t capMs = kStandPullWaitMs;
+    std::uint32_t extraMs = 0;
+    std::uint32_t hardCeilingMs = kPatrolLapMaxWaitMs;
+    // Another patrol holding the pull; bounded (OtherPatrolHold: straggler pull off, no plan boss) with its own wait.
+    bool blocked = false;
+    bool blockerBounded = false;
+    std::uint32_t blockerWaitMs = 0;
+    bool plainFallback = false; // Facts::standPullPlainFallback
+    // The target walks no patrol (a unit left to the plain pull for the step): no patroller it never saw can walk into the
+    // party later, so the key's pause does not apply to it; a NoWalk row pauses whatever it is.
+    bool walksNoPatrol = false;
+    bool noWalk = false;        // kPlanFlagStandPullNoWalk
+    bool resumed = false;       // Run::standPullNoWalkAsked: the step answered already
+};
+
+struct StandPullDecision
+{
+    StandPullVerdict verdict = StandPullVerdict::Wait;
+    StandPullWhy why = StandPullWhy::None;
+    std::uint32_t waitMs = 0;   // the wait this tick runs (the target's laps, a blocker's hold, or the gate's 600 s)
+    std::uint32_t waitedMs = 0; // what counts against it
+    std::uint32_t capMs = kStandPullWaitMs; // the row's ceiling after this tick (only ever raised, never once answered)
+};
+
+inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
+{
+    StandPullDecision d;
+    bool const pauses = f.noWalk || (!f.plainFallback && !f.walksNoPatrol);
+    bool const blockerHolds = f.blocked && f.blockerBounded;
+    bool const lapWait = f.kind != StandPullKind::Gate;
+    // The wait: a bounded blocker's hold, else the target's laps (the row's timeout_s caps them), else the gate's 600 s.
+    if (blockerHolds)
+        d.waitMs = f.blockerWaitMs;
+    else if (lapWait && f.lapMs)
+    {
+        std::uint64_t const ms = std::min<std::uint64_t>(static_cast<std::uint64_t>(f.laps ? f.laps : 1u) * f.lapMs, kPatrolLapMaxWaitMs);
+        std::uint32_t w = PatrolLapWaitMs(static_cast<std::uint32_t>(ms));
+        if (f.rowTimeoutMs)
+            w = std::min(w, f.rowTimeoutMs);
+        d.waitMs = std::min(w, kPatrolLapMaxWaitMs);
+    }
+    else
+        d.waitMs = lapWait ? f.unreadWaitMs : kStandPullWaitMs;
+    // The ceiling: raised by this wait while the step is unanswered (a lap wait past 600 s plus the time other patrols held
+    // the row; a blocker's own deadline plus the gather time), and frozen once answered: a read after the resume that finds
+    // a longer lap raises nothing, so the deadline the pause ran out stays the deadline.
+    d.capMs = std::max(f.capMs, kStandPullWaitMs);
+    if (!f.resumed)
+    {
+        if (blockerHolds)
+        {
+            std::uint32_t const left = d.waitMs > f.blockerMs ? d.waitMs - f.blockerMs : 0u;
+            std::uint32_t const deadline = f.rowMs + left + static_cast<std::uint32_t>(ai::kStandPullGatherMs);
+            d.capMs = std::max(d.capMs, std::min(deadline, std::max(f.hardCeilingMs, d.capMs)));
+        }
+        else if (lapWait)
+            d.capMs = std::max(d.capMs, std::min(d.waitMs + f.otherMs, std::max(f.hardCeilingMs, d.waitMs)));
+    }
+    // What counts against the wait: the blocker's own hold, the target's own clock (the row's less the time another patrol
+    // held it) while the ceiling is not reached, else the row's whole clock.
+    d.waitedMs = blockerHolds                                     ? f.blockerMs
+        : !f.blocked && lapWait && f.rowMs < d.capMs              ? f.rowMs - std::min(f.rowMs, f.otherMs)
+                                                                  : f.rowMs;
+    bool const ceiling = f.rowMs >= d.capMs || f.rowMs >= f.hardCeilingMs;
+    bool const ownDone = d.waitedMs >= d.waitMs;
+    bool const blockerDone = f.blockerMs >= f.blockerWaitMs;
+    auto done = [&](StandPullVerdict v, StandPullWhy why)
+    {
+        d.verdict = v;
+        d.why = why;
+        return d;
+    };
+    switch (f.sight)
+    {
+        case StandPullSight::Nothing:
+            return done(StandPullVerdict::PlainPull, StandPullWhy::None);
+        case StandPullSight::Unlocated:
+            // Unknown is never a go: unanswered, the row waits to its ceiling and then pauses; answered, it waits one more
+            // bound at the stand (the clear rules decide after it, never a second pause).
+            if (!f.resumed)
+                return ceiling ? done(StandPullVerdict::Pause, StandPullWhy::NotLocated)
+                               : done(StandPullVerdict::Wait, StandPullWhy::None);
+            return f.extraMs >= d.waitMs ? done(StandPullVerdict::PlainPull, StandPullWhy::Resumed)
+                                         : done(StandPullVerdict::Wait, StandPullWhy::None);
+        case StandPullSight::InShot:
+            if (!f.blocked)
+                return done(StandPullVerdict::Pull, StandPullWhy::None);
+            if (blockerHolds) // in shot always wins: the blocker's hold or the ceiling ends it, never a pause
+                return blockerDone || ceiling ? done(StandPullVerdict::Pull, StandPullWhy::None)
+                                              : done(StandPullVerdict::Wait, StandPullWhy::None);
+            if (f.resumed)
+                return done(StandPullVerdict::PlainPull, StandPullWhy::Resumed);
+            return ownDone || ceiling ? done(StandPullVerdict::Pause, StandPullWhy::BlockerStayed)
+                                      : done(StandPullVerdict::Wait, StandPullWhy::None);
+        case StandPullSight::Located:
+        case StandPullSight::InSight:
+            break;
+    }
+    // A target out of shot.
+    if (f.resumed)
+        return done(StandPullVerdict::PlainPull, StandPullWhy::Resumed);
+    if (blockerHolds)
+        return blockerDone || ceiling
+            ? done(pauses ? StandPullVerdict::Pause : StandPullVerdict::PlainPull,
+                  blockerDone ? StandPullWhy::BlockerStayed : StandPullWhy::Ceiling)
+            : done(StandPullVerdict::Wait, StandPullWhy::None);
+    if (!(ownDone || ceiling))
+        return done(StandPullVerdict::Wait, StandPullWhy::None);
+    StandPullWhy const why = f.blocked ? StandPullWhy::BlockerStayed : ownDone ? StandPullWhy::OwnWait : StandPullWhy::Ceiling;
+    // Only a lap wait with the plain-pull key on ends in the plain pull; the straggler try, the gate's 600 s and a held
+    // wait end in a pause.
+    if (f.kind == StandPullKind::Lap && !f.blocked && !pauses)
+        return done(StandPullVerdict::PlainPull, why);
+    return done(StandPullVerdict::Pause, why);
 }
 
 // ... and where a wait of `waitMs` came from, for the notes: "patrol wait 308 s (lap 248 s)", or with `laps` 2 "(2 x lap
@@ -23970,7 +24105,7 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
 // runs. A member listed counts unless it was passed (a pull that drew no fight); one out of reach, given up on or not
 // attackable still stands in the read and counts. With the gate spent and no unit of the row's own formation in the read
 // (its nearest Left unit another formation's, an unread one's, or none), the row's own formation decides: the step's answer
-// spends only a wait that had a unit to pull (StandPullWaitStateOf), so the row waits once more on the same bound
+// spends only a wait that had a unit to pull (DecideStandPull), so the row waits once more on the same bound
 // (Run::standPullAwayExtraMs), a resume included, and only then the clear rules as before (no second pause).
 // Run::standPullAwayWhy keeps what decided, for the decision capture.
 // `order`: the pull's order (null: hold only, as before). True: this tick waits or pulls.
@@ -24027,90 +24162,91 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             boss = boss || PlanBossEntry(r, entry);
     boss = boss || (known && PlanBossEntry(r, known->entry));
     bool const bounded = !f.stragglerPull && !boss;
-    // The wait is the known unit's lap when the host read it (UnitFact::cycleMs: as a patroller in the gate is waited for,
-    // #1028), two of them when the wait ends in a pause, else two loops of the fixed 90 s. Beyond the gate's 600 s it raises
-    // the step's ceiling too.
-    bool const pauseAfterLoop = StandPullWaitEndsInPause(f, s);
-    std::uint32_t const waitMs = !bounded ? kStandPullWaitMs
-        : known && known->cycleMs        ? (pauseAfterLoop ? PatrolTwoLapWaitMs(*known, s) : PatrolCycleWaitMs(*known, s))
-                                         : std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
-    // The target's own clock leaves out the time another patrol held the row (Run::standPullOtherMs, as the gate counts it): a
-    // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
-    std::uint32_t const waitedMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
-    bool const pullOut = bounded && known && order;
-    // The formation is unlocated when the read knows no unit of it at all (its nearest Left unit is another formation's, an
-    // unread one's, or there is none): nothing can be pulled where it walks.
+    // The decision is DecideStandPull's, as every stand-pull wait's: the known unit's lap when the host read it (UnitFact::cycleMs,
+    // as a patroller in the gate is waited for, #1028), two of them when the wait ends in a pause, else two loops of the fixed
+    // 90 s; beyond the gate's 600 s it raises the step's ceiling too. A formation with no unit of it in the read (its nearest Left
+    // unit another formation's, an unread one's, or none) is not located: nothing can be pulled where it walks.
     bool const unlocated = !known;
-    // The step's answer is terminal for a located wait (Run::standPullNoWalkAsked): a read after the resume neither raises
-    // the deadline nor reopens the wait, so a formation whose lap is longer than the one the pause ran out is pulled, never
-    // waited for again. StandPullWaitStateOf decides it, as it does every stand-pull wait: an unlocated one is not spent by
-    // the answer, it keeps the bound below at the stand, so a paused row never goes on to clear a pack that is still alive.
-    if (r.standPullNoWalkAsked && !pullOut &&
-        StandPullWaitStateOf(StandPullWait{waitMs, waitedMs, r.standPullMs, StandPullCapMs(r), pauseAfterLoop, true, unlocated}) ==
-            StandPullWaitState::Spent)
+    bool const pullOut = bounded && known && order;
+    auto askFacts = [&]()
     {
-        r.standPullAwayWhy = why + ": gate spent";
-        return false;
+        StandPullWaitFacts sf;
+        sf.sight = known ? StandPullSight::Located : StandPullSight::Unlocated;
+        sf.kind = bounded ? StandPullKind::Lap : StandPullKind::Gate;
+        sf.lapMs = known ? known->cycleMs : 0u;
+        sf.laps = StandPullWaitEndsInPause(f, s) ? 2u : 1u;
+        sf.unreadWaitMs = std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
+        sf.rowTimeoutMs = StandPullRowTimeoutMs(s);
+        sf.rowMs = r.standPullMs;
+        sf.otherMs = r.standPullOtherMs;
+        sf.capMs = StandPullCapMs(r);
+        sf.extraMs = r.standPullAwayExtraMs;
+        sf.plainFallback = f.standPullPlainFallback;
+        sf.noWalk = s && StandPullNoWalk(*s);
+        sf.resumed = r.standPullNoWalkAsked;
+        return sf;
+    };
+    auto raiseCeiling = [&](StandPullDecision const& d)
+    {
+        if (d.capMs > StandPullCapMs(r))
+            r.standPullCapMs = d.capMs;
+    };
+    StandPullWaitFacts sf = askFacts();
+    StandPullDecision d = DecideStandPull(sf);
+    raiseCeiling(d);
+    bool incremented = false;
+    if (d.verdict == StandPullVerdict::Wait && !(unlocated && sf.resumed))
+    {
+        incremented = true;
+        // The row's clock runs while it waits at the stand; the tick that spends the wait decides its answer itself (the
+        // next read may list the formation, and the gate then reads the ceiling as spent: a pause left for that tick would
+        // never come and the row would walk off the stand or pull plain instead).
+        r.standPullMs += dt;
+        sf = askFacts();
+        d = DecideStandPull(sf);
+        raiseCeiling(d);
     }
-    if (bounded && !r.standPullNoWalkAsked)
-        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
-    // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
-    // read knows no unit of the row's own formation (its own alive out of sight, the nearest Left unit another formation's,
-    // an unread one's or none): then the row waits for its own once more, on the same bound (waitMs: two loops with
-    // straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules decide as before (no
-    // second pause).
-    if (r.standPullMs >= StandPullCapMs(r) && !pullOut)
+    std::string const spentWhy = unlocated ? ": gate spent, extra wait spent" : ": gate spent";
+    // The tick whose clock reaches the wait is the last tick of the wait and the pull of the known unit goes out on the next
+    // one (a wait the ceiling ended before the target's own clock pulls at once, and so does a pause: the pause is this
+    // tick's, never a later read's).
+    bool const lastWaitTick = incremented && pullOut && d.verdict == StandPullVerdict::PlainPull && d.why == StandPullWhy::OwnWait;
+    if (d.verdict == StandPullVerdict::Wait || lastWaitTick)
     {
-        if (!unlocated || r.standPullAwayExtraMs >= waitMs)
-        {
-            r.standPullAwayWhy = why + (unlocated ? ": gate spent, extra wait spent" : ": gate spent");
-            return false;
-        }
-        r.standPullAwayExtraMs += dt;
-        r.standPullAwayWhy = why + ": gate spent, waiting for the own formation";
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        std::string const nearest = !f.packNearestLeft.guid
-            ? std::string("no unit of it in the read")
-            : "the nearest unit left, " + std::to_string(f.packNearestLeft.entry) + " " + GuidArg(f.packNearestLeft.guid) +
-                (knownOther ? ", is another formation's" : ", has no formation read");
-        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (" + nearest +
-            "): waiting at the stand for it to come round, at most " + std::to_string(waitMs / 1000) + " s more";
+        if (unlocated && sf.resumed && d.verdict == StandPullVerdict::Wait)
+        {
+            // Answered, nothing located: the row waits for its own formation once more on the same bound, and after it the
+            // row's clear rules decide as before (no second pause).
+            r.standPullAwayExtraMs += dt;
+            r.standPullAwayWhy = why + ": gate spent, waiting for the own formation";
+            std::string const nearest = !f.packNearestLeft.guid
+                ? std::string("no unit of it in the read")
+                : "the nearest unit left, " + std::to_string(f.packNearestLeft.entry) + " " + GuidArg(f.packNearestLeft.guid) +
+                    (knownOther ? ", is another formation's" : ", has no formation read");
+            r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (" + nearest +
+                "): waiting at the stand for it to come round, at most " + std::to_string(d.waitMs / 1000) + " s more";
+            return true;
+        }
+        r.standPullAwayWhy = why + ": waiting";
+        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
         return true;
     }
-    r.standPullAwayWhy = why + (pullOut && waitedMs >= waitMs ? ": pulling the known unit" : ": waiting");
     if (!pullOut)
     {
-        r.standPullMs += dt;
-        if (r.standPullMs >= StandPullCapMs(r))
+        if (d.verdict == StandPullVerdict::Pause)
         {
+            r.standPullAwayWhy = why + ": waiting";
             MarkStandPullSpent(r);
             Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive but did not come within sight of the stand in " +
                 std::to_string(StandPullCapMs(r) / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             return true;
         }
-        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
-        return true;
+        // The step answered (or the extra wait ran out): the row's clear rules decide as before.
+        r.standPullAwayWhy = why + spentWhy;
+        return false;
     }
-    if (waitedMs < waitMs)
-    {
-        r.standPullMs += dt;
-        // The tick that spends the wait decides a pause row's answer itself (StandPullWaitStateOf): a unit of the formation
-        // in the next read leaves the away wait with no formation to wait for, and the gate then reads the ceiling as spent,
-        // so a pause left for that tick would never come and the row would walk off the stand or pull plain instead.
-        std::uint32_t const spentMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
-        StandPullWait const wait{waitMs, spentMs, r.standPullMs, StandPullCapMs(r), pauseAfterLoop, r.standPullNoWalkAsked};
-        StandPullWaitState const state = StandPullWaitStateOf(wait);
-        // Only a wait short of both clocks stays at the stand. Spent on the ceiling's tick (another patrol's time reached
-        // it with the target's own lap short) the row pulls its known unit at once, a resume included: it never waits out
-        // the target's own short lap first.
-        if (state == StandPullWaitState::Waiting || (state == StandPullWaitState::Spent && spentMs >= waitMs))
-        {
-            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-            r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight: waiting at the stand for it to come round";
-            return true;
-        }
-    }
+    r.standPullAwayWhy = why + (d.verdict == StandPullVerdict::PlainPull ? ": pulling the known unit" : ": waiting");
     // Bounded and spent: the row's pull goes out on the formation's known unit where it walks (no pack cleared with
     // it alive), on the re-pull terms of StepFightHoldTick.
     std::string const what = std::to_string(known->entry) + " " + GuidArg(known->guid);
@@ -24124,10 +24260,10 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // the run pauses first, once (a resume pulls it where it walks); a kPlanFlagStandPullNoWalk row pauses whatever the key says
     // (#1028). The pause is the step's answer (MarkStandPullSpent): a resume keeps the spent gate, so a formation the next read
     // lists (visible, out of shot) takes the promised plain pull instead of a second pause from the visible wait.
-    if (!r.standPullNoWalkAsked && pauseAfterLoop)
+    if (d.verdict == StandPullVerdict::Pause)
     {
         MarkStandPullSpent(r);
-        std::string const waited = std::to_string(waitMs / 1000);
+        std::string const waited = std::to_string((d.why == StandPullWhy::Ceiling ? StandPullCapMs(r) : d.waitMs) / 1000);
         Pause(r, StandPullNoWalk(*s)
             ? StandPullCannotShootLine(what, "its formation " + GuidArg(away) + " stayed out of sight of the stand for " + waited + " s")
             : "stand pull: patroller " + what + " never came into shot after " + waited + " s (its formation " + GuidArg(away) +
@@ -24202,18 +24338,50 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (r.standPullMs >= StandPullCapMs(r) && !r.stragglerGuid)
     {
         // The counter reached the ceiling without a fallback of the gate's own (a blocker's hold that ended with the ceiling,
-        // a wait that ran out between two ticks): a kPlanFlagStandPullNoWalk row still pauses once before the plain pull.
-        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && StandPullPullRow(r) && f.leadAlive)
+        // a wait that ran out between two ticks, a step answered by a resume): DecideStandPull decides it for the best unit
+        // the row could pull, as it decides every wait. A unit in shot is a Pull whatever the ceiling says, so it goes on
+        // through the gate below instead of pausing or going plain; with nothing to pull the row goes on as before; and an
+        // unanswered row whose wait ends in a pause pauses once before anything walks off the stand.
+        const UnitFact* best = nullptr;
+        bool bestInShot = false;
+        if (StandPullPullRow(r) && f.leadAlive)
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
                 for (const UnitFact& u : *list)
-                    if (!held && Pullable(r, u))
+                    if (Pullable(r, u))
                     {
-                        held = true;
-                        MarkStandPullSpent(r);
-                        Pause(r, StandPullCannotShootLine(std::to_string(u.entry) + " " + GuidArg(u.guid),
-                            "the gate's wait of " + std::to_string(StandPullCapMs(r) / 1000) + " s ended with it not shot"));
+                        bool const inShotU = f.leadShotYd > kShotMarginYd && u.losLead && u.distLead <= f.leadShotYd - kStandPullMarginYd;
+                        if (!best || (inShotU && !bestInShot))
+                        {
+                            best = &u;
+                            bestInShot = inShotU;
+                        }
                     }
-        return nullptr;
+        StandPullWaitFacts spent;
+        spent.sight = !best ? StandPullSight::Nothing : bestInShot ? StandPullSight::InShot
+            : best->losLead ? StandPullSight::InSight : StandPullSight::Located;
+        spent.kind = StandPullKind::Lap;
+        spent.rowMs = r.standPullMs;
+        spent.capMs = StandPullCapMs(r);
+        spent.plainFallback = f.standPullPlainFallback;
+        spent.noWalk = StandPullNoWalk(s);
+        spent.resumed = r.standPullNoWalkAsked;
+        StandPullDecision const verdict = DecideStandPull(spent);
+        if (verdict.verdict == StandPullVerdict::Pause)
+        {
+            held = true;
+            MarkStandPullSpent(r);
+            std::string const unit = std::to_string(best->entry) + " " + GuidArg(best->guid);
+            std::string const capS = std::to_string(StandPullCapMs(r) / 1000);
+            Pause(r, StandPullNoWalk(s)
+                ? StandPullCannotShootLine(unit, "the gate's wait of " + capS + " s ended with it not shot")
+                : "stand pull: patroller " + unit + " was not shot from the stand in " + capS +
+                    " s: the row's wait ended; .bot run resume pulls it as a plain pull, or .bot run skip");
+            return nullptr;
+        }
+        // A Pull falls through to the gate below (an unanswered row's unit in shot is shot, never paused); a resumed row's gate
+        // is off, as its pause promised: the next pull is the plain pull.
+        if (verdict.verdict != StandPullVerdict::Pull || r.standPullNoWalkAsked)
+            return nullptr;
     }
     if (f.leadShotYd <= kShotMarginYd)
     {
@@ -24429,28 +24597,47 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.standPullShotGuid = 0; // the pull never went out
         r.standPullMs += dt;
         NoteStandPullBlocked(r, *other, dt);
-        if (hold.bounded && (r.standPullBlockerMs >= hold.waitMs || r.standPullMs >= StandPullCapMs(r)))
+        // The units that walk no patrol wait for the blocker to walk off, the same decision as every wait (DecideStandPull):
+        // the blocker's bounded hold or the row's ceiling ends it, then the plain pull, or the pause the key or a NoWalk row
+        // asks for; an unbounded hold pauses at the gate's 600 s. A resumed row never waits again.
+        StandPullWaitFacts sf;
+        sf.sight = StandPullSight::InSight;
+        sf.kind = StandPullKind::Gate;
+        sf.rowMs = r.standPullMs;
+        sf.otherMs = r.standPullOtherMs;
+        sf.blockerMs = r.standPullBlockerMs;
+        sf.capMs = StandPullCapMs(r);
+        sf.blocked = true;
+        sf.blockerBounded = hold.bounded;
+        sf.blockerWaitMs = hold.waitMs;
+        sf.plainFallback = f.standPullPlainFallback;
+        sf.walksNoPatrol = true;
+        sf.noWalk = StandPullNoWalk(s);
+        sf.resumed = r.standPullNoWalkAsked;
+        StandPullDecision const decision = DecideStandPull(sf);
+        if (decision.capMs > StandPullCapMs(r))
+            r.standPullCapMs = decision.capMs;
+        if (decision.verdict == StandPullVerdict::PlainPull)
         {
             // One tick of the note, then the gate is spent (as after a resume): the next tick pulls as a plain pull.
             MarkStandPullSpent(r);
-            if (StandPullNoWalk(s))
-            {
-                Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
-                    "the units that walk no patrol cannot be pulled while this patrol never left in " +
-                    std::to_string(hold.waitMs / 1000) + " s"));
-                return nullptr;
-            }
             r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
             r.note = "patrol pull: patrol " + std::to_string(other->entry) + " " + GuidArg(other->guid) +
                 " never left in " + std::to_string(hold.waitMs / 1000) +
                 " s: the units that walk no patrol are pulled as a plain pull anyway";
             return nullptr;
         }
-        if (r.standPullMs >= StandPullCapMs(r))
+        if (decision.verdict == StandPullVerdict::Pause)
         {
-            Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
-                Num(clearYd) + " yd in " + std::to_string(kStandPullWaitMs / 1000) +
-                " s: pull them, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+            MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
+            if (!hold.bounded)
+                Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
+                    Num(clearYd) + " yd in " + std::to_string(kStandPullWaitMs / 1000) +
+                    " s: pull them, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+            else if (StandPullNoWalk(s))
+                Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
+                    "the units that walk no patrol cannot be pulled while this patrol never left in " +
+                    std::to_string(hold.waitMs / 1000) + " s"));
             return nullptr;
         }
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
@@ -24478,9 +24665,18 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     const UnitFact* const other = otherPatrol(*pick, otherPathYd);
     if (inShotOf(*pick) && !other)
     {
-        held = false;
-        r.standPullShotGuid = pick->guid;
-        return pick;
+        // In shot with nothing holding it: the decision is a Pull whatever the clocks say (DecideStandPull).
+        StandPullWaitFacts clear;
+        clear.sight = StandPullSight::InShot;
+        clear.rowMs = r.standPullMs;
+        clear.capMs = StandPullCapMs(r);
+        clear.resumed = r.standPullNoWalkAsked;
+        if (DecideStandPull(clear).verdict == StandPullVerdict::Pull)
+        {
+            held = false;
+            r.standPullShotGuid = pick->guid;
+            return pick;
+        }
     }
     r.standPullShotGuid = 0; // the pull never went out
     r.standPullMs += dt;
@@ -24492,11 +24688,10 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // boss, kill_first, linked_death) keeps the 600 s wait and the pause. A unit in the row's shot is not waited for:
     // the row holds it for another patrol near, which the straggler pull's own clearance does not stand in for.
     bool const canPull = !inShotOf(*pick) && StragglerNever(r, f, *pick).empty();
-    // With the straggler pull off (Forever's default), a unit out of shot (not a plan boss) is waited for one loop
-    // (PatrolCycleWaitMs) and then left to the plain pull, as before the gate read sight and patrols: a patrol whose
-    // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). Boss rows
-    // keep theirs (StandPullGiveUp). The wait ends in a pause (the plain-pull key off, or a NoWalk row): two loops, the
-    // second pass the pause otherwise leaves no room for (PatrolTwoLapWaitMs).
+    // With the straggler pull off (Forever's default), a unit out of shot (not a plan boss) is waited for its laps
+    // and then left to the plain pull or, with the plain-pull key off or on a NoWalk row, a pause, as before the gate read
+    // sight and patrols: a patrol whose loop never comes into the shot of the stand would otherwise hold the row 600 s
+    // (#942). Boss rows keep theirs (StandPullGiveUp). Two laps when the wait ends in a pause (DecideStandPull).
     bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !other && !PlanBossEntry(r, pick->entry);
     // ... and a unit in shot held for another patrol (Facts::standPatrols, filled on Forever since #943: Scholomance's
     // lane patroller 10471 18 yd from the stand) is held at most two of that patrol's loops (PatrolCycleWaitMs x2, 180 s
@@ -24505,155 +24700,144 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // (OtherPatrolHoldFor, the one rule for every hold on another patrol.) A unit out of shot held for another patrol
     // likewise: two of that patrol's loops, then the plain pull.
     OtherPatrolHold const hold = other ? OtherPatrolHoldFor(r, f, *pick, *other) : OtherPatrolHold{};
-    bool const pullAnyway = hold.bounded && inShotOf(*pick);
-    bool const plainAnyway = hold.bounded && !inShotOf(*pick);
-    // The lap wait ends in a pause unless the plain-pull key sends the row on: the key off, or a kPlanFlagStandPullNoWalk
-    // row (which pauses whatever the key says). Two loops then.
-    bool const pauseAfterLoop = StandPullWaitEndsInPause(f, &s);
-    std::uint32_t const waitMs = hold.bounded ? hold.waitMs
-        : canPull                             ? PatrolCycleWaitMs(*pick, &s)
-        : plainAfterLoop                      ? (pauseAfterLoop ? PatrolTwoLapWaitMs(*pick, &s) : PatrolCycleWaitMs(*pick, &s))
-                                              : kStandPullWaitMs;
-    // The wait and where it came from (#1028), named in the notes below while it runs: the pick's lap (its two when the
-    // wait ends in a pause), else the other patrol's two. Empty when no lap was read.
-    std::string const waitSource = hold.bounded ? PatrolWaitSource(*other, waitMs, 2)
-        : canPull                                ? PatrolWaitSource(*pick, waitMs)
-        : plainAfterLoop                         ? PatrolWaitSource(*pick, waitMs, pauseAfterLoop ? 2u : 1u)
-                                                 : std::string();
-    std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
     // Separate clocks, so no patrol spends another's wait (#1028): a blocker's bounded hold counts the time that blocker held
     // the row (standPullBlockerMs), the picked patrol's own lap wait the time none did (standPullMs less standPullOtherMs). A blocker that stood 310 s and
     // left just after the target's lap passed must not leave the target no wait (the plain pull would go out at once, the
     // early pull #1028 is about), and one that arrives late must not find its own allowance spent by the target's wait.
-    // The gate's 600 s ceiling (standPullMs, both included) still ends every wait.
     // The ceiling for this step (StandPullCapMs): the target's lap wait PLUS the time other patrols held the row, so a blocker
     // that held 200 s leaves the target its whole lap (never past kPatrolLapMaxWaitMs); and a blocker's bounded hold gets
     // the gather time (ai::kStandPullGatherMs) past its end for the shot's own prerequisites (a member walking back to the
-    // stand), so the ceiling never ends the very tick the shot is sent.
-    if (!r.standPullNoWalkAsked && !hold.bounded && (canPull || plainAfterLoop))
-        r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
-    else if (!r.standPullNoWalkAsked && hold.bounded)
+    // stand), so the ceiling never ends the very tick the shot is sent. DecideStandPull keeps all of it.
+    StandPullWaitFacts sf;
+    sf.sight = inShotOf(*pick) ? StandPullSight::InShot : pick->losLead ? StandPullSight::InSight : StandPullSight::Located;
+    sf.kind = canPull ? StandPullKind::Straggler : plainAfterLoop ? StandPullKind::Lap : StandPullKind::Gate;
+    sf.lapMs = pick->cycleMs;
+    sf.laps = sf.kind == StandPullKind::Lap && StandPullWaitEndsInPause(f, &s) ? 2u : 1u;
+    sf.unreadWaitMs = std::min(kPatrolPullCycleMs, kStandPullWaitMs);
+    sf.rowTimeoutMs = StandPullRowTimeoutMs(&s);
+    sf.rowMs = r.standPullMs;
+    sf.otherMs = r.standPullOtherMs;
+    sf.blockerMs = r.standPullBlockerMs;
+    sf.capMs = StandPullCapMs(r);
+    sf.blocked = other != nullptr;
+    sf.blockerBounded = hold.bounded;
+    sf.blockerWaitMs = hold.waitMs;
+    sf.plainFallback = f.standPullPlainFallback;
+    sf.noWalk = StandPullNoWalk(s);
+    sf.resumed = r.standPullNoWalkAsked;
+    StandPullDecision const decision = DecideStandPull(sf);
+    if (decision.capMs > StandPullCapMs(r))
+        r.standPullCapMs = decision.capMs;
+    std::uint32_t const waitMs = decision.waitMs;
+    std::uint32_t const elapsedMs = decision.waitedMs;
+    // The wait and where it came from (#1028), named in the notes below while it runs: the pick's lap (its two when the
+    // wait ends in a pause), else the other patrol's two. Empty when no lap was read.
+    std::string const waitSource = hold.bounded ? PatrolWaitSource(*other, waitMs, 2)
+        : canPull                                ? PatrolWaitSource(*pick, waitMs)
+        : plainAfterLoop                         ? PatrolWaitSource(*pick, waitMs, sf.laps)
+                                                 : std::string();
+    std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
+    bool const blockerHolds = other && hold.bounded;
+    std::string const capS = std::to_string(StandPullCapMs(r) / 1000);
+    switch (decision.verdict)
     {
-        // The blocker's own deadline in the row's time: what is left of its wait from now, plus the gather time. A blocker that
-        // arrives late (the row's clock already near 600 s) is held its whole wait, never cut by the ceiling; only the hard limit
-        // (kPatrolLapMaxWaitMs) ends it, and then as a spent gate, not as a completed blocker wait.
-        std::uint32_t const left = waitMs > r.standPullBlockerMs ? waitMs - r.standPullBlockerMs : 0u;
-        std::uint32_t const deadline = r.standPullMs + left + static_cast<std::uint32_t>(ai::kStandPullGatherMs);
-        r.standPullCapMs = std::max(r.standPullCapMs, std::min(deadline, std::max(kPatrolLapMaxWaitMs, r.standPullCapMs)));
-    }
-    std::uint32_t const elapsedMs = hold.bounded ? r.standPullBlockerMs
-        : !other && (canPull || plainAfterLoop) && r.standPullMs < StandPullCapMs(r)
-            ? r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs)
-            : r.standPullMs;
-    // The wait's one decision (StandPullWaitStateOf): the picked patrol's own clock, a blocker's hold, the row's ceiling and
-    // the step's answer, for this path and the away wait alike.
-    StandPullWait const wait{waitMs, elapsedMs, r.standPullMs, StandPullCapMs(r), pauseAfterLoop, r.standPullNoWalkAsked};
-    StandPullWaitState const waitState = StandPullWaitStateOf(wait);
-    if (pullAnyway && elapsedMs >= waitMs)
-    {
-        // One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every tick
-        // (the wait is not reset, so a pull that does not start the fight runs into the gate's own 600 s, which turns
-        // the gate off: a plain pull, never a pause).
-        // A tick that also spends the gate's ceiling (the blocker's two laps are 600 s, the ceiling's floor) has no next tick for the
-        // shot: the head of the gate would treat it as spent. The shot goes out on this very tick then.
-        if (elapsedMs < waitMs + dt && r.standPullMs < StandPullCapMs(r))
+        case StandPullVerdict::Pull:
         {
-            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-            r.note = "patrol pull: " + what + " is in shot; patrol " + std::to_string(other->entry) + " " +
-                GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: pulled anyway" + waitTail;
-            return nullptr;
-        }
-        held = false;
-        r.standPullShotGuid = pick->guid;
-        return pick;
-    }
-    if (plainAnyway && elapsedMs >= waitMs)
-    {
-        // One tick of the note naming the patrol, then the gate is spent: the next tick pulls as a plain pull. A
-        // kPlanFlagStandPullNoWalk row pauses once instead (the gate spent as well: a resume pulls it plain).
-        MarkStandPullSpent(r);
-        if (StandPullNoWalk(s))
-        {
-            Pause(r, StandPullCannotShootLine(what, "it is out of shot and patrol " + std::to_string(other->entry) + " " +
-                GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s" + waitTail));
-            return nullptr;
-        }
-        if (!f.standPullPlainFallback)
-        {
-            // The same rule as for a patroller that never came into shot (the key off): pulling plain while another patrol
-            // stands in the way is no safer.
-            Pause(r, "stand pull: patroller " + what + " never came into shot after " + std::to_string(waitMs / 1000) +
-                " s: patrol " + std::to_string(other->entry) + " " + GuidArg(other->guid) + " never left" + waitTail +
-                "; .bot run resume pulls it as a plain pull, or .bot run skip");
-            return nullptr;
-        }
-        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: " + what + " is out of shot; patrol " + std::to_string(other->entry) + " " +
-            GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
-        return nullptr;
-    }
-    if (plainAfterLoop && waitState != StandPullWaitState::Waiting)
-    {
-        // The gate is spent (as after a resume): the next tick pulls as a plain pull. A patrol that never came into shot is
-        // exactly what walks into the party later, so unless AiPlayerbot.DungeonRunStandPullPlainFallback is on (or the row
-        // is a kPlanFlagStandPullNoWalk row, which pauses whatever the key says) the run pauses naming it, once (#1028); a
-        // resume then pulls it plain. Otherwise one tick of the note, then the plain pull.
-        MarkStandPullSpent(r);
-        if (waitState == StandPullWaitState::PauseNow && StandPullNoWalk(s))
-        {
-            Pause(r, StandPullCannotShootLine(what, "it never came into shot (" + Num(inShot) + " yd) or sight in " +
-                std::to_string(waitMs / 1000) + " s" + waitTail));
-            return nullptr;
-        }
-        if (waitState == StandPullWaitState::PauseNow && !f.standPullPlainFallback)
-        {
-            Pause(r, "stand pull: patroller " + what + " never came into shot (" + Num(inShot) + " yd) after " +
-                std::to_string(waitMs / 1000) + " s" + waitTail + "; .bot run resume pulls it as a plain pull, or .bot run skip");
-            return nullptr;
-        }
-        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: " + what + " never came into shot (" + Num(inShot) + " yd) in " +
-            std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
-        return nullptr;
-    }
-    if (waitState == StandPullWaitState::PauseNow && elapsedMs < waitMs)
-    {
-        // The row's ceiling ended the wait before the picked patrol's own clock (another patrol's time counts in it): the
-        // pause is this tick's, never a later read's (StandPullWaitStateOf), and a resume pulls it plain.
-        MarkStandPullSpent(r);
-        std::string const capS = std::to_string(StandPullCapMs(r) / 1000);
-        Pause(r, StandPullNoWalk(s)
-            ? StandPullCannotShootLine(what, "the gate's wait of " + capS + " s ended with it not shot")
-            : "stand pull: patroller " + what + " was not shot from the stand in " + capS +
-                " s: the row's wait ended; .bot run resume pulls it as a plain pull, or .bot run skip");
-        return nullptr;
-    }
-    if (elapsedMs >= waitMs)
-    {
-        std::string const base = "patrol pull: " + what + " did not come within " + Num(inShot) +
-            " yd of the stand with no other patrol within " + Num(clearYd) + " yd in " + std::to_string(waitMs / 1000) + " s" +
-            waitTail;
-        std::string const advice = ": pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip";
-        if (canPull)
-        {
-            r.stragglerPause = base;
-            r.stragglerAdvice = advice;
-            switch (StragglerPullTick(r, f, *pick, true, dt, order))
+            // In shot, held by a blocker whose own hold ended, or the row's ceiling did: the stand shot goes out, never a
+            // pause. One tick of the note (the pull's own note replaces it), then the shot goes out from the stand on every
+            // tick. A tick that also spends the ceiling has no next tick for the shot: it goes out on this very tick then.
+            if (elapsedMs < waitMs + dt && r.standPullMs < StandPullCapMs(r))
             {
-                case StragglerVerdict::Held:
-                    held = true;
-                    return nullptr;
-                case StragglerVerdict::Failed:
-                    held = true;
-                    MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
-                    Pause(r, base + (r.stragglerFail.empty() ? std::string() : "; " + r.stragglerFail) + advice);
-                    return nullptr;
-                case StragglerVerdict::NotThis:
-                    break;
+                r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                r.note = "patrol pull: " + what + " is in shot; patrol " + std::to_string(other->entry) + " " +
+                    GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: pulled anyway" + waitTail;
+                return nullptr;
             }
+            held = false;
+            r.standPullShotGuid = pick->guid;
+            return pick;
         }
-        Pause(r, base + advice);
-        return nullptr;
+        case StandPullVerdict::PlainPull:
+            // The wait is over without a pause: the gate is spent (as after a resume), one tick of the note naming the patrol or
+            // the lap, then the next tick pulls as a plain pull.
+            MarkStandPullSpent(r);
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+            if (blockerHolds)
+                r.note = "patrol pull: " + what + " is out of shot; patrol " + std::to_string(other->entry) + " " +
+                    GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
+            else
+                r.note = "patrol pull: " + what + " never came into shot (" + Num(inShot) + " yd) in " +
+                    std::to_string(waitMs / 1000) + " s: plain pull" + waitTail;
+            return nullptr;
+        case StandPullVerdict::Pause:
+        {
+            // A patrol that never came into shot is exactly what walks into the party later, so unless the plain-pull key is on
+            // (and the row is no kPlanFlagStandPullNoWalk row, which pauses whatever the key says) the run pauses naming it,
+            // once, on the tick the wait ended (#1028): the pause is the step's answer, a resume then pulls it plain.
+            if (canPull && decision.why == StandPullWhy::OwnWait)
+            {
+                std::string const base = "patrol pull: " + what + " did not come within " + Num(inShot) +
+                    " yd of the stand with no other patrol within " + Num(clearYd) + " yd in " + std::to_string(waitMs / 1000) + " s" +
+                    waitTail;
+                std::string const advice = ": pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip";
+                r.stragglerPause = base;
+                r.stragglerAdvice = advice;
+                switch (StragglerPullTick(r, f, *pick, true, dt, order))
+                {
+                    case StragglerVerdict::Held:
+                        held = true;
+                        return nullptr;
+                    case StragglerVerdict::Failed:
+                        held = true;
+                        MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
+                        Pause(r, base + (r.stragglerFail.empty() ? std::string() : "; " + r.stragglerFail) + advice);
+                        return nullptr;
+                    case StragglerVerdict::NotThis:
+                        break;
+                }
+            }
+            MarkStandPullSpent(r);
+            if (decision.why == StandPullWhy::Ceiling)
+            {
+                // The row's ceiling ended the wait before the picked patrol's own clock or the blocker's hold (another
+                // patrol's time counts in it): the pause is this tick's, never a later read's, and a resume pulls it plain.
+                if (StandPullNoWalk(s))
+                    Pause(r, StandPullCannotShootLine(what, "the gate's wait of " + capS + " s ended with it not shot"));
+                else
+                    Pause(r, "stand pull: patroller " + what + " was not shot from the stand in " + capS +
+                        " s: the row's wait ended; .bot run resume pulls it as a plain pull, or .bot run skip");
+            }
+            else if (blockerHolds)
+            {
+                if (StandPullNoWalk(s))
+                    Pause(r, StandPullCannotShootLine(what, "it is out of shot and patrol " + std::to_string(other->entry) + " " +
+                        GuidArg(other->guid) + " never left in " + std::to_string(waitMs / 1000) + " s" + waitTail));
+                else
+                    // The same rule as for a patroller that never came into shot (the key off): pulling plain while another
+                    // patrol stands in the way is no safer.
+                    Pause(r, "stand pull: patroller " + what + " never came into shot after " + std::to_string(waitMs / 1000) +
+                        " s: patrol " + std::to_string(other->entry) + " " + GuidArg(other->guid) + " never left" + waitTail +
+                        "; .bot run resume pulls it as a plain pull, or .bot run skip");
+            }
+            else if (sf.kind == StandPullKind::Lap && decision.why == StandPullWhy::OwnWait)
+            {
+                if (StandPullNoWalk(s))
+                    Pause(r, StandPullCannotShootLine(what, "it never came into shot (" + Num(inShot) + " yd) or sight in " +
+                        std::to_string(waitMs / 1000) + " s" + waitTail));
+                else
+                    Pause(r, "stand pull: patroller " + what + " never came into shot (" + Num(inShot) + " yd) after " +
+                        std::to_string(waitMs / 1000) + " s" + waitTail + "; .bot run resume pulls it as a plain pull, or .bot run skip");
+            }
+            else
+            {
+                Pause(r, "patrol pull: " + what + " did not come within " + Num(inShot) +
+                    " yd of the stand with no other patrol within " + Num(clearYd) + " yd in " + std::to_string(waitMs / 1000) +
+                    " s" + waitTail + ": pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
+            }
+            return nullptr;
+        }
+        case StandPullVerdict::Wait:
+            break;
     }
     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the wait is the step's work, not idling
     if (!PartyGathered(f) && !r.gatherWaived && r.phase != Phase::Gather)
@@ -25453,10 +25637,16 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         // A kPlanFlagStandPullNoWalk row whose gate wait is spent with the point still out of sight and nothing it could
         // pull or wait for (a lone patroller beyond the read, outside any formation): the approach walk is the very walk the
         // flag forbids, so the run pauses once first, naming the unit (#1028). A resume then approaches as before.
-        if (StandPullNoWalk(s) && !r.standPullNoWalkAsked && !f.anyInCombat && f.leadAlive &&
-            r.standPullMs >= StandPullCapMs(r))
+        StandPullWaitFacts unseen; // nothing located, nothing to pull: unknown is a pause, never a walk toward the pack
+        unseen.sight = StandPullSight::Unlocated;
+        unseen.rowMs = r.standPullMs;
+        unseen.capMs = StandPullCapMs(r);
+        unseen.noWalk = StandPullNoWalk(s);
+        unseen.resumed = r.standPullNoWalkAsked;
+        if (StandPullNoWalk(s) && !f.anyInCombat && f.leadAlive &&
+            DecideStandPull(unseen).verdict == StandPullVerdict::Pause)
         {
-            r.standPullNoWalkAsked = true;
+            MarkStandPullSpent(r);
             Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "its point is out of sight of the stand and nothing of it came into shot in " +
                 std::to_string(StandPullCapMs(r) / 1000) + " s"));
             return;
