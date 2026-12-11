@@ -2780,8 +2780,9 @@ struct Facts
     std::uint32_t unreadMemberSlots = 0;
     // AiPlayerbot.DungeonRunStandPullPlainFallback (#1028): a non-boss stand pull whose patroller never came into shot within
     // its wait pulls it as a plain pull, as before. Off (the default): the run pauses naming the patroller instead (a patrol is
-    // exactly what walks into the party later); `.bot run resume` then pulls it plain. A row with kPlanFlagStandPullNoWalk
-    // pauses whatever this says.
+    // exactly what walks into the party later); `.bot run resume` then pulls it plain. Off, the run waits two laps of the
+    // patroller (a row's timeout_s still caps it) before it pauses. A row with kPlanFlagStandPullNoWalk pauses whatever this
+    // says.
     bool standPullPlainFallback = false;
 };
 
@@ -23153,6 +23154,16 @@ inline std::uint32_t PatrolCycleWaitMs(const UnitFact& u, const PlanStep* s = nu
     return StandPullLapCapMs(s, PatrolLapWaitMs(u.cycleMs));
 }
 
+// Two of the patrol's laps, for a row whose wait ends in a pause (Facts::standPullPlainFallback off): a patrol's pass
+// through the stand's shot can be short (Dire Maul West: ~11 s of a 248 s lap) and can be held by another patrol or lack
+// sight, so one lap can leave no pass at all for the shot. A lap not read: PatrolCycleWaitMs, unchanged.
+inline std::uint32_t PatrolTwoLapWaitMs(const UnitFact& u, const PlanStep* s = nullptr)
+{
+    if (!u.cycleMs)
+        return PatrolCycleWaitMs(u, s);
+    return StandPullLapCapMs(s, PatrolLapWaitMs(2 * u.cycleMs));
+}
+
 // ... and where a wait of `waitMs` came from, for the notes: "patrol wait 308 s (lap 248 s)", or with `laps` 2 "(2 x lap
 // 248 s)". Empty when the lap was not read (the notes then say nothing new).
 inline std::string PatrolWaitSource(const UnitFact& u, std::uint32_t waitMs, std::uint32_t laps = 1)
@@ -24119,7 +24130,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     // With the straggler pull off (Forever's default), a unit out of shot (not a plan boss) is waited for one loop
     // (PatrolCycleWaitMs) and then left to the plain pull, as before the gate read sight and patrols: a patrol whose
     // loop never comes into the shot of the stand would otherwise hold the row 600 s and pause the run (#942). Boss rows
-    // keep theirs (StandPullGiveUp).
+    // keep theirs (StandPullGiveUp). The wait ends in a pause (the plain-pull key off, or a NoWalk row): two loops, the
+    // second pass the pause otherwise leaves no room for (PatrolTwoLapWaitMs).
     bool const plainAfterLoop = !f.stragglerPull && !inShotOf(*pick) && !other && !PlanBossEntry(r, pick->entry);
     // ... and a unit in shot held for another patrol (Facts::standPatrols, filled on Forever since #943: Scholomance's
     // lane patroller 10471 18 yd from the stand) is held at most two of that patrol's loops (PatrolCycleWaitMs x2, 180 s
@@ -24130,14 +24142,16 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     OtherPatrolHold const hold = other ? OtherPatrolHoldFor(r, f, *pick, *other) : OtherPatrolHold{};
     bool const pullAnyway = hold.bounded && inShotOf(*pick);
     bool const plainAnyway = hold.bounded && !inShotOf(*pick);
-    std::uint32_t const waitMs = hold.bounded       ? hold.waitMs
-        : canPull || plainAfterLoop                 ? PatrolCycleWaitMs(*pick, &s)
-                                                    : kStandPullWaitMs;
-    // The wait and where it came from (#1028), named in the notes below while it runs: the pick's lap, else the other
-    // patrol's two. Empty when no lap was read.
+    std::uint32_t const waitMs = hold.bounded ? hold.waitMs
+        : canPull                             ? PatrolCycleWaitMs(*pick, &s)
+        : plainAfterLoop                      ? (f.standPullPlainFallback ? PatrolCycleWaitMs(*pick, &s) : PatrolTwoLapWaitMs(*pick, &s))
+                                              : kStandPullWaitMs;
+    // The wait and where it came from (#1028), named in the notes below while it runs: the pick's lap (its two when the
+    // wait ends in a pause), else the other patrol's two. Empty when no lap was read.
     std::string const waitSource = hold.bounded ? PatrolWaitSource(*other, waitMs, 2)
-        : canPull || plainAfterLoop             ? PatrolWaitSource(*pick, waitMs)
-                                                : std::string();
+        : canPull                                ? PatrolWaitSource(*pick, waitMs)
+        : plainAfterLoop                         ? PatrolWaitSource(*pick, waitMs, f.standPullPlainFallback ? 1u : 2u)
+                                                 : std::string();
     std::string const waitTail = waitSource.empty() ? std::string() : " [" + waitSource + "]";
     // Separate clocks, so no patrol spends another's wait (#1028): a blocker's bounded hold counts the time that blocker held
     // the row (standPullBlockerMs), the picked patrol's own lap wait the time none did (standPullMs less standPullOtherMs). A blocker that stood 310 s and
