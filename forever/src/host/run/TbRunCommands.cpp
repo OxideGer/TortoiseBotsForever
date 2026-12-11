@@ -26,6 +26,8 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 #include "WorldSession.h"
+#include "runtime/DungeonRunPolicy.h"
+#include "runtime/PlayerLedPolicy.h"
 
 #include <algorithm>
 #include <cstdint>
