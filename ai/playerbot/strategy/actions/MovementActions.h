@@ -54,8 +54,9 @@ namespace ai
     bool SurfacingForBreath(PlayerbotAI* ai);
 
     // dmn-r9c: whether the support walk along `route` (the member first, the destination last) passes an idle pack's aggro range
-    // during a stand pull's protected pull window; the ledge step-down checks its own legs with it. False with no running run, no
-    // leash, the member not the healer the window exempts, or no idle unit in the read.
+    // during a stand pull's protected pull window. False with no running run, no leash, the member not the healer the window
+    // exempts, or no idle unit in the read. Asked by the move dispatch on the route the spline will walk
+    // (MoveTo2's supportWalkRouteGuard), and by the ledge step-down on its own raw legs.
     bool StandPullSupportWalkRouteVetoed(PlayerbotAI* ai, Player* bot, std::vector<WorldPosition> const& route);
 
     // #947 (mara-10): what the reach action does with a runner this tick (RunnerLiquidPolicy.h DecideRunnerChase): Chase, Stop at the
@@ -98,9 +99,9 @@ namespace ai
         bool MoveNear(uint32 mapId, float x, float y, float z, float distance = sPlayerbotAIConfig.contactDistance);
         bool FlyDirect(const WorldPosition &startPosition,  const WorldPosition &endPosition , WorldPosition& movePosition, TravelPath movePath);
 
-        inline bool MoveTo(const WorldPosition& location, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr)
+        inline bool MoveTo(const WorldPosition& location, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr, bool supportWalkRouteGuard = false)
         {
-           return MoveTo(location.mapId, location.x, location.y, location.z, idle, react, noPath, ignoreEnemyTargets, castCancelSite);
+           return MoveTo(location.mapId, location.x, location.y, location.z, idle, react, noPath, ignoreEnemyTargets, castCancelSite, supportWalkRouteGuard);
         }
 
         static bool UseTaxi(PlayerbotAI* ai, uint32 entry = 0, bool needNpc = true);
@@ -122,8 +123,10 @@ namespace ai
             float maxDist,
             bool isWalking);
 
-        // False when the path leads nowhere (fewer than two points): nothing was launched.
-        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking);
+        // False when the path leads nowhere (fewer than two points): nothing was launched. `supportWalkRouteGuard` asks
+        // StandPullSupportWalkRouteVetoed on the finished route (resolved, hazard-rewritten, air-trimmed) before the launch: a
+        // support walk that would cross an idle pack is no walk at all.
+        bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool supportWalkRouteGuard = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
         // policy says so. True when the bot was teleported.
@@ -143,12 +146,15 @@ namespace ai
 
         // packHold non-null: the route also ends just outside the aggro radius of the first
         // unpulled hostile creature on it (dungeon hold-before-pack follow); see ClipPath.
-        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr);
+        // supportWalkRouteGuard: the move is a support walk under the pull window's hold, so the
+        // route the dispatch finishes with is checked against idle packs before it launches.
+        bool MoveTo2(const WorldPosition& endPos, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, PackHoldResult* packHold = nullptr, const char* castCancelSite = nullptr, bool supportWalkRouteGuard = false);
 
-        bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr);
+        bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr, bool supportWalkRouteGuard = false);
         // A chase to a unit walks through the same interrupt: the site names the reason there too.
         bool MoveTo(Unit* target, float distance = 0.0f, const char* castCancelSite = nullptr);
-        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance, IdleMobVeto const* veto = nullptr);
+        // supportWalkRouteGuard rides each candidate walk's own dispatch (the near point is the core's, not a checked line).
+        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance, IdleMobVeto const* veto = nullptr, bool supportWalkRouteGuard = false);
         // One checked step on land (LandWalkPolicy.h): asks the core for a real
         // navmesh path with steep slopes excluded and walks it only when the
         // answer is NORMAL (or an INCOMPLETE that closes the gap); NOPATH, a

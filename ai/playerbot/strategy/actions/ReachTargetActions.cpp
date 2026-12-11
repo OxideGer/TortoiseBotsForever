@@ -306,48 +306,44 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
         StandPullHealerAct::Support);
 }
 
-// dmn-r9c: the idle units around a support walk the pull window's exemption lets through: every live hostile nobody has pulled (no
-// victim), with its aggro radius against the member. Same read as the path walk's own idle-pack step-back (possible targets no los:
-// around a corner the next pack has no sight line to the member yet).
-static int StandPullIdlePacks(PlayerbotAI* ai, Player* bot, ai::StandPullIdlePack* packs, int max)
+// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with its aggro radius against
+// the member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
+// corner the next pack has no sight line to the member yet).
+static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
 {
-    int count = 0;
-    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
-    {
-        Unit* const unit = ai->GetUnit(guid);
-        if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit) ||
-            unit->GetVictim())
-            continue;
-        Creature* const creature = unit->ToCreature();
-        if (!creature)
-            continue;
-        float const radius = creature->GetAttackDistance(bot);
-        if (radius <= 0.0f)
-            continue;
-        packs[count].x = unit->GetPositionX();
-        packs[count].y = unit->GetPositionY();
-        packs[count].radius = radius;
-        if (++count == max)
-            break;
-    }
-    return count;
+    Unit* const unit = ai->GetUnit(guid);
+    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit) || unit->GetVictim())
+        return 0.0f;
+    Creature* const creature = unit->ToCreature();
+    if (!creature)
+        return 0.0f;
+    float const radius = creature->GetAttackDistance(bot);
+    return radius > 0.0f ? radius : 0.0f;
 }
 
 // dmn-r9c: every segment of the route the walk would take is checked, not only its end point: around a wall or a ramp the straight
-// line to the destination misses the idle pack the navmesh route passes through, and the healer would pull it mid-wait.
+// line to the destination misses the idle pack the navmesh route passes through, and the healer would pull it mid-wait. Every unit
+// of the read is asked and the scan stops at the first that blocks the route: a fixed number of packs read per call would approve
+// the walk whenever that many clear ones came first and the one standing on the route came after them.
 bool ai::StandPullSupportWalkRouteVetoed(PlayerbotAI* ai, Player* bot, std::vector<WorldPosition> const& route)
 {
     if (!StandPullHealerPassesWaitFor(ai, bot) || route.size() < 2)
-        return false;
-    StandPullIdlePack packs[16];
-    int const count = StandPullIdlePacks(ai, bot, packs, 16);
-    if (count == 0)
         return false;
     std::vector<StandPullWalkPoint> points;
     points.reserve(route.size());
     for (WorldPosition const& point : route)
         points.push_back(StandPullWalkPoint{point.getX(), point.getY()});
-    return StandPullSupportWalkEntersIdlePack(points.data(), points.size(), packs, std::size_t(count));
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
+    {
+        float const radius = StandPullIdlePackRadius(ai, bot, guid);
+        if (radius <= 0.0f)
+            continue;
+        Unit* const unit = ai->GetUnit(guid);
+        if (StandPullSupportWalkPassesIdlePack(points.data(), points.size(),
+                StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius}))
+            return true;
+    }
+    return false;
 }
 
 // A move the reach does not route itself (the core chase): with an idle pack in the read the healer does not follow it during the
@@ -356,18 +352,10 @@ bool ai::StandPullSupportWalkUnrouted(PlayerbotAI* ai, Player* bot)
 {
     if (!StandPullHealerPassesWaitFor(ai, bot))
         return false;
-    StandPullIdlePack packs[16];
-    return StandPullIdlePacks(ai, bot, packs, 16) > 0;
-}
-
-bool ai::StandPullSupportWalkVetoed(PlayerbotAI* ai, Player* bot, float x, float y)
-{
-    if (!StandPullHealerPassesWaitFor(ai, bot))
-        return false;
-    std::vector<WorldPosition> route;
-    route.emplace_back(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-    route.emplace_back(bot->GetMapId(), x, y, bot->GetPositionZ());
-    return StandPullSupportWalkRouteVetoed(ai, bot, route);
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
+        if (StandPullIdlePackRadius(ai, bot, guid) > 0.0f)
+            return true;
+    return false;
 }
 
 // ---- #1049: the fight tether (FightTetherPolicy.h) -------------------------------------------------------------------------------

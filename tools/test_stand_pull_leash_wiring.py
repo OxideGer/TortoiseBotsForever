@@ -234,41 +234,60 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertLess(guard, fn.index("MoveTo("))
         self.assertIn("return false;", fn[guard:guard + 70])
 
-    def test_support_walk_checks_every_route_segment_and_the_ledge(self):
-        # The support walk the exemption lets through is checked over the whole route, not only its end point: the navmesh route
-        # can bend around a wall through an idle pack that the straight line to the destination clears.
+    def test_idle_pack_guard_reads_every_unit_of_the_read(self):
+        # No cap on the read: the creature standing on the route need not come first, so a fixed number of packs read per call
+        # would approve the walk with the seventeenth still on it.
         route = body(REACH, "bool ai::StandPullSupportWalkRouteVetoed(")
         self.assertIn("if (!StandPullHealerPassesWaitFor(ai, bot) || route.size() < 2)", route)  # only the window's own exemption
-        self.assertIn("StandPullIdlePacks(ai, bot, packs, 16)", route)
-        self.assertIn("StandPullSupportWalkEntersIdlePack(points.data(), points.size(), packs, std::size_t(count))", route)
-        packs = body(REACH, "static int StandPullIdlePacks(", "\n}\n")
-        self.assertIn('"possible targets no los"', packs)   # around a corner the pack has no sight line yet
+        self.assertNotIn("packs[", route)
+        self.assertNotIn("break", route)                    # no early stop on a count: the whole read is asked
+        self.assertIn("for (ObjectGuid const& guid : ", route)
+        self.assertIn("StandPullSupportWalkPassesIdlePack(points.data(), points.size(),", route)
+        self.assertIn('"possible targets no los"', route)   # around a corner the pack has no sight line yet
+        packs = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
+        self.assertIn('"possible targets no los"', REACH[REACH.index("bool ai::StandPullSupportWalkUnrouted("):])
         self.assertIn("unit->GetVictim()", packs)           # idle: nobody has pulled it
         self.assertIn("creature->GetAttackDistance(bot)", packs)
         un = body(REACH, "bool ai::StandPullSupportWalkUnrouted(")
         self.assertIn("StandPullHealerPassesWaitFor(ai, bot)", un)
-        self.assertIn("StandPullIdlePacks(ai, bot, packs, 16) > 0", un)
-        one = body(REACH, "bool ai::StandPullSupportWalkVetoed(")
-        self.assertIn("StandPullSupportWalkRouteVetoed(ai, bot, route)", one)
-        # The path walk composes the route from the navmesh path up to the chosen point and checks it before MoveTo.
-        path = REACH_H[REACH_H.index("bool MoveIntoRangeAlongPath(Unit* target, float distance)"):
-                       REACH_H.index("bool MoveIntoRangeUnderHover(")]
-        veto = path.index("StandPullSupportWalkRouteVetoed(ai, bot, route)")
-        self.assertGreater(veto, path.index("StepBackToPackSafePoint("))  # only when no safer point exists
-        self.assertLess(veto, path.index("MoveTo(destination.getMapId()"))  # before the walk is dispatched
-        composed = path[path.index("float const destSq"):veto]
-        self.assertIn("points[i].x", composed)                          # every path vertex, not a line to the end point
-        self.assertIn("route.emplace_back(bot->GetMapId(), choice.point.x", composed)
-        # The chase is not the reach's route: with an idle unit in the read it is refused.
+        self.assertIn("StandPullIdlePackRadius(ai, bot, guid) > 0.0f", un)
+        self.assertNotIn("packs[", un)
+        # The reach's own chase is not its route: with an idle unit in the read it is refused.
         chase = REACH_H[REACH_H.index("virtual bool MoveIntoRange(Unit* target, float distance)"):
                         REACH_H.index("// Inside a dungeon the core's chase generator refuses")]
         self.assertLess(chase.index("StandPullSupportWalkUnrouted(ai, bot)"), chase.index("return ChaseTo(target, distance,"))
-        # The walk-near keeps the one-segment check.
-        near = REACH_H.index("return MoveNear(target, chaseDist);")
-        self.assertLess(REACH_H.rindex("StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY())",
-                                       0, near), near)
-        # The ledge step-down launches a raw two-leg spline ahead of any reach route: both legs are checked before the launch.
+
+    def test_support_walk_is_checked_on_the_route_it_walks(self):
+        # The walk the exemption lets through is checked on the route its dispatch finishes with - resolved, hazard-rewritten
+        # and trimmed - not on a prefix of the path the reach looked at: on a switchback an earlier waypoint is as close to the
+        # patient as the chosen casting segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard)", move)
+        guard = dispatch.rindex("if (supportWalkRouteGuard)")
+        self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
+        block = dispatch[guard:dispatch.index("std::vector<G3D::Vector3> pointPath =")]
+        self.assertIn("StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute)", block)
+        self.assertIn("MOVE_FAIL_SUPPORT_WALK_PACK", block)
+        self.assertIn("if (path.empty() || path.front().sqDistance2d(botPos) > 1.0f)", block)
+        self.assertIn("walkedRoute.push_back(botPos);", block)                       # the member first: the step-away rule
+        self.assertIn("walkedRoute.insert(walkedRoute.end(), path.begin(), path.end());", block)
+        self.assertIn("walkedRoute.size() < 2 ||", block)                            # no route, no walk
+        single = dispatch[dispatch.index("if (singlePointMove)"):guard]
+        self.assertIn("MOVE_FAIL_SUPPORT_WALK_PACK", single)                         # a lone point states no route
+        self.assertIn("!detailedMove && !supportWalkRouteGuard", move)               # no hop around the checked route
+        # The path walk hands the guard to its own dispatch; it does not pre-check a prefix of the path.
+        path = REACH_H[REACH_H.index("bool MoveIntoRangeAlongPath(Unit* target, float distance)"):
+                       REACH_H.index("bool MoveIntoRangeUnderHover(")]
+        self.assertNotIn("StandPullSupportWalkRouteVetoed", path)
+        self.assertIn("bool const supportWalkGuard = sServerFacade.IsFriendlyTo(bot, target) && StandPullHealerPassesWaitFor(ai, bot);",
+                      path)  # only a friendly walk inside the window
+        self.assertIn('"move_reach", supportWalkGuard);', path)
+        # The walk-near's near point is the core's: each candidate carries the guard into its dispatch.
+        self.assertIn("return MoveNear(target, chaseDist, nullptr, StandPullHealerPassesWaitFor(ai, bot));", REACH_H)
+        self.assertNotIn("StandPullSupportWalkVetoed", REACH_H)
+        self.assertIn("MoveTo(target->GetMapId(), x, y, z, false, false, false, false, nullptr, supportWalkRouteGuard)", move)
+        # The ledge step-down launches a raw two-leg spline ahead of any reach route: both legs are checked before the launch.
         ledge = body(move, "bool MovementAction::StepDownOffLedge(Unit* target)")
         veto = ledge.index("StandPullSupportWalkRouteVetoed(ai, bot, route)")
         self.assertLess(veto, ledge.index("init.Launch()"))

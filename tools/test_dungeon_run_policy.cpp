@@ -45442,6 +45442,17 @@ static void TestStandPullSupportWalkStaysClearOfIdlePacks()
     // Any one pack of the read is enough.
     ai::StandPullIdlePack const packs[2] = {{40.0f, 40.0f, 10.0f}, {0.0f, 5.0f, 10.0f}};
     CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, packs, 2));
+    // The list is read whole: sixteen packs clear of the route and the seventeenth on it still refuse the walk, so a guard that
+    // stops after a fixed number of creatures cannot approve a dense read.
+    ai::StandPullIdlePack many[17];
+    for (int i = 0; i < 16; ++i)
+        many[i] = ai::StandPullIdlePack{200.0f + 10.0f * i, 200.0f, 10.0f};
+    many[16] = ai::StandPullIdlePack{0.0f, 5.0f, 10.0f};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, many, 17));
+    // The same question per pack, the way the guard asks it as it reads each unit.
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(toPack, 2, many[0]));
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(toPack, 2, many[16]));
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(alone, 1, many[16]));
 }
 
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd

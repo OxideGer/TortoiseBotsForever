@@ -785,7 +785,7 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
 }
 
 
-bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto)
+bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto const* veto, bool supportWalkRouteGuard)
 {
     if (!target)
         return false;
@@ -814,7 +814,7 @@ bool MovementAction::MoveNear(WorldObject* target, float distance, IdleMobVeto c
         // #947: the flee to a member lands only on a point that wakes no unpulled pack.
         if (veto && veto->Wakes(x, y))
             continue;
-        bool moved = MoveTo(target->GetMapId(), x, y, z);
+        bool moved = MoveTo(target->GetMapId(), x, y, z, false, false, false, false, nullptr, supportWalkRouteGuard);
         if (moved)
             return true;
     }
@@ -1281,7 +1281,7 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool supportWalkRouteGuard)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -1337,6 +1337,13 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
 
     if (singlePointMove)
     {
+        // A support walk that cannot state its route (a lone point ahead, no segment where it walks) is no walk under the guard:
+        // the route is what the guard reads, so a move without one waits.
+        if (supportWalkRouteGuard)
+        {
+            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            return false;
+        }
         // A single point ahead cannot seed a spline (path[0] is the current
         // position). A leg the pathfinder owns (generatePath) walks as a
         // checked launch; a noPath/fly/swim leg keeps its plain MovePoint.
@@ -1460,6 +1467,26 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             TB_LOG_DETAIL("TortoiseBots: %s: route replay kept the stored leg (%u points) to %.1f %.1f %.1f",
                 (bot->GetName().c_str()), static_cast<uint32>(path.size()),
                 path.back().getX(), path.back().getY(), path.back().getZ());
+        }
+    }
+
+    // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
+    // earlier waypoint is as close to the patient as the chosen casting point, so a route checked up to that waypoint and then
+    // dispatched as a fresh path to the point can still bend through an idle pack. Resolved, hazard-rewritten and air-trimmed
+    // here, the route is the one the launch takes. A route too short to read is no walk either (the start alone states where the
+    // member stands, nothing about where it goes).
+    if (supportWalkRouteGuard)
+    {
+        std::vector<WorldPosition> walkedRoute;
+        walkedRoute.reserve(path.size() + 1);
+        if (path.empty() || path.front().sqDistance2d(botPos) > 1.0f)
+            walkedRoute.push_back(botPos);
+        walkedRoute.insert(walkedRoute.end(), path.begin(), path.end());
+        if (walkedRoute.size() < 2 || StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute))
+        {
+            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            dispatchMove.setPath(TravelPath());
+            return false;
         }
     }
 
@@ -2186,7 +2213,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 }
 
  
- bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite)
+ bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite, bool supportWalkRouteGuard)
 {
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
     // A new try: its own fail reason and path type only (the FAILED line's note).
@@ -2437,7 +2464,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         }
     }
 
-    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove)
+    // A guarded support walk never stands in for itself with a hop: the naive teleport skips every segment the guard read.
+    if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove && !supportWalkRouteGuard)
     {
         WorldPosition teleportPosition = movePath.GetBack();
         // Only skip the walk animation via a hard teleport if nobody is
@@ -2564,7 +2592,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
-    if (!DispatchMovement(movePath, generatePath, masterWalking))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());
@@ -2875,7 +2903,7 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
     return moved;
 }
 
-bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite)
+bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, const char* castCancelSite, bool supportWalkRouteGuard)
 {
     TortoiseBots::perfguard::ScopedStep perfWork("movement");
     WorldPosition endPos(mapId, x, y, z);
@@ -2898,7 +2926,7 @@ bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, 
             }
         }
     }
-    return MoveTo2(endPos, idle, react, noPath, ignoreEnemyTargets, nullptr, castCancelSite);
+    return MoveTo2(endPos, idle, react, noPath, ignoreEnemyTargets, nullptr, castCancelSite, supportWalkRouteGuard);
 }
 
 

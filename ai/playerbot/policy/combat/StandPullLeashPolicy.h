@@ -149,23 +149,31 @@ namespace ai
         float y = 0.0f;
     };
 
-    // Whether any segment of the route (the member first, the destination last) passes an idle pack's aggro radius and comes closer
-    // to it than the member already stands.
-    inline bool StandPullSupportWalkEntersIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
-        StandPullIdlePack const* packs, std::size_t count)
+    // Whether any segment of the route (the member first, the destination last) passes one idle pack's aggro radius and comes
+    // closer to it than the member already stands. Per pack, so a caller can read a unit and ask at once: the guard over the whole
+    // read then costs one route per unit and no list of packs to cut short.
+    inline bool StandPullSupportWalkPassesIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
+        StandPullIdlePack const& pack)
     {
         if (routeCount < 2)
             return false;
+        float const dx = route[0].x - pack.x, dy = route[0].y - pack.y;
+        float const here = std::sqrt(dx * dx + dy * dy);
+        float const radius = pack.radius < here ? pack.radius : here;
+        for (std::size_t i = 1; i < routeCount; ++i)
+            if (StandPullSegmentDistanceYd(route[i - 1].x, route[i - 1].y, route[i].x, route[i].y, pack.x, pack.y) < radius)
+                return true;
+        return false;
+    }
+
+    // The same over a list of packs: every one is asked, never a fixed first few (the creature standing on the route need not come
+    // first in the read).
+    inline bool StandPullSupportWalkEntersIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
+        StandPullIdlePack const* packs, std::size_t count)
+    {
         for (std::size_t p = 0; p < count; ++p)
-        {
-            float const dx = route[0].x - packs[p].x, dy = route[0].y - packs[p].y;
-            float const here = std::sqrt(dx * dx + dy * dy);
-            float const radius = packs[p].radius < here ? packs[p].radius : here;
-            for (std::size_t i = 1; i < routeCount; ++i)
-                if (StandPullSegmentDistanceYd(route[i - 1].x, route[i - 1].y, route[i].x, route[i].y,
-                        packs[p].x, packs[p].y) < radius)
-                    return true;
-        }
+            if (StandPullSupportWalkPassesIdlePack(route, routeCount, packs[p]))
+                return true;
         return false;
     }
 

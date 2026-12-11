@@ -47,10 +47,6 @@ namespace ai
     // false with no running run, no leash, or the leash not holding.
     bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
     bool StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot);
-    // dmn-r9c: whether the one-segment support walk toward (x, y) the pull window lets through would pass an idle pack's aggro
-    // range. True: the walk is not dispatched (the healer stays at the stand and heals only what is in reach). The multi-segment
-    // route check is StandPullSupportWalkRouteVetoed (MovementActions.h).
-    bool StandPullSupportWalkVetoed(PlayerbotAI* ai, Player* bot, float x, float y);
     // dmn-r9c: a support move the reach does not route itself (the core chase) with an idle unit in the read: it is not dispatched
     // either, since its path cannot be checked before the move.
     bool StandPullSupportWalkUnrouted(PlayerbotAI* ai, Player* bot);
@@ -485,10 +481,10 @@ namespace ai
 
                 if (inLos && isFriend && (range <= ai->GetRange("follow")))
                 {
-                    // dmn-r9c: the same idle-pack veto on the walk-near a support action would make.
-                    if (StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY()))
-                        return false;
-                    return MoveNear(target, chaseDist);
+                    // dmn-r9c: the walk-near a support action makes is the pull window's support walk too, and the core picks its
+                    // near point: inside the window the guard rides each candidate's own dispatch, so the route walked is the one
+                    // checked. Outside it the flag is off.
+                    return MoveNear(target, chaseDist, nullptr, StandPullHealerPassesWaitFor(ai, bot));
                 }
                 else
                 {
@@ -700,29 +696,6 @@ namespace ai
                     choice.point = inside.point;
             }
 
-            // dmn-r9c: the support walk the pull window's exemption lets through is checked over the whole route it would walk (the
-            // navmesh path up to the chosen point, not the straight line to it: around a wall the line misses the pack the route
-            // crosses), and dropped when any segment passes an idle pack's aggro range. With no point that both heals and stands
-            // clear (a corner pull) the healer keeps the stand and heals only what is in reach; handled, so no chase follows.
-            if (sServerFacade.IsFriendlyTo(bot, target))
-            {
-                float const destSq = ApproachDistanceSq(choice.point, goal);
-                std::size_t last = points.size() - 1;
-                for (std::size_t i = 1; i < points.size(); ++i)
-                    if (ApproachDistanceSq(points[i], goal) <= destSq)
-                    {
-                        last = i - 1;
-                        break;
-                    }
-                std::vector<WorldPosition> route;
-                route.reserve(last + 2);
-                for (std::size_t i = 0; i <= last; ++i)
-                    route.emplace_back(bot->GetMapId(), points[i].x, points[i].y, points[i].z);
-                route.emplace_back(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
-                if (StandPullSupportWalkRouteVetoed(ai, bot, route))
-                    return true;
-            }
-
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
             if (IsHazardNearPosition(destination))
                 return false;
@@ -762,8 +735,13 @@ namespace ai
                 return true;
             }
 
+            // dmn-r9c: a friendly reach is the support walk the pull window's exemption lets through. The walk's own route - not
+            // the point picked here, whose way there can bend around a corner through an idle pack - is checked in its dispatch,
+            // where the route is resolved and rewritten. With no point that both heals and stands clear (a corner pull) the
+            // healer keeps the stand and heals only what is in reach. Outside the window the flag stays off: no walk pays for it.
+            bool const supportWalkGuard = sServerFacade.IsFriendlyTo(bot, target) && StandPullHealerPassesWaitFor(ai, bot);
             return MoveTo(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ(),
-                false, false, false, false, "move_reach");
+                false, false, false, false, "move_reach", supportWalkGuard);
         }
 
         // AiPlayerbot.RangedReachHoverTarget: a hostile that hovers (Onyxia in P2, 19-23 yd above
