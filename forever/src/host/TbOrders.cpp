@@ -1023,11 +1023,18 @@ bool StandHoldWalkLiveFor(Player* bot, Order const& o)
         DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken);
 }
 
-// The bot's current motion in the policy's terms: a straggler hold stops a follow walk, never a chase.
-DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)
+// The bot's current motion in the policy's terms: a straggler hold stops a follow walk and the formation slot walk the follow strategy sent (the station's
+// own point move, told by where its spline ends), never a chase or a point move something else placed.
+DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !bot->GetMotionMaster())
         return DungeonRun::LosHoldMotion::Other;
+    if (ai && ai->GetAiObjectContext() && bot->movespline && !bot->movespline->Finalized())
+    {
+        G3D::Vector3 const end = bot->movespline->FinalDestination();
+        if (ai::FormationWalkInFlight(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().formationStation, true, end.x, end.y))
+            return DungeonRun::LosHoldMotion::FormationWalk;
+    }
     switch (bot->GetMotionMaster()->GetCurrentMovementGeneratorType())
     {
         case IDLE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Idle;
@@ -1035,17 +1042,6 @@ DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)
         case CHASE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Chase;
         default: return DungeonRun::LosHoldMotion::Other;
     }
-}
-
-// The bot's movement mode right now, as the engine strategies name it (the mode a sight pull's straggler hold replaces and gives back on release).
-std::string MovementModeOf(PlayerbotAI* ai)
-{
-    if (!ai)
-        return std::string();
-    for (char const* mode : ai::kMovementModeStrategies)
-        if (ai->HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT) || ai->HasStrategy(mode, BotState::BOT_STATE_REACTION))
-            return mode;
-    return std::string();
 }
 
 // The sight pull's own stay on a straggler: it stops following the tank's walk to the cover on the ground it stands on, but never through the chat
@@ -1070,13 +1066,13 @@ bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
             RunSightHolds()[live->second.runId].insert(bot->GetGUID());
         return true;
     }
-    // The mode this hold takes the bot out of (the follow it was walking on): the release gives that back, never the bot's configured wander default.
-    // A hold still owed from a fight has no stay and no mode now: the overlay keeps the debt it carries.
-    std::string const replaced = MovementModeOf(ai);
-    WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
+    // The modes this hold takes the bot out of (the follow it was walking on) are the overlay's to remember and give back, engine by engine. Its
+    // anchor is the overlay's own point: the bot's stay point (a position entry that is saved with its settings) is never written.
     // A pull's anchor marker is superseded, as an explicit movement order does, so its release cannot drop this stay.
     ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get().erase("pull hold");
-    if (!ai->InstallSightHold(replaced))
+    // The motion is read before the install: it is the walk the bot was on when the hold took the follow away.
+    DungeonRun::LosHoldMotion const motion = LosHoldMotionOf(bot, ai);
+    if (!ai->InstallSightHold(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId()))
     {
         if (live != RunHolds().end() && live->second.losSerial != 0)
         {
@@ -1086,7 +1082,7 @@ bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
         return false;
     }
     // Only the follow walk is stopped here; a chase and a point move keep their motion generator.
-    if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))
+    if (DungeonRun::LosStragglerHoldStopsMotion(motion))
         ai->StopMoving();
     TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
     NoteRunHold(bot, ai, o);

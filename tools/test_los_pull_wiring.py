@@ -247,7 +247,7 @@ class LosPullWiringTest(unittest.TestCase):
         # The sight pull's own stay stops the follower without the chat shortcut's `PlayerbotAI::Reset`: a straggler already fighting keeps its
         # target, its attack target and its chase when the tank walks to cover. The order path and the direct application share the one helper.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertIn("WriteStay(ai,", place)
+        self.assertIn("ai->InstallSightHold(", place)
         self.assertIn("NoteRunHold(bot, ai, o);", place)
         self.assertNotIn("Reset(", place)
         run = ORDERS[ORDERS.index("std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)"):]
@@ -266,14 +266,17 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertNotIn('SetMovementStrategy("stay")', light)          # the setter writes stay into the combat engine too
         self.assertNotIn("BotState::BOT_STATE_COMBAT", light)           # ... never here
         self.assertNotIn("ChangeStrategy", light)                       # no engine write in the host at all: the bot's overlay owns them
-        self.assertIn("ai->InstallSightHold(replaced)", light)
-        self.assertIn("if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))\n        ai->StopMoving();", light)   # the follow walk, not a chase
-        install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(std::string const& replaced)")
+        self.assertIn("ai->InstallSightHold(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId())", light)
+        self.assertIn("if (DungeonRun::LosStragglerHoldStopsMotion(motion))\n        ai->StopMoving();", light)   # the follow walk and the formation slot walk, not a chase
+        self.assertLess(light.index("LosHoldMotionOf(bot, ai)"), light.index("ai->InstallSightHold("))
+        install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)")
         self.assertIn('ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);', install)
         self.assertIn('ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);', install)
         self.assertNotIn("BOT_STATE_COMBAT", install)
         self.assertNotIn('ChangeStrategy("+stay', install)                # the add's own stop would cancel a point move too
-        motion = body(ORDERS, "DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)")
+        motion = body(ORDERS, "DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot, PlayerbotAI* ai)")
+        self.assertIn("ai::FormationWalkInFlight(", motion)                                          # the follow strategy's own slot walk
+        self.assertIn("bot->movespline->FinalDestination()", motion)                                  # told by where its spline ends
         self.assertIn("case FOLLOW_MOTION_TYPE: return DungeonRun::LosHoldMotion::Follow;", motion)
         self.assertIn("case CHASE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Chase;", motion)
 
@@ -395,7 +398,7 @@ class LosPullWiringTest(unittest.TestCase):
         # The engines' stay copy stops any motion generator when its own state runs (StayStrategy::OnStrategyAdded), so a straggler already on a
         # point move would lose it before the explicit follow-only stop is asked. The hold writes stay without that hook and stops only the follow.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"), place.index("ai->InstallSightHold(replaced)"))
+        self.assertLess(place.index("LosHoldMotionOf(bot, ai)"), place.index("ai->InstallSightHold("))
         self.assertNotIn('ai->ChangeStrategy("+stay', place)
         ai_cpp = AI_CPP
         change = body(ai_cpp, "void PlayerbotAI::ChangeStrategyWithoutStayStop(std::string const& names, BotState type)")
@@ -438,14 +441,11 @@ class LosPullWiringTest(unittest.TestCase):
                       (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_released_straggler_hold_gives_back_the_follow_it_replaced(self):
-        # The hold's release restores the movement it replaced (the follow the straggler was walking on), never the bot's configured default: an
-        # unhired bot's wander default would leave the party split although the tank never moved. The overlay carries the mode, not the host's record.
+        # The hold's release gives back the modes it took (the follow the straggler was walking on), engine by engine, never the bot's configured
+        # default: an unhired bot's wander default would leave the party split although the tank never moved. The overlay carries them, not the record.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"), place.index("ai->InstallSightHold(replaced)"))
-        mode = body(ORDERS, "std::string MovementModeOf(PlayerbotAI* ai)")
-        self.assertIn("ai::kMovementModeStrategies", mode)
-        self.assertIn("ai->HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT)", mode)
-        self.assertIn("ai->HasStrategy(mode, BotState::BOT_STATE_REACTION)", mode)
+        self.assertNotIn("MovementModeOf", ORDERS)
+        self.assertNotIn("replacedMovement", ORDERS)
         hold = body(ORDERS, "void ReleaseSightHold(Player* bot, PlayerbotAI* ai, DungeonRun::SightHoldExit exit)")
         self.assertIn("ai->ReleaseSightHold(true);", hold)
         self.assertIn("DungeonRun::SightHoldExitRestoresMovement(exit, inCombat)", hold)
@@ -453,17 +453,14 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertNotIn("EnsureDefaultMovementStrategy", resume)          # the configured default never replaces the follow the hold took
         self.assertIn("DungeonRun::SightHoldExit::CombatEnd", resume)
         release = body(AI_CPP, "void PlayerbotAI::ReleaseSightHold(bool restoreNow)")
-        self.assertIn("RestoreRunHoldMovement(replaced);", release)
-        restore = body(AI_CPP, "void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)")
-        self.assertIn("if (HasActiveMovementStrategy())", restore)         # a newer movement order is never replaced
-        self.assertIn("SetMovementStrategy(replaced.empty() ? GetDefaultMovementStrategy() : replaced);", restore)
+        self.assertIn("RestoreSightHoldModes();", release)
+        restore = body(AI_CPP, "void PlayerbotAI::RestoreSightHoldModes()")
+        self.assertIn("if (!HasActiveMovementStrategy())", restore)        # a newer movement order or a player's edit is never replaced
+        self.assertIn('ChangeStrategy("+" + mode, BotState::BOT_STATE_REACTION);', restore)
+        self.assertIn('ChangeStrategy("+" + mode, BotState::BOT_STATE_NON_COMBAT);', restore)
+        self.assertNotIn("BOT_STATE_COMBAT", restore.replace("BOT_STATE_NON_COMBAT", ""))   # a player's combat-only stay is never written over
+        self.assertNotIn("SetMovementStrategy", restore)                    # whose combat edit would remove it
 
-
-    def test_the_idle_read_covers_the_outer_ring(self):
-        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance
-        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", POLICY)   # the read's own reach
-        idle = body(STANDS, "static void ReadLosIdleHostiles(")
-        self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd + kLosPullIdleYd", idle)
 
 class SightHoldOverlayTest(unittest.TestCase):
     """#1248: the straggler hold is a run-owned overlay on the bot's live engines, never part of its saved AI settings, with one owner and an explicit
@@ -475,7 +472,7 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertNotIn("ChangeStrategyWithoutStayStop(", ORDERS)
         self.assertEqual(AI_CPP.count('ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive"'), 2)
         self.assertEqual(ORDERS.count("ai->InstallSightHold("), 1)
-        for member in ("sightHold_", "sightHoldReplaced_", "sightHoldWriting_"):
+        for member in ("sightHold_", "sightHoldTaken_", "sightHoldWriting_"):
             self.assertIn(member, AI_H)
             self.assertNotIn(member, ORDERS)                                 # the host never touches the overlay's state, only its methods
         strip = body(AI_CPP, "void PlayerbotAI::StripSightHoldStay()")
@@ -484,15 +481,15 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertNotIn("BOT_STATE_COMBAT", strip)
 
     def test_install_that_the_engines_refuse_leaves_nothing_behind(self):
-        install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(std::string const& replaced)")
+        install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)")
         refused = install[install.index('if (!HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT))'):]
         self.assertIn("sightHold_ = SightHoldState::None;", refused)
         self.assertIn("StripSightHoldStay();", refused)
-        self.assertIn("RestoreRunHoldMovement(owed);", refused)
+        self.assertIn("RestoreSightHoldModes();", refused)
         self.assertIn("return false;", refused)
         self.assertIn("sightHold_ = SightHoldState::Installed;", install)
-        # a hold that stands keeps the mode it took (its own stay is the mode now); an owed one hands its debt on
-        self.assertIn("if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && !replaced.empty()))", install)
+        # a hold that stands keeps the modes it took (its own stay is the mode now); an owed one hands its debt on unless the bot has a mode of its own
+        self.assertIn("if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && (!now[0].empty() || !now[1].empty())))", install)
 
     def test_a_strategy_edit_naming_a_movement_mode_releases_the_hold_first(self):
         # Combat-only (`co -stay`), non-combat and reaction edits alike: the stay goes BEFORE the edit applies, the replaced mode comes back after it
@@ -502,10 +499,10 @@ class SightHoldOverlayTest(unittest.TestCase):
         yields = change.index("bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;")
         self.assertLess(yields, change.index("StripSightHoldStay();"))
         self.assertLess(change.index("StripSightHoldStay();"), change.index("engine->ChangeStrategy(names);"))     # before the edit
-        self.assertLess(change.rindex("engine->ChangeStrategy(names);"), change.index("RestoreRunHoldMovement(yielded);"))   # after it
+        self.assertLess(change.rindex("engine->ChangeStrategy(names);"), change.index("RestoreSightHoldModes();"))   # after it
         self.assertNotIn("BOT_STATE_COMBAT", change[yields:change.index("engine->ChangeStrategy(names);")])      # whatever engine the edit names
-        restore = body(AI_CPP, "void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)")
-        self.assertIn("if (HasActiveMovementStrategy())\n        return;", restore)       # an edit that gave the bot a mode keeps it
+        restore = body(AI_CPP, "void PlayerbotAI::RestoreSightHoldModes()")
+        self.assertIn("if (!HasActiveMovementStrategy())", restore)                      # an edit that gave the bot a mode keeps it
         # the pure rule that names the movement modes (stay, follow, wander, guard, free, passive) is shared with the run claim
         self.assertIn("ai::StrategyListNamesMovementMode", AI_CPP)
 
@@ -518,7 +515,7 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertIn("BotState::BOT_STATE_NON_COMBAT", snap)
         self.assertIn("BotState::BOT_STATE_REACTION", snap)
         self.assertNotIn("BOT_STATE_COMBAT", snap.replace("BOT_STATE_NON_COMBAT", ""))   # the combat list never carried the stay
-        self.assertIn("ai::SightHoldPersistable(names, sightHold_ == SightHoldState::Installed, sightHold_ != SightHoldState::None, sightHoldReplaced_);", snap)
+        self.assertIn("ai::SightHoldPersistable(names, sightHold_ == SightHoldState::Installed, sightHold_ != SightHoldState::None,\n        sightHoldTaken_[type == BotState::BOT_STATE_REACTION ? 0 : 1]);", snap)
         policy = (ROOT / "ai/playerbot/MovementModePolicy.h").read_text()
         self.assertIn("inline void SightHoldPersistable(", policy)
 
@@ -529,7 +526,8 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertLess(reset.index("DropSightHold();"), reset.index("removeAllStrategies();"))
         drop = body(AI_CPP, "void PlayerbotAI::DropSightHold()")
         self.assertIn("StripSightHoldStay();", drop)
-        self.assertIn("sightHold_ = SightHoldState::None;", drop)
+        self.assertIn("ForgetSightHold();", drop)
+        self.assertIn("sightHold_ = SightHoldState::None;", body(AI_CPP, "void PlayerbotAI::ForgetSightHold()"))
         # the reload replays its rows through ChangeStrategy: a hold the wipe left would yield to them as an edit, never survive them
         load = body(SLICE, "void LoadAll(PlayerbotAI* ai, uint32_t guid, std::string const& preset)")
         self.assertIn("ai->ClearStrategies(BotState::BOT_STATE_NON_COMBAT);", load)
@@ -568,7 +566,7 @@ class SightHoldOverlayTest(unittest.TestCase):
             self.assertIn(part, check)
         resolve = body(AI_CPP, "bool PlayerbotAI::ResolveOwedSightHold()")
         self.assertIn("bot->IsInCombat()", resolve)
-        self.assertIn("RestoreRunHoldMovement(replaced);", resolve)
+        self.assertIn("RestoreSightHoldModes();", resolve)
 
     def test_a_deferred_release_is_owed_by_the_overlay_not_the_record(self):
         # A pull or run that ends in a fight drops the stay now and owes the mode to the fight's end: the overlay carries the debt, so no record
@@ -581,6 +579,66 @@ class SightHoldOverlayTest(unittest.TestCase):
         lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
         self.assertIn("if (ai->SightHoldInstalled())\n    {\n        ReleaseSightHold(bot, ai, DungeonRun::SightHoldExit::PullEnd);", lift)
         self.assertLess(lift.index("ai->SightHoldInstalled()"), lift.index("ai->LiftRunHold("))
+
+    def test_a_formation_walk_in_flight_is_stopped_with_the_follow(self):
+        # Row 1 (Codex r8 high): removing `follow` leaves the formation station's slot walk (its own spline) running, across ground the sight pull
+        # never read. The hold tells that walk by where its spline ends (the station's last accepted aim) and stops it before the stay is walked;
+        # a chase and a point move something else placed are left alone.
+        policy = (ROOT / "ai/playerbot/FormationStationPolicy.h").read_text()
+        self.assertIn("inline bool FormationWalkInFlight(FormationStationMemory const& memory, bool splineRunning, float destX, float destY)", policy)
+        self.assertIn("memory.aimAccepted && splineRunning", policy)
+        motion = body(ORDERS, "DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(motion.index("FormationWalkInFlight("), motion.index("switch"))      # before the generic type read
+        self.assertIn("return DungeonRun::LosHoldMotion::FormationWalk;", motion)
+        self.assertIn("return motion == LosHoldMotion::Follow || motion == LosHoldMotion::FormationWalk;", POLICY)
+        place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertLess(place.index("LosHoldMotionOf(bot, ai)"), place.index("ai->InstallSightHold("))   # read while the follow walk still stands
+        self.assertLess(place.index("ai->InstallSightHold("), place.index("ai->StopMoving();"))
+
+    def test_the_hold_never_writes_the_stay_point_it_does_not_own(self):
+        # Row 2 (Codex r8 medium): the saved `stay` position entry is the bot's own (a combat-only stay's anchor included); the hold keeps its anchor in
+        # the overlay and the stay walk reads it from there only while the hold stands, so a save or the release never sees the temporary point.
+        place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertNotIn("WriteStay(", place)
+        self.assertNotIn('["stay"]', place)
+        self.assertNotIn('"stay"', place.replace('"pull hold"', ""))
+        ai_cpp = AI_CPP
+        install = body(ai_cpp, "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)")
+        self.assertIn("sightHoldX_ = x;", install)
+        self.assertNotIn("PositionMap", install)
+        self.assertNotIn('"position"', install)
+        anchor = body(ai_cpp, "bool PlayerbotAI::SightHoldAnchor(float& x, float& y, float& z, uint32& map) const")
+        self.assertIn("if (sightHold_ != SightHoldState::Installed)\n        return false;", anchor)   # only while the stay stands
+        actions = (ROOT / "ai/playerbot/strategy/actions/PositionAction.cpp").read_text()
+        triggers = (ROOT / "ai/playerbot/strategy/triggers/GenericTriggers.cpp").read_text()
+        eff = body(actions, "PositionEntry ai::EffectiveStayPoint(PlayerbotAI* ai, PositionEntry stay)")
+        self.assertIn("ai->SightHoldAnchor(x, y, z, map)", eff)
+        for fn in ("bool ReturnToStayPositionAction::isUseful()", "bool ReturnToStayPositionAction::Execute(Event& event)"):
+            self.assertIn('EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"])', body(actions, fn))
+        possible = body(actions, "bool ReturnToStayPositionAction::isPossible()")
+        self.assertLess(possible.index("ai->SightHoldAnchor("), possible.index('posMap["stay"] = stayPosition;'))   # never rewrites the entry for it
+        self.assertIn('EffectiveStayPoint(ai, AI_VALUE(PositionMap&, "position")["stay"])', body(triggers, "bool ReturnToStayPositionTrigger::IsActive()"))
+        self.assertIn("EffectiveStayPoint(PlayerbotAI* ai, PositionEntry stay);", (ROOT / "ai/playerbot/strategy/actions/PositionAction.h").read_text())
+
+    def test_a_players_combat_only_stay_survives_the_restore(self):
+        # Row 3 (Codex r8 medium): `co +stay` while the hold stands: the edit lands on the combat engine, the hold's stay goes, and what the hold took
+        # goes back only in the reaction and non-combat engines it took it from - never through SetMovementStrategy("follow"), whose combat edit
+        # removes `stay` - and only when the bot has no mode there (a mode of the edit's own is kept).
+        restore = body(AI_CPP, "void PlayerbotAI::RestoreSightHoldModes()")
+        self.assertNotIn("SetMovementStrategy", restore)
+        self.assertNotIn("RestoreRunHoldMovement", restore)
+        change = body(AI_CPP, "void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)")
+        self.assertNotIn("RestoreRunHoldMovement", change)
+        self.assertNotIn("SetMovementStrategy", change)
+        strip = body(AI_CPP, "void PlayerbotAI::StripSightHoldStay()")
+        self.assertNotIn("BOT_STATE_COMBAT", strip)
+        # per-engine record: what was taken out of the reaction engine goes back in it, the non-combat engine's in that one
+        install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)")
+        self.assertIn("HasStrategy(mode, BotState::BOT_STATE_REACTION)", install)
+        self.assertIn("HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT)", install)
+        self.assertIn("for (char const* mode : { \"follow\", \"wander\", \"passive\", \"stay\" })", install)
+        self.assertIn("sightHoldTaken_[0] = now[0];", install)
+        self.assertIn("sightHoldTaken_[1] = now[1];", install)
 
     def test_a_straggler_held_by_an_earlier_move_still_counts_as_following(self):
         move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")

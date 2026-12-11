@@ -4426,13 +4426,13 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     // edit lands on the bot's own engines), and the mode it replaced comes back after it only when the edit leaves the bot with none. A combat-only
     // `-stay` therefore never strands the non-combat and reaction stays the hold wrote.
     bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;
-    std::string yielded;
+    std::vector<std::string> yielded[2];
     if (yieldsHold)
     {
-        yielded = sightHoldReplaced_;
+        yielded[0] = sightHoldTaken_[0];
+        yielded[1] = sightHoldTaken_[1];
         StripSightHoldStay();
-        sightHold_ = SightHoldState::None;
-        sightHoldReplaced_.clear();
+        ForgetSightHold();
     }
 
     if(type == BotState::BOT_STATE_ALL)
@@ -4456,7 +4456,13 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     }
 
     if (yieldsHold)
-        RestoreRunHoldMovement(yielded);
+    {
+        // What the hold took goes back only where the edit left the bot with no mode, and only in the engines it took it from: a player's combat-only
+        // `co +stay` is the combat engine's own and is never written over.
+        sightHoldTaken_[0] = yielded[0];
+        sightHoldTaken_[1] = yielded[1];
+        RestoreSightHoldModes();
+    }
 
     // "+", "-" and the "~" toggle alike: read back what the engines hold now.
     if (names.find("wait for attack") != std::string::npos)
@@ -4483,11 +4489,51 @@ void PlayerbotAI::StripSightHoldStay()
     sightHoldWriting_ = wasWriting;
 }
 
-bool PlayerbotAI::InstallSightHold(std::string const& replaced)
+void PlayerbotAI::ForgetSightHold()
 {
-    // A hold that stands keeps the mode it took (the mode now is its own stay); an owed one hands its debt to the new hold unless a mode has appeared.
-    if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && !replaced.empty()))
-        sightHoldReplaced_ = replaced;
+    sightHold_ = SightHoldState::None;
+    sightHoldTaken_[0].clear();
+    sightHoldTaken_[1].clear();
+}
+
+void PlayerbotAI::RestoreSightHoldModes()
+{
+    // A mode the bot has meanwhile is someone else's order (a player's edit, a newer movement order) and is left alone.
+    if (!HasActiveMovementStrategy())
+    {
+        bool const wasWriting = sightHoldWriting_;
+        sightHoldWriting_ = true;
+        for (std::string const& mode : sightHoldTaken_[0])
+            ChangeStrategy("+" + mode, BotState::BOT_STATE_REACTION);
+        for (std::string const& mode : sightHoldTaken_[1])
+            ChangeStrategy("+" + mode, BotState::BOT_STATE_NON_COMBAT);
+        sightHoldWriting_ = wasWriting;
+    }
+    sightHoldTaken_[0].clear();
+    sightHoldTaken_[1].clear();
+}
+
+bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)
+{
+    // The modes this hold takes the bot out of, per engine (the follow it was walking on). A hold that stands keeps what it took (the stay now is its
+    // own); an owed one hands its debt to the new hold unless the bot has a mode of its own meanwhile.
+    std::vector<std::string> now[2];
+    for (char const* mode : { "follow", "wander", "passive", "stay" })
+    {
+        if (HasStrategy(mode, BotState::BOT_STATE_REACTION))
+            now[0].push_back(mode);
+        if (HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT))
+            now[1].push_back(mode);
+    }
+    if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && (!now[0].empty() || !now[1].empty())))
+    {
+        sightHoldTaken_[0] = now[0];
+        sightHoldTaken_[1] = now[1];
+    }
+    sightHoldX_ = x;
+    sightHoldY_ = y;
+    sightHoldZ_ = z;
+    sightHoldMap_ = map;
     // The add's own stop is off even here: it cancels any motion generator, and this hold must keep a point move it did not place.
     sightHoldWriting_ = true;
     ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
@@ -4495,15 +4541,24 @@ bool PlayerbotAI::InstallSightHold(std::string const& replaced)
     sightHoldWriting_ = false;
     if (!HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT))
     {
-        // The engines would not take the stay: nothing stays installed and the bot gets its mode back.
-        std::string const owed = sightHoldReplaced_;
+        // The engines would not take the stay: nothing stays installed and the bot gets its modes back.
         sightHold_ = SightHoldState::None;
-        sightHoldReplaced_.clear();
         StripSightHoldStay();
-        RestoreRunHoldMovement(owed);
+        RestoreSightHoldModes();
         return false;
     }
     sightHold_ = SightHoldState::Installed;
+    return true;
+}
+
+bool PlayerbotAI::SightHoldAnchor(float& x, float& y, float& z, uint32& map) const
+{
+    if (sightHold_ != SightHoldState::Installed)
+        return false;
+    x = sightHoldX_;
+    y = sightHoldY_;
+    z = sightHoldZ_;
+    map = sightHoldMap_;
     return true;
 }
 
@@ -4511,14 +4566,12 @@ void PlayerbotAI::ReleaseSightHold(bool restoreNow)
 {
     if (sightHold_ == SightHoldState::None)
         return;
-    std::string const replaced = sightHoldReplaced_;
     if (sightHold_ == SightHoldState::Installed)
         StripSightHoldStay();
     if (restoreNow)
     {
         sightHold_ = SightHoldState::None;
-        sightHoldReplaced_.clear();
-        RestoreRunHoldMovement(replaced);
+        RestoreSightHoldModes();
     }
     else
         sightHold_ = SightHoldState::Owed;
@@ -4528,10 +4581,8 @@ bool PlayerbotAI::ResolveOwedSightHold()
 {
     if (sightHold_ != SightHoldState::Owed || bot->IsInCombat())
         return false;
-    std::string const replaced = sightHoldReplaced_;
     sightHold_ = SightHoldState::None;
-    sightHoldReplaced_.clear();
-    RestoreRunHoldMovement(replaced);
+    RestoreSightHoldModes();
     return true;
 }
 
@@ -4539,15 +4590,15 @@ void PlayerbotAI::DropSightHold()
 {
     if (sightHold_ == SightHoldState::Installed)
         StripSightHoldStay();
-    sightHold_ = SightHoldState::None;
-    sightHoldReplaced_.clear();
+    ForgetSightHold();
 }
 
 void PlayerbotAI::SightHoldSnapshot(BotState type, std::vector<std::string>& names) const
 {
     if (type != BotState::BOT_STATE_NON_COMBAT && type != BotState::BOT_STATE_REACTION)
         return;
-    ai::SightHoldPersistable(names, sightHold_ == SightHoldState::Installed, sightHold_ != SightHoldState::None, sightHoldReplaced_);
+    ai::SightHoldPersistable(names, sightHold_ == SightHoldState::Installed, sightHold_ != SightHoldState::None,
+        sightHoldTaken_[type == BotState::BOT_STATE_REACTION ? 0 : 1]);
 }
 
 void PlayerbotAI::PrintStrategies(Player* requester, BotState type)

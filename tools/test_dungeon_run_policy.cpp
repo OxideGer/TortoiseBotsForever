@@ -51304,6 +51304,7 @@ static void TestLosMoveStragglerStaysOnlyWhenFollowing()
 static void TestLosStragglerHoldKeepsTheCombatChase()
 {
     CHECK(LosStragglerHoldStopsMotion(LosHoldMotion::Follow));  // the follow walk the hold replaces is stopped
+    CHECK(LosStragglerHoldStopsMotion(LosHoldMotion::FormationWalk));   // the follow strategy's slot walk is its own point move: removing follow leaves it running
     CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Chase));  // a bot closing on its target keeps its chase
     CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Idle));   // nothing is moving: nothing to stop
     CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Other));  // a spell's own step, a walk-back: not this hold's to stop
