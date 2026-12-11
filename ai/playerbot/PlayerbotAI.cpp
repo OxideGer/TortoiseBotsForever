@@ -4446,6 +4446,16 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
         SyncPullWindow(type);
 }
 
+void PlayerbotAI::ChangeStrategyWithoutStayStop(std::string const& names, BotState type)
+{
+    // Engine::addStrategy calls the strategy's OnStrategyAdded, whose stop cancels any motion generator (a point move, a chase) the hold must leave
+    // alone: the caller stops the follow walk itself. One bot's change runs on the world thread, so the per-bot flag covers the two engine calls.
+    bool const wasActive = stayStopOnAdd_;
+    stayStopOnAdd_ = false;
+    ChangeStrategy(names, type);
+    stayStopOnAdd_ = wasActive;
+}
+
 void PlayerbotAI::PrintStrategies(Player* requester, BotState type)
 {
     if (type == BotState::BOT_STATE_ALL)

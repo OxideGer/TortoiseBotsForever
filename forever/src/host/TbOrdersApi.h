@@ -66,9 +66,10 @@ bool PreflightOrder(Player* bot, OrderSpec const& spec, std::string& code, std::
 // Preflight, then queue (the bot's engine runs it at its next tick). `seq` is the order's number for `h3::LastOrder`.
 bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::string& detail, uint32& seq);
 
-// The line-of-sight pull ended: the run hold its own move placed (the lead bot's, on that step, by that move's number) goes with it at once, in a
-// fight too, instead of waiting for the fight's lift (a mob on a party member) or the out-of-combat cleanup. A newer hold is left alone.
-void ReleaseLosPullHold(ObjectGuid leader);
+// The line-of-sight pull ended: the holds its own move placed (the lead bot's and its stragglers', on that step, by that move's number) go with it at
+// once, in a fight too, instead of waiting for the fight's lift (a mob on a party member) or the out-of-combat cleanup. A newer hold is left alone. The
+// run that placed them names them, so only its own bots are touched and a repeated call after the release costs one lookup.
+void ReleaseLosPullHold(uint32 runId);
 
 // The line-of-sight pull's straggler hold (DoMove), applied there and then, never queued: every bot drains its own order queue, and a bot surfacing for
 // breath holds all its orders back, so a queued hold could still be waiting while the tank walked toward the cover. False, with the reason (the

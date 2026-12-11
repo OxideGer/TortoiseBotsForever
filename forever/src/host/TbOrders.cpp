@@ -684,6 +684,15 @@ std::map<ObjectGuid, LiftedRunHold>& RunHolds()
     return holds;
 }
 
+// The sight-pull holds by the run that placed them: the pull's end releases that run's bots only, never by scanning every run hold (with a run lookup
+// per bot) on each update - a completed pull leaves losMoveSet set, so its release gate stays open for the rest of the step. An entry lives until that
+// release: a hold released earlier (a refused move, a departing member, a newer order) is skipped by the record's own checks.
+std::map<uint32, std::set<ObjectGuid>>& RunSightHolds()
+{
+    static std::map<uint32, std::set<ObjectGuid>> holds;
+    return holds;
+}
+
 // #846: remembers the hold the order just placed as the run's latest one, with the run step it was placed on. A later hold (a
 // step's stay, a walk back, the lead's stand) replaces it: one per bot. replacedMovement: the movement mode a sight pull's straggler hold replaced,
 // given back when the hold goes (never the bot's configured default, which would leave a follower wandering).
@@ -714,6 +723,8 @@ void RememberRunHold(Player* bot, Order const& o, std::string const& replacedMov
         hold.runId = runRec->runId;
         hold.step = runRec->run.step;
     }
+    if (hold.losSerial != 0 && hold.runId != 0)
+        RunSightHolds()[hold.runId].insert(bot->GetGUID());
     RunHolds()[bot->GetGUID()] = hold;
 }
 
@@ -944,9 +955,10 @@ bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
     // the state it runs in (StayStrategy::OnStrategyAdded), which would break a chase on the target it is already fighting. A pull's anchor marker is
     // superseded, as an explicit movement order does, so its release cannot drop this stay: the sight pull's serial owns it (ReleaseLosPullHold).
     ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get().erase("pull hold");
-    ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
-    ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
-    // Only the follow walk is stopped here; a chase keeps its motion generator.
+    // The add's own stop is off even in these engines: it cancels any motion generator, and this hold must keep a point move it did not place.
+    ai->ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
+    ai->ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
+    // Only the follow walk is stopped here; a chase and a point move keep their motion generator.
     if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))
         ai->StopMoving();
     TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
@@ -2344,22 +2356,26 @@ void ReleaseSightHold(Player* bot, PlayerbotAI* ai, bool runActive, std::map<Obj
 // The line-of-sight pull ended: every hold its own move placed goes with it at once, in a fight too — the tank's and the straggler's the move told
 // to hold its ground. LiftRunHoldInFight's gate (a mob on a party member) would otherwise keep a bot rooted at its spot until combat drops, which the
 // sight-lost ending can hit while the only mob is on a pet. Only the pull's own holds, on that step, by that move's number: a newer hold is left alone.
-void ReleaseLosPullHold(ObjectGuid leader)
+// The run that placed them names them (RunSightHolds), so the release touches its own bots alone.
+void ReleaseLosPullHold(uint32 runId)
 {
-    std::vector<ObjectGuid> sightHolds;
-    for (auto const& hold : RunHolds())
-        if (hold.second.losSerial != 0)
-            sightHolds.push_back(hold.first);
+    // Only that run's sight holds: once the pull has stopped keeping them its release runs on every update of the step, and a scan of every run hold
+    // would repeat for nothing. The entry goes with the holds, deferred ones included: the out-of-combat resume owns the movement those still owe.
+    auto const tracked = RunSightHolds().find(runId);
+    if (tracked == RunSightHolds().end())
+        return;
+    std::vector<ObjectGuid> const sightHolds(tracked->second.begin(), tracked->second.end());
+    RunSightHolds().erase(tracked);
     for (ObjectGuid const& guid : sightHolds)
     {
         auto const found = RunHolds().find(guid);
-        if (found == RunHolds().end() || found->second.losSerial == 0)
+        if (found == RunHolds().end() || found->second.losSerial == 0 || found->second.runId != runId)
             continue;
         Player* const bot = ObjectAccessor::FindPlayer(guid);
         if (!bot)
             continue;
         run::RunRec* const runRec = RunOf(bot);
-        if (!runRec || runRec->leader != leader ||
+        if (!runRec ||
             !DungeonRun::LosHoldReleasedWithPull(found->second.runId, runRec->runId, DungeonRun::LosPullKeepsHold(runRec->run),
                 DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)))
             continue;

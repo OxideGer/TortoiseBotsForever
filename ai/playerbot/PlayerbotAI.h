@@ -457,6 +457,11 @@ public:
     // Put a movement mode back after a lifted run hold leaves none: the one the hold replaced (a follower follows its lead again), else the bot's own
     // default. A mode the bot gained meanwhile is someone else's order and is left alone.
     void RestoreRunHoldMovement(std::string const& replaced);
+    // A run's sight-pull straggler hold writes "stay" into the engines without the generic stop-on-add: StayStrategy::OnStrategyAdded stops any
+    // motion the bot has, which would cancel a point move the hold must leave alone. The hold stops the follow walk itself.
+    void ChangeStrategyWithoutStayStop(std::string const& names, BotState type);
+    // Whether adding "stay" to an engine stops the bot's motion; false only while ChangeStrategyWithoutStayStop writes it.
+    bool StayStopOnAddActive() const { return stayStopOnAdd_; }
     // An explicit `.bot` movement order supersedes the movement orders still
     // waiting from chat ("stay", "follow", ...): drops them from the queued
     // chat commands and clears their triggers, so an older `/p stay` cannot
@@ -1348,6 +1353,7 @@ protected:
     ai::PullJoinWindow pullWindow_; // see StartPullWindow
     bool runHealOnly_ = false;      // see RunHealOnly
     bool runHoldActive_ = false;    // see RunHoldActive/LiftRunHold
+    bool stayStopOnAdd_ = true;     // false while a sight pull's straggler hold writes "stay" (ChangeStrategyWithoutStayStop)
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the
     // stance from before the hold, restored by EndPullWindow on this same

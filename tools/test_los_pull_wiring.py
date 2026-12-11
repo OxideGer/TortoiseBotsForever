@@ -178,8 +178,8 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("uint32 losSerial = 0", api)
     def test_the_pull_end_releases_the_tank_hold_in_a_fight(self):
         i = RUN.index("run.losMoveSet && !DungeonRun::LosPullKeepsHold(run)")
-        self.assertIn("h3::ReleaseLosPullHold(rec.leader)", RUN[i:i + 120])   # every ending, not only the ones with an event
-        rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
+        self.assertIn("h3::ReleaseLosPullHold(rec.runId)", RUN[i:i + 120])   # every ending, not only the ones with an event
+        rel = body(ORDERS, "void ReleaseLosPullHold(uint32 runId)")
         self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
         self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run),", rel)   # only once the pull is over
         self.assertIn("ReleaseSightHold(bot, ai, !runRec->stopped && runRec->run.state != DungeonRun::State::Done, found);", rel)
@@ -193,7 +193,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("if (!found->second.lifted)\n                RunHolds().erase(found);", rel)
         # The in-fight release marks the record lifted, so the out-of-combat resume restores the movement instead of a later tick erasing it.
         self.assertLess(hold.index("found->second.lifted = true;"), hold.index("ai->LiftRunHold("))
-        self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
+        self.assertIn("void ReleaseLosPullHold(uint32 runId);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
         live = body(ORDERS, "bool LosPullMoveLive(Player* bot, Order const& o)")
@@ -224,13 +224,13 @@ class LosPullWiringTest(unittest.TestCase):
     def test_a_finished_run_ends_the_pull_and_releases_the_hold(self):
         finish = body(RUN, "uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, bool deferRelease = false)")
         self.assertIn("DungeonRun::EndLosPull(rec.run);", finish)
-        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", finish)
+        self.assertIn("h3::ReleaseLosPullHold(rec.runId);", finish)
 
     def test_a_paused_run_ends_the_pull_and_lets_the_hold_go(self):
         i = RUN.index("---- paused: only the pauses that end by themselves")
         part = RUN[i:i + 1200]
         self.assertIn("DungeonRun::EndLosPull(run);", part)
-        self.assertIn("h3::ReleaseLosPullHold(rec.leader);", part)
+        self.assertIn("h3::ReleaseLosPullHold(rec.runId);", part)
 
     def test_a_straggler_follower_is_not_dragged_to_the_cover(self):
         move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")
@@ -263,8 +263,9 @@ class LosPullWiringTest(unittest.TestCase):
         light = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertNotIn('SetMovementStrategy("stay")', light)          # the setter writes stay into the combat engine too
         self.assertNotIn("BotState::BOT_STATE_COMBAT", light)           # ... never here
-        self.assertIn('ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);', light)
-        self.assertIn('ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);', light)
+        self.assertIn('ai->ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);', light)
+        self.assertIn('ai->ChangeStrategyWithoutStayStop("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);', light)
+        self.assertNotIn('ChangeStrategy("+stay', light)                # the add's own stop would cancel a point move too
         self.assertIn("if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))\n        ai->StopMoving();", light)   # the follow walk, not a chase
         motion = body(ORDERS, "DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)")
         self.assertIn("case FOLLOW_MOTION_TYPE: return DungeonRun::LosHoldMotion::Follow;", motion)
@@ -312,11 +313,42 @@ class LosPullWiringTest(unittest.TestCase):
 
     def test_an_ending_sight_pull_releases_every_hold_it_placed(self):
         # The pull end releases the straggler's hold too, not the lead's alone: an unlifted member hold is otherwise parked until a later order.
-        rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
+        rel = body(ORDERS, "void ReleaseLosPullHold(uint32 runId)")
         self.assertIn("for (ObjectGuid const& guid : sightHolds)", rel)
-        self.assertIn("runRec->leader != leader", rel)
+        self.assertIn("found->second.runId != runId", rel)
         self.assertIn("DungeonRun::LosHoldReleasedWithPull(found->second.runId, runRec->runId,", rel)
         self.assertIn("ReleaseSightHold(bot, ai, !runRec->stopped && runRec->run.state != DungeonRun::State::Done, found);", rel)
+
+    def test_a_straggler_hold_never_cancels_a_move_it_does_not_own(self):
+        # The engines' stay copy stops any motion generator when its own state runs (StayStrategy::OnStrategyAdded), so a straggler already on a
+        # point move would lose it before the explicit follow-only stop is asked. The hold writes stay without that hook and stops only the follow.
+        place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"),
+                        place.index("ai->ChangeStrategyWithoutStayStop("))
+        self.assertNotIn('ai->ChangeStrategy("+stay', place)
+        ai_cpp = (ROOT / "ai/playerbot/PlayerbotAI.cpp").read_text()
+        change = body(ai_cpp, "void PlayerbotAI::ChangeStrategyWithoutStayStop(std::string const& names, BotState type)")
+        self.assertIn("bool const wasActive = stayStopOnAdd_;", change)
+        self.assertLess(change.index("stayStopOnAdd_ = false;"), change.index("ChangeStrategy(names, type);"))
+        self.assertLess(change.index("ChangeStrategy(names, type);"), change.index("stayStopOnAdd_ = wasActive;"))
+        stay = (ROOT / "ai/playerbot/strategy/generic/StayStrategy.cpp").read_text()
+        hook = body(stay, "void StayStrategy::OnStrategyAdded(BotState state)")
+        self.assertLess(hook.index("ai->StayStopOnAddActive()"), hook.index("ai->StopMoving();"))   # the only stop is the caller's follow one
+
+    def test_the_pull_end_touches_only_the_holds_its_run_placed(self):
+        # A completed pull leaves losMoveSet set, so its release gate stays open for every update of the step: the release must not walk every run
+        # hold and look up the owning run of every online sight-held bot again. The run that placed them names its own bots, and the entry goes with
+        # the release (deferred holds included: their movement is the out-of-combat resume's).
+        rel = body(ORDERS, "void ReleaseLosPullHold(uint32 runId)")
+        self.assertIn("auto const tracked = RunSightHolds().find(runId);", rel)
+        self.assertLess(rel.index("if (tracked == RunSightHolds().end())"), rel.index("ObjectAccessor::FindPlayer(guid)"))
+        self.assertIn("RunSightHolds().erase(tracked);", rel)
+        self.assertNotIn("for (auto const& hold : RunHolds())", rel)
+        remember = body(ORDERS, "void RememberRunHold(Player* bot, Order const& o, std::string const& replacedMovement = std::string())")
+        self.assertIn("if (hold.losSerial != 0 && hold.runId != 0)", remember)
+        self.assertIn("RunSightHolds()[hold.runId].insert(bot->GetGUID());", remember)
+        self.assertLess(remember.index("RunSightHolds()[hold.runId].insert"), remember.index("RunHolds()[bot->GetGUID()] = hold;"))
+        self.assertEqual(RUN.count("h3::ReleaseLosPullHold(rec.runId);"), 3)   # the gate, the pause and the finish
 
     def test_a_departing_member_takes_the_sight_hold_with_it(self):
         # RunOf reads the roster the binding is being removed from: a member that leaves keeps its stay unless the hold is released while the roster
@@ -338,7 +370,7 @@ class LosPullWiringTest(unittest.TestCase):
         # The hold's release restores the movement it replaced (the follow the straggler was walking on), never the bot's configured default: an
         # unhired bot's wander default would leave the party split although the tank never moved. A refused move's rollback takes the same path.
         place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
-        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"), place.index('ai->ChangeStrategy("+stay'))
+        self.assertLess(place.index("std::string const replaced = MovementModeOf(ai);"), place.index("ai->ChangeStrategyWithoutStayStop("))
         self.assertIn("NoteRunHold(bot, ai, o, replaced);", place)
         mode = body(ORDERS, "std::string MovementModeOf(PlayerbotAI* ai)")
         self.assertIn("ai::kMovementModeStrategies", mode)

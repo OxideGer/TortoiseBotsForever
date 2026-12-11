@@ -1448,7 +1448,7 @@ uint32 Finish(RunRec& rec, uint32 nowMs, bool stopped, std::string const& why, b
     // fight defers the party release, and an ended run never ticks again to release it).
     if (rec.run.losPhase != DungeonRun::LosPullPhase::Watch)
         DungeonRun::EndLosPull(rec.run);
-    h3::ReleaseLosPullHold(rec.leader);
+    h3::ReleaseLosPullHold(rec.runId);
     ClearRunMarks(rec);
     // #879: the drop runs while the record still has its party: ReleaseParty gives every binding back (`rec.bound` empties), and a late end pass
     // would then only see the leader.
@@ -2135,7 +2135,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
         // (a unit on a pet alone would keep the ordinary fight lift away until combat drops).
         if (run.losPhase != DungeonRun::LosPullPhase::Watch)
             DungeonRun::EndLosPull(run);
-        h3::ReleaseLosPullHold(rec.leader);
+        h3::ReleaseLosPullHold(rec.runId);
         // A pause freezes the run's ticks while the bots keep living: a member may die and revive unseen, so the water rescue's clock
         // would belong to an older run-back. Whatever paused the run, a resume starts every watch over.
         rec.reviveStuck.clear();
@@ -2428,7 +2428,7 @@ void TickRun(RunRec& rec, uint32 nowMs)
     // The sight pull's hold goes with the pull, in a fight too, whatever ended it (its own ending, a guard, an ineligible fight): the tank's
     // stay is lifted now, never left until the fight ends. A record on another step is the ordinary hold rules' own.
     if (run.losMoveSet && !DungeonRun::LosPullKeepsHold(run))
-        h3::ReleaseLosPullHold(rec.leader);
+        h3::ReleaseLosPullHold(rec.runId);
     // An approach skip the run refused (its guard, the spent count): into the event ring, so a live run shows why a
     // skip did not go even when the step defers instead of pausing.
     for (std::string const& refused : DungeonRun::TakeSkipRefusals(run))
