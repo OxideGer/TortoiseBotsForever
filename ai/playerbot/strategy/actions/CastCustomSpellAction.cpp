@@ -34,7 +34,6 @@ namespace
         if (requester && !requester->GetTarget().IsEmpty())
             unit = ai->GetUnit(requester->GetTarget());
     }
-
     // A generic craft must not eat reagents a guild order is waiting for.
     bool SpellEatsGuildOrderStock(Player* bot, SpellInfo const* info)
     {
@@ -48,6 +47,38 @@ namespace
 
         return false;
     }
+
+    // The first reagent the bot's bags cannot pay for, or 0 when the cast is affordable (or needs nothing). Totems
+    // are presence checks, not counts, so they never name a reagent here; their failure reads as a plain refusal.
+    uint32 FirstMissingReagent(Player* bot, SpellInfo const* info)
+    {
+        if (!bot || !info)
+            return 0;
+        for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+        {
+            if (info->ReagentCount[i] <= 0 || info->Reagent[i] <= 0)
+                continue;
+            if (!bot->HasItemCount(uint32(info->Reagent[i]), uint32(info->ReagentCount[i])))
+                return uint32(info->Reagent[i]);
+        }
+        return 0;
+    }
+
+    // One whisper naming what the failed cast needs: the requester asked for this spell, so it is an answer, not upkeep.
+    void TellMissingReagent(PlayerbotAI* ai, Player* requester, uint32 spellId, uint32 reagentId)
+    {
+        if (!ai || !requester || !reagentId)
+            return;
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(reagentId);
+        if (!proto)
+            return;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+        std::string const spellName = info ? ChatHelper::formatSpell(info) : std::to_string(spellId);
+        std::ostringstream out;
+        out << "I cannot cast " << spellName << ": missing " << ChatHelper::formatItem(proto);
+        ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, false);
+    }
+
 }
 
 // The `cast` the two `.bot service` paths and the whisper word run. It takes
@@ -94,7 +125,15 @@ bool CastCustomSpellAction::Execute(Event& event)
     if (bot->GetStandState() != UNIT_STAND_STATE_STAND)
         bot->SetStandState(UNIT_STAND_STATE_STAND);
 
-    return ai->CastSpell(spellId, target);
+    if (ai->CastSpell(spellId, target))
+        return true;
+    // The whisper asked for this spell by name: a silent refusal reads as a dead bot. Only a missing reagent names
+    // itself; every other refusal (cooldown, range, mana, a cast already running) stays silent as before.
+    if (!ai->HasCheat(BotCheatMask::item))
+        if (SpellInfo const* failed = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE))
+            TellMissingReagent(ai, event.GetOwner() ? event.GetOwner() : ai->GetMaster(), spellId,
+                FirstMissingReagent(bot, failed));
+    return false;
 }
 
 // The town role-play cast: one random spell the bot knows, chosen from the ones the game lets it cast on the unit

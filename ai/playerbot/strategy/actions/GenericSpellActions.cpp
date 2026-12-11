@@ -913,6 +913,35 @@ bool CastBuffSpellAction::Execute(Event& event)
 {
     Unit* const target = GetTarget();
 
+    // A buff the bot can never pay for would retry forever without a word: tell the master once. The tell repeats only
+    // for a different reagent (TellPlayerNoFacing deduplicates the same line), and combat casts name nothing.
+    if (!ai->HasCheat(BotCheatMask::item))
+    {
+        SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
+        if (buffInfo)
+        {
+            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+            {
+                if (buffInfo->ReagentCount[i] <= 0 || buffInfo->Reagent[i] <= 0)
+                    continue;
+                if (bot->HasItemCount(uint32(buffInfo->Reagent[i]), uint32(buffInfo->ReagentCount[i])))
+                    continue;
+                if (Player* master = ai->GetMaster())
+                {
+                    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(uint32(buffInfo->Reagent[i]));
+                    if (proto)
+                    {
+                        std::ostringstream out;
+                        out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
+                            << ChatHelper::formatItem(proto);
+                        ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, false);
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
     if (!CastSpellAction::Execute(event))
         return false;
 
