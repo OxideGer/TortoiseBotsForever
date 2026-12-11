@@ -116,13 +116,14 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
         self.assertIn("DungeonRun::CombatLetGo(rec->run)", let_go)
         self.assertIn("rec->leader == bot || rec->bound.count(bot)", let_go)
         # A hold a fight lifted is remembered with its run and step, so it can go back out of the fight.
-        remember = block(orders, "void RememberRunHold(Player* bot, Order const& o)", "// The lead's stand between pulls")
+        remember = block(orders, "void RememberRunHold(Player* bot, Order const& o, std::string const& replacedMovement = std::string())",
+                         "// The lead's stand between pulls")
         self.assertIn("hold.step = runRec->run.step;", remember)
         self.assertIn("hold.runId = runRec->runId;", remember)
         self.assertIn("RunHolds()[bot->GetGUID()] = hold;", remember)
         note = block(orders, "void NoteRunHold(", "std::string Run(Player* bot")
         self.assertIn("ai->SetRunHoldActive(o.fromRun);", note)
-        self.assertIn("RememberRunHold(bot, o);", note)
+        self.assertIn("RememberRunHold(bot, o, replacedMovement);", note)
         self.assertIn("LiftRunHoldInFight(bot, ai);", note)
 
     def test_the_lift_back_is_the_runs_own_order_on_the_same_step(self):
@@ -147,14 +148,17 @@ class TheFightLiftsTheRunHold(unittest.TestCase):
 
     def test_the_lift_drops_stay_in_every_engine_and_keeps_a_pull_hold(self):
         ai = (ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text()
-        lift = block(ai, "void PlayerbotAI::LiftRunHold(bool restoreDefault)", "std::string PlayerbotAI::HandleRemoteCommand")
+        lift = block(ai, "void PlayerbotAI::LiftRunHold(bool restoreDefault, std::string const& restoreMovement)",
+                     "std::string PlayerbotAI::HandleRemoteCommand")
         self.assertIn("runHoldActive_ = false;", lift)
         for engine in ("BOT_STATE_REACTION", "BOT_STATE_NON_COMBAT", "BOT_STATE_COMBAT"):
             self.assertIn(engine, lift)
         self.assertIn('ChangeStrategy("-stay"', lift)
         self.assertIn('positions.find("pull hold")', lift)
-        self.assertIn("restoreDefault && !HasActiveMovementStrategy()", lift)
-        self.assertIn('"+" + GetDefaultMovementStrategy()', lift)
+        self.assertIn("if (restoreDefault)\n        RestoreRunHoldMovement(restoreMovement);", lift)
+        restored = block(ai, "void PlayerbotAI::RestoreRunHoldMovement(std::string const& replaced)", "void PlayerbotAI::LiftRunHold(")
+        self.assertIn("if (HasActiveMovementStrategy())", restored)
+        self.assertIn("SetMovementStrategy(replaced.empty() ? GetDefaultMovementStrategy() : replaced);", restored)
 
     def test_a_movement_mode_change_ends_the_claim(self):
         # A chat `stay` the player gives the bot never goes through an order, so the claim must end where the movement
