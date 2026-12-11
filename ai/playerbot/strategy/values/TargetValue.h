@@ -97,12 +97,13 @@ namespace ai
         // radii included) that holds a damage-breakable CC, or with
         // `includeMarks` is a held CC mark (being or about to be CC'd), or
         // is this bot's own ready CC mark while other enemies are left (the
-        // CC bot never splashes the mob it will sheep next). The bot's
-        // assigned mark ("rti cc target") is checked on its own too: before
-        // its pack is pulled it is in no attackers list, and the burst over
-        // it would start that fight early. `skip` (may be null) is not
-        // counted (CcGuardCountsUnit): Blade Flurry passes the rogue's own
-        // victim, which its proc never hits.
+        // CC bot never splashes the mob it will sheep next). The group's
+        // crowd-control marks (its CC raid icons) are checked on their own
+        // too: a mark that is not fighting yet is in no attackers list, and a
+        // crowd-control order clears this bot's own `rti cc`, so only the
+        // icons still name it. `skip` (may be null) is not counted
+        // (CcGuardCountsUnit): Blade Flurry passes the rogue's own victim,
+        // which its proc never hits.
         bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr);
         // A CC mark fighting the group within `radius` of `center` whose CC
         // bot (the group bot with it as "rti cc target") can CC it now
