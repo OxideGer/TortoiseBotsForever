@@ -66439,7 +66439,7 @@ static void TestLootCorpseByGuid()
     std::string const spawnTarget = "loot " + EntryArg(s.entry, s.x, s.y, s.z) + " Tanky 11885";
 
     // Nothing read: the row's entry@point search, as before.
-    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(!LootCorpseByGuid(r, f, s));
     CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
 
     // The unit read dead 40 yd from its spawn: the corpse by guid, the note naming where it fell.
@@ -66448,25 +66448,25 @@ static void TestLootCorpseByGuid()
     f.lootCorpseX = s.x + 40.0f;
     f.lootCorpseY = s.y;
     f.lootCorpseZ = s.z;
-    CHECK(LootCorpseByGuid(f, s));
+    CHECK(LootCorpseByGuid(r, f, s));
     CHECK(LootOrderText(r, s, "Tanky", f) == "loot " + GuidArg(f.lootCorpseGuid) + " Tanky 11885");
     CHECK(r.note == "loot by Tanky: the corpse of 9956 at " + Num(f.lootCorpseX) + " " + Num(f.lootCorpseY) + " " + Num(f.lootCorpseZ));
 
     // Exactly kLootCorpsePartyYd from the party: still used (the body is in the party's part of the instance).
     f.lootCorpseX = s.x + kLootCorpsePartyYd;
-    CHECK(LootCorpseByGuid(f, s));
+    CHECK(LootCorpseByGuid(r, f, s));
     // One yard past it: the walk is not made, the row's spawn search stands.
     f.lootCorpseX = s.x + kLootCorpsePartyYd + 1.0f;
-    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(!LootCorpseByGuid(r, f, s));
     CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
 
     // Alive (guid 0), or an unread fact: the spawn search.
     f.lootCorpseX = s.x + 40.0f;
     f.lootCorpseGuid = 0;
-    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(!LootCorpseByGuid(r, f, s));
     f.lootCorpseGuid = 0xF13000390700C09Eull;
     f.lootCorpseRead = false;
-    CHECK(!LootCorpseByGuid(f, s));
+    CHECK(!LootCorpseByGuid(r, f, s));
 
     // A corpse the run already remembers for the entry (a boss down) stays the target: the row's own read never replaces it.
     f.lootCorpseRead = true;
@@ -66476,7 +66476,104 @@ static void TestLootCorpseByGuid()
     // Another kind of row of the same entry never takes the corpse read's guid.
     PlanStep openStep = Step(PlanStepKind::Open, s.x, s.y, s.z);
     openStep.entry = 9956;
-    CHECK(!LootCorpseByGuid(f, openStep));
+    CHECK(!LootCorpseByGuid(r, f, openStep));
+}
+
+// The row's own unit's corpse is one corpse of the entry, not the plan's target on its own: when the order answers that the
+// body is gone (it despawned) or empty (someone looted it), the guid is dropped for the step and the row's entry@point
+// search - the plan's own target, the corpse that is at the point - is tried before the row pauses. A refusal on the loot
+// rules (another member's turn, not tapped by the group) says nothing about another corpse and keeps the guid: another bot
+// may still take it. The rejected guid is never ordered again, even while the facts still read the body.
+static void TestLootCorpseByGuidUnusableFallsBackToPoint()
+{
+    std::uint64_t const guid = 0xF13000390700C09Eull;
+    PlanStep loot = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
+    loot.entry = 9956;
+    loot.item = 11885;
+    ai::NormalizePlanStep(loot);
+    DungeonPlan plan;
+    plan.steps = {loot, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+    std::string const spawnTarget = "loot " + EntryArg(loot.entry, loot.x, loot.y, loot.z) + " Tanky 11885";
+    std::string const guidTarget = "loot " + GuidArg(guid) + " Tanky 11885";
+    char const* rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another "
+        "member's turn, already looted, or not tapped by the group)";
+
+    // The body died 40 yd from its spawn (a unit that walked into another group's fight): the facts read it dead there.
+    auto facts = [&]()
+    {
+        Facts f = Party(loot.x);
+        f.leadY = loot.y;
+        f.leadZ = loot.z;
+        f.members = {Mem("Tanky", 0), Mem("Healy", 5)};
+        f.lootCorpseRead = true;
+        f.lootCorpseGuid = guid;
+        f.lootCorpseX = loot.x + 40.0f;
+        f.lootCorpseY = loot.y;
+        f.lootCorpseZ = loot.z;
+        return f;
+    };
+
+    // Empty (already looted): the plan's point is searched, the corpse by guid never comes back.
+    Run e = Start(&plan);
+    Facts f = facts();
+    std::string order = Tick(e, f);
+    CHECK(order == guidTarget);
+    f.taskReply = 2;
+    f.taskText = "failed: Nothing is left to loot on this corpse.";
+    Tick(e, f);
+    CHECK(e.state == State::Running && e.step == 0);
+    CHECK(e.lootCorpseRejectedGuid == guid && e.lootOrderCorpseGuid == 0);
+    CHECK(!LootCorpseByGuid(e, f, loot));
+    f.taskReply = 0;
+    f.taskText.clear();
+    CHECK(Tick(e, f) == spawnTarget);
+    // The fallback is the plan's search, which holds no corpse there: that pauses as it always did (never the empty corpse again).
+    OrderRefused(e, spawnTarget, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+    CHECK(e.state == State::Paused && e.note.find("No spawned game object") != std::string::npos);
+
+    // Gone (the guid no longer resolves at the order): same fallback, and the stale fact guid is not ordered again.
+    Run g = Start(&plan);
+    Facts gf = facts();
+    order = Tick(g, gf);
+    CHECK(order == guidTarget);
+    OrderRefused(g, order, "invalid-target: No corpse or game object with that GUID is on the bot's map.");
+    CHECK(g.state == State::Running && g.step == 0);
+    CHECK(g.lootCorpseRejectedGuid == guid);
+    CHECK(Tick(g, gf) == spawnTarget);
+
+    // Gone between the walk and the act: the act's own "cannot be looted" answer is the same proof.
+    Run d = Start(&plan);
+    Facts df = facts();
+    CHECK(Tick(d, df) == guidTarget);
+    df.taskReply = 2;
+    df.taskText = "failed: The object cannot be looted by this bot (on its skip list, not a chest, or a lock it has no way to open).";
+    Tick(d, df);
+    CHECK(d.state == State::Running && d.lootCorpseRejectedGuid == guid);
+    df.taskReply = 0;
+    df.taskText.clear();
+    CHECK(Tick(d, df) == spawnTarget);
+
+    // Another member's turn on a corpse that still holds loot: the guid stands, the next bot is asked for the same corpse.
+    Run w = Start(&plan);
+    Facts wf = facts();
+    wf.corpseChecked = true;
+    wf.corpseHasItem = true;
+    order = Tick(w, wf);
+    CHECK(order == guidTarget);
+    OrderRefused(w, order, rights);
+    CHECK(w.state == State::Running && w.lootCorpseRejectedGuid == 0);
+    CHECK(Tick(w, wf) == "loot " + GuidArg(guid) + " Healy 11885");
+
+    // A corpse the run remembers for the entry (a boss down) is no row's own read: its answer never rejects the guid the
+    // row's read would use.
+    Run m = Start(&plan);
+    m.corpses[loot.entry] = CorpseMark{0xF130000F88009C5Dull, loot.x, loot.y + 6.0f, loot.z};
+    std::string const bossTarget = "loot " + GuidArg(0xF130000F88009C5Dull) + " Tanky 11885";
+    Facts mf = Party(loot.x);
+    mf.leadY = loot.y;
+    mf.leadZ = loot.z;
+    CHECK(Tick(m, mf) == bossTarget);
+    CHECK(m.lootOrderCorpseGuid == 0);
 }
 
 // `.tb run prekill <leader> <plan> before <N>`: the unit rows of every pull (a stand pull included) and boss row
@@ -68132,6 +68229,7 @@ int main()
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
     TestLootCorpseByGuid();
+    TestLootCorpseByGuidUnusableFallsBackToPoint();
     TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";
     return 0;
