@@ -1003,6 +1003,11 @@ struct PathObs
     bool incomplete = false;        // PATHFIND_INCOMPLETE
     bool shortcut = false;          // PATHFIND_SHORTCUT
     bool notUsingPath = false;      // PATHFIND_NOT_USING_PATH
+    bool farFromPoly = false;       // PATHFIND_FARFROMPOLY_START/END: an end snapped far onto the mesh, not a route
+    // The core's own name for the incomplete answer says the search itself stopped short of the destination's polygon ("the
+    // polygon route (N polygons) stops on polygon ..."), not that the core truncated a corridor it had (its point budget, a
+    // partial smoother, a far-from-mesh fallback). Only the former is the search's answer that no route connects the ends.
+    bool routeExhausted = false;
     float endX = 0.0f, endY = 0.0f, endZ = 0.0f;
     std::vector<DungeonRun::PathPoint> points;
     float lengthYd = 0.0f;
@@ -1023,19 +1028,24 @@ inline void NoteLeadWay(Facts& f, PathObs const& p, float leadX, float leadY, fl
     f.leadPathGood = DungeonRun::LeadPathGood(p.noPath, p.incomplete, endFromLead);
 }
 
-// A member's own way back from one query (the glue's ReadMemberWayBack): `known` is true only for a conclusive navmesh
-// answer — the query was made, its calculation ran, and it is no fallback (a straight line or a shortcut is not the
-// mesh's route). A query that could not be made, a failed calculation and a fallback are no evidence either way:
-// navigation being unavailable is never read as a fall. A conclusive answer either reaches (x,y,z) — pathToLead, with
-// its length — or is the search's own no-path. An INCOMPLETE answer that ends short is NO evidence: the core keeps a
-// valid corridor it truncated at its point or polygon budget (long or winding ground, a switchback) with its real end
-// short of the target, so such an answer may hide a walk the member can use and must never authorize a teleport
-// (fail closed: only no-path alone is a ruled-out route).
-inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& known, bool& pathToLead, float& pathLenYd)
+// A member's own way back from one query (the glue's ReadMemberWayBack). `known` is true only for a conclusive navmesh
+// answer: the query was made, its calculation ran, it is no fallback, and it either reaches (x,y,z) (pathToLead, with its
+// length) or is the search's own exhausted corridor. `noWalk` is the positive proof of no route and nothing else: the
+// core's corridor stopped on another polygon, short of the destination's, with both ends on the mesh.
+//
+// No failure is evidence: a query that could not be made, a failed calculation, a fallback (a straight line or a
+// shortcut) and a far-from-mesh end are all unknown. So is every PATHFIND_NOPATH: the pinned core reaches it from a
+// failed Detour findPath (a bare NOPATH overwriting the shortcut it built), a hole in the mesh and a closed door, never
+// from an exhausted search, so it can never authorize a teleport. So is an INCOMPLETE the core produced by truncating a
+// corridor it had (its point budget, a partial smoother): that corridor may hide a walk (a long or winding switchback)
+// and must read as unknown. Only a real corridor the search itself ended short is a ruled-out route.
+inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& known, bool& pathToLead, float& pathLenYd,
+    bool& noWalk)
 {
     known = false;
     pathToLead = false;
     pathLenYd = 0.0f;
+    noWalk = false;
     if (!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath))
         return;
     if (p.lengthYd > 0.0f &&
@@ -1046,7 +1056,8 @@ inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& kno
         pathLenYd = p.lengthYd;
         return;
     }
-    known = p.noPath && !p.incomplete;
+    noWalk = p.routeExhausted && !p.noPath && !p.farFromPoly && p.lengthYd > 0.0f;
+    known = noWalk;
 }
 
 // The next approach hop along a path (Commander.cpp ApproachHopOn).

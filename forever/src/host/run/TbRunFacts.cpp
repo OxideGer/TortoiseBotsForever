@@ -90,14 +90,15 @@ struct CcKnownRead
     uint32 cc = 0;
 };
 
-// A member's own walk back to the lead bot (MemberFact::pathToLead/pathLenYd), read for a member more than
+// A member's own walk back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadNoWalk), read for a member more than
 // DungeonRun::kFellThroughDzYd below the lead bot: does a complete navmesh path reach it, and how long is it. Kept for
 // DungeonRun::kFellWayReadMs, and only for the end points it was read at (kFellWayMoveYd, the copy too): a read taken
-// before either end moved somewhere a route reaches the member never decides a teleport (FellThroughNoWalk).
+// before either end moved somewhere a route reaches the member never decides a teleport (FellProven).
 struct MemberWayRead
 {
     uint32 atMs = 0;
     bool known = false;    // conclusive: no query, a failed calculation, a fallback and a truncated corridor are no evidence
+    bool noWalk = false;   // the conclusive answer is the search's own exhausted corridor: a ruled-out route, nothing less
     bool pathToLead = false;
     float pathLenYd = 0.0f;
     float botX = 0.0f, botY = 0.0f, botZ = 0.0f;
@@ -576,7 +577,7 @@ uint32 KnownRunCc(Player* bot, Ctx& c)
 
 // ---- paths: one PathGenerator query on the lead (or another member), the result as plain data ----
 // PathGenerator.h:78/86 CalculatePath, :102 GetPathType, :100 GetPathLength; the type bits NOPATH 8, INCOMPLETE 4, SHORTCUT 2, NOT_USING_PATH 0x10
-// are the Turtle ones (TbCompat_Unit.h section 6).
+// are the Turtle ones (TbCompat_Unit.h section 6). FARFROMPOLY_START/END are the ForeverCore ones (0x40/0x80).
 fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 {
     fx::PathObs out;
@@ -591,6 +592,11 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
     out.incomplete = (type & PATHFIND_INCOMPLETE) != 0;
     out.shortcut = (type & PATHFIND_SHORTCUT) != 0;
     out.notUsingPath = (type & PATHFIND_NOT_USING_PATH) != 0;
+    out.farFromPoly = (type & (PATHFIND_FARFROMPOLY_START | PATHFIND_FARFROMPOLY_END)) != 0;
+    // The core names why an incomplete route stopped; only its exhausted search ("the polygon route (N polygons) stops on
+    // polygon ...") is the search's own answer that no route connects the two ends. A point budget, a partial smoother or
+    // a far-from-mesh fallback are truncations that may hide a walk.
+    out.routeExhausted = out.incomplete && PathIncompleteReasonCompat(path).rfind("the polygon route (", 0) == 0;
     G3D::Vector3 const end = PathActualEndCompat(path);
     out.endX = end.x;
     out.endY = end.y;
@@ -605,14 +611,14 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
     return out;
 }
 
-// ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd) ----
+// ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadNoWalk) ----
 // One PathGenerator query a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end
 // moved kFellWayMoveYd or the member changed copy: the answer is always for where the member stands now. Read only for
 // a member more than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete
 // navmesh path to the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight
 // line stays unread there (the fall rule reads the path alone). Only a conclusive answer counts (NoteMemberWay): a
-// query that could not be made, a failed calculation and a fallback leave pathLeadRead false, never a fall — and so
-// does a corridor the core truncated at its point or polygon budget (INCOMPLETE, ending short), which may hide a walk.
+// query that could not be made, a failed calculation and a fallback leave the read unknown, never a fall — as does a
+// corridor the core truncated at its point or polygon budget, and every bare no-path (the core's own failure result).
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
     MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
@@ -630,6 +636,7 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     {
         read.atMs = c.nowMs ? c.nowMs : 1;
         read.known = false;
+        read.noWalk = false;
         read.pathToLead = false;
         read.pathLenYd = 0.0f;
         read.botX = botX;
@@ -640,11 +647,12 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
         read.leadZ = leadZ;
         read.instanceId = bot->GetInstanceId();
         fx::PathObs const p = QueryPath(c, bot, leadX, leadY, leadZ);
-        fx::NoteMemberWay(p, leadX, leadY, leadZ, read.known, read.pathToLead, read.pathLenYd);
+        fx::NoteMemberWay(p, leadX, leadY, leadZ, read.known, read.pathToLead, read.pathLenYd, read.noWalk);
     }
     m.pathToLead = read.pathToLead;
     m.pathLenYd = read.pathLenYd;
     m.pathLeadRead = read.known;
+    m.pathLeadNoWalk = read.noWalk;
     m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
 }
 
