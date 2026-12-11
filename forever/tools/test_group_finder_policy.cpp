@@ -229,6 +229,31 @@ int main()
                 CHECK(phase != Phase::Ended || t.next == Phase::Ended);   // terminal
             }
 
+        // The board entry goes in the very transition that leaves Listed, for every event, and nowhere else (a leader between
+        // worlds still has an entry the board shows: ending the listing then must take it down too).
+        for (Event event : events)
+        {
+            gf::Transition const t = gf::Step(Phase::Listed, event);
+            CHECK(gf::TakesBoardDown(Phase::Listed, t) == (t.next != Phase::Listed));
+            CHECK(!gf::TakesBoardDown(Phase::TakenOver, gf::Step(Phase::TakenOver, event)));
+            CHECK(!gf::TakesBoardDown(Phase::Ended, gf::Step(Phase::Ended, event)));
+        }
+        CHECK(gf::TakesBoardDown(Phase::Listed, gf::Step(Phase::Listed, Event::FillSwitchedOff)));
+        CHECK(gf::TakesBoardDown(Phase::Listed, gf::Step(Phase::Listed, Event::ServerShutdown)));
+        CHECK(gf::TakesBoardDown(Phase::Listed, gf::Step(Phase::Listed, Event::PlayerApplied)));
+        CHECK(!gf::TakesBoardDown(Phase::Listed, gf::Step(Phase::Listed, Event::LeaderInTransit)));
+        // Switching the fill off ends a taken-over party without a release: the player's party is not the switch's to break up,
+        // and a bot he took back meanwhile (a kept party) is forgotten by its pending release, never handed back.
+        CHECK(gf::Step(Phase::TakenOver, Event::FillSwitchedOff).act == Act::EndKeep);
+        {
+            gf::ReleaseFacts keptRejoin;
+            keptRejoin.rejoined = true;   // in the party a switched-off listing left whole
+            CHECK(gf::ReleaseStepFor(keptRejoin) == gf::ReleaseStep::Forget);
+            gf::ReleaseFacts keptRejoinInTransit = keptRejoin;
+            keptRejoinInTransit.inWorld = false;   // still between worlds: wait, then forget
+            CHECK(gf::ReleaseStepFor(keptRejoinInTransit) == gf::ReleaseStep::Wait);
+        }
+
         // The taken-over classifier: a player between worlds is never a player who left.
         gf::TakenFacts taken;
         CHECK(gf::ClassifyTakenOver(taken) == Event::PartyIntact);

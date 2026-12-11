@@ -32,7 +32,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,6 +84,7 @@ struct State
     std::map<std::uint64_t, Listing> listings;   // live bot-led listings, keyed by the leader bot's GUID
     std::map<std::uint64_t, Listing> takenOver;  // parties a player took over, keyed by the group's GUID (no board entry)
     std::map<std::uint64_t, PendingRelease> pending;  // releases held back, keyed by the bot's GUID
+    std::set<std::uint64_t> keptParties;  // groups a listing let go of with the party intact (fill switched off), by GUID
 };
 
 State& S()
@@ -166,10 +169,12 @@ Presence PresenceOfGuid(ObjectGuid guid)
     return PresenceOf(player != nullptr, player && player->IsInWorld());
 }
 
-// A party a player leads that the module still tracks, by its group's GUID.
+// A party a player leads that the module still tracks, or one a listing let go of with the party left whole (the fill was
+// switched off): a bot found in it is the player's again, never the listing's to hand back.
 bool TracksParty(ObjectGuid const& group)
 {
-    return S().takenOver.find(group.GetCounter()) != S().takenOver.end();
+    return S().takenOver.find(group.GetCounter()) != S().takenOver.end() ||
+        S().keptParties.find(group.GetCounter()) != S().keptParties.end();
 }
 
 Owner OwnerOf(Listing const& listing)
@@ -291,6 +296,15 @@ void RetryPendingReleases()
         else
             ++itr;
     }
+    // A kept party is only remembered while a release still waits that could meet it.
+    for (auto itr = s.keptParties.begin(); itr != s.keptParties.end();)
+    {
+        bool const used = std::any_of(s.pending.begin(), s.pending.end(), [itr](auto const& entry)
+        {
+            return entry.second.owner.group.GetCounter() == *itr;
+        });
+        itr = used ? std::next(itr) : s.keptParties.erase(itr);
+    }
 }
 
 // Followers first: removing the leader first would make the core promote one of them and the release would work on the
@@ -305,13 +319,15 @@ void ReleaseBots(Listing& listing)
     listing.members.clear();
 }
 
-void EndListing(Listing& listing, char const* why, bool releaseBots)
+void EndListing(Listing& listing, char const* why, bool releaseBots, bool boardDown)
 {
-    // A taken-over listing's board entry went when the player joined; only a bot-led one still has one to remove.
+    // A taken-over listing's board entry went when the player joined; only a bot-led one still has one to remove. The core
+    // keys the board by the leader's GUID and finds a connected player between worlds, so the lookup must too: a leader
+    // awaiting a worldport acknowledgement still has an entry the board shows.
     ObjectGuid const owner = listing.player.IsEmpty() ? listing.leader : listing.player;
-    Player* ownerPlayer = ObjectAccessor::FindPlayer(owner);
+    Player* ownerPlayer = ObjectAccessor::FindConnectedPlayer(owner);
     std::string const name = ownerPlayer ? ownerPlayer->GetName() : owner.ToString();
-    if (ownerPlayer && listing.player.IsEmpty())
+    if (ownerPlayer && boardDown)
         GroupFinderListings::RemoveBotListing(ownerPlayer);
     if (releaseBots)
         ReleaseBots(listing);
@@ -373,7 +389,10 @@ char const* EndReason(Event event)
 // Ends a listing as the table says: the bots go back to the pool only when the act is EndRelease.
 void EndByTable(Listing& listing, Phase phase, Event event)
 {
-    EndListing(listing, EndReason(event), Step(phase, event).act == Act::EndRelease);
+    Transition const step = Step(phase, event);
+    if (step.act == Act::EndKeep)
+        S().keptParties.insert(listing.group.GetCounter());   // its pending releases must still know the party is whole
+    EndListing(listing, EndReason(event), step.act == Act::EndRelease, TakesBoardDown(phase, step));
 }
 
 // A player leads the bot-led party now: the bots follow him, the board entry goes (its key goes with it, so that bot may lead
@@ -382,7 +401,7 @@ void BeginTakeover(std::map<std::uint64_t, Listing>::iterator itr, ObjectGuid pl
 {
     State& s = S();
     HandOver(itr->second, player);
-    if (Player* leader = ObjectAccessor::FindPlayer(itr->second.leader))
+    if (Player* leader = ObjectAccessor::FindConnectedPlayer(itr->second.leader))
         GroupFinderListings::RemoveBotListing(leader);
     itr->second.live = false;
     itr->second.player = player;
@@ -709,6 +728,7 @@ public:
         S().listings.clear();
         S().takenOver.clear();
         S().pending.clear();
+        S().keptParties.clear();
     }
 };
 

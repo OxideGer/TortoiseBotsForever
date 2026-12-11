@@ -229,11 +229,16 @@ class Wiring(unittest.TestCase):
     def test_a_taken_over_party_ends_without_touching_the_board(self):
         # Its board entry went when the player joined: ending it later must not remove a new listing posted under the
         # same bot, and the log names the player who held the party.
-        start = self.hooks.index("void EndListing(Listing& listing, char const* why, bool releaseBots)")
+        start = self.hooks.index("void EndListing(Listing& listing, char const* why, bool releaseBots, bool boardDown)")
         body = self.hooks[start:self.hooks.index("std::uint32_t CountForTeam", start)]
         self.assertIn("ObjectGuid const owner = listing.player.IsEmpty() ? listing.leader : listing.player;", body)
-        self.assertIn("if (ownerPlayer && listing.player.IsEmpty())", body)
+        # The transition says whether the board entry goes (TakesBoardDown), and the lookup finds a leader between worlds.
+        self.assertIn("if (ownerPlayer && boardDown)", body)
+        self.assertIn("ObjectAccessor::FindConnectedPlayer(owner)", body)
+        self.assertNotIn("ObjectAccessor::FindPlayer(", body)
         self.assertIn("GroupFinderListings::RemoveBotListing(ownerPlayer);", body)
+        by_table = self.hooks[self.hooks.index("void EndByTable("):self.hooks.index("// A player leads the bot-led party now")]
+        self.assertIn("TakesBoardDown(phase, step)", by_table)
 
     def test_taken_over_bots_are_released_from_the_player(self):
         # After a takeover every listed bot is mastered to the player, so the release must accept him as the owner:
@@ -250,7 +255,7 @@ class Wiring(unittest.TestCase):
         # Ending, taking over, releasing departed bots, refusing a re-listing and a join each read Step()'s act: no pass
         # decides on its own, so a worldport or a battleground transfer cannot reach a release path the table denies.
         for fragment in ("ClassifyListed(facts)", "Step(Phase::Listed, event)", "ClassifyTakenOver(facts)",
-                         "Step(Phase::TakenOver, event)", "Step(phase, event).act == Act::EndRelease",
+                         "Step(Phase::TakenOver, event)", "step.act == Act::EndRelease",
                          "Step(Phase::Listed, Event::PlayerApplied).act != Act::Takeover"):
             self.assertIn(fragment, self.hooks, fragment)
         self.assertEqual(self.hooks.count("EndListing("), 2)   # its definition and EndByTable, the one caller
@@ -290,6 +295,18 @@ class Wiring(unittest.TestCase):
         body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
         self.assertIn("facts.rejoined = listingGroup && TracksParty(pending.owner.group);", body)
         self.assertIn("bool TracksParty(ObjectGuid const& group)", self.hooks)
+
+    def test_switching_the_fill_off_keeps_a_rejoined_bot(self):
+        # EndKeep clears the taken-over record, so the party's GUID is remembered while a pending release could meet it: a
+        # bot removed during a battleground and taken back before the retry is the player's, not the listing's.
+        by_table = self.hooks[self.hooks.index("void EndByTable("):self.hooks.index("// A player leads the bot-led party now")]
+        self.assertIn("if (step.act == Act::EndKeep)", by_table)
+        self.assertIn("S().keptParties.insert(listing.group.GetCounter());", by_table)
+        tracks = self.hooks[self.hooks.index("bool TracksParty("):self.hooks.index("Owner OwnerOf(")]
+        self.assertIn("S().keptParties.find(group.GetCounter())", tracks)
+        retry = self.hooks[self.hooks.index("void RetryPendingReleases()"):self.hooks.index("// Followers first")]
+        self.assertIn("s.keptParties.erase(itr)", retry)
+        self.assertIn("S().keptParties.clear();", self.hooks[self.hooks.index("void OnShutdown() override"):])
 
     def test_the_join_hook_checks_the_listings_group(self):
         self.assertIn("group->GetGUID() == listing.group && group->IsLeader(leaderGuid)", self.hooks)

@@ -401,6 +401,13 @@ inline Transition Step(Phase phase, Event event)
     return { Phase::Ended, Act::Keep };
 }
 
+// The board entry lives exactly as long as the Listed phase: any transition out of it (ended or taken over) takes it down, in
+// that same transition, whatever the leader's presence (a leader between worlds still has an entry the board shows).
+inline bool TakesBoardDown(Phase from, Transition const& t)
+{
+    return from == Phase::Listed && t.next != Phase::Listed;
+}
+
 // What a pass over a Listed party reads. `members*` and the group facts count only while the leader leads the listing's group.
 struct ListedFacts
 {
