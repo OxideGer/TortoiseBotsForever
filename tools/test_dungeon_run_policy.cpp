@@ -51387,6 +51387,21 @@ static void TestSightHoldLifecycleTable()
         CHECK(SightHoldExitRestoresMovement(exit, true));
     }
     CHECK(std::string(SightHoldExitName(SightHoldExit::PullEnd)) != std::string(SightHoldExitName(SightHoldExit::CombatEnd)));
+    CHECK(!SightHoldExitKeepsHold(SightHoldExit::RunEnded));                // the tick's check never keeps a hold nothing names
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::RunEnded, false));   // out of a fight the movement comes back at once
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::RunEnded, true));   // in one it is owed to the fight's end, as a pull end's is
+    // Every exit that names itself in the table: its name is its own (no two exits log the same line), and each one that ends the hold either restores
+    // the movement at once or owes it (only a newer movement order owns the bot's movement itself).
+    for (int a = 0; a < int(SightHoldExit::Count); ++a)
+        for (int b = a + 1; b < int(SightHoldExit::Count); ++b)
+            CHECK(std::string(SightHoldExitName(SightHoldExit(a))) != std::string(SightHoldExitName(SightHoldExit(b))));
+    for (int i = 0; i < int(SightHoldExit::Count); ++i)
+    {
+        SightHoldExit const exit = SightHoldExit(i);
+        if (SightHoldExitKeepsHold(exit) || exit == SightHoldExit::NewerMovementOrder)
+            continue;
+        CHECK(SightHoldExitRestoresMovement(exit, false));                 // out of a fight no exit leaves the bot parked
+    }
 }
 
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.

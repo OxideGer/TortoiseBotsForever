@@ -36176,6 +36176,7 @@ enum class SightHoldExit : std::uint8_t
     MemberLeaves,       // the member left the run's party
     Death,              // the bot died
     CombatEnd,          // the deferred pull end: the fight is over, so the movement comes back now
+    RunEnded,           // the run ended, stopped, restarted or paused, or nothing names the hold any more: the tick's check releases it (a missed path never parks the bot)
     Count
 };
 
@@ -36195,6 +36196,7 @@ inline bool SightHoldExitRestoresMovement(SightHoldExit exit, bool inCombat)
         case SightHoldExit::UnrelatedOrder: return false;
         case SightHoldExit::NewerMovementOrder: return false;
         case SightHoldExit::PullEnd: return !inCombat;
+        case SightHoldExit::RunEnded: return !inCombat;     // in a fight it is owed to the fight's end, as a pull end's is
         default: return true;
     }
 }
@@ -36211,6 +36213,7 @@ inline char const* SightHoldExitName(SightHoldExit exit)
         case SightHoldExit::MemberLeaves: return "it left the run's party";
         case SightHoldExit::Death: return "it died";
         case SightHoldExit::CombatEnd: return "the fight ended";
+        case SightHoldExit::RunEnded: return "the run no longer owns it";
         case SightHoldExit::Count: break;
     }
     return "unknown exit";

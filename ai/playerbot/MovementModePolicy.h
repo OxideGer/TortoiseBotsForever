@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ai
 {
@@ -45,6 +46,28 @@ namespace ai
             from = comma + 1;
         }
         return false;
+    }
+
+    // #1248: what a stored strategy snapshot may keep of an engine's strategy list while a run's temporary sight-pull hold is on the bot (the hold is
+    // an overlay on the live engines, never part of the bot's saved AI settings). `stayInstalled`: the hold's stay is in the engines now, so it is left
+    // out; `holdOn`: the hold or its owed movement is on the bot, so the mode it replaced is written in its place when the list has none. The pure
+    // rule for the non-combat and reaction lists (the only engines the hold writes).
+    inline void SightHoldPersistable(std::vector<std::string>& names, bool stayInstalled, bool holdOn, std::string const& replaced)
+    {
+        if (!holdOn)
+            return;
+        if (stayInstalled)
+        {
+            for (std::size_t i = names.size(); i-- > 0;)
+                if (names[i] == "stay")
+                    names.erase(names.begin() + std::ptrdiff_t(i));
+        }
+        if (replaced.empty())
+            return;
+        for (std::string const& name : names)
+            if (IsMovementModeStrategy(name))
+                return;
+        names.push_back(replaced);
     }
 
     // Which engines a stored strategy snapshot may clear and replay. Before

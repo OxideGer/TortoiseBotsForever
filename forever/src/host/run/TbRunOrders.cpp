@@ -845,7 +845,9 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
             // the cover along a way the search never checked. One following the lead already holds its own ground instead; one that is not
             // following is left alone (it may be on the run's own stay walk, which this move does not own).
             PlayerbotAI* const followerAi = AiOf(bot);
-            bool const following = followerAi && (followerAi->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
+            // A straggler this pull's earlier move already holds (its overlay stands, the follow it took is owed) still counts as following: it holds
+            // its ground again (the hold is refreshed to this move) instead of being left to the tick's check, which would release a hold of an older move.
+            bool const following = followerAi && (followerAi->SightHoldInstalled() || followerAi->HasStrategy("follow", BotState::BOT_STATE_NON_COMBAT) ||
                 followerAi->HasStrategy("follow", BotState::BOT_STATE_REACTION));
             DungeonRun::LosMoveFollower const drag = DungeonRun::LosMoveFollowerOrder(ctx.losSerial,
                 ai::PlanDistance(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), lead->GetPositionX(),
