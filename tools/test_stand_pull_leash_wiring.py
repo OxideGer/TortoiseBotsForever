@@ -619,17 +619,60 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("recordedSource == StandLeashSource::Hazard", POLICY)
         self.assertIn("it->second.source", body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)"))
 
-    def test_hostile_core_chase_is_judged_like_every_other_walk(self):
-        # Codex r9 medium: ChaseTo's hazard spline and its MoveChase ask the same judge; a chase under way ends when it is refused.
+    def test_core_chase_has_one_structural_gate(self):
+        # Codex r10 high: a core chase (MoveChase) plans and re-plans its own route; no start-time check reads it. ONE gate sits in front of
+        # every branch of ChaseTo that starts or keeps a chase generator, and the per-tick supervision ends a chase that runs anyway.
         chase = body(self.MOVE, "bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)", "\n}\n")
-        self.assertIn("auto const leashChaseVetoed = [&]() -> bool", chase)
-        self.assertIn("ai::StandLeashRouteVetoed(ai, bot, leashSource, walked)", chase)
-        self.assertIn("ai::StandLeashRouteUnstated(ai, bot, leashSource)", chase)
-        vetoed = [i for i in range(len(chase)) if chase.startswith("leashChaseVetoed()", i)]
-        self.assertEqual(len(vetoed), 2)
-        self.assertLess(vetoed[0], chase.index("init.MovebyPath(pointsArray);"))     # the hazard-avoiding spline
-        self.assertLess(vetoed[1], chase.index("mm.MoveChase((Unit*)obj);"))         # the core chase
-        self.assertLess(vetoed[1], chase.index("if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)\n    {\n        if (!bot->IsStopped()"))  # a running chase too
+        gate = chase.index("if (ai::StandLeashCoreChaseHeld(ai, bot))\n        return StandLeashGuardedChase(obj, distance);")
+        self.assertEqual(chase.count("StandLeashCoreChaseHeld("), 1)
+        # every branch that starts, keeps or re-targets a chase, spline or jump is behind the gate (the far branch before it is a MoveTo,
+        # guarded by MoveTo2's own judge)
+        for branch in ("HoldChaseOutOfMagma(", "init.MovebyPath(pointsArray);", "mm.MoveChase((Unit*)obj);", "mm.MoveChase((Unit*)obj, distance, angle);",
+                       'DoSpecificAction("jump::chase"',
+                       "if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)\n    {\n        if (!bot->IsStopped()"):
+            self.assertIn(branch, chase, branch)
+            self.assertGreater(chase.index(branch), gate, branch)
+        far = chase.index("return MoveTo(targetPosition.GetMapId(), farX, farY, farZ);")
+        self.assertLess(far, gate)
+        # no other site in the guarded actions starts a core chase: the only MoveChase calls are ChaseTo's two and the magma ring chase's two
+        # (which ChaseTo reaches only behind the gate)
+        import re
+        for name in ("MovementActions.cpp", "ReachTargetActions.cpp", "ReachTargetActions.h", "AttackAction.cpp", "FollowActions.cpp"):
+            text = (ROOT / "ai/playerbot/strategy/actions" / name).read_text()
+            calls = len(re.findall(r"\bmm\.MoveChase\(|GetMotionMaster\(\)->MoveChase\(", text))
+            self.assertEqual(calls, {"MovementActions.cpp": 4}.get(name, 0), name)
+        magma = body(self.MOVE, "bool MovementAction::HoldMeleeChaseOutOfMagma(")
+        self.assertIn("mm.MoveChase(chased, offset, chaseAngle)", magma)
+        self.assertEqual(self.MOVE.count("HoldChaseOutOfMagma(obj, distance, angle)"), 1)   # ChaseTo is its only caller
+
+    def test_guarded_chase_walks_the_checked_route_not_a_core_chase(self):
+        fn = body(self.MOVE, "bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance)", "\n}\n")
+        self.assertNotIn("MoveChase", fn)
+        self.assertIn("LeashSourceScope const leashScope(*this, StandLeashSource::HostileReach);", fn)   # the hostile reach's judge
+        self.assertIn("false, false, false, false, nullptr, true);", fn)                                  # supportWalkRouteGuard
+        self.assertLess(fn.index("CHASE_MOTION_TYPE"), fn.index("return MoveTo("))                        # a running chase ends first
+        self.assertIn("mm.MoveIdle();", fn)
+        gate = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot)", "\n}\n")
+        self.assertIn("StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach)", gate)
+
+    def test_supervision_ends_any_core_chase_each_tick(self):
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        chase = sup.index("GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && StandLeashCoreChaseHeld(ai, bot)")
+        self.assertLess(chase, sup.index("auto const it = routes.find("))      # before the record lookup: a chase has no record
+        end = sup[chase:sup.index("auto& routes = StandLeashRoutes();")]
+        for call in ("chaseMm.Clear();", "chaseMm.Clear(MOTION_SLOT_DEFAULT);", "chaseMm.MoveIdle();", "bot->StopMoving();"):
+            self.assertIn(call, end)
+
+    def test_a_refused_walk_leaves_the_active_cast_alone(self):
+        # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
+        fn = body(self.MOVE, "bool MovementAction::MoveTo2(", "\n}\n")
+        before = fn.index("if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))")
+        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath))")
+        after = fn.index("if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))")
+        refused = fn.index("return false; // nowhere to go", dispatch)
+        self.assertLess(before, dispatch)
+        self.assertGreater(after, refused)                  # the guarded interrupt comes only after the dispatch refusal returned
+        self.assertEqual(fn.count("ai->InterruptSpell(false, site,"), 2)   # one site per path: never both
 
 
 if __name__ == "__main__":

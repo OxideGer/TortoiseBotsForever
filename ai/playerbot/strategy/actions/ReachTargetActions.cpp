@@ -481,6 +481,12 @@ bool ai::StandLeashHoldsMember(PlayerbotAI* ai, Player* bot)
     return StandLeashFacts(ai, bot, StandLeashSource::PointMove, leash, f);
 }
 
+bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot)
+{
+    // The core chase cannot state its route: with an idle unit in the member's read it is no walk (StandLeashRouteHeld).
+    return StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach);
+}
+
 bool ai::StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource source)
 {
     return source != StandLeashSource::Hazard && StandLeashHoldsMember(ai, bot);
@@ -608,6 +614,17 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
 {
     if (!ai || !bot)
         return;
+    // The core chase re-plans its own route after it starts, so no start-time check covers it: while the leash holds the member with an
+    // idle unit in the read, a running chase generator (whoever started it) ends here, on every engine tick; only this chase ends.
+    MotionMaster& chaseMm = *bot->GetMotionMaster();
+    if (chaseMm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && StandLeashCoreChaseHeld(ai, bot))
+    {
+        chaseMm.Clear();
+        chaseMm.Clear(MOTION_SLOT_DEFAULT);
+        chaseMm.MoveIdle();
+        bot->StopMoving();
+        sLog.outString("TortoiseBots: a core chase of %s ends: an idle pack is in its read during the stand pull", bot->GetName().c_str());
+    }
     auto& routes = StandLeashRoutes();
     auto const it = routes.find(TortoiseBots::guid::Key(bot->GetGUID()));
     if (it == routes.end())

@@ -83,6 +83,10 @@ namespace ai
     // any other spline that replaces it with the same guard and stops one that fails it.
     void StandLeashRouteRemember(Player* bot, StandLeashSource source);
     void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot);
+    // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard
+    // reads). True while a leash holds the member with an idle unit in its read: no core chase starts or goes on (ChaseTo walks the
+    // guarded route to the chase goal instead; StandLeashRouteSupervise ends any chase that runs anyway, on every engine tick).
+    bool StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot);
     // A pet already on a unit the leash holds it from is recalled (GenericActions.cpp; the host's engine tick).
     void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
 
@@ -137,6 +141,8 @@ namespace ai
                                     bool requireHealer);
 
         bool ChaseTo(WorldObject *obj, float distance = 0.0f, float angle = 0.0f);
+        // dmn-r10 (Codex r10): ChaseTo's one branch while StandLeashCoreChaseHeld: no core chase, the guarded walk to the chase goal.
+        bool StandLeashGuardedChase(WorldObject* obj, float distance);
         bool MoveNear(uint32 mapId, float x, float y, float z, float distance = sPlayerbotAIConfig.contactDistance);
         bool FlyDirect(const WorldPosition &startPosition,  const WorldPosition &endPosition , WorldPosition& movePosition, TravelPath movePath);
 
