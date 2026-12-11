@@ -206,12 +206,12 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,rogue,subtlety,3,244,3,Camouflage,aotc 60: 96.1%
 70959 trait tree,rogue,subtlety,4,1123,3,Serrated Blades,aotc 60: 92.3%
 70959 trait tree,rogue,subtlety,5,265,2,Dirty Deeds,aotc 60: 96.2%
-70959 trait tree,rogue,subtlety,6,303,1,Ghostly Strike,aotc 60: 91.5%
+70959 trait tree,rogue,subtlety,6,303,1,Ghostly Strike,replaces TB 153 (Improved Ghostly Strike); aotc 60: 91.5%
 70959 trait tree,rogue,subtlety,7,381,1,Premeditation,aotc 60: 97.2%
 70959 trait tree,rogue,subtlety,8,245,3,Initiative,aotc 60: 96.1%
 70959 trait tree,rogue,subtlety,9,681,1,Hemorrhage,aotc 60: 91.4%
 70959 trait tree,rogue,subtlety,10,284,1,Preparation,aotc 60: 99.7%
-70959 trait tree,rogue,subtlety,11,201,2,Efficient Strikes,aotc 60: 92.4%
+70959 trait tree,rogue,subtlety,11,201,2,Efficient Strikes,replaces TB 162 (Bloody Mess: Hemorrhage energy cost); aotc 60: 92.4%
 70959 trait tree,rogue,subtlety,12,247,2,Elusiveness,aotc 60: 74.9%
 70959 trait tree,rogue,subtlety,13,105757,2,Dirty Tricks,aotc 60: 76.2%
 70959 trait tree,rogue,subtlety,14,276,3,Coup de Grace,aotc 60: 95.4%
@@ -219,7 +219,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,rogue,subtlety,16,110867,1,Quick Getaway,aotc 60: 70.8%
 70959 trait tree,rogue,subtlety,17,222,2,Improved Sprint,aotc 60: 61.2%
 70959 trait tree,rogue,subtlety,18,273,3,Ruthlessness,aotc 60: 60.4%
-70959 trait tree,rogue,subtlety,19,203,3,Improved Gouge,aotc 60: 69.0%
+70959 trait tree,rogue,subtlety,19,203,3,Improved Gouge,replaces TB 148 (Improved Gouge: longer Gouge); aotc 60: 69.0%
 70959 trait tree,rogue,subtlety,20,105718,1,Blood Splatter,aotc 60: 66.3%
 70959 trait tree,rogue,subtlety,21,269,2,Lethality,aotc 60: 70.5%
 70959 trait tree,rogue,subtlety,22,382,2,Vigor,aotc 60: 67.9%
