@@ -27,7 +27,9 @@ DungeonPlanTable& ai::GetDungeonPlans()
 
 bool ai::DungeonRunSwimOn(std::uint32_t mapId)
 {
-    return SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId, GetDungeonPlans());
+    // The map threads call this every AI tick: only the published accepted marks, never the plan table (a reload on the
+    // world thread swaps it without any lock).
+    return PublishedSwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);
 }
 
 namespace

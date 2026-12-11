@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -400,39 +401,42 @@ namespace ai
 
     // TBF #1032: the maps whose plan has carried a swim-flagged row since the process started. A `.tb plan reload` that drops the
     // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
-    // cleared before a restart. Written by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a committed
-    // reload), read by the map threads.
-    // An append-only list (a handful of maps carry swim rows, the writer is the world thread): a map id of any size, a read with no lock.
-    constexpr std::uint32_t kSwimPlanMapSlots = 64;
-    struct SwimPlanMapList
+    // cleared before a restart. Published whole by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a
+    // committed reload) on the world thread; the map threads (the breath watch, the movement checks) read the snapshot through an
+    // atomic handle and never the plan table itself, so a reload cannot race them.
+    struct SwimPlanMaps
     {
-        std::atomic<std::uint32_t> count{0};
-        std::atomic<std::uint32_t> ids[kSwimPlanMapSlots];
+        std::vector<std::uint32_t> ids;   // sorted, unique
     };
-    inline SwimPlanMapList& SwimPlanMaps()
+    inline std::shared_ptr<const SwimPlanMaps>& SwimPlanMapsHandle()
     {
-        static SwimPlanMapList list;
-        return list;
+        static std::shared_ptr<const SwimPlanMaps> handle = std::make_shared<const SwimPlanMaps>();
+        return handle;
+    }
+    inline std::shared_ptr<const SwimPlanMaps> PublishedSwimPlanMaps()
+    {
+        return std::atomic_load_explicit(&SwimPlanMapsHandle(), std::memory_order_acquire);
     }
     inline bool SwimPlanMapNoted(std::uint32_t map)
     {
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_acquire);
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (list.ids[i].load(std::memory_order_relaxed) == map)
-                return true;
-        return false;
+        std::shared_ptr<const SwimPlanMaps> const maps = PublishedSwimPlanMaps();
+        return std::binary_search(maps->ids.begin(), maps->ids.end(), map);
     }
     inline void NoteSwimPlanMap(std::uint32_t map)
     {
         if (SwimPlanMapNoted(map))
             return;
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_relaxed);
-        if (n >= kSwimPlanMapSlots)
-            return;   // 64 maps with swim rows: the current table's own answer still serves them
-        list.ids[n].store(map, std::memory_order_relaxed);
-        list.count.store(n + 1, std::memory_order_release);
+        std::shared_ptr<const SwimPlanMaps> const current = PublishedSwimPlanMaps();
+        std::shared_ptr<SwimPlanMaps> next = std::make_shared<SwimPlanMaps>(*current);
+        next->ids.insert(std::lower_bound(next->ids.begin(), next->ids.end(), map), map);
+        std::atomic_store_explicit(&SwimPlanMapsHandle(), std::shared_ptr<const SwimPlanMaps>(std::move(next)),
+            std::memory_order_release);
+    }
+    // The map threads' swim mode (ai::DungeonRunSwimOn): the knob, or a map an accepted plan table marked. It never reads a
+    // plan table, so a reload on the world thread cannot race a breath or movement check.
+    inline bool PublishedSwimModeOn(bool knob, std::uint32_t map)
+    {
+        return knob || SwimPlanMapNoted(map);
     }
 
     struct DungeonPlan
@@ -1185,8 +1189,9 @@ namespace ai
             return Sealed() && swimMaps_.count(map) != 0;
         }
 
-        // Called only for a table the world accepted (the startup load, a reload that committed): marks its swim maps for good
-        // (SwimPlanMapNoted). A candidate table a reload then refuses never marks a map.
+        // Called only for a table the world accepted (the startup load, a reload that committed), on the world thread: publishes
+        // its swim maps for good (NoteSwimPlanMap: a new immutable snapshot carrying the earlier marks). A candidate table a
+        // reload then refuses never marks a map.
         void PublishSwimMaps() const
         {
             if (!Sealed())
@@ -1247,11 +1252,12 @@ namespace ai
         std::atomic<bool> sealed_{false};
     };
 
-    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (the current
-    // table's, or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
+    // The swim mode of a map (TBF #1032): AiPlayerbot.DungeonRunSwim, or a map whose plan flags a row as deep water (this table's,
+    // or one an earlier accepted table had: SwimPlanMapNoted). Blackfathom Deeps' live run of 12-07 ran with the key at its
     // default 0: its flagged move at step 17 met the dry liquid rule ("crosses or ends in liquid") and the breath watch of the mode
     // was off, so a rogue drowned on each resume. A flagged row therefore turns the whole mode on for its map (move, legs, route
     // lowering, breath watch, revive rescue); a map with no flagged row follows the key alone, so the key off stays a no-op there.
+    // The table form is for the loader and the tests; the map threads call PublishedSwimModeOn (no table read).
     inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
     {
         return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);

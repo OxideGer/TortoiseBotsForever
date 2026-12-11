@@ -3416,6 +3416,40 @@ static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
     CHECK(!d.legOn && d.walkLegs == 0);
 }
 
+// TBF #1248 r4: the map threads (the breath watch, the movement checks) read the accepted swim maps through an atomic
+// snapshot, never through the plan table: a plan reload on the world thread cannot race them. A publication is complete
+// and immutable, and it carries the earlier accepted marks forward.
+static void TestSwimMapsArePublishedAsAnAtomicSnapshot()
+{
+    ai::DungeonPlanTable wet;
+    CHECK(wet.AddPlan("wet_alpha", 7001));
+    PlanStep hot = Step(PlanStepKind::Move, 1, 2, 3);
+    hot.flags = ai::kPlanFlagSwimOk;
+    CHECK(wet.AddStep("wet_alpha", hot) == ai::PlanStepRefusal::None);
+    wet.Seal();
+    std::shared_ptr<const ai::SwimPlanMaps> const before = ai::PublishedSwimPlanMaps();
+    CHECK(std::find(before->ids.begin(), before->ids.end(), 7001u) == before->ids.end());
+    wet.PublishSwimMaps();
+    std::shared_ptr<const ai::SwimPlanMaps> const after = ai::PublishedSwimPlanMaps();
+    CHECK(after != before);   // a reader keeps the set it loaded; the world thread published a new one
+    CHECK(after->ids.size() == before->ids.size() + 1);
+    CHECK(std::find(after->ids.begin(), after->ids.end(), 7001u) != after->ids.end());
+    CHECK(std::find(before->ids.begin(), before->ids.end(), 7001u) == before->ids.end());
+    CHECK(ai::PublishedSwimModeOn(false, 7001) && ai::PublishedSwimModeOn(true, 0));
+    // A sealed table the world never accepted turns nothing on in the map-thread form.
+    ai::DungeonPlanTable unaccepted;
+    CHECK(unaccepted.AddPlan("wet_beta", 7002));
+    PlanStep hot2 = Step(PlanStepKind::Move, 4, 5, 6);
+    hot2.flags = ai::kPlanFlagSwimOk;
+    CHECK(unaccepted.AddStep("wet_beta", hot2) == ai::PlanStepRefusal::None);
+    unaccepted.Seal();
+    CHECK(unaccepted.MapHasSwimRows(7002) && !ai::PublishedSwimModeOn(false, 7002));
+    unaccepted.PublishSwimMaps();
+    CHECK(ai::PublishedSwimModeOn(false, 7002));
+    CHECK(ai::SwimPlanMapNoted(7001));   // the new snapshot carries the earlier marks forward
+    CHECK(!ai::PublishedSwimModeOn(false, 7003));
+}
+
 // H2: a refused far swim (no leg can be cut, or the executor refuses the leg) falls back to the old path, never the pause:
 // the stand search, then the pause only when it finds none; the step swims once, so a resume hops, then goes to the stand
 // search at once instead of swimming again.
@@ -25589,6 +25623,64 @@ static void TestThePartyJoinCountsReachedRowsOnly()
         CHECK(r.state == State::Running);
         CHECK(r.note.find("the party (Bbb's spot, 2 out of combat)") != std::string::npos);
     }
+}
+
+// TBF #1248 r4: a hostile just past the vertical aggro cutoff above the party's spot is no hold at the member's own z,
+// but the join lands on the floor plus kSkipFloorAboveYd, where the same creature is inside the cutoff: the join is held.
+static void TestThePartyJoinIsJudgedAtItsLandingHeight()
+{
+    Facts f = Party(600.0f);
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.rescueRead = true;
+    f.rescueReadX = 4.0f;
+    f.rescueReadY = 595.0f;
+    f.rescueReadZ = 10.5f;   // the read the glue makes for the landing (the floor plus kSkipFloorAboveYd)
+    StandPackReach mob;
+    mob.x = 4.0f;
+    mob.y = 595.0f;
+    mob.z = 10.0f + ai::kAggroFloorDz + 0.25f;   // outside the cutoff at z = 10, inside it at the landing
+    mob.reachYd = 10.0f;                          // only the vertical cutoff decides
+    f.rescueReach = {mob};
+    Run r = Start(nullptr);
+    MemberGroup g;
+    g.x = 4.0f;
+    g.y = 595.0f;
+    g.z = 10.0f;
+    g.count = 2;
+    g.nearest = "Aaa";
+    CHECK(!LiveHostileNearPoint(f.rescueReach, g.x, g.y, g.z));
+    CHECK(LiveHostileNearPoint(f.rescueReach, g.x, g.y, g.z + kSkipFloorAboveYd));
+    CHECK(ReadPartyJoin(r, f, g, kTickMs) == PartyJoinRead::Held);
+}
+
+// TBF #1248 r4: the same rule for an ordinary rescue's own point: a creature outside the vertical aggro cutoff at the
+// row's z is inside it at the landing, so the teleport is held, never sent onto ground the check never judged.
+static void TestAnOrdinaryRescueIsJudgedAtItsLandingHeight()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f, 0.0f, 10.0f)};
+    Run r = Start(&plan);
+    r.restDue = false;
+    r.strandDue = true;
+    r.strandIdx = 0;
+    Facts f = Party(0.0f);
+    f.seen = false;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.rescueRead = true;
+    f.rescueReadX = 0.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 10.5f;
+    StandPackReach mob;
+    mob.x = 0.0f;
+    mob.y = 0.0f;
+    mob.z = 10.0f + ai::kAggroFloorDz + 0.25f;
+    mob.reachYd = 10.0f;
+    f.rescueReach = {mob};
+    std::string order;
+    CHECK(StrandedTeleportTick(r, f, kTickMs, order));
+    CHECK(order.empty());   // held: no teleport onto the landing
+    CHECK(!r.strandOn && !r.strandParty);
 }
 
 // A fetch with no member out of combat to bring the bot to attempts no teleport, so it spends no try: the member
@@ -67125,6 +67217,7 @@ int main()
     TestFarSwimFlaggedBossSwimsPastTheHopCap();
     TestFarSwimBossTakesStraightSwimLegs();
     TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff();
+    TestSwimMapsArePublishedAsAnAtomicSnapshot();
     TestFarSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
     TestFarSwimLegComesBeforeTheShoreWalkLeg();
@@ -67695,6 +67788,8 @@ int main()
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();
     TestThePartyJoinCountsReachedRowsOnly();
+    TestThePartyJoinIsJudgedAtItsLandingHeight();
+    TestAnOrdinaryRescueIsJudgedAtItsLandingHeight();
     TestAFetchedMemberIsNotTeleportedIntoAFight();
     TestTheRescueReadFiltersTriggerCreatures();
     TestTheStrandRescueRearmsWhenTheLeadIsMovedAway();
