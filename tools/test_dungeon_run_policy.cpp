@@ -25199,6 +25199,88 @@ static void TestStrandedJoinReprobesAHeldSpot()
     CHECK(r.strandOn && r.strandParty);
 }
 
+// The glue scans the grids round a point only while the run asks for it (TbRunFacts: ReadRescueFacts under
+// rescueScanWanted): a party held on live hostiles is read once, then re-probed on the bounded cadence, never once a
+// tick, so a patrol that stands on the spot cannot make the hold scan the grids every tick. The stay-put patrol still
+// ends in the pause, never in a scan loop.
+static void TestStrandedJoinScansOnlyOnItsRequest()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 105.0f;
+    f.members.push_back(a);
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    // The host's half of the contract: one scan for every ask the run leaves open, answered with a hostile standing on
+    // the asked point. Every ask it answers is judged, so no point is ever asked twice without a new question.
+    int scans = 0;
+    int spotScans = 0;
+    int lastSpotTick = -1;
+    int minSpotGap = 1 << 30;
+    bool repeated = false;
+    int lastTick = -1;
+    float lastX = 0.0f, lastY = 0.0f;
+    int scansAfterPause = 0;
+    for (int tick = 0; tick < 60; ++tick)
+    {
+        Facts h = f;
+        if (r.rescueScanWanted)
+        {
+            ++scans;
+            if (r.state == State::Paused)
+                ++scansAfterPause;
+            // A point asked again on the very next tick is the open-ask loop: one grid scan a tick of the hold.
+            if (tick == lastTick + 1 && r.rescueScanX == lastX && r.rescueScanY == lastY)
+                repeated = true;
+            lastTick = tick;
+            lastX = r.rescueScanX;
+            lastY = r.rescueScanY;
+            h.rescueRead = true;
+            h.rescueReadX = r.rescueScanX;
+            h.rescueReadY = r.rescueScanY;
+            h.rescueReadZ = r.rescueScanZ;
+            StandPackReach mob;
+            mob.x = r.rescueScanX;
+            mob.y = r.rescueScanY;
+            mob.z = r.rescueScanZ;
+            mob.reachYd = 20.0f;
+            h.rescueReach = {mob};
+            if (r.rescueScanX == -400.0f && r.rescueScanY == 120.0f)
+            {
+                ++spotScans;
+                if (lastSpotTick >= 0)
+                    minSpotGap = std::min(minSpotGap, tick - lastSpotTick);
+                lastSpotTick = tick;
+            }
+        }
+        Tick(r, h);
+    }
+    // The party's spot is read once, then re-probed on the cap's cadence: never once a tick of the hold.
+    CHECK(spotScans == 1 + static_cast<int>(kRescueJoinReprobes));
+    CHECK(minSpotGap >= static_cast<int>(kRescueJoinReprobeMs / kTickMs));
+    // No point is asked again before its answer was judged.
+    CHECK(!repeated);
+    // A stay-put patrol ends in the pause, and a paused run asks for no read at all.
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("put the party together") != std::string::npos);
+    CHECK(scansAfterPause == 0);
+}
+
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -68015,6 +68097,7 @@ int main()
     TestStrandedJoinWithAClearRead();
     TestStrandedJoinRereadsAMovedPartySpot();
     TestStrandedJoinReprobesAHeldSpot();
+    TestStrandedJoinScansOnlyOnItsRequest();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();

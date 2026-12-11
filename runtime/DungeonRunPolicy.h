@@ -20057,6 +20057,10 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
         // A fresh answer for the spot is judged, never the old refusal: a patrol that walked off is no hold.
         if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
         {
+            // The answer is spent here. The glue scans the grids round a point only while the run asks for it
+            // (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after its answer was read has
+            // the spot scanned again every tick of the hold; the next read is the re-probe's own ask.
+            r.rescueScanWanted = false;
             if (!LiveHostileNearPoint(*read, landing.x, landing.y, landing.z))
                 return PartyJoinRead::Clear;
             r.rescueJoinHeldMs = 0;
@@ -20080,6 +20084,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.z))
     {
+        r.rescueScanWanted = false; // the answer is spent (the re-probe asks again); an open ask would rescan every tick
         if (!LiveHostileNearPoint(*read, landing.x, landing.y, landing.z))
             return PartyJoinRead::Clear;
         r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this spot (no re-read ping-pong with the earlier points' reads)
@@ -22228,6 +22233,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         else if (const std::vector<StandPackReach>* const backRead = RescueLiveReach(f, back.x, back.y, back.z))
         {
+            // Judged below: the ask is spent, so the glue never scans this point again; the next read is the next
+            // candidate's own ask.
+            r.rescueScanWanted = false;
             // A full wipe's return judges the earlier point's own landing too: a wet one is no answer either, and its
             // live hostiles are judged where the teleport puts the bot.
             bool const dry = !WipeSkip(r) || SkipLandingDry(f, backX, backY, backZ);
@@ -22280,6 +22288,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             held = true;
         else if (const std::vector<StandPackReach>* const liveRead = RescueLiveReach(f, destX, destY, destZ))
         {
+            // Judged here: the point's ask is spent (the join asks for its spot's own, and a later landing re-reads on
+            // its own terms), so the glue does not scan this point again.
+            r.rescueScanWanted = false;
             // An approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the ordered
             // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point. An ordinary rescue is judged at that
             // same landing: a unit outside the aggro cutoff at the row's own z can be inside it where the bot lands.
