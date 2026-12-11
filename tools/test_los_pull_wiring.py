@@ -181,15 +181,17 @@ class LosPullWiringTest(unittest.TestCase):
         rel = body(ORDERS, "void ReleaseLosPullHold(ObjectGuid leader)")
         self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, found->second.step, found->second.losSerial)", rel)
         self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run),", rel)   # only once the pull is over
-        self.assertIn("ai->LiftRunHold(", rel)
-        self.assertIn("bot->IsInCombat()", rel)                           # in a fight, not only out of it
+        self.assertIn("ReleaseSightHold(bot, ai, runRec, found);", rel)
+        hold = body(ORDERS, "void ReleaseSightHold(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec, std::map<ObjectGuid, LiftedRunHold>::iterator found)")
+        self.assertIn("ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));", hold)
+        self.assertIn("bot->IsInCombat()", hold)                          # in a fight, not only out of it
         # In a fight the record stays, so the out-of-combat resume still puts the bot's own movement back.
-        self.assertLess(rel.index("if (!inCombat)"), rel.rindex("RunHolds().erase(found);"))
+        self.assertLess(hold.index("if (!inCombat)"), hold.rindex("RunHolds().erase(found);"))
         # ... and a newer order that owns the bot (a player's own stay) is never stripped: the stale record goes without a lift.
-        self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ai->LiftRunHold("))
+        self.assertLess(rel.index("if (!ai->RunHoldActive())"), rel.index("ReleaseSightHold("))
         self.assertIn("if (!found->second.lifted)\n                RunHolds().erase(found);", rel)
         # The in-fight release marks the record lifted, so the out-of-combat resume restores the movement instead of a later tick erasing it.
-        self.assertLess(rel.index("found->second.lifted = true;"), rel.index("ai->LiftRunHold("))
+        self.assertLess(hold.index("found->second.lifted = true;"), hold.index("ai->LiftRunHold("))
         self.assertIn("void ReleaseLosPullHold(ObjectGuid leader);", (ROOT / "forever/src/host/TbOrdersApi.h").read_text())
 
     def test_a_sight_move_that_outlived_its_pull_is_dropped(self):
@@ -208,8 +210,8 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("bool const expired = !staleSightMove && !staleHoldWalk && now - order.queuedAt > OrderMaxAgeMs;", ORDERS)
         self.assertIn('std::string result = staleSightMove ? "ok" : staleHoldWalk ? "fail:cancelled" : expired ? "fail:expired" '
                       ': Run(bot, ai, order);', ORDERS)
-        # Every order of the sight move carries it: the tank's come, each follower's follow and a straggler's stay.
-        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 3)
+        # Every queued order of the sight move carries it: the tank's come and each follower's follow (a straggler's hold is applied directly, not queued).
+        self.assertEqual(RUN_ORDERS.count("batch.Back().losSerial = ctx.losSerial;"), 2)
     def test_a_late_settlement_of_the_sight_move_is_no_pause(self):
         self.assertIn("losMoveOrder", POLICY)
         refused = body(POLICY, "inline void OrderRefused(Run& r, const std::string& order, const std::string& answer, const Facts* facts = nullptr)")
@@ -234,48 +236,76 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("DungeonRun::LosMoveFollowerOrder(ctx.losSerial,", move)
         i = move.index("DungeonRun::LosMoveFollowerOrder(ctx.losSerial,")
         self.assertIn("DungeonRun::LosMoveFollower::Stay", move[i:])
-        self.assertIn('batch.Add(bot, "stay", false, true);', move[i:])
-        self.assertIn("batch.Back().losSerial = ctx.losSerial;", move[i:])
+        self.assertIn("h3::ApplyLosStragglerHold(bot, ctx.losSerial, why)", move[i:])
+        self.assertIn("sightHolds.push_back(bot);", move[i:])
         self.assertLess(i, move.index('batch.Add(bot, "follow", false, false);'))
 
     def test_a_straggler_hold_never_resets_a_fight(self):
         # The sight pull's own stay stops the follower without the chat shortcut's `PlayerbotAI::Reset`: a straggler already fighting keeps its
-        # target, its attack target and its chase when the tank walks to cover.
+        # target, its attack target and its chase when the tank walks to cover. The order path and the direct application share the one helper.
+        place = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
+        self.assertIn("WriteStay(ai,", place)
+        self.assertIn("NoteRunHold(bot, ai, o);", place)
+        self.assertNotIn("Reset(", place)
         run = ORDERS[ORDERS.index("std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)"):]
         stay = run.index('if (o.verb == "stay")')
         shortcut = run.index('act("stay chat shortcut"', stay)
         light = run[stay:shortcut]
         self.assertIn("if (o.losSerial != 0)", light)
-        self.assertIn("DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot))", light)
-        self.assertIn("WriteStay(ai,", light)
-        self.assertIn("NoteRunHold(bot, ai, o);", light)
+        self.assertIn("PlaceLosStragglerHold(bot, ai, o)", light)
         self.assertNotIn("Reset(", light)
 
     def test_a_straggler_hold_keeps_a_fighters_chase(self):
         # The hold goes into the engines that walk the bot toward its commander only: a stay in the combat engine stops whatever the bot is doing
         # when its state runs (StayStrategy::OnStrategyAdded -> StopMoving), so a bot already chasing its target would lose the chase. The motion
         # itself is stopped only when it is the follow walk.
-        run = ORDERS[ORDERS.index("std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)"):]
-        stay = run.index('if (o.verb == "stay")')
-        light = run[stay:run.index('act("stay chat shortcut"', stay)]
+        light = body(ORDERS, "bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertNotIn('SetMovementStrategy("stay")', light)          # the setter writes stay into the combat engine too
         self.assertNotIn("BotState::BOT_STATE_COMBAT", light)           # ... never here
         self.assertIn('ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);', light)
         self.assertIn('ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);', light)
-        self.assertIn("if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))\n                ai->StopMoving();", light)   # the follow walk, not a chase
+        self.assertIn("if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))\n        ai->StopMoving();", light)   # the follow walk, not a chase
         motion = body(ORDERS, "DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)")
         self.assertIn("case FOLLOW_MOTION_TYPE: return DungeonRun::LosHoldMotion::Follow;", motion)
         self.assertIn("case CHASE_MOTION_TYPE: return DungeonRun::LosHoldMotion::Chase;", motion)
 
-    def test_a_straggler_hold_that_cannot_be_placed_abandons_the_sight_move(self):
-        # The hold is a condition of the move, not an optional extra: a refused hold must refuse the whole sight move before anything is queued,
-        # so the tank does not walk to the cover while the straggler is dragged along the way the search never read.
+    def test_the_tank_waits_for_the_straggler_holds(self):
+        # The hold is applied before the tank's move is queued, never left to a bot's own queue: each bot drains its own queue, and a straggler
+        # surfacing for breath defers every order after pre-flight, so a queued hold could still be waiting while the tank walked to the cover.
         move = body(RUN_ORDERS, "OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed const& p, std::string const& order, uint32 nowMs, bool gather)")
-        i = move.index("DungeonRun::LosMoveFollower::Stay")
-        self.assertIn('batch.Add(bot, "stay", false, true);', move[i:])
-        self.assertNotIn('batch.Add(bot, "stay", false, false);', move)
-        self.assertLess(move.index("if (!PreflightBatch(batch, refusal))"), move.rindex("Commit(ctx, order, nowMs, batch, answer);"))
-        # ... and a refused sight move ends the pull; the fight goes on as the bots' own, as before
+        stay = move.index("DungeonRun::LosMoveFollower::Stay")
+        tail = move[stay:]
+        apply = tail.index("h3::ApplyLosStragglerHold(bot, ctx.losSerial, why)")
+        self.assertNotIn('batch.Add(bot, "stay"', move)                      # nothing about the hold goes through a bot's queue
+        self.assertLess(apply, tail.index("if (!PreflightBatch(batch, refusal))"))
+        self.assertLess(apply, tail.index("Commit(ctx, order, nowMs, batch, answer);"))
+        guard = move.index("SightHoldGuard")
+        self.assertLess(guard, stay)                                         # covers every earlier refusal
+        self.assertIn("h3::ReleaseLosStragglerHold(held)", move[guard:])
+        self.assertLess(move.index("h3::ReleaseLosStragglerHold(held)"), move.index("sightHoldGuard.keep = true;"))
+        self.assertIn('Refuse("straggler-hold", NameOf(bot) + " " + why', move)
+        # A bot that cannot take the hold now refuses the move; the reasons cover the deferred queue (surfacing for breath) and a dead or absent bot.
+        block = body(ORDERS, "bool ApplyLosStragglerHold(Player* bot, uint32 losSerial, std::string& why)")
+        self.assertIn("DungeonRun::LosStragglerHoldBlocked(", block)
+        self.assertIn("ai::SurfacingForBreath(ai)", block)
+        self.assertLess(block.index("LosStragglerHoldBlocked("), block.index("PlaceLosStragglerHold("))
+        for reason in ("is dead or out of the world", "is teleporting", "is on a taxi", "has no engine", "is surfacing for breath",
+                       "is no longer part of the line-of-sight pull", "would not take the stay"):
+            self.assertIn(reason, block)
+
+    def test_a_straggler_hold_survives_the_live_pulls_fight(self):
+        # The hold the move placed stays through the fight the pull exists for: the lift is for movement orders that have to move, and this stay
+        # lives in the non-combat and reaction engines (its chase is the combat engine's). Same run, that step, that move number.
+        lift = body(ORDERS, "void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)")
+        i = lift.index("DungeonRun::LosHoldKeptWithPull(")
+        self.assertIn("sightHold->second.runId, runRec->runId", lift[i:])
+        self.assertIn("DungeonRun::LosPullKeepsHold(runRec->run),", lift[i:])
+        self.assertIn("DungeonRun::LosPullHoldIs(runRec->run, sightHold->second.step, sightHold->second.losSerial)", lift[i:])
+        self.assertIn("runRec->run.state == DungeonRun::State::Running", lift[i - 200:i + 60])
+        self.assertLess(i, lift.index("ai->LiftRunHold("))                       # decided before any lift
+
+    def test_a_straggler_hold_that_cannot_be_placed_abandons_the_sight_move(self):
+        # A refused sight move ends the pull and the fight goes on as the bots' own; nothing pauses over it.
         refused = POLICY[POLICY.index("// The line-of-sight pull's move (LosPullTick)") :]
         self.assertIn('LosPullEnd(r, "line-of-sight pull refused (', refused[:900])
 
@@ -285,7 +315,7 @@ class LosPullWiringTest(unittest.TestCase):
         self.assertIn("for (ObjectGuid const& guid : sightHolds)", rel)
         self.assertIn("runRec->leader != leader", rel)
         self.assertIn("DungeonRun::LosHoldReleasedWithPull(found->second.runId, runRec->runId,", rel)
-        self.assertIn("ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));", rel)
+        self.assertIn("ReleaseSightHold(bot, ai, runRec, found);", rel)
 
     def test_the_idle_read_covers_the_outer_ring(self):
         self.assertIn("kLosPullMaxYd + kLosPullReachSlackYd)", POLICY)      # the point acceptance

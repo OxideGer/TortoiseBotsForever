@@ -36127,6 +36127,29 @@ inline bool LosHoldReleasedWithPull(std::uint32_t holdRunId, std::uint32_t runId
     return !pullKeeps && holdRunId == runId && holdIs;
 }
 
+// #1248: whether a straggler's hold is the live sight pull's own and the pull still keeps it: such a hold stays on its ground through the fight the pull
+// exists for (the fight's lift is for movement orders that have to move, and this one's chase lives in the combat engine, untouched). Same run, that
+// step, that move number as the release's.
+inline bool LosHoldKeptWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs)
+{
+    return pullKeeps && holdRunId == runId && holdIs;
+}
+
+// #1248: why a straggler cannot take the sight pull's hold at the moment the move goes out, None when it can. The hold is applied there and then, not
+// queued: every bot drains its own order queue, and a bot surfacing for breath holds every order back (TbOrders.cpp), so a queued hold could still be
+// waiting while the tank walked toward the cover. A bot blocked here refuses the whole move instead.
+enum class LosHoldBlocked : std::uint8_t { None, Dead, Teleporting, Flying, NoEngine, Surfacing, PullOver };
+inline LosHoldBlocked LosStragglerHoldBlocked(bool alive, bool teleporting, bool flying, bool hasEngine, bool surfacing, bool pullLive)
+{
+    if (!alive) return LosHoldBlocked::Dead;
+    if (teleporting) return LosHoldBlocked::Teleporting;
+    if (flying) return LosHoldBlocked::Flying;
+    if (!hasEngine) return LosHoldBlocked::NoEngine;
+    if (surfacing) return LosHoldBlocked::Surfacing;
+    if (!pullLive) return LosHoldBlocked::PullOver;
+    return LosHoldBlocked::None;
+}
+
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).
 inline void LosPullEnd(Run& r, const std::string& why)
 {

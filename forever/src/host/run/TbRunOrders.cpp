@@ -827,6 +827,21 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     batch.Back().y = check.point.y;
     batch.Back().z = check.point.z;
     batch.Back().map = lead->GetMapId();
+    // The stragglers' holds this move places, dropped again unless the whole move is accepted: a follower refused later, or the batch, must leave no
+    // bot held by a move that never went out.
+    std::vector<Player*> sightHolds;
+    struct SightHoldGuard
+    {
+        std::vector<Player*>& holds;
+        bool keep = false;
+        ~SightHoldGuard()
+        {
+            if (keep)
+                return;
+            for (Player* held : holds)
+                h3::ReleaseLosStragglerHold(held);
+        }
+    } sightHoldGuard{ sightHolds };
     for (Player* bot : party.bots)
         if (bot != lead && bot->IsAlive())
         {
@@ -851,10 +866,12 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
                 continue;
             if (drag == DungeonRun::LosMoveFollower::Stay)
             {
-                // Required: a hold the host cannot place refuses the whole move before anything is queued, so the tank keeps its previous
-                // behaviour (the pull ends and the fight goes on as the bots' own) instead of walking to the cover alone.
-                batch.Add(bot, "stay", false, true);
-                batch.Back().losSerial = ctx.losSerial;   // dropped with the pull if it settles late, like the follow
+                // Applied now, not queued: each bot drains its own order queue, and a straggler surfacing for breath holds every order back, so a
+                // queued hold could still be waiting while the tank walked toward the cover. One that cannot take it now refuses the move.
+                std::string why;
+                if (!h3::ApplyLosStragglerHold(bot, ctx.losSerial, why))
+                    return Refuse("straggler-hold", NameOf(bot) + " " + why + ": the sight move is not sent");
+                sightHolds.push_back(bot);
                 continue;
             }
             batch.Add(bot, "follow", false, false);
@@ -864,6 +881,7 @@ OrderAnswer DoMove(Party const& ctx, ResolvedParty const& party, od::Parsed cons
     if (!PreflightBatch(batch, refusal))
         return refusal;
     Commit(ctx, order, nowMs, batch, answer);
+    sightHoldGuard.keep = true;
     return Accept(answer, "party", answer.bots);
 }
 

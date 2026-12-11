@@ -70,6 +70,12 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
 // fight too, instead of waiting for the fight's lift (a mob on a party member) or the out-of-combat cleanup. A newer hold is left alone.
 void ReleaseLosPullHold(ObjectGuid leader);
 
+// The line-of-sight pull's straggler hold (DoMove), applied there and then, never queued: every bot drains its own order queue, and a bot surfacing for
+// breath holds all its orders back, so a queued hold could still be waiting while the tank walked toward the cover. False, with the reason (the
+// caller's own text), when the bot cannot take it now; the caller then refuses the whole move and releases every hold it already placed.
+bool ApplyLosStragglerHold(Player* bot, uint32 losSerial, std::string& why);
+void ReleaseLosStragglerHold(Player* bot);
+
 // What `.tb order` does right after it queues a verb (HandleOrder's own rule, TBF-B2): the Onyxia ground watch survives only the bot's own pull
 // at its ground boss; any other queued order drops it (`onyxia::ForgetGround`), so a later pull is not still watched as the old one. A caller that
 // queues the `.tb order` verbs without a command line (the ForeverLua provider) calls this at the same point the console does. World thread only.

@@ -755,6 +755,13 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         return;
     if (runRec && runRec->leader == bot->GetGUID() && runRec->run.state == DungeonRun::State::Running && DungeonRun::LosPullKeepsHold(runRec->run))
         return;
+    // A straggler's hold from the same live pull is kept too: it is the bot's ground, not a movement order for the fight to lift, and the stay it
+    // wrote lives in the non-combat and reaction engines, so the combat engine's chase is untouched. Same run, that step, that move number.
+    auto const sightHold = RunHolds().find(bot->GetGUID());
+    if (runRec && runRec->run.state == DungeonRun::State::Running && sightHold != RunHolds().end() && sightHold->second.losSerial != 0 &&
+        DungeonRun::LosHoldKeptWithPull(sightHold->second.runId, runRec->runId, DungeonRun::LosPullKeepsHold(runRec->run),
+            DungeonRun::LosPullHoldIs(runRec->run, sightHold->second.step, sightHold->second.losSerial)))
+        return;
     bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
     // A run that is still active keeps the bot off its default movement: `follow` lives in the reaction engine, which runs in a
     // fight, and would walk the lead toward its commander mid-pull. Out of the fight ResumeLiftedRunHold puts the run's hold back.
@@ -907,6 +914,28 @@ DungeonRun::LosHoldMotion LosHoldMotionOf(Player* bot)
     }
 }
 
+// The sight pull's own stay on a straggler: it stops following the tank's walk to the cover on the ground it stands on, but never through the chat
+// shortcut's PlayerbotAI::Reset, which would drop the target, attack target and chase of a bot that is already fighting (#1248). Its serial makes it
+// the pull's hold, released with it (ReleaseLosPullHold). False: the engines would not take the stay.
+bool PlaceLosStragglerHold(Player* bot, PlayerbotAI* ai, Order const& o)
+{
+    WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
+    // The owner's stay entries, in the engines that walk the bot toward its commander only: the combat engine's copy stops whatever the bot is doing on
+    // the state it runs in (StayStrategy::OnStrategyAdded), which would break a chase on the target it is already fighting. A pull's anchor marker is
+    // superseded, as an explicit movement order does, so its release cannot drop this stay: the sight pull's serial owns it (ReleaseLosPullHold).
+    ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get().erase("pull hold");
+    ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
+    ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
+    // Only the follow walk is stopped here; a chase keeps its motion generator.
+    if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))
+        ai->StopMoving();
+    TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
+    bool const stayed = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
+    if (stayed)
+        NoteRunHold(bot, ai, o);
+    return stayed;
+}
+
 std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 {
     Player* owner = ObjectAccessor::FindPlayer(o.owner);
@@ -940,28 +969,9 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "stay")
     {
-        // The sight pull's own stay on a straggler: it stops following the tank's walk to the cover on the ground it stands on, but never through the
-        // chat shortcut's PlayerbotAI::Reset, which would drop the target, attack target and chase of a bot that is already fighting (#1248). Its serial
-        // makes it the pull's hold, released with it (ReleaseLosPullHold).
+        // The sight pull's own stay on a straggler (PlaceLosStragglerHold), the pull's hold by its serial, released with it (ReleaseLosPullHold).
         if (o.losSerial != 0)
-        {
-            WriteStay(ai, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId());
-            // The owner's stay entries, in the engines that walk the bot toward its commander only: the combat engine's copy stops whatever the bot is
-            // doing on the state it runs in (StayStrategy::OnStrategyAdded), which would break a chase on the target it is already fighting. A pull's
-            // anchor marker is superseded, as an explicit movement order does, so its release cannot drop this stay: the sight pull's serial owns it
-            // (ReleaseLosPullHold).
-            ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get().erase("pull hold");
-            ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_REACTION);
-            ai->ChangeStrategy("+stay,-follow,-wander,-passive", BotState::BOT_STATE_NON_COMBAT);
-            // Only the follow walk is stopped here; a chase keeps its motion generator.
-            if (DungeonRun::LosStragglerHoldStopsMotion(LosHoldMotionOf(bot)))
-                ai->StopMoving();
-            TortoiseBots::StayWalkOrdered(ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().stayWalk);
-            bool const stayed = ai->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT);
-            if (stayed)
-                NoteRunHold(bot, ai, o);
-            return stayed ? "ok" : "fail:strategy-not-registered:stay";
-        }
+            return PlaceLosStragglerHold(bot, ai, o) ? "ok" : "fail:strategy-not-registered:stay";
         bool const stayed = act("stay chat shortcut", Event("tb order", std::string(), owner));
         if (stayed)
             NoteRunHold(bot, ai, o);
@@ -2297,6 +2307,19 @@ bool QueueOrder(Player* bot, OrderSpec const& spec, std::string& code, std::stri
     return queued;
 }
 
+// One sight-pull hold goes back at once, in a fight too: out of the fight the movement comes back now and the record goes; in the fight the record is
+// marked lifted, so the out-of-combat resume restores the movement instead of this call erasing it.
+void ReleaseSightHold(Player* bot, PlayerbotAI* ai, run::RunRec const* runRec, std::map<ObjectGuid, LiftedRunHold>::iterator found)
+{
+    bool const inCombat = bot->IsInCombat();
+    bool const runActive = runRec && !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
+    if (inCombat)
+        found->second.lifted = true;
+    ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
+    if (!inCombat)
+        RunHolds().erase(found);
+}
+
 // The line-of-sight pull ended: every hold its own move placed goes with it at once, in a fight too — the tank's and the straggler's the move told
 // to hold its ground. LiftRunHoldInFight's gate (a mob on a party member) would otherwise keep a bot rooted at its spot until combat drops, which the
 // sight-lost ending can hit while the only mob is on a pet. Only the pull's own holds, on that step, by that move's number: a newer hold is left alone.
@@ -2330,16 +2353,68 @@ void ReleaseLosPullHold(ObjectGuid leader)
                 RunHolds().erase(found);
             continue;
         }
-        bool const inCombat = bot->IsInCombat();
-        bool const runActive = !runRec->stopped && runRec->run.state != DungeonRun::State::Done;
-        if (inCombat)
-            found->second.lifted = true;   // ... so the resume drops it and restores the movement, never this call's erase
-        ai->LiftRunHold(run::RunHoldRestoresDefault(runActive, inCombat));
-        // Out of the fight the drop is this call's own (the lift just restored the movement when none was active): the follower's follow comes back.
-        if (!inCombat)
-            RunHolds().erase(found);
+        ReleaseSightHold(bot, ai, runRec, found);
         sLog.outString("TortoiseBots: %s's run hold is released (the line-of-sight pull ended)", bot->GetName().c_str());
     }
+}
+
+// A straggler's hold this move placed, released when the move is refused after it (another follower's pre-flight, the batch's own): the pull ends
+// without it, so the hold goes the same way the pull's end releases it.
+void ReleaseLosStragglerHold(Player* bot)
+{
+    if (!bot)
+        return;
+    auto const found = RunHolds().find(bot->GetGUID());
+    if (found == RunHolds().end() || found->second.losSerial == 0)
+        return;
+    PlayerbotAI* const ai = AiOf(bot);
+    if (!ai)
+        return;
+    if (!ai->RunHoldActive())
+    {
+        if (!found->second.lifted)
+            RunHolds().erase(found);
+        return;
+    }
+    ReleaseSightHold(bot, ai, RunOf(bot), found);
+}
+
+// The sight pull's straggler hold, applied there and then instead of queued (TbOrdersApi.h): each bot drains its own order queue, and a bot surfacing
+// for breath holds every order back, so a queued hold could still be waiting while the tank walked toward the cover. False, with the reason, when the
+// bot cannot take it now; the caller refuses the whole move.
+bool ApplyLosStragglerHold(Player* bot, uint32 losSerial, std::string& why)
+{
+    PlayerbotAI* const ai = bot ? AiOf(bot) : nullptr;
+    Order order;
+    order.verb = "stay";
+    order.fromRun = true;
+    order.losSerial = losSerial;
+    if (bot)
+    {
+        order.x = bot->GetPositionX();
+        order.y = bot->GetPositionY();
+        order.z = bot->GetPositionZ();
+        order.map = bot->GetMapId();
+    }
+    DungeonRun::LosHoldBlocked const blocked = DungeonRun::LosStragglerHoldBlocked(
+        bot && bot->IsInWorld() && bot->IsAlive(), bot && bot->IsBeingTeleported(), bot && bot->IsInFlight(),
+        ai && ai->GetAiObjectContext(), ai && ai::SurfacingForBreath(ai), bot && LosPullMoveLive(bot, order));
+    switch (blocked)
+    {
+        case DungeonRun::LosHoldBlocked::None: break;
+        case DungeonRun::LosHoldBlocked::Dead: why = "is dead or out of the world"; return false;
+        case DungeonRun::LosHoldBlocked::Teleporting: why = "is teleporting"; return false;
+        case DungeonRun::LosHoldBlocked::Flying: why = "is on a taxi"; return false;
+        case DungeonRun::LosHoldBlocked::NoEngine: why = "has no engine"; return false;
+        case DungeonRun::LosHoldBlocked::Surfacing: why = "is surfacing for breath"; return false;
+        case DungeonRun::LosHoldBlocked::PullOver: why = "is no longer part of the line-of-sight pull"; return false;
+    }
+    if (!PlaceLosStragglerHold(bot, ai, order))
+    {
+        why = "would not take the stay";
+        return false;
+    }
+    return true;
 }
 
 // The ground watch of `.tb order` (TbOrdersApi.h): the one place the console and the script provider agree on when a queued order drops it.

@@ -51309,6 +51309,28 @@ static void TestLosStragglerHoldKeepsTheCombatChase()
     CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Other));  // a spell's own step, a walk-back: not this hold's to stop
 }
 
+// #1248: a straggler's hold stays through the live pull's fight: same run, that step, that move number, and the pull still in its move or hold phase.
+static void TestLosStragglerHoldIsKeptWithThePull()
+{
+    CHECK(LosHoldKeptWithPull(7, 7, true, true));     // the pull's own hold, still moving or holding: kept in the fight
+    CHECK(!LosHoldKeptWithPull(7, 7, false, true));   // the pull is over: the ordinary fight lift applies
+    CHECK(!LosHoldKeptWithPull(7, 8, true, true));    // a restarted run: its record owns its own holds
+    CHECK(!LosHoldKeptWithPull(7, 7, true, false));   // another order's hold on that step, or another step
+}
+
+// #1248: a straggler that cannot take the hold at the moment the move goes out blocks it, so the tank never walks to the cover while the hold waits:
+// a surfacing bot defers every queued order, and a bot with no engine or out of the pull has no hold to give.
+static void TestLosStragglerHoldBlocksUntilItCanBeGiven()
+{
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, false, true) == LosHoldBlocked::None);
+    CHECK(LosStragglerHoldBlocked(false, false, false, true, false, true) == LosHoldBlocked::Dead);
+    CHECK(LosStragglerHoldBlocked(true, true, false, true, false, true) == LosHoldBlocked::Teleporting);
+    CHECK(LosStragglerHoldBlocked(true, false, true, true, false, true) == LosHoldBlocked::Flying);
+    CHECK(LosStragglerHoldBlocked(true, false, false, false, false, true) == LosHoldBlocked::NoEngine);
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, true, true) == LosHoldBlocked::Surfacing);   // the deferred queue's own case
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, false, false) == LosHoldBlocked::PullOver);
+}
+
 // #1248: a hold a sight pull placed goes with the pull when it is still the pull's own: the same run record, on that move, pull past its phases.
 static void TestLosHoldReleasedWithPull()
 {
@@ -67284,6 +67306,8 @@ int main()
     TestLosIdleReadCoversEveryFollowerWay();
     TestLosMoveStragglerStaysOnlyWhenFollowing();
     TestLosStragglerHoldKeepsTheCombatChase();
+    TestLosStragglerHoldIsKeptWithThePull();
+    TestLosStragglerHoldBlocksUntilItCanBeGiven();
     TestLosHoldReleasedWithPull();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
