@@ -24927,6 +24927,123 @@ static void TestStrandedJoinWithAClearRead()
     CHECK(r.note.find("the party (Aaa's spot, 1 out of combat)") != std::string::npos);
 }
 
+// A party join's refusal answers for the spot it scanned, never for wherever the party stands later: a group that
+// regroups on clear ground gets that spot's own read and is joined there, instead of one hostile scan holding every
+// later landing of the rescue. The re-reads are bounded (kRescueJoinRereads) and the hold clock still pauses the run.
+static void TestStrandedJoinRereadsAMovedPartySpot()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    auto heldAt = [](Facts f, float x, float y, float z)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = x;
+        f.rescueReadY = y;
+        f.rescueReadZ = z;
+        StandPackReach mob;
+        mob.x = x;
+        mob.y = y;
+        mob.z = z;
+        mob.reachYd = 20.0f;
+        f.rescueReach = {mob};
+        return f;
+    };
+    auto armed = [&]()
+    {
+        Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+        MemberFact a = Mem("Aaa", 0);
+        a.x = -400.0f;
+        a.y = 120.0f;
+        a.z = -172.9f;
+        a.yd = 105.0f;
+        f.members.push_back(a);
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        r.rescueScanWanted = true;
+        r.rescueScanX = -422.4f;
+        r.rescueScanY = 82.4f;
+        r.rescueScanZ = -172.9f;
+        return std::make_pair(f, r);
+    };
+    auto tickUntilNote = [](Run& r, const Facts& f, const std::string& needle, int maxTicks)
+    {
+        for (int i = 0; i < maxTicks && r.note.find(needle) == std::string::npos; ++i)
+            Tick(r, f);
+    };
+    {
+        auto [f, r] = armed();
+        // The plan point is held, so the party's spot is read; that read holds it.
+        CHECK(Tick(r, heldAt(f, -422.4f, 82.4f, -172.9f)).empty());
+        CHECK(r.rescueScanWanted && r.rescueScanX == -400.0f && r.rescueScanY == 120.0f);
+        Facts heldSpot = heldAt(f, -400.0f, 120.0f, -172.9f);
+        CHECK(Tick(r, heldSpot).empty());
+        tickUntilNote(r, heldSpot, "is held by live hostiles", 10);
+        CHECK(r.rescueJoinScanMs == kRescueScanWaitMs);
+        // A party that stands still is never re-read: the hold stands for this spot.
+        CHECK(r.rescueJoinRereads == 0);
+        // It regroups 60 yd away on clear ground: that spot is read, and the join goes to it.
+        Facts moved = heldSpot;
+        moved.members[1].y = 60.0f;
+        tickUntilNote(r, moved, "reading the party's spot", 10);
+        CHECK(r.rescueJoinRereads == 1);
+        CHECK(r.rescueScanWanted && r.rescueScanX == -400.0f && r.rescueScanY == 60.0f &&
+            r.rescueScanZ == -172.9f);
+        CHECK(r.note == "the lead bot is stranded: reading the party's spot (Aaa) for live hostiles before joining it");
+        Facts joined = moved;
+        RescueReadAt(joined, -400.0f, 60.0f, -172.9f);
+        CHECK(Tick(r, joined) == "rescue from -960.0 620.0 -172.9 to -400.0 60.0 -172.9");
+        CHECK(r.strandOn && r.strandParty && r.strandPartyY == 60.0f);
+    }
+    {
+        // The re-reads are bounded: after kRescueJoinRereads new spots each read and held, a further move is no new
+        // read, and the rescue holds and then pauses.
+        auto [f, r] = armed();
+        CHECK(Tick(r, heldAt(f, -422.4f, 82.4f, -172.9f)).empty());
+        Facts cur = heldAt(f, -400.0f, 120.0f, -172.9f);
+        CHECK(Tick(r, cur).empty());
+        tickUntilNote(r, cur, "is held by live hostiles", 10);
+        auto moveTo = [&](float x, float y)
+        {
+            cur.members[1].x = x;
+            cur.members[1].y = y;
+            tickUntilNote(r, cur, "reading the party's spot", 10);
+        };
+        auto holdAt = [&](float x, float y)
+        {
+            Facts held = heldAt(cur, x, y, -172.9f);
+            CHECK(Tick(r, held).empty());
+            CHECK(r.rescueJoinScanMs == kRescueScanWaitMs);
+            cur = held;
+        };
+        moveTo(-400.0f, 60.0f);
+        CHECK(r.rescueJoinRereads == 1);
+        holdAt(-400.0f, 60.0f);
+        moveTo(-370.0f, 100.0f);
+        CHECK(r.rescueJoinRereads == 2);
+        holdAt(-370.0f, 100.0f);
+        moveTo(-380.0f, 130.0f);
+        CHECK(r.rescueJoinRereads == 3);
+        holdAt(-380.0f, 130.0f);
+        // The budget is spent: the next regroup reads nothing and the hold stands.
+        cur.members[1].x = -410.0f;
+        cur.members[1].y = 150.0f;
+        for (int i = 0; i < 3; ++i)
+            CHECK(Tick(r, cur).empty());
+        CHECK(r.rescueJoinRereads == 3);
+        CHECK(r.note.find("is held by live hostiles") != std::string::npos);
+        for (int i = 0; i < 40 && r.state == State::Running; ++i)
+            Tick(r, cur);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("put the party together") != std::string::npos);
+    }
+}
+
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -67450,6 +67567,7 @@ int main()
     TestTheRescueRetryAsksForItsRead();
     TestStrandedJoinReadsTheParty();
     TestStrandedJoinWithAClearRead();
+    TestStrandedJoinRereadsAMovedPartySpot();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();

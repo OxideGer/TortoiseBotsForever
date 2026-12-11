@@ -3829,8 +3829,12 @@ struct Run
     // read in turn when a held point has no group to join (kRescueBackReads), the one whose read is pending, and the
     // point the next search starts below.
     std::uint32_t rescueScanMs = 0;
-    // The wait for the read of the party's spot a rescue joins (kRescueScanWaitMs); kRescueScanWaitMs once it read held.
+    // The wait for the read of the party's spot a rescue joins (kRescueScanWaitMs); kRescueScanWaitMs once it read
+    // held or never answered, together with the spot that read was asked for (a refusal is for that spot only) and
+    // the re-reads a moved group has used (kRescueJoinRereads).
     std::uint32_t rescueJoinScanMs = 0;
+    float rescueJoinX = 0.0f, rescueJoinY = 0.0f, rescueJoinZ = 0.0f;
+    std::uint32_t rescueJoinRereads = 0;
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -5950,6 +5954,7 @@ inline void ResetStep(Run& r)
     r.rescueScanWanted = false;
     r.rescueScanMs = 0;
     r.rescueJoinScanMs = 0;
+    r.rescueJoinRereads = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -7421,6 +7426,10 @@ constexpr std::uint32_t kRescueScanWaitMs = 3 * kTickMs;
 // The earlier clear points of the way it came a held rescue with no group to join reads in turn before it holds (a
 // party that all revived together stands on the lead bot's own spot: there is no group).
 constexpr std::uint32_t kRescueBackReads = 3;
+// A party join's refusal answers for the spot it scanned, never for wherever the party stands later: a group that
+// regroups more than kArriveYd from that spot gets its own read, this many times a rescue (the rescue's hold clock
+// still bounds it when they are spent or the new spots are held too).
+constexpr std::uint32_t kRescueJoinRereads = 3;
 constexpr std::uint32_t kStrandSummonTries = 3;  // the stranded lead bot's summons per bot left behind
 
 // Bot-only parties only: a real player would see his party mates teleport.
@@ -13073,6 +13082,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     RequestRescueScan(r, target);
     r.rescueScanMs = 0;
     r.rescueJoinScanMs = 0;
+    r.rescueJoinRereads = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -19898,16 +19908,34 @@ enum class PartyJoinRead
 };
 inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g, std::uint32_t dt)
 {
-    if (r.rescueJoinScanMs >= kRescueScanWaitMs || PointInLiquid(&f, g.x, g.y, g.z))
+    if (PointInLiquid(&f, g.x, g.y, g.z))
         return PartyJoinRead::Held;
+    if (r.rescueJoinScanMs >= kRescueScanWaitMs)
+    {
+        // The refusal answered for the spot it scanned: a group that regroups on materially different ground gets its
+        // own read (bounded), never the old spot's hold, so one hostile scan cannot block every later landing.
+        if (ai::PlanDistance(g.x, g.y, g.z, r.rescueJoinX, r.rescueJoinY, r.rescueJoinZ) <= kArriveYd ||
+            r.rescueJoinRereads >= kRescueJoinRereads)
+            return PartyJoinRead::Held;
+        ++r.rescueJoinRereads;
+        r.rescueJoinScanMs = 0;
+    }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, g.x, g.y, g.z))
     {
         if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
             return PartyJoinRead::Clear;
-        r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this rescue (no re-read ping-pong with the earlier points' reads)
+        r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this spot (no re-read ping-pong with the earlier points' reads)
+        r.rescueJoinX = g.x;
+        r.rescueJoinY = g.y;
+        r.rescueJoinZ = g.z;
         return PartyJoinRead::Held;
     }
     r.rescueJoinScanMs += dt;
+    // The spot this wait's read was asked for: a held answer or a timed-out wait is that spot's alone, never the next
+    // group spot's.
+    r.rescueJoinX = g.x;
+    r.rescueJoinY = g.y;
+    r.rescueJoinZ = g.z;
     // The plan point's own read was answered (held): the spot's read replaces it now, so the point block must not ask
     // for the point again (the glue reads one point a tick, and its answer for the party's spot would be lost).
     r.rescueScanMs = kRescueScanWaitMs;
