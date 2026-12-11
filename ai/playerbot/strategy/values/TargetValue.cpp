@@ -369,7 +369,14 @@ bool CcGuard::BreakableCcNear(float x, float y, float z, uint32 mapId, float rad
         [this](ObjectGuid const& guid) { return ai->GetUnit(guid); },
         [](Unit* unit) { return unit->IsAlive(); },
         [](Unit* unit, uint32 map) { return unit->GetMapId() == map; },
-        [](Unit* unit, float px, float py, float pz) { return unit->GetDistance(px, py, pz); },
+        // The core's enemy-area shape, not a 3D distance: a sheep on the stairs
+        // can be inside the horizontal and vertical limits while its
+        // straight-line distance exceeds the radius.
+        [](Unit* unit, float px, float py, float pz, float radius)
+        {
+            return ai::CcAreaCylinderContains(unit->GetExactDist2d(px, py),
+                unit->GetPositionZ() - pz, radius, unit->GetCombatReach());
+        },
         [this, bot](Unit* unit) { return PossibleAttackTargetsValue::HoldsBreakableCc(ai, unit, bot); },
         mapId, x, y, z, radius);
 }

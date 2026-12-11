@@ -8,7 +8,7 @@ verdict is what the spell-data cast-start guard returns, so an action and a
 spell it does not describe cannot disagree about what a blast may touch.
 
 The rules are proved by two standalone g++ tests, compiled and run here:
-  tools/test_cc_area_guard_policy.cpp   the breakable-CC scan and its radii
+  tools/test_cc_area_guard_policy.cpp   the breakable-CC scan, its cylinder and radii
   tools/test_mage_blast_wave_guard.cpp  the three guard inputs at the burst
 The pins below keep the action, the guard and the docs wired together, and pin
 that a bot which does not know the spell never casts it (the shared cast check
@@ -69,6 +69,11 @@ def check_area_guard(tval_h, tval_cpp):
         raise AssertionError("AreaSpellBlocked must read the breakable-CC sight list")
     if "ProtectedEnemyNear(center, radius, true, nullptr, spell)" not in body:
         raise AssertionError("AreaSpellBlocked must spare a protected CC mark, judged with the area spell")
+    if ("ai::CcAreaCylinderContains(unit->GetExactDist2d(px, py)," not in tval_cpp
+            or "unit->GetPositionZ() - pz, radius, unit->GetCombatReach())" not in tval_cpp):
+        raise AssertionError("the breakable-CC scan must use the core's cylinder, not a 3D distance")
+    if "unit->GetDistance(px, py, pz)" in tval_cpp:
+        raise AssertionError("a 3D distance misses a sheep on a slope the spell can still hit")
 
 
 def check_assigned_mark_guard(tval_cpp):
@@ -166,6 +171,9 @@ class BlastWaveGuardTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check_area_guard(TVAL_H, TVAL_CPP.replace("ProtectedEnemyNear(center, radius, true, nullptr, spell)",
                                                       "ProtectedEnemyNear(center, radius, true, nullptr)"))
+        with self.assertRaises(AssertionError):
+            check_area_guard(TVAL_H, TVAL_CPP.replace(
+                "unit->GetPositionZ() - pz, radius, unit->GetCombatReach())", "0.0f, radius)"))
         with self.assertRaises(AssertionError):
             check_assigned_mark_guard(TVAL_CPP.replace("group->GetTargetIcon(index)", "ObjectGuid()"))
         with self.assertRaises(AssertionError):

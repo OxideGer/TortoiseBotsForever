@@ -44,7 +44,8 @@ bool BreakableCcInBurst(Unit const* unit, float radius, std::uint32_t mapId = 1)
         [unit](std::uint64_t) { return unit; },
         [](Unit const* u) { return u->alive; },
         [](Unit const* u, std::uint32_t map) { return map == 1 && u; },
-        [](Unit const* u, float px, float, float) { return std::fabs(u->x - px); },
+        [](Unit const* u, float px, float, float, float radius)
+        { return ai::CcAreaCylinderContains(std::fabs(u->x - px), 0.0f, radius); },
         [](Unit const* u) { return u->breakableCc; },
         mapId, 0.0f, 0.0f, 0.0f, radius);
 }
