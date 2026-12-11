@@ -173,6 +173,9 @@ constexpr float kLeadStrayClusterYd = 10.0f;          // the party stands "toget
 constexpr float kSummonYd = 40.0f;                // at a gather's ceiling a bot this far that ...
 constexpr float kStragglerDzYd = 8.0f;            // ... or this far up or down (another floor) ...
 constexpr float kStragglerGainYd = 5.0f;          // ... came less than this closer since the last sample is summoned
+// A member this far BELOW the lead bot fell through the floor (live strat-fall-2209 step 97: the rogue's z 128 -> 62.9
+// under the road): no walk climbs back from there, so its summon-turned walk that makes no way is the far bring's.
+constexpr float kFellThroughDzYd = 20.0f;
 constexpr float kStillYd = 2.0f;                   // a bot that moved less than this ...
 constexpr std::uint32_t kStillMs = 6000;          // ... in this long stands still (stuck: summoned at a ceiling)
 // The test speed's leash (lead decision 2026-10-25, SCHOLO-REFAST-AUDIT 1.5): a fast walk holds once a living bot is
@@ -7216,8 +7219,10 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // teleport, bot-only, its own tries and step caps, then the pause naming the member), and the gather's
                 // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
                 // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before); the
-                // dispatch gate holds it while a slot is unread.
-                if (r.regroup && f.players.empty() && !f.raid.on && f.reviveRouteReturn)
+                // dispatch gate holds it while a slot is unread. A member fallen through the floor outside a regroup
+                // (kFellThroughDzYd below the lead bot) is the same no-way walk: it is handed over too.
+                if ((r.regroup || m->dz < -kFellThroughDzYd) && f.players.empty() && !f.raid.on &&
+                    f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
                 continue;

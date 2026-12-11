@@ -15533,6 +15533,76 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
     CHECK(r.note.find("every bot is teleported to the last reached point") != std::string::npos);
 }
 
+// Issue #1248 item 2 (live strat-fall-2209 step 97): the rogue fell through the road (z 128 -> 62.9) at a pull's gather
+// outside any regroup. A summon is a walk on this host (D3), and a walk from under the road makes no way: the ladder's
+// summon-walk spent its budget with the member still down there, and the gather ceiling paused naming it (the far bring
+// was handed a no-way walk only in a regroup, #968). Now: a member this far BELOW the lead bot (kFellThroughDzYd) is the
+// same case, and the far bring teleports it before any pause. The blocks stay as today: a member merely lower, one
+// above, a raid, a real player in the party, or the revive return key off are no bring.
+static void TestFellThroughMemberIsBroughtOutsideARegroup()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    struct Outcome
+    {
+        bool brought = false; // `bring Rogue` went out
+        bool due = false;     // the far bring held Rogue when its order went out
+        bool running = false; // the run stayed Running at that order
+        bool paused = false;
+        std::string note;
+    };
+    auto run = [&](float dz, bool raid, bool player, bool reviveRouteReturn)
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.reviveRouteReturn = reviveRouteReturn;
+        f.raid.on = raid;
+        if (player)
+            f.players.push_back(PlayerFact());
+        MemberFact rogue = Mem("Rogue", 66.0f, dz);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        f.maxMemberYd = 66.0f;
+        f.units = {Unit(7, 1, 50)};
+        Outcome out;
+        for (int i = 0; i < 400 && !out.brought && !out.paused; ++i)
+        {
+            std::string const o = Tick(r, f);
+            if (o == "bring Rogue")
+            {
+                out.brought = true;
+                out.due = r.farBringDue.count("Rogue") == 1;
+                out.running = r.state == State::Running;
+            }
+            out.paused = r.state == State::Paused;
+        }
+        out.note = r.note;
+        return out;
+    };
+    // Fell through the floor: brought by the far bring at a pull's gather, no regroup and no pause.
+    Outcome const fell = run(-65.0f, false, false, true);
+    CHECK(fell.brought && fell.due && fell.running && !fell.paused);
+    CHECK(fell.note.find("out of one walk's reach") != std::string::npos);
+    // Merely lower than the lead bot (under kFellThroughDzYd): today's ladder and pause, no bring.
+    Outcome const lower = run(-15.0f, false, false, true);
+    CHECK(!lower.brought && lower.paused);
+    CHECK(lower.note.find("Rogue") != std::string::npos);
+    // Above the lead bot: no bring.
+    Outcome const above = run(65.0f, false, false, true);
+    CHECK(!above.brought && above.paused);
+    CHECK(above.note.find("Rogue") != std::string::npos);
+    // A raid keeps the far bring it had (its own sources), never this one.
+    Outcome const raid = run(-65.0f, true, false, true);
+    CHECK(!raid.brought && raid.paused);
+    // A real player would see the teleport: no bring (the far bring's own gate).
+    Outcome const player = run(-65.0f, false, true, true);
+    CHECK(!player.brought && player.paused);
+    // The revive return off: no teleport of a member back.
+    Outcome const off = run(-65.0f, false, false, false);
+    CHECK(!off.brought && off.paused);
+}
+
 // Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).
 // Before: the lead bot up at the entrance held the rogue there (FillHold), its three held summons (walks on this host)
 // never moved it, "it stays held and the party walks back without it", and the wipe's rescue teleported the three
@@ -66432,6 +66502,7 @@ int main()
     TestWipeReturnDecidesOnTheWipeNotTheRevive();
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
+    TestFellThroughMemberIsBroughtOutsideARegroup();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();
