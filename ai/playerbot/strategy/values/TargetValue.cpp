@@ -205,7 +205,8 @@ bool CcGuard::IsOwnReadyCcMark(Unit* unit)
     return IsCcBotReadyFor(ai, ai->GetBot(), unit);
 }
 
-bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip)
+bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip,
+    SpellInfo const* spell)
 {
     if (!center)
         return false;
@@ -244,12 +245,14 @@ bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool include
         if (guid.IsEmpty())
             continue;
         Unit* unit = ai->GetUnit(guid);
-        // A raid mark can sit on an ally (a Moon on a party member): an enemy
-        // area only touches what this bot may hit, so a friendly mark never
-        // holds the burst. An unpulled enemy still passes.
+        // A raid mark can sit on an ally (a Moon on a party member): judge it
+        // by what this bot's area can hit, the same test the core's enemy-area
+        // selector applies (WorldObject::IsValidAttackTarget). A friendly mark
+        // fails it; an attackable neutral mob the pack has not engaged yet
+        // passes it, and the blast would hit that mob all the same.
         if (!unit || !CcGuardCountsUnit(unit == skip) || !sServerFacade.IsAlive(unit) ||
-            !sServerFacade.IsHostileTo(unit, bot) || !bot->IsValidAttackTarget(unit) ||
-            !center->IsWithinDistInMap(unit, radius, false) || !IsCcMark(unit))
+            !center->IsWithinDistInMap(unit, radius, false) ||
+            !CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell)))
             continue;
         // Same verdicts as for an in-list mark, except that an untouched mark
         // stays held even while only marks fight elsewhere: that release ends
@@ -368,7 +371,7 @@ bool CcGuard::BreakableCcNear(float x, float y, float z, uint32 mapId, float rad
         mapId, x, y, z, radius);
 }
 
-bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius)
+bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell)
 {
     if (!center || !center->IsInWorld() || radius <= 0.0f)
         return false;
@@ -378,7 +381,7 @@ bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius)
         return true;
     if (BreakableCcNear(center, radius))
         return true;
-    return ProtectedEnemyNear(center, radius, true);
+    return ProtectedEnemyNear(center, radius, true, nullptr, spell);
 }
 
 bool CcGuard::BreakableCcNear(WorldObject* center, float radius)

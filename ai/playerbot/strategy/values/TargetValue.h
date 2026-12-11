@@ -103,10 +103,14 @@ namespace ai
         // crowd-control order clears this bot's own `rti cc`, so only the
         // icons still name it. A mark the burst cannot hit (a Moon on an ally)
         // never counts, and an untouched mark stays held while other marks are
-        // finished (CcMarkBlocksArea). `skip` (may be null) is not counted
-        // (CcGuardCountsUnit): Blade Flurry passes the rogue's own victim,
-        // which its proc never hits.
-        bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr);
+        // finished (CcMarkBlocksArea). Whether the burst can hit a mark is the
+        // caster's attack validity with `spell` (null when the area is not a
+        // spell): the core's enemy-area selector applies the same test, which
+        // admits an attackable neutral creature the pack has not engaged yet.
+        // `skip` (may be null) is not counted (CcGuardCountsUnit): Blade Flurry
+        // passes the rogue's own victim, which its proc never hits.
+        bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr,
+            SpellInfo const* spell = nullptr);
         // A CC mark fighting the group within `radius` of `center` whose CC
         // bot (the group bot with it as "rti cc target") can CC it now
         // (IsCcBotReadyFor), at any combat time, while other enemies are
@@ -134,8 +138,10 @@ namespace ai
         // a sheeped or sapped mob sits), or a protected enemy in it (a held CC
         // mark, or this bot's own mark it will CC next). The spell-data guard
         // and actions whose burst the data does not describe both read it, so
-        // they cannot disagree about what a blast may touch.
-        bool AreaSpellBlocked(WorldObject* center, float radius);
+        // they cannot disagree about what a blast may touch. `spell` is the
+        // area spell whose blast is judged (null when it is not one): it feeds
+        // the marked-unit hit test, so a neutral mark the spell can hit counts.
+        bool AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell = nullptr);
         // The breakable-CC half alone, forced to a spot and radius.
         bool BreakableCcNear(WorldObject* center, float radius);
         // A `.tb ignore` mob near the spell: within the ignore radius of this

@@ -121,6 +121,20 @@ int main()
     CHECK(!CcMarkBlocksArea(true, true, true));    // only marks left: kill them
     CHECK(!CcMarkBlocksArea(false, false, false)); // not a CC mark: nothing to spare
 
+    // Which icons hold a burst at all: the caster's attack validity with the
+    // area spell, the test the core's enemy-area selector applies. It rejects
+    // a friendly mark and accepts an attackable neutral creature, the untouched
+    // pack mob the party marks before the pull: a hostility test would let the
+    // burst hit it and start the fight the crowd control was meant to open.
+    {
+        auto const casterCanHit = [](bool friendly, bool attackableNeutral, bool hostile)
+        { return !friendly && (attackableNeutral || hostile); };
+        CHECK(CcMarkIconHoldsArea(true, casterCanHit(false, false, true)));   // hostile mark
+        CHECK(CcMarkIconHoldsArea(true, casterCanHit(false, true, false)));   // untouched, still neutral
+        CHECK(!CcMarkIconHoldsArea(true, casterCanHit(true, false, false)));  // Moon on an ally
+        CHECK(!CcMarkIconHoldsArea(false, casterCanHit(false, true, false))); // unmarked neutral mob
+    }
+
     // Interrupts on an enemy healer (Kick, Shield Bash, ...) skip a held
     // mark: a Moon Oracle casting Healing Wave in its hold window is the CC
     // bot's, and Kick / Shield Bash deal damage.

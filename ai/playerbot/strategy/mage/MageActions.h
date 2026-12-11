@@ -437,7 +437,7 @@ namespace ai
             if (!CastMeleeAoeSpellAction::isUseful())
                 return false;
             CcGuard ccGuard(ai);
-            return !ccGuard.AreaSpellBlocked(bot, radius);
+            return !ccGuard.AreaSpellBlocked(bot, radius, sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE));
         }
     };
 

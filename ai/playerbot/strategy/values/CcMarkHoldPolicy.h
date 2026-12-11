@@ -110,6 +110,17 @@ namespace ai
         return markProtected && (!inCombat || !onlyCcMarksLeft);
     }
 
+    // A raid mark inside an enemy area: it only counts when the icon sits on a
+    // crowd-control mark the caster's own area can hit. `casterCanHit` is the
+    // caster's attack validity with that spell (WorldObject::IsValidAttackTarget),
+    // the test the core's enemy-area selector applies: a mark on an ally fails
+    // it, while an attackable neutral creature passes it, so the pack the party
+    // marks before the pull is spared even though it never turned hostile.
+    inline bool CcMarkIconHoldsArea(bool ccMark, bool casterCanHit)
+    {
+        return ccMark && casterCanHit;
+    }
+
     // Single-target picks outside the target tournaments (interrupts on an
     // enemy healer: Kick, Shield Bash, Pummel, Counterspell, Hammer of
     // Justice, ...) skip a held mark like the tournaments do. They read the

@@ -3,7 +3,7 @@
 CastBlastWaveAction bursts in a 10-yard circle around the mage, so its isUseful
 asks the shared area guard (CcGuard::AreaSpellBlocked) about that circle: a
 sheeped or sapped mob in it, a `.tb ignore` mob near it, or a protected
-crowd-control mark in it holds the cast, and a clear area still casts. The same
+crowd-control mark in it (hostile or still neutral) holds the cast, and a clear area still casts. The same
 verdict is what the spell-data cast-start guard returns, so an action and a
 spell it does not describe cannot disagree about what a blast may touch.
 
@@ -47,19 +47,19 @@ def blast_wave_body(mage):
 
 
 def area_guard_body(tval_cpp):
-    return block(tval_cpp, "bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius)",
+    return block(tval_cpp, "bool CcGuard::AreaSpellBlocked(WorldObject* center, float radius",
                  "bool CcGuard::BreakableCcNear(WorldObject* center, float radius)")
 
 
 def protected_enemy_body(tval_cpp):
     return block(tval_cpp,
-                 "bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip)",
+                 "bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip",
                  "bool CcGuard::ReadyCcMarkNear(WorldObject* center, float radius)")
 
 
 def check_area_guard(tval_h, tval_cpp):
-    if "bool AreaSpellBlocked(WorldObject* center, float radius);" not in tval_h:
-        raise AssertionError("TargetValue.h must declare CcGuard::AreaSpellBlocked(center, radius)")
+    if "bool AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell = nullptr);" not in tval_h:
+        raise AssertionError("TargetValue.h must declare CcGuard::AreaSpellBlocked(center, radius, spell)")
     if "bool BreakableCcInArea(" in tval_h or "bool CcGuard::BreakableCcInArea(" in tval_cpp:
         raise AssertionError("the old breakable-CC-only spell scan must stay gone")
     body = area_guard_body(tval_cpp)
@@ -67,8 +67,8 @@ def check_area_guard(tval_h, tval_cpp):
         raise AssertionError("AreaSpellBlocked must honour `.tb ignore`")
     if "BreakableCcNear(center, radius)" not in body:
         raise AssertionError("AreaSpellBlocked must read the breakable-CC sight list")
-    if "ProtectedEnemyNear(center, radius, true)" not in body:
-        raise AssertionError("AreaSpellBlocked must spare a protected CC mark")
+    if "ProtectedEnemyNear(center, radius, true, nullptr, spell)" not in body:
+        raise AssertionError("AreaSpellBlocked must spare a protected CC mark, judged with the area spell")
 
 
 def check_assigned_mark_guard(tval_cpp):
@@ -88,10 +88,10 @@ def check_assigned_mark_guard(tval_cpp):
         raise AssertionError("the caster's own assignment misses a mark an order gave to another bot")
     if "IsCcMark(unit)" not in body:
         raise AssertionError("only a crowd-control mark icon counts, not every icon")
-    if "sServerFacade.IsHostileTo(unit, bot)" not in body:
-        raise AssertionError("a friendly raid mark (a Moon on an ally) must never hold the burst")
-    if "bot->IsValidAttackTarget(unit)" not in body:
-        raise AssertionError("only a unit the burst can hit may hold it")
+    if "sServerFacade.IsHostileTo(unit, bot)" in body:
+        raise AssertionError("hostility alone skips an attackable neutral CC mark the burst can hit")
+    if "CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell))" not in body:
+        raise AssertionError("a mark holds the burst only when the caster's area spell can hit it")
     if "CcMarkBlocksArea(" not in body:
         raise AssertionError("an untouched mark must stay held while only marks fight elsewhere")
     if "IsOwnReadyCcMark(unit)" not in body:
@@ -101,13 +101,14 @@ def check_assigned_mark_guard(tval_cpp):
 
 
 def check_callers(cast_cpp, mage):
-    if "return ccGuard.AreaSpellBlocked(center, radius);" not in cast_cpp:
-        raise AssertionError("the spell-data cast-start guard must return the shared verdict")
+    if "return ccGuard.AreaSpellBlocked(center, radius, info);" not in cast_cpp:
+        raise AssertionError("the spell-data cast-start guard must return the shared verdict for its spell")
     body = blast_wave_body(mage)
     if "CastMeleeAoeSpellAction::isUseful()" not in body:
         raise AssertionError("CastBlastWaveAction::isUseful must keep the base range gate")
-    if "ccGuard.AreaSpellBlocked(bot, radius)" not in body:
-        raise AssertionError("CastBlastWaveAction::isUseful must read the shared area guard")
+    if ("ccGuard.AreaSpellBlocked(bot, radius, sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE))"
+            not in body):
+        raise AssertionError("CastBlastWaveAction::isUseful must read the shared area guard with its spell")
 
 
 def check_known_spell_gate(mage, spells_cpp, talents_h, builds_csv):
@@ -151,26 +152,42 @@ class BlastWaveGuardTest(unittest.TestCase):
 
     def test_mutations_fail(self):
         with self.assertRaises(AssertionError):
-            check_area_guard(TVAL_H.replace("bool AreaSpellBlocked(WorldObject* center, float radius);", ""),
-                             TVAL_CPP)
+            check_area_guard(TVAL_H.replace(
+                "bool AreaSpellBlocked(WorldObject* center, float radius, SpellInfo const* spell = nullptr);",
+                "bool AreaSpellBlocked(WorldObject* center, float radius);"), TVAL_CPP)
         with self.assertRaises(AssertionError):
             check_area_guard(TVAL_H, TVAL_CPP.replace("if (IgnoredMobNear(center, radius))", "if (false)"))
         with self.assertRaises(AssertionError):
-            check_area_guard(TVAL_H, TVAL_CPP.replace("return ProtectedEnemyNear(center, radius, true);",
+            check_area_guard(TVAL_H, TVAL_CPP.replace("return ProtectedEnemyNear(center, radius, true, nullptr, spell);",
                                                       "return false;"))
+        with self.assertRaises(AssertionError):
+            check_area_guard(TVAL_H, TVAL_CPP.replace("ProtectedEnemyNear(center, radius, true, nullptr, spell)",
+                                                      "ProtectedEnemyNear(center, radius, true, nullptr)"))
         with self.assertRaises(AssertionError):
             check_assigned_mark_guard(TVAL_CPP.replace("group->GetTargetIcon(index)", "ObjectGuid()"))
         with self.assertRaises(AssertionError):
-            check_assigned_mark_guard(TVAL_CPP.replace("|| !IsCcMark(unit))", "|| false)"))
+            check_assigned_mark_guard(TVAL_CPP.replace(
+                "CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell))",
+                "CcMarkIconHoldsArea(true, bot->IsValidAttackTarget(unit, spell))"))
         with self.assertRaises(AssertionError):
-            check_assigned_mark_guard(TVAL_CPP.replace("!sServerFacade.IsHostileTo(unit, bot)", "false"))
+            check_assigned_mark_guard(TVAL_CPP.replace(
+                "!CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell))",
+                "!sServerFacade.IsHostileTo(unit, bot) || !bot->IsValidAttackTarget(unit)"))
+        with self.assertRaises(AssertionError):
+            check_assigned_mark_guard(TVAL_CPP.replace(
+                "bot->IsValidAttackTarget(unit, spell)", "bot->IsValidAttackTarget(unit)"))
         with self.assertRaises(AssertionError):
             check_assigned_mark_guard(TVAL_CPP.replace(
                 "CcMarkBlocksArea(IsCcTarget(unit), sServerFacade.IsInCombat(unit), OnlyMarksLeftCached())",
                 "IsHeldCcMark(unit)"))
         with self.assertRaises(AssertionError):
-            check_callers(CAST_CPP, MAGE.replace("ccGuard.AreaSpellBlocked(bot, radius)",
-                                                 "ccGuard.BreakableCcNear(bot, radius)"))
+            check_callers(CAST_CPP, MAGE.replace(
+                "ccGuard.AreaSpellBlocked(bot, radius, sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE))",
+                "ccGuard.BreakableCcNear(bot, radius)"))
+        with self.assertRaises(AssertionError):
+            check_callers(CAST_CPP, MAGE.replace(
+                "ccGuard.AreaSpellBlocked(bot, radius, sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE))",
+                "ccGuard.AreaSpellBlocked(bot, radius)"))
         with self.assertRaises(AssertionError):
             check_known_spell_gate(MAGE.replace("bool isUseful() override\n        {\n            if (!CastMeleeAoeSpellAction",
                                                 "bool isPossible() override { return true; }\n        bool isUseful() override\n        {\n            if (!CastMeleeAoeSpellAction"),

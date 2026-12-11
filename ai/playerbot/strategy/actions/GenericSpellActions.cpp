@@ -68,7 +68,7 @@ bool BreaksCcInArea(PlayerbotAI* ai, Player* bot, SpellInfo const* info, Unit* s
     // build 13 had the tank on the Moon mob inside its hold.
     WorldObject* const center = atTarget ? static_cast<WorldObject*>(spellTarget) : bot;
     CcGuard ccGuard(ai);
-    return ccGuard.AreaSpellBlocked(center, radius);
+    return ccGuard.AreaSpellBlocked(center, radius, info);
 }
 
 // The spell on a live cast bar (preparing or channeling), 0 when none. A
