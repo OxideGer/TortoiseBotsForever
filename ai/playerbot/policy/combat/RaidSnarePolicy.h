@@ -69,4 +69,15 @@ namespace ai
             return HowlGate::Cast;
         return inRaidGroup ? HowlGate::Skip : HowlGate::FallBack;
     }
+
+    // The gate above only decides a refusal. A raid Howl can still fail after
+    // it was allowed: execution refuses a cast that needs a turn while the bot
+    // moves without a real player master, and the engine then queues the
+    // Hamstring alternative, whose reach walk leaves the raid position. So a
+    // raid never dispatches the fallback, whatever stopped the cast; a dungeon
+    // keeps it (the runner or the healer-chaser is still worth the Hamstring).
+    inline bool HowlFallbackAllowed(bool inRaidGroup)
+    {
+        return !inRaidGroup;
+    }
 } // namespace ai

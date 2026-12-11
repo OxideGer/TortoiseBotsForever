@@ -75,6 +75,15 @@ int main()
     CHECK(PiercingHowlGate(true, 6, false, false, true) == HowlGate::Cast);
     std::cout << "  [PASS] a warrior without the talent never casts the howl\n";
 
+    // A raid Howl that execution refused after its probe passed (a moving
+    // bot without a real player master still has to turn): the engine would
+    // queue the node's Hamstring alternative, and its 30-yd reach walk leaves
+    // the raid position. The raid never dispatches that fallback, whatever
+    // stopped the cast; a dungeon keeps it.
+    CHECK(!HowlFallbackAllowed(true));
+    CHECK(HowlFallbackAllowed(false));
+    std::cout << "  [PASS] a raid howl never dispatches the hamstring fallback\n";
+
     std::cout << "All TortoiseBots raid snare policy tests passed.\n";
     return 0;
 }

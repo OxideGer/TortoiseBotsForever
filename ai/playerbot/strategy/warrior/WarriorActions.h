@@ -433,7 +433,9 @@ namespace ai
     //
     // A refused Howl is useless in a raid (HowlGate::Skip): the engine
     // pushes a node's alternatives (Hamstring in both dps specs) only after
-    // an impossible or failed action, never after a useless one.
+    // an impossible or failed action, never after a useless one. A raid cast
+    // that does fail after it was allowed (the movement facing gate) still
+    // stands the Hamstring fallback down (isAlternativeAllowed).
     // In a dungeon the refusal stays impossible (HowlGate::FallBack) so the
     // Hamstring fallback runs, and every reason not to cast the Howl (the
     // area guard beside an ignored or crowd-controlled mob, a school-immune
@@ -486,6 +488,13 @@ namespace ai
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
 
+        // A raid Howl that passed isUseful can still fail in execution (a
+        // moving bot without a real player master needs a turn first), and
+        // the engine would then queue the Hamstring alternative and its
+        // reach walk. Raid positioning refuses that fallback whatever
+        // stopped the cast; a dungeon keeps it.
+        bool isAlternativeAllowed() override { return HowlFallbackAllowed(InRaid()); }
+
     protected:
         // The same unit Gate reads: the base usefulness check finds the daze
         // on it (no recast while the runner stays slowed) and the base reach
@@ -495,7 +504,7 @@ namespace ai
         std::string GetReachActionName() override { return ""; }
 
     private:
-        bool InRaid()
+        bool InRaid() const
         {
             Group* group = bot->GetGroup();
             return group && group->isRaidGroup();
