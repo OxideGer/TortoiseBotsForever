@@ -73,6 +73,15 @@ inline bool WarlockCurseSwapsRunning(bool castPlayerOrdered, bool runningPlayerO
     return castPlayerOrdered && !runningPlayerOrdered;
 }
 
+// May a curse spread row cast on a secondary target? With no order at all the
+// automatic row may (today's behaviour); with an order set, only the curse
+// that order makes effective: a stale manual row must not overwrite the saved
+// order's aura on a target the bot switched away from.
+inline bool WarlockCurseSpreadCasts(bool anyOrder, bool castPlayerOrdered)
+{
+    return !anyOrder || castPlayerOrdered;
+}
+
 // At the debuff cap only a cast that replaces this caster's own curse in the
 // same slot gets through: the core swaps that aura, so the count does not
 // grow. A cast into the other slot adds a debuff and stays capped.

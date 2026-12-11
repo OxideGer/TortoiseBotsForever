@@ -97,6 +97,16 @@ inline bool CurseElementsOrdered(PlayerbotAI* ai)
     return CurseCastPlayerOrdered(ai, "curse of the elements");
 }
 
+// May this curse's spread row cast on a secondary target? With no order the
+// automatic row may; with an order set only the curse that order makes
+// effective can spread, so a stale manual row cannot overwrite the saved
+// order's aura on an enemy the bot switched away from.
+inline bool CurseSpreadCastAllowed(PlayerbotAI* ai, std::string const& spell)
+{
+    return TortoiseBots::WarlockCurseSpreadCasts(!OrderedCurseFor(ai).empty(),
+                                                CurseCastPlayerOrdered(ai, spell));
+}
+
 // The order replaces this caster's own curse in the cast's slot, so the debuff
 // cap must not hold the cast back while the spell is trained and the target is
 // alive.

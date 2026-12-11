@@ -143,6 +143,39 @@ class WarlockChoiceCurse(unittest.TestCase):
         cap = function(read(ORDER), 'inline bool CurseOrderReplacesOwnCurse')
         self.assertIn('CurseCastPlayerOrdered(ai, spell)', cap)
 
+    def test_spread_rows_cast_only_the_effective_order(self):
+        # A saved Doom order owns the Bane slot on every target. A stale
+        # `curse agony` row used to queue Agony on an attacker the bot had
+        # switched away from, replacing the Doom already there.
+        spread = function(read(POLICY), 'inline bool WarlockCurseSpreadCasts(bool anyOrder, bool castPlayerOrdered)')
+        self.assertIn('return !anyOrder || castPlayerOrdered;', spread)
+
+        helper = function(read(ORDER), 'inline bool CurseSpreadCastAllowed(PlayerbotAI* ai')
+        self.assertIn('!OrderedCurseFor(ai).empty()', helper)
+        self.assertIn('CurseCastPlayerOrdered(ai, spell)', helper)
+
+        trig = read(TRIGGERS)
+        rows = (('curse of agony', 'CurseOfAgonyOnAttackerTrigger'),
+                ('curse of doom', 'CurseOfDoomOnAttackerTrigger'),
+                ('curse of recklessness', 'CurseOfRecklessnessOnAttackerTrigger'),
+                ('curse of weakness', 'CurseOfWeaknessOnAttackerTrigger'),
+                ('curse of tongues', 'CurseOfTonguesOnAttackerTrigger'))
+        for spell, name in rows:
+            body = function(trig, 'bool %s::IsActive()' % name)
+            self.assertIn('ChoiceCurseRowActive(ai, "%s", CurseManualRowActive(ai, "%s"))' % (spell, spell), body)
+            self.assertIn('DebuffOnAttackerTrigger::IsActive()', body)
+
+        actions = read(ACTIONS)
+        base = klass(actions, 'class CastCurseOnAttackerAction')
+        self.assertIn('class CastCurseOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction', base)
+        self.assertIn('CurseSpreadCastAllowed(ai, GetSpellName())', base)
+        self.assertIn('CastRangedDebuffSpellOnAttackerAction::isUseful()', base)
+        for name in ('CastCurseOfAgonyOnAttackerAction', 'CastCurseOfDoomOnAttackerAction',
+                     'CastCurseOfTheElementsOnAttackerAction', 'CastCurseOfRecklessnessOnAttackerAction',
+                     'CastCurseOfWeaknessOnAttackerAction', 'CastCurseOfTonguesOnAttackerAction'):
+            self.assertIn('class %s : public CastCurseOnAttackerAction' % name, actions,
+                          '%s would still overwrite the order on a spread target' % name)
+
     def test_an_ordered_curse_goes_through_the_debuff_cap(self):
         # The trigger cap keeps new debuffs off a full target. An ordered curse
         # replaces this caster's own curse in the same slot, so the count stays

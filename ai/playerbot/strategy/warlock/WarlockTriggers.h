@@ -166,6 +166,7 @@ namespace ai
     {
     public:
         CurseOfAgonyOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of agony") {}
+        bool IsActive() override;
     };
 
     class CurseOfDoomTrigger : public WarlockCurseTrigger
@@ -179,6 +180,7 @@ namespace ai
     {
     public:
         CurseOfDoomOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of doom") {}
+        bool IsActive() override;
     };
 
     class CurseOfTheElementsTrigger : public WarlockCurseTrigger
@@ -207,6 +209,7 @@ namespace ai
     {
     public:
         CurseOfRecklessnessOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of recklessness") {}
+        bool IsActive() override;
     };
 
     class CurseOfWeaknessTrigger : public WarlockCurseTrigger
@@ -220,6 +223,7 @@ namespace ai
     {
     public:
         CurseOfWeaknessOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of weakness") {}
+        bool IsActive() override;
     };
 
     class CurseOfTonguesTrigger : public WarlockCurseTrigger
@@ -233,6 +237,7 @@ namespace ai
     {
     public:
         CurseOfTonguesOnAttackerTrigger(PlayerbotAI* ai) : DebuffOnAttackerTrigger(ai, "curse of tongues") {}
+        bool IsActive() override;
     };
 
     class SiphonLifeOnAttackerTrigger : public DebuffOnAttackerTrigger

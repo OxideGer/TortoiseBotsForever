@@ -227,6 +227,43 @@ Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()
     return context->GetValue<Unit*>(manual ? "warlock spread attacker manual" : "warlock spread attacker", spell);
 }
 
+// A curse spread row fires only for the effective order: a stale manual row
+// must not queue its curse on a secondary attacker beside the saved order.
+bool CurseOfAgonyOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of agony", CurseManualRowActive(ai, "curse of agony")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfDoomOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of doom", CurseManualRowActive(ai, "curse of doom")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfRecklessnessOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of recklessness", CurseManualRowActive(ai, "curse of recklessness")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfWeaknessOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of weakness", CurseManualRowActive(ai, "curse of weakness")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
+bool CurseOfTonguesOnAttackerTrigger::IsActive()
+{
+    if (!ChoiceCurseRowActive(ai, "curse of tongues", CurseManualRowActive(ai, "curse of tongues")))
+        return false;
+    return DebuffOnAttackerTrigger::IsActive();
+}
+
 // Out-of-combat tap discipline (review pr-593): the OOC rows beat food/drink
 // on relevance (9 > 6), so an ungated tap stands the bot up mid-meal and
 // ping-pongs sit/stand/tap. Between pulls the bot eats first, then taps:

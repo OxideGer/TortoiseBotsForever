@@ -126,6 +126,26 @@ static void TestSwapNeedsTheOnlyOrder()
     CHECK(WarlockCurseSwapsRunning(false, true) == false);
 }
 
+// A curse spread row casts only the effective order: with no order the
+// automatic row may, and beside an order only the curse that order selects.
+// A target switch leaves the saved order's aura on the enemy the bot left.
+static void TestSpreadCastsOnlyTheEffectiveOrder()
+{
+    CHECK(WarlockCurseSpreadCasts(false, false));
+    CHECK(WarlockCurseSpreadCasts(false, true));
+    CHECK(WarlockCurseSpreadCasts(true, true));
+    CHECK(WarlockCurseSpreadCasts(true, false) == false);
+
+    // Saved Doom, stale Agony row: Agony must not spread; Doom may.
+    CHECK(WarlockCurseSpreadCasts(true, WarlockCurseIsPlayerOrdered("curse of doom", "curse of agony", true)) == false);
+    CHECK(WarlockCurseSpreadCasts(true, WarlockCurseIsPlayerOrdered("curse of doom", "curse of doom", false)));
+    // The inverse: saved Agony, stale Doom row.
+    CHECK(WarlockCurseSpreadCasts(true, WarlockCurseIsPlayerOrdered("curse of agony", "curse of doom", true)) == false);
+    CHECK(WarlockCurseSpreadCasts(true, WarlockCurseIsPlayerOrdered("curse of agony", "curse of agony", false)));
+    // A row in the other slot is a separate order and still spreads.
+    CHECK(WarlockCurseSpreadCasts(true, WarlockCurseIsPlayerOrdered("curse of doom", "curse of the elements", true)));
+}
+
 // The debuff cap: an order that replaces this caster's own curse in the same
 // slot keeps the count flat; an order into the other slot (or an automatic
 // pick) would add a debuff and stays capped.
@@ -145,6 +165,7 @@ int main()
     TestSavedOrderKeepsItsCurseUp();
     TestSlots();
     TestSwapNeedsTheOnlyOrder();
+    TestSpreadCastsOnlyTheEffectiveOrder();
     TestCapAllowsOnlyInPlaceReplacement();
     std::printf("All %d warlock curse slot checks PASSED!\n", checks);
     return 0;

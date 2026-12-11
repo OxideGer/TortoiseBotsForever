@@ -280,10 +280,25 @@ namespace ai
         CastCurseOfAgonyAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of agony") {}
     };
 
-    class CastCurseOfAgonyOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    // A curse spread row casts only while its curse is the effective order (or
+    // nothing is ordered): after a target switch a stale manual row must not
+    // overwrite the saved order's aura on the enemy the bot left behind.
+    class CastCurseOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
     {
     public:
-        CastCurseOfAgonyOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of agony") {}
+        CastCurseOnAttackerAction(PlayerbotAI* ai, std::string spell)
+            : CastRangedDebuffSpellOnAttackerAction(ai, spell) {}
+        bool isUseful() override
+        {
+            return CurseSpreadCastAllowed(ai, GetSpellName()) &&
+                   CastRangedDebuffSpellOnAttackerAction::isUseful();
+        }
+    };
+
+    class CastCurseOfAgonyOnAttackerAction : public CastCurseOnAttackerAction
+    {
+    public:
+        CastCurseOfAgonyOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of agony") {}
     };
 
     class CastCurseOfDoomAction : public CastCurseSlotAction
@@ -292,10 +307,10 @@ namespace ai
         CastCurseOfDoomAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of doom") {}
     };
 
-    class CastCurseOfDoomOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfDoomOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-		CastCurseOfDoomOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of doom") {}
+		CastCurseOfDoomOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of doom") {}
     };
 
 
@@ -305,10 +320,10 @@ namespace ai
         CastCurseOfTheElementsAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of the elements") {}
     };
 
-    class CastCurseOfTheElementsOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfTheElementsOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfTheElementsOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of the elements") {}
+        CastCurseOfTheElementsOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of the elements") {}
 
     protected:
         std::string GetTargetName() override
@@ -325,10 +340,10 @@ namespace ai
         CastCurseOfRecklessnessAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of recklessness") {}
     };
 
-    class CastCurseOfRecklessnessOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfRecklessnessOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfRecklessnessOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of recklessness") {}
+        CastCurseOfRecklessnessOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of recklessness") {}
     };
 
     class CastCurseOfWeaknessAction : public CastCurseSlotAction
@@ -337,10 +352,10 @@ namespace ai
         CastCurseOfWeaknessAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of weakness") {}
     };
 
-    class CastCurseOfWeaknessOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfWeaknessOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfWeaknessOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of weakness") {}
+        CastCurseOfWeaknessOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of weakness") {}
     };
 
     class CastCurseOfTonguesAction : public CastCurseSlotAction
@@ -349,10 +364,10 @@ namespace ai
         CastCurseOfTonguesAction(PlayerbotAI* ai) : CastCurseSlotAction(ai, "curse of tongues") {}
     };
 
-    class CastCurseOfTonguesOnAttackerAction : public CastRangedDebuffSpellOnAttackerAction
+    class CastCurseOfTonguesOnAttackerAction : public CastCurseOnAttackerAction
     {
     public:
-        CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastRangedDebuffSpellOnAttackerAction(ai, "curse of tongues") {}
+        CastCurseOfTonguesOnAttackerAction(PlayerbotAI* ai) : CastCurseOnAttackerAction(ai, "curse of tongues") {}
     };
 
     class CastDemonicSacrificeAction : public CastBuffSpellAction
