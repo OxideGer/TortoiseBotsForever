@@ -8,6 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
+REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
 STRATEGY = (ROOT / "ai/playerbot/strategy/generic/CombatStrategy.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
@@ -209,8 +210,12 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertIn("return 1.0f;", fn[asked:asked + 120])
         kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action)", "\n}\n")
         for allowed in ("CastHealingSpellAction", "CurePartyMemberAction", "BuffOnPartyAction",
-                        "GreaterBuffOnPartyAction", "CastProtectSpellAction", "ReachPartyMemberToHealAction"):
+                        "GreaterBuffOnPartyAction", "CastProtectSpellAction", "ReachPartyMemberToHealAction",
+                        "ReachSpellAction"):
             self.assertIn("dynamic_cast<%s*>" % allowed, kind)
+        # The party buffs and protection casts queue "reach spell" (CastBuffSpellAction), so that walk must pass too; it is the
+        # leashed reach: free toward a party member, bounded toward an enemy.
+        self.assertIn("StandPullLeashVerdict(ai, bot, GetTarget(), range,", REACH_H)
         # Judgement and the melee weave are plain casts/attacks: no generic cast allowance may slip them through.
         paladin = (ROOT / "ai/playerbot/strategy/paladin/PaladinActions.h").read_text()
         self.assertIn("class CastJudgementAction : public CastMeleeDebuffSpellAction", paladin)

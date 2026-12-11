@@ -230,14 +230,17 @@ uint8 WaitForAttackStrategy::GetWaitTime(PlayerbotAI* ai)
 namespace
 {
 // dmn-r9c: the actions a healer may still use in a stand pull's join delay: its heals, defensive support on the party (shields,
-// dispels) and the walk a heal out of range needs. Judgement, the melee weave and every damage cast stay waited.
+// dispels) and the walk those need. The party buffs and protection casts queue the generic "reach spell" (CastBuffSpellAction),
+// the heals and dispels "reach party member to heal"; a walk toward a party member is free under the leash, one toward an enemy
+// is leashed (StandPullLeashVerdict). Judgement, the melee weave and every damage cast stay waited.
 bool IsStandPullHealerSupport(Action* action)
 {
     if (!action)
         return false;
     return dynamic_cast<CastHealingSpellAction*>(action) || dynamic_cast<CurePartyMemberAction*>(action) ||
         dynamic_cast<BuffOnPartyAction*>(action) || dynamic_cast<GreaterBuffOnPartyAction*>(action) ||
-        dynamic_cast<CastProtectSpellAction*>(action) || dynamic_cast<ReachPartyMemberToHealAction*>(action);
+        dynamic_cast<CastProtectSpellAction*>(action) || dynamic_cast<ReachPartyMemberToHealAction*>(action) ||
+        dynamic_cast<ReachSpellAction*>(action);
 }
 }
 
