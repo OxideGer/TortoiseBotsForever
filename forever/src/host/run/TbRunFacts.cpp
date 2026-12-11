@@ -91,12 +91,17 @@ struct CcKnownRead
 };
 
 // A member's own walk back to the lead bot (MemberFact::pathToLead/pathLenYd), read for a member more than
-// DungeonRun::kFellThroughDzYd below the lead bot: does a complete navmesh path reach it, and how long is it.
+// DungeonRun::kFellThroughDzYd below the lead bot: does a complete navmesh path reach it, and how long is it. Kept for
+// DungeonRun::kFellWayReadMs, and only for the end points it was read at (kFellWayMoveYd, the copy too): a read taken
+// before either end moved somewhere a route reaches the member never decides a teleport (FellThroughNoWalk).
 struct MemberWayRead
 {
     uint32 atMs = 0;
     bool pathToLead = false;
     float pathLenYd = 0.0f;
+    float botX = 0.0f, botY = 0.0f, botZ = 0.0f;
+    float leadX = 0.0f, leadY = 0.0f, leadZ = 0.0f;
+    uint32 instanceId = 0;
 };
 
 struct RunState
@@ -600,22 +605,40 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 }
 
 // ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd) ----
-// One PathGenerator query a member, at most once per 5 s (MemberWayRead): read only for a member more than
-// DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete navmesh path to
-// the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight line stays unread
-// there (the fall rule reads the path alone).
+// One PathGenerator query a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end
+// moved kFellWayMoveYd or the member changed copy: the answer is always for where the member stands now. Read only for
+// a member more than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete
+// navmesh path to the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight
+// line stays unread there (the fall rule reads the path alone).
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
     MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
-    if (!read.atMs || c.nowMs - read.atMs >= 5000)
+    float const botX = bot->GetPositionX();
+    float const botY = bot->GetPositionY();
+    float const botZ = bot->GetPositionZ();
+    float const leadX = lead->GetPositionX();
+    float const leadY = lead->GetPositionY();
+    float const leadZ = lead->GetPositionZ();
+    bool const moved = !read.atMs ||
+        ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd ||
+        ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd ||
+        read.instanceId != bot->GetInstanceId();
+    if (moved || c.nowMs - read.atMs >= DungeonRun::kFellWayReadMs)
     {
         read.atMs = c.nowMs ? c.nowMs : 1;
         read.pathToLead = false;
         read.pathLenYd = 0.0f;
-        fx::PathObs const p = QueryPath(c, bot, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
+        read.botX = botX;
+        read.botY = botY;
+        read.botZ = botZ;
+        read.leadX = leadX;
+        read.leadY = leadY;
+        read.leadZ = leadZ;
+        read.instanceId = bot->GetInstanceId();
+        fx::PathObs const p = QueryPath(c, bot, leadX, leadY, leadZ);
         if (p.valid && p.lengthYd > 0.0f &&
             DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ,
-                lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()))
+                leadX, leadY, leadZ))
         {
             read.pathToLead = true;
             read.pathLenYd = p.lengthYd;
@@ -623,6 +646,8 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     }
     m.pathToLead = read.pathToLead;
     m.pathLenYd = read.pathLenYd;
+    m.pathLeadRead = true;
+    m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
 }
 
 // ---- creature -> plain observation ----

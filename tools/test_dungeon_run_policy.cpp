@@ -15537,10 +15537,11 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
 // outside any regroup. A summon is a walk on this host (D3), and a walk from under the road makes no way: the ladder's
 // summon-walk spent its budget with the member still down there and the gather ceiling paused naming it (the far bring
 // was handed a no-way walk only in a regroup, #968). Now: a member this far BELOW the lead bot (kFellThroughDzYd) with
-// no walk back to it is the same case, and the far bring teleports it before any pause. Height alone is no fall: a member
-// on a ramp or stairs down there (a complete path back) is only detouring, and one the plan's own walk already moves is
-// walking, not fallen. The blocks stay as today: a member merely lower, one above, a raid, a real player in the party, or
-// the revive return key off are no bring.
+// a fresh read that found no walk back to it is the same case, and the far bring teleports it before any pause. Height
+// alone is no fall, and neither is a long path: a member on a ramp or stairs down there (a complete path back, however
+// far round it switchbacks) is only detouring, a failed read taken before the member moved is no evidence, and one the
+// plan's own walk already moves is walking, not fallen. The blocks stay as today: a member merely lower, one above, a
+// raid, a real player in the party, or the revive return key off are no bring.
 static void TestFellThroughMemberIsBroughtOutsideARegroup()
 {
     DungeonPlan plan;
@@ -15553,7 +15554,8 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         bool paused = false;
         std::string note;
     };
-    auto run = [&](float dz, bool raid, bool player, bool reviveRouteReturn, bool pathBack = false, float pathYd = 0.0f)
+    auto run = [&](float dz, bool raid, bool player, bool reviveRouteReturn, bool pathBack = false, float pathYd = 0.0f,
+                   bool pathRead = true, std::uint32_t pathAge = 0)
     {
         Run r = Start(&plan);
         Facts f = Party(0);
@@ -15566,6 +15568,8 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         rogue.y = 66.0f;
         rogue.pathToLead = pathBack;
         rogue.pathLenYd = pathYd;
+        rogue.pathLeadRead = pathRead;
+        rogue.pathLeadAgeMs = pathAge;
         f.members = {Mem("Tanky", 0.0f), rogue};
         f.maxMemberYd = 66.0f;
         f.units = {Unit(7, 1, 50)};
@@ -15592,9 +15596,18 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     Outcome const ramp = run(-65.0f, false, false, true, true, 80.0f);
     CHECK(!ramp.brought && ramp.paused);
     CHECK(ramp.note.find("Rogue") != std::string::npos);
-    // A path that makes no way (far longer than the straight line): still no walk climbs back.
-    Outcome const longWay = run(-65.0f, false, false, true, true, 300.0f);
-    CHECK(longWay.brought && longWay.due && longWay.running && !longWay.paused);
+    // A walkable switchback that first takes the member away from the lead bot: the path is complete and long, and a
+    // path length ratio would call it a fall — a route is a route, no teleport (the summon walk's budget is spent with
+    // no straight-line gain, which alone is no evidence of a fall).
+    Outcome const switchback = run(-65.0f, false, false, true, true, 300.0f);
+    CHECK(!switchback.brought && switchback.paused);
+    CHECK(switchback.note.find("Rogue") != std::string::npos);
+    // A failed read taken before the member moved (past kFellWayFreshMs) is no evidence either: no teleport on it.
+    Outcome const stale = run(-65.0f, false, false, true, false, 0.0f, true, kFellWayFreshMs + 1);
+    CHECK(!stale.brought && stale.paused);
+    // A member whose way back was never read: the height alone decides nothing.
+    Outcome const unread = run(-65.0f, false, false, true, false, 0.0f, false);
+    CHECK(!unread.brought && unread.paused);
     // Merely lower than the lead bot (under kFellThroughDzYd): today's ladder and pause, no bring.
     Outcome const lower = run(-15.0f, false, false, true);
     CHECK(!lower.brought && lower.paused);
@@ -15616,7 +15629,9 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     Run walking = Start(&plan);
     Facts walkingFacts = Party(0);
     walkingFacts.reviveRouteReturn = true;
-    walkingFacts.members = {Mem("Tanky", 0.0f), Mem("Rogue", 66.0f, -65.0f)};
+    MemberFact fellRogue = Mem("Rogue", 66.0f, -65.0f);
+    fellRogue.pathLeadRead = true;
+    walkingFacts.members = {Mem("Tanky", 0.0f), fellRogue};
     walkingFacts.maxMemberYd = 66.0f;
     walking.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
     walking.routeReturn["Rogue"] = Run::RouteReturn{};
@@ -15628,6 +15643,78 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     UpdateSummonWalks(fallen, walkingFacts, kTickMs);
     CHECK(fallen.summonWalks.empty() && fallen.farBringDue.count("Rogue") == 1);
 }
+
+// Issue #1248 item 2, the deferred half: the floor-fall handoff queues its member for the far bring, but the dispatch
+// can be held (an unread member slot, a lead bot in a fight, a plan boss engaged). The fall can clear while it waits: the
+// member finds a ramp back, or climbs to the lead bot's floor. The queue entry remembers only a name, so a held teleport
+// used to fire later on a member that was no longer fallen. Now the entry carries its source (Run::farBringFell) and
+// FarBringTick revalidates the fall (height and a fresh failed read) before the teleport; FarBringPending does not wait
+// for one either.
+static void TestFellThroughHandoffRevalidatedBeforeTheBring()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    auto queued = [&](Run& r, Facts& f, MemberFact& rogue)
+    {
+        f = Party(0);
+        f.reviveRouteReturn = true;
+        rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadRead = true;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        f.maxMemberYd = 66.0f;
+        r = Start(&plan);
+        r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+        UpdateSummonWalks(r, f, kTickMs);
+        CHECK(r.summonWalks.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+    };
+    std::string order;
+    // Held by an unread slot; the member finds a walk back in the meantime: no teleport, the entry goes.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        f.unreadMemberSlots = 1;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+        f.unreadMemberSlots = 0;
+        f.members[1].pathToLead = true;
+        f.members[1].pathLenYd = 90.0f;
+        CHECK(!FarBringPending(r, f));
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
+        CHECK(r.state == State::Running);
+    }
+    // Held by a lead bot in a fight; the member climbs back to the lead bot's floor: no teleport either.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        f.leadInCombat = true;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        f.leadInCombat = false;
+        f.members[1].dz = -15.0f;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
+    }
+    // The same hold with the fall still true: the bring goes out once the slot is read.
+    {
+        Run r;
+        Facts f;
+        MemberFact rogue;
+        queued(r, f, rogue);
+        f.unreadMemberSlots = 1;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        f.unreadMemberSlots = 0;
+        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(order == "bring Rogue");
+    }
+}
+
 
 // Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).
 // Before: the lead bot up at the entrance held the rogue there (FillHold), its three held summons (walks on this host)
@@ -66529,6 +66616,7 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestFellThroughMemberIsBroughtOutsideARegroup();
+    TestFellThroughHandoffRevalidatedBeforeTheBring();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();

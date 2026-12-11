@@ -177,6 +177,13 @@ constexpr float kStragglerGainYd = 5.0f;          // ... came less than this clo
 // 128 -> 62.9 under the road): no walk climbs back from there, so a summon-turned walk that makes no way is the far
 // bring's. Height alone is no fall: the member's own way back is read too (FellThroughNoWalk).
 constexpr float kFellThroughDzYd = 20.0f;
+// The glue's read of that member's own way back (MemberFact::pathToLead) is reused at most this long, and only while
+// neither end moved more than kFellWayMoveYd since it: a fresh FAILED read is what a fall handoff needs, never one
+// taken before a route (or a ramp) reached the member where it stands now (FellThroughNoWalk). One query a member a
+// few seconds, so a member walking a long ramp does not pay one every tick.
+constexpr std::uint32_t kFellWayReadMs = 5000;
+constexpr std::uint32_t kFellWayFreshMs = 6000;
+constexpr float kFellWayMoveYd = 3.0f;
 constexpr float kStillYd = 2.0f;                   // a bot that moved less than this ...
 constexpr std::uint32_t kStillMs = 6000;          // ... in this long stands still (stuck: summoned at a ceiling)
 // The test speed's leash (lead decision 2026-10-25, SCHOLO-REFAST-AUDIT 1.5): a fast walk holds once a living bot is
@@ -1861,6 +1868,12 @@ struct MemberFact
     bool losLead = false;
     bool pathToLead = false;
     float pathLenYd = 0.0f;
+    // pathLeadRead: the glue read that path for where the member stands now (the read above or below is no guess).
+    // pathLeadAgeMs: how long ago it read it (the glue's clock). A fall handoff asks for a fresh failed read
+    // (kFellWayFreshMs), so a cached answer from before the member moved somewhere a route reaches it never queues a
+    // teleport. Unread: false, 0.
+    bool pathLeadRead = false;
+    std::uint32_t pathLeadAgeMs = 0;
     // A healer's line of sight to the lead bot, read fresh each tick by a host that asks for Facts::healerPullGate (the pull's
     // healer gate, HealerOutOfReach). Unread: false.
     bool healerSight = false;
@@ -3961,6 +3974,11 @@ struct Run
     // member is back or gone; farBringTries and farBringMs are the step's (ResetStep clears them): kRouteReturnBringTries
     // teleports a member a step, kRouteReturnResendMs apart, then the run pauses naming it.
     std::unordered_set<std::string> farBringDue;
+    // The far-bring members whose queue entry came from the floor-fall handoff (UpdateSummonWalks). The fall is their
+    // only reason to be queued, and it can clear while the dispatch is held (an unread member slot, a lead bot in a
+    // fight): FarBringTick revalidates it before the teleport and drops a member that regained a walk or climbed back
+    // to the lead bot's floor, and FarBringPending does not wait for one. Pruned with farBringDue.
+    std::unordered_set<std::string> farBringFell;
     // #1031: the far-bring members that came from a gather summon refused `unreachable` (OrderRefused): their teleport is
     // held, whenever it comes due, while the party is a raid, has a real player, or the lead bot is the far one
     // (UnreachableBringHeld). Pruned with farBringDue (FarBringTick).
@@ -5452,6 +5470,7 @@ inline void Pause(Run& r, const std::string& why)
     r.summonWalks.clear();
     r.routeReturnFailed.clear(); // a resume walks the route again with a fresh clock
     r.farBringDue.clear();       // ... and the far bring starts over with it
+    r.farBringFell.clear();
     // A full wipe's return still owed when the run stops is never dropped silently (#828): the run's events name it,
     // and a resume pays it. The pause's own note still says why it stopped. Only a party the return applies to ever
     // latches one (WipeReturnApplies: bots only, no raid, the walk-back rescue on), so a real player's or a raid's
@@ -7188,13 +7207,14 @@ inline bool OutOfGather(const MemberFact& m)
     return m.yd > kGatherYd || std::fabs(m.dz) > kStragglerDzYd;
 }
 
-// A member fallen through the floor: more than kFellThroughDzYd below the lead bot with no walk back to it — the
-// glue's read finds no complete navmesh path to the lead bot, or one that makes no way (far longer than the straight
-// line, the shape WedgedOutOfReach reads). A ramp or stairs down there DO make a path, and a member walking one is on
-// a detour, never fallen: its summon-turned walk spending no straight-line progress is no fall by itself.
+// A member fallen through the floor: more than kFellThroughDzYd below the lead bot with a FRESH read of its own way
+// back that found none (no complete navmesh path to the lead bot). A complete path is a walk — a ramp or stairs, even
+// one that switchbacks and first takes the member away from the lead bot — so it is never a fall, however long it is
+// (a path length ratio misreads exactly those switchbacks as falls). A read taken for where the member stood before it
+// moved is no evidence either: only a fresh read, of a member still deep below, decides.
 inline bool FellThroughNoWalk(const MemberFact& m)
 {
-    return m.dz < -kFellThroughDzYd && (!m.pathToLead || m.pathLenYd > 2.5f * m.yd);
+    return m.dz < -kFellThroughDzYd && m.pathLeadRead && !m.pathToLead && m.pathLeadAgeMs <= kFellWayFreshMs;
 }
 
 // The run's own planned walk back owns the member (a route return, or the summon fallback that turned into one): that
@@ -7240,11 +7260,16 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
                 // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before); the
                 // dispatch gate holds it while a slot is unread. A member fallen through the floor outside a regroup
-                // (kFellThroughDzYd below the lead bot with no walk back to it, and not on the plan's own walk) is
-                // the same no-way walk: it is handed over too.
+                // (kFellThroughDzYd below the lead bot with a fresh read that found no walk back to it, and not on the
+                // plan's own walk) is the same no-way walk: it is handed over too, tagged with that source so the
+                // far bring revalidates the fall before it teleports (the dispatch may be held a while).
                 if ((r.regroup || (FellThroughNoWalk(*m) && !OnPlannedWalk(r, it->first))) && f.players.empty() &&
                     !f.raid.on && f.reviveRouteReturn)
+                {
                     r.farBringDue.insert(it->first);
+                    if (!r.regroup)
+                        r.farBringFell.insert(it->first);
+                }
                 it = r.summonWalks.erase(it);
                 continue;
             }
@@ -31277,6 +31302,7 @@ inline void ArmReviveBring(Run& r, const std::string& name, const MemberFact& m)
     st.revivedMs = r.runMs;
     r.reviveBring[name] = st;
     r.farBringDue.erase(name);
+    r.farBringFell.erase(name);
     r.reviveSummons.erase(name);
     r.reviveSummonYd.erase(name);
     r.summonWalks.erase(name);
@@ -32101,6 +32127,10 @@ inline bool FarBringPending(const Run& r, const Facts& f)
         const MemberFact* m = MemberNamed(f, name);
         if (!m || m->offPlanMap || m->otherCopy || m->frozen || m->held || m->inCombat || m->attackers > 0)
             continue;
+        // A member queued by the floor-fall handoff whose fall no longer holds (a fresh read found a walk back, or it
+        // climbed to the lead bot's floor): no teleport is due, so no ceiling waits for one (FarBringTick drops it).
+        if (r.farBringFell.count(name) && !FellThroughNoWalk(*m))
+            continue;
         return true;
     }
     return false;
@@ -32136,6 +32166,8 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     (void)dt;
     for (auto it = r.farBringUnreachable.begin(); it != r.farBringUnreachable.end();)
         it = r.farBringDue.count(*it) ? std::next(it) : r.farBringUnreachable.erase(it);
+    for (auto it = r.farBringFell.begin(); it != r.farBringFell.end();)
+        it = r.farBringDue.count(*it) ? std::next(it) : r.farBringFell.erase(it);
     if (!r.farBringUnreachable.empty())
         (void)LeadInOtherPart(r, f); // the verdict UnreachableBringHeld reads, from this tick's facts
     if (r.farBringDue.empty())
@@ -32144,19 +32176,26 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
     if (!f.reviveRouteReturn)
     {
         r.farBringDue.clear();
+        r.farBringFell.clear();
         return false;
     }
     if (r.state != State::Running || !r.plan)
     {
         r.farBringDue.clear();
+        r.farBringFell.clear();
         return false;
     }
-    // Back with the party (alive, within the gather and on its floor): no teleport for it.
+    // Back with the party (alive, within the gather and on its floor): no teleport for it. A member queued by the
+    // floor-fall handoff that regained a walk back (a fresh read) or climbed to the lead bot's floor is no fall any
+    // more: its queue entry goes too, even while the dispatch below is held (an unread slot, a lead bot in a fight).
     for (auto it = r.farBringDue.begin(); it != r.farBringDue.end();)
     {
         const MemberFact* m = MemberNamed(f, *it);
         bool const back = m && m->yd <= kGatherYd && std::fabs(m->dz) <= kStragglerDzYd;
-        it = back ? r.farBringDue.erase(it) : std::next(it);
+        bool const fellGone = r.farBringFell.count(*it) && (!m || !FellThroughNoWalk(*m));
+        if (back || fellGone)
+            r.farBringFell.erase(*it);
+        it = (back || fellGone) ? r.farBringDue.erase(it) : std::next(it);
     }
     if (r.farBringDue.empty())
         return false;
