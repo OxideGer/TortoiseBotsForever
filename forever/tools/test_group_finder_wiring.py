@@ -13,6 +13,7 @@ standalone by forever/tools/test_group_finder_policy.cpp and the fill policy by 
   8 the fill timer, the activity table and the join rule come from TbGroupFinderPure.h
   9 the off build registers nothing through its lfg stub
  10 a release a battleground or battlefield raid blocks is kept and retried on later passes
+ 11 a pending release waits out a far transfer, and a binding is checked before the party ungroup
 """
 import pathlib
 import re
@@ -159,6 +160,28 @@ class Wiring(unittest.TestCase):
         shutdown = self.hooks[self.hooks.index("void OnShutdown() override"):]
         self.assertIn("S().pending.clear();", shutdown)
 
+    def test_a_release_survives_a_far_transfer(self):
+        # ObjectAccessor::FindPlayer hides a player between worlds, so a prune pass during the battleground exit worldport
+        # must not read the bot as logged out: its session still exists, and the pending release waits for the
+        # acknowledgement. Ditto the immediate release, which then queues instead of reporting the bot gone.
+        start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
+        body = self.hooks[start:self.hooks.index("void ReleaseBots(", start)]
+        self.assertIn("if (!bot || !bot->IsInWorld())", body)
+        self.assertIn("return !BotMgr::Instance().IsBot(member);", body)
+        retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
+        retry_body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
+        self.assertIn("facts.loggedIn = BotMgr::Instance().IsBot(pending.member);", retry_body)
+        self.assertIn("facts.inWorld = inWorld;", retry_body)
+
+    def test_release_keeps_another_masters_binding(self):
+        # A commander bind can change the master without changing the party, and BotMgr::Ungroup clears the master with
+        # the party: the ownership check must come before the ungroup, or the listing wipes that binding.
+        start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
+        body = self.hooks[start:self.hooks.index("void ReleaseBots(", start)]
+        checked = body.index("!OwnsMaster(owner, master)")
+        ungrouped = body.index("BotMgr::Instance().Ungroup(member)")
+        self.assertLess(checked, ungrouped)
+
     def test_release_only_touches_the_listings_party(self):
         # A battleground or battlefield raid a bot sits in is never ungrouped: only the group saved in the listing.
         start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
@@ -211,7 +234,7 @@ class Wiring(unittest.TestCase):
         owns = self.hooks.index("bool OwnsMaster(Owner const& owner, ObjectGuid master)")
         self.assertIn("(master == owner.leader || (!owner.player.IsEmpty() && master == owner.player))",
                       self.hooks[owns:start])
-        self.assertEqual(body.count("OwnsMaster(owner, master)"), 1)
+        self.assertEqual(body.count("OwnsMaster(owner, master)"), 2)   # ungrouped and before the party ungroup
 
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.

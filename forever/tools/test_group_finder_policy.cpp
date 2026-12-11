@@ -3,7 +3,7 @@
 //
 // The cases are the ones the live hooks depend on: the client's plain and shifted activity ids, the five-player dungeon
 // chosen for a level (raids are never filled), the listing's own timer, the per-faction listing bound, the rule that
-// lets a player join a bot-led group, and the retry of a release a battleground or battlefield raid blocks.
+// lets a player join a bot-led group, and the retry of a release a raid match or a far transfer blocks.
 #include "forever/src/host/TbGroupFinderPure.h"
 
 #include <cstdio>
@@ -122,7 +122,7 @@ int main()
         CHECK(gf::DepartedMembers(members, [](int) { return false; }) == members);
     }
 
-    // ---- a release a raid blocks waits for the match and is retried, never dropped ----
+    // ---- a release a raid or a transfer blocks waits and is retried, never dropped ----
     {
         gf::ReleaseFacts free;
         CHECK(gf::ReleaseStepFor(free) == gf::ReleaseStep::HandBack);
@@ -132,12 +132,19 @@ int main()
         gf::ReleaseFacts inRaidOtherParty = inRaid;
         inRaidOtherParty.otherGroup = true;   // the raid is the current group, so the listing's party is not
         CHECK(gf::ReleaseStepFor(inRaidOtherParty) == gf::ReleaseStep::Wait);
-        gf::ReleaseFacts gone;
-        gone.inWorld = false;
-        CHECK(gf::ReleaseStepFor(gone) == gf::ReleaseStep::Forget);
+        // A logged-in bot between worlds (the worldport of a battleground exit) is not a logged-out one: the pending
+        // release must survive the pass that finds no player.
+        gf::ReleaseFacts inTransfer;
+        inTransfer.inWorld = false;
+        CHECK(gf::ReleaseStepFor(inTransfer) == gf::ReleaseStep::Wait);
+        gf::ReleaseFacts loggedOut;
+        loggedOut.loggedIn = false;
+        loggedOut.inWorld = false;
+        CHECK(gf::ReleaseStepFor(loggedOut) == gf::ReleaseStep::Forget);
         gf::ReleaseFacts otherParty;
         otherParty.otherGroup = true;
         CHECK(gf::ReleaseStepFor(otherParty) == gf::ReleaseStep::Forget);
+        // A commander bind changes the master without changing the party: the listing must not clear it.
         gf::ReleaseFacts otherMaster;
         otherMaster.otherMaster = true;
         CHECK(gf::ReleaseStepFor(otherMaster) == gf::ReleaseStep::Forget);

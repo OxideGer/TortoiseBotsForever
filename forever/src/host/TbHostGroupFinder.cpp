@@ -167,11 +167,15 @@ bool OwnsMaster(Owner const& owner, ObjectGuid master)
 
 // Hands one bot of the listing back to the free pool. A bot that left for another party keeps it and nothing is done.
 // Returns false when the hand-back cannot run yet: a battleground or battlefield raid holds the bot until the match ends,
-// and the free pool refuses a bot that is still grouped or mastered.
+// a far transfer needs its acknowledgement, and the free pool refuses a bot that is still grouped or mastered.
 bool HandBackMember(Owner const& owner, ObjectGuid member)
 {
     Player* bot = ObjectAccessor::FindPlayer(member);
-    Group* botGroup = bot && bot->IsInWorld() ? bot->GetGroup() : nullptr;
+    // A bot between worlds (the worldport of a battleground exit, say) has no player to look up, but its session is still
+    // logged in: the release waits for the acknowledgement instead of going with a logged-out bot's.
+    if (!bot || !bot->IsInWorld())
+        return !BotMgr::Instance().IsBot(member);
+    Group* botGroup = bot->GetGroup();
     // A battleground or battlefield raid a bot is in is none of the listing's business: it lets go of the bot when the
     // match ends, and until then the bot stays mastered to the owner the match took it from.
     if (botGroup && (botGroup->isBGGroup() || botGroup->isBFGroup()))
@@ -187,6 +191,11 @@ bool HandBackMember(Owner const& owner, ObjectGuid member)
     }
     if (botGroup->GetGUID() != owner.group)
         return true;   // another party holds it now: that party's business, not this listing's
+    // A commander can bind the bot to someone else without changing its party: BotMgr::Ungroup clears that binding with the
+    // party, so a foreign master is left alone here.
+    ObjectGuid const master = BotMgr::Instance().MasterOf(member);
+    if (!master.IsEmpty() && !OwnsMaster(owner, master))
+        return true;
     // Only the listing's own party is ungrouped: the core promotes a follower when the leader leaves, so the caller hands
     // the followers back first.
     BotMgr::Instance().Ungroup(member);
@@ -238,6 +247,7 @@ bool TryPendingRelease(PendingRelease const& pending)
     bool const listingGroup = !raidGroup && group && group->GetGUID() == pending.owner.group;
     ObjectGuid const master = BotMgr::Instance().MasterOf(pending.member);
     ReleaseFacts facts;
+    facts.loggedIn = BotMgr::Instance().IsBot(pending.member);
     facts.inWorld = inWorld;
     facts.raidGroup = raidGroup;
     facts.otherGroup = group && !raidGroup && !listingGroup;
