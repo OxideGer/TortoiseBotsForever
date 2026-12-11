@@ -135,6 +135,25 @@ int main()
         CHECK(!CcMarkIconHoldsArea(false, casterCanHit(false, true, false))); // unmarked neutral mob
     }
 
+    // The core's enemy-area selector spans a cylinder, not a column: the height
+    // difference is bounded by the radius too. A marked mob on the floor below
+    // (or above) stands horizontally close but can never be hit, so it must not
+    // hold the burst for the whole fight while its pack stays untouched.
+    CHECK(CcMarkInAreaCylinder(true, 10.0f, 9.5f));    // same floor: inside
+    CHECK(CcMarkInAreaCylinder(true, 10.0f, -10.0f));  // the core allows |dz| == radius
+    CHECK(!CcMarkInAreaCylinder(true, 10.0f, 10.5f));  // just above the cylinder
+    CHECK(!CcMarkInAreaCylinder(true, 10.0f, -40.0f)); // one floor below
+    CHECK(!CcMarkInAreaCylinder(false, 10.0f, 0.0f));  // horizontally outside anyway
+    CHECK(!CcMarkInAreaCylinder(true, 0.0f, 0.0f));    // no area
+    {
+        // The reported veto: an otherwise eligible mark on another floor. The
+        // burst goes; the same mark at the same height still holds it.
+        auto const markHoldsBurst = [](bool horizontal, float radius, float dz)
+        { return CcMarkIconHoldsArea(true, true) && CcMarkInAreaCylinder(horizontal, radius, dz); };
+        CHECK(markHoldsBurst(true, 10.0f, 2.0f));
+        CHECK(!markHoldsBurst(true, 10.0f, 40.0f));
+    }
+
     // Interrupts on an enemy healer (Kick, Shield Bash, ...) skip a held
     // mark: a Moon Oracle casting Healing Wave in its hold window is the CC
     // bot's, and Kick / Shield Bash deal damage.

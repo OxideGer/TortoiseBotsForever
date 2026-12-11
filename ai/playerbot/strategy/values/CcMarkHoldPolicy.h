@@ -121,6 +121,17 @@ namespace ai
         return ccMark && casterCanHit;
     }
 
+    // The core's enemy-area selector tests a unit as a cylinder: horizontal
+    // reach inside the radius and a height difference no bigger than the
+    // radius (WorldObjectSpellAreaTargetCheck). A marked mob on another floor
+    // stands horizontally close but can never be hit, so it must not hold a
+    // burst the whole fight while its pack stays untouched.
+    inline bool CcMarkInAreaCylinder(bool horizontallyInside, float radius, float heightDifference)
+    {
+        return horizontallyInside && radius > 0.0f &&
+            heightDifference >= -radius && heightDifference <= radius;
+    }
+
     // Single-target picks outside the target tournaments (interrupts on an
     // enemy healer: Kick, Shield Bash, Pummel, Counterspell, Hammer of
     // Justice, ...) skip a held mark like the tournaments do. They read the

@@ -107,6 +107,9 @@ namespace ai
         // caster's attack validity with `spell` (null when the area is not a
         // spell): the core's enemy-area selector applies the same test, which
         // admits an attackable neutral creature the pack has not engaged yet.
+        // A mark also has to stand inside the blast's cylinder: the core bounds
+        // the height difference by the radius, so a mark on another floor never
+        // holds the burst (CcMarkInAreaCylinder).
         // `skip` (may be null) is not counted (CcGuardCountsUnit): Blade Flurry
         // passes the rogue's own victim, which its proc never hits.
         bool ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip = nullptr,

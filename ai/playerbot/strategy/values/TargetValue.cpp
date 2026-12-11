@@ -249,9 +249,12 @@ bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool include
         // by what this bot's area can hit, the same test the core's enemy-area
         // selector applies (WorldObject::IsValidAttackTarget). A friendly mark
         // fails it; an attackable neutral mob the pack has not engaged yet
-        // passes it, and the blast would hit that mob all the same.
+        // passes it, and the blast would hit that mob all the same. It must
+        // also stand inside the blast's cylinder: a mark on another floor is
+        // horizontally close but out of vertical reach.
         if (!unit || !CcGuardCountsUnit(unit == skip) || !sServerFacade.IsAlive(unit) ||
-            !center->IsWithinDistInMap(unit, radius, false) ||
+            !CcMarkInAreaCylinder(center->IsWithinDistInMap(unit, radius, false), radius,
+                unit->GetPositionZ() - center->GetPositionZ()) ||
             !CcMarkIconHoldsArea(IsCcMark(unit), bot->IsValidAttackTarget(unit, spell)))
             continue;
         // Same verdicts as for an in-list mark, except that an untouched mark
