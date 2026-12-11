@@ -1596,6 +1596,7 @@ void ReadLead(Ctx& c, Facts& f)
     lo.moving = IsMovingCompat(lead);
     lo.casting = lead->IsNonMeleeSpellCast(true, false, true);
     lo.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    lo.falling = lead->IsFalling(); // the off-floor rescue's guard: a lead bot in the air is no stuck one
     // The lead's role, every tick: the escort guard and follow key on it while the party is out of combat, and a unit on
     // the event's NPC alone does not put the party in a fight. The guard block below stays the fight read.
     lo.isTank = IsTankMember(lead);

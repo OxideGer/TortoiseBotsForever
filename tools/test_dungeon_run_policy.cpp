@@ -10,6 +10,8 @@
 #include "../forever/src/host/run/TbPlanMatch.h"
 
 #include <cstdio>
+#include <functional>
+#include <map>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -125,6 +127,16 @@ static void RescueReadAt(Facts& f, float x, float y, float z)
     f.rescueReadY = y;
     f.rescueReadZ = z;
     f.rescueReach.clear();
+}
+
+// The off-floor teleport's proof as a run that has watched the lead bot stand still over its floor holds it (OffFloorConfirmTick).
+static void OffFloorProven(Run& r, const Facts& f)
+{
+    r.offFloorSeen = true;
+    r.offFloorX = f.leadX;
+    r.offFloorY = f.leadY;
+    r.offFloorZ = f.leadZ;
+    r.offFloorStillMs = kOffFloorConfirmMs;
 }
 
 static UnitFact Unit(std::uint64_t guid, std::uint32_t entry, float dist)
@@ -40707,6 +40719,7 @@ static void TestLeadOffFloorTeleportsToTheLastReachedPoint()
         f.members = {Mem("Tanky", 0), Mem("Rhan", 150)};
         std::string order;
         r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        OffFloorProven(r, f);
         CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
         CHECK(r.summonRefusedOffFloor);
         CHECK(LeadOffFloorPauseTick(r, f));
@@ -40774,6 +40787,7 @@ static void TestOffFloorRescueLandsOnTheLastClearedPull()
     {
         std::string order;
         r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        OffFloorProven(r, f);
         CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
         CHECK(r.summonRefusedOffFloor);
         CHECK(LeadOffFloorPauseTick(r, f));
@@ -40845,6 +40859,7 @@ static void TestOffFloorRescueSkipsAnUncheckedLanding()
     {
         std::string order;
         r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        OffFloorProven(r, f);
         CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
         CHECK(r.summonRefusedOffFloor);
         CHECK(LeadOffFloorPauseTick(r, f));
@@ -40902,6 +40917,7 @@ static void TestOffFloorRescueOnClearedPullWalksBackWithoutARepull()
     std::string order;
     f.raid.on = true;
     r.leadOffFloorMs = kLeadOffFloorPauseMs;
+    OffFloorProven(r, f);
     CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
     CHECK(r.summonRefusedOffFloor);
     CHECK(LeadOffFloorPauseTick(r, f));
@@ -67848,6 +67864,461 @@ static void TestPrekillSelection()
     CHECK((selectedSpawns(5) == std::set<std::uint32_t>{1, 2, 4, 5, 6, 7}));
 }
 
+// ---- TBF #1248 r9: the rescue's lifecycle, its landing value and its teleport guard ----
+
+// A lead bot hanging 12 yd over its floor, a party member far behind, a pack on the way (the off-floor rescue's own facts).
+static Facts HangingLeadFacts()
+{
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadZ = 90.0f;
+    f.leadFloorZ = 77.68f;
+    f.leadOffFloor = true;
+    f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 68.0f)};
+    f.maxMemberYd = 68.0f;
+    f.units = {Unit(7, 1, 20)};
+    return f;
+}
+
+// Ticks until the off-floor rescue is armed (the gather's 30 s, the confirmation, the lifecycle's arm).
+static Run ArmedOffFloorRun(DungeonPlan& plan, const Facts& f)
+{
+    Run r = Start(&plan, 1);
+    std::uint32_t ticks = 0;
+    while (r.state == State::Running && !r.strandDue && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+    {
+        Tick(r, f, kTickMs);
+        ++ticks;
+    }
+    return r;
+}
+
+// The landing is ONE value: the pure judgement over its inputs (the executor calls the same function), the value built
+// from the rounded coordinates, the order written from it, and the hostile check made at its landing.
+static void TestRescueSpotIsOneValueForEveryCheck()
+{
+    // The pure judgement, every input.
+    float const nan = std::numeric_limits<float>::quiet_NaN();
+    struct Row
+    {
+        bool found;
+        float floorZ;
+        bool wetPoint, wetLanding, swim, swimPoint, swimLanding;
+        RescueSpotVerdict want;
+    };
+    Row const rows[] = {
+        {true, 10.0f, false, false, false, false, false, RescueSpotVerdict::Ok},
+        {true, 8.0f, false, false, false, false, false, RescueSpotVerdict::Ok},       // the band's lower edge
+        {true, 7.99f, false, false, false, false, false, RescueSpotVerdict::OffBand}, // a floor below the band
+        {true, 10.5f, false, false, false, false, false, RescueSpotVerdict::Ok},      // the band's upper edge
+        {true, 10.51f, false, false, false, false, false, RescueSpotVerdict::OffBand}, // an overhead floor
+        {false, 10.0f, false, false, false, false, false, RescueSpotVerdict::NoFloor},
+        {true, nan, false, false, false, false, false, RescueSpotVerdict::NoFloor},
+        {true, 10.0f, true, false, false, false, false, RescueSpotVerdict::Wet},
+        {true, 10.0f, false, true, false, false, false, RescueSpotVerdict::Wet},      // dry row, wet landing
+        {true, 10.0f, true, true, true, true, true, RescueSpotVerdict::Ok},           // the swim mode may land in water
+        {true, 10.0f, true, true, true, true, false, RescueSpotVerdict::Wet},         // ... only if both heights allow it
+        {true, 10.0f, true, true, true, false, true, RescueSpotVerdict::Wet},
+    };
+    for (Row const& row : rows)
+        CHECK(RescueSpotJudge(row.found, row.floorZ, 10.0f, row.wetPoint, row.wetLanding, row.swim, row.swimPoint,
+                  row.swimLanding) == row.want);
+
+    // The value is built from the order's rounded coordinates: a row that is dry as written and wet where the order puts
+    // it is no landing (the executor judges the rounded coordinates, so the policy must too).
+    Facts f = Party(0);
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.pointLiquid = [](float x, float, float) { return x >= 10.09f; };
+    CHECK(!PointInLiquid(&f, 10.06f, 5.0f, 3.0f)); // the row's own coordinates are dry
+    RescueSpot const wet = RescueSpotOf(&f, 10.06f, 5.0f, 3.0f);
+    CHECK(wet.x == 10.1f && wet.y == 5.0f && wet.z == 3.0f);
+    CHECK(wet.verdict == RescueSpotVerdict::Wet && !wet.Ok());
+    RescueSpot const dry = RescueSpotOf(&f, 10.02f, 5.0f, 3.0f); // rounds to 10.0: dry
+    CHECK(dry.Ok() && dry.x == 10.0f);
+    // The order is written from the value alone.
+    CHECK(RescueOrderText("1.0 2.0 3.0", dry, false) == "rescue from 1.0 2.0 3.0 to 10.0 5.0 3.0");
+    CHECK(RescueOrderText("1.0 2.0 3.0", dry, true) == "rescue from 1.0 2.0 3.0 to 10.0 5.0 3.0 skip");
+    // A stacked floor, no floor and no floor reader.
+    Facts stacked = f;
+    stacked.pointLiquid = [](float, float, float) { return false; };
+    stacked.pointFloorZ = [](float, float, float z) { return z - 3.0f; };
+    CHECK(RescueSpotOf(&stacked, 1.0f, 1.0f, 3.0f).verdict == RescueSpotVerdict::OffBand);
+    stacked.pointFloorZ = [nan](float, float, float) { return nan; };
+    CHECK(RescueSpotOf(&stacked, 1.0f, 1.0f, 3.0f).verdict == RescueSpotVerdict::NoFloor);
+    Facts bare = Party(0);
+    CHECK(RescueSpotOf(&bare, 1.0f, 1.0f, 3.0f).Ok()); // no reader: the point itself, as before
+    CHECK(RescueSpotOf(&bare, 1.0f, 1.0f, 3.0f).landingZ == 3.0f);
+    // Hostiles are judged at the value's landing (floor + kSkipFloorAboveYd), never at the row's height.
+    Facts g = Party(0);
+    g.pointFloorZ = [](float, float, float z) { return z; };
+    RescueSpot const spot = RescueSpotOf(&g, 4.0f, 595.0f, 10.0f);
+    CHECK(spot.landingZ == 10.5f);
+    StandPackReach mob;
+    mob.x = 4.0f;
+    mob.y = 595.0f;
+    mob.z = 10.0f + ai::kAggroFloorDz + 0.25f; // outside the cutoff at z = 10, inside it at the landing
+    mob.reachYd = 10.0f;
+    std::vector<StandPackReach> const read = {mob};
+    CHECK(!LiveHostileNearPoint(read, 4.0f, 595.0f, 10.0f));
+    CHECK(RescueSpotHostileHeld(spot, read));
+}
+
+// Every picker and the send judge the same value: a candidate that is dry at its row and wet at its rounded coordinates is
+// never chosen (the earlier point is), and the plan point's own rescue is held without a scan or an order.
+static void TestRescueRoundingNeverChoosesAWetLanding()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f, 0.0f, 10.0f), Step(PlanStepKind::Move, 10.06f, 0.0f, 10.0f),
+        Step(PlanStepKind::Move, 40.0f, 0.0f, 10.0f)};
+    Facts f = StrandFacts(-960.0f, 620.0f, 10.0f);
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    f.pointLiquid = [](float x, float, float) { return x >= 10.09f && x < 20.0f; };
+    {
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        CHECK(SafePointAtOrBefore(r, 2, 1, &f) == 0); // step 2 is dry as written, wet where the order puts it
+        CHECK(SafePointAtOrBefore(r, 2, 1) == 1);     // no read: the point itself, as before
+    }
+    {
+        // The plan point's own rescue: held at once, no scan is asked for it, no order goes out.
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        std::string order;
+        for (int i = 0; i < 5; ++i)
+        {
+            CHECK(StrandedTeleportTick(r, f, kTickMs, order));
+            CHECK(order.empty());
+            CHECK(!(r.rescueScanWanted && r.rescueScanX == 10.06f)); // a refused point is no subject of a scan
+        }
+        CHECK(!r.strandOn);
+    }
+    {
+        // The same point dry at its rounded coordinates: read, then sent, and the order carries the value's coordinates.
+        Facts dry = f;
+        dry.pointLiquid = [](float, float, float) { return false; };
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        std::string order;
+        CHECK(StrandedTeleportTick(r, dry, kTickMs, order) && order.empty()); // asks for the read
+        CHECK(r.rescueScanWanted);
+        RescueReadClear(dry, r);
+        CHECK(StrandedTeleportTick(r, dry, kTickMs, order));
+        CHECK(order == "rescue from -960.0 620.0 10.0 to 10.1 0.0 10.0");
+    }
+}
+
+// THE off-floor teleport decision, table: the same rules as the fall rescue's FellTeleportAuthorized (positive proof only,
+// every other state refuses, a bot in water, in the air or aboard a transport is never proven).
+static void TestOffFloorTeleportAuthorizedTable()
+{
+    struct Row
+    {
+        bool alive, offFloor, inWater, falling, onTransport;
+        std::uint32_t stillMs;
+        bool want;
+    };
+    Row const rows[] = {
+        {true, true, false, false, false, kOffFloorConfirmMs, true},
+        {true, true, false, false, false, kOffFloorConfirmMs + 5000, true},
+        {true, true, false, false, false, kOffFloorConfirmMs - 1, false}, // not confirmed yet
+        {true, true, false, false, false, 0, false},                      // the first sighting
+        {true, false, false, false, false, kOffFloorConfirmMs, false},    // on its floor
+        {false, true, false, false, false, kOffFloorConfirmMs, false},    // dead
+        {true, true, true, false, false, kOffFloorConfirmMs, false},      // in water
+        {true, true, false, true, false, kOffFloorConfirmMs, false},      // falling
+        {true, true, false, false, true, kOffFloorConfirmMs, false},      // aboard a transport
+        {true, true, true, true, true, kOffFloorConfirmMs, false},
+    };
+    for (Row const& row : rows)
+    {
+        OffFloorFacts s;
+        s.alive = row.alive;
+        s.offFloor = row.offFloor;
+        s.inWater = row.inWater;
+        s.falling = row.falling;
+        s.onTransport = row.onTransport;
+        s.stillMs = row.stillMs;
+        CHECK(OffFloorTeleportAuthorized(s) == row.want);
+    }
+    // The default facts authorize nothing.
+    CHECK(!OffFloorTeleportAuthorized(OffFloorFacts()));
+}
+
+// The proof's clock: the first sighting starts it, standing within kOffFloorConfirmYd counts, and a move, the floor, water,
+// the air or a transport starts it over.
+static void TestOffFloorConfirmTickTable()
+{
+    Run r;
+    Facts f = HangingLeadFacts();
+    f.leadX = 5.0f;
+    f.leadY = 6.0f;
+    OffFloorConfirmTick(r, f, kTickMs);
+    CHECK(r.offFloorSeen && r.offFloorStillMs == 0 && !OffFloorTeleportAuthorized(OffFloorFactsOf(r, f)));
+    OffFloorConfirmTick(r, f, kTickMs);
+    CHECK(r.offFloorStillMs == kTickMs && !OffFloorTeleportAuthorized(OffFloorFactsOf(r, f)));
+    OffFloorConfirmTick(r, f, kTickMs);
+    CHECK(r.offFloorStillMs == 2 * kTickMs && OffFloorTeleportAuthorized(OffFloorFactsOf(r, f)));
+    // A drift inside the radius still counts.
+    Facts drift = f;
+    drift.leadX += kOffFloorConfirmYd * 0.5f;
+    OffFloorConfirmTick(r, drift, kTickMs);
+    CHECK(r.offFloorStillMs == 3 * kTickMs);
+    // Each of these starts the proof over, and the next sighting is a first one again.
+    auto restart = [&](Facts g)
+    {
+        OffFloorConfirmTick(r, f, kTickMs);
+        OffFloorConfirmTick(r, f, kTickMs);
+        OffFloorConfirmTick(r, f, kTickMs);
+        CHECK(OffFloorTeleportAuthorized(OffFloorFactsOf(r, f)));
+        OffFloorConfirmTick(r, g, kTickMs);
+        CHECK(!OffFloorTeleportAuthorized(OffFloorFactsOf(r, g)) && r.offFloorStillMs == 0);
+    };
+    Facts moved = f;
+    moved.leadX += kOffFloorConfirmYd + 0.5f;
+    restart(moved);
+    Facts landed = f;
+    landed.leadOffFloor = false;
+    restart(landed);
+    Facts wet = f;
+    wet.leadInWater = true;
+    restart(wet);
+    Facts falling = f;
+    falling.leadFalling = true;
+    restart(falling);
+    Facts boat = f;
+    boat.leadOnTransport = true;
+    restart(boat);
+    Facts dead = f;
+    dead.leadAlive = false;
+    restart(dead);
+}
+
+// The off-floor rescue never arms for a lead bot that is not proven off the floor: in water, falling, aboard a transport or
+// moving about. The run pauses as it did before the rescue existed.
+static void TestOffFloorRescueNeverTeleportsAnUnprovenLead()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    struct Case
+    {
+        const char* name;
+        void (*apply)(Facts&);
+    };
+    Case const cases[] = {
+        {"in water", [](Facts& f) { f.leadInWater = true; }},
+        {"falling", [](Facts& f) { f.leadFalling = true; }},
+        {"aboard a transport", [](Facts& f) { f.leadOnTransport = true; }},
+    };
+    for (Case const& c : cases)
+    {
+        Run r = Start(&plan, 1);
+        Facts f = HangingLeadFacts();
+        c.apply(f);
+        std::uint32_t ticks = 0;
+        bool sent = false;
+        while (r.state == State::Running && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            if (Tick(r, f, kTickMs).find("rescue ") != std::string::npos)
+                sent = true;
+            CHECK(!r.strandDue && !r.strandOffFloor && !r.rescueArmed && !r.rescueScanWanted);
+            ++ticks;
+        }
+        CHECK(!sent);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7)");
+    }
+    // A lead bot that keeps moving is never confirmed either.
+    {
+        Run r = Start(&plan, 1);
+        Facts f = HangingLeadFacts();
+        std::uint32_t ticks = 0;
+        while (r.state == State::Running && ticks < 4 * kLeadOffFloorPauseMs / kTickMs)
+        {
+            f.leadX = (ticks % 2 == 0) ? 0.0f : 5.0f; // 5 yd back and forth every tick: never within a yard for 2 s
+            Tick(r, f, kTickMs);
+            CHECK(!r.strandDue && !r.strandOffFloor);
+            ++ticks;
+        }
+    }
+}
+
+// Every exit of the armed off-floor rescue disarms its lifecycle: the ask, the counters, the clock and the off-floor flag go
+// together, and nothing is sent. (Landing reached is TestOffFloorRescueLandsDisarms below.)
+static void TestRescueLifecycleEveryExitDisarms()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    DungeonPlan other = plan;
+    other.name = "another plan";
+    auto disarmed = [](const Run& r)
+    {
+        return !r.rescueArmed && !r.rescueScanWanted && !r.rescueJoinScanWanted && !r.strandOffFloor && r.rescueAskLog.empty() &&
+            r.rescueClockMs == 0 && r.rescueScanMs == 0 && r.rescueHoldMs == 0 && !r.offFloorSeen;
+    };
+    struct Event
+    {
+        const char* name;
+        bool viaTick;
+        std::function<void(Run&, Facts&)> apply;
+    };
+    std::vector<Event> const events = {
+        {"the lead bot lands", true, [](Run&, Facts& f) { f.leadOffFloor = false; }},
+        {"the lead bot swims", true, [](Run&, Facts& f) { f.leadInWater = true; }},
+        {"the lead bot falls", true, [](Run&, Facts& f) { f.leadFalling = true; }},
+        {"the lead bot boards a transport", true, [](Run&, Facts& f) { f.leadOnTransport = true; }},
+        {"the lead bot moves away", true, [](Run&, Facts& f) { f.leadX += 5.0f; }},
+        {"the lead bot dies", true, [](Run&, Facts& f) { f.leadAlive = false; }},
+        {"the plan is swapped", true, [&other](Run& r, Facts&) { r.plan = &other; }},
+        {"the run pauses", false, [](Run& r, Facts&) { Pause(r, "paused by a test"); }},
+        {"the run ends", false, [](Run& r, Facts&) { EndRunEarly(r, "ended by a test"); }},
+        {"the step resets", false, [](Run& r, Facts&) { ResetStep(r); }},
+    };
+    for (Event const& e : events)
+    {
+        Facts f = HangingLeadFacts();
+        Run r = ArmedOffFloorRun(plan, f);
+        CHECK(r.strandDue && r.strandOffFloor && r.rescueArmed && r.rescueScanWanted && r.rescueAskLog.size() == 1);
+        e.apply(r, f);
+        bool sent = false;
+        if (e.viaTick)
+            for (int i = 0; i < 3; ++i)
+                if (Tick(r, f, kTickMs).find("rescue ") != std::string::npos)
+                    sent = true;
+        CHECK(!sent);
+        CHECK(!r.strandOffFloor && !r.rescueArmed && !r.rescueScanWanted && !r.rescueJoinScanWanted);
+        if (!e.viaTick)
+            CHECK(disarmed(r));
+    }
+}
+
+// Landing reached: the settled teleport ends the lifecycle (the ask, the clock, the guard).
+static void TestOffFloorRescueLandsDisarms()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    Facts f = HangingLeadFacts();
+    Run r = ArmedOffFloorRun(plan, f);
+    CHECK(r.strandDue && r.strandOffFloor && r.rescueArmed);
+    RescueReadClear(f, r);
+    std::string const order = Tick(r, f);
+    CHECK(order.compare(0, 7, "rescue ") == 0);
+    CHECK(r.strandOn && r.strandOffFloor && !r.rescueScanWanted); // sent: the guard stays up until it settles
+    Facts atPoint = Party(0.0f);
+    atPoint.leadAlive = true;
+    atPoint.members = {Mem("Tanky", 0.0f), Mem("Rhan", 0.0f)};
+    for (std::uint32_t ms = kTickMs; ms <= kStrandSettleMs; ms += kTickMs)
+        Tick(r, atPoint);
+    CHECK(!r.strandOn && !r.strandOffFloor && !r.rescueArmed && !r.rescueScanWanted && r.rescueAskLog.empty());
+}
+
+// The one clock: the host answers every ask of the off-floor rescue with a hostile standing on the asked spot, for as long as
+// the run asks; no spot is asked again inside kRescueScanGapMs, the asks stay inside kRescueScanBudget, and a paused run asks
+// for nothing.
+static void TestOffFloorRescueScansOnTheOneClock()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    Facts f = HangingLeadFacts();
+    f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 68.0f)};
+    f.members[1].x = 68.0f;
+    Run r = ArmedOffFloorRun(plan, f);
+    CHECK(r.strandDue && r.strandOffFloor);
+    std::map<std::string, int> lastOpen;
+    int openings = 0;
+    int scansAfterPause = 0;
+    bool wasOpen = false;
+    float lastX = 0.0f, lastY = 0.0f;
+    for (int tick = 0; tick < 200; ++tick)
+    {
+        Facts h = f;
+        if (r.rescueScanWanted)
+        {
+            bool const sameSpot = wasOpen && r.rescueScanX == lastX && r.rescueScanY == lastY;
+            if (!sameSpot)
+            {
+                ++openings;
+                char key[64];
+                std::snprintf(key, sizeof key, "%.1f/%.1f", r.rescueScanX, r.rescueScanY);
+                auto const it = lastOpen.find(key);
+                if (it != lastOpen.end())
+                    CHECK(tick - it->second >= static_cast<int>(kRescueScanGapMs / kTickMs));
+                lastOpen[key] = tick;
+            }
+            if (r.state == State::Paused)
+                ++scansAfterPause;
+            lastX = r.rescueScanX;
+            lastY = r.rescueScanY;
+            h.rescueRead = true;
+            h.rescueReadX = r.rescueScanX;
+            h.rescueReadY = r.rescueScanY;
+            h.rescueReadZ = r.rescueScanZ;
+            StandPackReach mob;
+            mob.x = r.rescueScanX;
+            mob.y = r.rescueScanY;
+            mob.z = r.rescueScanZ;
+            mob.reachYd = 20.0f;
+            h.rescueReach = {mob};
+        }
+        wasOpen = r.rescueScanWanted;
+        Tick(r, h);
+    }
+    CHECK(openings >= 1 && openings <= static_cast<int>(kRescueScanBudget));
+    CHECK(scansAfterPause == 0);
+    CHECK(r.state == State::Paused && !r.rescueScanWanted && !r.rescueArmed);
+}
+
+// The throttle itself, every branch: an open ask for the spot continues; the same spot is not asked again inside the gap (whatever
+// was asked in between) or after the budget; another spot is a new ask; and a rescue that is not the off-floor one keeps its
+// own cadence.
+static void TestRescueScanOpenTable()
+{
+    Run r;
+    CHECK(RescueScanOpen(r, 1.0f, 2.0f, 3.0f) && r.rescueAskLog.empty()); // not the off-floor rescue: never throttled or logged
+    r.strandOffFloor = true;
+    CHECK(RescueScanOpen(r, 1.0f, 2.0f, 3.0f) && r.rescueAskLog.size() == 1); // the first ask
+    r.rescueScanWanted = true;
+    r.rescueScanX = 1.0f;
+    r.rescueScanY = 2.0f;
+    r.rescueScanZ = 3.0f;
+    CHECK(RescueScanOpen(r, 1.0f, 2.0f, 3.0f) && r.rescueAskLog.size() == 1); // the open ask continues, not counted
+    r.rescueScanWanted = false;                                              // answered
+    r.rescueClockMs = kRescueScanGapMs - 1;
+    CHECK(!RescueScanOpen(r, 1.0f, 2.0f, 3.0f) && r.rescueAskLog.size() == 1); // the same spot, inside the gap
+    CHECK(RescueScanOpen(r, 90.0f, 2.0f, 3.0f) && r.rescueAskLog.size() == 2); // another spot
+    CHECK(!RescueScanOpen(r, 1.0f, 2.0f, 3.0f));                               // ... never frees the first one
+    r.rescueClockMs = kRescueScanGapMs;
+    CHECK(RescueScanOpen(r, 1.0f, 2.0f, 3.0f) && r.rescueAskLog.size() == 3); // the gap passed
+    while (r.rescueAskLog.size() < kRescueScanBudget)
+        r.rescueAskLog.push_back(Run::RescueAsk());
+    CHECK(!RescueScanOpen(r, 500.0f, 2.0f, 3.0f)); // the budget is spent: no spot at all
+}
+
+// The party join asks only on the clock: a refused ask reads as unread, never scanned.
+static void TestPartyJoinAskRefusedByTheClockReadsUnread()
+{
+    Facts f = Party(600.0f);
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    Run r = Start(nullptr);
+    r.strandOffFloor = true;
+    r.rescueAskLog.assign(kRescueScanBudget, Run::RescueAsk()); // spent
+    MemberGroup g;
+    g.x = 4.0f;
+    g.y = 595.0f;
+    g.z = 10.0f;
+    g.count = 2;
+    g.nearest = "Aaa";
+    CHECK(ReadPartyJoin(r, f, g, kTickMs) == PartyJoinRead::Unread);
+    CHECK(!r.rescueScanWanted && !r.rescueJoinScanWanted);
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -68616,6 +69087,16 @@ int main()
     TestOffFloorRescueLandsOnTheLastClearedPull();
     TestOffFloorRescueSkipsAnUncheckedLanding();
     TestOffFloorRescueOnClearedPullWalksBackWithoutARepull();
+    TestRescueSpotIsOneValueForEveryCheck();
+    TestRescueRoundingNeverChoosesAWetLanding();
+    TestOffFloorTeleportAuthorizedTable();
+    TestOffFloorConfirmTickTable();
+    TestOffFloorRescueNeverTeleportsAnUnprovenLead();
+    TestRescueLifecycleEveryExitDisarms();
+    TestOffFloorRescueLandsDisarms();
+    TestOffFloorRescueScansOnTheOneClock();
+    TestRescueScanOpenTable();
+    TestPartyJoinAskRefusedByTheClockReadsUnread();
     TestLeadOnAGameObjectFloor();
     TestLeadOffFloorPausesAtEverySummonSite();
     TestOffFloorLeadNeverStallsTheTick();

@@ -999,17 +999,18 @@ OrderAnswer DoRescueMember(Party const& ctx, ResolvedParty const& party, od::Par
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
+    // The landing is judged by the policy's own pure function on the order's coordinates (DungeonRun::RescueSpotJudge), the
+    // same value the policy chose the point on: the floor from the same 4-yd search, the liquid at the point and at the landing.
     float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
-        floor <= p.z + DungeonRun::kSkipFloorAboveYd;
     bool const swim = SwimOrder(ctx);
     float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
     bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
     bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
     bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
     bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-    if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
+    if (DungeonRun::RescueSpotJudge(floor > INVALID_HEIGHT, floor, p.z, wetPoint, wetLanding, swim, swimPoint, swimLanding) !=
+        DungeonRun::RescueSpotVerdict::Ok)
         return Refuse("landing", NameOf(bot) + "'s landing is off its floor band or in liquid.");
     bot->NearTeleportTo(p.x, p.y, ground + 0.5f, bot->GetOrientation());
     botAi->DropQueuedMovementOrders();
@@ -1040,6 +1041,28 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     if (ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), p.fromX, p.fromY, p.fromZ) >
         DungeonRun::kEscapeMovedYd)
         return Refuse("wait", "The lead bot moved since it was read stranded.");
+    // The off-floor rescue (DungeonRun::OffFloorRescue) teleports only a lead bot the executor itself reads as still off its
+    // floor, by the policy's own pure decision (DungeonRun::OffFloorTeleportAuthorized, the fall rescue's rules): not in
+    // water, not falling, not aboard a transport, and standing still for the proof's time (the run's own clock of it). Every
+    // other state is refused here, whatever the policy read a tick earlier.
+    if (ctx.runRec && ctx.runRec->run.strandOffFloor && !p.skip)
+    {
+        float const leadZ = lead->GetPositionZ();
+        float const surface = GetHeightCompat(map, lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
+        bool const surfaceFound = surface > INVALID_HEIGHT + 1.0f;
+        DungeonRun::OffFloorFacts off;
+        off.alive = lead->IsAlive();
+        off.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+        off.falling = lead->IsFalling();
+        off.onTransport = lead->GetTransport() != nullptr;
+        ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), leadZ);
+        off.offFloor = DungeonRun::LeadOffFloorRead(leadZ, feet.isMmapLoaded(lead->GetInstanceId()),
+            surfaceFound ? surface : leadZ, false, 0.0f, off.inWater, off.onTransport, surfaceFound, surface);
+        off.stillMs = ctx.runRec->run.offFloorSeen ? ctx.runRec->run.offFloorStillMs : 0;
+        if (!DungeonRun::OffFloorTeleportAuthorized(off))
+            return Refuse("not-off-floor", "The lead bot is not proven off its floor (on it, in water, falling, aboard a "
+                                           "transport or still moving): it is not teleported.");
+    }
     // The full wipe's return leaves the entrance fight behind (see DoRescueMember): the bots only, the lead bot last.
     bool const wipeReturn = ctx.runRec && DungeonRun::WipeSkip(ctx.runRec->run);
     if (!wipeReturn && lead->IsInCombat())
@@ -1060,15 +1083,14 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     // point's band (a stacked landing) is refused instead of teleporting onto ground the policy never checked.
     float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
-        floor <= p.z + DungeonRun::kSkipFloorAboveYd;
     bool const swim = p.skip && SwimOrder(ctx);
     float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
     bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
     bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
     bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
     bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-    if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
+    if (DungeonRun::RescueSpotJudge(floor > INVALID_HEIGHT, floor, p.z, wetPoint, wetLanding, swim, swimPoint, swimLanding) !=
+        DungeonRun::RescueSpotVerdict::Ok)
         return Refuse("landing", p.skip ? "The approach skip's landing is off its floor band or in liquid."
                                         : "The rescue's landing is off its floor band or in liquid.");
     lead->NearTeleportTo(p.x, p.y, ground + 0.5f, lead->GetOrientation());
