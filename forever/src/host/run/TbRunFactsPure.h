@@ -1027,7 +1027,10 @@ inline void NoteLeadWay(Facts& f, PathObs const& p, float leadX, float leadY, fl
 // answer — the query was made, its calculation ran, and it is no fallback (a straight line or a shortcut is not the
 // mesh's route). A query that could not be made, a failed calculation and a fallback are no evidence either way:
 // navigation being unavailable is never read as a fall. A conclusive answer either reaches (x,y,z) — pathToLead, with
-// its length — or ends short of it, which is the confirmed no-way a fall is handed over on.
+// its length — or is the search's own no-path. An INCOMPLETE answer that ends short is NO evidence: the core keeps a
+// valid corridor it truncated at its point or polygon budget (long or winding ground, a switchback) with its real end
+// short of the target, so such an answer may hide a walk the member can use and must never authorize a teleport
+// (fail closed: only no-path alone is a ruled-out route).
 inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& known, bool& pathToLead, float& pathLenYd)
 {
     known = false;
@@ -1035,13 +1038,15 @@ inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& kno
     pathLenYd = 0.0f;
     if (!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath))
         return;
-    known = true;
     if (p.lengthYd > 0.0f &&
         DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z))
     {
+        known = true;
         pathToLead = true;
         pathLenYd = p.lengthYd;
+        return;
     }
+    known = p.noPath && !p.incomplete;
 }
 
 // The next approach hop along a path (Commander.cpp ApproachHopOn).

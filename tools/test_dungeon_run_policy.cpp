@@ -15536,8 +15536,9 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
 // Issue #1248 item 2, the evidence half: an unavailable navigation answer is no proof of a fall. The glue's way-back
 // read is conclusive only when the query was made, its calculation ran and the result is no fallback (a straight line or
 // a shortcut is not the mesh's route): those leave the read unknown, and the fall handoff then has nothing to act on. A
-// conclusive answer either reaches the lead bot (a walk back, with its length) or ends short (the confirmed no-way the
-// handoff is for).
+// conclusive answer either reaches the lead bot (a walk back, with its length) or is the search's no-path — the only
+// confirmed no-way the handoff is for. An INCOMPLETE answer ending short is no evidence: the core's own truncated
+// corridor (point or polygon budget) reads exactly like that.
 static void TestMemberWayReadIsConclusiveOnlyFromTheNavmesh()
 {
     namespace facts = TortoiseBots::run::facts;
@@ -15562,14 +15563,16 @@ static void TestMemberWayReadIsConclusiveOnlyFromTheNavmesh()
     p.shortcut = true;
     facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
     CHECK(!known && !pathToLead);
-    // A conclusive answer with no way: the fall evidence the handoff needs.
+    // A conclusive no-path: the fall evidence the handoff needs.
     p = facts::PathObs{};
     p.valid = true;
     p.calculated = true;
     p.noPath = true;
     facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
     CHECK(known && !pathToLead && len == 0.0f);
-    // A conclusive answer that ends short of the lead bot (a partial route stopping far out): still no way.
+    // A truncated route: the core keeps a valid corridor it hit its point or polygon budget on and flags it INCOMPLETE,
+    // its real end short of the target. That answer may hide a walk (a long or winding switchback), so it is no
+    // evidence either way: no fall, no teleport.
     p = facts::PathObs{};
     p.valid = true;
     p.calculated = true;
@@ -15577,7 +15580,15 @@ static void TestMemberWayReadIsConclusiveOnlyFromTheNavmesh()
     p.endX = 5000.0f;
     p.lengthYd = 30.0f;
     facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
-    CHECK(known && !pathToLead && len == 0.0f);
+    CHECK(!known && !pathToLead && len == 0.0f);
+    // A failed build that also reads incomplete: still no ruled-out route (fail closed), only no-path alone is one.
+    p = facts::PathObs{};
+    p.valid = true;
+    p.calculated = true;
+    p.noPath = true;
+    p.incomplete = true;
+    facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead && len == 0.0f);
     // A complete route: a walk back, with its length.
     p = facts::PathObs{};
     p.valid = true;
@@ -15585,6 +15596,58 @@ static void TestMemberWayReadIsConclusiveOnlyFromTheNavmesh()
     p.lengthYd = 80.0f;
     facts::NoteMemberWay(p, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
     CHECK(known && pathToLead && len == 80.0f);
+}
+
+// Issue #1248 review r5, HIGH: a point-budget-truncated switchback must never authorize the floor-fall teleport. The core
+// keeps a valid corridor it truncated at its point or polygon budget (a long or winding route, a switchback that first
+// leads away) with its real end short of the target and flags it INCOMPLETE. Read as a conclusive no-way, that truncated
+// answer could queue the bring (a summon walk that gained nothing) and a repeat of it could fire the teleport, walking a
+// bot off a usable route. Now that answer is inconclusive: it queues nothing and dispatches nothing.
+static void TestFellThroughTruncatedWayBackIsNoFall()
+{
+    namespace facts = TortoiseBots::run::facts;
+    // The member stands 65 yd below the lead bot; its way back reads as a truncated corridor (30 yd walked, ending far
+    // short): no evidence, exactly like an unavailable query.
+    facts::PathObs truncated;
+    truncated.valid = true;
+    truncated.calculated = true;
+    truncated.incomplete = true;
+    truncated.lengthYd = 30.0f;
+    truncated.endX = 5000.0f;
+    bool known = true;
+    bool pathToLead = true;
+    float len = 1.0f;
+    facts::NoteMemberWay(truncated, 0.0f, 0.0f, 0.0f, known, pathToLead, len);
+    CHECK(!known && !pathToLead && len == 0.0f);
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadRead = known;
+    rogue.pathToLead = pathToLead;
+    rogue.pathLenYd = len;
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    // The summon walk that made no way is no floor fall on that read: the far bring never takes it.
+    Run r = Start(&plan);
+    r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+    UpdateSummonWalks(r, f, kTickMs);
+    CHECK(r.summonWalks.empty());
+    CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
+    // A bring already queued (the member's way back read as no-path before it moved onto the switchback) is not fired on
+    // the truncated read either: no teleport off a route it can walk. It waits; the unread bound owns a read that never
+    // turns conclusive.
+    r.farBringDue.insert("Rogue");
+    r.farBringFell.insert("Rogue");
+    std::string order;
+    CHECK(FarBringPending(r, f));
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+    CHECK(r.farBringUnreadMs.count("Rogue") == 1);
+    CHECK(r.state == State::Running);
 }
 
 // Issue #1248 item 2 (live strat-fall-2209 step 97): the rogue fell through the road (z 128 -> 62.9) at a pull's gather
@@ -66797,6 +66860,7 @@ int main()
     TestWipeReturnAfterAKillThatMissesAMember();
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestMemberWayReadIsConclusiveOnlyFromTheNavmesh();
+    TestFellThroughTruncatedWayBackIsNoFall();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();
     TestFellThroughUnreadWayBackIsBounded();

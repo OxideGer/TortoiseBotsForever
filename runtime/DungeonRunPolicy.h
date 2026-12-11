@@ -1877,7 +1877,9 @@ struct MemberFact
     // path above or below is the navmesh's own answer, not a guess. pathLeadAgeMs: how long ago it read it (the glue's
     // clock). A fall handoff asks for a fresh conclusively failed read (kFellWayFreshMs), so a cached answer from
     // before the member moved somewhere a route reaches it never queues a teleport, and an unavailable navigation
-    // answer (no query, a failed calculation, a fallback) is never read as a fall. Unread: false, 0.
+    // answer (no query, a failed calculation, a fallback) is never read as a fall. A truncated corridor (the core's
+    // INCOMPLETE answer ending short at its point or polygon budget) is no evidence either: it may hide a walk. Unread:
+    // false, 0.
     bool pathLeadRead = false;
     std::uint32_t pathLeadAgeMs = 0;
     // A healer's line of sight to the lead bot, read fresh each tick by a host that asks for Facts::healerPullGate (the pull's

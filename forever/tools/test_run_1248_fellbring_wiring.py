@@ -6,7 +6,8 @@ no fall, and neither is a long path: the glue reads the member's own navmesh pat
 `kFellWayReadMs` (again at once when either end moved `kFellWayMoveYd` or the copy changed), and the policy requires a
 fresh CONCLUSIVE failed read before the handoff. `fx::NoteMemberWay` decides what is conclusive: a query that could not
 be made, a failed calculation and a fallback (a straight line or a shortcut) are no evidence either way, so an
-unavailable navigation answer is never read as a fall.
+unavailable navigation answer is never read as a fall — and neither is a corridor the core truncated at its point or
+polygon budget (INCOMPLETE, ending short), which may hide a walk.
 
 The queue entry remembers its source (`Run::farBringFell`): the dispatch can be held (an unread member slot, a lead bot
 in a fight), and `FarBringTick` revalidates the fall before the teleport. It dispatches only on a fresh conclusive
@@ -14,11 +15,13 @@ no-way, clears the entry only on positive evidence (recovered, or gone from the 
 member or its read is temporarily unreadable (`FellRecovered`, `MemberInRoster`); `FarBringPending` waits for it too.
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half:
-`TestMemberWayReadIsConclusiveOnlyFromTheNavmesh` (no query, a failed calculation and a fallback -> unknown; a confirmed
-no-way and a complete route -> known), `TestFellThroughMemberIsBroughtOutsideARegroup` (no path -> `bring`; a ramp path
--> the old pause; a walkable switchback -> no `bring`; a stale or unread read -> no `bring`; a route return on the
-member -> no handoff) and `TestFellThroughHandoffRevalidatedBeforeTheBring` (a held dispatch drops a member on positive
-recovery, keeps it while the member or read is unread, and never teleports on missing evidence).
+`TestMemberWayReadIsConclusiveOnlyFromTheNavmesh` (no query, a failed calculation, a fallback and a truncated corridor ->
+unknown; a confirmed no-path and a complete route -> known), `TestFellThroughTruncatedWayBackIsNoFall` (a truncated
+switchback queues and dispatches no bring, while a queue already held is not fired on it),
+`TestFellThroughMemberIsBroughtOutsideARegroup` (no path -> `bring`; a ramp path -> the old pause; a walkable switchback
+-> no `bring`; a stale or unread read -> no `bring`; a route return on the member -> no handoff) and
+`TestFellThroughHandoffRevalidatedBeforeTheBring` (a held dispatch drops a member on positive recovery, keeps it while
+the member or read is unread, and never teleports on missing evidence).
 
 Run: python3 -m unittest forever/tools/test_run_1248_fellbring_wiring.py
 """

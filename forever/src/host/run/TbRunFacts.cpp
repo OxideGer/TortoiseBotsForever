@@ -97,7 +97,7 @@ struct CcKnownRead
 struct MemberWayRead
 {
     uint32 atMs = 0;
-    bool known = false;    // the query was conclusive (no query, a failed calculation and a fallback are no evidence)
+    bool known = false;    // conclusive: no query, a failed calculation, a fallback and a truncated corridor are no evidence
     bool pathToLead = false;
     float pathLenYd = 0.0f;
     float botX = 0.0f, botY = 0.0f, botZ = 0.0f;
@@ -611,7 +611,8 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 // a member more than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete
 // navmesh path to the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight
 // line stays unread there (the fall rule reads the path alone). Only a conclusive answer counts (NoteMemberWay): a
-// query that could not be made, a failed calculation and a fallback leave pathLeadRead false, never a fall.
+// query that could not be made, a failed calculation and a fallback leave pathLeadRead false, never a fall — and so
+// does a corridor the core truncated at its point or polygon budget (INCOMPLETE, ending short), which may hide a walk.
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
     MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
