@@ -10,6 +10,7 @@ ORDERS = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
 REACH = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
 REACH_H = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.h").read_text()
 STRATEGY = (ROOT / "ai/playerbot/strategy/generic/CombatStrategy.cpp").read_text()
+WAIT_ACTION = (ROOT / "ai/playerbot/strategy/actions/WaitForAttackAction.cpp").read_text()
 POLICY = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
 RUN = (ROOT / "forever/src/host/run/TbRun.cpp").read_text()
 PLAN_H = (ROOT / "forever/src/host/run/TbRunPlan.h").read_text()
@@ -205,16 +206,18 @@ class PullWindowWiringTest(unittest.TestCase):
     def test_multiplier_passes_only_heals_support_and_their_walk(self):
         fn = body(STRATEGY, "float WaitForAttackMultiplier::GetValue(Action* action)")
         asked = fn.index("StandPullHealerPassesWaitFor(ai, ai->GetBot())")
-        self.assertIn("IsStandPullHealerSupport(action)", fn[:asked])
+        self.assertIn("IsStandPullHealerSupport(action, ai->GetBot())", fn[:asked])
         self.assertLess(asked, fn.index("WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f"))
         self.assertIn("return 1.0f;", fn[asked:asked + 120])
-        kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action)", "\n}\n")
+        kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action, Player* bot)", "\n}\n")
         for allowed in ("CastHealingSpellAction", "CurePartyMemberAction", "BuffOnPartyAction",
-                        "GreaterBuffOnPartyAction", "CastProtectSpellAction", "ReachPartyMemberToHealAction",
-                        "ReachSpellAction"):
+                        "GreaterBuffOnPartyAction", "CastProtectSpellAction", "ReachPartyMemberToHealAction"):
             self.assertIn("dynamic_cast<%s*>" % allowed, kind)
-        # The party buffs and protection casts queue "reach spell" (CastBuffSpellAction), so that walk must pass too; it is the
-        # leashed reach: free toward a party member, bounded toward an enemy.
+        # The party buffs and protection casts queue "reach spell" (CastBuffSpellAction): that walk passes only toward a friendly
+        # party member, never toward an enemy (the leashed reach would let it approach the pack).
+        self.assertIn("dynamic_cast<ReachSpellAction*>(action)", kind)
+        self.assertIn("action->GetTarget()", kind)
+        self.assertIn("sServerFacade.IsFriendlyTo(bot, target)", kind)
         self.assertIn("StandPullLeashVerdict(ai, bot, GetTarget(), range,", REACH_H)
         # Judgement and the melee weave are plain casts/attacks: no generic cast allowance may slip them through.
         paladin = (ROOT / "ai/playerbot/strategy/paladin/PaladinActions.h").read_text()
@@ -224,6 +227,12 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertNotIn("dynamic_cast<CastSpellAction*>", kind)
         self.assertNotIn("CastMeleeSpellAction", kind)
         self.assertNotIn("CureSpellAction", kind)  # the self-cure, not a party dispel
+
+    def test_a_queued_safe_distance_walk_rechecks_the_hold(self):
+        fn = body(WAIT_ACTION, "bool WaitForAttackKeepSafeDistanceAction::Execute(Event& event)")
+        guard = fn.index("StandPullSafeDistanceWalkOffFor(ai, bot)")
+        self.assertLess(guard, fn.index("MoveTo("))
+        self.assertIn("return false;", fn[guard:guard + 70])
 
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")

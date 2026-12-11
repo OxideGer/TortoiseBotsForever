@@ -231,16 +231,20 @@ namespace
 {
 // dmn-r9c: the actions a healer may still use in a stand pull's join delay: its heals, defensive support on the party (shields,
 // dispels) and the walk those need. The party buffs and protection casts queue the generic "reach spell" (CastBuffSpellAction),
-// the heals and dispels "reach party member to heal"; a walk toward a party member is free under the leash, one toward an enemy
-// is leashed (StandPullLeashVerdict). Judgement, the melee weave and every damage cast stay waited.
-bool IsStandPullHealerSupport(Action* action)
+// the heals and dispels "reach party member to heal"; a reach toward an enemy is never the support's, so it stays waited (the
+// leashed reach would let it approach the pack). Judgement, the melee weave and every damage cast stay waited.
+bool IsStandPullHealerSupport(Action* action, Player* bot)
 {
     if (!action)
         return false;
+    if (dynamic_cast<ReachSpellAction*>(action))
+    {
+        Unit* const target = action->GetTarget();
+        return target && sServerFacade.IsFriendlyTo(bot, target);
+    }
     return dynamic_cast<CastHealingSpellAction*>(action) || dynamic_cast<CurePartyMemberAction*>(action) ||
         dynamic_cast<BuffOnPartyAction*>(action) || dynamic_cast<GreaterBuffOnPartyAction*>(action) ||
-        dynamic_cast<CastProtectSpellAction*>(action) || dynamic_cast<ReachPartyMemberToHealAction*>(action) ||
-        dynamic_cast<ReachSpellAction*>(action);
+        dynamic_cast<CastProtectSpellAction*>(action) || dynamic_cast<ReachPartyMemberToHealAction*>(action);
 }
 }
 
@@ -255,7 +259,7 @@ float WaitForAttackMultiplier::GetValue(Action* action)
 #endif
     // dmn-r9c: a healer under a stand pull's leash keeps its heals and support through the join delay; ShouldWait stays true, so its
     // damage and every other action wait as before.
-    if (IsStandPullHealerSupport(action) && StandPullHealerPassesWaitFor(ai, ai->GetBot()))
+    if (IsStandPullHealerSupport(action, ai->GetBot()) && StandPullHealerPassesWaitFor(ai, ai->GetBot()))
         return 1.0f;
     if ((actionName != "wait for attack keep safe distance") &&
         (actionName != "dps assist") &&
