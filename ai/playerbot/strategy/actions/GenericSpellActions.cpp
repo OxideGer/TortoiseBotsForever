@@ -116,6 +116,37 @@ uint32 const BUFF_RETRY_COOLDOWN = 3;
 uint32 const GREATER_BUFF_RETRY_COOLDOWN = 60;
 // Seconds between two "SelfBuff" telemetry rows for the same bot and spell.
 uint32 const SELF_BUFF_EVENT_INTERVAL = 10;
+
+// The last missing-reagent tell per bot and buff.
+struct ReagentTell
+{
+    time_t when = 0;
+    uint32 reagent = 0;
+};
+
+// A buff retried every tick must not repeat its missing-reagent line: one tell per
+// bot, buff and reagent, and the same reagent again only after ten minutes. Entries
+// past that window are dropped, so a logged-out bot leaves nothing behind.
+bool MissingReagentTellDue(uint64 key, uint32 reagent, time_t now)
+{
+    time_t const REPEAT_SECONDS = 600;
+    static std::mutex lock;
+    static std::unordered_map<uint64, ReagentTell> told;
+
+    std::lock_guard<std::mutex> guard(lock);
+    auto const found = told.find(key);
+    if (found != told.end() && found->second.reagent == reagent && now - found->second.when < REPEAT_SECONDS)
+        return false;
+    for (auto old = told.begin(); old != told.end();)
+    {
+        if (now - old->second.when >= REPEAT_SECONDS)
+            old = told.erase(old);
+        else
+            ++old;
+    }
+    told[key] = ReagentTell{ now, reagent };
+    return true;
+}
 // Mana floors live in ai::BuffManaFloor (GroupBuffPolicy.h): 40/70 pool,
 // 20/40 with a real player master.
 
@@ -918,9 +949,9 @@ bool CastBuffSpellAction::Execute(Event& event)
 {
     Unit* const target = GetTarget();
 
-    // A buff the bot can never pay for would retry forever without a word: tell the master once. The tell repeats only
-    // for a different reagent (TellPlayerNoFacing deduplicates the same line), and combat casts name nothing.
-    if (!ai->HasCheat(BotCheatMask::item))
+    // A buff the bot can never pay for would retry forever without a word: tell the master outside combat, once for
+    // each missing reagent. The fight runs first; mid-fight the buff just fails silently.
+    if (!ai->HasCheat(BotCheatMask::item) && !bot->IsInCombat())
     {
         SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
         // The core waives the reagent cost for some casts (preparation, Reagent Economy perk): then the cast runs as usual.
@@ -934,26 +965,18 @@ bool CastBuffSpellAction::Execute(Event& event)
                     continue;
                 if (Player* master = ai->GetMaster())
                 {
-                    // Once per bot and buff every 10 minutes: the upkeep retries every tick, TellPlayerNoFacing's own
-                    // repeat guard is only the 5 s chat delay.
-                    static std::mutex toldLock;
-                    static std::unordered_map<uint64, time_t> told;
+                    uint32 const reagent = uint32(buffInfo->Reagent[i]);
                     uint64 const key = (uint64(bot->GetGUID().GetCounter()) << 32) | GetSpellID();
-                    time_t const now = time(nullptr);
+                    if (MissingReagentTellDue(key, reagent, time(nullptr)))
                     {
-                        std::lock_guard<std::mutex> guard(toldLock);
-                        time_t& last = told[key];
-                        if (last && now - last < 600)
-                            return false;
-                        last = now;
-                    }
-                    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(uint32(buffInfo->Reagent[i]));
-                    if (proto)
-                    {
-                        std::ostringstream out;
-                        out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
-                            << ChatHelper::formatItem(proto);
-                        ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
+                        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(reagent);
+                        if (proto)
+                        {
+                            std::ostringstream out;
+                            out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
+                                << ChatHelper::formatItem(proto);
+                            ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
+                        }
                     }
                 }
                 return false;
