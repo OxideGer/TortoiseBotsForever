@@ -4,6 +4,7 @@
 #include "WarlockTriggers.h"
 #include "../generic/ClassChoicePolicy.h"
 #include "WarlockActions.h"
+#include "WarlockCurseOrder.h"
 #include "WarlockPetTaunt.h"
 #include "playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "WarlockSpreadTargeting.h"
@@ -160,14 +161,14 @@ std::string OrderedCurseFor(PlayerbotAI* ai)
 // is the ordered curse (replacing the automatic pick, even beside a chat
 // "curse ..." row for another curse), or when its own chat "curse ..."
 // manual row is set. `no curse` only means "nothing to do" with no order.
-bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, char const* manual)
+bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, bool manual)
 {
     std::string const ordered = OrderedCurseFor(ai);
     if (ordered.empty())
         return true;
     if (ordered == row)
         return true;
-    return ai->HasStrategy(manual, BotState::BOT_STATE_COMBAT);
+    return manual;
 }
 
 } // namespace
@@ -183,7 +184,8 @@ std::string ChoiceCurseTrigger::getName() { return "choice curse " + spell; }
 
 bool CurseOfAgonyTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of agony", "curse agony"))
+    if (!ChoiceCurseRowActive(ai, "curse of agony",
+            ai->HasStrategy("curse agony", BotState::BOT_STATE_COMBAT)))
         return false;
     if (AI_VALUE2(uint8, "health", "current target") <= 20)
         return false;
@@ -217,12 +219,11 @@ Value<Unit*>* ImmolateOnAttackerTrigger::GetTargetValue()
 
 bool CurseOfTheElementsTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of the elements", "curse elements"))
+    if (!ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai)))
         return false;
-    // An order or the manual "curse elements" row is a player order, so the
-    // life gate never silences it.
-    bool const playerOrdered = !OrderedCurseFor(ai).empty() ||
-        ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT);
+    // An order or the manual Elements row (its `curse shadow` alias too) is a
+    // player order, so the life gate never silences it.
+    bool const playerOrdered = !OrderedCurseFor(ai).empty() || CurseElementsManual(ai);
     if (!playerOrdered && !WarlockDotTargetAllowed(ai, GetTarget(), false, true))
         return false;
     return DebuffTrigger::IsActive();
@@ -230,7 +231,7 @@ bool CurseOfTheElementsTrigger::IsActive()
 
 bool CurseOfTheElementsOnAttackerTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of the elements", "curse elements"))
+    if (!ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai)))
         return false;
     return DebuffOnAttackerTrigger::IsActive();
 }
@@ -238,7 +239,7 @@ bool CurseOfTheElementsOnAttackerTrigger::IsActive()
 Value<Unit*>* CurseOfTheElementsOnAttackerTrigger::GetTargetValue()
 {
     // The manual order lifts the health line only; the raid cap still holds.
-    bool const manual = ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT) ||
+    bool const manual = CurseElementsManual(ai) ||
         OrderedCurseFor(ai) == "curse of the elements";
     return context->GetValue<Unit*>(manual ? "warlock spread attacker manual" : "warlock spread attacker", spell);
 }
@@ -319,28 +320,32 @@ bool DrainSoulTrigger::IsActive()
 
 bool CurseOfDoomTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of doom", "curse doom"))
+    if (!ChoiceCurseRowActive(ai, "curse of doom",
+            ai->HasStrategy("curse doom", BotState::BOT_STATE_COMBAT)))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfRecklessnessTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of recklessness", "curse recklessness"))
+    if (!ChoiceCurseRowActive(ai, "curse of recklessness",
+            ai->HasStrategy("curse recklessness", BotState::BOT_STATE_COMBAT)))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfWeaknessTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of weakness", "curse weakness"))
+    if (!ChoiceCurseRowActive(ai, "curse of weakness",
+            ai->HasStrategy("curse weakness", BotState::BOT_STATE_COMBAT)))
         return false;
     return DebuffTrigger::IsActive();
 }
 
 bool CurseOfTonguesTrigger::IsActive()
 {
-    if (!ChoiceCurseRowActive(ai, "curse of tongues", "curse tongues"))
+    if (!ChoiceCurseRowActive(ai, "curse of tongues",
+            ai->HasStrategy("curse tongues", BotState::BOT_STATE_COMBAT)))
         return false;
     return DebuffTrigger::IsActive();
 }

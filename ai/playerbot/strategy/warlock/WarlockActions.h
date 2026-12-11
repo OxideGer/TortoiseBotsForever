@@ -8,6 +8,7 @@
 #include "playerbot/AoeFearPolicy.h"
 #include "../../../runtime/policy/pet/VoidwalkerPolicy.h"
 #include "WarlockPetTaunt.h"
+#include "WarlockCurseOrder.h"
 #include "../../../runtime/policy/pet/DevourMagicPolicy.h"
 #include "../../../runtime/policy/pet/HealthFunnelPolicy.h"
 #include "../../../runtime/policy/pet/SeductionPolicy.h"
@@ -303,7 +304,7 @@ namespace ai
         std::string GetTargetName() override
         {
             // Match the trigger: a manual order lifts the health line only.
-            return ai->HasStrategy("curse elements", BotState::BOT_STATE_COMBAT)
+            return CurseElementsManual(ai)
                 ? "warlock spread attacker manual" : "warlock spread attacker";
         }
     };
