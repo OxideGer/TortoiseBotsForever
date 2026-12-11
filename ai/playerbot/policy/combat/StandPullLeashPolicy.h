@@ -137,21 +137,34 @@ namespace ai
         return std::sqrt(ex * ex + ey * ey);
     }
 
-    // The pull window's exemption lets a healer's support walk through; its walk reaches the chosen point
-    // when that point lies inside an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a
-    // corner). Walking there aggroed the pack next to the stand while the rest of the party still waited. Such a walk is not
-    // dispatched: the healer stays at the stand and heals what is in reach. A member already inside a radius may step away, not
-    // in (the walk's own ApproachPointClearOfPack rule).
-    inline bool StandPullSupportWalkEntersIdlePack(float fromX, float fromY, float toX, float toY,
+    // The pull window's exemption lets a healer's support walk through, and the reach keeps its chosen casting point even when the
+    // path to it crosses an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a corner, and
+    // the straight line to the point need not be the route the walk takes). Walking there aggroed the pack next to the stand while
+    // the rest of the party still waited. The walk's whole route is checked, segment by segment: not dispatched, the healer stays at
+    // the stand and heals what is in reach. A member already inside a radius may step away, not in (the walk's own
+    // ApproachPointClearOfPack rule).
+    struct StandPullWalkPoint
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+
+    // Whether any segment of the route (the member first, the destination last) passes an idle pack's aggro radius and comes closer
+    // to it than the member already stands.
+    inline bool StandPullSupportWalkEntersIdlePack(StandPullWalkPoint const* route, std::size_t routeCount,
         StandPullIdlePack const* packs, std::size_t count)
     {
-        for (std::size_t i = 0; i < count; ++i)
+        if (routeCount < 2)
+            return false;
+        for (std::size_t p = 0; p < count; ++p)
         {
-            float const dx = fromX - packs[i].x, dy = fromY - packs[i].y;
+            float const dx = route[0].x - packs[p].x, dy = route[0].y - packs[p].y;
             float const here = std::sqrt(dx * dx + dy * dy);
-            float const radius = packs[i].radius < here ? packs[i].radius : here;
-            if (StandPullSegmentDistanceYd(fromX, fromY, toX, toY, packs[i].x, packs[i].y) < radius)
-                return true;
+            float const radius = packs[p].radius < here ? packs[p].radius : here;
+            for (std::size_t i = 1; i < routeCount; ++i)
+                if (StandPullSegmentDistanceYd(route[i - 1].x, route[i - 1].y, route[i].x, route[i].y,
+                        packs[p].x, packs[p].y) < radius)
+                    return true;
         }
         return false;
     }

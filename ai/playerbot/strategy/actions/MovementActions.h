@@ -53,6 +53,11 @@ namespace ai
     // True while SurfaceForBreath owns the bot's movement: other movement orders wait until the surfacing ends.
     bool SurfacingForBreath(PlayerbotAI* ai);
 
+    // dmn-r9c: whether the support walk along `route` (the member first, the destination last) passes an idle pack's aggro range
+    // during a stand pull's protected pull window; the ledge step-down checks its own legs with it. False with no running run, no
+    // leash, the member not the healer the window exempts, or no idle unit in the read.
+    bool StandPullSupportWalkRouteVetoed(PlayerbotAI* ai, Player* bot, std::vector<WorldPosition> const& route);
+
     // #947 (mara-10): what the reach action does with a runner this tick (RunnerLiquidPolicy.h DecideRunnerChase): Chase, Stop at the
     // edge of a damaging liquid (magma, dark water or a damage-spell liquid) the chase would enter, or WalkOut when the bot itself
     // stands in one (`exit*` then holds the nearest dry floor point; none found reads as Stop). Never remembered: judged every tick.

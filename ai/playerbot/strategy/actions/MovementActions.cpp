@@ -4936,12 +4936,28 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     };
 
     LedgeStepDownChoice const choice = SelectLedgeStepDownPoint(from, goal, groundAt, landingSafe, clearLine, pathFromLanding);
-    ledgeStepDown.Probed(nowMs, choice.valid ? LedgeProbeResult::Stepped : LedgeProbeResult::NoFloor);
     if (!choice.valid)
     {
+        ledgeStepDown.Probed(nowMs, LedgeProbeResult::NoFloor);
         ai->TellDebug(GetMaster(), "Stuck on a ledge above " + std::string(target->GetName()) + " - no floor to step down to", "debug move");
         return false;
     }
+    // dmn-r9c: a healer's support walk under the pull window's hold does not step down into an idle pack's aggro range; the raw
+    // spline's own legs are the route, so they are checked before the launch. A refused step only stamps the probe clock.
+    {
+        std::vector<WorldPosition> route;
+        route.emplace_back(bot->GetMapId(), from.x, from.y, from.z);
+        route.emplace_back(bot->GetMapId(), choice.edge.x, choice.edge.y, choice.edge.z);
+        route.emplace_back(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
+        if (StandPullSupportWalkRouteVetoed(ai, bot, route))
+        {
+            ledgeStepDown.Probed(nowMs, LedgeProbeResult::NotStuck);
+            ai->TellDebug(GetMaster(), "Staying on the ledge above " + std::string(target->GetName()) +
+                " - the step down crosses an idle pack", "debug move");
+            return false;
+        }
+    }
+    ledgeStepDown.Probed(nowMs, LedgeProbeResult::Stepped);
 
     bot->SetEmoteState(EMOTE_ONESHOT_NONE);
     if (bot->GetStandState() != UNIT_STAND_STATE_STAND)

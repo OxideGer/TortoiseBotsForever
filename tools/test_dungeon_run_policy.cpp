@@ -45403,28 +45403,45 @@ static void TestStandPullLeashHoldsThePullWindow()
 // dmn-r9c: the support walk the pull window's exemption lets through kept its chosen point inside an idle
 // pack's aggro range when the path walk found no safer in-range point (a corner pull, the tank out of sight), and the healer
 // walked off the stand into the next pack while the rest of the party still waited. Such a walk is refused: it stays at the
-// stand and heals only what is in reach.
+// stand and heals only what is in reach. The whole route is read, segment by segment, not the line to its end point.
 static void TestStandPullSupportWalkStaysClearOfIdlePacks()
 {
     // One idle pack between the stand and the only in-range, in-sight casting point: the walk's end is 5 yd inside its 10 yd
     // aggro radius (the corner pull: every reachable point the healer could cast from lies in the pack's range).
     ai::StandPullIdlePack const pack{0.0f, 5.0f, 10.0f};
-    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, &pack, 1));
+    ai::StandPullWalkPoint const toPack[2] = {{-20.0f, 0.0f}, {0.0f, 0.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, &pack, 1));
     // The whole line is the walk, not only its end: both ends 20.6 yd off the pack, the line crosses 5 yd from it.
-    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 20.0f, 0.0f, &pack, 1));
+    ai::StandPullWalkPoint const across[2] = {{-20.0f, 0.0f}, {20.0f, 0.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(across, 2, &pack, 1));
     // A walk that ends outside the radius and never comes closer is dispatched as before.
-    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, -30.0f, 0.0f, &pack, 1));
-    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, -20.0f, &pack, 1)); // 25 yd from the pack's line
-    // The walk's own rule (ApproachPointClearOfPack): a member already inside the radius may step away, never closer.
+    ai::StandPullWalkPoint const awayLine[2] = {{-20.0f, 0.0f}, {-30.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(awayLine, 2, &pack, 1));
+    ai::StandPullWalkPoint const south[2] = {{-20.0f, 0.0f}, {0.0f, -20.0f}}; // 25 yd from the pack's line
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(south, 2, &pack, 1));
+    // Round-4 review: the navmesh route can bend around a wall through an idle pack while the straight segment to the same
+    // destination clears it. Every segment is checked, so the bend is refused and the straight walk is not.
+    ai::StandPullIdlePack const bendPack{10.0f, 12.0f, 5.0f};
+    ai::StandPullWalkPoint const bendRoute[3] = {{0.0f, 0.0f}, {10.0f, 16.0f}, {20.0f, 0.0f}};
+    ai::StandPullWalkPoint const bendDirect[2] = {{0.0f, 0.0f}, {20.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(bendDirect, 2, &bendPack, 1)); // the direct line clears it
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(bendRoute, 3, &bendPack, 1));   // the route through the bend does not
+    // The walk's own rule (ApproachPointClearOfPack): a member already inside the radius may step away, never closer. The start
+    // of the route is the member, across all its segments.
     ai::StandPullIdlePack const own{0.0f, 0.0f, 10.0f};
-    CHECK(ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 8.0f, &own, 1));   // 12 yd -> 8 yd: in and closer
-    CHECK(!ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 16.0f, &own, 1));  // stepping away
-    CHECK(!ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 11.0f, &own, 1));  // closer, still outside the radius
-    // No pack read (an empty list) vetoes nothing.
-    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, nullptr, 0));
+    ai::StandPullWalkPoint const closer[2] = {{0.0f, 12.0f}, {0.0f, 8.0f}};  // 12 yd -> 8 yd: in and closer
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(closer, 2, &own, 1));
+    ai::StandPullWalkPoint const stepAway[3] = {{0.0f, 12.0f}, {0.0f, 14.0f}, {0.0f, 18.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(stepAway, 3, &own, 1));    // stepping away, leg by leg
+    ai::StandPullWalkPoint const nearerOutside[2] = {{0.0f, 12.0f}, {0.0f, 11.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(nearerOutside, 2, &own, 1)); // closer, still outside the radius
+    // A route with no leg (the member alone), and no pack read, veto nothing.
+    ai::StandPullWalkPoint const alone[1] = {{0.0f, 0.0f}};
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(alone, 1, &pack, 1));
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(toPack, 2, nullptr, 0));
     // Any one pack of the read is enough.
     ai::StandPullIdlePack const packs[2] = {{40.0f, 40.0f, 10.0f}, {0.0f, 5.0f, 10.0f}};
-    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, packs, 2));
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(toPack, 2, packs, 2));
 }
 
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd

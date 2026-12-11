@@ -47,9 +47,13 @@ namespace ai
     // false with no running run, no leash, or the leash not holding.
     bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
     bool StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot);
-    // dmn-r9c: whether the support walk toward (x, y) the pull window lets through would pass an idle pack's aggro range. True:
-    // the walk is not dispatched (the healer stays at the stand and heals only what is in reach).
+    // dmn-r9c: whether the one-segment support walk toward (x, y) the pull window lets through would pass an idle pack's aggro
+    // range. True: the walk is not dispatched (the healer stays at the stand and heals only what is in reach). The multi-segment
+    // route check is StandPullSupportWalkRouteVetoed (MovementActions.h).
     bool StandPullSupportWalkVetoed(PlayerbotAI* ai, Player* bot, float x, float y);
+    // dmn-r9c: a support move the reach does not route itself (the core chase) with an idle unit in the read: it is not dispatched
+    // either, since its path cannot be checked before the move.
+    bool StandPullSupportWalkUnrouted(PlayerbotAI* ai, Player* bot);
     // #1080/#1088 r4: whether the walk the party's leash or the fight tether is about to make goes into the ring of a live
     // hostile proximity mine (AvoidAoePolicy.h's table). The host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed)
     // asks it for both party walks, so a leash point re-picked by its own sight fallback is checked before the move too.
@@ -533,10 +537,9 @@ namespace ai
                 }
             }
 
-            // dmn-r9c: the support walk the pull window allows is not dispatched into an idle pack's aggro range (the chase
-            // ends at the target's own spot).
-            if (sServerFacade.IsFriendlyTo(bot, target) &&
-                StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY()))
+            // dmn-r9c: the support walk the pull window allows is not dispatched on a route it does not own (the core chase): with
+            // an idle unit in the read the healer stays at the stand and heals what is in reach.
+            if (sServerFacade.IsFriendlyTo(bot, target) && StandPullSupportWalkUnrouted(ai, bot))
                 return false;
 
             return ChaseTo(target, distance, target ? bot->GetAbsoluteAngle(target) : 0.0f);
@@ -697,12 +700,28 @@ namespace ai
                     choice.point = inside.point;
             }
 
-            // dmn-r9c: the support walk the pull window's exemption lets through is never dispatched into an idle pack's
-            // aggro range. With no point that both heals and stands clear (a corner pull) the healer keeps the stand and heals
-            // only what is in reach; handled, so no chase takes its place either.
-            if (sServerFacade.IsFriendlyTo(bot, target) &&
-                StandPullSupportWalkVetoed(ai, bot, choice.point.x, choice.point.y))
-                return true;
+            // dmn-r9c: the support walk the pull window's exemption lets through is checked over the whole route it would walk (the
+            // navmesh path up to the chosen point, not the straight line to it: around a wall the line misses the pack the route
+            // crosses), and dropped when any segment passes an idle pack's aggro range. With no point that both heals and stands
+            // clear (a corner pull) the healer keeps the stand and heals only what is in reach; handled, so no chase follows.
+            if (sServerFacade.IsFriendlyTo(bot, target))
+            {
+                float const destSq = ApproachDistanceSq(choice.point, goal);
+                std::size_t last = points.size() - 1;
+                for (std::size_t i = 1; i < points.size(); ++i)
+                    if (ApproachDistanceSq(points[i], goal) <= destSq)
+                    {
+                        last = i - 1;
+                        break;
+                    }
+                std::vector<WorldPosition> route;
+                route.reserve(last + 2);
+                for (std::size_t i = 0; i <= last; ++i)
+                    route.emplace_back(bot->GetMapId(), points[i].x, points[i].y, points[i].z);
+                route.emplace_back(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
+                if (StandPullSupportWalkRouteVetoed(ai, bot, route))
+                    return true;
+            }
 
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
             if (IsHazardNearPosition(destination))

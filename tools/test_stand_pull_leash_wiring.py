@@ -234,27 +234,47 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertLess(guard, fn.index("MoveTo("))
         self.assertIn("return false;", fn[guard:guard + 70])
 
-    def test_support_walk_is_not_dispatched_into_an_idle_pack(self):
-        # The support walk the exemption lets through kept its chosen point inside an idle pack's aggro range
-        # (a corner pull with no safer in-range point); the walk is dropped instead of aggroing the next pack mid-wait.
-        fn = body(REACH, "bool ai::StandPullSupportWalkVetoed(")
-        self.assertIn("if (!StandPullHealerPassesWaitFor(ai, bot))", fn)  # only the window's own exemption, never a plain reach
-        self.assertIn('"possible targets no los"', fn)                    # around a corner the pack has no sight line yet
-        self.assertIn("unit->GetVictim()", fn)                            # idle: nobody has pulled it
-        self.assertIn("creature->GetAttackDistance(bot)", fn)
-        self.assertIn("StandPullSupportWalkEntersIdlePack(bot->GetPositionX(), bot->GetPositionY(), x, y, packs, count)", fn)
+    def test_support_walk_checks_every_route_segment_and_the_ledge(self):
+        # The support walk the exemption lets through is checked over the whole route, not only its end point: the navmesh route
+        # can bend around a wall through an idle pack that the straight line to the destination clears.
+        route = body(REACH, "bool ai::StandPullSupportWalkRouteVetoed(")
+        self.assertIn("if (!StandPullHealerPassesWaitFor(ai, bot) || route.size() < 2)", route)  # only the window's own exemption
+        self.assertIn("StandPullIdlePacks(ai, bot, packs, 16)", route)
+        self.assertIn("StandPullSupportWalkEntersIdlePack(points.data(), points.size(), packs, std::size_t(count))", route)
+        packs = body(REACH, "static int StandPullIdlePacks(", "\n}\n")
+        self.assertIn('"possible targets no los"', packs)   # around a corner the pack has no sight line yet
+        self.assertIn("unit->GetVictim()", packs)           # idle: nobody has pulled it
+        self.assertIn("creature->GetAttackDistance(bot)", packs)
+        un = body(REACH, "bool ai::StandPullSupportWalkUnrouted(")
+        self.assertIn("StandPullHealerPassesWaitFor(ai, bot)", un)
+        self.assertIn("StandPullIdlePacks(ai, bot, packs, 16) > 0", un)
+        one = body(REACH, "bool ai::StandPullSupportWalkVetoed(")
+        self.assertIn("StandPullSupportWalkRouteVetoed(ai, bot, route)", one)
+        # The path walk composes the route from the navmesh path up to the chosen point and checks it before MoveTo.
         path = REACH_H[REACH_H.index("bool MoveIntoRangeAlongPath(Unit* target, float distance)"):
                        REACH_H.index("bool MoveIntoRangeUnderHover(")]
-        veto = path.index("StandPullSupportWalkVetoed(ai, bot, choice.point.x, choice.point.y)")
-        self.assertGreater(veto, path.index("StepBackToPackSafePoint("))     # only when no safer point exists
-        self.assertLess(veto, path.index("MoveTo(destination.getMapId()"))    # before the walk is dispatched
+        veto = path.index("StandPullSupportWalkRouteVetoed(ai, bot, route)")
+        self.assertGreater(veto, path.index("StepBackToPackSafePoint("))  # only when no safer point exists
+        self.assertLess(veto, path.index("MoveTo(destination.getMapId()"))  # before the walk is dispatched
+        composed = path[path.index("float const destSq"):veto]
+        self.assertIn("points[i].x", composed)                          # every path vertex, not a line to the end point
+        self.assertIn("route.emplace_back(bot->GetMapId(), choice.point.x", composed)
+        # The chase is not the reach's route: with an idle unit in the read it is refused.
         chase = REACH_H[REACH_H.index("virtual bool MoveIntoRange(Unit* target, float distance)"):
                         REACH_H.index("// Inside a dungeon the core's chase generator refuses")]
-        self.assertLess(chase.index("StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY())"),
-                        chase.index("return ChaseTo(target, distance,"))
+        self.assertLess(chase.index("StandPullSupportWalkUnrouted(ai, bot)"), chase.index("return ChaseTo(target, distance,"))
+        # The walk-near keeps the one-segment check.
         near = REACH_H.index("return MoveNear(target, chaseDist);")
         self.assertLess(REACH_H.rindex("StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY())",
                                        0, near), near)
+        # The ledge step-down launches a raw two-leg spline ahead of any reach route: both legs are checked before the launch.
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        ledge = body(move, "bool MovementAction::StepDownOffLedge(Unit* target)")
+        veto = ledge.index("StandPullSupportWalkRouteVetoed(ai, bot, route)")
+        self.assertLess(veto, ledge.index("init.Launch()"))
+        legs = ledge[ledge.index("std::vector<WorldPosition> route;"):veto]
+        self.assertIn("choice.edge.x", legs)   # the raw spline's edge leg
+        self.assertIn("choice.point.x", legs)  # and its landing leg
 
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")
