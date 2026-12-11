@@ -60,10 +60,48 @@ static void TestOrderSelectsOnlyItsOwnCast()
     CHECK(WarlockCurseIsPlayerOrdered("curse of the elements", "curse of weakness", false) == false);
     // No order: nothing is player-ordered.
     CHECK(WarlockCurseIsPlayerOrdered("", "curse of weakness", false) == false);
-    // A manual row is a player order even beside another saved order.
-    CHECK(WarlockCurseIsPlayerOrdered("curse of the elements", "curse of weakness", true));
+    // A manual row is its own order when no saved order names the same slot.
     CHECK(WarlockCurseIsPlayerOrdered("", "curse of the elements", true));
     CHECK(WarlockCurseIsPlayerOrdered("", "", true) == false);
+}
+
+// One order per slot: a saved order and a manual row for the same slot are two
+// orders for one aura, so only the saved one is effective; a row in the other
+// slot (a Bane beside a Curse) is a separate order.
+static void TestOneOrderPerSlot()
+{
+    // `.bot choice curse weakness` saved beside a stale `curse shadow` row.
+    CHECK(WarlockCurseIsPlayerOrdered("curse of weakness", "curse of weakness", false));
+    CHECK(WarlockCurseIsPlayerOrdered("curse of weakness", "curse of the elements", true) == false);
+    // And the other way round.
+    CHECK(WarlockCurseIsPlayerOrdered("curse of the elements", "curse of weakness", true) == false);
+    // Two curses in the Curse slot conflict even when each has its own row.
+    CHECK(WarlockCurseIsPlayerOrdered("curse of tongues", "curse of recklessness", true) == false);
+    // A Bane row beside a saved Curse order keeps its own slot.
+    CHECK(WarlockCurseIsPlayerOrdered("curse of weakness", "curse of agony", true));
+    CHECK(WarlockCurseIsPlayerOrdered("curse of doom", "curse of the elements", true));
+    // Two rows for the one Bane slot are one order too.
+    CHECK(WarlockCurseIsPlayerOrdered("curse of agony", "curse of doom", true) == false);
+}
+
+// Run the rows against one Curse slot with both orders set: only the effective
+// order casts, so the target ends every turn on the saved curse instead of the
+// two rows swapping the aura back and forth.
+static void TestSavedOrderKeepsItsCurseUp()
+{
+    for (std::string up : { std::string(), std::string("curse of the elements") })
+    {
+        for (int turn = 0; turn < 4; ++turn)
+        {
+            if (up != "curse of the elements" &&
+                WarlockCurseIsPlayerOrdered("curse of weakness", "curse of the elements", true))
+                up = "curse of the elements";
+            if (up != "curse of weakness" &&
+                WarlockCurseIsPlayerOrdered("curse of weakness", "curse of weakness", false))
+                up = "curse of weakness";
+            CHECK(up == "curse of weakness");
+        }
+    }
 }
 
 // The core keeps one Curse and one Bane slot per warlock: Agony and Doom are
@@ -76,6 +114,16 @@ static void TestSlots()
     for (std::string const curse : { "curse of the elements", "curse of weakness", "curse of tongues",
                                      "curse of recklessness", "curse of exhaustion" })
         CHECK(WarlockCurseIsBane(curse) == false);
+}
+
+// The slot guard: an ordered cast replaces a running curse that is not itself
+// an order; two equal orders for one slot leave the running one up.
+static void TestSwapNeedsTheOnlyOrder()
+{
+    CHECK(WarlockCurseSwapsRunning(true, false));
+    CHECK(WarlockCurseSwapsRunning(true, true) == false);
+    CHECK(WarlockCurseSwapsRunning(false, false) == false);
+    CHECK(WarlockCurseSwapsRunning(false, true) == false);
 }
 
 // The debuff cap: an order that replaces this caster's own curse in the same
@@ -93,7 +141,10 @@ int main()
 {
     TestManualRows();
     TestOrderSelectsOnlyItsOwnCast();
+    TestOneOrderPerSlot();
+    TestSavedOrderKeepsItsCurseUp();
     TestSlots();
+    TestSwapNeedsTheOnlyOrder();
     TestCapAllowsOnlyInPlaceReplacement();
     std::printf("All %d warlock curse slot checks PASSED!\n", checks);
     return 0;

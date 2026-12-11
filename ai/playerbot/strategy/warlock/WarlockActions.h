@@ -220,13 +220,18 @@ namespace ai
                 "curse of tongues", "curse of exhaustion"
             };
             // A player's order for this curse replaces the bot's own running
-            // curse on the target; an automatic pick leaves the running one
-            // alone.
+            // curse in its slot; an automatic pick leaves the running one
+            // alone. A running curse that is itself an order for the same slot
+            // stays, so two manual rows cannot swap the one aura every cast.
             bool const playerOrdered = CurseCastPlayerOrdered(ai, GetSpellName());
             for (const char* curse : curses)
             {
-                if (!playerOrdered && GetSpellName() != curse &&
-                    ai->HasAura(curse, target, false, true))
+                if (GetSpellName() == curse || !ai->HasAura(curse, target, false, true))
+                    continue;
+                bool const sameSlot = TortoiseBots::WarlockCurseIsBane(curse) ==
+                                      TortoiseBots::WarlockCurseIsBane(GetSpellName());
+                if (!TortoiseBots::WarlockCurseSwapsRunning(
+                        playerOrdered, sameSlot && CurseCastPlayerOrdered(ai, curse)))
                     return false;
             }
             if (BuffClaimRegistry::IsTargetClaimedByOther(bot, target, GetSpellName()))

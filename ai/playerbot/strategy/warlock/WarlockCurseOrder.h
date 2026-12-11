@@ -32,21 +32,14 @@ inline bool CurseManualRowActive(PlayerbotAI* ai, std::string const& spell)
     return false;
 }
 
-// The player's manual Curse of the Elements order. `curse shadow` is the alias
-// for the curse Forever merged into Elements (Curse of Shadow): it registers the
-// same trigger and action names, so every gate that lifts the automatic curse
-// rules for `curse elements` has to lift them for the alias too.
+// The player's manual Curse of the Elements row(s). `curse shadow` is the
+// alias for the curse Forever merged into Elements (Curse of Shadow): it
+// registers the same trigger and action names, so every gate that lifts the
+// automatic curse rules for `curse elements` has to lift them for the alias
+// too. Whether the row is the effective order is CurseElementsOrdered's call.
 inline bool CurseElementsManual(PlayerbotAI* ai)
 {
     return CurseManualRowActive(ai, "curse of the elements");
-}
-
-// The player asked for the merged curse, by a manual row, its alias or a saved
-// `.bot choice` order. The trigger and the cast both ask this, so they always
-// resolve the same target and the same slot rule.
-inline bool CurseElementsOrdered(PlayerbotAI* ai)
-{
-    return CurseElementsManual(ai) || OrderedCurseFor(ai) == "curse of the elements";
 }
 
 // The caster's own curse on the target, in either slot: the core keeps one
@@ -86,11 +79,22 @@ inline bool HasMyCurseInSlot(PlayerbotAI* ai, Unit* target, std::string const& c
            ai->HasAura("curse of exhaustion", target, false, true);
 }
 
-// Is this exact cast the player's order? A saved `.bot choice curse` word or
-// the curse's own panel row counts; the automatic pick does not.
+// Is this exact cast the player's effective order? A saved `.bot choice curse`
+// word or the curse's own manual row counts; a saved word in the same slot
+// wins over the row, so the two cannot swap one aura back and forth. The
+// automatic pick does not count.
 inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)
 {
     return TortoiseBots::WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell));
+}
+
+// The player asked for the merged curse: a saved `.bot choice` order, or its
+// manual row (the `curse shadow` alias too) when no saved order overrides it.
+// The trigger and the cast both ask this, so they always resolve the same
+// target and the same slot rule.
+inline bool CurseElementsOrdered(PlayerbotAI* ai)
+{
+    return CurseCastPlayerOrdered(ai, "curse of the elements");
 }
 
 // The order replaces this caster's own curse in the cast's slot, so the debuff

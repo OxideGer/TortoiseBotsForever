@@ -4,9 +4,13 @@
 #include <vector>
 
 // Warlock curse slot: `.bot choice curse` and the manual curse panel rows.
+//   - one order per slot: the core keeps one Curse slot and one Bane slot per
+//     warlock, so a saved order and a manual row can only name one curse in a
+//     slot. The saved order wins and the stale row stands down, while a row in
+//     the other slot is a separate order;
 //   - a player's ordered curse replaces this caster's own curse in the same
-//     slot (one Curse slot and one Bane slot per warlock), so the order goes
-//     through even at the debuff cap: the swap keeps the count flat;
+//     slot, so the order goes through even at the debuff cap: the swap keeps
+//     the count flat;
 //   - an automatic pick leaves the running curse alone and stays capped.
 // Pure functions of already-read facts, unit-tested on their own
 // (tools/test_warlock_curse_slot_policy.cpp).
@@ -35,15 +39,6 @@ inline std::vector<std::string> WarlockCurseManualStrategies(std::string const& 
     return {};
 }
 
-// Does the player's order (a saved word or the curse's manual row) select this
-// exact cast? An automatic pick is no order and must not replace anything.
-inline bool WarlockCurseIsPlayerOrdered(std::string const& orderedCurse, std::string const& castCurse, bool manualRow)
-{
-    if (castCurse.empty())
-        return false;
-    return orderedCurse == castCurse || manualRow;
-}
-
 // The core keeps one Curse slot and one Bane slot per warlock on a target
 // (SpellInfo::IsAuraExclusiveBySpecificPerCasterWith): Agony and Doom are
 // Banes there, every other curse is a Curse, and the two slots stand side by
@@ -51,6 +46,31 @@ inline bool WarlockCurseIsPlayerOrdered(std::string const& orderedCurse, std::st
 inline bool WarlockCurseIsBane(std::string const& curseSpell)
 {
     return curseSpell == "curse of agony" || curseSpell == "curse of doom";
+}
+
+// Does this exact cast carry the effective player order? A saved `.bot choice`
+// word and a manual row in the same slot are two orders for one aura: the
+// saved order wins, so the stale row cannot swap the aura back every cast. A
+// manual row in the other slot (a Bane beside a Curse) is its own order and
+// still selects its cast. An automatic pick is no order.
+inline bool WarlockCurseIsPlayerOrdered(std::string const& orderedCurse, std::string const& castCurse, bool manualRow)
+{
+    if (castCurse.empty())
+        return false;
+    if (orderedCurse.empty())
+        return manualRow;
+    if (orderedCurse == castCurse)
+        return true;
+    return manualRow && WarlockCurseIsBane(orderedCurse) != WarlockCurseIsBane(castCurse);
+}
+
+// May this ordered cast replace the running curse in its slot? A saved order
+// has already beaten a stale row for the slot; two orders of the same rank
+// (two manual rows) do not fight, so the one already up keeps the aura. An
+// automatic pick replaces nothing.
+inline bool WarlockCurseSwapsRunning(bool castPlayerOrdered, bool runningPlayerOrdered)
+{
+    return castPlayerOrdered && !runningPlayerOrdered;
 }
 
 // At the debuff cap only a cast that replaces this caster's own curse in the

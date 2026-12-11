@@ -17,6 +17,11 @@ The order works in both directions (Elements to Weakness and back) because the s
 this exact cast is the player's order, and the debuff cap lets that ordered cast through only when it
 replaces the caster's own curse in place (the count stays flat).
 
+One order per slot: the core keeps one Curse and one Bane slot per warlock, so a saved order and a
+manual row that name two curses in the same slot are two orders for one aura. The saved order wins,
+and the trigger gate, the slot guard and the cap exception all ask that one resolution, so the stale
+row cannot swap the aura back every cast.
+
     python3 forever/tools/test_warlock_choice_curse_wiring.py
 """
 import os
@@ -72,7 +77,8 @@ class WarlockChoiceCurse(unittest.TestCase):
         for signature in ('bool CurseOfTheElementsTrigger::IsActive()',
                           'bool CurseOfTheElementsOnAttackerTrigger::IsActive()'):
             body = function(trig, signature)
-            # A different saved curse order must not turn the manual alias off.
+            # The manual alias is still passed to the row gate; the shared
+            # resolution decides whether another saved order overrides it.
             self.assertIn('ChoiceCurseRowActive(ai, "curse of the elements", CurseElementsManual(ai))', body)
         main = function(trig, 'bool CurseOfTheElementsTrigger::IsActive()')
         self.assertIn('CurseElementsOrdered(ai)', main)
@@ -92,7 +98,7 @@ class WarlockChoiceCurse(unittest.TestCase):
             self.assertIn('"warlock spread attacker manual"', body)
             self.assertNotIn('OrderedCurseFor(ai) ==', body, 'a second saved-order test besides the shared one')
         helper = function(read(ORDER), 'inline bool CurseElementsOrdered(PlayerbotAI* ai)')
-        self.assertIn('OrderedCurseFor(ai) == "curse of the elements"', helper)
+        self.assertIn('CurseCastPlayerOrdered(ai, "curse of the elements")', helper)
 
     def test_an_ordered_cast_replaces_the_running_curse_either_way(self):
         # The slot guard asks whether THIS cast is the player's order, so an
@@ -102,9 +108,10 @@ class WarlockChoiceCurse(unittest.TestCase):
         guard = slot[slot.index('bool isUseful() override'):slot.index('bool Execute(Event& event) override')]
         self.assertIn('bool const playerOrdered = CurseCastPlayerOrdered(ai, GetSpellName());', guard)
         self.assertIn('ai->HasAura(curse, target, false, true)', guard)
-        self.assertIn('!playerOrdered && GetSpellName() != curse', guard)
-        self.assertLess(guard.index('playerOrdered ='), guard.index('HasAura(curse'),
-                        'the replacement decision must gate the aura check')
+        # A running curse that is itself an order for the same slot stays, so
+        # two equal orders do not swap the aura every cast.
+        self.assertIn('sameSlot && CurseCastPlayerOrdered(ai, curse)', guard)
+        self.assertIn('WarlockCurseSwapsRunning', guard)
         self.assertNotIn('MayReplaceOwnCurse', read(ACTIONS))
         # Elements is one ordered curse among several; it gets no separate rule.
         ordered = klass(read(ACTIONS), 'class CastCurseOfTheElementsAction')
@@ -113,6 +120,28 @@ class WarlockChoiceCurse(unittest.TestCase):
         predicate = function(read(ORDER), 'inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)')
         self.assertIn('WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell))',
                       predicate)
+
+    def test_one_effective_order_per_slot(self):
+        # A saved `.bot choice curse weakness` beside a stale `curse shadow`
+        # row is two orders for one Curse slot. Without a resolution both
+        # bypassed the running-curse guard and swapped the aura every cast;
+        # every gate must ask the one resolution, which lets the saved order
+        # win and stands the stale row down.
+        resolve = function(read(POLICY), 'inline bool WarlockCurseIsPlayerOrdered(std::string const& orderedCurse')
+        self.assertIn('if (orderedCurse == castCurse)', resolve)
+        self.assertIn('return manualRow && WarlockCurseIsBane(orderedCurse) != WarlockCurseIsBane(castCurse);',
+                      resolve)
+
+        row_gate = function(read(TRIGGERS), 'bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, bool manual)')
+        self.assertIn('WarlockCurseIsPlayerOrdered(ordered, row, manual)', row_gate)
+        snare = function(read(TRIGGERS), 'bool CurseOfExhaustionSnareTrigger::IsActive()')
+        self.assertIn('CurseCastPlayerOrdered(ai, "curse of exhaustion")', snare)
+
+        helper = function(read(ORDER), 'inline bool CurseCastPlayerOrdered(PlayerbotAI* ai, std::string const& spell)')
+        self.assertIn('WarlockCurseIsPlayerOrdered(OrderedCurseFor(ai), spell, CurseManualRowActive(ai, spell))',
+                      helper)
+        cap = function(read(ORDER), 'inline bool CurseOrderReplacesOwnCurse')
+        self.assertIn('CurseCastPlayerOrdered(ai, spell)', cap)
 
     def test_an_ordered_curse_goes_through_the_debuff_cap(self):
         # The trigger cap keeps new debuffs off a full target. An ordered curse

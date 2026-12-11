@@ -142,18 +142,17 @@ bool SiphonLifeTrigger::IsActive()
 
 namespace
 {
-// A curse row fires when nothing is ordered (today's behaviour), when it
-// is the ordered curse (replacing the automatic pick, even beside a chat
-// "curse ..." row for another curse), or when its own chat "curse ..."
-// manual row is set. `no curse` only means "nothing to do" with no order.
+// A curse row fires when nothing is ordered (today's behaviour), when it is
+// the effective order, or when its own manual row names a curse in the other
+// slot. The saved order beats a stale row for the same slot, and this is the
+// same resolution the slot guard and the cap exception ask, so the two cannot
+// swap one aura back and forth.
 bool ChoiceCurseRowActive(PlayerbotAI* ai, char const* row, bool manual)
 {
     std::string const ordered = OrderedCurseFor(ai);
     if (ordered.empty())
         return true;
-    if (ordered == row)
-        return true;
-    return manual;
+    return TortoiseBots::WarlockCurseIsPlayerOrdered(ordered, row, manual);
 }
 
 } // namespace
@@ -336,11 +335,11 @@ bool CurseOfTonguesTrigger::IsActive()
 
 bool CurseOfExhaustionSnareTrigger::IsActive()
 {
-    // The manual "curse exhaustion" row fires as today; the saved order
-    // casts through the same chassis and must not let the row fire for any
-    // other reason (the snare target exists in most fights).
-    if (!CurseManualRowActive(ai, "curse of exhaustion") &&
-        OrderedCurseFor(ai) != "curse of exhaustion")
+    // The manual "curse exhaustion" row fires as today, unless a saved order
+    // for another curse in the same slot overrides it; the saved order casts
+    // through the same chassis and must not let the row fire for any other
+    // reason (the snare target exists in most fights).
+    if (!CurseCastPlayerOrdered(ai, "curse of exhaustion"))
         return false;
     return SnareTargetTrigger::IsActive();
 }
