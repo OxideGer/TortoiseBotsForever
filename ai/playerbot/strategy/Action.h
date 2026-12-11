@@ -245,6 +245,7 @@ namespace ai
         void setEvent(Event event) { this->event = event; }
         Origin getOrigin() const { return origin; }
         Trigger* getSource() const { return source; }
+        uint32_t getCreatedTick() const { return createdTick; }
         uint32_t getLastSeenTick() const { return lastSeenTick; }
         // A higher-relevance request owns the entry's provenance, as if it had been pushed first.
         void setOrigin(Origin origin, Trigger* source) { this->origin = origin; this->source = source; }
