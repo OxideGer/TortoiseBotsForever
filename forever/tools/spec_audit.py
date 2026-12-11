@@ -585,12 +585,13 @@ def source_sort_key(source):
 
 def build_tables(root):
     """({relative path: table text}, [summary lines])."""
+    tree_by_id, tree_by_node = load_tree_names(root)
     data = {
         'spells': load_class_spells(root),
         'books': load_book_spells(root),
         'builds': load_builds(root),
-        'by_id': load_tree_names(root)[0],
-        'by_node': load_tree_names(root)[1],
+        'by_id': tree_by_id,
+        'by_node': tree_by_node,
         'detail': load_detail(root),
         'allow': spell_audit.load_allow(os.path.join(root, ALLOW_CSV)),
         'texts': {klass: class_texts(root, klass) for klass in CLASSES},
