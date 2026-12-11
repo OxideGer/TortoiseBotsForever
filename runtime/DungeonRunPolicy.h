@@ -2848,6 +2848,29 @@ inline bool SkipLandingOk(const Facts& f, float x, float y, float z)
     return SkipLandingDry(f, x, y, z) || SkipLandingSwim(f, x, y, z);
 }
 
+// The landing an ordinary rescue teleport puts a bot on is the floor under the point plus the executor's
+// kSkipFloorAboveYd (the host resolves the floor again from the order's coordinates), never the row's own z: a point whose
+// floor read is outside its own band (a stacked floor, or none) is no landing. Unread floor: the point itself, as before.
+inline bool RescueLandingZ(const Facts& f, float x, float y, float z, float& landingZ)
+{
+    landingZ = z;
+    if (!f.pointFloorZ)
+        return true;
+    float const h = f.pointFloorZ(x, y, z);
+    if (!(h == h) || h < z - kSkipFloorBelowYd || h > z + kSkipFloorAboveYd) // h == h: not NaN
+        return false;
+    landingZ = h + kSkipFloorAboveYd;
+    return true;
+}
+
+// A point an ordinary rescue may teleport to, judged at that landing: on its floor band, dry at the row and at the height
+// the host lands on (a dry row above a wet lower floor is no landing).
+inline bool RescueLandingOk(const Facts& f, float x, float y, float z)
+{
+    float landingZ = z;
+    return RescueLandingZ(f, x, y, z, landingZ) && !PointInLiquid(&f, x, y, z) && !PointInLiquid(&f, x, y, landingZ);
+}
+
 // The liquid of a teleport landing (the run's own rescue orders: a member's skip landing and the lead bot's): dry when the swim
 // mode is off; with it on, a point in non-damaging liquid is a landing at the point and at the height the teleport puts the bot
 // on (it comes up to swim), while a damaging liquid at either stays refused (swimWaterAt* is the glue's swim read there).
@@ -3830,11 +3853,14 @@ struct Run
     // point the next search starts below.
     std::uint32_t rescueScanMs = 0;
     // The wait for the read of the party's spot a rescue joins (kRescueScanWaitMs); kRescueScanWaitMs once it read
-    // held or never answered, together with the spot that read was asked for (a refusal is for that spot only) and
-    // the re-reads a moved group has used (kRescueJoinRereads).
+    // held or never answered, together with the spot that read was asked for (a refusal is for that spot only), the
+    // re-reads a moved group has used (kRescueJoinRereads), and the re-probes of a held spot (kRescueJoinReprobeMs,
+    // kRescueJoinReprobes: a patrol that walks off is no permanent hold).
     std::uint32_t rescueJoinScanMs = 0;
     float rescueJoinX = 0.0f, rescueJoinY = 0.0f, rescueJoinZ = 0.0f;
     std::uint32_t rescueJoinRereads = 0;
+    std::uint32_t rescueJoinHeldMs = 0;
+    std::uint32_t rescueJoinReprobes = 0;
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -5955,6 +5981,8 @@ inline void ResetStep(Run& r)
     r.rescueScanMs = 0;
     r.rescueJoinScanMs = 0;
     r.rescueJoinRereads = 0;
+    r.rescueJoinHeldMs = 0;
+    r.rescueJoinReprobes = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -7430,6 +7458,10 @@ constexpr std::uint32_t kRescueBackReads = 3;
 // regroups more than kArriveYd from that spot gets its own read, this many times a rescue (the rescue's hold clock
 // still bounds it when they are spent or the new spots are held too).
 constexpr std::uint32_t kRescueJoinRereads = 3;
+// A held party spot is probed again this often, this many times, before the rescue's hold clock pauses the run: a patrol
+// that walked off the spot leaves it joinable, so one hostile scan never blocks a safe join until the pause.
+constexpr std::uint32_t kRescueJoinReprobeMs = 5000;
+constexpr std::uint32_t kRescueJoinReprobes = 4;
 constexpr std::uint32_t kStrandSummonTries = 3;  // the stranded lead bot's summons per bot left behind
 
 // Bot-only parties only: a real player would see his party mates teleport.
@@ -13083,6 +13115,8 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueScanMs = 0;
     r.rescueJoinScanMs = 0;
     r.rescueJoinRereads = 0;
+    r.rescueJoinHeldMs = 0;
+    r.rescueJoinReprobes = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -19908,23 +19942,43 @@ enum class PartyJoinRead
 };
 inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g, std::uint32_t dt)
 {
-    if (PointInLiquid(&f, g.x, g.y, g.z))
+    // The join lands on the spot's floor plus kSkipFloorAboveYd, so it is judged there, never at the member's z alone.
+    float landingZ = g.z;
+    if (!RescueLandingZ(f, g.x, g.y, g.z, landingZ) || PointInLiquid(&f, g.x, g.y, g.z) ||
+        PointInLiquid(&f, g.x, g.y, landingZ))
         return PartyJoinRead::Held;
     if (r.rescueJoinScanMs >= kRescueScanWaitMs)
     {
-        // The refusal answered for the spot it scanned: a group that regroups on materially different ground gets its
-        // own read (bounded), never the old spot's hold, so one hostile scan cannot block every later landing.
-        if (ai::PlanDistance(g.x, g.y, g.z, r.rescueJoinX, r.rescueJoinY, r.rescueJoinZ) <= kArriveYd ||
-            r.rescueJoinRereads >= kRescueJoinRereads)
+        // A fresh answer for the spot is judged, never the old refusal: a patrol that walked off is no hold.
+        if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, g.x, g.y, g.z))
+        {
+            if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
+                return PartyJoinRead::Clear;
+            r.rescueJoinHeldMs = 0;
             return PartyJoinRead::Held;
-        ++r.rescueJoinRereads;
+        }
+        // No read for it: a group on materially different ground gets its own read (bounded), and one that stays is
+        // probed again on a bounded cadence, so a temporary hostile never blocks the join until the pause.
+        if (ai::PlanDistance(g.x, g.y, g.z, r.rescueJoinX, r.rescueJoinY, r.rescueJoinZ) <= kArriveYd)
+        {
+            r.rescueJoinHeldMs += dt;
+            if (r.rescueJoinHeldMs < kRescueJoinReprobeMs || r.rescueJoinReprobes >= kRescueJoinReprobes)
+                return PartyJoinRead::Held;
+            ++r.rescueJoinReprobes;
+        }
+        else if (r.rescueJoinRereads < kRescueJoinRereads)
+            ++r.rescueJoinRereads;
+        else
+            return PartyJoinRead::Held;
         r.rescueJoinScanMs = 0;
+        r.rescueJoinHeldMs = 0;
     }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, g.x, g.y, g.z))
     {
         if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
             return PartyJoinRead::Clear;
         r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this spot (no re-read ping-pong with the earlier points' reads)
+        r.rescueJoinHeldMs = 0;
         r.rescueJoinX = g.x;
         r.rescueJoinY = g.y;
         r.rescueJoinZ = g.z;
@@ -20114,8 +20168,12 @@ inline std::size_t ClearPointBefore(const Run& r, std::uint32_t team, std::size_
             continue;
         if (minYd > 0.0f && ai::PlanDistance(p.x, p.y, p.z, t.x, t.y, t.z) < minYd)
             continue;
-        if (PointInLiquid(live, p.x, p.y, p.z))
-            continue; // never a point in liquid: the next dry one back
+        // A rescue/return teleport lands on the point's floor plus kSkipFloorAboveYd, so the read and liquid checks are
+        // made there, never at the row's own z alone.
+        float landingZ = p.z;
+        if (live && (!RescueLandingZ(*live, p.x, p.y, p.z, landingZ) || PointInLiquid(live, p.x, p.y, p.z) ||
+                PointInLiquid(live, p.x, p.y, landingZ)))
+            continue; // never a point in liquid or off its landing's floor: the next dry one back
         if (!PointNearLivePack(r, team, p.x, p.y, p.z, live, nullptr, ownPack, wipeLiveOnly))
             return j;
         TraceHeldCandidate(tried, j);
@@ -20140,7 +20198,9 @@ inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::si
     if (!r.plan || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
     const PlanStep& p = r.plan->steps[last];
-    if (PointInLiquid(live, p.x, p.y, p.z))
+    float landingZ = p.z;
+    if (live && (!RescueLandingZ(*live, p.x, p.y, p.z, landingZ) || PointInLiquid(live, p.x, p.y, p.z) ||
+            PointInLiquid(live, p.x, p.y, landingZ)))
         return ClearPointBefore(r, team, last, 0.0f, live, tried, ownPack, wipeLiveOnly);
     if (!PointNearLivePack(r, team, p.x, p.y, p.z, live, nullptr, ownPack, wipeLiveOnly))
         return last;
@@ -20939,13 +20999,17 @@ inline bool WipeReturnFallbackClear(const Run& r, const Facts& f, std::size_t id
     if (!r.plan || idx >= r.plan->steps.size())
         return false;
     const PlanStep& p = r.plan->steps[idx];
+    float landingZ = p.z;
+    if (!RescueLandingZ(f, p.x, p.y, p.z, landingZ) || PointInLiquid(&f, p.x, p.y, p.z) ||
+        PointInLiquid(&f, p.x, p.y, landingZ))
+        return false;
     if (PointNearLivePack(r, f.team, p.x, p.y, p.z, &f, nullptr, ownPack, true))
     {
         if (packHeld)
             *packHeld = true;
         return false;
     }
-    return !PointInLiquid(&f, p.x, p.y, p.z);
+    return true;
 }
 
 // The point the wipe's return teleports to: the newest reached point clear of every live pack (SafePointAtOrBefore
@@ -21040,7 +21104,7 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
         // Its own point is no landing (as in ClearPointBefore: plain move points only).
         if (!IsRunMovePoint(r, j) || p.kind == PlanStepKind::MoveDirect || p.leg > leg)
             continue;
-        if (PointInLiquid(&f, p.x, p.y, p.z))
+        if (!RescueLandingOk(f, p.x, p.y, p.z))
             continue;
         return j;
     }
@@ -21051,11 +21115,11 @@ inline std::size_t WipeReturnBackPoint(const Run& r, const Facts& f, std::size_t
         for (std::size_t j = std::min(from, r.startStep); j-- > legStart;)
         {
             const PlanStep& p = r.plan->steps[j];
-            if (IsRunMovePoint(r, j) && p.kind != PlanStepKind::MoveDirect && !PointInLiquid(&f, p.x, p.y, p.z))
+            if (IsRunMovePoint(r, j) && p.kind != PlanStepKind::MoveDirect && RescueLandingOk(f, p.x, p.y, p.z))
                 return j;
         }
     if (legStart != static_cast<std::size_t>(-1) && legStart < from && legStart < r.startStep &&
-        !PointInLiquid(&f, r.plan->steps[legStart].x, r.plan->steps[legStart].y, r.plan->steps[legStart].z))
+        RescueLandingOk(f, r.plan->steps[legStart].x, r.plan->steps[legStart].y, r.plan->steps[legStart].z))
         return legStart;
     return static_cast<std::size_t>(-1);
 }
@@ -22037,17 +22101,18 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     if (r.rescueBackIdx != static_cast<std::size_t>(-1))
     {
         const PlanStep& back = r.plan->steps[r.rescueBackIdx];
-        if (PointInLiquid(&f, back.x, back.y, back.z))
+        float backLandingZ = back.z;
+        if (!RescueLandingZ(f, back.x, back.y, back.z, backLandingZ) || PointInLiquid(&f, back.x, back.y, back.z) ||
+            PointInLiquid(&f, back.x, back.y, backLandingZ))
         {
-            r.rescueBackFrom = r.rescueBackIdx; // in liquid: the next one back
+            r.rescueBackFrom = r.rescueBackIdx; // in liquid or off its landing's floor: the next one back
             r.rescueBackIdx = static_cast<std::size_t>(-1);
             r.rescueScanMs = 0;
         }
         else if (const std::vector<StandPackReach>* const backRead = RescueLiveReach(f, back.x, back.y, back.z))
         {
             // A full wipe's return judges the earlier point's own landing too: a wet one is no answer either.
-            bool const dry = !WipeSkip(r) ||
-                SkipLandingDry(f, OrderedCoord(back.x), OrderedCoord(back.y), OrderedCoord(back.z));
+            bool const dry = !WipeSkip(r) || SkipLandingDry(f, OrderedCoord(back.x), OrderedCoord(back.y), OrderedCoord(back.z));
             if (dry && !LiveHostileNearPoint(*backRead, back.x, back.y, back.z))
             {
                 dest = r.rescueBackIdx;
@@ -22088,15 +22153,18 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // The next earlier point was just asked for: its read comes next tick.
             return true;
         }
-        // The fail-closed ask for the plan point itself: no read, no teleport onto it. A point in liquid is held
-        // outright: the lead bot would stand in water there.
+        // The fail-closed ask for the plan point itself: no read, no teleport onto it. A point in liquid or off its
+        // landing's floor is held outright: the lead bot would stand in water or on another floor there.
         // (An approach skip judges its liquid at the ordered point and its landing: SkipLandingDry in the guard below.)
-        if (!r.strandApproach && PointInLiquid(&f, p.x, p.y, p.z))
+        float landingZ = p.z;
+        if (!r.strandApproach && (!RescueLandingZ(f, p.x, p.y, p.z, landingZ) || PointInLiquid(&f, p.x, p.y, p.z) ||
+                PointInLiquid(&f, p.x, p.y, landingZ)))
             held = true;
         else if (const std::vector<StandPackReach>* const liveRead = RescueLiveReach(f, destX, destY, destZ))
         {
             // An approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the ordered
-            // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point.
+            // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point. An ordinary rescue is judged at its own
+            // landing height too.
             if (r.strandApproach && f.pointFloorZ)
             {
                 held = SkipReadHostilesHold(r, f, p, *liveRead, ordX, ordY,

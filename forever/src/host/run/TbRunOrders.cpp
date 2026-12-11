@@ -1053,26 +1053,24 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     OrderAnswer refusal;
     if (!PreflightBatch(batch, refusal))
         return refusal;
-    // The approach skip (the order's `skip`) lands only where the policy's own read found it dry: the floor of its 4-yd probe
-    // within DungeonRun::kSkipFloorBelowYd / kSkipFloorAboveYd of the point, and out of liquid both at the point and at the
-    // height the lead bot lands on (SkipLandingDry); with the swim mode on a landing may be in non-damaging liquid
-    // (SkipLandingSwim). The order's coordinates are rounded to 0.1 yd and a wider search can find another floor, so the same
-    // checks are made here on the coordinates the teleport goes to.
-    float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : GetHeightCompat(map, p.x, p.y, p.z);
+    // Every rescue lands on the floor under the order's coordinates plus 0.5 yd, and the policy judges its destination at
+    // that landing (DungeonRun::RescueLandingOk: the point's floor from the same 4-yd search, dry at the point and at the
+    // landing; an approach skip may land in water the swim mode allows, SkipLandingSwim). The order's coordinates are
+    // rounded to 0.1 yd and the host resolves the floor itself, so the same checks are made here and a floor outside the
+    // point's band (a stacked landing) is refused instead of teleporting onto ground the policy never checked.
+    float const floor = GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f);
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
-    if (p.skip)
-    {
-        bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
-            floor <= p.z + DungeonRun::kSkipFloorAboveYd;
-        bool const swim = SwimOrder(ctx);
-        float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
-        bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
-        bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
-        bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
-        bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
-        if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
-            return Refuse("landing", "The approach skip's landing is off its floor band or in liquid.");
-    }
+    bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
+        floor <= p.z + DungeonRun::kSkipFloorAboveYd;
+    bool const swim = p.skip && SwimOrder(ctx);
+    float const landingZ = ground + DungeonRun::kSkipFloorAboveYd;
+    bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
+    bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
+    bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
+    bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
+    if (!onFloor || !DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
+        return Refuse("landing", p.skip ? "The approach skip's landing is off its floor band or in liquid."
+                                        : "The rescue's landing is off its floor band or in liquid.");
     lead->NearTeleportTo(p.x, p.y, ground + 0.5f, lead->GetOrientation());
     ai->DropQueuedMovementOrders();
     ai->Reset();

@@ -15327,9 +15327,8 @@ static void TestWipeReturnStepsBackToAnEarlierClearPoint()
     CHECK(r.state == State::Running);
 }
 
-// A candidate's landing can fail only after its coordinates are rounded and its floor resolved (wet, or another
-// floor). That is a rejected point, not the end of the return: the bounded search reads the next earlier point
-// before any member moves. A member on another map stays terminal.
+// A candidate's landing is resolved before it is picked (wet, or another floor): that is a rejected point, not the
+// end of the return, so the return picks the next earlier point itself. A member on another map stays terminal.
 static void TestWipeReturnSkipsABadLandingForAnEarlierPoint()
 {
     DungeonPlan plan;
@@ -15359,12 +15358,9 @@ static void TestWipeReturnSkipsABadLandingForAnEarlierPoint()
     up.pointFloorZ = [](float x, float, float z) { return std::fabs(x - 80.0f) < 1.0f ? z + 10.0f : z; };
     up.pointLiquid = [](float, float, float) { return false; };
     CHECK(Tick(r, up).empty());
-    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 4);
-    // The landing at step 5 is off its floor: the return reads the point before it instead of giving up.
-    CHECK(Tick(r, up).empty());
-    CHECK(r.strandIdx == 4 && r.rescueBackIdx == 3 && r.rescueScanX == 60.0f);
-    CHECK(r.note == "wipe return: reading the earlier point of step 4 for live hostiles (the point of step 5 is wet or "
-        "off its floor)");
+    // The landing at step 5 is off its floor: the return picks the point before it instead of giving up.
+    CHECK(!r.regroup && r.strandDue && r.strandWipe && r.strandIdx == 3);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 60.0f && r.rescueScanY == 0.0f);
     CHECK(r.state == State::Running && r.strandDue);
     // The earlier point is dry and its read clear: the party goes there, no member having moved before.
     up.rescueRead = true;
@@ -25042,6 +25038,68 @@ static void TestStrandedJoinRereadsAMovedPartySpot()
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("put the party together") != std::string::npos);
     }
+}
+
+// A temporary hostile is no permanent hold: a party that stays put has its spot probed again after a short wait, so a
+// patrol that walked off leaves it joinable instead of the rescue holding on the old scan until the pause.
+static void TestStrandedJoinReprobesAHeldSpot()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    auto heldAt = [](Facts f, float x, float y, float z)
+    {
+        f.rescueRead = true;
+        f.rescueReadX = x;
+        f.rescueReadY = y;
+        f.rescueReadZ = z;
+        StandPackReach mob;
+        mob.x = x;
+        mob.y = y;
+        mob.z = z;
+        mob.reachYd = 20.0f;
+        f.rescueReach = {mob};
+        return f;
+    };
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 105.0f;
+    f.members.push_back(a);
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    // The plan point is held, so the party's spot is read; that read holds it: the patrol stands there.
+    CHECK(Tick(r, heldAt(f, -422.4f, 82.4f, -172.9f)).empty());
+    Facts heldSpot = heldAt(f, -400.0f, 120.0f, -172.9f);
+    CHECK(Tick(r, heldSpot).empty());
+    CHECK(r.rescueJoinScanMs == kRescueScanWaitMs && r.rescueJoinReprobes == 0);
+    // The patrol walks off and nothing re-reads the spot: the rescue asks for it again on its bounded cadence.
+    Facts noRead = f;
+    for (int i = 0; i < 20 && !(r.rescueScanWanted && r.rescueScanX == -400.0f && r.rescueScanY == 120.0f); ++i)
+        Tick(r, noRead);
+    CHECK(r.rescueJoinReprobes == 1);
+    CHECK(r.rescueScanWanted && r.rescueScanX == -400.0f && r.rescueScanY == 120.0f &&
+        r.rescueScanZ == -172.9f);
+    CHECK(r.note == "the lead bot is stranded: reading the party's spot (Aaa) for live hostiles before joining it");
+    // The fresh read finds the spot clear: the join goes out to it, before the hold pauses the run.
+    Facts clearSpot = noRead;
+    RescueReadAt(clearSpot, -400.0f, 120.0f, -172.9f);
+    std::string order;
+    for (int i = 0; i < 10 && order.empty(); ++i)
+        order = Tick(r, clearSpot);
+    CHECK(order == "rescue from -960.0 620.0 -172.9 to -400.0 120.0 -172.9");
+    CHECK(r.strandOn && r.strandParty);
 }
 
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
@@ -40249,6 +40307,69 @@ static void TestOffFloorRescueLandsOnTheLastClearedPull()
         CHECK(r.state == State::Running);
         CHECK(r.strandDue);
         CHECK(r.strandIdx == 0);
+    }
+}
+
+// The off-floor rescue's point is resolved at its landing before it is picked: a dry pull row above a wet lower floor
+// (or above a floor outside its band) is no landing, so the rescue takes the earlier dry point instead of teleporting
+// onto ground the policy never checked.
+static void TestOffFloorRescueSkipsAnUncheckedLanding()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1}), PullStep(80.0f, {2}),
+        PullStep(120.0f, {3}), Step(PlanStepKind::Move, 160.0f)};
+    auto offFloor = []()
+    {
+        Facts f = Party(0);
+        f.raid.on = true;
+        f.leadAlive = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.leadOffFloor = true;
+        f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 150.0f)};
+        f.maxMemberYd = 150.0f;
+        f.units = {Unit(7, 1, 20)};
+        return f;
+    };
+    auto rescue = [](Run& r, Facts& f)
+    {
+        std::string order;
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
+        CHECK(r.summonRefusedOffFloor);
+        CHECK(LeadOffFloorPauseTick(r, f));
+    };
+    {
+        // The last cleared pull's row is dry at its own z, but its floor lies 1.5 yd down and the landing there is water:
+        // the move row of step 1 is the rescue's point, never the wet lower floor.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        f.pointFloorZ = [](float x, float, float z) { return x > 100.0f ? z - 1.5f : z; };
+        f.pointLiquid = [](float x, float, float z) { return x > 100.0f && z < -0.5f; };
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 0);
+    }
+    {
+        // A floor outside the row's band (a stacked landing) is no landing either.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        f.pointFloorZ = [](float x, float, float z) { return x > 100.0f ? z - 5.0f : z; };
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 0);
+    }
+    {
+        // Control: on its own floor the last cleared pull is the point, as before.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        f.pointFloorZ = [](float, float, float z) { return z; };
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 3);
     }
 }
 
@@ -67480,6 +67601,7 @@ int main()
     TestLeadOffFloorTeleportsToTheLastReachedPoint();
     TestOffFloorRescueCalledOffWhenTheLeadLands();
     TestOffFloorRescueLandsOnTheLastClearedPull();
+    TestOffFloorRescueSkipsAnUncheckedLanding();
     TestOffFloorRescueOnClearedPullWalksBackWithoutARepull();
     TestLeadOnAGameObjectFloor();
     TestLeadOffFloorPausesAtEverySummonSite();
@@ -67568,6 +67690,7 @@ int main()
     TestStrandedJoinReadsTheParty();
     TestStrandedJoinWithAClearRead();
     TestStrandedJoinRereadsAMovedPartySpot();
+    TestStrandedJoinReprobesAHeldSpot();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();
