@@ -3486,6 +3486,7 @@ DME_STAND_46_29_FIX = '2026_12_10_41_tortoisebots_plan_dire_maul_east_stand_46_2
 DME_WHIPS_FIRST_FIX = '2026_12_10_48_tortoisebots_plan_dire_maul_east_whips_first_ironbark_floor.sql'
 DME_WHIP_STANDS_FIX = '2026_12_10_53_tortoisebots_plan_dire_maul_east_whip_stands_stalker_stand.sql'
 DME_GROUP47_FIX = '2026_12_11_52_tortoisebots_plan_dire_maul_east_group47_stand_group26_in_shot.sql'
+DME_GROUP28_FIX = '2026_12_11_65_tortoisebots_plan_dire_maul_east_group28_stand_off_satyrs.sql'
 # The tank's shot on the live box is 28.5 yd less a margin: a pull's nearest unit is inside this.
 DME_IN_SHOT_NEAREST_YD = 26.0
 DME_DOOR_POINT = (131.286, -278.89)       # object 176907, the door the leg 3 wait_object reads
@@ -4481,10 +4482,12 @@ def test_dire_maul_east_lasher_ironbark():
     errors = []
     final_steps, final_units = final_plan('dire_maul_east', skip=('stand_46_29', 'whips_first_ironbark_floor',
                                                                    'whip_stands_stalker_stand',
-                                                                   'group47_stand_group26_in_shot'))
+                                                                   'group47_stand_group26_in_shot',
+                                                                   'group28_stand_off_satyrs'))
     cur_steps, cur_units = final_plan('dire_maul_east', skip=('lasher_ironbark', 'stand_46_29',
                                                               'whips_first_ironbark_floor', 'whip_stands_stalker_stand',
-                                                              'group47_stand_group26_in_shot'))
+                                                              'group47_stand_group26_in_shot',
+                                                              'group28_stand_off_satyrs'))
     spawns, paths_429 = P.read_spawns(429)
 
     def pos(r):
@@ -5188,6 +5191,83 @@ def test_dire_maul_east_group47_stand_group26_in_shot():
         errors.append('applied to the plan before it, the migration does not give the final plan')
     return errors
 
+
+def test_dire_maul_east_group28_stand_off_satyrs():
+    """dme-r7b-0638 (the 2026-12-11 level-58 run): group 28's stand out of the satyrs' aggro.
+
+    Step 218 (leg 1 seq 19) was the stand 5 -406 -58.55 and group 28 woke on it: the rest began there and the run was
+    fighting before any stand-pull order. The stand is 20.0 yd from satyr 11453 4290271 and 23.5 yd from rogue 11452
+    4290263 (inside their aggro; the priest died to the rogue), and plan_clearance flagged it 23.8 yd from the living
+    lane 800843820. The stand moves 60 % of the way along the plan's own walk from seq 17 (25 -400 -58.0) to
+    13 -403.6 -58.33, 25.6 yd from 4290271 and 30.1 yd from 4290263: out of the satyrs' aggro and 25.6 yd from the
+    camp, inside the tank's shot. The pull stands from it. Every other step and unit row is unchanged."""
+    path = os.path.join(ROOT, 'sql', 'world', DME_GROUP28_FIX)
+    if not os.path.exists(path):
+        return [f'{DME_GROUP28_FIX} is missing']
+    errors = []
+    final_steps, final_units = final_plan('dire_maul_east')
+    cur_steps, cur_units = final_plan('dire_maul_east', skip='group28_stand_off_satyrs')
+    spawns, _paths_429 = P.read_spawns(429)
+
+    def pos(r):
+        return (float(r['x']), float(r['y']), float(r['z']))
+
+    def norm(r):
+        return {c: round(float(v), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+                for c, v in r.items()}
+
+    # 1. Exactly two step rows change: the stand in x, y, z and the two comments. The plan keeps its 379 rows and units.
+    changed = {}
+    for key in set(final_steps) | set(cur_steps):
+        a, b = final_steps.get(key), cur_steps.get(key)
+        if a is None or b is None:
+            errors.append(f'step {key} is added or dropped')
+            continue
+        na, nb = norm(a), norm(b)
+        diff = {c for c in set(na) | set(nb) if na.get(c) != nb.get(c)}
+        if diff:
+            changed[key] = diff
+    allowed = {(1, 19): {'x', 'y', 'z', 'comment'}, (1, 20): {'comment'}}
+    if set(changed) != set(allowed):
+        errors.append(f'the changed step rows are {sorted(changed)}, not {sorted(allowed)}')
+    for key, cols in changed.items():
+        if cols - allowed.get(key, set()):
+            errors.append(f'step {key} changes {sorted(cols - allowed.get(key, set()))}')
+    if len(final_steps) != 379 or len(cur_steps) != 379:
+        errors.append(f'the plan has {len(cur_steps)} rows before and {len(final_steps)} after, not 379')
+    if [norm(u) for u in final_units] != [norm(u) for u in cur_units]:
+        errors.append('the migration changes a unit row')
+
+    # 2. Leg 1 seq 19 is the stand on the walk from 25 -400, and seq 20 is still group 28's stand pull.
+    stand = final_steps.get((1, 19))
+    if stand is None or stand['kind'] != 'move' or math.dist(pos(stand), (13.0, -403.6, -58.33)) > 0.01:
+        errors.append('leg 1 seq 19 is not the move 13 -403.6 -58.33')
+    pull = final_steps.get((1, 20))
+    if (pull is None or pull['kind'] != 'pull' or str(pull['entries']) != '11452,11453,13276,11457'
+            or int(pull['flags']) != 8192 or float(pull['radius']) != 12.5):
+        errors.append('leg 1 seq 20 is not the group 28 stand pull (8192, 12.5, 11452,11453,13276,11457)')
+
+    # 3. Out of the satyrs' aggro and in the tank's shot: 25-28 yd (2D) from 4290271, 25+ yd from 4290263.
+    at = pos(stand)[:2] if stand is not None else None
+    for guid in (4290271, 4290263):
+        spawn = next((s for s in spawns if int(s['guid']) == guid), None)
+        if at is None or spawn is None:
+            errors.append(f'the stand or spawn {guid} is missing')
+            continue
+        d = math.dist(at, (float(spawn['x']), float(spawn['y'])))
+        if d < 25.0:
+            errors.append(f'leg 1 seq 19 stands {d:.1f} yd (2D) from {guid} (min 25: outside its aggro)')
+        if guid == 4290271 and d > 28.0:
+            errors.append(f"leg 1 seq 19 stands {d:.1f} yd (2D) from {guid} (max 28: in the tank's shot)")
+
+    # 4. plan_clearance: the stand was its one error (23.8 yd from lane 800843820) and the stand move clears it.
+    was, _warnings = PC.clearance(cur_steps, cur_units, 429, scope=PC.scope_rows((1, 19, 20)))
+    if was != ['leg 1 seq 19 stand: 23.8 yd from the living lane 800843820 (want 25 or more)']:
+        errors.append(f'the plan before the migration does not show the one seq 19 stand finding: {was}')
+    now, _warnings = PC.clearance(final_steps, final_units, 429, scope=PC.scope_rows((1, 19, 20)))
+    if now:
+        errors.append(f'plan_clearance still finds errors on leg 1 seq 19-20: {now}')
+    return errors
 
 # TBF #970: the deep-water flag (524288) on dev's Blackfathom Deeps plan.
 BFD_SWIM_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_07_00_tortoisebots_plan_blackfathom_deeps_swim_rows.sql')
@@ -6954,6 +7034,11 @@ def main():
     bad += bool(problems)
     problems = test_dire_maul_east_group47_stand_group26_in_shot()
     print('dire_maul_east group 47 stand, group 26 in shot:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_dire_maul_east_group28_stand_off_satyrs()
+    print('dire_maul_east group 28 stand:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
