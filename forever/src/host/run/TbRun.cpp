@@ -1636,7 +1636,7 @@ std::string WipeRefusalNote(Player* lead, RunRec& rec, std::uint32_t team, std::
         {
             PointHostileFact unit;
             bool read = false;
-            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read);
+            bool const found = NearestPointHostile(lead, p.x, p.y, p.z, unit, &read, run.plan, /*loneTrashGate=*/false);
             c.liveRead = read;
             c.readRangeYd = DungeonRun::kRescueScanYd;
             if (found)
@@ -3239,7 +3239,7 @@ StartOutcome StartRun(Player* leader, ai::DungeonPlan const* plan, uint32 nowMs,
     }
     // S9 (C9): the group's loot method is group loot or need-before-greed: the bots vote both, so any other method would leave rolls un-voted
     // (master loot) or items to chance (free-for-all, round robin), and personal loot is a method the policy does not know. A new group is created in
-    // group loot (Group.cpp:296), so a refusal here means someone changed it.
+    // group loot (Group.cpp:297), so a refusal here means someone changed it.
     {
         std::string methodWhy;
         if (!tasks::RunLootMethodOk(tasks::PolicyLootMethod(uint32(group->GetLootMethod())), methodWhy))
