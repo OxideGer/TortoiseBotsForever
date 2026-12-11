@@ -92,6 +92,8 @@
 
 // #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
+// dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
+namespace ai { void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
 
@@ -1777,6 +1779,10 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
     // #1116 f2: a leash or tether walk under way is checked again for a ring that appeared on it, and stopped before the member
     // enters one. It runs before the two supervise calls, so a walk they send this tick is the record they make below.
     RecheckGuardedPartyWalk(bot, ai);
+    // dmn-r10: the guarded support route is the spline the guard read; a spline that took its place (a generator's re-path, a later move) is
+    // read by the same guard before it walks on, and a pet on a unit the leash holds it from is recalled.
+    ai::StandLeashRouteSupervise(ai, bot);
+    ai::StandLeashPetSupervise(ai, bot);
     // #945: a member past the stand-pull leash's edge is walked back inside it.
     bool const leashWalked = SuperviseStandLeash(bot, ai);
     // #1049: ... and one past the fight tether's bound (the tank's, or the stand's) when the leash left it alone this tick.

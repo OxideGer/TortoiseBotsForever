@@ -6,6 +6,7 @@
 #include "PullTriggers.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/actions/PullActions.h"
+#include "playerbot/strategy/actions/MovementActions.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
 #include "../../policy/class/ShamanTankPolicy.h"
@@ -246,6 +247,10 @@ bool PullHoldExpiredTrigger::IsActive()
     // end, death and movement orders drop the marker and zero the combat
     // clock, and a window read through them was never ended.
     if (!ai->HasPullWindow())
+        return false;
+    // dmn-r10: under a stand pull's leash the party's join delay lasts until the pulled pack is in melee at the stand (or the pull is
+    // abandoned), not the pull window's own 7 s (Maraudon orange step 286: the casters opened on a pack still walking in).
+    if (ai::StandLeashKeepsJoinDelayFor(ai, bot))
         return false;
     AiObjectContext* context = ai->GetAiObjectContext();
     if (!context)

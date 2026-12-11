@@ -3465,6 +3465,7 @@ struct Run
     std::uint32_t standLeashWaitMs = 0;
     std::uint32_t standLeashAwayMs = 0;   // how long no engaged unit came within ai::kStandPullChaseYd of the stand and none lost hp
     bool standLeashReleased = false;      // the tank's hold is released (ai::kStandPullTankGiveUpMs of that)
+    bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
     bool standLeashHpKnown = false;
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
@@ -5835,6 +5836,7 @@ inline void ResetStep(Run& r)
     r.standLeashRoamMs = 0;
     r.standLeashAwayMs = 0;
     r.standLeashReleased = false;
+    r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
     r.standHoldStep = static_cast<std::size_t>(-1);
@@ -15354,6 +15356,7 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         r.standLeashRoamMs = 0;
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
         return;
@@ -15374,6 +15377,7 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashRoamMs = 0;
     r.standLeashAwayMs = 0;
     r.standLeashReleased = false;
+        r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
 }
@@ -15419,6 +15423,7 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
         return;
     }
     if (r.standLeashReleased)
@@ -15458,6 +15463,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashRoamMs = 0;
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
+        r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
     };
@@ -15833,6 +15839,7 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     l.z = r.standLeashZ;
     l.fightMs = r.standLeashFightMs;
     l.tankReleased = r.standLeashReleased;
+    l.packArrived = r.standLeashArrived;
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
     // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.

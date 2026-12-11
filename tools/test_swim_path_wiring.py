@@ -162,7 +162,7 @@ LASTMOVE = (ROOT / "ai/playerbot/strategy/values/LastMovementValue.h").read_text
 
 class SwimHandoffWiringTest(unittest.TestCase):
     def setUp(self):
-        self.move2 = body(MOVES, "bool MovementAction::MoveTo2(const WorldPosition& endPos,", "\n}\n")
+        self.move2 = body(MOVES, "bool MovementAction::MoveTo2(const WorldPosition& endPosRequested,", "\n}\n")
         self.hand = body(MOVES, "MovementAction::SwimHandoffResult MovementAction::SwimHandoff(", "\n}\n")
 
     def test_moveto2_asks_after_the_route_and_in_the_collapse(self):

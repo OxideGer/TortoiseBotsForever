@@ -58,6 +58,7 @@ namespace ai
         std::uint32_t fightMs = 0;
         bool membersSuspended = false; // the lead bot is past kStandPullTankRoamYd of the anchor (the roam grace): no member is held or walked back
         bool tankReleased = false; // no unit came to the stand for kStandPullTankGiveUpMs (DungeonRun::StandLeashTick): the tank goes to it
+        bool packArrived = false;  // dmn-r10: a unit of the pulled pack stands within kStandPullChaseYd of the stand (DungeonRun::StandLeashAwayTick), latched for the fight
     };
 
     // One walk the member's reach would make toward a hostile.
@@ -215,6 +216,170 @@ namespace ai
     inline bool StandPullReachableFromEdge(float limit, float reachYd, float target)
     {
         return target <= limit - kStandPullEdgeMarginYd + reachYd;
+    }
+
+    // ---- dmn-r10: the ONE stand-leash movement policy ---------------------------------------------------------------------------
+    // Eight rounds of one hole each (Codex r1-r8; Maraudon orange step 286, 2026-12-11: still wiped): every movement source had its own
+    // leash rule or none. The healer's walk to a friendly patient was never leashed (it walked after out-of-range patients 33 times),
+    // the hunter's pet and the mage's flee/Blink ran down the approach, the support walk's route could be replaced mid-walk by a point
+    // generator's re-path, and the whole rule ended with the 7 s pull window while a slow pack (Creeping Sludge) was still walking in.
+    // This section is the one place that decides, and every source asks it (glue: ReachTargetActions.cpp StandLeashJudge*).
+    //
+    // The window: from the pull order (the leash is armed when the row's pullback goes out) until the pulled pack is in melee at the
+    // stand (StandPullLeash::packArrived, a unit within kStandPullChaseYd of it), or the pull is abandoned (the leash dropped, the lead
+    // bot dead or off the stand, the tank's give-up release: Off; or kStandPullWindowMaxMs of the fight with no arrival: Fight).
+    //   Off:    no leash, members suspended, the tank gone or out of the fight. Every source is Free.
+    //   Window: the pack is on its way. The party's join delay is kept (StandLeashKeepsJoinDelay: the pull window does not expire on its
+    //           own clock), pets stay at the owner, the safe-distance walk is off, only the healer's support goes through the wait.
+    //   Fight:  the pack is at the stand. The join delay is over; every walk is still held to the stand, to idle packs and to its route.
+    constexpr std::uint32_t kStandPullWindowMaxMs = kStandPullTankGiveUpMs; // the window never outlives the tank's give-up
+
+    enum class StandLeashPhase : std::uint8_t { Off, Window, Fight };
+
+    inline StandLeashPhase StandLeashPhaseOf(StandPullLeash const& l, bool tankFighting)
+    {
+        if (!l.on || l.membersSuspended || !tankFighting)
+            return StandLeashPhase::Off;
+        return (l.packArrived || l.fightMs >= kStandPullWindowMaxMs) ? StandLeashPhase::Fight : StandLeashPhase::Window;
+    }
+
+    // The party's pull window (the "wait for attack" join delay after the tank's pull) lasts for the whole Window phase: it is not
+    // released by its own clock before the pack is in melee at the stand. The lead bot is the leash's tank and keeps its own window.
+    inline bool StandLeashKeepsJoinDelay(StandPullLeash const& l, bool tankFighting, bool isLead)
+    {
+        return !isLead && StandLeashPhaseOf(l, tankFighting) == StandLeashPhase::Window;
+    }
+
+    // Every movement source of a member. The glue names the source of the walk it is about to make; there is no unnamed one.
+    enum class StandLeashSource : std::uint8_t
+    {
+        SupportWalk,   // a walk to a friendly unit: the healer's reach to a patient, buffs and cures on a party member, the near-walk
+        HostileReach,  // a reach toward a hostile: judged by StandPullLeashReach (the destination); only the route is judged here
+        PointMove,     // a point move by coordinates (any MoveTo that names no source), the leash's own edge move included
+        SwimHandoff,   // the swim hand-off launched by a move that was judged at its start; only its route is judged here
+        Follow,        // the follow family (core follow, trail walk, stall rescues)
+        Flee,          // the flee to a spot (EnemyTooClose, low-hp flee)
+        Blink,         // the mage's Blink: a fixed 20 yd jump ahead
+        PetCommand,    // the owner's pet attack command (the pet walks to its target)
+        SafeDistance,  // the pull window's keep-safe-distance walk
+        LeashWalk,     // the leash's own walk back inside the edge (the host's engine tick): ends inside the edge by construction
+        Hazard,        // a step out of a hazard (avoid-aoe, mine ring): the hazard wins, as the keep-out ring always did
+    };
+    constexpr std::size_t kStandLeashSourceCount = 11;
+
+    struct StandLeashMoveFacts
+    {
+        StandLeashSource source = StandLeashSource::PointMove;
+        bool isLead = false;                  // the run's lead bot (the leash's tank): never leashed
+        bool tankFighting = true;             // StandPullTankHolds
+        bool melee = false;                   // a melee member: the limit widens to kStandPullChaseYd after kStandPullComeMs
+        float bx = 0.0f, by = 0.0f, bz = 0.0f; // the member
+        float dx = 0.0f, dy = 0.0f, dz = 0.0f; // where the move ends (the pet's target for PetCommand)
+        bool routeStated = true;              // the move can state the route it walks (a lone point cannot)
+        bool routeCrossesIdlePack = false;    // the guard (StandPullSupportWalkEntersIdlePack) over that route
+        bool idlePackInRead = false;          // an idle pack is in the member's read at all (an unstated route is then no walk)
+        bool endPointRinged = false;          // the creature keep-out ring wins over the stand (#1088 r3, StandPullWalkRefusedByRing)
+    };
+
+    // Allow: the move goes as it is. Hold: it is not made (a reach ends only its own chase of that target; other movement goes on).
+    // ToEdge: it is made to (x, y, z), kStandPullEdgeMarginYd inside the edge on the stand's line to where it was going.
+    enum class StandLeashMove : std::uint8_t { Allow, Hold, ToEdge };
+
+    struct StandLeashMoveVerdict
+    {
+        StandLeashMove move = StandLeashMove::Allow;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+
+    // Whether the source walks a route the idle-pack guard can read (Blink is a jump, a pet command walks the pet's own route).
+    inline bool StandLeashSourceWalksRoute(StandLeashSource s)
+    {
+        return s != StandLeashSource::Blink && s != StandLeashSource::PetCommand;
+    }
+
+    // The idle-pack guard of a source: the route the move walks (the whole route, in 3D), and a move that cannot state its route at all
+    // while an idle pack is in the read is no walk (it could be anywhere). Asked alone by the dispatch on the route it launches.
+    inline bool StandLeashRouteHeld(StandPullLeash const& l, StandLeashMoveFacts const& f)
+    {
+        if (StandLeashPhaseOf(l, f.tankFighting) == StandLeashPhase::Off || f.isLead || f.source == StandLeashSource::Hazard ||
+            !StandLeashSourceWalksRoute(f.source))
+            return false;
+        return f.routeCrossesIdlePack || (f.idlePackInRead && !f.routeStated);
+    }
+
+    // The source's mover is the member itself: one verdict row per source and phase (tests: every source x phase).
+    inline StandLeashMoveVerdict StandLeashJudgeMove(StandPullLeash const& l, StandLeashMoveFacts const& f)
+    {
+        StandLeashMoveVerdict v;
+        StandLeashPhase const phase = StandLeashPhaseOf(l, f.tankFighting);
+        if (phase == StandLeashPhase::Off || f.isLead || f.source == StandLeashSource::Hazard)
+            return v;
+        auto const hold = [&v]()
+        {
+            v.move = StandLeashMove::Hold;
+            return v;
+        };
+        // 1. Idle packs.
+        if (StandLeashRouteHeld(l, f))
+            return hold();
+        // 2. The stand.
+        switch (f.source)
+        {
+            case StandLeashSource::HostileReach:  // StandPullLeashReach has the destination
+            case StandLeashSource::LeashWalk:     // ends inside the edge by construction
+            case StandLeashSource::SwimHandoff:   // the move it carries was judged at its start
+                return v;
+            case StandLeashSource::PetCommand:
+                // The pack comes to the stand: no pet goes out to it in the window, and after it only a unit within the chase edge.
+                if (phase == StandLeashPhase::Window ||
+                    StandPullLeashDistance(f.dx, f.dy, f.dz, l.x, l.y, l.z) > kStandPullChaseYd)
+                    return hold();
+                return v;
+            case StandLeashSource::SafeDistance:
+                if (phase == StandLeashPhase::Window)
+                    return hold(); // the pack comes to the stand: nobody keeps a distance from it elsewhere
+                break;
+            default:
+                break;
+        }
+        if (f.endPointRinged)
+            return v;
+        float const limit = StandPullLeashLimitYd(l, f.melee);
+        float const dest = StandPullLeashDistance(f.dx, f.dy, f.dz, l.x, l.y, l.z);
+        if (dest <= limit)
+            return v;
+        // A flee or a Blink lands where it lands: past the edge it is not made (the flee tries its next spot, the mage stays).
+        if (f.source == StandLeashSource::Flee || f.source == StandLeashSource::Blink)
+            return hold();
+        float const k = (limit - kStandPullEdgeMarginYd) / dest;
+        v.x = l.x + (f.dx - l.x) * k;
+        v.y = l.y + (f.dy - l.y) * k;
+        v.z = l.z + (f.dz - l.z) * k;
+        if (StandPullLeashDistance(f.bx, f.by, f.bz, v.x, v.y, v.z) <= kStandPullEdgeMarginYd)
+            return hold(); // already on its edge point
+        v.move = StandLeashMove::ToEdge;
+        return v;
+    }
+
+    // The one guarded route object (MovementActions.cpp: dispatched unchanged): the spline a guarded move launched is recorded with its
+    // id; every tick the member's running spline is asked against it. The same spline: Keep. Another one (the point generator's
+    // re-path after a speed change or a root, a later move): Judge, and the new route walks on only if it passes the same guard.
+    enum class StandLeashRouteCheck : std::uint8_t { Forget, Keep, Judge };
+
+    inline StandLeashRouteCheck StandLeashRouteRecheck(StandLeashPhase phase, bool splineFinalized, bool sameSpline)
+    {
+        if (phase == StandLeashPhase::Off || splineFinalized)
+            return StandLeashRouteCheck::Forget;
+        return sameSpline ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Judge;
+    }
+
+    // The swim hand-off's route: the core replaces the spline's first vertex with the swimmer's actual position, so the route the guard
+    // reads starts at that position, whatever the height of the first waypoint (a first waypoint within one yard on the ground plane
+    // used to be dropped, and the first leg was read from the wrong height). True when the first waypoint is that vertex.
+    inline bool StandLeashHandoffFirstIsStart(float startX, float startY, float firstX, float firstY)
+    {
+        float const dx = firstX - startX, dy = firstY - startY;
+        return dx * dx + dy * dy <= 1.0f;
     }
 
     // The member's reach toward a hostile under the leash.
