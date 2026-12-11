@@ -1,4 +1,5 @@
-#pragma once
+#ifndef TB_DUNGEON_RUN_POLICY_TYPES
+#define TB_DUNGEON_RUN_POLICY_TYPES
 
 // The run leader (`.bot run`, docs/play/dungeon-run-leader.md): an opt-in
 // driver that walks a bound party through a dungeon plan
@@ -4823,6 +4824,48 @@ struct Run
     std::uint32_t runBacks = 0;  // run backs this run (the report)
 };
 
+// Start and until words of `.bot run start` (the parse functions are below, with the body): types only.
+enum class StartFrom : std::uint8_t
+{
+    Beginning, // no `from`: the first step
+    Leg,       // a leg's name or number (`from 4`, `from leg trogg_west`)
+    Step,      // a step number as the status line shows it, from 1 (`from step 57`)
+};
+
+// `.bot run start ... until boss | until step <N> | until leg <name|number>`: the one clause (any place after the plan
+// name) that ends the run before that step. `arg` is already lower-cased. given: an `until` word was there; ok false:
+// no clause, a bare number or word after `until`, `step` without a number, or a second clause. text: the clause as
+// typed ("until boss"); rest: the other words, single-spaced, in order, for ParseStartArgs.
+enum class UntilKind : std::uint8_t
+{
+    None,
+    Boss,
+    Step,
+    Leg,
+};
+
+struct UntilArgs
+{
+    bool given = false;
+    bool ok = true;
+    UntilKind kind = UntilKind::None;
+    std::string value;
+    std::string text;
+    std::string rest;
+};
+
+} // namespace DungeonRun
+} // namespace TortoiseBots
+#endif // TB_DUNGEON_RUN_POLICY_TYPES
+
+// The body (every function after struct Run). Left out when TB_RUN_POLICY_TYPES_ONLY is set
+// (runtime/DungeonRunTypes.h): a file that only holds a Run does not parse 34,000 lines, and a body-only
+// edit leaves its preprocessed text unchanged (a ccache hit). A later full include still gets the body.
+#if !defined(TB_RUN_POLICY_TYPES_ONLY) && !defined(TB_DUNGEON_RUN_POLICY_BODY)
+#define TB_DUNGEON_RUN_POLICY_BODY
+namespace TortoiseBots {
+namespace DungeonRun {
+
 // The row's own end (FightStepEnd): the fruitless-round count reads it before it pauses, so a row the step has really
 // cleared is its own end and no pause. An empty unit list on a step point out of the lead bot's sight is no cleared
 // pack (NotYet): the glue does not read a step's creatures from there. The row's residue includes every unit its own
@@ -8939,13 +8982,6 @@ inline std::string RunStopNote(const std::string& reason)
 // `.bot run start [plan] [from [leg|step] <leg name|leg number|step number>]`
 // ---------------------------------------------------------------------------
 
-enum class StartFrom : std::uint8_t
-{
-    Beginning, // no `from`: the first step
-    Leg,       // a leg's name or number (`from 4`, `from leg trogg_west`)
-    Step,      // a step number as the status line shows it, from 1 (`from step 57`)
-};
-
 struct StartArgs
 {
     bool ok = true;       // false: the words do not parse
@@ -9051,28 +9087,6 @@ inline SpeedArgs TakeSpeed(const std::string& arg)
 }
 
 inline bool AllDigits(const std::string& v); // below, with the start's words
-
-// `.bot run start ... until boss | until step <N> | until leg <name|number>`: the one clause (any place after the plan
-// name) that ends the run before that step. `arg` is already lower-cased. given: an `until` word was there; ok false:
-// no clause, a bare number or word after `until`, `step` without a number, or a second clause. text: the clause as
-// typed ("until boss"); rest: the other words, single-spaced, in order, for ParseStartArgs.
-enum class UntilKind : std::uint8_t
-{
-    None,
-    Boss,
-    Step,
-    Leg,
-};
-
-struct UntilArgs
-{
-    bool given = false;
-    bool ok = true;
-    UntilKind kind = UntilKind::None;
-    std::string value;
-    std::string text;
-    std::string rest;
-};
 
 inline UntilArgs TakeUntil(const std::string& arg)
 {
@@ -39419,3 +39433,4 @@ inline bool Supported(PlanStepKind kind)
 
 } // namespace DungeonRun
 } // namespace TortoiseBots
+#endif // TB_DUNGEON_RUN_POLICY_BODY
