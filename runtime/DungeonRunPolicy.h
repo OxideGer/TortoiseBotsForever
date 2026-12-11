@@ -23164,6 +23164,13 @@ inline std::uint32_t PatrolTwoLapWaitMs(const UnitFact& u, const PlanStep* s = n
     return StandPullLapCapMs(s, PatrolLapWaitMs(2 * u.cycleMs));
 }
 
+// Whether a stand-pull row's lap wait ends in a pause: the plain-pull key off, or a kPlanFlagStandPullNoWalk row (which
+// pauses whatever the key says). Two of the patrol's laps are waited then (PatrolTwoLapWaitMs): one can leave no pass.
+inline bool StandPullWaitEndsInPause(const Facts& f, const PlanStep* s)
+{
+    return s && (StandPullNoWalk(*s) || !f.standPullPlainFallback);
+}
+
 // ... and where a wait of `waitMs` came from, for the notes: "patrol wait 308 s (lap 248 s)", or with `laps` 2 "(2 x lap
 // 248 s)". Empty when the lap was not read (the notes then say nothing new).
 inline std::string PatrolWaitSource(const UnitFact& u, std::uint32_t waitMs, std::uint32_t laps = 1)
@@ -23704,10 +23711,12 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
             boss = boss || PlanBossEntry(r, entry);
     boss = boss || (known && PlanBossEntry(r, known->entry));
     bool const bounded = !f.stragglerPull && !boss;
-    // The wait is the known unit's lap when the host read it (UnitFact::cycleMs: one lap with its margin, as a patroller in the
-    // gate is waited for, #1028), else two loops of the fixed 90 s. Beyond the gate's 600 s it raises the step's ceiling too.
+    // The wait is the known unit's lap when the host read it (UnitFact::cycleMs: as a patroller in the gate is waited for,
+    // #1028), two of them when the wait ends in a pause, else two loops of the fixed 90 s. Beyond the gate's 600 s it raises
+    // the step's ceiling too.
+    bool const pauseAfterLoop = StandPullWaitEndsInPause(f, s);
     std::uint32_t const waitMs = !bounded ? kStandPullWaitMs
-        : known && known->cycleMs        ? PatrolCycleWaitMs(*known, s)
+        : known && known->cycleMs        ? (pauseAfterLoop ? PatrolTwoLapWaitMs(*known, s) : PatrolCycleWaitMs(*known, s))
                                          : std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
     // The target's own clock leaves out the time another patrol held the row (Run::standPullOtherMs, as the gate counts it): a
     // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
@@ -23761,7 +23770,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // A patrol that stayed out of sight for the whole wait is what walks into the party later: unless the plain-pull key is on
     // the run pauses first, once (a resume pulls it where it walks); a kPlanFlagStandPullNoWalk row pauses whatever the key says
     // (#1028). Run::standPullNoWalkAsked remembers the pause across the resume.
-    if (s && !r.standPullNoWalkAsked && (StandPullNoWalk(*s) || !f.standPullPlainFallback))
+    if (!r.standPullNoWalkAsked && pauseAfterLoop)
     {
         r.standPullNoWalkAsked = true;
         std::string const waited = std::to_string(waitMs / 1000);
@@ -24144,7 +24153,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     bool const plainAnyway = hold.bounded && !inShotOf(*pick);
     // The lap wait ends in a pause unless the plain-pull key sends the row on: the key off, or a kPlanFlagStandPullNoWalk
     // row (which pauses whatever the key says). Two loops then.
-    bool const pauseAfterLoop = StandPullNoWalk(s) || !f.standPullPlainFallback;
+    bool const pauseAfterLoop = StandPullWaitEndsInPause(f, &s);
     std::uint32_t const waitMs = hold.bounded ? hold.waitMs
         : canPull                             ? PatrolCycleWaitMs(*pick, &s)
         : plainAfterLoop                      ? (pauseAfterLoop ? PatrolTwoLapWaitMs(*pick, &s) : PatrolCycleWaitMs(*pick, &s))
@@ -25013,9 +25022,10 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // the plain pull); with nothing of the pack to pull, the row holds at the stand (StandPullAwayWait for an own
     // formation alive out of sight, else the gate's own wait) and never counts the pack cleared unseen. The glue reads
     // the row's creatures at the stand while the point is unseen (TbRunFactsPure UnseenStandPullRead). The hold adds to
-    // the gate's budget. With an own formation alive out of sight, StandPullAwayWait pulls its known unit after two
-    // loops (180 s, straggler pull off, no plan boss), else pauses at 600 s ("did not come within sight of the stand");
-    // after a resume the row approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
+    // the gate's budget. With an own formation alive out of sight, StandPullAwayWait pulls its known unit after its lap
+    // wait (two laps when the wait ends in a pause; two loops of 90 s unread, straggler pull off, no plan boss), else
+    // pauses at that wait or the gate's 600 s ("did not come within sight of the stand"); after a resume the row
+    // approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
     bool unseenAtStand = false;
     // A kPlanFlagStandPullNoWalk row at the ceiling with a unit it could pull still goes through the gate first, which pauses
     // once (PatrolStandPullGate) before anything walks off the stand.
