@@ -2644,7 +2644,8 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
     return true;
 }
 
-bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read, ai::DungeonPlan const* plan)
+bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read, ai::DungeonPlan const* plan,
+    bool loneTrashGate)
 {
     out = PointHostileFact();
     if (read)
@@ -2669,7 +2670,10 @@ bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFa
     RescueHostileNear check{lead, x, y, z, DungeonRun::kRescueScanYd, lowest, plan};
     Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, found, check);
     Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kRescueEvadeVisitYd);
-    DropLoneTrash(found, lowest, plan);
+    // The lone-trash exception is the resume gate's read only (ReadRescueFacts): a wipe-return landing counts every
+    // aggressive unit, so the note names a lone unlisted unit that holds the point.
+    if (loneTrashGate)
+        DropLoneTrash(found, lowest, plan);
     if (read)
         *read = true;
     std::vector<wipenote::LiveUnit> units;
