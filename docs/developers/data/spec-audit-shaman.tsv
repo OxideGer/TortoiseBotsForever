@@ -4,123 +4,116 @@ elemental	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/sham
 elemental	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:103
 elemental	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
 elemental	spell	cure poison	yes	trainer level 16	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:261
-elemental	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:339
+elemental	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:335
 elemental	spell	earth shock	yes	trainer level 4	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:54
-elemental	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:347
+elemental	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:343
 elemental	spell	fire nova	yes	trainer level 12	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:107
 elemental	spell	flame shock	yes	trainer level 10	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:50
 elemental	spell	frost shock	yes	trainer level 20	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:209
 elemental	spell	ghost wolf	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:105
-elemental	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:319
+elemental	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:315
 elemental	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:305
-elemental	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:327
+elemental	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:323
 elemental	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:51
 elemental	spell	lightning bolt	yes	trainer level 8	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:41
-elemental	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:442
-elemental	spell	magma totem	yes	trainer level 26	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:355
-elemental	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:323
-elemental	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:335
+elemental	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:434
+elemental	spell	magma totem	yes	trainer level 26	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:351
+elemental	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:319
+elemental	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:331
 elemental	spell	purge	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:55
-elemental	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:331
-elemental	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:351
+elemental	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:327
+elemental	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:347
 elemental	spell	totemic recall	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:86
-elemental	spell	tranquil air totem	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:315
-elemental	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:343
+elemental	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:339
 elemental	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:486
-elemental	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:434
+elemental	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:426
 elemental	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
 elemental	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/ElementalShamanStrategy.cpp:311
 enhancement	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:79
-enhancement	spell	bloodlust	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:503
 enhancement	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:390
 enhancement	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
 enhancement	spell	cure poison	yes	trainer level 16	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:261
-enhancement	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:343
+enhancement	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:339
 enhancement	spell	earth shock	yes	trainer level 4	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:67
-enhancement	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:351
+enhancement	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:347
 enhancement	spell	fire nova	yes	trainer level 12	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:163
 enhancement	spell	flame shock	yes	trainer level 10	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:63
 enhancement	spell	frost shock	yes	trainer level 20	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:217
 enhancement	spell	ghost wolf	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:105
-enhancement	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:331
+enhancement	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:327
 enhancement	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:317
 enhancement	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:51
 enhancement	spell	lightning bolt	yes	trainer level 8	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:386
-enhancement	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:443
-enhancement	spell	magma totem	yes	trainer level 26	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:359
-enhancement	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:335
-enhancement	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:339
+enhancement	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:435
+enhancement	spell	magma totem	yes	trainer level 26	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:355
+enhancement	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:331
+enhancement	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:335
 enhancement	spell	purge	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:55
-enhancement	spell	searing totem	yes	trainer level 20	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:363
+enhancement	spell	searing totem	yes	trainer level 20	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:359
 enhancement	spell	stormstrike	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:59
-enhancement	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:355
+enhancement	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:351
 enhancement	spell	totemic recall	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:86
-enhancement	spell	tranquil air totem	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:327
-enhancement	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:347
+enhancement	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:343
 enhancement	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:486
 enhancement	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
 enhancement	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/EnhancementShamanStrategy.cpp:323
 restoration	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:79
-restoration	spell	chain heal	yes	trainer level 40	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:95
+restoration	spell	chain heal	yes	trainer level 40	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:91
 restoration	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:390
 restoration	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
 restoration	spell	cure poison	yes	trainer level 16	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:261
-restoration	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:418
+restoration	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:410
 restoration	spell	earth shock	yes	trainer level 4	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:63
-restoration	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:426
+restoration	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:418
 restoration	spell	flame shock	yes	trainer level 10	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:385
 restoration	spell	ghost wolf	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:105
-restoration	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:398
-restoration	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:381
-restoration	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:406
+restoration	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:390
+restoration	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:377
+restoration	spell	healing stream totem	yes	trainer level 30	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:398
 restoration	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:73
-restoration	spell	lesser healing wave	yes	trainer level 20	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:109
+restoration	spell	lesser healing wave	yes	trainer level 20	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:105
 restoration	spell	lightning bolt	yes	trainer level 8	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:386
-restoration	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:402
+restoration	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:394
 restoration	spell	mana tide totem	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:54
-restoration	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:414
+restoration	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:406
 restoration	spell	purge	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:55
-restoration	spell	riptide	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:85
-restoration	spell	spirit link	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:81
-restoration	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:410
-restoration	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:430
+restoration	spell	riptide	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:81
+restoration	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:402
+restoration	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:422
 restoration	spell	totemic recall	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:86
-restoration	spell	tranquil air totem	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:394
-restoration	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:422
+restoration	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:414
 restoration	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:486
-restoration	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:519
+restoration	spell	water shield	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:507
 restoration	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
-restoration	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:390
+restoration	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/RestorationShamanStrategy.cpp:386
 tank	spell	ancestral spirit	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:79
-tank	spell	bloodlust	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:503
 tank	spell	chain lightning	yes	trainer level 32	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:390
 tank	spell	cure disease	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:253
 tank	spell	cure poison	yes	trainer level 16	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:261
-tank	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:326
+tank	spell	disease cleansing totem	yes	trainer level 38	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:322
 tank	spell	earth shock	yes	trainer level 4	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:63
-tank	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:352
+tank	spell	earthbind totem	yes	trainer level 6	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:348
 tank	spell	fire nova	yes	trainer level 12	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:245
 tank	spell	flame shock	yes	trainer level 10	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:385
-tank	spell	frost shock	yes	trainer level 20	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:555
+tank	spell	frost shock	yes	trainer level 20	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:542
 tank	spell	ghost wolf	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:105
-tank	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:314
+tank	spell	grace of air totem	yes	trainer level 42	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:310
 tank	spell	grounding totem	yes	trainer level 30	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:299
 tank	spell	healing wave	yes	trainer level 6	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:51
 tank	spell	lightning bolt	yes	trainer level 8	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:386
-tank	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:438
+tank	spell	lightning shield	yes	trainer level 8	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:430
 tank	spell	magma totem	yes	trainer level 26	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:249
-tank	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:318
-tank	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:322
+tank	spell	mana spring totem	yes	trainer level 26	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:314
+tank	spell	poison cleansing totem	yes	trainer level 22	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:318
 tank	spell	purge	yes	trainer level 12	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:55
-tank	spell	searing totem	yes	trainer level 20	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:358
-tank	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:348
+tank	spell	searing totem	yes	trainer level 20	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:354
+tank	spell	stoneclaw totem	yes	trainer level 8	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:344
 tank	spell	stormstrike	yes-talent	talent node is in the build	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:116
-tank	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:344
+tank	spell	strength of earth totem	yes	trainer level 10	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:340
 tank	spell	totemic recall	yes	trainer level 20	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:86
-tank	spell	tranquil air totem	allow	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:310
-tank	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:330
+tank	spell	tremor totem	yes	trainer level 18	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:326
 tank	spell	water breathing	yes	trainer level 22	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:486
-tank	spell	water shield	no-talent	talent node the build does not take	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:442
+tank	spell	water shield	no-talent	talent node the build does not take	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:434
 tank	spell	water walking	yes	trainer level 28	ai/playerbot/strategy/shaman/ShamanStrategy.cpp:490
 tank	spell	windfury totem	yes	trainer level 32	ai/playerbot/strategy/shaman/TankShamanStrategy.cpp:306
 elemental	build	tb 218	kept	rank 5; forever 564; matched_by spell	forever/data/waterys/talents-detail.csv:306
@@ -225,113 +218,105 @@ elemental	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/player
 elemental	condition	HasSpell("earth shock")	live	trainer level 4	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 elemental	condition	HasSpell("flame shock")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 elemental	condition	HasSpell("frost shock")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
-elemental	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:145
-elemental	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:249
-elemental	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:285
-elemental	condition	HasSpell("stormstrike")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-elemental	condition	HasSpell("lightning strike")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-elemental	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:320
-elemental	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:80
-elemental	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:341
-elemental	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-elemental	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-elemental	condition	HasSpell("tranquil air totem")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.h:428
-elemental	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-elemental	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-elemental	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:575
-elemental	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-elemental	condition	HasAura("water shield", bot)	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-elemental	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:593
-elemental	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:814
-elemental	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:861
-elemental	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:905
-elemental	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:947
-elemental	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:989
-elemental	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:1026
+elemental	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:146
+elemental	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:250
+elemental	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:286
+elemental	condition	HasSpell("stormstrike")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:311
+elemental	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:319
+elemental	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:79
+elemental	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:340
+elemental	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+elemental	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+elemental	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+elemental	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+elemental	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:570
+elemental	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+elemental	condition	HasAura("water shield", bot)	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+elemental	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:588
+elemental	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:785
+elemental	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:832
+elemental	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:876
+elemental	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:918
+elemental	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:960
+elemental	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:991
 enhancement	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanPullStrategy.cpp:29
 enhancement	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:36
 enhancement	condition	HasSpell("earth shock")	live	trainer level 4	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 enhancement	condition	HasSpell("flame shock")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 enhancement	condition	HasSpell("frost shock")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
-enhancement	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:145
-enhancement	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:249
-enhancement	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:285
-enhancement	condition	HasSpell("stormstrike")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-enhancement	condition	HasSpell("lightning strike")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-enhancement	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:320
-enhancement	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:80
-enhancement	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:341
-enhancement	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-enhancement	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-enhancement	condition	HasSpell("tranquil air totem")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.h:428
-enhancement	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-enhancement	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-enhancement	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:575
-enhancement	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-enhancement	condition	HasAura("water shield", bot)	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-enhancement	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:593
-enhancement	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:814
-enhancement	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:861
-enhancement	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:905
-enhancement	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:947
-enhancement	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:989
-enhancement	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:1026
+enhancement	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:146
+enhancement	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:250
+enhancement	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:286
+enhancement	condition	HasSpell("stormstrike")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:311
+enhancement	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:319
+enhancement	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:79
+enhancement	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:340
+enhancement	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+enhancement	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+enhancement	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+enhancement	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+enhancement	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:570
+enhancement	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+enhancement	condition	HasAura("water shield", bot)	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+enhancement	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:588
+enhancement	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:785
+enhancement	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:832
+enhancement	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:876
+enhancement	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:918
+enhancement	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:960
+enhancement	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:991
 restoration	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanPullStrategy.cpp:29
 restoration	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:36
 restoration	condition	HasSpell("earth shock")	live	trainer level 4	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 restoration	condition	HasSpell("flame shock")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 restoration	condition	HasSpell("frost shock")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
-restoration	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:145
-restoration	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:249
-restoration	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:285
-restoration	condition	HasSpell("stormstrike")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-restoration	condition	HasSpell("lightning strike")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-restoration	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:320
-restoration	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:80
-restoration	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:341
-restoration	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-restoration	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-restoration	condition	HasSpell("tranquil air totem")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.h:428
-restoration	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-restoration	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-restoration	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:575
-restoration	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-restoration	condition	HasAura("water shield", bot)	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-restoration	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:593
-restoration	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:814
-restoration	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:861
-restoration	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:905
-restoration	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:947
-restoration	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:989
-restoration	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:1026
+restoration	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:146
+restoration	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:250
+restoration	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:286
+restoration	condition	HasSpell("stormstrike")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:311
+restoration	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:319
+restoration	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:79
+restoration	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:340
+restoration	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+restoration	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+restoration	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+restoration	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+restoration	condition	HasSpell("water shield")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:570
+restoration	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+restoration	condition	HasAura("water shield", bot)	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+restoration	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:588
+restoration	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:785
+restoration	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:832
+restoration	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:876
+restoration	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:918
+restoration	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:960
+restoration	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:991
 tank	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanPullStrategy.cpp:29
 tank	condition	HasSpell(spell)	unread	the regex cannot read spell	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:36
 tank	condition	HasSpell("earth shock")	live	trainer level 4	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 tank	condition	HasSpell("flame shock")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
 tank	condition	HasSpell("frost shock")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:52
-tank	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:145
-tank	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:249
-tank	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:285
-tank	condition	HasSpell("stormstrike")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-tank	condition	HasSpell("lightning strike")	dead-all	allow.csv: Turtle/TBC-only spell with no Forever equivalent (audited MISSING before #1066) (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:309
-tank	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:320
-tank	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:80
-tank	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:341
-tank	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-tank	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:427
-tank	condition	HasSpell("tranquil air totem")	dead-all	allow.csv: first found by the #1066 audit: no spell of this name is learnable by the class on Forever; fix or drop the action in a follow-up (no shaman spec knows it)	ai/playerbot/strategy/shaman/ShamanTriggers.h:428
-tank	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-tank	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:514
-tank	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:575
-tank	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-tank	condition	HasAura("water shield", bot)	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:592
-tank	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:593
-tank	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:814
-tank	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:861
-tank	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:905
-tank	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:947
-tank	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:989
-tank	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:1026
+tank	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:146
+tank	condition	HasSpell("stoneclaw totem")	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:250
+tank	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:286
+tank	condition	HasSpell("stormstrike")	live	talent node is in the build	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:311
+tank	condition	HasSpell("magma totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.cpp:319
+tank	condition	HasSpell("totemic recall")	live	trainer level 20	ai/playerbot/strategy/shaman/ShamanTriggers.h:79
+tank	condition	HasSpell("strength of earth totem")	live	trainer level 10	ai/playerbot/strategy/shaman/ShamanTriggers.h:340
+tank	condition	HasSpell("windfury totem")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+tank	condition	HasSpell("grace of air totem")	live	trainer level 42	ai/playerbot/strategy/shaman/ShamanTriggers.h:424
+tank	condition	HasSpell("mana spring totem")	live	trainer level 26	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+tank	condition	HasSpell("healing stream totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:509
+tank	condition	HasSpell("water shield")	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:570
+tank	condition	HasAura("lightning shield", bot)	live	trainer level 8	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+tank	condition	HasAura("water shield", bot)	dead	talent node the build does not take	ai/playerbot/strategy/shaman/ShamanTriggers.h:587
+tank	condition	HasAura("earth shield", bot)	live	class skill line only; the line pass may teach it (phase C)	ai/playerbot/strategy/shaman/ShamanTriggers.h:588
+tank	condition	HasSpell("tremor totem")	live	trainer level 18	ai/playerbot/strategy/shaman/ShamanTriggers.h:785
+tank	condition	HasSpell("grounding totem")	live	trainer level 30	ai/playerbot/strategy/shaman/ShamanTriggers.h:832
+tank	condition	HasSpell("poison cleansing totem")	live	trainer level 22	ai/playerbot/strategy/shaman/ShamanTriggers.h:876
+tank	condition	HasSpell("disease cleansing totem")	live	trainer level 38	ai/playerbot/strategy/shaman/ShamanTriggers.h:918
+tank	condition	HasSpell("earthbind totem")	live	trainer level 6	ai/playerbot/strategy/shaman/ShamanTriggers.h:960
+tank	condition	HasSpell("chain lightning")	live	trainer level 32	ai/playerbot/strategy/shaman/ShamanTriggers.h:991
 -	forever-only	ancestral fortitude	not-cast	sources line; ids 16177	forever/data/spell-audit/class-spells.csv:994
 -	forever-only	ancestral guidance	not-cast	sources line; ids 409324;409333;409337	forever/data/spell-audit/class-spells.csv:995
 -	forever-only	ancestral healing	not-cast	sources line,talent; ids 16176;16235;16240	forever/data/spell-audit/class-spells.csv:996
