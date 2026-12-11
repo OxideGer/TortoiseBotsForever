@@ -37,7 +37,7 @@ ReactionEngine::ReactionEngine(PlayerbotAI* ai, AiObjectContext* factory, BotSta
 
 }
 
-bool ReactionEngine::CastBreakAllowed(const Action* action) const
+bool ReactionEngine::CastBreakAllowed(Action* action) const
 {
     if (!action || !action->ShouldReactionInterruptCast())
         return true;

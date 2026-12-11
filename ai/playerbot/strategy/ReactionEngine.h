@@ -44,7 +44,7 @@ namespace ai
         const Reaction* GetReaction() const;
         // False while a cast-breaking action that failed to act last time is stood down
         // (ReactionCastRetryPolicy.h): FindReaction skips it and its pick breaks no cast.
-        bool CastBreakAllowed(const Action* action) const;
+        bool CastBreakAllowed(Action* action) const;
 
     private:
         bool FindReaction(bool isStunned);
