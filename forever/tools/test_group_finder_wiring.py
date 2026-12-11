@@ -107,6 +107,26 @@ class Wiring(unittest.TestCase):
         self.assertLess(departed, released)
         self.assertLess(released, erased)
 
+    def test_taken_over_listing_watches_the_players_group(self):
+        # The player who took over may remove the original bot leader: that bot names neither a group nor the party, so
+        # the takeover branch resolves the group from the player and only ends the listing when HE is out of it.
+        start = self.hooks.index("if (!listing.player.IsEmpty())")
+        end = self.hooks.index('EndListing(listing, "the player left the group"', start)
+        branch = self.hooks[start:end]
+        self.assertIn("Group* group = player ? player->GetGroup() : nullptr;", branch)
+        self.assertNotIn("FindPlayer(listing.leader)", branch)
+        self.assertIn("group->GetGUID() == listing.group", branch)
+        self.assertIn("group->IsMember(listing.player)", branch)
+
+    def test_taken_over_bots_are_released_from_the_player(self):
+        # After a takeover every listed bot is mastered to the player, so the release must accept him as the owner:
+        # otherwise a bot the player removes stays mastered and never returns to the free pool.
+        start = self.hooks.index("void ReleaseMember(Listing& listing, ObjectGuid member)")
+        end = self.hooks.index("void ReleaseBots(", start)
+        body = self.hooks[start:end]
+        self.assertIn("(master == listing.leader || (!listing.player.IsEmpty() && master == listing.player))", body)
+        self.assertEqual(body.count("ownedMaster(BotMgr::Instance().MasterOf(member))"), 2)
+
     def test_join_only_answers_module_groups(self):
         # The tracked leader is looked up before anything is judged, and an unknown group is left alone silently.
         owned = self.hooks.index("auto itr = S().listings.find(leaderGuid.GetCounter());")

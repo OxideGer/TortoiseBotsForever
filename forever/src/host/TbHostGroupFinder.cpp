@@ -139,18 +139,21 @@ std::string BotName(ObjectGuid guid)
 }
 
 // Returns one bot of an ended listing to the free pool. A bot that left for another party keeps it: only the role this
-// listing forced is cleared then.
+// listing forced is cleared then. The listed bots are mastered to the player once he took the group over, so he owns them too.
 void ReleaseMember(Listing& listing, ObjectGuid member)
 {
     Player* bot = ObjectAccessor::FindPlayer(member);
     bool const inListingGroup = bot && bot->IsInWorld() && bot->GetGroup() &&
         bot->GetGroup()->GetGUID() == listing.group;
+    auto const ownedMaster = [&listing](ObjectGuid master)
+    {
+        return !master.IsEmpty() && (master == listing.leader || (!listing.player.IsEmpty() && master == listing.player));
+    };
     if (!inListingGroup)
     {
         std::string how;
         h3::RestoreBotRole(member, 0, how);
-        if (bot && bot->IsInWorld() && !bot->GetGroup() &&
-            BotMgr::Instance().MasterOf(member) == listing.leader)
+        if (bot && bot->IsInWorld() && !bot->GetGroup() && ownedMaster(BotMgr::Instance().MasterOf(member)))
         {
             BotMgr::Instance().SetMaster(member, ObjectGuid::Empty);
             BotMgr::Instance().SetFree(member, true);
@@ -160,7 +163,7 @@ void ReleaseMember(Listing& listing, ObjectGuid member)
     std::string code, detail;
     h3::SetBotRole(bot, 0, code, detail);
     BotMgr::Instance().Ungroup(member);
-    if (!bot->GetGroup() && BotMgr::Instance().MasterOf(member) == listing.leader)
+    if (!bot->GetGroup() && ownedMaster(BotMgr::Instance().MasterOf(member)))
         BotMgr::Instance().SetMaster(member, ObjectGuid::Empty);
     std::string const refusal = BotMgr::Instance().SetFree(member, true);
     if (!refusal.empty())
@@ -220,9 +223,9 @@ void Prune()
         if (!listing.player.IsEmpty())
         {
             // The player took the group over. Keep the bots with him while he is in it; when he leaves, hands them back.
+            // His group, not the bot leader's: the player may have removed that bot, which no longer names the group.
             Player* player = ObjectAccessor::FindPlayer(listing.player);
-            Player* leader = ObjectAccessor::FindPlayer(listing.leader);
-            Group* group = leader ? leader->GetGroup() : nullptr;
+            Group* group = player ? player->GetGroup() : nullptr;
             if (player && player->IsInWorld() && group && group->GetGUID() == listing.group &&
                 group->IsMember(listing.player))
             {
