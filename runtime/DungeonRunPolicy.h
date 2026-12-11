@@ -4255,11 +4255,13 @@ struct Run
     // t=215 came before the last two deaths and the wipe event): a full wipe seen at any tick owes the return, and a
     // regroup already running ends with it, the party up again by then or not.
     bool wipeReturnOwed = false;
-    // #1104: the return is owed only by StandPullWipeOffStand (a wipe-level loss on a stand-pull PULL row with the lead
-    // bot off the row's stand): the party's own resurrector raises the dead where they lie first (never the full wipe's
-    // release), and a refusal falls to the walk back to the stand, never to the pause, since the party of a near wipe
-    // already stands beside the pack and never at the entrance. The latch lives until the return lands or its armed
-    // rescue gives up (StandReturnWalksBack).
+    // #1104: the return owed by a wipe-level loss on a PULL or BOSS row with the lead bot off the last stand row before
+    // it (PullWipeOffStand), and by a regroup that ends off that row (a resume, PullReturnToStandDue): the party goes
+    // back to the row it stood on (WipeReturnStandRowIdx: a move, rest or hold row) before it rests and pulls again. A
+    // stand-pull PULL row's party keeps its resurrector (the dead are raised where they lie beside the stand it pulls
+    // from); every other row releases the dead to the entrance first (WipeReturnKeepsBodies). A refusal falls to the
+    // walk back to the stand, never to the pause, since the party of a near wipe already stands beside the pack. The
+    // latch lives until the return lands or its armed rescue gives up (StandReturnWalksBack).
     bool wipeReturnStandRow = false;
     // #1104 round 4: the stand a stand-row walk back owed was itself refused as a landing (live hostiles hold it, or it is
     // in liquid) and no earlier point the wipe's return accepts is left. StartWalkBack starts no walk then, and its
@@ -6660,6 +6662,17 @@ inline bool IsMovePoint(const PlanStep& s)
     return s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect;
 }
 
+// A plan row the party stands on at a point of its own: a move point, a rest row (the spot the plan rests at) or a
+// hold (the spot it holds). A row without a point (0 0 0, a rest that only says "rest") is no stand, the same test the
+// rest of the run uses (PlanNearestYd).
+inline bool IsStandPointStep(const PlanStep& s)
+{
+    if (s.x == 0.0f && s.y == 0.0f && s.z == 0.0f)
+        return false;
+    return s.kind == PlanStepKind::Move || s.kind == PlanStepKind::MoveDirect || s.kind == PlanStepKind::Rest ||
+        s.kind == PlanStepKind::Hold;
+}
+
 // Whether a plan step of leg `leg` is in a skipped leg (spec item-leg-skip C2:
 // never walked by a walk back or replayed).
 // A move point a walk back replays: a walk point that is not in a skipped leg.
@@ -8505,7 +8518,7 @@ inline void BeginRegroup(Run& r)
     r.regroupGatherCapMs = kRegroupGatherMs;
     r.leadDied = false; // the regroup revives and gathers whoever died
     r.wipeReturnDue = false; // set again by the full party's wipe (wipeReturnOwed); a wipe already seen keeps it owed
-    r.wipeReturnStandRow = false; // ... and by StandPullWipeOffStand (the stand's own return)
+    r.wipeReturnStandRow = false; // ... and by PullWipeOffStand (the stand's own return)
     r.standRefused = false; // a new wipe owes a new return: its stand is read again
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
@@ -11418,6 +11431,8 @@ inline bool RefusedFromIsland(Run& r, const std::string& order, const std::strin
 }
 
 inline std::size_t LastReachedBefore(const Run& r, std::size_t idx);
+inline std::size_t LastReachedStandBefore(const Run& r, std::size_t idx);
+inline std::size_t WipeReturnStandRowIdx(const Run& r);
 inline bool ResumeLiveGateTick(Run& r, const Facts& f, const PlanStep& s, std::size_t idx, std::uint32_t dt); // defined below (#1013)
 inline bool ReplayWalkBack(Run& r, const Facts& f); // defined below (StrandFailed's fallback); body pins ReplayStartPoint
 inline bool PauseRestoreHoleReplay(Run& r, const std::string& why); // defined below (WalkBack's no-way path); also FailingOrder's refusal
@@ -11445,6 +11460,18 @@ inline bool StrandedLead(const Run& r, const std::string& answer)
         return false;
     return r.noSpotKnown &&
         ai::PlanDistance(r.leadLastX, r.leadLastY, r.leadLastZ, r.noSpotX, r.noSpotY, r.noSpotZ) <= kArriveYd;
+}
+
+// The point the stranded lead bot's teleport goes to: the last row the party stood on before the step (a move, rest or
+// hold row) when it lies ahead of the walk-back point the run could not walk to, else that point itself. A run of pulls
+// in a row leaves the last move row far back (live Blackfathom Deeps step 192: nine pulls, about 180 yd), while the
+// rest row between them stands near where the party came from.
+inline std::size_t StrandedTarget(const Run& r)
+{
+    std::size_t const stand = LastReachedStandBefore(r, r.step);
+    if (stand != static_cast<std::size_t>(-1) && stand > r.walkBackIdx && stand < r.step)
+        return stand;
+    return r.walkBackIdx;
 }
 
 // The whole-party rescue is a wipe return (WipeReturnRescue), not an approach skip: no skip count, no cap, no summon after it.
@@ -12479,16 +12506,18 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 r.strandStand = false;     // ... nor a pull skip's own landing
                 r.strandBotOnly = false; // an older rescue: never a bot-only kind
                 r.strandFromOtherPart = false; // ... nor an other-part rescue
-                r.strandIdx = r.walkBackIdx;
+                r.strandIdx = StrandedTarget(r);
                 r.strandX = r.leadLastX;
                 r.strandY = r.leadLastY;
                 r.strandZ = r.leadLastZ;
                 r.rescueScanMs = 0;
                 r.rescueBackReads = 0;
                 r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
-                RequestRescueScan(r, r.walkBackIdx); // the rescue only goes onto a point the glue read
+                RequestRescueScan(r, r.strandIdx); // the rescue only goes onto a point the glue read
+                bool const byStand = r.strandIdx != r.walkBackIdx;
                 r.note = point + " refused (" + answer + ") where the hop off the island found no spot: the lead bot " +
-                    "is stranded; it is teleported to the last reached point out of combat";
+                    "is stranded; it is teleported to " +
+                    (byStand ? "the last reached stand point" : "the last reached point") + " out of combat";
                 EnterPhase(r, Phase::Begin);
                 return;
             }
@@ -13160,11 +13189,14 @@ inline std::size_t LastReachedOrStart(const Run& r)
     return last != static_cast<std::size_t>(-1) ? last : RunStartPoint(r);
 }
 
-// The rescue's point for a lead bot revived in another part of the instance: the safe point on the way it came
-// (SafePointAtOrBefore of LastReachedBefore, as every other rescue). npos when there is none.
+// The rescue's point for a lead bot revived in another part of the instance: the safe point on the way it came, from the
+// last row the party stood on before the step (a move, rest or hold row: a run of pulls in a row leaves the last move
+// row far back) or, with none, the walk-back point or the run's start (LastReachedOrStart). npos when there is none.
 inline std::size_t OtherPartSafePoint(const Run& r, const Facts& f)
 {
-    std::size_t const last = LastReachedOrStart(r);
+    std::size_t last = LastReachedStandBefore(r, r.step);
+    if (last == static_cast<std::size_t>(-1))
+        last = LastReachedOrStart(r);
     if (!r.plan || last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
         return static_cast<std::size_t>(-1);
     return SafePointAtOrBefore(r, f.team, last, &f);
@@ -15178,42 +15210,62 @@ inline const PlanStep* StandPullRowStand(const Run& r)
 
 inline bool StandPullPullRow(const Run& r); // defined below (the stand-pull gate's row)
 
-// #1104 (live Maraudon orange step 285): a wipe-level loss on a stand-pull PULL row with the lead bot (or, dead, the spot it fell at) more
-// than kHoldReturnYd off the row's stand. The regroup owes the wipe's return then, so the party is put back at the stand and the re-pull
-// goes out from it (hold and leash armed as on first arrival), never from where the tank ended the fight.
-inline bool StandPullWipeOffStand(const Run& r, const Facts& f, bool deathSpotKnown)
+// #1104 (live Maraudon orange step 285): a wipe-level loss on a PULL or BOSS row with the lead bot (or, dead, the spot it
+// fell at) more than kHoldReturnYd off the last stand row before it. The regroup owes the wipe's return then, so the party
+// is put back at the stand and the pull goes out from it (hold and leash armed as on first arrival), never from where the
+// tank ended the fight. A stand-pull row's stand is the move row right before it (WipeReturnStandRowIdx).
+inline bool PullWipeOffStand(const Run& r, const Facts& f, bool deathSpotKnown)
 {
-    const PlanStep* const st = StandPullPullRow(r) ? StandPullRowStand(r) : nullptr;
-    if (!st)
+    std::size_t const stand = WipeReturnStandRowIdx(r);
+    if (stand == static_cast<std::size_t>(-1) || !r.plan || stand >= r.plan->steps.size())
         return false;
+    const PlanStep& st = r.plan->steps[stand];
     if (f.leadAlive)
-        return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd;
-    return deathSpotKnown && ai::PlanDistance(r.leadDeathX, r.leadDeathY, r.leadDeathZ, st->x, st->y, st->z) > kHoldReturnYd;
+        return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st.x, st.y, st.z) > kHoldReturnYd;
+    return deathSpotKnown && ai::PlanDistance(r.leadDeathX, r.leadDeathY, r.leadDeathZ, st.x, st.y, st.z) > kHoldReturnYd;
 }
 
-// #1104: the point a stand-row return goes back to: the row's own stand (the move row right before the pull row). A run
+// The point a stand-row return goes back to: the last row the party stood on before the pull or boss row
+// (WipeReturnStandRowIdx: the row right before it, or the last rest, stand or move row of the run's own steps). A run
 // placed on the pull row itself (the live host sets startStep to it) never walked that row, so LastReachedBefore and
-// WalkBackPoint's start-step floor name the pull row (the pack's point, where the tank ended the fight) instead. The
-// stand is the target when the party walked it (the checkpoint) or the run was placed on the pull row; every other
-// return, and a stand-row wipe on the way to a stand it has not reached, keeps `fallback`.
+// WalkBackPoint's start-step floor name the pull row (the pack's point, where the tank ended the fight) instead. A
+// stand row of the run's own steps was walked (a rest row never sets the checkpoint), and so was a placed run's row
+// right before its start step; every other return keeps `fallback`.
 inline std::size_t StandRowReturnPoint(const Run& r, std::size_t fallback)
 {
-    if (!r.wipeReturnStandRow || r.step == 0 || !StandPullRowStand(r))
+    if (!r.wipeReturnStandRow)
         return fallback;
-    std::size_t const stand = r.step - 1;
-    bool const walked = r.routeKnown && r.checkpoint != static_cast<std::size_t>(-1) && r.checkpoint >= stand;
+    std::size_t const stand = WipeReturnStandRowIdx(r);
+    if (stand == static_cast<std::size_t>(-1))
+        return fallback;
+    bool const walked = stand >= r.startStep;
     return (walked || r.startStep == r.step) ? stand : fallback;
 }
 
-// #1104: the point a walk back takes on a stand-pull PULL row: the row's own stand, also when the run was placed on the
+// The point a walk back takes on a stand-row return: the row the return goes back to, also when the run was placed on the
 // pull row itself (WalkBackPoint's start-step floor names the pull row then, and StartWalkBack would schedule no walk at
-// all). A party the return does not apply to (a real player, the walk-back rescue off) takes the same stand: it is the
-// row's own way back, not the pack's point. Every other row, and a run placed before the stand, keeps `fallback`.
+// all). A party the return does not apply to (a real player, the walk-back rescue off) takes the same stand when the row
+// right before the pull is a stand-pull's own stand: it is the row's own way back, not the pack's point. Every other row,
+// and a run placed before the stand, keeps `fallback`.
 inline std::size_t StandRowWalkBackPoint(const Run& r, std::size_t fallback)
 {
-    if (r.step == 0 || (r.startStep != r.step && !r.wipeReturnStandRow) || !StandPullRowStand(r))
+    if (r.step == 0)
         return fallback;
-    return r.step - 1;
+    bool const standPullStand = StandPullRowStand(r) != nullptr;
+    if (!r.wipeReturnStandRow && !(standPullStand && r.startStep == r.step))
+        return fallback;
+    std::size_t const stand = WipeReturnStandRowIdx(r);
+    if (stand == static_cast<std::size_t>(-1))
+        return fallback;
+    if (IsMovePoint(r.plan->steps[stand]))
+        return stand;
+    // A rest or hold stand is no walk point (the walk back replays move points only): the last move point at or
+    // before it, where the walk back can arrive.
+    std::size_t move = static_cast<std::size_t>(-1);
+    for (std::size_t i = r.startStep; i <= stand && i < r.plan->steps.size(); ++i)
+        if (IsRunMovePoint(r, i))
+            move = i;
+    return move == static_cast<std::size_t>(-1) ? fallback : move;
 }
 
 // A member the stand hold leaves alone: the lead bot (the gate holds it), and a member another rule owns or that cannot
@@ -19743,6 +19795,40 @@ inline std::size_t LastReachedBefore(const Run& r, std::size_t idx)
     return last;
 }
 
+// The last plan row before `idx` the party stood on (IsStandPointStep: a move point, a rest row or a hold), from the
+// run's start step on and never a row of a skipped leg: the point a wipe, a resume or a rescue goes back to when the
+// last move row alone lies rows back (nine pulls in a row leave it about 180 yd back, live Blackfathom Deeps step 192).
+// npos for none.
+inline std::size_t LastReachedStandBefore(const Run& r, std::size_t idx)
+{
+    if (!r.plan)
+        return static_cast<std::size_t>(-1);
+    std::size_t i = std::min(idx, r.plan->steps.size());
+    while (i > r.startStep)
+    {
+        --i;
+        if (IsStandPointStep(r.plan->steps[i]) && !InSkippedLegAt(r, i))
+            return i;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
+// The stand row a wipe or a resume goes back to before it rests and pulls again: the last row before the current PULL or
+// BOSS row the party stood on (IsStandPointStep). The row right before the pull is tried first, also when the run was
+// placed on the pull row itself (Run::startStep at it: the host's placed run never walked that row), then the last stand
+// row of the run's own steps. npos for a row that is no pull or boss, and for none reached.
+inline std::size_t WipeReturnStandRowIdx(const Run& r)
+{
+    if (!r.plan || r.step == 0 || r.step >= r.plan->steps.size())
+        return static_cast<std::size_t>(-1);
+    PlanStepKind const kind = r.plan->steps[r.step].kind;
+    if (kind != PlanStepKind::Pull && kind != PlanStepKind::Boss)
+        return static_cast<std::size_t>(-1);
+    if (IsStandPointStep(r.plan->steps[r.step - 1]) && !InSkippedLegAt(r, r.step - 1))
+        return r.step - 1;
+    return LastReachedStandBefore(r, r.step);
+}
+
 // The last pull or boss step of the party's team after plan step `after` and before the
 // current step that the party cleared (not skipped, not left out of reach: notCleared),
 // npos for none: the last point the run reached by fighting there (StartWalkBack).
@@ -20879,6 +20965,38 @@ inline bool WipeReturnApplies(const Facts& f)
     return f.players.empty() && !f.raid.on && f.walkBackRescue;
 }
 
+// A near-wipe return that raises its dead where they lie first: a stand-pull PULL row's party went down beside the
+// stand it is pulled from (#1104). Every other pull or boss row releases the dead (the core revives them at the
+// entrance, out of the pack) and the return teleports them back to the stand before the rest and the re-pull.
+inline bool WipeReturnKeepsBodies(const Run& r)
+{
+    return r.wipeReturnStandRow && StandPullPullRow(r);
+}
+
+// A regroup at a pull or boss row with the party off the last stand row before it (WipeReturnStandRowIdx, more than
+// kHoldReturnYd from the lead bot): the run moves the party back there by the stand-row return before it rests and pulls
+// again, unless it already stands there. A `.tb run resume` is the case: it used to rest and re-pull from where the
+// party stood (live Sunken Temple step 2933: the second wipe pulled Jammal'an and Ogom). The return's own gates
+// (WipeReturnApplies: bots only, no raid, the rescue on) keep a real player's party on its own way back.
+inline bool PullReturnToStandDue(const Run& r, const Facts& f)
+{
+    // A stand the return already refused (live hostiles hold it, or it is in liquid) is the walk back's: its own
+    // fresh read pauses with the refusal instead of sending the party to an earlier point (#1104, TestStandPull-
+    // RefusedStandSurvivesResume).
+    if (!WipeReturnApplies(f) || !f.leadAlive || r.standRefused)
+        return false;
+    std::size_t const stand = WipeReturnStandRowIdx(r);
+    if (stand == static_cast<std::size_t>(-1) || !r.plan || stand >= r.plan->steps.size())
+        return false;
+    const PlanStep& row = r.plan->steps[r.step];
+    // The party stands at the row's own spot (the fight it paused in). A party away from it (a revive at the
+    // entrance) walks back as before: the rescue is for the party resting and pulling beside the pack.
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, row.x, row.y, row.z) > kSeeYd)
+        return false;
+    const PlanStep& p = r.plan->steps[stand];
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) > kHoldReturnYd;
+}
+
 // A unit of the current step's own read (its pack, its boss, a patroller): a fight with one is the run's, not the
 // entrance's. A guid match is the unit; an entry match stands for one the read could not name (a dragged unit).
 inline bool StepOwnsEngagedUnit(const Facts& f, const UnitFact& u)
@@ -20900,8 +21018,10 @@ inline bool WipeGraveyardFight(const Run& r, const Facts& f)
         return false;
     // #1104: the entrance fight is a full wipe's (the party revived at the graveyard walks into its pack). A stand-row
     // near wipe's party stands beside the pack that killed it: a fight it is in is the run's own, and no teleport of the
-    // return may leave it behind (the return waits for the fight to end instead).
-    if (r.wipeReturnStandRow)
+    // return may leave it behind (the return waits for the fight to end instead). A pull row that releases its dead
+    // (WipeReturnKeepsBodies false) revives the party at the entrance like a full wipe's: the fight there is no more
+    // the wipe's than the full wipe's.
+    if (WipeReturnKeepsBodies(r))
         return false;
     if ((!f.anyInCombat && !f.leadInCombat) || !f.engagedRead || f.engagedUnits.empty())
         return false;
@@ -21207,6 +21327,11 @@ inline std::vector<std::size_t> WipeReturnCandidates(const Run& r, const Facts& 
             out.push_back(i);
     };
     // #1104: the floor is the stand for a placed stand-row return (its stand lies before the placed start step).
+    // The return's own point is a candidate too: a stand-row return's stand may be a rest or hold row, which the loop
+    // below (plain move points only) would leave out, and the held point's live read below must reach it.
+    if (IsStandPointStep(r.plan->steps[last]) && !PointInLiquid(&f, r.plan->steps[last].x, r.plan->steps[last].y,
+            r.plan->steps[last].z))
+        add(last);
     for (std::size_t j = last + 1; j-- > std::min(r.startStep, last);)
     {
         const PlanStep& p = r.plan->steps[j];
@@ -21399,12 +21524,17 @@ inline bool WipeReturnRescue(Run& r, const Facts& f, bool* waits = nullptr)
     r.shortcutWanted = r.shortcutFrom = static_cast<std::size_t>(-1);
     r.walkBackRestarted = false;
     r.wipeReturnRefused.clear();
-    // #1104: the wipe was a stand pull's and the return is owed only by StandPullWipeOffStand: the note says what
-    // the party goes back to and that the pull goes out from the stand again.
-    if (r.wipeReturnStandRow)
+    // #1104: the wipe was a pull's and the return is a stand-row one: the note says what the party goes back to and
+    // that the pull goes out from the stand again. A stand-pull row keeps its own words (the stand it is pulled from).
+    if (r.wipeReturnStandRow && StandPullPullRow(r))
         r.note = "the wipe on the stand pull of step " + std::to_string(r.step + 1) +
             ": every bot is teleported to the last reached point (step " + std::to_string(target + 1) +
             ") and the pull goes out from the stand again";
+    else if (r.wipeReturnStandRow)
+        r.note = "the wipe on the " +
+            std::string(r.plan->steps[r.step].kind == PlanStepKind::Boss ? "boss of step " : "pull of step ") +
+            std::to_string(r.step + 1) + ": every bot is teleported to the last reached stand point (step " +
+            std::to_string(target + 1) + ") and the pull goes out from there, never from where the fight ended";
     else
         r.note = "the party is back at the entrance after the full wipe: every bot is teleported to the last reached point "
             "(step " + std::to_string(target + 1) + ")";
@@ -37293,7 +37423,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // #1104: a stand-row return is no full wipe's: the party went down beside the pack and a living resurrector raises
     // the dead where they lie (the hold below) before any `revive party` sends them on a corpse run. Only the hold's own
     // verdict releases them; the return stays owed and arms after it.
-    bool const wipeReturnReleases = wipeReturnOwns && !r.wipeReturnStandRow;
+    bool const wipeReturnReleases = wipeReturnOwns && !WipeReturnKeepsBodies(r);
     if (r.regroup && !runBackWait && (!f.anyInCombat || graveyardReturn))
     {
         r.regroupMs += dt;
@@ -37604,10 +37734,6 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.gatherWaived = false;
         r.gatherRefusals = 0;
         r.waitFor.clear(); // everyone alive and gathered: the fallen are back
-        bool const wipeReturn = WipeReturnDecided(r); // a full party's wipe: the return is the rescue (below)
-        // #1104: a stand-row return (StandPullWipeOffStand) that is refused falls to the walk back to the stand, never
-        // to the pause: the party of a near wipe already stands beside the pack.
-        bool const standRowReturn = wipeReturn && r.wipeReturnStandRow;
         r.leadDied = false;
         r.holdDue = false;
         r.note = "regrouped";
@@ -37623,6 +37749,19 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.walkBackDue = false;
             r.note = "regrouped where the approach paused: no walk back, the stand is searched from here";
         }
+        // A regroup that ends at a pull or boss row with the party off the stand before it (a resume after any pause,
+        // a regroup that did not hold) owes the stand-row return: the party is put back at the point it stood on before
+        // it rests and pulls again, never at the pack's spot. A wipe-level loss on the row armed the same return above.
+        if (r.walkBackDue && !WipeReturnDecided(r) && PullReturnToStandDue(r, f))
+        {
+            r.wipeReturnDue = true;
+            r.wipeReturnOwed = true;
+            r.wipeReturnStandRow = true;
+        }
+        bool const wipeReturn = WipeReturnDecided(r); // a wipe's or a resume's stand return: the rescue (below)
+        // #1104: a stand-row return (PullWipeOffStand, or a resume's own) that is refused falls to the walk back to
+        // the stand, never to the pause: the party of a near wipe already stands beside the pack.
+        bool const standRowReturn = wipeReturn && r.wipeReturnStandRow;
         // A deferred pull's retry is given up once, before either way back (StartWalkBack's own rule).
         bool const abandoned = r.walkBackDue && wipeReturn;
         if (abandoned)
@@ -37730,11 +37869,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         BeginRegroup(r);
         r.walkBackDue = true;
         // Every member dead is the walk back by the rescue teleport (WipeReturnRescue); a wipe seen earlier owes it
-        // too, the party up again by the time the regroup starts. #1104: a wipe-level loss on a stand-pull PULL row
-        // with the lead bot off the row's stand owes it too (StandPullWipeOffStand), so the re-pull goes out from the
+        // too, the party up again by the time the regroup starts. #1104: a wipe-level loss on a PULL or BOSS row with
+        // the lead bot off the last stand row before it owes it too (PullWipeOffStand), so the pull goes out from the
         // stand, never from where the tank ended the fight.
         bool const standRowReturn = rearmed == static_cast<std::size_t>(-1) &&
-            (standOwed || StandPullWipeOffStand(r, f, deathSpotKnown));
+            (standOwed || PullWipeOffStand(r, f, deathSpotKnown));
         bool const fullWipeReturn = allDead || NearWipeLeadLost(f) || (r.wipeReturnOwed && !standOwed);
         r.wipeReturnDue = WipeReturnApplies(f) && (fullWipeReturn || standRowReturn);
         r.wipeReturnStandRow = r.wipeReturnDue && !fullWipeReturn; // #1104: owed only by the stand rule

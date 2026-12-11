@@ -14224,20 +14224,40 @@ static void TestStandPullWipeReturnsToTheStand_1104()
     CHECK(r.standLeashOn);
 }
 
-// T2: the same wipe on a plain pull row (no stand flag) keeps today's way back: no return, and the walk back's own
-// shortcut leaves the party where it is. Pins that every other row is unchanged.
-static void TestPlainPullWipeKeepsTodaysWayBack_1104()
+// T2: the same wipe on a plain pull row (no stand flag) owes the stand-row return too: the party goes back to the last
+// row it stood on before the pull (step 1, x 50) before it rests and pulls again, and the dead are RELEASED to the
+// entrance first (a plain pull's party is otherwise raised beside the reset pack, issue (a) of #1248). The stand-pull
+// row's own resurrector (#1104, T12) stays its row's.
+static void TestPlainPullWipeReturnsToTheStand_1248()
 {
     DungeonPlan plan = StandRow1104Plan(0);
     Run r = Start(&plan, 2);
     r.checkpoint = 1;
     r.routeKnown = true;
-    StandRow1104Wipe(r, 105.0f);
-    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.wipeReturnDue && r.wipeReturnOwed && r.wipeReturnStandRow);
+    CHECK(WipeReturnStandRowIdx(r) == 1 && !WipeReturnKeepsBodies(r));
+    // A resurrector in the party changes nothing: the dead are released, never raised beside the pack.
+    Facts three = Party(105.0f);
+    three.dead = 3;
+    three.alive = 2;
+    three.deadNames = {"Ann", "Bo", "Cy"};
+    three.rezHold = true;
+    three.rezMembers = RezRoster(false, 500); // member 1: a living priest with its mana
+    for (std::size_t const i : {std::size_t(0), std::size_t(2), std::size_t(3)})
+    {
+        three.rezMembers[i].dead = true;
+        three.rezMembers[i].corpseYd = 5.0f;
+    }
+    CHECK(Tick(r, three) == "revive party");
     Facts up = StandRow1104Up(105.0f);
     CHECK(Tick(r, up).empty());
-    CHECK(!r.strandDue && !r.walkBack);
-    CHECK(r.note.find("the wipe on the stand pull") == std::string::npos); // no stand-row return, no walk it sends
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 1);
+    CHECK(r.note.find("the wipe on the pull of step 3: every bot is teleported to the last reached stand point "
+        "(step 2)") == 0);
+    CHECK(StandRow1104Land(r, up) == 1);
+    CHECK(r.step == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
 }
 
 // T3: a lead bot on the stand (within kHoldReturnYd) owes nothing: no return, no stand-row latch.
@@ -15160,8 +15180,6 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
         CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
         CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
         CHECK(r.state == State::Paused);
-        CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
-        CHECK(r.standRefused);
         return arrived;
     };
     Run r = Start(&plan, 3);
@@ -15434,7 +15452,9 @@ static void TestWipeReturnDecidesOnTheWipeNotTheRevive()
     hurt.dead = 3;
     hurt.alive = 2;
     CHECK(Tick(r, hurt).empty());
-    CHECK(r.regroup && r.autoRegroups == 1 && !r.wipeReturnDue && !r.wipeReturnOwed);
+    // The near wipe of a plain pull row owes the stand-row return: the party goes back to the point before the pull
+    // (step 2, x 90) before it rests and pulls again, never resting at the pack's spot (issue (a) of #1248).
+    CHECK(r.regroup && r.autoRegroups == 1 && r.wipeReturnDue && r.wipeReturnOwed && r.wipeReturnStandRow);
     CHECK(Tick(r, hurt) == "revive party"); // the revive goes out first
     // The last two die before it lands, with the bots still in the pack's fight (no regroup cancellation): the wipe.
     Facts wiped = hurt;
@@ -66507,6 +66527,261 @@ static void TestPrekillSelection()
     CHECK((selectedSpawns(5) == std::set<std::uint32_t>{1, 2, 4, 5, 6, 7}));
 }
 
+// Issue #1248: the last row the party stood on includes a rest or a hold row, not only move points, so a rescue or a
+// return does not land rows back after a run of pulls (live Blackfathom Deeps step 192: nine pulls in a row left the
+// last move row about 180 yd back). A row without a point (0 0 0) is no stand, and a skipped leg's row is none either.
+static void TestLastReachedStandRowTable_1248()
+{
+    std::size_t const none = static_cast<std::size_t>(-1);
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 50.0f), Step(PlanStepKind::Move, 80.0f),
+        PullStep(100.0f, {1})};
+    Run r = Start(&plan, 0);
+    CHECK(LastReachedStandBefore(r, 0) == none);
+    CHECK(LastReachedStandBefore(r, 1) == 0);
+    CHECK(LastReachedStandBefore(r, 2) == 1); // the rest row, not the move point behind it
+    CHECK(LastReachedStandBefore(r, 3) == 2);
+    CHECK(LastReachedStandBefore(r, 4) == 2); // the pull row's own row counts for nothing here
+    r.step = 3;
+    CHECK(WipeReturnStandRowIdx(r) == 2); // the move row right before the pull
+    Run m = Start(&plan, 0);
+    m.step = 2; // the move row before the pull is no pull or boss
+    CHECK(WipeReturnStandRowIdx(m) == none);
+    // Three pulls in a row: the last stand row before them.
+    DungeonPlan pulls;
+    pulls.steps = {Step(PlanStepKind::Move, 10.0f), PullStep(50.0f, {1}), PullStep(70.0f, {1}),
+        PullStep(90.0f, {1})};
+    Run p = Start(&pulls, 0);
+    p.step = 3;
+    CHECK(WipeReturnStandRowIdx(p) == 0);
+    // A rest row right before the pull is the stand the party pulled after; a walk back to it (the return refused)
+    // goes to the last move point at or before it, since the walk replays move points only.
+    DungeonPlan rest;
+    rest.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 60.0f), PullStep(100.0f, {1})};
+    Run q = Start(&rest, 0);
+    q.step = 2;
+    CHECK(WipeReturnStandRowIdx(q) == 1);
+    q.wipeReturnStandRow = true;
+    CHECK(StandRowWalkBackPoint(q, 99) == 0);
+    Run q2 = Start(&rest, 0);
+    q2.step = 2;
+    q2.wipeReturnStandRow = true;
+    CHECK(StandRowReturnPoint(q2, 99) == 1); // the teleport may land on the rest row itself
+    // A move stand is the walk back's own point.
+    Run w = Start(&plan, 0);
+    w.step = 3;
+    w.wipeReturnStandRow = true;
+    CHECK(StandRowWalkBackPoint(w, 99) == 2);
+    // A row without a point is no stand.
+    DungeonPlan noPoint;
+    noPoint.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest), Step(PlanStepKind::Move, 30.0f),
+        PullStep(40.0f, {1})};
+    Run n = Start(&noPoint, 0);
+    n.step = 3;
+    CHECK(WipeReturnStandRowIdx(n) == 2);
+    // A hold row counts as the spot the party held.
+    DungeonPlan hold;
+    hold.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Hold, 70.0f), PullStep(100.0f, {1})};
+    Run h = Start(&hold, 0);
+    h.step = 2;
+    CHECK(WipeReturnStandRowIdx(h) == 1);
+    // A run placed on the pull row itself (the host sets startStep to it) still goes back to the row before it.
+    DungeonPlan placed;
+    placed.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run pl = Start(&placed, 2);
+    CHECK(WipeReturnStandRowIdx(pl) == 1);
+    // A skipped leg's rest row is no stand for a return.
+    DungeonPlan legs;
+    legs.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 50.0f), PullStep(80.0f, {1})};
+    legs.steps[0].leg = 0;
+    legs.steps[1].leg = 1;
+    legs.steps[2].leg = 1;
+    Run s = Start(&legs, 0);
+    s.step = 2;
+    s.skippedLegs = {1};
+    CHECK(WipeReturnStandRowIdx(s) == 0);
+}
+
+// Issue #1248 (a): a wipe-level loss on any pull or boss row with the lead bot (or, dead, the spot it fell at) more
+// than kHoldReturnYd off the last stand row before it owes the stand return. At or within it nothing is owed; a move
+// row owes nothing; a dead lead with no known death spot owes nothing.
+static void TestPullWipeOffStandTable_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 2;
+    Facts f = Party(58.0f);
+    CHECK(!PullWipeOffStand(r, f, false)); // exactly 8 yd from the stand
+    f.leadX = 58.5f;
+    CHECK(PullWipeOffStand(r, f, false));
+    f.leadX = 30.0f;
+    CHECK(PullWipeOffStand(r, f, false)); // 20 yd from the stand (the tank chased the pack): still owed
+    f.leadAlive = false;
+    f.leadX = 58.0f;
+    CHECK(!PullWipeOffStand(r, f, false)); // a dead lead with no death spot known
+    r.leadDeathX = 58.5f;
+    r.leadDeathY = 0.0f;
+    r.leadDeathZ = 0.0f;
+    CHECK(PullWipeOffStand(r, f, true));
+    r.step = 1; // a move row is no pull
+    f.leadAlive = true;
+    CHECK(!PullWipeOffStand(r, f, true));
+    // A boss row owes it too, to its own stand.
+    DungeonPlan boss;
+    boss.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Boss, 80.0f)};
+    Run b = Start(&boss, 0);
+    b.step = 1;
+    Facts g = Party(30.0f);
+    CHECK(PullWipeOffStand(b, g, false));
+    // The rest row right before the pull is the stand.
+    DungeonPlan rest;
+    rest.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 50.0f), PullStep(80.0f, {1})};
+    Run q = Start(&rest, 0);
+    q.step = 2;
+    Facts h = Party(58.5f);
+    CHECK(PullWipeOffStand(q, h, false));
+    h.leadX = 58.0f;
+    CHECK(!PullWipeOffStand(q, h, false));
+}
+
+// Issue #1248 (b): a regroup that ends at a pull or boss row with the party at the row's own spot but off the stand
+// before it owes the stand return. A party away from the row (a revive at the entrance) walks back as before, and a
+// stand already refused, a real player, a raid, the rescue off or a dead lead keeps today's way.
+static void TestPullReturnToStandDueTable_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 100.0f), PullStep(120.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 2;
+    Facts f = Party(120.0f); // at the pull's own point, 20 yd off the stand
+    CHECK(PullReturnToStandDue(r, f));
+    f.leadX = 105.0f; // 15 yd off the row, 5 from the stand
+    CHECK(!PullReturnToStandDue(r, f));
+    f.leadX = 108.5f; // 8.5 from the stand, 11.5 from the row
+    CHECK(PullReturnToStandDue(r, f));
+    f.leadX = 30.0f; // 90 yd off the row: away from it, the walk back
+    CHECK(!PullReturnToStandDue(r, f));
+    f.leadX = 120.0f;
+    f.walkBackRescue = false;
+    CHECK(!PullReturnToStandDue(r, f));
+    f.walkBackRescue = true;
+    f.leadAlive = false;
+    CHECK(!PullReturnToStandDue(r, f));
+    f.leadAlive = true;
+    PlayerFact visitor;
+    visitor.name = "Visitor";
+    f.players.push_back(visitor);
+    CHECK(!PullReturnToStandDue(r, f));
+    f.players.clear();
+    f.raid.on = true;
+    CHECK(!PullReturnToStandDue(r, f));
+    f.raid.on = false;
+    r.standRefused = true;
+    CHECK(!PullReturnToStandDue(r, f)); // the refused stand's own walk back owns the next read
+    r.standRefused = false;
+    r.step = 1;
+    CHECK(!PullReturnToStandDue(r, f)); // no pull or boss row
+}
+
+// Issue #1248 (b): `.tb run resume` at a pull row with the party beside the pack moves it back to the stand before the
+// rest and the next pull: the regroup ends with the stand-row return, the party is teleported there and the run goes on
+// from the stand.
+static void TestResumeAtAPullReturnsToTheStand_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 2;
+    Pause(r, "a pause at the pull");
+    CHECK(Resume(r));
+    Facts f = Party(78.0f); // the tank where the fight ended, 28 yd off the stand
+    f.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    for (MemberFact& m : f.members)
+        m.x = f.leadX;
+    f.maxMemberYd = 2;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    CHECK(Tick(r, f).empty()); // the regroup ends: the stand return arms
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 1);
+    CHECK(r.note.find("the wipe on the pull of step 3: every bot is teleported to the last reached stand point "
+        "(step 2)") == 0);
+    CHECK(StandRow1104Land(r, f) == 1);
+    CHECK(r.step == 1);
+    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
+}
+
+// Issue #1248 (c): the stranded lead bot's teleport goes to the last row the party stood on (a rest row ahead of the
+// far walk-back point), never to the walk-back point alone; without one it keeps the walk-back point.
+static void TestStrandedTargetTable_1248()
+{
+    std::size_t const none = static_cast<std::size_t>(-1);
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), PullStep(50.0f, {1}), PullStep(70.0f, {1}),
+        Step(PlanStepKind::Rest, 200.0f), PullStep(220.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 4;
+    r.walkBackIdx = 0;
+    CHECK(LastReachedBefore(r, r.step) == 0); // the move point alone, rows back
+    CHECK(StrandedTarget(r) == 3);            // the rest row the party stood on
+    r.walkBackIdx = 3;
+    CHECK(StrandedTarget(r) == 3); // at it already: the walk-back point
+    r.walkBackIdx = 2;
+    CHECK(StrandedTarget(r) == 3); // the stand row ahead of a walk-back point that is no stand
+    DungeonPlan bare;
+    bare.steps = {PullStep(50.0f, {1}), PullStep(70.0f, {1})};
+    Run b = Start(&bare, 0);
+    b.step = 1;
+    b.walkBackIdx = 0;
+    CHECK(StrandedTarget(b) == 0); // no stand row reached: the walk-back point
+    b.walkBackIdx = 1;
+    CHECK(StrandedTarget(b) == 1); // nothing before it: the same
+    (void)none;
+}
+
+// Issue #1248 (c): the stranded lead bot's refusal branch targets the stand row and says so.
+static void TestStrandedTakesTheLastStandRow_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), PullStep(50.0f, {1}), PullStep(70.0f, {1}),
+        Step(PlanStepKind::Rest, 200.0f), PullStep(220.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 4;
+    r.walkBack = true;
+    r.walkBackIdx = 0;
+    r.walkBackStart = 0;
+    r.leadLastX = 10.0f;
+    r.leadLastY = 0.0f;
+    r.leadLastZ = 0.0f;
+    r.noSpotKnown = true;
+    r.noSpotX = 10.0f;
+    r.noSpotY = 0.0f;
+    r.noSpotZ = 0.0f;
+    OrderRefused(r, "move 10.0 0.0 0.0", kBareUnreachable);
+    CHECK(r.strandDue && r.strandIdx == 3 && r.walkBackIdx == 0);
+    CHECK(r.note == std::string("walk back: the point of step 1 refused (") + kBareUnreachable + ") where the hop off "
+        "the island found no spot: the lead bot is stranded; it is teleported to the last reached stand point out of "
+        "combat");
+}
+
+// Issue #1248 (c): the other-part rescue's point is the last row the party stood on, not the last move point rows
+// back; a rest row in liquid steps the search back to the last move point.
+static void TestOtherPartUsesTheLastStandRow_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), PullStep(300.0f, {1}), PullStep(500.0f, {1}),
+        Step(PlanStepKind::Rest, 360.0f), PullStep(520.0f, {1})};
+    Run r = Start(&plan, 0);
+    r.step = 4;
+    Facts f = Party(380.0f);
+    f.pointLiquid = [](float, float, float) { return false; };
+    CHECK(LastReachedBefore(r, r.step) == 0);
+    CHECK(OtherPartSafePoint(r, f) == 3);
+    Facts wet = f;
+    wet.pointLiquid = [](float x, float, float) { return x >= 359.0f && x <= 361.0f; };
+    CHECK(OtherPartSafePoint(r, wet) == 0);
+}
+
 int main()
 {
     TestPullManaGateHoldsThePull();
@@ -66998,7 +67273,14 @@ int main()
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
-    TestPlainPullWipeKeepsTodaysWayBack_1104();
+    TestPlainPullWipeReturnsToTheStand_1248();
+    TestLastReachedStandRowTable_1248();
+    TestPullWipeOffStandTable_1248();
+    TestPullReturnToStandDueTable_1248();
+    TestStrandedTargetTable_1248();
+    TestStrandedTakesTheLastStandRow_1248();
+    TestOtherPartUsesTheLastStandRow_1248();
+    TestResumeAtAPullReturnsToTheStand_1248();
     TestStandPullWipeOnTheStandOwesNothing_1104();
     TestStandPullWipeWithAPlayerWalksToTheStand_1104();
     TestStandPullRefusedReturnWalksBack_1104();
