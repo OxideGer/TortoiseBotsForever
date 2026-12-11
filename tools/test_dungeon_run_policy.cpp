@@ -15535,10 +15535,12 @@ static void TestNearWipeSurvivorNoWalkMovesIsBrought()
 
 // Issue #1248 item 2 (live strat-fall-2209 step 97): the rogue fell through the road (z 128 -> 62.9) at a pull's gather
 // outside any regroup. A summon is a walk on this host (D3), and a walk from under the road makes no way: the ladder's
-// summon-walk spent its budget with the member still down there, and the gather ceiling paused naming it (the far bring
-// was handed a no-way walk only in a regroup, #968). Now: a member this far BELOW the lead bot (kFellThroughDzYd) is the
-// same case, and the far bring teleports it before any pause. The blocks stay as today: a member merely lower, one
-// above, a raid, a real player in the party, or the revive return key off are no bring.
+// summon-walk spent its budget with the member still down there and the gather ceiling paused naming it (the far bring
+// was handed a no-way walk only in a regroup, #968). Now: a member this far BELOW the lead bot (kFellThroughDzYd) with
+// no walk back to it is the same case, and the far bring teleports it before any pause. Height alone is no fall: a member
+// on a ramp or stairs down there (a complete path back) is only detouring, and one the plan's own walk already moves is
+// walking, not fallen. The blocks stay as today: a member merely lower, one above, a raid, a real player in the party, or
+// the revive return key off are no bring.
 static void TestFellThroughMemberIsBroughtOutsideARegroup()
 {
     DungeonPlan plan;
@@ -15551,7 +15553,7 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         bool paused = false;
         std::string note;
     };
-    auto run = [&](float dz, bool raid, bool player, bool reviveRouteReturn)
+    auto run = [&](float dz, bool raid, bool player, bool reviveRouteReturn, bool pathBack = false, float pathYd = 0.0f)
     {
         Run r = Start(&plan);
         Facts f = Party(0);
@@ -15562,6 +15564,8 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         MemberFact rogue = Mem("Rogue", 66.0f, dz);
         rogue.x = 0.0f;
         rogue.y = 66.0f;
+        rogue.pathToLead = pathBack;
+        rogue.pathLenYd = pathYd;
         f.members = {Mem("Tanky", 0.0f), rogue};
         f.maxMemberYd = 66.0f;
         f.units = {Unit(7, 1, 50)};
@@ -15580,10 +15584,17 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
         out.note = r.note;
         return out;
     };
-    // Fell through the floor: brought by the far bring at a pull's gather, no regroup and no pause.
+    // Fell through the floor (no path back): brought by the far bring at a pull's gather, no regroup and no pause.
     Outcome const fell = run(-65.0f, false, false, true);
     CHECK(fell.brought && fell.due && fell.running && !fell.paused);
     CHECK(fell.note.find("out of one walk's reach") != std::string::npos);
+    // A ramp or stairs down there: a complete path back is a detour the member walks, never a fall.
+    Outcome const ramp = run(-65.0f, false, false, true, true, 80.0f);
+    CHECK(!ramp.brought && ramp.paused);
+    CHECK(ramp.note.find("Rogue") != std::string::npos);
+    // A path that makes no way (far longer than the straight line): still no walk climbs back.
+    Outcome const longWay = run(-65.0f, false, false, true, true, 300.0f);
+    CHECK(longWay.brought && longWay.due && longWay.running && !longWay.paused);
     // Merely lower than the lead bot (under kFellThroughDzYd): today's ladder and pause, no bring.
     Outcome const lower = run(-15.0f, false, false, true);
     CHECK(!lower.brought && lower.paused);
@@ -15601,6 +15612,21 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     // The revive return off: no teleport of a member back.
     Outcome const off = run(-65.0f, false, false, false);
     CHECK(!off.brought && off.paused);
+    // The plan's own walk back owns the member: its route walks down the ramp, so no handoff while it holds it.
+    Run walking = Start(&plan);
+    Facts walkingFacts = Party(0);
+    walkingFacts.reviveRouteReturn = true;
+    walkingFacts.members = {Mem("Tanky", 0.0f), Mem("Rogue", 66.0f, -65.0f)};
+    walkingFacts.maxMemberYd = 66.0f;
+    walking.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+    walking.routeReturn["Rogue"] = Run::RouteReturn{};
+    UpdateSummonWalks(walking, walkingFacts, kTickMs);
+    CHECK(walking.summonWalks.empty() && walking.farBringDue.count("Rogue") == 0);
+    // ... and the same walk with no route is the fall the far bring takes.
+    Run fallen = Start(&plan);
+    fallen.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+    UpdateSummonWalks(fallen, walkingFacts, kTickMs);
+    CHECK(fallen.summonWalks.empty() && fallen.farBringDue.count("Rogue") == 1);
 }
 
 // Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).

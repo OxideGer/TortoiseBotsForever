@@ -173,8 +173,9 @@ constexpr float kLeadStrayClusterYd = 10.0f;          // the party stands "toget
 constexpr float kSummonYd = 40.0f;                // at a gather's ceiling a bot this far that ...
 constexpr float kStragglerDzYd = 8.0f;            // ... or this far up or down (another floor) ...
 constexpr float kStragglerGainYd = 5.0f;          // ... came less than this closer since the last sample is summoned
-// A member this far BELOW the lead bot fell through the floor (live strat-fall-2209 step 97: the rogue's z 128 -> 62.9
-// under the road): no walk climbs back from there, so its summon-turned walk that makes no way is the far bring's.
+// A member this far BELOW the lead bot may have fallen through the floor (live strat-fall-2209 step 97: the rogue's z
+// 128 -> 62.9 under the road): no walk climbs back from there, so a summon-turned walk that makes no way is the far
+// bring's. Height alone is no fall: the member's own way back is read too (FellThroughNoWalk).
 constexpr float kFellThroughDzYd = 20.0f;
 constexpr float kStillYd = 2.0f;                   // a bot that moved less than this ...
 constexpr std::uint32_t kStillMs = 6000;          // ... in this long stands still (stuck: summoned at a ceiling)
@@ -1853,8 +1854,10 @@ struct MemberFact
     bool otherCopy = false;
     // The glue's reach read to the lead bot (the main tank), refreshed at most once per 5 s a bot: its line of
     // sight to it, whether a complete navmesh path to it exists, and that path's length in yd. A member that can
-    // see and walk to the lead bot is only idle, never wedged (WedgedOnOtherFloor). Unread: no line of sight and
-    // no complete path: the other facts decide, as before.
+    // see and walk to the lead bot is only idle, never wedged (WedgedOnOtherFloor). The path is also what tells a
+    // member fallen through the floor from one on a ramp or stairs down there (FellThroughNoWalk): the glue reads it
+    // for a member more than kFellThroughDzYd below the lead bot (its sight line stays unread there). Unread: no
+    // line of sight and no complete path: the other facts decide, as before.
     bool losLead = false;
     bool pathToLead = false;
     float pathLenYd = 0.0f;
@@ -7185,6 +7188,23 @@ inline bool OutOfGather(const MemberFact& m)
     return m.yd > kGatherYd || std::fabs(m.dz) > kStragglerDzYd;
 }
 
+// A member fallen through the floor: more than kFellThroughDzYd below the lead bot with no walk back to it — the
+// glue's read finds no complete navmesh path to the lead bot, or one that makes no way (far longer than the straight
+// line, the shape WedgedOutOfReach reads). A ramp or stairs down there DO make a path, and a member walking one is on
+// a detour, never fallen: its summon-turned walk spending no straight-line progress is no fall by itself.
+inline bool FellThroughNoWalk(const MemberFact& m)
+{
+    return m.dz < -kFellThroughDzYd && (!m.pathToLead || m.pathLenYd > 2.5f * m.yd);
+}
+
+// The run's own planned walk back owns the member (a route return, or the summon fallback that turned into one): that
+// walk goes where the plan does, down a ramp or stairs included, so a member on it is walking, not fallen.
+inline bool OnPlannedWalk(const Run& r, const std::string& name)
+{
+    return r.routeReturn.count(name) != 0 || r.routeReturnResumeFromSummon.count(name) != 0 ||
+        r.summonRouteDue.count(name) != 0;
+}
+
 inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
 {
     for (auto it = r.summonWalks.begin(); it != r.summonWalks.end();)
@@ -7220,9 +7240,10 @@ inline void UpdateSummonWalks(Run& r, const Facts& f, std::uint32_t dt)
                 // ceiling waits for that bring (FarBringPending) instead of pausing. Any regroup of a bot-only party, not a
                 // raid's: this handoff is the party's (the far bring's older sources still serve a raid as before); the
                 // dispatch gate holds it while a slot is unread. A member fallen through the floor outside a regroup
-                // (kFellThroughDzYd below the lead bot) is the same no-way walk: it is handed over too.
-                if ((r.regroup || m->dz < -kFellThroughDzYd) && f.players.empty() && !f.raid.on &&
-                    f.reviveRouteReturn)
+                // (kFellThroughDzYd below the lead bot with no walk back to it, and not on the plan's own walk) is
+                // the same no-way walk: it is handed over too.
+                if ((r.regroup || (FellThroughNoWalk(*m) && !OnPlannedWalk(r, it->first))) && f.players.empty() &&
+                    !f.raid.on && f.reviveRouteReturn)
                     r.farBringDue.insert(it->first);
                 it = r.summonWalks.erase(it);
                 continue;

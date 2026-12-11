@@ -90,12 +90,22 @@ struct CcKnownRead
     uint32 cc = 0;
 };
 
+// A member's own walk back to the lead bot (MemberFact::pathToLead/pathLenYd), read for a member more than
+// DungeonRun::kFellThroughDzYd below the lead bot: does a complete navmesh path reach it, and how long is it.
+struct MemberWayRead
+{
+    uint32 atMs = 0;
+    bool pathToLead = false;
+    float pathLenYd = 0.0f;
+};
+
 struct RunState
 {
     fx::HandleTable<ObjectGuid> handles;
     DungeonRun::MoveProbeCache moveProbe;
     std::map<ObjectGuid, DungeonRun::ParticipationClock> participation;
     std::map<ObjectGuid, CcKnownRead> ccKnown;  // the run cc families a bot's class knows, at most once per 5 s a bot
+    std::map<ObjectGuid, MemberWayRead> memberWay; // a deep-below member's path to the lead bot, at most once per 5 s
     // A patrolling walker's lap by its spawn id (0: no path read), read once per spawn per run (PatrolLapMs, #1028): the
     // stand pull reads it every tick while it waits, and the path, its delays and its script pauses do not change.
     std::map<uint64, uint32> patrolLaps; // (spawn id << 32 | path id) -> lap ms: a path change is a new key
@@ -589,6 +599,32 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
     return out;
 }
 
+// ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd) ----
+// One PathGenerator query a member, at most once per 5 s (MemberWayRead): read only for a member more than
+// DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. A complete navmesh path to
+// the lead bot (and its length) is a ramp or stairs the member can walk: a detour, no fall. The sight line stays unread
+// there (the fall rule reads the path alone).
+void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
+{
+    MemberWayRead& read = c.state->memberWay[bot->GetGUID()];
+    if (!read.atMs || c.nowMs - read.atMs >= 5000)
+    {
+        read.atMs = c.nowMs ? c.nowMs : 1;
+        read.pathToLead = false;
+        read.pathLenYd = 0.0f;
+        fx::PathObs const p = QueryPath(c, bot, lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ());
+        if (p.valid && p.lengthYd > 0.0f &&
+            DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ,
+                lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()))
+        {
+            read.pathToLead = true;
+            read.pathLenYd = p.lengthYd;
+        }
+    }
+    m.pathToLead = read.pathToLead;
+    m.pathLenYd = read.pathLenYd;
+}
+
 // ---- creature -> plain observation ----
 // Running from the fight (UnitFact::fleeing): the flee state (a fear, or the timed low-health flee), or the walk to the
 // nearest helper a low-health flee for assistance starts (Creature::DoFleeToGetAssistance, a seek-assistance motion).
@@ -871,6 +907,10 @@ void ReadParty(Ctx& c, Facts& f, bool& playerInGroup, fx::Config const& cfg)
         m.resting = e.eating || bot->GetStandState() != UNIT_STAND_STATE_STAND;
         m.yd = bot == lead ? 0.0f : sameMap ? bot->GetDistance(lead) : 1000.0f;
         m.dz = sameMap ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
+        // A member this far below the lead bot may have fallen through the floor: read its own walk back (once per 5 s)
+        // so a ramp or stairs it can walk are no fall (DungeonRun::FellThroughNoWalk).
+        if (sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd)
+            ReadMemberWayBack(c, bot, lead, m);
         m.inCombat = e.inCombat;
         m.pullHeld = memberAi && memberAi->HasPullWindow(); // #1016: still in the pull's join window
         m.healthPct = e.healthPct;
