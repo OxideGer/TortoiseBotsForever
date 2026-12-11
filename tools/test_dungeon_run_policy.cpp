@@ -15813,6 +15813,89 @@ static void TestFellThroughHandoffRevalidatedBeforeTheBring()
     }
 }
 
+// Issue #1248 review r4, HIGH: a queued floor-fall bring whose way back the navigation stops answering could stall the
+// gather for ever. FarBringPending keeps the gather's ceiling waiting on the bring, but FarBringTick dispatches only on
+// a fresh conclusive no-way, so an unreadable (or stale) read consumed no retry, reached no cap and paused nothing. Now
+// the wait is bounded (kFellWayGraceMs, counted from the first tick the queued bring stood on such a read) and the run
+// pauses naming the member and the route check that did not answer.
+static void TestFellThroughUnreadWayBackIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    f.units = {Unit(7, 1, 50)};
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadRead = true; // a fresh conclusive no-way: the fall the handoff needs
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+    UpdateSummonWalks(r, f, kTickMs);
+    CHECK(r.summonWalks.empty());
+    CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+    // The navigation stops answering for the member's own way back (no query, a failed calculation, a fallback): no
+    // teleport can fire on that. Before the fix the gather's ceiling waited on the bring for ever.
+    f.members[1].pathLeadRead = false;
+    std::uint64_t const queuedAt = r.runMs;
+    bool paused = false;
+    for (int i = 0; i < 400 && !paused; ++i)
+    {
+        Tick(r, f);
+        paused = r.state == State::Paused;
+    }
+    CHECK(paused);
+    CHECK(r.note.find("Rogue") != std::string::npos);
+    CHECK(r.note.find("route check") != std::string::npos);
+    // Bounded by the grace, not a wait that never ends.
+    CHECK(r.runMs - queuedAt <= kFellWayGraceMs + kGatherCapMs);
+    // The entry and its clock are the pause's: a resume starts the far bring over.
+    CHECK(r.farBringDue.empty() && r.farBringFell.empty() && r.farBringUnreadMs.empty());
+}
+
+// Issue #1248 review r4, MEDIUM: a member seen in another copy of the instance is not one that climbed back. The glue
+// reads a member on another map object with yd 1000 and dz 0, and the queue pruning passed that zero to FellRecovered,
+// so a bot in another copy was judged recovered; its rescue was dropped after the summon-walk entry had gone, and
+// nothing was queued when it came back. Now no height, walk or recovery is judged off the lead bot's own map and copy:
+// the entry waits for the member's return and is revalidated then.
+static void TestFellThroughAnotherCopyKeepsTheBring()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadRead = true;
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    std::string order;
+    r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+    UpdateSummonWalks(r, f, kTickMs);
+    CHECK(r.summonWalks.empty());
+    CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+    // The member stands in another copy of the instance, as the glue reads it there: no comparable height (dz 0), the
+    // other map object's 1000 yd, and no read of its way back from this copy.
+    Facts other = f;
+    other.members[1].otherCopy = true;
+    other.members[1].yd = 1000.0f;
+    other.members[1].dz = 0.0f;
+    other.members[1].pathLeadRead = false;
+    other.maxMemberYd = 1000.0f;
+    CHECK(!FarBringPending(r, other)); // the ceilings have nothing to wait on for it there
+    CHECK(!FarBringTick(r, other, kTickMs, order) && order.empty());
+    CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+    CHECK(r.farBringUnreadMs.count("Rogue") == 0); // no unread clock: the read is not asked for elsewhere
+    // Back in the lead bot's copy, still fallen with the fresh no-way read: the queued bring goes out.
+    CHECK(FarBringPending(r, f));
+    CHECK(FarBringTick(r, f, kTickMs, order));
+    CHECK(order == "bring Rogue");
+}
+
 
 // Issue #968 r2: the live layout itself, the rogue 46.2 yd from where the tank fell (within kSeeYd of the death spot).
 // Before: the lead bot up at the entrance held the rogue there (FillHold), its three held summons (walks on this host)
@@ -66716,6 +66799,8 @@ int main()
     TestMemberWayReadIsConclusiveOnlyFromTheNavmesh();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();
+    TestFellThroughUnreadWayBackIsBounded();
+    TestFellThroughAnotherCopyKeepsTheBring();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();
