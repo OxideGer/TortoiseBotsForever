@@ -13871,6 +13871,20 @@ inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
     return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;
 }
 
+// A unit out of the party's reach in the water: under the surface at its own spot (a surface read there, whatever its depth
+// under it), more than kDeepUnitYd below the lead bot, and not hurting a party bot from where it stands. UnitDeepUnderWater
+// asks a further kDeepUnitYd under the surface, which a unit that swims up to it keeps out of: Blackfathom Deeps step 333's
+// Deep Pool Threshfin 4827 stood 4.2 yd under a surface at -31.8 with the lead bot at -29.9 (6 yd above it), stayed
+// attackable at 95 % and held the fight ceiling. Only the ceiling reads this: the walk's pull and the let-go grace keep
+// UnitDeepUnderWater, where a unit at the surface under a lead bot on a ledge is still that pull's fight.
+inline bool UnitOutOfReachInLiquid(const Facts& f, const UnitFact& u)
+{
+    if (u.reachesTarget || !f.pointLiquidSurfaceZ)
+        return false;
+    float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+    return surface == surface && u.z < surface && u.z < f.leadZ - kDeepUnitYd;
+}
+
 // Facts::hopUnits without the units deep under the water (UnitDeepUnderWater): a walk's hop pull never pulls them.
 inline std::vector<UnitFact> HopUnitsAtReach(const Facts& f)
 {
@@ -33143,9 +33157,37 @@ inline bool UnattackableLetGoStep(const Run& r)
     return s && s->kind != PlanStepKind::Boss && !InEvent(r);
 }
 
+// The fight is kept on only by units out of the party's reach in the water (UnitOutOfReachInLiquid), each with its hp read
+// and none that set a new low in the watch's window (Run::fightHp, FightProgressTick): the party cannot win it from where
+// it stands. The watch being read is part of it: an unread unit is no proof of a loss taken.
+inline bool UnitsOutOfReachInLiquidOnly(const Run& r, const Facts& f)
+{
+    if (!f.engagedRead || f.engagedUnits.empty())
+        return false;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (!u.maxHealth || !UnitOutOfReachInLiquid(f, u))
+            return false;
+        auto const mark = r.fightHp.find(u.guid);
+        if (mark != r.fightHp.end() && mark->second.fell && r.fightHpMs - mark->second.at <= kFightProgressWindowMs)
+            return false;
+    }
+    return true;
+}
+
+// That fight past the plain fight ceiling (kFightCapMs, FightCeilingMs): no fight of the ceiling's, let go by the grace as the
+// deep-under-water units are. Before the ceiling a unit under the surface is still that pull's fight, and a step that keeps
+// its fight (a boss step, an event) or a boss or event unit engaged (UnattackableFightLetGo's guard) keeps it too.
+inline bool FightFromBelowAtCeiling(const Run& r, const Facts& f)
+{
+    return UnattackableLetGoStep(r) && FightCeilingMs(r) > kFightCapMs && !EngagedPlanBossOrHold(r, f) &&
+        UnitsOutOfReachInLiquidOnly(r, f);
+}
+
 inline bool UnattackableFightLetGo(const Run& r, const Facts& f)
 {
-    return UnattackableLetGoStep(r) && UnattackableOnlyFightOrHeld(r, f) && !EngagedPlanBossOrHold(r, f);
+    return UnattackableLetGoStep(r) && !EngagedPlanBossOrHold(r, f) &&
+        (UnattackableOnlyFightOrHeld(r, f) || FightFromBelowAtCeiling(r, f));
 }
 
 // One snapshot proves nothing: a live mob can be unattackable for a moment (a burrow, a phase, a scripted
@@ -36029,11 +36071,14 @@ inline std::string Tick(Run& r, const Facts& raw, std::uint32_t dt = kTickMs, co
     if (firstUnattackable)
     {
         std::string const held = HeldUnitsNote(r, in);
-        if (held.empty())
-            combatNote = std::string("in combat with units the group cannot attack only (") + EngagedUnitsNote(in) +
-                "): not counted as a fight";
-        else
+        if (!held.empty())
             combatNote = std::string("in combat with units that cannot die now only (") + held +
+                "): not counted as a fight";
+        else if (FightFromBelowAtCeiling(r, in))
+            combatNote = std::string("in combat with units out of the party's reach in the water only (") +
+                EngagedUnitsNote(in) + "): not counted as a fight";
+        else
+            combatNote = std::string("in combat with units the group cannot attack only (") + EngagedUnitsNote(in) +
                 "): not counted as a fight";
     }
     r.shotGateRan = false;
@@ -38322,6 +38367,17 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const breakingCc = ccOnly && r.ccBreakGuid != 0 && r.ccBreakMs < kCcBreakWaitMs;
         if (pastCeiling && (!progressHolds || hardCapped) && !breakingCc)
         {
+            // A fight kept on only by units out of the party's reach in the water, none of them losing hp, cannot be won
+            // from where it stands: the grace above lets it go as the deep-under-water units (UnattackableFightLetGo) and
+            // the step goes on, rather than a pause the same units would hold again (Blackfathom Deeps step 333 paused
+            // three times on a 4827 at 95 % that stood 4 yd under the surface).
+            if (!hardCapped && progress == FightProgress::Stalled && FightFromBelowAtCeiling(r, f))
+            {
+                r.note = "a fight lasted more than " + std::to_string(cap / 1000) + " s and no engaged unit lost hp in " +
+                    std::to_string(kFightProgressWindowMs / 1000) + " s (kept on by " + EngagedUnitsNote(f, true) +
+                    "): out of reach in the water, letting it go";
+                return order;
+            }
             // The units that kept it going, so the pause shows at once what to look at; with their hp when the
             // watch read it (the old note when it did not, and in an event).
             bool const withHp = !event && progress != FightProgress::Unread;

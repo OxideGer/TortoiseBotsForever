@@ -3949,6 +3949,106 @@ static void TestUnitsDeepUnderTheWaterHoldNoFight()
     CHECK(FightLetGoWith(f, DeepUnit(7, 4827, -37.0f), laterBoss));
 }
 
+// Blackfathom Deeps step 333: everything died but a Deep Pool Threshfin 4827 that swam to z -36 under the party (the lead bot at
+// -29.9, 6 yd above it; surface -31.8), out of melee reach, and the fight ceiling paused the run three times ("a fight lasted more
+// than 180 s and no engaged unit lost hp in 60 s (kept on by entry 4827 ... attackable at 95 %)"). UnitDeepUnderWater asks the unit
+// kDeepUnitYd under the surface too, which this fish (4.2 yd under it) misses: past the ceiling a fight every one of whose units
+// stands out of reach in the water and lost no hp is let go as the deep ones are (UnattackableFightLetGo), not paused. UnitDeepUnderWater
+// is untouched: its M2 row (a unit at the surface under a lead bot on a ledge is still a fight to the walk's pull and the grace) holds.
+static void TestUnitsOutOfReachInLiquidHoldNoFightAtTheCeiling()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Facts f = DeepFightFacts(-29.9f);
+    UnitFact fish = DeepUnit(7, 4827, -36.0f);
+    fish.health = 95;
+    fish.maxHealth = 100;
+    f.engagedUnits = {fish};
+    Run r = Start(&plan);
+    r.fighting = true;
+    r.fightMs = kFightCapMs + 5000;
+    r.fightHpMs = kFightProgressWindowMs + 1000;
+    CHECK(UnitOutOfReachInLiquid(f, fish));
+    CHECK(UnitsOutOfReachInLiquidOnly(r, f) && FightFromBelowAtCeiling(r, f));
+    // The tick: every grace tick notes the let-go and sends no pause; the grace's last tick runs the step on the quiet view.
+    std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
+    for (std::uint32_t i = 1; i < graceTicks; ++i)
+    {
+        Tick(r, f);
+        CHECK(r.state == State::Running && r.fighting && r.step == 0);
+        CHECK(r.note.find("out of reach in the water, letting it go") != std::string::npos);
+    }
+    Tick(r, f);
+    CHECK(r.state == State::Running && !r.fighting && r.unattackableFight);
+    CHECK(r.note.find("in combat with units out of the party's reach in the water only (entry 4827") != std::string::npos);
+    CHECK(r.note.find("lasted more than") == std::string::npos);
+    // Below the ceiling the same fight is still that pull's fight.
+    Run below = Start(&plan);
+    below.fighting = true;
+    below.fightMs = kFightCapMs - 1000;
+    CHECK(!FightFromBelowAtCeiling(below, f));
+    // A unit that lost hp in the watch's window holds it; the same loss older than the window does not.
+    Run lost = Start(&plan);
+    lost.fighting = true;
+    lost.fightMs = kFightCapMs + 5000;
+    lost.fightHpMs = kFightProgressWindowMs + 1000;
+    Run::HpLow mark;
+    mark.entry = 4827;
+    mark.low = 890;
+    mark.at = lost.fightHpMs - 30000;
+    mark.fell = true;
+    mark.hittable = true;
+    lost.fightHp[fish.guid] = mark;
+    CHECK(!UnitsOutOfReachInLiquidOnly(lost, f) && !FightFromBelowAtCeiling(lost, f));
+    lost.fightHp[fish.guid].at = lost.fightHpMs - kFightProgressWindowMs - 1000;
+    CHECK(FightFromBelowAtCeiling(lost, f));
+    // A unit that hurts a party bot from the water is a fight whatever its depth (UnitFact::reachesTarget, #975).
+    UnitFact hits = fish;
+    hits.reachesTarget = true;
+    Facts hit = f;
+    hit.engagedUnits = {hits};
+    CHECK(!UnitOutOfReachInLiquid(hit, hits) && !FightFromBelowAtCeiling(r, hit));
+    // Dry ground at its spot (no surface read there), and an unread surface callback: not in liquid.
+    UnitFact dry = DeepUnit(7, 4827, -30.5f);
+    Facts df = f;
+    df.engagedUnits = {dry};
+    CHECK(!UnitOutOfReachInLiquid(df, dry) && !FightFromBelowAtCeiling(r, df));
+    Facts unread = f;
+    unread.pointLiquidSurfaceZ = nullptr;
+    CHECK(!UnitOutOfReachInLiquid(unread, fish) && !FightFromBelowAtCeiling(r, unread));
+    // Less than kDeepUnitYd under the lead bot: still within its reach.
+    Facts near = DeepFightFacts(-34.0f);
+    near.engagedUnits = {fish};
+    CHECK(!UnitOutOfReachInLiquid(near, fish));
+    // Every engaged unit counts: one that reaches holds the whole fight.
+    Facts mixed = f;
+    mixed.engagedUnits = {fish, hits};
+    CHECK(!UnitsOutOfReachInLiquidOnly(r, mixed) && !FightFromBelowAtCeiling(r, mixed));
+    // An hp the watch did not read is no proof of a loss taken: the fight stands.
+    UnitFact unreadHp = fish;
+    unreadHp.maxHealth = 0;
+    Facts uh = f;
+    uh.engagedUnits = {unreadHp};
+    CHECK(!UnitsOutOfReachInLiquidOnly(r, uh));
+    // A boss step keeps its fight, and so does a step in an event.
+    DungeonPlan bossPlan;
+    PlanStep boss = Step(PlanStepKind::Boss, 40);
+    boss.entry = 4830;
+    bossPlan.steps = {boss};
+    Run b = Start(&bossPlan);
+    b.fighting = true;
+    b.fightMs = kBossFightCapMs + 5000;
+    CHECK(!FightFromBelowAtCeiling(b, f));
+    DungeonPlan holdPlan;
+    PlanStep hold = Step(PlanStepKind::Hold);
+    hold.radius = 30;
+    holdPlan.steps = {hold};
+    Run ev = Start(&holdPlan);
+    ev.fighting = true;
+    ev.fightMs = kFightCapMs + 5000;
+    CHECK(InEvent(ev) && !FightFromBelowAtCeiling(ev, f));
+}
+
 static void TestHopPullLeavesTheDeepUnitsAlone()
 {
     DungeonPlan plan;
@@ -66810,6 +66910,7 @@ int main()
     TestSwumRowLegsCountAgainstThePlanLegCap();
     TestSwimWalkRepeatedPathLegGoesOnToTheDryRows();
     TestUnitsDeepUnderTheWaterHoldNoFight();
+    TestUnitsOutOfReachInLiquidHoldNoFightAtTheCeiling();
     TestHopPullLeavesTheDeepUnitsAlone();
     TestDeepUnitsDropTheMembersCombat();
     TestDeepRangedMobHurtingTheMembersHoldsTheFight();
