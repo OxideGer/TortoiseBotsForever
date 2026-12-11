@@ -44522,7 +44522,11 @@ static void TestAwayPauseResumeKeepsTheOwnFormationHold()
         CHECK(r.state != State::Paused);
         CHECK(!Has(r.note, "pack cleared"));
     }
-    CHECK(r.state == State::Running && r.step == 2); // the bound spent: the clear rules decide, as before
+    // The tick that reaches the bound is the hold's (its own clock is read before the tick is added); the next one is the
+    // clear rules' (no second pause): the row moves on rather than pull a formation the read does not list.
+    CHECK(r.state == State::Running && r.step == 1);
+    Tick(r, f);
+    CHECK(r.state == State::Running && r.step == 2);
 }
 
 // #1028 (review): the same ceiling tick in the gate, where a blocker's own hold is the wait: the row's clock was already
@@ -45513,6 +45517,9 @@ static void TestStandPullAwayWaitPausesOnce()
     CHECK(stillAway.note.find("(no unit of it in the read): waiting at the stand for it to come round") != std::string::npos);
     for (std::uint32_t i = 1; i < 2 * kPatrolPullCycleMs / kTickMs && stillAway.step == 1 && stillAway.state == State::Running; ++i)
         Tick(stillAway, away);
+    // The tick that reaches the bound is the hold's; the next one is the clear rules' (no second pause).
+    CHECK(stillAway.state == State::Running && stillAway.step == 1);
+    Tick(stillAway, away);
     CHECK(stillAway.state == State::Running && stillAway.step == 2);
     Run inSight = paused();
     Facts came = PatrolPullFacts(22.0f);
