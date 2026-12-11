@@ -354,7 +354,19 @@ def check_boundaries():
                # #1119: the reflect guard's enemy test and the mage wand row's immune probe (the pure
                # WandForUnusableNuke rule and its tools test) hold no run path.
                "ai/playerbot/PlayerbotAISpells.cpp", "ai/playerbot/WandPolicy.h",
-               "ai/playerbot/strategy/mage/MageTriggers.cpp"}
+               "ai/playerbot/strategy/mage/MageTriggers.cpp",
+               # #210: the warlock kit's own rows, its curse-order helper, the shared class choice
+               # policy that names the curses, and the curse slot rule: a class port changes these
+               # with its rows, and no run path reads them.
+               "ai/playerbot/strategy/generic/ClassChoicePolicy.h",
+               "ai/playerbot/strategy/warlock/DestructionWarlockStrategy.cpp",
+               "ai/playerbot/strategy/warlock/WarlockActions.h",
+               "ai/playerbot/strategy/warlock/WarlockAiObjectContext.cpp",
+               "ai/playerbot/strategy/warlock/WarlockCurseOrder.h",
+               "ai/playerbot/strategy/warlock/WarlockStrategy.cpp",
+               "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
+               "ai/playerbot/strategy/warlock/WarlockTriggers.h",
+               "runtime/policy/class/WarlockCurseSlotPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
