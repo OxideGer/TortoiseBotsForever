@@ -45449,6 +45449,14 @@ static void TestStandPullSupportWalkStaysClearOfIdlePacks()
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(insideAway, 2, &below, 1));
     ai::StandPullWalkPoint const insideCloser[2] = {{0.0f, 0.0f, 8.0f}, {0.0f, 0.0f, 4.0f}};
     CHECK(ai::StandPullSupportWalkEntersIdlePack(insideCloser, 2, &below, 1));
+    // Codex r7: the guard must read the heights the launch sends. The core's UpdateAllowedPositionZ can lower a waypoint onto
+    // an idle unit's floor; the same waypoint at its unclamped height clears the reach, so a guard asked before the clamp
+    // approves the spline that walks down into the pack. Read the lowered points and the descent is refused.
+    ai::StandPullIdlePack const floorPack{8.0f, 0.0f, 6.0f, 0.0f};
+    ai::StandPullWalkPoint const unclamped[2] = {{0.0f, 0.0f, 12.0f}, {8.0f, 0.0f, 8.0f}};  // 8 yd up at the waypoint
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(unclamped, 2, &floorPack, 1));
+    ai::StandPullWalkPoint const clamped[2] = {{0.0f, 0.0f, 12.0f}, {8.0f, 0.0f, 0.0f}};    // the clamp put it on the floor
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(clamped, 2, &floorPack, 1));
     // A route with no leg (the member alone), and no pack read, veto nothing.
     ai::StandPullWalkPoint const alone[1] = {{0.0f, 0.0f}};
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(alone, 1, &pack, 1));

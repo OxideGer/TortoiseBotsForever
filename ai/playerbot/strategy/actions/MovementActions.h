@@ -126,9 +126,10 @@ namespace ai
             bool isWalking);
 
         // False when the path leads nowhere (fewer than two points): nothing was launched. `supportWalkRouteGuard` asks
-        // StandPullSupportWalkRouteVetoed on the finished route (resolved, hazard-rewritten, air-trimmed) before the launch: a
-        // support walk that would cross an idle pack is no walk at all. `exactRoute`: the caller's points are the checked
-        // route, so the hazard rewrite and the stored-leg replay (which both re-path it) are skipped.
+        // StandPullSupportWalkRouteVetoed on the points the launch gets (resolved, hazard-rewritten, air-trimmed,
+        // height-clamped), behind the bot's own start, before the launch: a support walk that would cross an idle pack is no
+        // walk at all. `exactRoute`: the caller's points are the checked route, so the hazard rewrite and the stored-leg
+        // replay (which both re-path it) are skipped.
         bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool supportWalkRouteGuard = false, bool exactRoute = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the

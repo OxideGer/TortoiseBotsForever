@@ -390,21 +390,31 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertLess(chase.index("StandPullSupportWalkUnrouted(ai, bot)"), chase.index("return ChaseTo(target, distance,"))
 
     def test_support_walk_is_checked_on_the_route_it_walks(self):
-        # The walk the exemption lets through is checked on the route its dispatch finishes with - resolved, hazard-rewritten
-        # and trimmed - not on a prefix of the path the reach looked at: on a switchback an earlier waypoint is as close to the
-        # patient as the chosen casting segment, so a prefix can skip the bends the walk really takes.
+        # The walk the exemption lets through is checked on the points its dispatch launches - resolved, hazard-rewritten,
+        # trimmed and height-clamped - not on a prefix of the path the reach looked at: on a switchback an earlier waypoint is
+        # as close to the patient as the chosen casting segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
         self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath)", move)
         guard = dispatch.rindex("if (supportWalkRouteGuard)")
         self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
-        block = dispatch[guard:dispatch.index("std::vector<G3D::Vector3> pointPath =")]
+        # Codex r7: the same points and heights the launch sends. The per-waypoint clamp can lower a waypoint into an idle
+        # unit's reach its unclamped height cleared, so the guard is asked after the clamp, on pointPath itself.
+        point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
+        self.assertGreater(guard, point_path)
+        self.assertGreater(guard, dispatch.index("bot->UpdateAllowedPositionZ(p.x, p.y, p.z);"))
+        launch = dispatch.index("mm.MovePoint(path.back().GetMapId(), pointPath.back().x")
+        self.assertLess(guard, launch)
+        self.assertLess(guard, dispatch.index("init.MovebyPath(pointPath);"))
+        block = dispatch[guard:launch]
         self.assertIn("StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute)", block)
         self.assertIn("MOVE_FAIL_SUPPORT_WALK_PACK", block)
-        self.assertIn("if (path.empty() || path.front().sqDistance2d(botPos) > 1.0f)", block)
-        self.assertIn("walkedRoute.push_back(botPos);", block)                       # the member first: the step-away rule
-        self.assertIn("walkedRoute.insert(walkedRoute.end(), path.begin(), path.end());", block)
+        self.assertIn("walkedRoute.push_back(botPos);", block)                       # the member's own start first: the step-away rule
+        self.assertIn("for (G3D::Vector3 const& p : pointPath)", block)              # the launched points ...
+        self.assertIn("WorldPosition(bot->GetMapId(), p.x, p.y, p.z)", block)        # ... at their launched heights
         self.assertIn("walkedRoute.size() < 2 ||", block)                            # no route, no walk
+        # The pre-clamp route is never the checked one: that ordering was the defect.
+        self.assertNotIn("walkedRoute.insert(walkedRoute.end(), path.begin(), path.end());", dispatch)
         single = dispatch[dispatch.index("if (singlePointMove)"):guard]
         self.assertIn("MOVE_FAIL_SUPPORT_WALK_PACK", single)                         # a lone point states no route
         self.assertIn("!detailedMove && !supportWalkRouteGuard", move)               # no hop around the checked route

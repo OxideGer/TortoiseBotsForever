@@ -1473,26 +1473,6 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         }
     }
 
-    // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
-    // earlier waypoint is as close to the patient as the chosen casting point, so a route checked up to that waypoint and then
-    // dispatched as a fresh path to the point can still bend through an idle pack. Resolved, hazard-rewritten and air-trimmed
-    // here, the route is the one the launch takes. A route too short to read is no walk either (the start alone states where the
-    // member stands, nothing about where it goes).
-    if (supportWalkRouteGuard)
-    {
-        std::vector<WorldPosition> walkedRoute;
-        walkedRoute.reserve(path.size() + 1);
-        if (path.empty() || path.front().sqDistance2d(botPos) > 1.0f)
-            walkedRoute.push_back(botPos);
-        walkedRoute.insert(walkedRoute.end(), path.begin(), path.end());
-        if (walkedRoute.size() < 2 || StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute))
-        {
-            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
-            dispatchMove.setPath(TravelPath());
-            return false;
-        }
-    }
-
     std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
     float size = WorldPosition().GetPathLength(path);
 
@@ -1660,6 +1640,28 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                     return false;
                 }
             }
+        }
+    }
+
+    // dmn-r9c: a support walk's guard reads the route this spline walks, not the point the reach aimed at: on a switchback an
+    // earlier waypoint is as close to the patient as the chosen casting point, so a route checked up to that waypoint and then
+    // dispatched as a fresh path to the point can still bend through an idle pack. It reads the points the launch gets, after
+    // every rewrite (resolved, hazard-rewritten, air-trimmed and height-clamped: a clamp that lowers a waypoint can bring it
+    // into an idle unit's reach its unclamped height cleared), behind the bot's own 3D start, whose floor can differ from the
+    // first waypoint's. A route too short to read is no walk either (the start alone states where the member stands, nothing
+    // about where it goes).
+    if (supportWalkRouteGuard)
+    {
+        std::vector<WorldPosition> walkedRoute;
+        walkedRoute.reserve(pointPath.size() + 1);
+        walkedRoute.push_back(botPos);
+        for (G3D::Vector3 const& p : pointPath)
+            walkedRoute.push_back(WorldPosition(bot->GetMapId(), p.x, p.y, p.z));
+        if (walkedRoute.size() < 2 || StandPullSupportWalkRouteVetoed(ai, bot, walkedRoute))
+        {
+            dispatchMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+            dispatchMove.setPath(TravelPath());
+            return false;
         }
     }
 
