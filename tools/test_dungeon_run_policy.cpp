@@ -45592,6 +45592,17 @@ static void TestStandLeashPhasesOfTheWindow()
     CHECK(!ai::StandLeashKeepsJoinDelay(ai::StandPullLeash(), true, false));
 }
 
+// Codex r9 high: the window holds the join delay (the timer, the cap, "tank-first"), never the party's defence: an add on a party member, a
+// held member hit, the tank dead or low release at once, window or not.
+static void TestStandLeashWindowNeverHoldsEmergencyRelease()
+{
+    for (char const* emergency : { "party-add", "tank-dead", "hit", "tank-low" })
+        CHECK(ai::StandLeashReleaseIsEmergency(emergency));
+    for (char const* normal : { "cap", "tank-first", "expired", "melee", "delay", "timeout", "requester-gone", "hits", "part", "" })
+        CHECK(!ai::StandLeashReleaseIsEmergency(normal));
+    CHECK(!ai::StandLeashReleaseIsEmergency(nullptr));
+}
+
 static void TestStandLeashEveryMovementSourceEveryPhase()
 {
     using ai::StandLeashMove;
@@ -45751,6 +45762,18 @@ static void TestStandLeashGuardedRouteObject()
         CHECK(ai::StandLeashRouteRecheck(phase, false, false) == StandLeashRouteCheck::Judge);
         CHECK(ai::StandLeashRouteRecheck(phase, true, true) == StandLeashRouteCheck::Forget);
         CHECK(ai::StandLeashRouteRecheck(phase, true, false) == StandLeashRouteCheck::Forget);
+    }
+    // Codex r9 high: the record of a hazard step-out ends at once (it replaced the guarded walk; the escape is never judged by the guard it
+    // is exempt from); every other source's record is kept or judged as above.
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        CHECK(ai::StandLeashRouteRecheck(phase, false, true, ai::StandLeashSource::Hazard) == StandLeashRouteCheck::Forget);
+        CHECK(ai::StandLeashRouteRecheck(phase, false, false, ai::StandLeashSource::Hazard) == StandLeashRouteCheck::Forget);
+        for (ai::StandLeashSource source : { ai::StandLeashSource::SupportWalk, ai::StandLeashSource::Follow, ai::StandLeashSource::HostileReach })
+        {
+            CHECK(ai::StandLeashRouteRecheck(phase, false, true, source) == StandLeashRouteCheck::Keep);
+            CHECK(ai::StandLeashRouteRecheck(phase, false, false, source) == StandLeashRouteCheck::Judge);
+        }
     }
     CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, true) == StandLeashRouteCheck::Forget);
     CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, false) == StandLeashRouteCheck::Forget);
@@ -68090,6 +68113,7 @@ int main()
     TestStandPullLeashHoldsThePullWindow();
     TestStandPullSupportWalkStaysClearOfIdlePacks();
     TestStandLeashPhasesOfTheWindow();
+    TestStandLeashWindowNeverHoldsEmergencyRelease();
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
     TestStandLeashDestinationDetails();

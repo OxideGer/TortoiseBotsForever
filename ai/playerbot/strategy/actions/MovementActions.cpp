@@ -1682,8 +1682,11 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // dmn-r10: the guarded route is the spline just launched, dispatched unchanged. The point generator left under it re-paths in the core
     // after a speed change or a root; the supervision (StandLeashRouteSupervise, every engine tick) judges any other spline that takes its
     // place with the same guard and stops one that fails it.
-    if (supportWalkRouteGuard)
-        ai::StandLeashRouteRemember(bot);
+    // A hazard step-out is recorded too, with its source: it replaces the guarded walk it interrupts, and the supervision must end the
+    // record at once, not judge the escape (Codex r9).
+    if (supportWalkRouteGuard ||
+        ((exactRoute ? ai::StandLeashSource::Hazard : leashSource) == ai::StandLeashSource::Hazard && ai::StandLeashHoldsMember(ai, bot)))
+        ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.
@@ -2109,7 +2112,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                         init.SetWalk(false);
                         init.Launch();
                         if (supportWalkRouteGuard)
-                            ai::StandLeashRouteRemember(bot);
+                            ai::StandLeashRouteRemember(bot, leashSource);
                         lastMove.setPath(TravelPath());
                         lastMove.movePathType = f.coreType;
                         lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -2269,7 +2272,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         init.Launch();
     }
     if (supportWalkRouteGuard)
-        ai::StandLeashRouteRemember(bot); // the guarded hand-off's spline is its checked route (a core re-path was refused above)
+        ai::StandLeashRouteRemember(bot, leashSource); // the guarded hand-off's spline is its checked route (a core re-path was refused above)
     lastMove.setPath(TravelPath()); // not reused: the next try asks again
     lastMove.movePathType = f.coreType;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -4171,11 +4174,31 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
 
     MotionMaster& mm = *bot->GetMotionMaster();
 
+    // dmn-r10 (Codex r9): the chase is a walk of the member's like any other: under a stand pull's leash its route (the navmesh path to its
+    // goal; none stated, the core's own: no walk with an idle unit in the read) goes through the same idle-pack judge as the hostile reach's
+    // point moves. Hazard sources and members the leash does not hold are never asked. Refused: no chase starts, a chase under way ends.
+    std::vector<WorldPosition> leashChaseRoute;
+    auto const leashChaseVetoed = [&]() -> bool
+    {
+        if (!ai::StandLeashHoldsMember(ai, bot))
+            return false;
+        std::vector<WorldPosition> walked;
+        walked.reserve(leashChaseRoute.size() + 1);
+        walked.push_back(botPosition);
+        walked.insert(walked.end(), leashChaseRoute.begin(), leashChaseRoute.end());
+        if (!(walked.size() >= 2 ? ai::StandLeashRouteVetoed(ai, bot, leashSource, walked)
+                                 : ai::StandLeashRouteUnstated(ai, bot, leashSource)))
+            return false;
+        AI_VALUE(LastMovement&, "last movement").moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
+        return true;
+    };
+
     // Prevent moving if requested to move into a hazard
     if (IsValidPosition(endPosition, botPosition))
     {
         std::vector<WorldPosition> path = botPosition.GetPathTo(endPosition,bot);
         bool const hazardPath = GeneratePathAvoidingHazards(path);
+        leashChaseRoute = path;
         // The hazard-avoiding path inserts sideways points; under a live boss anchor every one must stay inside, or
         // the chase is held this tick.
         std::vector<std::pair<float, float>> pathXY;
@@ -4190,6 +4213,8 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
         }
         if (hazardPath)
         {
+            if (leashChaseVetoed())
+                return false;
             float distance = botPosition.GetPathLength(path);
             mm.Clear();
             mm.Clear(MOTION_SLOT_DEFAULT);
@@ -4209,6 +4234,17 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     else
     {
         sLog.outDetail("[BOT CHASE] %s -> %s: dist=%.1f endPos invalid, falling back", (bot->GetName().c_str()), (obj->GetName().c_str()), distanceToTarget);
+    }
+
+    if (leashChaseVetoed())
+    {
+        if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && sServerFacade.GetChaseTarget(bot) == obj)
+        {
+            mm.Clear();
+            mm.Clear(MOTION_SLOT_DEFAULT);
+            mm.MoveIdle(); // only this chase ends; other movement goes on
+        }
+        return false;
     }
 
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)

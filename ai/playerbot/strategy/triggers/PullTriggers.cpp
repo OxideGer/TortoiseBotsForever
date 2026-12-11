@@ -249,9 +249,10 @@ bool PullHoldExpiredTrigger::IsActive()
     if (!ai->HasPullWindow())
         return false;
     // dmn-r10: under a stand pull's leash the party's join delay lasts until the pulled pack is in melee at the stand (or the pull is
-    // abandoned), not the pull window's own 7 s (Maraudon orange step 286: the casters opened on a pack still walking in).
-    if (ai::StandLeashKeepsJoinDelayFor(ai, bot))
-        return false;
+    // abandoned), not the pull window's own 7 s (Maraudon orange step 286: the casters opened on a pack still walking in). Only the
+    // timer and the "pack is on the tank" release wait: the emergency reasons (an add on a party member, a held member hit, the tank
+    // dead or low) release as before (StandLeashReleaseIsEmergency), so the join delay is kept, never the party's defence.
+    bool const standKeeps = ai::StandLeashKeepsJoinDelayFor(ai, bot);
     AiObjectContext* context = ai->GetAiObjectContext();
     if (!context)
         return false;
@@ -348,7 +349,7 @@ bool PullHoldExpiredTrigger::IsActive()
         ai->SetPullReleaseReason("party-add");
         return true;
     }
-    if (ai->PullWindowExpired(AI_VALUE(uint8, "wait for attack time")))
+    if (!standKeeps && ai->PullWindowExpired(AI_VALUE(uint8, "wait for attack time")))
     {
         ai->SetPullReleaseReason("expired");
         return true;
@@ -384,6 +385,8 @@ bool PullHoldExpiredTrigger::IsActive()
             ++facts.packOnTank;
     }
     const char* reason = ai::PullLeadReleaseReason(facts);
+    if (reason != nullptr && standKeeps && !ai::StandLeashReleaseIsEmergency(reason))
+        return false; // the cap and "tank-first" wait for the pack to arrive at the stand
     if (reason != nullptr)
         ai->SetPullReleaseReason(reason);
     return reason != nullptr;

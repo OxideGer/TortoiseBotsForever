@@ -461,9 +461,15 @@ void StandLeashScanIdlePacks(PlayerbotAI* ai, Player* bot, std::vector<WorldPosi
 }
 
 // The guarded route object: the id of the spline a guarded move launched (one per member, the map's own thread owns its bots).
-std::unordered_map<uint64, uint32>& StandLeashRoutes()
+struct StandLeashRouteRecord
 {
-    static thread_local std::unordered_map<uint64, uint32> routes;
+    uint32 splineId = 0;
+    ai::StandLeashSource source = ai::StandLeashSource::PointMove;
+};
+
+std::unordered_map<uint64, StandLeashRouteRecord>& StandLeashRoutes()
+{
+    static thread_local std::unordered_map<uint64, StandLeashRouteRecord> routes;
     return routes;
 }
 }
@@ -582,14 +588,16 @@ bool ai::StandLeashBlinkHeld(PlayerbotAI* ai, Player* bot, float heading, float 
 
 // The guarded route object: the spline a guarded move launched is the route that was checked, and it is dispatched unchanged. Its id is
 // remembered here (MovementAction's dispatch and the swim hand-off, after their launch).
-void ai::StandLeashRouteRemember(Player* bot)
+void ai::StandLeashRouteRemember(Player* bot, StandLeashSource source)
 {
     if (!bot)
         return;
     auto& routes = StandLeashRoutes();
     if (routes.size() > 4096)
         routes.clear(); // the leash tables' own rule: a table grown by bots that left is dropped whole
-    routes[TortoiseBots::guid::Key(bot->GetGUID())] = bot->movespline->GetId();
+    StandLeashRouteRecord& record = routes[TortoiseBots::guid::Key(bot->GetGUID())];
+    record.splineId = bot->movespline->GetId();
+    record.source = source;
 }
 
 // Called every engine tick for every member (TbOrders.cpp). A different spline under a guarded one (the point generator's re-path after a
@@ -610,7 +618,7 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
     if (StandLeashRead(ai, bot, leash, tankFighting, isLead) && !isLead)
         phase = StandLeashPhaseOf(leash, tankFighting);
     uint32 const current = bot->movespline->GetId();
-    switch (StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second))
+    switch (StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source))
     {
         case StandLeashRouteCheck::Forget:
             routes.erase(it);
@@ -631,7 +639,7 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
     }
     if (route.size() < 2 || !StandLeashRouteVetoed(ai, bot, StandLeashSource::PointMove, route))
     {
-        it->second = current; // it passes the same guard: it is the guarded route now
+        it->second.splineId = current; // it passes the same guard: it is the guarded route now
         return;
     }
     MotionMaster& mm = *bot->GetMotionMaster();

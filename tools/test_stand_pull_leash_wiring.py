@@ -462,7 +462,7 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertIn('"support walk route not checked"', swim)
         self.assertEqual(swim.count("lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;"), 3)
         # Both launches record the spline they launched as the guarded route object.
-        self.assertEqual(swim.count("ai::StandLeashRouteRemember(bot);"), 2)
+        self.assertEqual(swim.count("ai::StandLeashRouteRemember(bot, leashSource);"), 2)
 
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")
@@ -583,11 +583,12 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_guarded_route_is_one_object_dispatched_unchanged(self):
         dispatch = body(self.MOVE, "bool MovementAction::DispatchMovement(", "\n}\n")
         launch = dispatch.index("init.Launch();\n    // dmn-r10")
-        self.assertIn("if (supportWalkRouteGuard)\n        ai::StandLeashRouteRemember(bot);", dispatch[launch:launch + 700])
-        remember = body(REACH, "void ai::StandLeashRouteRemember(Player* bot)")
+        self.assertIn("ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);", dispatch[launch:launch + 900])
+        remember = body(REACH, "void ai::StandLeashRouteRemember(Player* bot, StandLeashSource source)")
+        self.assertIn("record.source = source;", remember)
         self.assertIn("bot->movespline->GetId()", remember)
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
-        self.assertIn("StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second)", sup)
+        self.assertIn("StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source)", sup)
         self.assertIn("case StandLeashRouteCheck::Judge:", sup)
         self.assertIn("StandLeashRouteVetoed(ai, bot, StandLeashSource::PointMove, route)", sup)   # the same guard
         self.assertIn("route.emplace_back(bot);", sup)                       # the member's own start first
@@ -598,6 +599,37 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         tick = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "\n}\n")
         self.assertLess(tick.index("ai::StandLeashRouteSupervise(ai, bot);"), tick.index("SuperviseStandLeash(bot, ai);"))
         self.assertGreater(tick.index("ai::StandLeashRouteSupervise(ai, bot);"), tick.index("RecheckGuardedPartyWalk(bot, ai);"))
+
+
+    def test_emergency_release_is_never_held_by_the_window(self):
+        # Codex r9 high: the window keeps the join delay (the timer, the cap, "tank-first"), never the party's defence.
+        fn = body(self.PULL, "bool PullHoldExpiredTrigger::IsActive()", "\n}\n")
+        self.assertNotIn("if (ai::StandLeashKeepsJoinDelayFor(ai, bot))\n        return false;", fn)
+        self.assertIn("bool const standKeeps = ai::StandLeashKeepsJoinDelayFor(ai, bot);", fn)
+        add = fn.index('ai->SetPullReleaseReason("party-add");')
+        self.assertLess(add, fn.index("standKeeps &&"))                 # an add on a party member releases before anything the window holds
+        self.assertIn("!standKeeps && ai->PullWindowExpired(", fn)       # only the timer waits
+        self.assertIn("reason != nullptr && standKeeps && !ai::StandLeashReleaseIsEmergency(reason)", fn)
+        self.assertLess(fn.index("ai::PullLeadReleaseReason(facts)"), fn.index("StandLeashReleaseIsEmergency(reason)"))
+
+    def test_hazard_step_out_ends_the_guarded_route_record(self):
+        # Codex r9 high: a hazard escape replaces the guarded walk; the record holds its source and the supervision forgets it.
+        dispatch = body(self.MOVE, "bool MovementAction::DispatchMovement(", "\n}\n")
+        self.assertIn("== ai::StandLeashSource::Hazard && ai::StandLeashHoldsMember(ai, bot)", dispatch)
+        self.assertIn("recordedSource == StandLeashSource::Hazard", POLICY)
+        self.assertIn("it->second.source", body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)"))
+
+    def test_hostile_core_chase_is_judged_like_every_other_walk(self):
+        # Codex r9 medium: ChaseTo's hazard spline and its MoveChase ask the same judge; a chase under way ends when it is refused.
+        chase = body(self.MOVE, "bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)", "\n}\n")
+        self.assertIn("auto const leashChaseVetoed = [&]() -> bool", chase)
+        self.assertIn("ai::StandLeashRouteVetoed(ai, bot, leashSource, walked)", chase)
+        self.assertIn("ai::StandLeashRouteUnstated(ai, bot, leashSource)", chase)
+        vetoed = [i for i in range(len(chase)) if chase.startswith("leashChaseVetoed()", i)]
+        self.assertEqual(len(vetoed), 2)
+        self.assertLess(vetoed[0], chase.index("init.MovebyPath(pointsArray);"))     # the hazard-avoiding spline
+        self.assertLess(vetoed[1], chase.index("mm.MoveChase((Unit*)obj);"))         # the core chase
+        self.assertLess(vetoed[1], chase.index("if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)\n    {\n        if (!bot->IsStopped()"))  # a running chase too
 
 
 if __name__ == "__main__":

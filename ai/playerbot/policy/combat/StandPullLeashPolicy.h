@@ -250,6 +250,29 @@ namespace ai
         return !isLead && StandLeashPhaseOf(l, tankFighting) == StandLeashPhase::Window;
     }
 
+    // Codex r9: the join delay is kept, the party's defence is not. The reasons a pull's join delay ends because the party is under attack or
+    // the tank is failing (an add on a party member, a held member hit, the tank dead or low) are never held back by the window; the pull
+    // window's own timer, its cap and "the pack is on the tank" are (the pack's arrival at the stand ends the window itself).
+    inline bool StandLeashReleaseIsEmergency(char const* reason)
+    {
+        if (!reason)
+            return false;
+        char const* const emergency[] = { "party-add", "tank-dead", "hit", "tank-low" };
+        for (char const* e : emergency)
+        {
+            char const* a = reason;
+            char const* b = e;
+            while (*a && *a == *b)
+            {
+                ++a;
+                ++b;
+            }
+            if (*a == *b)
+                return true;
+        }
+        return false;
+    }
+
     // Every movement source of a member. The glue names the source of the walk it is about to make; there is no unnamed one.
     enum class StandLeashSource : std::uint8_t
     {
@@ -366,9 +389,12 @@ namespace ai
     // re-path after a speed change or a root, a later move): Judge, and the new route walks on only if it passes the same guard.
     enum class StandLeashRouteCheck : std::uint8_t { Forget, Keep, Judge };
 
-    inline StandLeashRouteCheck StandLeashRouteRecheck(StandLeashPhase phase, bool splineFinalized, bool sameSpline)
+    // `recordedSource` is the source of the move whose spline the record holds (Codex r9): a hazard step-out is no guarded walk, and it
+    // replaces the walk it interrupts: the record ends with it, the hazard is never stopped by the guard it is exempt from.
+    inline StandLeashRouteCheck StandLeashRouteRecheck(StandLeashPhase phase, bool splineFinalized, bool sameSpline,
+        StandLeashSource recordedSource = StandLeashSource::PointMove)
     {
-        if (phase == StandLeashPhase::Off || splineFinalized)
+        if (phase == StandLeashPhase::Off || splineFinalized || recordedSource == StandLeashSource::Hazard)
             return StandLeashRouteCheck::Forget;
         return sameSpline ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Judge;
     }

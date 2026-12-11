@@ -81,7 +81,7 @@ namespace ai
     bool StandLeashBlinkHeld(PlayerbotAI* ai, Player* bot, float heading, float jumpYd);
     // The one guarded route object: a guarded launch's spline id is recorded; the per-tick supervision (the host's engine tick) judges
     // any other spline that replaces it with the same guard and stops one that fails it.
-    void StandLeashRouteRemember(Player* bot);
+    void StandLeashRouteRemember(Player* bot, StandLeashSource source);
     void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot);
     // A pet already on a unit the leash holds it from is recalled (GenericActions.cpp; the host's engine tick).
     void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
