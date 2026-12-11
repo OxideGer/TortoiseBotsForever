@@ -23,7 +23,7 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
 probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestFellThroughTruncatedWayBackIsNoFall`,
+(every kind through the real handoff and dispatch), `TestCombineNavPairsTable` (every pair result x dropped endpoint polygon x pair count), `TestFellThroughTruncatedWayBackIsNoFall`,
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
 walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
@@ -102,14 +102,19 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("filter.setIncludeFlags(kAllFlags);", probe)
         self.assertIn("DT_OUT_OF_NODES | DT_BUFFER_TOO_SMALL", probe)
         self.assertIn("DT_PARTIAL_RESULT", probe)
-        # Exhausted is the last line: reached only when no pair failed, hit a limit or found a route.
-        tail = probe[probe.index("    if (failed)\n"):]
-        self.assertIn("return facts::NavProbe::Failed;", tail)
-        self.assertIn("return facts::NavProbe::Limit;", tail)
-        self.assertIn("return facts::NavProbe::Exhausted;", tail)
-        self.assertLess(tail.index("NavProbe::Failed"), tail.index("NavProbe::Limit"))
-        self.assertLess(tail.index("NavProbe::Limit"), tail.index("NavProbe::Exhausted"))
-        self.assertEqual(probe.count("NavProbe::Exhausted"), 1)
+        # The probe never decides "no route" itself: the pure combiner does, and it refuses it whenever an endpoint polygon
+        # was dropped (buffer overflow, the candidate cap, an unreadable polygon) or a pair never ran.
+        self.assertNotIn("NavProbe::Exhausted", probe)
+        self.assertIn("return facts::CombineNavPairs(memberPolys.complete, leadPolys.complete,", probe)
+        self.assertIn("out.complete = false;", probe)
+        self.assertIn("DT_BUFFER_TOO_SMALL) || polyCount >= kProbeQueryPolys", probe)
+        self.assertIn("polygons past the cap are never searched from", probe)
+        self.assertIn("memberPolys.complete ? facts::NavProbe::MemberOffMesh : facts::NavProbe::Failed", probe)
+        pure = text("forever/src/host/run/TbRunFactsPure.h")
+        combine = block(pure, "inline NavProbe CombineNavPairs(", "// A member's own way back from one query")
+        self.assertEqual(combine.count("return NavProbe::Exhausted;"), 1)
+        self.assertIn("!memberComplete || !leadComplete", combine)
+        self.assertIn("pairs.size() != memberCandidates * leadCandidates", combine)
 
     def test_the_fall_needs_height_and_a_fresh_proven_read(self):
         policy = text("runtime/DungeonRunPolicy.h")

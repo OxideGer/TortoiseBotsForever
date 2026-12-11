@@ -15706,6 +15706,89 @@ static void TestMemberWayReadProofTable()
     }
 }
 
+// Issue #1248 r9: what a set of pair searches proves. A route found by any pair is a route; "no route" is a proof only when
+// the searches ran from EVERY member candidate to EVERY lead candidate, every one ran dry without a limit, and both endpoint
+// sets hold every polygon of their box. A polygon dropped from either set (the query's buffer overflowed, the candidate cap
+// cut it, a closest-point read failed) may be the only connected one, so the answer is then a limit, never Exhausted.
+static void TestCombineNavPairsTable()
+{
+    namespace facts = TortoiseBots::run::facts;
+    using facts::NavPair;
+    using facts::NavProbe;
+    NavPair const all[] = {NavPair::Reached, NavPair::Exhausted, NavPair::Limit, NavPair::Failed};
+    int cases = 0;
+    for (bool memberComplete : {true, false})
+    {
+        for (bool leadComplete : {true, false})
+        {
+            for (std::size_t members : {0, 1, 2, 4})
+            {
+                for (std::size_t leads : {0, 1, 2, 4})
+                {
+                    // Every result vector of every length around the expected pair count: too few (a pair never ran),
+                    // exact, and one too many.
+                    std::size_t const expected = members * leads;
+                    for (std::size_t n : {expected == 0 ? std::size_t(0) : expected - 1, expected, expected + 1})
+                    {
+                        if (n > 4)
+                            continue;
+                        std::size_t combos = 1;
+                        for (std::size_t i = 0; i < n; ++i)
+                            combos *= 4;
+                        for (std::size_t c = 0; c < combos; ++c)
+                        {
+                            std::vector<NavPair> pairs;
+                            std::size_t code = c;
+                            for (std::size_t i = 0; i < n; ++i, code /= 4)
+                                pairs.push_back(all[code % 4]);
+                            bool anyReached = false, anyFailed = false, anyLimit = false;
+                            for (NavPair pair : pairs)
+                            {
+                                anyReached = anyReached || pair == NavPair::Reached;
+                                anyFailed = anyFailed || pair == NavPair::Failed;
+                                anyLimit = anyLimit || pair == NavPair::Limit;
+                            }
+                            // The independent statement of the rule.
+                            NavProbe want = NavProbe::Exhausted;
+                            if (anyReached)
+                                want = NavProbe::RouteExists;
+                            else if (anyFailed)
+                                want = NavProbe::Failed;
+                            else if (anyLimit || !memberComplete || !leadComplete || members == 0 || leads == 0 ||
+                                     pairs.size() != members * leads)
+                                want = NavProbe::Limit;
+                            NavProbe const got = facts::CombineNavPairs(memberComplete, leadComplete, members, leads, pairs);
+                            if (got != want)
+                            {
+                                std::cerr << "CombineNavPairs case failed: member complete " << memberComplete << " lead complete "
+                                    << leadComplete << " members " << members << " leads " << leads << " pairs " << pairs.size()
+                                    << " code " << c << " (got " << int(got) << ", want " << int(want) << ")\n";
+                                std::exit(1);
+                            }
+                            // The only way to Exhausted: nothing dropped, every pair ran and ran dry.
+                            if (got == NavProbe::Exhausted)
+                                CHECK(memberComplete && leadComplete && members * leads == pairs.size() && !pairs.empty() &&
+                                      !anyReached && !anyFailed && !anyLimit);
+                            ++cases;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CHECK(cases > 1000);
+    // The named regressions: the only connected polygon was dropped, so every retained pair exhausts.
+    std::vector<NavPair> const ran = {NavPair::Exhausted, NavPair::Exhausted, NavPair::Exhausted, NavPair::Exhausted};
+    CHECK(facts::CombineNavPairs(true, true, 2, 2, ran) == NavProbe::Exhausted);
+    CHECK(facts::CombineNavPairs(true, false, 2, 2, ran) == NavProbe::Limit);  // a lead polygon dropped (cap or overflow)
+    CHECK(facts::CombineNavPairs(false, true, 2, 2, ran) == NavProbe::Limit);  // a member polygon dropped
+    CHECK(facts::CombineNavPairs(false, false, 2, 2, ran) == NavProbe::Limit);
+    CHECK(facts::CombineNavPairs(true, true, 2, 3, ran) == NavProbe::Limit);   // a pair never searched
+    // A retained pair that does reach still proves a route, whatever was dropped.
+    std::vector<NavPair> const found = {NavPair::Exhausted, NavPair::Reached};
+    CHECK(facts::CombineNavPairs(false, false, 1, 2, found) == NavProbe::RouteExists);
+}
+
 // Issue #1248 r8: the single teleport authorization over every kind of way-back read times everything else it reads: the
 // lead bot's copy, the height, the read's age. Only a fresh proof (an exhausted search, a member off the mesh) on the lead
 // bot's own map and copy with the member still deep below authorizes; every other kind, every recovery and every unknown
@@ -67666,6 +67749,7 @@ int main()
     TestNearWipeSurvivorNoWalkMovesIsBrought();
     TestMemberWayReadProofTable();
     TestFellProvenTable();
+    TestCombineNavPairsTable();
     TestFellThroughTruncatedWayBackIsNoFall();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 namespace TortoiseBots
@@ -35,6 +36,9 @@ struct Candidates
     dtPolyRef refs[kProbeCandidates];
     float points[kProbeCandidates][3];
     int count = 0;
+    // Every polygon the box holds is among the candidates: no overflow of the query's buffer, none past the candidate cap
+    // and none lost to a failed closest-point read. A search from an incomplete set can find a route but never rule one out.
+    bool complete = true;
 };
 
 // The world position to Detour's (y, z, x) layout, the one the core and the travel generator use.
@@ -53,15 +57,21 @@ bool TileLoaded(dtNavMesh const* mesh, float const* point)
     return mesh->getTileAt(tx, ty, 0) != nullptr;
 }
 
-// The polygons the point stands over or near inside the box, nearest first, at most kProbeCandidates. False: the query
-// itself failed (the caller reports Failed); an empty list with true is "no polygon in the box".
+// The polygons the point stands over or near inside the box, nearest first, at most kProbeCandidates; `complete` says whether
+// that is every polygon in the box. False: the query itself failed (the caller reports Failed); an empty list with true is
+// "no polygon in the box".
 bool Collect(dtNavMeshQuery const& query, dtQueryFilter const& filter, float const* point, float const* extents, Candidates& out)
 {
     out.count = 0;
+    out.complete = true;
     dtPolyRef polys[kProbeQueryPolys];
     int polyCount = 0;
-    if (dtStatusFailed(query.queryPolygons(point, extents, &filter, polys, &polyCount, kProbeQueryPolys)))
+    dtStatus const found = query.queryPolygons(point, extents, &filter, polys, &polyCount, kProbeQueryPolys);
+    if (dtStatusFailed(found))
         return false;
+    // Detour's overflow is a success that returns an unspecified subset of the polygons.
+    if (dtStatusDetail(found, DT_BUFFER_TOO_SMALL) || polyCount >= kProbeQueryPolys)
+        out.complete = false;
     struct Hit
     {
         float dist;
@@ -75,7 +85,10 @@ bool Collect(dtNavMeshQuery const& query, dtQueryFilter const& filter, float con
         hit.ref = polys[i];
         bool over = false;
         if (dtStatusFailed(query.closestPointOnPoly(polys[i], point, hit.point, &over)))
+        {
+            out.complete = false; // a polygon of the box that could not be read is a dropped polygon
             continue;
+        }
         float const dx = hit.point[0] - point[0];
         float const dy = hit.point[1] - point[1];
         float const dz = hit.point[2] - point[2];
@@ -86,7 +99,10 @@ bool Collect(dtNavMeshQuery const& query, dtQueryFilter const& filter, float con
     for (Hit const& hit : hits)
     {
         if (out.count >= kProbeCandidates)
+        {
+            out.complete = false; // polygons past the cap are never searched from
             break;
+        }
         out.refs[out.count] = hit.ref;
         out.points[out.count][0] = hit.point[0];
         out.points[out.count][1] = hit.point[1];
@@ -128,6 +144,8 @@ facts::NavProbe ProbeRoute(std::uint32_t mapId, std::uint32_t instanceId, float 
     float leadBox[3] = { 3.0f, 5.0f, 3.0f };
     if (!Collect(query, filter, lead, leadBox, leadPolys))
         return facts::NavProbe::Failed;
+    if (!leadPolys.count && !leadPolys.complete)
+        return facts::NavProbe::Failed; // polygons were there but could not be read: neither on nor off the mesh
     if (!leadPolys.count)
     {
         leadBox[1] = 50.0f;
@@ -135,17 +153,18 @@ facts::NavProbe ProbeRoute(std::uint32_t mapId, std::uint32_t instanceId, float 
             return facts::NavProbe::Failed;
     }
     if (!leadPolys.count)
-        return facts::NavProbe::LeadOffMesh;
+        return leadPolys.complete ? facts::NavProbe::LeadOffMesh : facts::NavProbe::Failed;
 
     Candidates memberPolys;
     float const memberBox[3] = { 3.0f, 5.0f, 3.0f };
     if (!Collect(query, filter, member, memberBox, memberPolys))
         return facts::NavProbe::Failed;
     if (!memberPolys.count)
-        return facts::NavProbe::MemberOffMesh;
+        return memberPolys.complete ? facts::NavProbe::MemberOffMesh : facts::NavProbe::Failed;
 
-    bool limit = false;
-    bool failed = false;
+    // One search per (member polygon, lead polygon) pair; the pure combiner decides what the set proves (a route found
+    // anywhere is a route; no route is a proof only when both endpoint sets are complete and every pair ran dry).
+    std::vector<facts::NavPair> results;
     dtPolyRef path[kProbeMaxPolys];
     for (int i = 0; i < memberPolys.count; ++i)
     {
@@ -154,31 +173,21 @@ facts::NavProbe ProbeRoute(std::uint32_t mapId, std::uint32_t instanceId, float 
             int pathCount = 0;
             dtStatus const st = query.findPath(memberPolys.refs[i], leadPolys.refs[j], memberPolys.points[i],
                 leadPolys.points[j], &filter, path, &pathCount, kProbeMaxPolys);
+            bool const reached = pathCount > 0 && path[pathCount - 1] == leadPolys.refs[j];
             if (dtStatusFailed(st))
-            {
-                failed = true;
-                continue;
-            }
-            if (dtStatusDetail(st, DT_OUT_OF_NODES | DT_BUFFER_TOO_SMALL))
-            {
-                // A limit hit: even a route found this way may be a stub of a longer one, and no route is no proof.
-                if (!dtStatusDetail(st, DT_PARTIAL_RESULT) && pathCount > 0 && path[pathCount - 1] == leadPolys.refs[j])
-                    return facts::NavProbe::RouteExists;
-                limit = true;
-                continue;
-            }
-            if (dtStatusDetail(st, DT_PARTIAL_RESULT))
-                continue; // ran dry without reaching it and without a limit: this pair is exhausted
-            if (pathCount > 0 && path[pathCount - 1] == leadPolys.refs[j])
-                return facts::NavProbe::RouteExists;
-            limit = true; // success with a path that does not end at the target: not understood, never a proof
+                results.push_back(facts::NavPair::Failed);
+            else if (reached && !dtStatusDetail(st, DT_PARTIAL_RESULT))
+                results.push_back(facts::NavPair::Reached); // a route found is a route, whatever limit the search also hit
+            else if (dtStatusDetail(st, DT_OUT_OF_NODES | DT_BUFFER_TOO_SMALL))
+                results.push_back(facts::NavPair::Limit);
+            else if (dtStatusDetail(st, DT_PARTIAL_RESULT))
+                results.push_back(facts::NavPair::Exhausted); // ran dry without reaching it and without a limit
+            else
+                results.push_back(facts::NavPair::Limit); // success with a path that does not end at the target: not understood
         }
     }
-    if (failed)
-        return facts::NavProbe::Failed;
-    if (limit)
-        return facts::NavProbe::Limit;
-    return facts::NavProbe::Exhausted;
+    return facts::CombineNavPairs(memberPolys.complete, leadPolys.complete, std::size_t(memberPolys.count), std::size_t(leadPolys.count),
+        results);
 }
 } // namespace navprobe
 } // namespace run

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -1141,6 +1142,49 @@ enum class NavProbe : std::uint8_t
     RouteExists,    // findPath reached the lead bot's polygon: a route exists
     Exhausted       // findPath's open list ran dry without reaching it, with no limit hit: no route connects the polygons
 };
+
+// One search of the probe: from one candidate polygon under the member to one under the lead bot.
+enum class NavPair : std::uint8_t
+{
+    Reached,   // the search reached the lead polygon: a route
+    Exhausted, // its open list ran dry without reaching it and without a limit
+    Limit,     // it ran out of nodes or output buffer, or ended in a way not understood
+    Failed     // the Detour call failed or took invalid input
+};
+
+// What a set of pair searches proves (the probe's last step, kept pure so the table test covers it). A route found by any
+// pair is a route. No route is a ruled-out route ONLY when the searches really ran from every member candidate to every
+// lead candidate, each one ran dry without a limit, and each endpoint set holds every polygon of its box: a polygon that
+// was dropped (the query's buffer overflowed, the candidate cap cut it, a closest-point read failed) may be the only one
+// connected, so the answer is then a limit, never Exhausted.
+inline NavProbe CombineNavPairs(bool memberComplete, bool leadComplete, std::size_t memberCandidates,
+    std::size_t leadCandidates, std::vector<NavPair> const& pairs)
+{
+    bool limit = false;
+    bool failed = false;
+    for (NavPair const pair : pairs)
+    {
+        switch (pair)
+        {
+            case NavPair::Reached:
+                return NavProbe::RouteExists;
+            case NavPair::Failed:
+                failed = true;
+                break;
+            case NavPair::Limit:
+                limit = true;
+                break;
+            case NavPair::Exhausted:
+                break;
+        }
+    }
+    if (failed)
+        return NavProbe::Failed;
+    if (limit || !memberComplete || !leadComplete || memberCandidates == 0 || leadCandidates == 0 ||
+        pairs.size() != memberCandidates * leadCandidates)
+        return NavProbe::Limit;
+    return NavProbe::Exhausted;
+}
 
 // A member's own way back from one query (the glue's ReadMemberWayBack), as a NavWay. The core's path (`p`) decides only
 // whether a route reaches (x,y,z); everything it cannot reach is decided by the host's own probe (`probe`), never by the
