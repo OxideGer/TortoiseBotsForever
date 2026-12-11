@@ -16236,7 +16236,7 @@ static void TestFellThroughUnreadWayBackIsBounded()
     }
     CHECK(paused);
     CHECK(r.note.find("Rogue") != std::string::npos);
-    CHECK(r.note.find("route check") != std::string::npos);
+    CHECK(r.note.find("no read showed it off") != std::string::npos);
     // Bounded by the grace, not a wait that never ends.
     CHECK(r.runMs - queuedAt <= kFellWayGraceMs + kGatherCapMs);
     // The entry and its clock are the pause's: a resume starts the far bring over.
