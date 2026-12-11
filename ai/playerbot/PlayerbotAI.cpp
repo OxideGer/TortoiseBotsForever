@@ -1078,8 +1078,10 @@ bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool isStunned)
                     sPlayerbotAIConfig.reactionHealCastGuardPct, IsHeal(bot), &cast) &&
                 reactionEngine->CastBreakAllowed(reaction->GetAction()))
             {
-                // The reaction engine's own cancel: the label splits it from the target picks and the walks.
-                InterruptSpell(true, "reaction_cast");
+                // The reaction engine's own cancel: the label splits it from the target picks and the walks, and
+                // names the reaction that broke the cast.
+                std::string const site = "reaction_cast:" + reaction->GetAction()->getName();
+                InterruptSpell(true, site.c_str());
             }
 
             if (reaction->ShouldInterruptMovement())
