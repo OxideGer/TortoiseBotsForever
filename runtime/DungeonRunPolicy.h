@@ -10694,24 +10694,29 @@ inline void LootRefused(Run& r, const PlanStep& s, const std::string& text)
 }
 
 // The answers of a loot order that named the row's own unit's corpse (read by its spawn, never a remembered corpse) which say
-// that body is not there to loot: the guid no longer resolves (TbRunTasks.cpp's invalid-target refusal, and the act's own
-// "The object cannot be looted by this bot (...)" when the body went between the walk and the act), or its loot was taken
-// (LootEmptyText). A refusal on the loot rules (another member's turn, not tapped by the group) says nothing about another
-// corpse of the entry and keeps the guid: the next bot may still take it.
+// that body is not there to loot: the guid no longer resolves (TbRunTasks.cpp's invalid-target refusal), the body despawned
+// while the bot walked to it (the task's own "invalid-target: The object is gone."), the act's own "The object cannot be
+// looted by this bot (...)" when the body went between the walk and the act, or its loot was taken (LootEmptyText). A
+// refusal on the loot rules (another member's turn, not tapped by the group) says nothing about another corpse of the entry
+// and keeps the guid: the next bot may still take it.
 constexpr const char* kLootGuidGoneText = "with that GUID is on the bot's map";
 constexpr const char* kLootHandleGoneText = "with that handle is on the group's map";
 constexpr const char* kLootActNoCorpseText = "The object cannot be looted by this bot (on its skip list";
+constexpr const char* kLootWalkGoneText = "invalid-target: The object is gone";
 inline bool LootCorpseUnusableText(const std::string& text)
 {
     return text.find(kLootEmptyText) != std::string::npos || text.find(kLootGuidGoneText) != std::string::npos ||
-        text.find(kLootHandleGoneText) != std::string::npos || text.find(kLootActNoCorpseText) != std::string::npos;
+        text.find(kLootHandleGoneText) != std::string::npos || text.find(kLootActNoCorpseText) != std::string::npos ||
+        text.find(kLootWalkGoneText) != std::string::npos;
 }
 
 // loot: the order named the row's own unit's corpse (Facts::lootCorpseGuid) and the answer says it is gone or empty. That
 // corpse was one of the entry's, not the plan's target on its own: the guid is dropped for the step and the row's
 // entry@point search (the plan's own target, another corpse of the entry at the point) is tried before the step gives up.
-// The bots tried are forgotten with the old target: another corpse is another walk, and a bot that could not loot the
-// first may take the second. Bounded like the plan's search always was: a refusal of the new target pauses at the end.
+// The rejected guid rides along as the order's skip token, so a body still lying at the point (its loot taken) is never
+// selected again ahead of another corpse of the entry. The bots tried are forgotten with the old target: another corpse is
+// another walk, and a bot that could not loot the first may take the second. Bounded like the plan's search always was: a
+// refusal of the new target pauses at the end.
 inline void LootCorpseRejected(Run& r, const PlanStep& s, const std::string& answer)
 {
     r.lootCorpseRejectedGuid = r.lootOrderCorpseGuid;
@@ -12576,16 +12581,17 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             "item " + std::to_string(s->item) + " is noted missing too");
         return;
     }
-    if ((order.compare(0, 5, "loot ") == 0 || order.compare(0, 5, "open ") == 0) && GoneIsDone(s, answer))
-    {
-        GoneStepDone(r, *s);
-        return;
-    }
-    // A loot order that named the row's own unit's corpse and was refused because the guid no longer resolves: that body is
-    // gone, and the plan's own entry@point target is tried before the row pauses. (`open` orders never carry the fact guid.)
+    // A loot order that named the row's own unit's corpse and was refused because that body is gone (its guid no longer
+    // resolves) or empty: the plan's own entry@point target is tried before gone-is-done counts the row or it pauses.
+    // (`open` orders never carry the fact guid.)
     if (s && s->kind == PlanStepKind::Loot && r.lootOrderCorpseGuid && LootCorpseUnusableText(answer))
     {
         LootCorpseRejected(r, *s, answer);
+        return;
+    }
+    if ((order.compare(0, 5, "loot ") == 0 || order.compare(0, 5, "open ") == 0) && GoneIsDone(s, answer))
+    {
+        GoneStepDone(r, *s);
         return;
     }
     if (s && (s->kind == PlanStepKind::Loot || s->kind == PlanStepKind::UseItem) && s->item)
@@ -26777,7 +26783,8 @@ inline bool LootCorpseByGuid(const Run& r, const Facts& f, const PlanStep& s)
 
 // loot: the order for `bot` (and the status note for it). The boss corpse remembered from his step is
 // named by guid (the loot task walks to it); a trash row's own unit read dead by its spawn is named the same way,
-// wherever it fell, unless this step already answered that corpse gone or empty; otherwise the plan's entry@point search.
+// wherever it fell, unless this step already answered that corpse gone or empty; otherwise the plan's entry@point search,
+// which carries the corpse this step rejected as its `skip:` token (the task half's corpse search leaves that body out).
 inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& bot, const Facts& f)
 {
     std::string const kind = ai::PlanStepKindName(s.kind);
@@ -26800,10 +26807,12 @@ inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& b
         z = f.lootCorpseZ;
     }
     std::string const target = guid ? GuidArg(guid) : EntryArg(s.entry, s.x, s.y, s.z);
+    std::string const skip = guid || !r.lootCorpseRejectedGuid ? std::string()
+        : " skip:" + GuidArg(r.lootCorpseRejectedGuid);
     if (guid)
         r.note = kind + " by " + bot + ": the corpse of " + std::to_string(s.entry) + " at " +
             Num(x) + " " + Num(y) + " " + Num(z);
-    return "loot " + target + " " + bot + (s.item ? " " + std::to_string(s.item) : "");
+    return "loot " + target + " " + bot + (s.item ? " " + std::to_string(s.item) : "") + skip;
 }
 
 // loot, AiPlayerbot.DungeonRunLootFfa: the corpse's item is not the carrier's to take under the group's
@@ -27138,6 +27147,14 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                 std::to_string(s.item) + " is noted missing too");
             return;
         }
+        // The order named the row's own unit's corpse and the answer says that body is gone or empty (it despawned on the
+        // walk, or its loot was taken): the plan's own entry@point target is tried before gone-is-done counts the row, the
+        // item is counted missing or the row given up. A gone-is-done row is done when that search finds nothing.
+        if (s.kind == PlanStepKind::Loot && r.lootOrderCorpseGuid && LootCorpseUnusableText(f.taskText))
+        {
+            LootCorpseRejected(r, s, f.taskText);
+            return;
+        }
         if (GoneIsDone(&s, f.taskText))
         {
             GoneStepDone(r, s);
@@ -27146,13 +27163,6 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         if (LootAlreadyOpenIsDone(s, f, f.taskText))
         {
             NextStep(r, LootAlreadyOpenNote(r, s));
-            return;
-        }
-        // The order named the row's own unit's corpse and the answer says that body is gone or empty: the plan's own
-        // entry@point target is tried before the item is counted missing or the row given up.
-        if (s.kind == PlanStepKind::Loot && r.lootOrderCorpseGuid && LootCorpseUnusableText(f.taskText))
-        {
-            LootCorpseRejected(r, s, f.taskText);
             return;
         }
         if (s.kind != PlanStepKind::Open && s.item)

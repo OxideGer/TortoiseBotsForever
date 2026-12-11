@@ -66495,6 +66495,9 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     plan.steps = {loot, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
     std::string const spawnTarget = "loot " + EntryArg(loot.entry, loot.x, loot.y, loot.z) + " Tanky 11885";
     std::string const guidTarget = "loot " + GuidArg(guid) + " Tanky 11885";
+    // The retry never lets the entry search pick the body this step rejected (it may still lie at the point, its loot
+    // taken): the order carries that corpse as its skip token, which the task half's corpse search leaves out.
+    std::string const skipTarget = spawnTarget + " skip:" + GuidArg(guid);
     char const* rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another "
         "member's turn, already looted, or not tapped by the group)";
 
@@ -66526,9 +66529,9 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     CHECK(!LootCorpseByGuid(e, f, loot));
     f.taskReply = 0;
     f.taskText.clear();
-    CHECK(Tick(e, f) == spawnTarget);
+    CHECK(Tick(e, f) == skipTarget);
     // The fallback is the plan's search, which holds no corpse there: that pauses as it always did (never the empty corpse again).
-    OrderRefused(e, spawnTarget, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+    OrderRefused(e, skipTarget, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
     CHECK(e.state == State::Paused && e.note.find("No spawned game object") != std::string::npos);
 
     // Gone (the guid no longer resolves at the order): same fallback, and the stale fact guid is not ordered again.
@@ -66539,7 +66542,7 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     OrderRefused(g, order, "invalid-target: No corpse or game object with that GUID is on the bot's map.");
     CHECK(g.state == State::Running && g.step == 0);
     CHECK(g.lootCorpseRejectedGuid == guid);
-    CHECK(Tick(g, gf) == spawnTarget);
+    CHECK(Tick(g, gf) == skipTarget);
 
     // Gone between the walk and the act: the act's own "cannot be looted" answer is the same proof.
     Run d = Start(&plan);
@@ -66551,7 +66554,46 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     CHECK(d.state == State::Running && d.lootCorpseRejectedGuid == guid);
     df.taskReply = 0;
     df.taskText.clear();
-    CHECK(Tick(d, df) == spawnTarget);
+    CHECK(Tick(d, df) == skipTarget);
+
+    // Gone on the walk (the task's own "invalid-target: The object is gone."): the body despawned while the bot walked to
+    // it. Same fallback as the other two proofs, and never the item counted missing: another corpse of the entry at the
+    // plan's point may hold it.
+    Run v = Start(&plan);
+    Facts vf = facts();
+    CHECK(Tick(v, vf) == guidTarget);
+    vf.taskReply = 2;
+    vf.taskText = "invalid-target: The object is gone.";
+    Tick(v, vf);
+    CHECK(v.state == State::Running && v.step == 0 && v.pendingMissing == 0);
+    CHECK(v.lootCorpseRejectedGuid == guid && v.lootOrderCorpseGuid == 0);
+    vf.taskReply = 0;
+    vf.taskText.clear();
+    CHECK(Tick(v, vf) == skipTarget);
+
+    // A gone-is-done row with no item: the body that despawned on the walk is not the row's whole target either, so the
+    // plan's point is searched first and only that search finding nothing counts the row done (never the despawn alone).
+    PlanStep gone = Step(PlanStepKind::Loot, loot.x, loot.y, loot.z);
+    gone.entry = loot.entry;
+    gone.flags = ai::kPlanFlagGoneIsDone;
+    ai::NormalizePlanStep(gone);
+    DungeonPlan gonePlan;
+    gonePlan.steps = {gone, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+    std::string const goneGuidTarget = "loot " + GuidArg(guid) + " Tanky";
+    std::string const goneSkipTarget =
+        "loot " + EntryArg(gone.entry, gone.x, gone.y, gone.z) + " Tanky skip:" + GuidArg(guid);
+    Run z = Start(&gonePlan);
+    Facts zf = facts();
+    CHECK(Tick(z, zf) == goneGuidTarget);
+    zf.taskReply = 2;
+    zf.taskText = "invalid-target: The object is gone.";
+    Tick(z, zf);
+    CHECK(z.state == State::Running && z.step == 0);
+    zf.taskReply = 0;
+    zf.taskText.clear();
+    CHECK(Tick(z, zf) == goneSkipTarget);
+    OrderRefused(z, goneSkipTarget, "invalid-target: No spawned game object or corpse of entry 9956 lies within 5 yd of the plan's point.");
+    CHECK(z.step == 1 && z.note.find("object gone: counted as done") != std::string::npos);
 
     // Another member's turn on a corpse that still holds loot: the guid stands, the next bot is asked for the same corpse.
     Run w = Start(&plan);

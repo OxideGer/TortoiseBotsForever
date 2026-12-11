@@ -267,7 +267,9 @@ Target TargetOf(Player* bot, ObjectGuid guid, bool corpsesToo, bool npcsToo = fa
 
 // By entry: the spawned game objects of the entry (then, for a loot order, the corpses of it) within kEntrySearchYd of the plan's point; the nearest wins
 // (PickEntryTarget); none: refused, never another object of the entry. The search is around the bot, so its range covers the point's distance too.
-bool FindByEntry(Player* bot, RC::TargetSpec const& spec, bool corpsesToo, ObjectGuid& out)
+// `skip`: the corpse guids a loot order leaves out (DungeonRunPolicy.h LootOrderText's `skip:` handles, resolved to guid keys): a body
+// the run already answered gone or empty is never the nearest again while another corpse of the entry lies at the point.
+bool FindByEntry(Player* bot, RC::TargetSpec const& spec, bool corpsesToo, ObjectGuid& out, std::vector<uint64> const& skip)
 {
     float px = spec.hasPoint ? spec.point.x : bot->GetPositionX();
     float py = spec.hasPoint ? spec.point.y : bot->GetPositionY();
@@ -299,6 +301,8 @@ bool FindByEntry(Player* bot, RC::TargetSpec const& spec, bool corpsesToo, Objec
         if (creature && !creature->IsAlive())
         {
             uint64 const k = GuidKeyCompat(creature->GetGUID());
+            if (std::find(skip.begin(), skip.end(), k) != skip.end())
+                continue;
             keys[k] = creature->GetGUID();
             found.push_back(Candidate{ k, ai::PlanDistance(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ(), px, py, pz) });
         }
@@ -752,7 +756,7 @@ OrderAnswer BeginRitualTask(RunRec& rec, Player* lead, std::vector<Player*> cons
     if (!RC::EntryPointInReach(lead->GetDistance(step->x, step->y, step->z), sPlayerbotAIConfig.reactDistance))
         return Refuse("too-far", "Move the group closer to the ritual altar.");
     ObjectGuid guid;
-    if (!FindByEntry(lead, order.spec, false, guid))
+    if (!FindByEntry(lead, order.spec, false, guid, {}))
         return Refuse("invalid-target", "The plan's ritual altar was not found.");
     GameObject* go = TargetOf(lead, guid, false).go;
     if (!go || go->GetGoType() != GAMEOBJECT_TYPE_RITUAL || !go->GetOwnerGUID().IsEmpty() ||
@@ -1186,6 +1190,15 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
     ObjectGuid guid = resolvedTarget;
     Target target;
     float distance = 0.0f;
+    // A loot order's `skip:` handles name bodies its entry search must leave out (a corpse this run answered gone or empty).
+    // A handle that no longer resolves is no unit any more: nothing to leave out.
+    std::vector<uint64> skipKeys;
+    for (uint64 handle : order.skip)
+    {
+        ObjectGuid skipped;
+        if (ResolveHandle(owner, handle, skipped))
+            skipKeys.push_back(GuidKeyCompat(skipped));
+    }
     if (!itemUse)
     {
         if (guid.IsEmpty())
@@ -1204,7 +1217,7 @@ OrderAnswer BeginTask(OwnerKind ownerKind, ObjectGuid owner, Player* lead, std::
                             " is within " + std::to_string(int(GossipOrder::kSearchYards)) + " yd of " + NameOf(bot) + "." +
                             GossipNpcWhereabouts(bot, order.spec.entry));
                 }
-                else if (!FindByEntry(bot, order.spec, isLoot, guid))
+                else if (!FindByEntry(bot, order.spec, isLoot, guid, skipKeys))
                     return Refuse(RC::kCodeInvalidTarget, NotFoundText(order.spec.entry));
             }
             else if (!ResolveHandle(owner, order.spec.guid, guid))
