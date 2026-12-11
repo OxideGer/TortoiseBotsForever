@@ -67,13 +67,25 @@ class PiercingHowlWiringTest(unittest.TestCase):
         # Hamstring fallback, whose own checks decide the snare.
         self.assertIn("if (InRaid())", body[useful:possible])
         self.assertIn("CastMeleeDebuffSpellAction::isUseful() && Gate() == HowlGate::Cast", body[useful:possible])
+        # A raid Howl that only fails in isPossible would still push the
+        # Hamstring alternative and its reach walk, so the raid usefulness
+        # check carries the cast check too.
+        self.assertIn("CastMeleeDebuffSpellAction::isPossible()", body[useful:possible])
         self.assertIn("return true;", body[useful:possible])
         self.assertIn("if (!CastMeleeDebuffSpellAction::isUseful())", body[possible:refresh])
         self.assertIn("CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast",
                       body[possible:])
-        # The snare unit is read once, in the helper both overrides share.
-        gate = body.index("HowlGate Gate()")
+        # The row is armed by the runner the snare unit picks, and Gate is
+        # the only reader of that pick: the action's target (below) is the
+        # same unit, never the current combat target.
         self.assertEqual(body.count('"snare target", "hamstring"'), 1)
+        self.assertIn('std::string GetTargetName() override { return "snare target"; }', body)
+        self.assertIn('std::string GetTargetQualifier() override { return "hamstring"; }', body)
+        self.assertIn('std::string GetReachActionName() override { return ""; }', body)
+        # The spell's 10-yd area is the reach the runner must satisfy, not
+        # the melee reach of the current target.
+        self.assertIn("range = PIERCING_HOWL_RADIUS_YD;", body)
+        gate = body.index("HowlGate Gate()")
         self.assertIn('"snare target", "hamstring"', body[gate:])
         self.assertIn("GetDistance2d(bot, snare)", body[gate:])
         # "||" keeps TIMED_FLEEING_MOTION_TYPE from satisfying this alone.

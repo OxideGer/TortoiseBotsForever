@@ -435,23 +435,28 @@ namespace ai
     // pushes a node's alternatives (Hamstring in both dps specs) only after
     // an impossible or failed action, never after a useless one.
     // In a dungeon the refusal stays impossible (HowlGate::FallBack) so the
-    // Hamstring fallback runs, and every other reason not to cast the Howl
-    // (the area guard beside an ignored or crowd-controlled mob, a totem or
-    // school-immune target, an unreachable one) is a refusal too: the node
-    // stays useful and isPossible refuses, so Hamstring's own targeting and
-    // safety decide the fallback. The talent is not in every managed build a
-    // live bot already spent its points on, so a bot without it refuses the
-    // Howl before the core check: no NOT_KNOWN cast every tick.
-    // The Howl is point-blank, so it takes no reach prerequisite: the
-    // inherited melee reach would walk toward the current target before
-    // isPossible can refuse the Howl, spending the turn the Hamstring
-    // fallback needs.
+    // Hamstring fallback runs, and every reason not to cast the Howl (the
+    // area guard beside an ignored or crowd-controlled mob, a school-immune
+    // target) is a refusal too: the node stays useful and isPossible refuses,
+    // so Hamstring's own targeting and safety decide the fallback. A runner
+    // already carrying this bot's daze fails the base usefulness check, so
+    // the Howl never recasts on it; in a raid that also drops the row. The
+    // talent is not in every managed build a live bot already spent its
+    // points on, so a bot without it refuses the Howl before the core
+    // check: no NOT_KNOWN cast every tick.
+    // The Howl's area is centred on the warrior, so the runner the gate picked
+    // is the cast target: the core wants a hostile target for the cast, and
+    // the reach check must measure the unit the AoE has to cover, never the
+    // current combat target. No reach prerequisite can move the warrior
+    // either: the runner is already inside the area.
     class CastPiercingHowlAction : public CastMeleeDebuffSpellAction
     {
     public:
         CastPiercingHowlAction(PlayerbotAI* ai) : CastMeleeDebuffSpellAction(ai, "piercing howl")
         {
-            range = 8.0f;
+            // The spell's area, not the melee reach of the cast target: the
+            // row fires for any runner the gate allows inside the Howl.
+            range = PIERCING_HOWL_RADIUS_YD;
         }
 
         bool isUseful() override
@@ -459,11 +464,13 @@ namespace ai
             // Resolve the id before the base check: its area guard reads it.
             RefreshHowl();
             // A raid keeps the row useless unless it would really cast: the
-            // engine would otherwise walk Hamstring 30 yd for a Howl the
-            // guard refused. Outside a raid the node must survive any
+            // engine runs prerequisites and then isPossible, so a Howl that
+            // only fails there would still push the Hamstring alternative
+            // and its reach walk. Outside a raid the node must survive any
             // refusal so the engine can queue its Hamstring alternative.
             if (InRaid())
-                return CastMeleeDebuffSpellAction::isUseful() && Gate() == HowlGate::Cast;
+                return CastMeleeDebuffSpellAction::isUseful() && Gate() == HowlGate::Cast &&
+                    CastMeleeDebuffSpellAction::isPossible();
             return true;
         }
 
@@ -480,6 +487,11 @@ namespace ai
         }
 
     protected:
+        // The same unit Gate reads: the base usefulness check finds the daze
+        // on it (no recast while the runner stays slowed) and the base reach
+        // check measures it against the area.
+        std::string GetTargetName() override { return "snare target"; }
+        std::string GetTargetQualifier() override { return "hamstring"; }
         std::string GetReachActionName() override { return ""; }
 
     private:

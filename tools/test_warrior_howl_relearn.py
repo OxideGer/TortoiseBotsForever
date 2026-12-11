@@ -19,9 +19,14 @@ dungeon. In a raid the policy's Skip and the same guard keep the row
 useless, so the 30-yd Hamstring walk never runs.
 
 The engine also pushes a node's prerequisites before it asks isPossible(),
-so the inherited "reach melee" step would walk toward the current target
+so the inherited "reach melee" step would walk toward the cast target
 before the guard could refuse the Howl. The Howl is point-blank and queues
 no reach step: a vetoed Howl falls back on the same tick, without moving.
+Its cast target is the runner the gate picked, never the current combat
+target: the area is centred on the warrior, so only the runner's own
+distance decides whether the cast reaches. Measured against the current
+target, a runner already inside the radius could be refused and the raid
+Hamstring fallback would then walk.
 
 This extracts the production bodies from WarriorActions.h and runs them
 against doubles, like the tank threat slice test.
@@ -49,9 +54,10 @@ HOWL_CPP = r'''
 #include <iostream>
 #include <string>
 #include <vector>
+#include "playerbot/policy/combat/RaidSnarePolicy.h"
 using uint32 = unsigned;
-
-enum class HowlGate { Cast, FallBack, Skip };
+using ai::HowlGate;
+using ai::PIERCING_HOWL_RADIUS_YD;
 
 // The "spell id" value: CalculatedValue caches its lookup for 10 s.
 struct SpellIdValue {
@@ -109,13 +115,18 @@ struct ChatHelper { static std::vector<uint32> SpellIds(const char*) { return { 
 // The cached action: the spell id from construction, and a base usefulness
 // check whose shared area guard reads that id (BreaksCcInArea in
 // GenericSpellActions.cpp), vetoing an enemy area beside an ignored or
-// protected mob.
+// protected mob. The possibility check measures the reach of the action's
+// cast target: "snare target" is the runner the gate picked, anything else
+// the current combat target, which may stand far away.
 struct CastMeleeDebuffSpellAction {
     AI* ai = nullptr;
     Bot* bot = nullptr;
     uint32 spellId = 0;
     float range = 8.0f;
     bool ignoredInArea = false;
+    bool castable = true;                 // rage, cooldown, school lock
+    float currentTargetDistance = 40.0f;  // around a corner
+    float snareDistance = 9.0f;           // the runner inside the area
     uint32 guardId = 0;
 
     void SetSpellName(const char*, const char*, bool)
@@ -124,7 +135,13 @@ struct CastMeleeDebuffSpellAction {
         range = 1.5f;
     }
     uint32 GetSpellID() const { return spellId; }
-    virtual bool isPossible() { return spellId != 0; }
+    virtual std::string GetTargetName() { return "current target"; }
+    virtual std::string GetTargetQualifier() { return ""; }
+    virtual bool isPossible()
+    {
+        float const distance = GetTargetName() == "snare target" ? snareDistance : currentTargetDistance;
+        return spellId != 0 && distance <= range && castable;
+    }
     virtual bool isUseful()
     {
         guardId = spellId;
@@ -136,11 +153,14 @@ struct CastMeleeDebuffSpellAction {
 };
 
 struct HowlAction : CastMeleeDebuffSpellAction {
+    HowlAction() HOWL_CTOR
     HowlGate gate = HowlGate::Cast;
     std::vector<uint32> howlIds;
     int reachMoves = 0;
     bool isUseful() override HOWL_USEFUL
     bool isPossible() override HOWL_POSSIBLE
+    std::string GetTargetName() override HOWL_TARGET
+    std::string GetTargetQualifier() override HOWL_QUALIFIER
     std::string GetReachActionName() override HOWL_REACH
     HowlGate Gate() { return gate; }
     bool InRaid() HOWL_INRAID
@@ -151,11 +171,12 @@ struct HowlAction : CastMeleeDebuffSpellAction {
 // The engine expands and pushes a node's prerequisites before it asks
 // isPossible() (Engine.cpp: MultiplyAndPush(getPrerequisites()) precedes the
 // possibility check). A "reach melee" prerequisite therefore wins the tick
-// and walks toward the current target, so a refusal only reaches isPossible,
-// and only then queues the Hamstring alternative, on the next tick.
+// and walks toward the cast target. An impossible node then queues its
+// alternative, Hamstring, whose own reach prerequisite walks toward the
+// snare target.
 enum class Dispatch { Cast, FallBack, Dropped, Move };
 
-Dispatch Route(HowlAction& action)
+Dispatch Route(HowlAction& action, int* hamstringReachMoves = nullptr)
 {
     if (!action.isUseful())
         return Dispatch::Dropped;
@@ -165,7 +186,11 @@ Dispatch Route(HowlAction& action)
         return Dispatch::Move;
     }
     if (!action.isPossible())
+    {
+        if (hamstringReachMoves)
+            ++*hamstringReachMoves;
         return Dispatch::FallBack;
+    }
     return Dispatch::Cast;
 }
 
@@ -173,6 +198,7 @@ struct Arena {
     AI ai;
     Group group;
     HowlAction action;
+    int hamstringReachMoves = 0;
 
     explicit Arena(bool raid = false)
     {
@@ -268,7 +294,7 @@ int main()
         assert(arena.ai.SpellId("piercing howl") == 0);   // still inside the window
         assert(Route(arena.action) == Dispatch::Cast);
         assert(arena.action.spellId == 12323);
-        assert(arena.action.range == 8.0f);
+        assert(arena.action.range == 10.0f);   // the Howl's own area
     }
 
     // A later reset that spends the points elsewhere stands the row down on
@@ -297,8 +323,52 @@ int main()
 
         assert(!arena.action.isPossible());
         assert(arena.action.spellId == 0);
-        assert(arena.action.range == 8.0f);
+        assert(arena.action.range == 10.0f);   // the Howl's own area
         assert(Route(arena.action) == Dispatch::FallBack);
+    }
+
+    // A raid warrior with a nearby runner and a distant current target: the
+    // runner the gate reads is the cast target, so the area is what must
+    // reach, not the current combat target. Measured against that target,
+    // the reach check refused a Howl whose runner already stood inside the
+    // radius, and the engine then queued Hamstring and its reach walk.
+    {
+        Arena arena(true);
+        arena.ai.learned = true;
+        arena.action.gate = HowlGate::Cast;
+        arena.action.currentTargetDistance = 40.0f;   // around a corner
+        arena.action.snareDistance = 9.0f;            // the fleeing runner beside us
+
+        assert(arena.action.GetTargetName() == "snare target");
+        assert(arena.action.GetTargetQualifier() == "hamstring");
+        assert(arena.action.isUseful());
+        assert(Route(arena.action, &arena.hamstringReachMoves) == Dispatch::Cast);
+        assert(arena.hamstringReachMoves == 0);
+    }
+
+    // The same raid shape with the Howl uncastable (no rage, cooldown): the
+    // row is useless, not impossible, so no Hamstring alternative is queued
+    // and no reach walk follows.
+    {
+        Arena arena(true);
+        arena.ai.learned = true;
+        arena.action.gate = HowlGate::Cast;
+        arena.action.castable = false;
+
+        assert(!arena.action.isUseful());
+        assert(Route(arena.action, &arena.hamstringReachMoves) == Dispatch::Dropped);
+        assert(arena.hamstringReachMoves == 0);
+    }
+
+    // A dungeon keeps the Hamstring fallback when the Howl cannot cast.
+    {
+        Arena dungeon;
+        dungeon.ai.learned = true;
+        dungeon.action.gate = HowlGate::Cast;
+        dungeon.action.castable = false;
+
+        assert(Route(dungeon.action, &dungeon.hamstringReachMoves) == Dispatch::FallBack);
+        assert(dungeon.hamstringReachMoves == 1);
     }
 
     std::cout << "howl relearn PASS\n";
@@ -316,8 +386,11 @@ class HowlRelearnTest(unittest.TestCase):
         howl = actions.split('class CastPiercingHowlAction', 1)[1]
         cpp = HOWL_CPP
         for marker, name in (
+                ('CastPiercingHowlAction(PlayerbotAI* ai)', 'HOWL_CTOR'),
                 ('bool isUseful() override', 'HOWL_USEFUL'),
                 ('bool isPossible() override', 'HOWL_POSSIBLE'),
+                ('std::string GetTargetName() override', 'HOWL_TARGET'),
+                ('std::string GetTargetQualifier() override', 'HOWL_QUALIFIER'),
                 ('std::string GetReachActionName() override', 'HOWL_REACH'),
                 ('bool InRaid()', 'HOWL_INRAID'),
                 ('bool RefreshHowl()', 'HOWL_REFRESH'),
@@ -326,8 +399,8 @@ class HowlRelearnTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source, exe = Path(temp) / 'test.cpp', Path(temp) / 'test'
             source.write_text(cpp)
-            subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', str(source), '-o', str(exe)],
-                           check=True)
+            subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-I', str(root / 'ai'),
+                            str(source), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
 
