@@ -435,11 +435,13 @@ namespace ai
     // pushes a node's alternatives (Hamstring in both dps specs) only after
     // an impossible or failed action, never after a useless one.
     // In a dungeon the refusal stays impossible (HowlGate::FallBack) so the
-    // Hamstring fallback runs. The talent is not in every managed build a
+    // Hamstring fallback runs, and every other reason not to cast the Howl
+    // (the area guard beside an ignored or crowd-controlled mob, a totem or
+    // school-immune target, an unreachable one) is a refusal too: the node
+    // stays useful and isPossible refuses, so Hamstring's own targeting and
+    // safety decide the fallback. The talent is not in every managed build a
     // live bot already spent its points on, so a bot without it refuses the
-    // Howl before the core check: no NOT_KNOWN cast every tick. That refusal
-    // belongs in isPossible alone: a useless isUseful drops the node without
-    // its alternatives, taking the dungeon Hamstring fallback with it.
+    // Howl before the core check: no NOT_KNOWN cast every tick.
     class CastPiercingHowlAction : public CastMeleeDebuffSpellAction
     {
     public:
@@ -451,34 +453,44 @@ namespace ai
         bool isUseful() override
         {
             // Resolve the id before the base check: its area guard reads it.
-            // An unknown talent must not make the row useless here, or the
-            // engine drops the node without its alternatives and the dungeon
-            // Hamstring fallback goes with it. The gate decides: useless in a
-            // raid (Skip), impossible in isPossible in a dungeon (FallBack).
             RefreshHowl();
-            return CastMeleeDebuffSpellAction::isUseful() && Gate() != HowlGate::Skip;
+            // A raid keeps the row useless unless it would really cast: the
+            // engine would otherwise walk Hamstring 30 yd for a Howl the
+            // guard refused. Outside a raid the node must survive any
+            // refusal so the engine can queue its Hamstring alternative.
+            if (InRaid())
+                return CastMeleeDebuffSpellAction::isUseful() && Gate() == HowlGate::Cast;
+            return true;
         }
 
         bool isPossible() override
         {
             if (!RefreshHowl())
                 return false;
+            // "Can cast" includes the cast-usefulness checks (the shared
+            // area guard among them): a Howl they refuse is impossible, not
+            // useless, so the node's alternative runs.
+            if (!CastMeleeDebuffSpellAction::isUseful())
+                return false;
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
 
     private:
+        bool InRaid()
+        {
+            Group* group = bot->GetGroup();
+            return group && group->isRaidGroup();
+        }
+
         // Actions are cached singletons: the id resolved at construction
         // stays 0 for a bot that had not learned the talent then, and a live
         // `.bot talents reset` teaches it without rebuilding the action. The
         // "spell id" value caches its lookup for 10 s too, so the first
         // evaluation after the teach must not read that cache either. Resolve
         // the id before the base checks, then put back the 8-yd reach this
-        // row casts from. Both overrides call it: base isUseful's area guard
-        // reads the action's id, and the engine asks usefulness before
-        // possibility, so the first cast after a reset would otherwise skip
-        // the guard the spell's enemy area goes through. Only isPossible
-        // treats an unknown talent as impossible; isUseful ignores the
-        // answer so the node's Hamstring alternative still runs.
+        // row casts from. Only isPossible treats an unknown talent as
+        // impossible; isUseful ignores the answer so the node's Hamstring
+        // alternative still runs.
         bool RefreshHowl()
         {
             if (!KnowsHowl())
@@ -508,11 +520,10 @@ namespace ai
         HowlGate Gate()
         {
             Unit* snare = AI_VALUE2(Unit*, "snare target", "hamstring");
-            Group* group = bot->GetGroup();
             bool fleeing = snare && (snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == FLEEING_MOTION_TYPE ||
                 snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == TIMED_FLEEING_MOTION_TYPE);
             return PiercingHowlGate(snare != nullptr, snare ? sServerFacade.GetDistance2d(bot, snare) : 0.0f,
-                                    group && group->isRaidGroup(), fleeing, KnowsHowl());
+                                    InRaid(), fleeing, KnowsHowl());
         }
 
         std::vector<uint32> howlIds;

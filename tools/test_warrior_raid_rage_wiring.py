@@ -59,12 +59,16 @@ class PiercingHowlWiringTest(unittest.TestCase):
         body = class_body(self.actions, "class CastPiercingHowlAction")
         useful = body.index("bool isUseful() override")
         possible = body.index("bool isPossible() override")
+        refresh = body.index("bool RefreshHowl()")
         # A raid refusal must be useless: the engine pushes the node's
         # alternatives (Hamstring) only after an impossible or failed
-        # action. A dungeon refusal stays impossible so its Hamstring
-        # fallback runs.
-        self.assertIn("CastMeleeDebuffSpellAction::isUseful() && Gate() != HowlGate::Skip",
-                      body[useful:possible])
+        # action, so a raid keeps the cast check in isUseful. Outside a raid
+        # the node stays useful for any refusal and isPossible dispatches the
+        # Hamstring fallback, whose own checks decide the snare.
+        self.assertIn("if (InRaid())", body[useful:possible])
+        self.assertIn("CastMeleeDebuffSpellAction::isUseful() && Gate() == HowlGate::Cast", body[useful:possible])
+        self.assertIn("return true;", body[useful:possible])
+        self.assertIn("if (!CastMeleeDebuffSpellAction::isUseful())", body[possible:refresh])
         self.assertIn("CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast",
                       body[possible:])
         # The snare unit is read once, in the helper both overrides share.
@@ -74,7 +78,9 @@ class PiercingHowlWiringTest(unittest.TestCase):
         self.assertIn("GetDistance2d(bot, snare)", body[gate:])
         # "||" keeps TIMED_FLEEING_MOTION_TYPE from satisfying this alone.
         self.assertIn("GetCurrentMovementGeneratorType() == FLEEING_MOTION_TYPE ||", body[gate:])
-        self.assertIn("isRaidGroup()", body[gate:])
+        self.assertIn("InRaid()", body[gate:])
+        inraid = body.index("bool InRaid()")
+        self.assertIn("isRaidGroup()", body[inraid:gate])
 
     def test_a_warrior_without_the_talent_never_casts_it(self):
         body = class_body(self.actions, "class CastPiercingHowlAction")
@@ -89,10 +95,9 @@ class PiercingHowlWiringTest(unittest.TestCase):
         # logged every tick.
         self.assertIn("if (!RefreshHowl())", body[possible:refresh])
         # isUseful resolves the id for the base area guard but never refuses
-        # an unknown talent: a useless isUseful drops the node without its
-        # alternatives, taking the dungeon Hamstring fallback with it. The
-        # gate alone decides (useless in a raid, impossible in isPossible in
-        # a dungeon).
+        # an unknown talent outside a raid: a useless isUseful drops the node
+        # without its alternatives, taking the dungeon Hamstring fallback with
+        # it. isPossible is the only refusal there (impossible).
         self.assertNotIn("if (!RefreshHowl())", body[useful:possible])
         self.assertIn("RefreshHowl();", body[useful:possible])
         # The knowledge check reads the spellbook, never the cached
