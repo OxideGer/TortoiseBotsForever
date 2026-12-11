@@ -40064,6 +40064,132 @@ static void TestOffFloorRescueCalledOffWhenTheLeadLands()
         CHECK(Tick(r, on).find("rescue ") == std::string::npos);
 }
 
+// The off-floor rescue's point: the last cleared fight is where the party stood to fight, so it comes before the last
+// move point when its own point is dry and out of every live pack's reach (bfd-full7-0015 step 192: the last move row
+// lay nine pull rows and ~180 yd back, away from the party).
+static void TestOffFloorRescueLandsOnTheLastClearedPull()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1}), PullStep(80.0f, {2}),
+        PullStep(120.0f, {3}), Step(PlanStepKind::Move, 160.0f)};
+    auto offFloor = []()
+    {
+        Facts f = Party(0);
+        f.raid.on = true;
+        f.leadAlive = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.leadOffFloor = true;
+        f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 150.0f)};
+        f.maxMemberYd = 150.0f;
+        f.units = {Unit(7, 1, 20)};
+        return f;
+    };
+    auto rescue = [](Run& r, Facts& f)
+    {
+        std::string order;
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
+        CHECK(r.summonRefusedOffFloor);
+        CHECK(LeadOffFloorPauseTick(r, f));
+    };
+    {
+        // The three pulls cleared: the rescue lands on the last of them (step 4), not the move row of step 1.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 3);
+        CHECK(r.note == "the lead bot is off the floor (90.0 vs floor 77.7): it is teleported to the last reached point "
+            "(step 4) out of combat");
+    }
+    {
+        // The last pull was left uncleared: the pull before it (step 3).
+        Run r = Start(&plan, 4);
+        r.notCleared.insert(3);
+        Facts f = offFloor();
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 2);
+    }
+    {
+        // A live pack within reach of the last cleared pull's point: today's point, the move row of step 1.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        f.rescueRead = true;
+        f.rescueReadX = 120.0f;
+        f.rescueReadY = 0.0f;
+        f.rescueReadZ = 0.0f;
+        StandPackReach mob;
+        mob.x = 120.0f;
+        mob.y = 0.0f;
+        mob.z = 0.0f;
+        mob.reachYd = 20.0f;
+        f.rescueReach = {mob};
+        rescue(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(r.strandDue);
+        CHECK(r.strandIdx == 0);
+    }
+}
+
+// A rescue that lands on a cleared pull row walks on from it: the walk back passes the pull rows without fighting any
+// of them again, and the step goes on (a pull row's index is no walk-back point of its own).
+static void TestOffFloorRescueOnClearedPullWalksBackWithoutARepull()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1}), PullStep(80.0f, {2}),
+        PullStep(120.0f, {3}), Step(PlanStepKind::Move, 160.0f)};
+    Facts f = Party(0);
+    f.leadAlive = true;
+    f.leadZ = 90.0f;
+    f.leadFloorZ = 77.68f;
+    f.leadOffFloor = true;
+    f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 150.0f)};
+    f.maxMemberYd = 150.0f;
+    f.units = {Unit(7, 1, 20)};
+    Run r = Start(&plan, 4);
+    std::string order;
+    f.raid.on = true;
+    r.leadOffFloorMs = kLeadOffFloorPauseMs;
+    CHECK(!RunawaySummon(r, f, kRunawayMs, order) && order.empty());
+    CHECK(r.summonRefusedOffFloor);
+    CHECK(LeadOffFloorPauseTick(r, f));
+    CHECK(r.strandDue && r.strandOffFloor && r.strandIdx == 3);
+    // The glue reads the point clear and brings the lead bot there.
+    RescueReadClear(f, r);
+    CHECK(Tick(r, f) == "rescue from 0.0 0.0 90.0 to 120.0 0.0 0.0");
+    CHECK(!r.strandDue && r.strandOn);
+    // It lands on the point, on its floor, the party with it: the settle, then the arrival.
+    Facts atPoint = Party(120.0f);
+    atPoint.leadAlive = true;
+    atPoint.members = {Mem("Tanky", 0.0f), Mem("Rhan", 0.0f)};
+    for (std::uint32_t ms = kTickMs; ms <= kStrandSettleMs; ms += kTickMs)
+        CHECK(Tick(r, atPoint).empty());
+    CHECK(!r.strandOn && r.strandSummon);
+    // The walk back goes on from the pull row without taking it again, and the move row of step 5 walks.
+    bool walkedBack = false;
+    bool moved = false;
+    for (int i = 0; i < 20; ++i)
+    {
+        std::string const tickOrder = Tick(r, atPoint);
+        CHECK(tickOrder.compare(0, 5, "pull ") != 0 && tickOrder.compare(0, 7, "attack ") != 0);
+        CHECK(tickOrder.compare(0, 7, "summon ") != 0);
+        CHECK(r.step == 4);
+        if (!r.walkBack && !walkedBack)
+        {
+            walkedBack = true;
+            CHECK(r.note == "walked back to step 5");
+        }
+        if (tickOrder == MoveOrder(160.0f, 0.0f, 0.0f, false))
+            moved = true;
+    }
+    CHECK(walkedBack && moved);
+    CHECK(r.step == 4);
+}
+
 // A lead bot on a game-object platform or elevator reads as off the floor (the terrain floor and the mesh probe do not
 // know the deck), and every summon is refused. A transport under it, or a walkable surface the core's height read finds
 // within kSurfaceYd of the feet, is a floor; a surface further down is not (the Banish hover stays off the floor).
@@ -67236,6 +67362,8 @@ int main()
     TestLeadOffFloorPausesTheGather();
     TestLeadOffFloorTeleportsToTheLastReachedPoint();
     TestOffFloorRescueCalledOffWhenTheLeadLands();
+    TestOffFloorRescueLandsOnTheLastClearedPull();
+    TestOffFloorRescueOnClearedPullWalksBackWithoutARepull();
     TestLeadOnAGameObjectFloor();
     TestLeadOffFloorPausesAtEverySummonSite();
     TestOffFloorLeadNeverStallsTheTick();

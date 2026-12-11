@@ -6938,6 +6938,7 @@ inline bool SummonLeadFloorOk(Run& r, const Facts& f, const std::string& name)
 // gather over, which resets its clock: the run would retry forever. 30 s of it pauses the run instead, naming both
 // heights; a lead bot that lands inside them continues as before.
 inline bool OffFloorRescue(Run& r, const Facts& f); // defined below (after WalkBackStuckRescue)
+inline std::size_t LastClearedFight(const Run& r, std::uint32_t team, std::size_t after); // defined below too
 constexpr std::uint32_t kLeadOffFloorPauseMs = 30000;
 inline std::string LeadOffFloorPauseText(const Facts& f)
 {
@@ -13302,9 +13303,12 @@ inline bool WalkBackStuckRescue(Run& r, const Facts& f, float dist, float x, flo
 // bfd-full-1500 (Blackfathom Deeps step 184, Blackfathom Deeps 2026-12-09): the lead bot stood 12 yd over its floor
 // (the height read -57.4 vs floor -69.7), every summon to it was refused (SummonLeadFloorOk), and the off-floor pause
 // had no way out: three resumes paused again within 10-25 s and only a GM could move the lead bot. It is the same
-// stuck-lead rescue the walk back has: out of combat, the lead bot is teleported to the last reached point on the way it
-// came (LastReachedBefore, then SafePointAtOrBefore: never beside a live pack), once a step and kStrandTries a step,
-// and the walk back goes on from there. False: the pause as before (in combat, the step's latch used, no reached point).
+// stuck-lead rescue the walk back has: out of combat, the lead bot is teleported to the point of the party's last
+// cleared fight, else the last reached point on the way it came (LastReachedBefore, then SafePointAtOrBefore: never
+// beside a live pack), once a step and kStrandTries a step, and the walk back goes on from there. bfd-full7-0015
+// step 192: the last reached move point lay nine pull rows and ~180 yd behind a party that had cleared them, so a
+// cleared fight's own point, dry and out of every live pack's reach, comes first. False: the pause as before (in
+// combat, the step's latch used, no reached point).
 inline bool OffFloorRescue(Run& r, const Facts& f)
 {
     if (r.state != State::Running || !r.plan || !f.leadAlive || !f.leadOffFloor || f.leadInCombat ||
@@ -13313,7 +13317,10 @@ inline bool OffFloorRescue(Run& r, const Facts& f)
     std::size_t const last = LastReachedBefore(r, r.step);
     if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
         return false;
-    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
+    std::size_t target = SafePointAtOrBefore(r, f.team, last, &f);
+    std::size_t const cleared = LastClearedFight(r, f.team, last);
+    if (cleared != static_cast<std::size_t>(-1) && SafePointAtOrBefore(r, f.team, cleared, &f) == cleared)
+        target = cleared;
     if (target == static_cast<std::size_t>(-1))
         return false;
     const PlanStep& p = r.plan->steps[target];
