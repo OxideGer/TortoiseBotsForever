@@ -2,7 +2,8 @@
 
 tools/test_dungeon_run_policy.cpp proves the rules (TestLastReachedStandRowTable_1248, TestPullWipeOffStandTable_1248,
 TestPullReturnToStandDueTable_1248, TestPlainPullWipeReturnsToTheStand_1248, TestResumeAtAPullReturnsToTheStand_1248,
-TestStrandedTargetTable_1248, TestStrandedTakesTheLastStandRow_1248, TestOtherPartUsesTheLastStandRow_1248). These pins
+TestStrandedTargetTable_1248, TestStrandedTakesTheLastStandRow_1248, TestOtherPartUsesTheLastStandRow_1248,
+TestReturnTargetDecisionTable_1248, TestFullWipeKeepsTheSelectedStand_1248, the refused-stand rows). These pins
 keep the wiring a standalone policy test does not reach: the wipe regroup decides the stand return, the regroup's end
 arms the same return for a resume, a released party may leave the entrance fight, and the stranded/other-part rescues
 target the stand row.
@@ -22,7 +23,7 @@ def text(rel):
 class ReviveReturnWiring(unittest.TestCase):
     def test_the_wipe_regroup_decides_the_stand_return_for_a_pull_or_boss(self):
         policy = text("runtime/DungeonRunPolicy.h")
-        self.assertIn("(standOwed || PullWipeOffStand(r, f, deathSpotKnown))", policy)
+        self.assertIn("DecideReturnFor(r, f, fullWipeReturn, deathSpotKnown, false).to == ReturnTo::Stand", policy)
         self.assertNotIn("StandPullWipeOffStand(", policy)
 
     def test_the_regroups_end_arms_the_stand_return_for_a_resume(self):
@@ -44,6 +45,33 @@ class ReviveReturnWiring(unittest.TestCase):
         graveyard = policy[policy.index("inline bool WipeGraveyardFight("):]
         graveyard = graveyard[:graveyard.index("for (const UnitFact& u : f.engagedUnits)")]
         self.assertIn("    if (WipeReturnKeepsBodies(r))\n        return false;", graveyard)
+
+    def test_one_return_decision_serves_the_wipe_the_resume_and_the_fallback(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        # the pure function, and the three callers that go through its facts-reading wrapper
+        self.assertIn("inline ReturnTargetDecision DecideReturnTarget(const ReturnTargetInput& in)", policy)
+        wipe = policy[policy.index("inline std::size_t StandRowReturnPoint("):]
+        wipe = wipe[:wipe.index("inline std::size_t ReturnStandWalkPoint(")]
+        self.assertIn("DecideReturnTarget(in)", wipe)  # a full wipe keeps the selected stand (the return's destination)
+        due = policy[policy.index("inline bool PullReturnToStandDue("):]
+        due = due[:due.index("// A unit of the current step's own read")]
+        self.assertIn("DecideReturnFor(r, f, false, false, r.standRefused).to == ReturnTo::Stand", due)
+        walk = policy[policy.index("inline void StartWalkBack("):]
+        walk = walk[:walk.index("// Issue #828 (live wipes of Shadowfang Keep")]
+        self.assertIn("DecideReturnFor(r, f, false, false, refused)", walk)
+        self.assertNotIn("StandPullRowStand(r) && last + 1 == r.step", walk)
+        # a refused stand never ends on a proximity shortcut
+        self.assertIn("bool const standRowWalkBack = standPending ||", walk)
+
+    def test_a_blocked_stand_pauses_instead_of_a_plain_repull(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        at = policy.index("if (r.standWalkBlocked && r.state != State::Paused)")
+        self.assertIn("Pause(r, \"wipe return refused: \"", policy[at:at + 400])
+
+    def test_the_refusal_latches_use_the_selected_stand_not_only_a_stand_pull(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("r.strandIdx == WipeReturnStandRowIdx(r) &&", policy)
+        self.assertIn("r.standRefused && r.plan && r.walkBackIdx == ReturnStandWalkPoint(r)", policy)
 
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")

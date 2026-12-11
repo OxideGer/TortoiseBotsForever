@@ -15143,11 +15143,11 @@ static void TestStandPullRescueLatchesAnUnreadStand_1104()
 // no refusal and no fresh read of it. The refusal is kept, so the walk back reads the stand before passing it: a held
 // read pauses with the refusal again, a clear one walks to it and ends it. Fails before the fix: the resume cleared
 // the refusal and the walk back walked into the unread stand.
-static void TestStandPullRefusedStandSurvivesResume_1104()
+static void RefusedStandSurvivesResumeBody_1104(std::uint32_t flags)
 {
     DungeonPlan plan;
     plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, flags)};
     // The walk back to the stand of a refused rescue: the lead bot at the earlier point, the stand read held there and
     // the walk back paused with the return's refusal.
     auto walkBackToTheHeldStand = [&plan](Run& r)
@@ -15212,6 +15212,205 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
     standClear.rescueReach.clear(); // read clear: no live hostile holds the stand
     CHECK(Tick(c, standClear) == "move 50.0 0.0 0.0");
     CHECK(!c.standRefused);
+}
+
+static void TestStandPullRefusedStandSurvivesResume_1104()
+{
+    RefusedStandSurvivesResumeBody_1104(ai::kPlanFlagStandPull);
+}
+
+// #1248: the same refusal that survives a resume on a PLAIN pull row (no stand-pull flag): the walk back reads the
+// stand before passing it, pauses on a held read and walks on a clear one.
+static void TestPlainPullRefusedStandSurvivesResume_1248()
+{
+    RefusedStandSurvivesResumeBody_1104(0);
+}
+
+// #1248 (Codex finding 2, named row): a refused stand never allows a plain re-pull. The party stands ON the stand it
+// refused (a resume after the pause): the walk back does not end on "on the last point already", it reads the stand
+// first and pauses while it is held; a clear read lifts the refusal.
+static void TestRefusedStandUnderThePartyNeverStays_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    r.standRefused = true; // the return refused the stand before the pause; the resume keeps it
+    Pause(r, "wipe return refused: the stand of step 3 is still held (the party does not walk back into it)");
+    CHECK(Resume(r));
+    CHECK(r.standRefused);
+    Facts on = StandRow1104Up(50.0f); // the party stands on the refused stand
+    on.rescueRead = false;
+    CHECK(Tick(r, on).empty());
+    CHECK(r.walkBack && r.walkBackIdx == 2); // no "on the last point already": the stand is read before the pull
+    CHECK(Tick(r, on).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(Tick(r, ReadHeldAt(on, 50.0f)).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+}
+
+// #1248 (Codex finding 2, named rows): the stand an ordinary pull or a boss row's return refused before any teleport.
+// The fallback walks to the newest earlier point the return accepts; the lead bot standing beside the pack (25 yd from
+// the pull point, inside the old proximity shortcut) never ends it without a move, and the return never lets the party
+// pull from where it stands.
+static void RefusedStandFallbackBody_1248(PlanStepKind kind)
+{
+    DungeonPlan plan;
+    PlanStep row = kind == PlanStepKind::Boss ? Step(PlanStepKind::Boss, 80.0f) : PullStep(80.0f, {1});
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Move, 50.0f),
+        row};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty()); // the return arms for the stand
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    // The glue's read: live hostiles hold the stand, and a member on another map stops the rescue before it moved.
+    Facts held = ReadHeldAt(up, 50.0f);
+    held.members[0].yd = 1000.0f;
+    CHECK(Tick(r, held).empty());
+    CHECK(r.standRefused);
+    CHECK(r.state == State::Running);
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the earlier point, never "back near the step already"
+    CHECK(!r.walkBackDue);
+}
+
+static void TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248()
+{
+    RefusedStandFallbackBody_1248(PlanStepKind::Pull);
+}
+
+static void TestBossRefusedStandFallsBackToAnEarlierPoint_1248()
+{
+    RefusedStandFallbackBody_1248(PlanStepKind::Boss);
+}
+
+// #1248 (Codex finding 2): the stand refused and no earlier point left: the run pauses, never a plain re-pull.
+static void TestRefusedStandWithNoFallbackPauses_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 1);
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.wipeReturnStandRow && r.strandIdx == 0);
+    Facts held = ReadHeldAt(up, 50.0f);
+    held.members[0].yd = 1000.0f;
+    Tick(r, held);
+    CHECK(r.state == State::Paused);
+    CHECK(!r.walkBack);
+    CHECK(r.note.find("wipe return refused:") == 0);
+}
+
+// #1248 (Codex finding 1, named row): a FULL wipe keeps the selected stand. The last row the party stood on is a rest
+// row reached after the last move checkpoint: the revived party is teleported there, not rows back to the checkpoint;
+// the full wipe's own release classification stays (no stand-row latch).
+static void TestFullWipeKeepsTheSelectedStand_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(100.0f, {1})};
+    plan.steps[3].radius = 5.0f; // the pack's reach holds neither the rest row nor the move point
+    {
+        Run r = Start(&plan, 3);
+        r.startStep = 0; // the run walked the plan from its start: the rest row was reached
+        r.checkpoint = 1;
+        r.routeKnown = true;
+        Facts dead = Party(100.0f);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+        dead.members.clear();
+        CHECK(Tick(r, dead).empty());
+        CHECK(r.regroup && r.wipeReturnDue && !r.wipeReturnStandRow);
+        CHECK(Tick(r, dead) == "revive party");
+        for (int i = 0; i < 10; ++i)
+            Tick(r, dead);
+        Facts up = Party(0);
+        up.leadX = 0.0f;
+        up.leadY = 500.0f; // the entrance, off the plan's line
+        up.seen = false;
+        up.members = {Mem("Ann", 5), Mem("Bo", 5), Mem("Cy", 5), Mem("Di", 5)};
+        up.maxMemberYd = 5;
+        up.pointLiquid = [](float, float, float) { return false; };
+        up.pointFloorZ = [](float, float, float z) { return z; };
+        CHECK(Tick(r, up).empty());
+        CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.wipeReturnStandRow);
+        CHECK(r.strandIdx == 2); // the rest row, not the move checkpoint of step 2
+    }
+}
+
+// #1248: the one return decision (DecideReturnTarget): every input combination. Named rows: a full wipe keeps the
+// selected stand even with the party standing at it (Codex 1); a refused stand never stays, at the stand or off it
+// (Codex 2), with a fallback it goes there and without one it pauses; a plain return (no stand row) decides nothing.
+static void TestReturnTargetDecisionTable_1248()
+{
+    std::size_t const none = static_cast<std::size_t>(-1);
+    int rows = 0;
+    for (int full = 0; full < 2; ++full)
+        for (int st = 0; st < 3; ++st)
+            for (int at = 0; at < 2; ++at)
+                for (int hasFallback = 0; hasFallback < 2; ++hasFallback)
+                    for (int hasStand = 0; hasStand < 2; ++hasStand)
+                    {
+                        ReturnTargetInput in;
+                        in.fullWipe = full != 0;
+                        in.stand = static_cast<ReturnStand>(st);
+                        in.standIdx = hasStand ? 7 : none;
+                        in.fallbackIdx = hasFallback ? 3 : none;
+                        in.partyAtStand = at != 0;
+                        ReturnTargetDecision const d = DecideReturnTarget(in);
+                        ReturnTo want = ReturnTo::Plain;
+                        std::size_t wantIdx = none;
+                        if (st == 0 || !hasStand)
+                            want = ReturnTo::Plain; // no stand row: the plain return decides
+                        else if (st == 2)
+                        {
+                            want = hasFallback ? ReturnTo::Fallback : ReturnTo::Pause;
+                            wantIdx = hasFallback ? 3 : none;
+                        }
+                        else if (full || !at)
+                        {
+                            want = ReturnTo::Stand;
+                            wantIdx = 7;
+                        }
+                        else
+                        {
+                            want = ReturnTo::Stay;
+                            wantIdx = 7;
+                        }
+                        CHECK(d.to == want);
+                        CHECK(d.idx == wantIdx);
+                        // A pull from where the party stands only when nothing is owed or it already stands at the
+                        // selected stand: never after a refused stand, never after a full wipe.
+                        CHECK(d.rePullAllowed == (want == ReturnTo::Plain || want == ReturnTo::Stay));
+                        ++rows;
+                    }
+    CHECK(rows == 48);
+    // Named rows.
+    ReturnTargetInput full;
+    full.fullWipe = true;
+    full.stand = ReturnStand::Selected;
+    full.standIdx = 5;
+    full.partyAtStand = true;
+    CHECK(DecideReturnTarget(full).to == ReturnTo::Stand && DecideReturnTarget(full).idx == 5);
+    ReturnTargetInput refused;
+    refused.stand = ReturnStand::Refused;
+    refused.standIdx = 5;
+    refused.partyAtStand = true;
+    refused.fallbackIdx = 2;
+    CHECK(DecideReturnTarget(refused).to == ReturnTo::Fallback && !DecideReturnTarget(refused).rePullAllowed);
+    refused.fallbackIdx = none;
+    CHECK(DecideReturnTarget(refused).to == ReturnTo::Pause && !DecideReturnTarget(refused).rePullAllowed);
+    CHECK(DecideReturnTarget(ReturnTargetInput()).to == ReturnTo::Plain);
 }
 
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
@@ -67307,6 +67506,13 @@ int main()
     TestStandPullRescueLatchesTheHeldStand_1104();
     TestStandPullRescueLatchesAnUnreadStand_1104();
     TestStandPullRefusedStandSurvivesResume_1104();
+    TestPlainPullRefusedStandSurvivesResume_1248();
+    TestRefusedStandUnderThePartyNeverStays_1248();
+    TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248();
+    TestBossRefusedStandFallsBackToAnEarlierPoint_1248();
+    TestRefusedStandWithNoFallbackPauses_1248();
+    TestFullWipeKeepsTheSelectedStand_1248();
+    TestReturnTargetDecisionTable_1248();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
