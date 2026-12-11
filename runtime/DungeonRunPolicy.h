@@ -21467,7 +21467,12 @@ inline void WipeReturnLanded(Run& r, std::size_t target, const std::string& note
     r.strandTries = 0;
     r.strandWaits = 0;
     r.step = target;
-    NoteCheckpoint(r, target);
+    // A stand-row return may land on a rest or hold row; the checkpoint stays a route move point (the walk back
+    // replays move points), so it takes the last one at or before the landing.
+    if (IsMovePoint(r.plan->steps[target]))
+        NoteCheckpoint(r, target);
+    else if (std::size_t const move = LastReachedBefore(r, target + 1); move != static_cast<std::size_t>(-1))
+        NoteCheckpoint(r, move);
     // #812's wipe state stays: the run walks forward to the wipe's area again, rests to full on the way and counts
     // the next wipe there towards the wipe loop (SyncDeathRoundArea).
     r.deathRoundHold = r.deathRoundAreaOn && target < r.deathRoundMinStep;
@@ -21816,8 +21821,16 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         r.strandStep = r.step;
         r.strandApproach = false; // the skip went through: nothing to pause for after it
         r.strandWipe = false;
+        // The lead bot stands on that point (kArriveYd): past every hole before it. The checkpoint stays a route move
+        // point (a stand-row target may be a rest or hold row), so a non-move landing takes the last one before it.
         if (!r.strandParty && !skipPoint)
-            NoteCheckpoint(r, r.strandIdx); // the lead bot stands on that point (kArriveYd): past every hole before it
+        {
+            if (IsMovePoint(r.plan->steps[r.strandIdx]))
+                NoteCheckpoint(r, r.strandIdx);
+            else if (std::size_t const move = LastReachedBefore(r, r.strandIdx + 1);
+                     move != static_cast<std::size_t>(-1))
+                NoteCheckpoint(r, move);
+        }
         r.strandReplay = false; // used: no replay after it
         r.strandBotOnly = false; // used: no player recheck after it
         r.strandFromOtherPart = false; // used: no player pause after it

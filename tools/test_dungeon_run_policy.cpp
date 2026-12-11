@@ -15180,6 +15180,8 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
         CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
         CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
         CHECK(r.state == State::Paused);
+        CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+        CHECK(r.standRefused);
         return arrived;
     };
     Run r = Start(&plan, 3);
