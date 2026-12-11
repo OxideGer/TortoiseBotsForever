@@ -3423,9 +3423,9 @@ struct Run
     std::uint32_t standPullCapMs = 0;
     // The step's stand-pull wait gave its answer (MarkStandPullSpent: the row's pause, or the plain pull the key allows),
     // whichever path read the row last (the name is the NoWalk pause it first served). A resume keeps it, as it keeps the
-    // clocks, so the same wait never pauses twice; StandPullWaitStateOf reads it as `answered` and ends the wait there, no
-    // read reopening it. Not set when the counter simply reached the ceiling: the gate then pauses once for such a row
-    // before the plain pull.
+    // clocks, so the same wait never pauses twice; StandPullWaitStateOf reads it as `answered` and ends a wait that has a
+    // unit to pull there, no read reopening it (an unlocated own formation keeps its bounded hold at the stand instead).
+    // Not set when the counter simply reached the ceiling: the gate then pauses once for such a row before the plain pull.
     bool standPullNoWalkAsked = false;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
@@ -3498,10 +3498,11 @@ struct Run
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
     std::size_t standPullOwnStep = static_cast<std::size_t>(-1);
-    // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation while the
-    // read's nearest Left unit is another formation's (bounded as the gate's own wait: two loops, 180 s, with straggler
-    // pull off and no plan boss, else 600 s; then the row's clear rules as before, no new pause), and what decided the
-    // row's last check (one line for the decision capture: listed / formation read / known; empty: not checked).
+    // StandPullAwayWait (#942): the wait after the stand-pull gate was spent for the row's own formation with no unit of
+    // it in the read (its nearest Left unit another formation's, an unread one's, or none; bounded as the gate's own
+    // wait: two loops, 180 s, with straggler pull off and no plan boss, else 600 s; then the row's clear rules as
+    // before, no new pause), and what decided the row's last check (one line for the decision capture: listed /
+    // formation read / known; empty: not checked).
     std::uint32_t standPullAwayExtraMs = 0;
     std::string standPullAwayWhy;
     std::uint32_t patrolWaitMs = 0; // a pull step: time spent waiting for a patroller outside the radius (WaitForPatroller)
@@ -23193,6 +23194,10 @@ struct StandPullWait
     // a resume keeps it, as it keeps the clocks).
     bool pauseAfterWait = false;
     bool answered = false;
+    // The formation the wait is for has no unit in the read (alive out of sight, nothing listing it and no unit of it the
+    // read knows): nothing can be pulled where it walks, so the step's answer cannot spend the wait — it keeps its bound
+    // (StandPullAwayWait's extra wait) instead of going on to a pull, a plain pull or a clear of the pack.
+    bool unlocated = false;
 };
 
 // The one decision every stand-pull wait takes, the gate's pick and the away formation's known unit alike: the patrol's
@@ -23200,12 +23205,14 @@ struct StandPullWait
 // the tick it is reached. The ceiling decides on its own tick: a two-lap wait of 1,800 s reached with 60 s of another
 // patrol's time has the picked patrol's own clock 60 s short, and the read after it may list the formation (visible, out
 // of shot) and leave the wait with nothing to wait for, so a pause left for that tick would never come. A wait that ends
-// in a pause pauses once per step, and its answer is terminal: after a resume no clock reopens the wait, a read that
-// finds another formation whose lap is longer and a ceiling it would raise included.
+// in a pause pauses once per step, and its answer is terminal for a wait with a unit to pull: after a resume no clock
+// reopens the wait, a read that finds another formation whose lap is longer and a ceiling it would raise included. An
+// unlocated wait (the row's own formation alive out of sight, no unit of it in the read) is no such answer: nothing can be
+// pulled where it walks, so the answer cannot spend it and the row keeps its bound at the stand without a second pause.
 inline StandPullWaitState StandPullWaitStateOf(StandPullWait const& w)
 {
     if (w.answered)
-        return StandPullWaitState::Spent;
+        return w.unlocated ? StandPullWaitState::Waiting : StandPullWaitState::Spent;
     if (w.waitedMs < w.waitMs && w.rowMs < w.capMs)
         return StandPullWaitState::Waiting;
     return w.pauseAfterWait ? StandPullWaitState::PauseNow : StandPullWaitState::Spent;
@@ -23692,11 +23699,13 @@ inline void ScopeStandPullFacts(Run& r, Facts& f)
 // entries, two patrol loops (kPatrolPullCycleMs x2, 180 s), then the row's pull goes out on the formation's unit the
 // read knows (Facts::packNearestLeft of that formation, pulled where it walks as StepFightHoldTick re-pulls a survivor,
 // bounded by AiPlayerbot.DungeonRunPackClearRepulls, then a pause naming it). No unit of it known, a boss row, or
-// straggler pull on: the stand pull's own 600 s, then a pause once (after a resume the row is a plain pull). A row
-// never counts its pack cleared while the wait runs. A member listed counts unless it was passed (a pull that drew no
-// fight); one out of reach, given up on or not attackable still stands in the read and counts. With the gate spent and the read's nearest Left unit another formation's (formation read, not
-// the pack's), the row's own formation decides: it waits once more on the same bound (Run::standPullAwayExtraMs), then
-// the clear rules as before (no second pause). Run::standPullAwayWhy keeps what decided, for the decision capture.
+// straggler pull on: the stand pull's own 600 s, then a pause once. A row never counts its pack cleared while the wait
+// runs. A member listed counts unless it was passed (a pull that drew no fight); one out of reach, given up on or not
+// attackable still stands in the read and counts. With the gate spent and no unit of the row's own formation in the read
+// (its nearest Left unit another formation's, an unread one's, or none), the row's own formation decides: the step's answer
+// spends only a wait that had a unit to pull (StandPullWaitStateOf), so the row waits once more on the same bound
+// (Run::standPullAwayExtraMs), a resume included, and only then the clear rules as before (no second pause).
+// Run::standPullAwayWhy keeps what decided, for the decision capture.
 // `order`: the pull's order (null: hold only, as before). True: this tick waits or pulls.
 inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::string* order = nullptr)
 {
@@ -23762,9 +23771,16 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     // blocker that held 150 s must not use up the target's lap allowance, and the gate's ceiling grows by that time.
     std::uint32_t const waitedMs = r.standPullMs - std::min(r.standPullMs, r.standPullOtherMs);
     bool const pullOut = bounded && known && order;
-    // The step's answer is terminal (Run::standPullNoWalkAsked): a read after the resume neither raises the deadline nor
-    // reopens the wait, so a formation whose lap is longer than the one the pause ran out is pulled, never waited for again.
-    if (r.standPullNoWalkAsked && !pullOut)
+    // The formation is unlocated when the read knows no unit of it at all (its nearest Left unit is another formation's, an
+    // unread one's, or there is none): nothing can be pulled where it walks.
+    bool const unlocated = !known;
+    // The step's answer is terminal for a located wait (Run::standPullNoWalkAsked): a read after the resume neither raises
+    // the deadline nor reopens the wait, so a formation whose lap is longer than the one the pause ran out is pulled, never
+    // waited for again. StandPullWaitStateOf decides it, as it does every stand-pull wait: an unlocated one is not spent by
+    // the answer, it keeps the bound below at the stand, so a paused row never goes on to clear a pack that is still alive.
+    if (r.standPullNoWalkAsked && !pullOut &&
+        StandPullWaitStateOf(StandPullWait{waitMs, waitedMs, r.standPullMs, StandPullCapMs(r), pauseAfterLoop, true, unlocated}) ==
+            StandPullWaitState::Spent)
     {
         r.standPullAwayWhy = why + ": gate spent";
         return false;
@@ -23772,23 +23788,26 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
     if (bounded && !r.standPullNoWalkAsked)
         r.standPullCapMs = std::max(r.standPullCapMs, std::min(waitMs + r.standPullOtherMs, std::max(kPatrolLapMaxWaitMs, waitMs)));
     // Spent (a pause and resume, or another hold's bound): as before, unless the bounded wait pulls a known unit, or the
-    // read knows only another formation's unit: then the row waits for its own once more, on the same bound (waitMs:
-    // two loops with straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules
-    // decide as before (no second pause).
+    // read knows no unit of the row's own formation (its own alive out of sight, the nearest Left unit another formation's,
+    // an unread one's or none): then the row waits for its own once more, on the same bound (waitMs: two loops with
+    // straggler pull off and no plan boss, else the gate's 600 s), and after it the row's clear rules decide as before (no
+    // second pause).
     if (r.standPullMs >= StandPullCapMs(r) && !pullOut)
     {
-        if (!knownOther || r.standPullAwayExtraMs >= waitMs)
+        if (!unlocated || r.standPullAwayExtraMs >= waitMs)
         {
-            r.standPullAwayWhy = why + (knownOther ? ": gate spent, extra wait spent" : ": gate spent");
+            r.standPullAwayWhy = why + (unlocated ? ": gate spent, extra wait spent" : ": gate spent");
             return false;
         }
         r.standPullAwayExtraMs += dt;
         r.standPullAwayWhy = why + ": gate spent, waiting for the own formation";
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
-        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (the nearest unit left, " +
-            std::to_string(f.packNearestLeft.entry) + " " + GuidArg(f.packNearestLeft.guid) +
-            ", is another formation's): waiting at the stand for it to come round, at most " +
-            std::to_string(waitMs / 1000) + " s more";
+        std::string const nearest = !f.packNearestLeft.guid
+            ? std::string("no unit of it in the read")
+            : "the nearest unit left, " + std::to_string(f.packNearestLeft.entry) + " " + GuidArg(f.packNearestLeft.guid) +
+                (knownOther ? ", is another formation's" : ", has no formation read");
+        r.note = "patrol pull: the pack's formation " + GuidArg(away) + " is alive out of sight (" + nearest +
+            "): waiting at the stand for it to come round, at most " + std::to_string(waitMs / 1000) + " s more";
         return true;
     }
     r.standPullAwayWhy = why + (pullOut && waitedMs >= waitMs ? ": pulling the known unit" : ": waiting");
