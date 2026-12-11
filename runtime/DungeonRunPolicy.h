@@ -3900,6 +3900,9 @@ struct Run
     // fx::DropLoneTrash on this flag, ReadRescueFacts): a rescue or wipe-return landing counts every aggressive unit.
     bool rescueScanGate = false;
     float rescueScanX = 0.0f, rescueScanY = 0.0f, rescueScanZ = 0.0f;
+    // The point's own ask answered this attempt (the rescue is armed). One that never did is no proven hold: the regroup
+    // hold and its pause say the point is unread instead of naming live hostiles no scan found.
+    bool rescuePointRead = false;
     // The ticks waited for that read (kRescueScanWaitMs, then the point counts as held), the earlier clear points
     // read in turn when a held point has no group to join (kRescueBackReads), the one whose read is pending, and the
     // point the next search starts below.
@@ -6034,6 +6037,7 @@ inline void ResetStep(Run& r)
     r.strandParty = false;
     r.rescueHoldMs = 0;
     r.rescueScanWanted = false;
+    r.rescuePointRead = false;
     r.rescueScanMs = 0;
     r.rescueJoinScanMs = 0;
     r.rescueJoinRereads = 0;
@@ -12563,6 +12567,7 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 r.strandY = r.leadLastY;
                 r.strandZ = r.leadLastZ;
                 r.rescueScanMs = 0;
+                r.rescuePointRead = false;
                 r.rescueBackReads = 0;
                 r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
                 RequestRescueScan(r, r.walkBackIdx); // the rescue only goes onto a point the glue read
@@ -13195,6 +13200,16 @@ inline void RequestRescueScanAt(Run& r, float x, float y, float z)
     r.rescueScanZ = z;
 }
 
+// Spends the ask armed for the spot (x, y, z) once the policy has refused that spot: the glue scans the grids round a
+// point only while the run asks for it (TbRunFacts: ReadRescueFacts under rescueScanWanted), so an ask left open after
+// its point was refused has the grids round it scanned again every tick of a regroup hold. An ask for another spot
+// (the walk back's stand, or a join's) stays.
+inline void SpendRescueAsk(Run& r, float x, float y, float z)
+{
+    if (r.rescueScanWanted && ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, x, y, z) <= kArriveYd)
+        r.rescueScanWanted = false;
+}
+
 inline void RescueDue(Run& r, const Facts& f, std::size_t target)
 {
     StrandCountsForStep(r);
@@ -13216,6 +13231,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
     r.rescueJoinAnswered = false;
+    r.rescuePointRead = false;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -18674,6 +18690,7 @@ inline void SendRescue(Run& r, const Facts& f, float tx, float ty, float tz, con
     order = "rescue from " + now + " to " + Num(tx) + " " + Num(ty) + " " + Num(tz) + (r.strandApproach ? " skip" : "");
     r.note = "the lead bot is stranded at " + now + " with no way back: teleporting it to " + chosen;
     r.rescueScanWanted = false; // the read was used (a later rescue asks again)
+    r.rescuePointRead = false;
     r.rescueScanMs = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
@@ -22318,6 +22335,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     std::size_t dest = r.strandIdx;
     std::string chosen = target;
     bool held = false;
+    // Why the point is held, for the regroup hold's note and pause: a wet or off-floor point and an unread one are no
+    // live hostile's doing, and the pause named live hostiles for both.
+    char const* heldWhy = "is held by live hostiles";
     // An earlier point's read is pending or just answered: the glue reads one point a tick, so the plan point's own
     // read is gone meanwhile (rescueBackIdx says which point is being judged).
     if (r.rescueBackIdx != static_cast<std::size_t>(-1))
@@ -22329,6 +22349,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             PointInLiquid(&f, back.x, back.y, backLandingZ))
         {
             r.rescueBackFrom = r.rescueBackIdx; // in liquid or off its landing's floor: the next one back
+            SpendRescueAsk(r, back.x, back.y, back.z); // refused without a read: its ask is spent, never a scan a tick
             r.rescueBackIdx = static_cast<std::size_t>(-1);
             r.rescueScanMs = 0;
         }
@@ -22367,7 +22388,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         }
         else
         {
-            r.rescueBackFrom = r.rescueBackIdx; // no read after kRescueScanWaitMs: no answer is no safe point
+            // No read after kRescueScanWaitMs: no answer is no safe point, and the wait's ask is spent with it (an
+            // open one would keep the grid scan going through the regroup hold).
+            SpendRescueAsk(r, back.x, back.y, back.z);
+            r.rescueBackFrom = r.rescueBackIdx;
             r.rescueBackIdx = static_cast<std::size_t>(-1);
             r.rescueScanMs = 0;
         }
@@ -22386,7 +22410,13 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         float landingZ = p.z;
         if (!r.strandApproach && (!RescueLandingZ(f, ordX, ordY, ordZ, landingZ) || PointInLiquid(&f, p.x, p.y, p.z) ||
                 PointInLiquid(&f, p.x, p.y, landingZ)))
+        {
             held = true;
+            heldWhy = "is in liquid or off the lead bot's floor";
+            // Refused without a read: its ask is spent, so the regroup hold is no grid scan a tick. Any ask for another
+            // spot (an earlier point's, a join's) stays.
+            SpendRescueAsk(r, p.x, p.y, p.z);
+        }
         else if (const std::vector<StandPackReach>* const liveRead = RescueLiveReach(f, destX, destY, destZ))
         {
             // Judged here: the point's ask is spent (the join asks for its spot's own, and a later landing re-reads on
@@ -22395,6 +22425,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             // An approach skip's live hostiles are judged at its landing, where the teleport puts the lead bot (the ordered
             // coordinates, the floor plus kSkipFloorAboveYd), not at the plan point. An ordinary rescue is judged at that
             // same landing: a unit outside the aggro cutoff at the row's own z can be inside it where the bot lands.
+            r.rescuePointRead = true; // answered: the hold names hostiles, not an unread point
             if (r.strandApproach && f.pointFloorZ)
             {
                 held = SkipReadHostilesHold(r, f, p, *liveRead, ordX, ordY,
@@ -22412,7 +22443,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             return true;
         }
         else
-            held = true; // no read answered (or an earlier point was just rejected): never the plan point's own word
+        {
+            // No read answered (or an earlier point was just rejected): never the plan point's own word. An ask the
+            // wait spent is closed with it, so the regroup hold does not scan the grids round the point every tick.
+            held = true;
+            if (!r.rescuePointRead)
+                heldWhy = "has no live-hostile read"; // no scan ever answered for it: no proven hold
+            SpendRescueAsk(r, p.x, p.y, p.z);
+        }
     }
     // The stand-row return's stand was read held, or its read never answered: the refusal sticks for the step, so the
     // walk back the rescue falls back to never takes an earlier point's later read for the stand's and walks the party
@@ -22635,13 +22673,13 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             if (r.rescueHoldMs >= kRescueHoldMs)
             {
                 Pause(r, "the stranded lead bot has nowhere safe to go: the point of step " +
-                    std::to_string(r.strandIdx + 1) + " is held by live hostiles and " +
+                    std::to_string(r.strandIdx + 1) + " " + heldWhy + " and " +
                     (partyOff.empty() ? "no member stands out of combat to join" : partyOff) +
                     " (put the party together, then .bot run resume)");
                 return true;
             }
-            r.note = "the lead bot is stranded: the point of step " + std::to_string(r.strandIdx + 1) +
-                " is held by live hostiles and " +
+            r.note = "the lead bot is stranded: the point of step " + std::to_string(r.strandIdx + 1) + " " +
+                heldWhy + " and " +
                 (partyOff.empty() ? "no member stands out of combat to join it to" : partyOff) + " (regrouping)";
             return true;
         }

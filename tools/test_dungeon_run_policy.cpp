@@ -25387,6 +25387,82 @@ static void TestAnUnansweredPartyJoinScanClosesItsAsk()
     CHECK(run.note.find("the party's spot (Aaa) is held") == std::string::npos);
 }
 
+// TBF #1248 r7: a rescue point the policy refuses before any teleport is no read's subject either. Its ask used to
+// stay open when the point failed the liquid/floor check, and when its wait ended with no answer, so the glue scanned
+// the grids round it every tick of the regroup hold (ReadRescueFacts under rescueScanWanted) and the pause named live
+// hostiles no scan had found. The refusal spends the ask, and the hold names its own reason.
+static void TestARefusedRescuePointSpendsItsAsk()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    auto stranded = [&plan]()
+    {
+        Run r = Start(&plan, 2);
+        NoteCheckpoint(r, 0);
+        r.walkBack = true;
+        r.walkBackIdx = r.walkBackStart = 1;
+        r.strandDue = true;
+        r.strandIdx = 1;
+        r.rescueScanWanted = true; // the ask RescueDue made a tick before
+        r.rescueScanX = -422.4f;
+        r.rescueScanY = 82.4f;
+        r.rescueScanZ = -172.9f;
+        return r;
+    };
+    {
+        // The point stands in liquid: refused without a read, so its ask is spent with the refusal and the regroup
+        // hold is no grid scan a tick.
+        Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+        f.pointLiquid = [](float, float, float) { return true; };
+        Run r = stranded();
+        CHECK(Tick(r, f).empty());
+        CHECK(!r.rescueScanWanted);
+        CHECK(r.strandDue); // the rescue is still the one holding the walk back
+        CHECK(r.note.find("the point of step 2 is in liquid or off the lead bot's floor") != std::string::npos);
+        int heldTicks = 0;
+        for (int i = 0; i < 100 && r.state == State::Running; ++i)
+        {
+            CHECK(!r.rescueScanWanted); // the hold has nothing to scan
+            Tick(r, f);
+            ++heldTicks;
+        }
+        CHECK(r.state == State::Paused);
+        // The pause names the refusal's own reason, never live hostiles no scan found.
+        CHECK(r.note.find("the point of step 2 is in liquid or off the lead bot's floor") != std::string::npos);
+        CHECK(r.note.find("live hostiles") == std::string::npos);
+        CHECK(heldTicks + 1 >= static_cast<int>(kRescueHoldMs / kTickMs)); // the first hold tick is the one above
+    }
+    {
+        // The point's read never answers (the host's grids stay unloaded): each wait spends its ask, the earlier points
+        // included, and the hold that ends in the pause has no ask open to scan the grids every tick.
+        Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+        Run r = stranded();
+        int asks = 0;
+        bool wasOpen = false;
+        float lastX = 0.0f, lastY = 0.0f;
+        for (int i = 0; i < 100 && r.state == State::Running; ++i)
+        {
+            if (r.note.find("(regrouping)") != std::string::npos)
+                CHECK(!r.rescueScanWanted); // the hold has no ask open to scan the grids
+            bool const open = r.rescueScanWanted;
+            if (open && (!wasOpen || r.rescueScanX != lastX || r.rescueScanY != lastY))
+                ++asks;
+            wasOpen = open;
+            lastX = r.rescueScanX;
+            lastY = r.rescueScanY;
+            Tick(r, f);
+        }
+        CHECK(r.state == State::Paused);
+        // One ask per point its wait is spent on (the point and the earlier ones the hold reads): never a fresh ask a
+        // tick once the wait is over.
+        CHECK(asks <= 1 + static_cast<int>(kRescueBackReads));
+        CHECK(r.note.find("the point of step 2 has no live-hostile read") != std::string::npos);
+        CHECK(r.note.find("held by live hostiles") == std::string::npos);
+    }
+}
+
 // ZG walk 33 f step 438 / c-r6 step 452: the rescue teleport put the lead bot in the canal at -11944.3 -1353.9 62.3
 // ("lead in water: yes") and the run stranded there. No rescue, strand or return point may be a point in liquid: the
 // pickers fall back to the previous dry candidate.
@@ -68539,6 +68615,7 @@ int main()
     TestStrandedJoinReprobesAHeldSpot();
     TestStrandedJoinScansOnlyOnItsRequest();
     TestAnUnansweredPartyJoinScanClosesItsAsk();
+    TestARefusedRescuePointSpendsItsAsk();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();
     TestThePartyJoinIsBoundedByThePlan();
     TestThePartyJoinKeepsTheBaseFallbacks();
