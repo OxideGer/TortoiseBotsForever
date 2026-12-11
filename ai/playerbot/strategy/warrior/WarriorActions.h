@@ -456,6 +456,14 @@ namespace ai
         {
             if (!ai->HasSpell("piercing howl"))
                 return false;
+            // Actions are cached singletons: the id resolved at construction
+            // stays 0 for a bot that had not learned the talent then, and a
+            // live `.bot talents reset` learns it without rebuilding the
+            // action. Refresh before the base check (the pet casts do the
+            // same), then put back the 8-yd reach this row casts from.
+            float const reach = range;
+            SetSpellName("piercing howl", "spell id", true);
+            range = reach;
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
 
